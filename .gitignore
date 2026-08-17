@@ -1,0 +1,46 @@
+# Superpowers plans and specs are scratch, never deliverables.
+# They sync between machines via the codex-sync hook, which requires them gitignored.
+docs/superpowers/
+
+# Agent harness config — the guard hook is global, there is nothing here to track.
+.claude/
+
+# Node
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Cloudflare / Wrangler
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+wrangler.toml.bak
+
+# Local D1 / R2 / KV emulation state
+.mf/
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Test and coverage output
+coverage/
+.nyc_output/
+test-results/
+
+# Scratch
+tmp/
+*.local
