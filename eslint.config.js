@@ -9,6 +9,7 @@ export default defineConfig(
       'coverage/**',
       'dist/**',
       'node_modules/**',
+      '**/.wrangler/**',
       'src/generated/**',
       'worker-configuration.d.ts',
     ],

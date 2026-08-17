@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "dmarc-reporties-processor-local",
+  "main": "../../../src/workers/processor.ts",
+  "compatibility_date": "2026-08-17",
+  "workers_dev": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dmarc-reporties-local",
+      "migrations_dir": "../../../migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ARCHIVE",
+      "bucket_name": "dmarc-reporties-archive-local",
+    },
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      "id": "local-cache-namespace",
+    },
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "INGEST_QUEUE",
+        "queue": "dmarc-reporties-ingest-local",
+      },
+    ],
+    "consumers": [
+      {
+        "queue": "dmarc-reporties-ingest-local",
+        "max_retries": 5,
+        "dead_letter_queue": "dmarc-reporties-ingest-local-dlq",
+      },
+    ],
+  },
+  "vars": {
+    "DEFAULT_TENANT_ID": "default",
+    "DETAIL_RETENTION_DAYS": "730",
+    "MAX_DECOMPRESSED_BYTES": "26214400",
+    "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
+    "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
+  },
+}

@@ -1,0 +1,5 @@
+# No runtime secrets are currently required.
+# These non-secret values configure local Access JWT validation. The
+# placeholders intentionally fail closed until replaced in an untracked file.
+ACCESS_TEAM_DOMAIN="https://<team-name>.cloudflareaccess.com"
+ACCESS_POLICY_AUD="<access-application-aud-tag>"

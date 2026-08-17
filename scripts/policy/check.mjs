@@ -1,0 +1,346 @@
+#!/usr/bin/env node
+/* global console */
+
+import { readFile, readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+import process from 'node:process';
+
+import ts from 'typescript';
+
+const root = path.resolve(process.argv[2] ?? process.cwd());
+const sourceRoot = path.join(root, 'src');
+const migrationRoot = path.join(root, 'migrations');
+const wranglerPath = path.join(root, 'wrangler.jsonc');
+const workerNames = ['ingest', 'processor', 'app', 'public'];
+const REVIEW_CONCERNS = [
+  'Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.',
+  'Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.',
+  'Design rule 10: review each failure mode for the correct fail-open (enrichment) or fail-closed (security) policy.',
+];
+
+/**
+ * Parse the JSONC subset used by Wrangler without corrupting comment-like text in string literals.
+ */
+function parseJsonc(text, label) {
+  let result = '';
+  let quote = false;
+  let escaped = false;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    const next = text[index + 1];
+
+    if (quote) {
+      result += character;
+      if (escaped) {
+        escaped = false;
+      } else if (character === '\\') {
+        escaped = true;
+      } else if (character === '"') {
+        quote = false;
+      }
+      continue;
+    }
+
+    if (character === '"') {
+      quote = true;
+      result += character;
+      continue;
+    }
+
+    if (character === '/' && next === '/') {
+      index += 1;
+      while (
+        index + 1 < text.length &&
+        text[index + 1] !== '\n' &&
+        text[index + 1] !== '\r'
+      ) {
+        index += 1;
+      }
+      continue;
+    }
+
+    if (character === '/' && next === '*') {
+      const closing = text.indexOf('*/', index + 2);
+      if (closing === -1) {
+        throw new Error(`${label} contains an unterminated block comment`);
+      }
+      index = closing + 1;
+      continue;
+    }
+
+    result += character;
+  }
+
+  return JSON.parse(result.replace(/,(\s*[}\]])/g, '$1'));
+}
+
+async function fileExists(candidate) {
+  try {
+    await stat(candidate);
+    return true;
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT')
+      return false;
+    throw error;
+  }
+}
+
+async function filesBelow(directory, extension, requireMatch = true) {
+  if (!(await fileExists(directory))) {
+    throw new Error(
+      `required input is missing: ${path.relative(root, directory)}/`,
+    );
+  }
+
+  const result = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const candidate = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      result.push(...(await filesBelow(candidate, extension, false)));
+    } else if (entry.isFile() && candidate.endsWith(extension)) {
+      result.push(candidate);
+    }
+  }
+  if (requireMatch && result.length === 0) {
+    throw new Error(
+      `required input is missing: no ${extension} files below ${path.relative(root, directory)}/`,
+    );
+  }
+  return result;
+}
+
+function checkObservability(config, failures) {
+  for (const workerName of workerNames) {
+    const worker = config.env?.[workerName];
+    if (!worker) {
+      failures.push(`Design rule 11: missing configuration for ${workerName}.`);
+      continue;
+    }
+
+    for (const [signal, destination] of [
+      ['logs', 'grafana-logs'],
+      ['traces', 'grafana-traces'],
+    ]) {
+      const signalConfig = worker.observability?.[signal];
+      const prefix = `Design rule 11: ${workerName} observability.${signal}`;
+      if (!signalConfig || signalConfig.enabled !== true) {
+        failures.push(`${prefix}.enabled must be explicitly true.`);
+      }
+      if (
+        !Array.isArray(signalConfig?.destinations) ||
+        signalConfig.destinations.length !== 1 ||
+        signalConfig.destinations[0] !== destination
+      ) {
+        failures.push(
+          `${prefix}.destinations must be exactly ["${destination}"].`,
+        );
+      }
+      if (
+        typeof signalConfig?.head_sampling_rate !== 'number' ||
+        signalConfig.head_sampling_rate < 0 ||
+        signalConfig.head_sampling_rate > 1
+      ) {
+        failures.push(
+          `${prefix}.head_sampling_rate must be an explicit number from 0 through 1.`,
+        );
+      }
+      if (typeof signalConfig?.persist !== 'boolean') {
+        failures.push(`${prefix}.persist must be explicitly true or false.`);
+      }
+    }
+  }
+}
+
+function checkUnboundedIo(relativePath, source, failures) {
+  const promiseAllWithMap = /Promise\.all\s*\(\s*[\s\S]{0,500}?\.map\s*\(/g;
+  if (promiseAllWithMap.test(source)) {
+    failures.push(
+      `Design rule 3: ${relativePath} uses Promise.all() over a mapped collection. Use the shared bounded concurrency pool for I/O.`,
+    );
+  }
+}
+
+function unwrapped(expression) {
+  if (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression)
+  ) {
+    return unwrapped(expression.expression);
+  }
+  return expression;
+}
+
+function isResolverUrl(value) {
+  return /^https?:\/\/[^\s"']*(?:dns-query|\/resolve)(?:[/?#]|$)/i.test(value);
+}
+
+function resolverVariableName(expression) {
+  const candidate = unwrapped(expression);
+  if (ts.isPropertyAccessExpression(candidate)) {
+    return candidate.name.text.startsWith('DNS_RESOLVER_');
+  }
+  if (
+    ts.isElementAccessExpression(candidate) &&
+    candidate.argumentExpression !== undefined &&
+    ts.isStringLiteral(candidate.argumentExpression)
+  ) {
+    return candidate.argumentExpression.text.startsWith('DNS_RESOLVER_');
+  }
+  return false;
+}
+
+function isResolverExpression(expression, aliases) {
+  const candidate = unwrapped(expression);
+  if (
+    resolverVariableName(candidate) ||
+    (ts.isStringLiteral(candidate) && isResolverUrl(candidate.text)) ||
+    (ts.isNoSubstitutionTemplateLiteral(candidate) &&
+      isResolverUrl(candidate.text)) ||
+    (ts.isIdentifier(candidate) && aliases.has(candidate.text))
+  ) {
+    return true;
+  }
+  if (ts.isNewExpression(candidate)) {
+    return candidate.arguments?.some((argument) =>
+      isResolverExpression(argument, aliases),
+    );
+  }
+  if (ts.isTemplateExpression(candidate)) {
+    return (
+      isResolverUrl(candidate.head.text) ||
+      candidate.templateSpans.some(
+        (span) =>
+          isResolverExpression(span.expression, aliases) ||
+          isResolverUrl(span.literal.text),
+      )
+    );
+  }
+  if (ts.isBinaryExpression(candidate)) {
+    return (
+      isResolverExpression(candidate.left, aliases) ||
+      isResolverExpression(candidate.right, aliases)
+    );
+  }
+  return false;
+}
+
+function resolverAliases(sourceFile) {
+  const aliases = new Set();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const visit = (node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer !== undefined &&
+        isResolverExpression(node.initializer, aliases) &&
+        !aliases.has(node.name.text)
+      ) {
+        aliases.add(node.name.text);
+        changed = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+  }
+  return aliases;
+}
+
+function isFetchCall(node) {
+  return ts.isIdentifier(node.expression) && node.expression.text === 'fetch';
+}
+
+function checkResolverBypass(relativePath, source, failures) {
+  if (
+    relativePath === 'src/shared/resolver.ts' ||
+    relativePath.startsWith('src/shared/resolver/')
+  )
+    return;
+  const sourceFile = ts.createSourceFile(
+    relativePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const aliases = resolverAliases(sourceFile);
+  let bypassed = false;
+  const visit = (node) => {
+    if (
+      ts.isCallExpression(node) &&
+      isFetchCall(node) &&
+      node.arguments[0] !== undefined &&
+      isResolverExpression(node.arguments[0], aliases)
+    ) {
+      bypassed = true;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  if (!bypassed) return;
+  failures.push(
+    `Domain contract §4.2 / design rule 3: ${relativePath} fetches a DNS resolver outside src/shared/resolver.ts. Route all DNS through the resolver module.`,
+  );
+}
+
+function checkTenantScoping(relativePath, source, failures) {
+  const createTable =
+    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*;/gi;
+  for (const match of source.matchAll(createTable)) {
+    if (!/\btenant_id\s+(?:TEXT\s+)?NOT\s+NULL\b/i.test(match[2])) {
+      failures.push(
+        `Domain contract §2.2: ${relativePath} table ${match[1]} omits tenant_id TEXT NOT NULL.`,
+      );
+    }
+  }
+}
+
+async function main() {
+  const failures = [];
+  let config;
+  try {
+    config = parseJsonc(await readFile(wranglerPath, 'utf8'), 'wrangler.jsonc');
+  } catch (error) {
+    failures.push(
+      `Design rule 11: unable to read required wrangler.jsonc: ${error.message}`,
+    );
+  }
+  if (config) checkObservability(config, failures);
+
+  try {
+    for (const sourcePath of await filesBelow(sourceRoot, '.ts')) {
+      const source = await readFile(sourcePath, 'utf8');
+      const relativePath = path.relative(root, sourcePath);
+      checkUnboundedIo(relativePath, source, failures);
+      checkResolverBypass(relativePath, source, failures);
+    }
+  } catch (error) {
+    failures.push(error.message);
+  }
+
+  try {
+    for (const migrationPath of await filesBelow(migrationRoot, '.sql')) {
+      checkTenantScoping(
+        path.relative(root, migrationPath),
+        await readFile(migrationPath, 'utf8'),
+        failures,
+      );
+    }
+  } catch (error) {
+    failures.push(error.message);
+  }
+
+  if (failures.length > 0) {
+    console.error('Workers policy check failed:');
+    for (const failure of failures) console.error(`- ${failure}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log('Workers policy check passed.');
+  console.log('Review concerns not automated:');
+  for (const concern of REVIEW_CONCERNS) console.log(`- ${concern}`);
+}
+
+await main();

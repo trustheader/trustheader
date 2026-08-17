@@ -11,11 +11,13 @@
     "ulid": "^3.0.2"
   },
   "scripts": {
-    "deploy:dry-run": "for worker_env in ingest processor app public; do wrangler deploy --dry-run --env \"$worker_env\" || exit 1; done",
+    "db:migrate:check": "wrangler d1 migrations apply DB --local --config wrangler.jsonc --env processor",
+    "deploy:dry-run": "for worker_env in ingest processor app public; do wrangler deploy --dry-run --config wrangler.jsonc --env \"$worker_env\" || exit 1; done",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "gate": "npm run types:check && npm run typecheck && npm run lint && npm test && npm run deploy:dry-run",
+    "gate": "npm run types:check && npm run typecheck && npm run lint && npm test && npm run policy:check && npm run db:migrate:check && npm run deploy:dry-run",
     "lint": "eslint . && npm run format:check",
+    "policy:check": "node scripts/policy/check.mjs",
     "typecheck": "tsc --noEmit",
     "types": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false",
     "types:check": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --check",

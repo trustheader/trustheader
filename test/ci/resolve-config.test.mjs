@@ -1,0 +1,161 @@
+/* global process */
+
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+const repositoryRoot = path.resolve(import.meta.dirname, '../..');
+const resolverScript = path.join(
+  repositoryRoot,
+  'scripts/ci/resolve-config.mjs',
+);
+const temporaryPaths = [];
+const resolvedValues = {
+  D1_DATABASE_ID: '12345678-1234-4234-8234-123456789abc',
+  KV_NAMESPACE_ID: '0123456789abcdef0123456789abcdef',
+  ACCESS_TEAM_DOMAIN: 'https://access.example.com',
+  ACCESS_POLICY_AUD:
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-',
+};
+
+function temporaryDirectory(prefix) {
+  const directory = mkdtempSync(path.join(tmpdir(), prefix));
+  temporaryPaths.push(directory);
+  return directory;
+}
+
+function runResolver(input, output, environment = resolvedValues) {
+  try {
+    return {
+      output: execFileSync(
+        process.execPath,
+        [resolverScript, '--input', input, '--output', output],
+        {
+          cwd: repositoryRoot,
+          encoding: 'utf8',
+          env: { ...process.env, ...environment },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      ),
+      error: '',
+      status: 0,
+    };
+  } catch (error) {
+    return { output: error.stdout, error: error.stderr, status: error.status };
+  }
+}
+
+afterEach(() => {
+  for (const temporaryPath of temporaryPaths.splice(0)) {
+    rmSync(temporaryPath, { force: true, recursive: true });
+  }
+});
+
+describe('deployment configuration resolver', () => {
+  it('fails closed when a required protected-environment value is absent', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
+
+    const result = runResolver(input, path.join(outputRoot, 'wrangler.json'), {
+      ...resolvedValues,
+      KV_NAMESPACE_ID: '',
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain('KV_NAMESPACE_ID');
+    expect(result.error).not.toContain(resolvedValues.D1_DATABASE_ID);
+  });
+
+  it('fails closed for a placeholder Access issuer', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
+
+    const result = runResolver(input, path.join(outputRoot, 'wrangler.json'), {
+      ...resolvedValues,
+      ACCESS_TEAM_DOMAIN: 'https://access.example.invalid',
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain('ACCESS_TEAM_DOMAIN');
+    expect(result.error).not.toContain('https://access.example.invalid');
+  });
+
+  it('fails closed for an all-zero Access audience placeholder', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
+
+    const result = runResolver(input, path.join(outputRoot, 'wrangler.json'), {
+      ...resolvedValues,
+      ACCESS_POLICY_AUD: '0'.repeat(64),
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain('ACCESS_POLICY_AUD');
+    expect(result.error).not.toContain('0'.repeat(64));
+  });
+
+  it('rejects an output path inside the tracked configuration directory', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
+    const output = path.join(inputRoot, 'resolved.json');
+
+    const result = runResolver(input, output);
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain('ephemeral path outside the repository');
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it('writes a resolved config outside the repository without printing values', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    const output = path.join(outputRoot, 'wrangler.resolved.json');
+    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
+
+    const result = runResolver(input, output);
+    const resolved = JSON.parse(readFileSync(output, 'utf8'));
+
+    expect(result).toMatchObject({ error: '', output: '', status: 0 });
+    expect(resolved.env.processor.d1_databases[0].database_id).toBe(
+      resolvedValues.D1_DATABASE_ID,
+    );
+    expect(resolved.env.app.d1_databases[0].database_id).toBe(
+      resolvedValues.D1_DATABASE_ID,
+    );
+    expect(resolved.env.processor.kv_namespaces[0].id).toBe(
+      resolvedValues.KV_NAMESPACE_ID,
+    );
+    expect(resolved.env.app.kv_namespaces[0].id).toBe(
+      resolvedValues.KV_NAMESPACE_ID,
+    );
+    expect(resolved.env.app.vars.ACCESS_TEAM_DOMAIN).toBe(
+      resolvedValues.ACCESS_TEAM_DOMAIN,
+    );
+    expect(resolved.env.app.vars.ACCESS_POLICY_AUD).toBe(
+      resolvedValues.ACCESS_POLICY_AUD,
+    );
+    expect(resolved.env.ingest.main).toBe(
+      path.join(inputRoot, 'src/workers/ingest.ts'),
+    );
+    expect(resolved.env.processor.d1_databases[0].migrations_dir).toBe(
+      path.join(inputRoot, 'migrations'),
+    );
+  });
+});

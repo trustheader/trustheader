@@ -1,0 +1,142 @@
+/* global process */
+
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+const repositoryRoot = path.resolve(import.meta.dirname, '../..');
+const policyCheck = path.join(repositoryRoot, 'scripts/policy/check.mjs');
+const temporaryRoots = [];
+
+function createFixture(options = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'dmarc-reporties-policy-'));
+  temporaryRoots.push(root);
+  mkdirSync(path.join(root, 'src/shared'), { recursive: true });
+  mkdirSync(path.join(root, 'migrations'), { recursive: true });
+  writeFileSync(
+    path.join(root, 'src/shared/resolver.ts'),
+    options.resolverSource ?? 'export {};\n',
+  );
+  writeFileSync(
+    path.join(root, 'src/example.ts'),
+    options.source ?? 'export {};\n',
+  );
+  writeFileSync(
+    path.join(root, 'migrations/0001_initial.sql'),
+    options.migration ??
+      'CREATE TABLE example (tenant_id TEXT NOT NULL, id INTEGER PRIMARY KEY);\n',
+  );
+
+  const signal = (destination) => ({
+    enabled: true,
+    destinations: [destination],
+    head_sampling_rate: 1,
+    persist: false,
+  });
+  const worker =
+    options.observability === false
+      ? {}
+      : {
+          observability: {
+            logs: signal('grafana-logs'),
+            traces: signal('grafana-traces'),
+          },
+        };
+  writeFileSync(
+    path.join(root, 'wrangler.jsonc'),
+    JSON.stringify({
+      env: { ingest: worker, processor: worker, app: worker, public: worker },
+    }),
+  );
+  return root;
+}
+
+function runPolicy(root) {
+  try {
+    return execFileSync(process.execPath, [policyCheck, root], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    return error.stderr;
+  }
+}
+
+afterEach(() => {
+  for (const root of temporaryRoots.splice(0))
+    rmSync(root, { force: true, recursive: true });
+});
+
+describe('Workers policy check', () => {
+  it('accepts the required signal shape and tenant-scoped migration', () => {
+    expect(runPolicy(createFixture())).toContain(
+      'Workers policy check passed.',
+    );
+  });
+
+  it('fails rather than skipping missing observability input', () => {
+    expect(runPolicy(createFixture({ observability: false }))).toContain(
+      'Design rule 11: ingest observability.logs.enabled must be explicitly true.',
+    );
+  });
+
+  it('flags unbounded mapped I/O and resolver URLs assigned before fetch', () => {
+    const output = runPolicy(
+      createFixture({
+        source: `
+        const names = ['a'];
+        await Promise.all(names.map((name) => fetch(name)));
+        const resolverUrl = env.DNS_RESOLVER_PRIMARY;
+        await fetch(resolverUrl);
+      `,
+      }),
+    );
+    expect(output).toContain(
+      'Design rule 3: src/example.ts uses Promise.all() over a mapped collection.',
+    );
+    expect(output).toContain(
+      'fetches a DNS resolver outside src/shared/resolver.ts',
+    );
+  });
+
+  it('allows resolver URLs assigned before fetch inside the resolver module', () => {
+    expect(
+      runPolicy(
+        createFixture({
+          resolverSource: `
+            const resolverUrl = env.DNS_RESOLVER_PRIMARY;
+            await fetch(resolverUrl);
+          `,
+        }),
+      ),
+    ).toContain('Workers policy check passed.');
+  });
+
+  it.each([
+    'await fetch(new URL("/dns-query", env.DNS_RESOLVER_PRIMARY));',
+    'await fetch(`${env.DNS_RESOLVER_PRIMARY}/dns-query`);',
+    'await fetch(env.DNS_RESOLVER_PRIMARY + "/dns-query");',
+  ])(
+    'flags a constructed resolver URL outside the resolver module',
+    (source) => {
+      expect(runPolicy(createFixture({ source }))).toContain(
+        'fetches a DNS resolver outside src/shared/resolver.ts',
+      );
+    },
+  );
+
+  it('flags a migration table that omits tenant_id', () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: 'CREATE TABLE example (id INTEGER PRIMARY KEY);\n',
+        }),
+      ),
+    ).toContain(
+      'Domain contract §2.2: migrations/0001_initial.sql table example omits tenant_id TEXT NOT NULL.',
+    );
+  });
+});
