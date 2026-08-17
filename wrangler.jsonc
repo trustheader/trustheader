@@ -108,8 +108,8 @@
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
         "MAX_DECOMPRESSED_BYTES": "26214400",
-        "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
-        "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
+        "DNS_RESOLVER_PRIMARY": "https://cloudflare-dns.com/dns-query",
+        "DNS_RESOLVER_SECONDARY": "https://dns.google/dns-query",
       },
     },
     "app": {
@@ -117,6 +117,12 @@
       "main": "src/workers/app.ts",
       "workers_dev": false,
       "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "dmarc.example.invalid",
+          "custom_domain": true,
+        },
+      ],
       "observability": {
         "logs": {
           "enabled": true,
@@ -159,8 +165,8 @@
         "ACCESS_POLICY_AUD": "replace-at-deploy",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
-        "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
-        "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
+        "DNS_RESOLVER_PRIMARY": "https://cloudflare-dns.com/dns-query",
+        "DNS_RESOLVER_SECONDARY": "https://dns.google/dns-query",
       },
     },
     "public": {
@@ -168,6 +174,12 @@
       "main": "src/workers/public.ts",
       "workers_dev": false,
       "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "mta-sts.example.invalid",
+          "custom_domain": true,
+        },
+      ],
       "observability": {
         "logs": {
           "enabled": true,
