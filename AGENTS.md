@@ -17,8 +17,12 @@ Three documents carry everything a session needs. `backlog doc list --plain` sho
 - **Email security domain contract** — the frozen seams. Storage layout, queue message shape, parser
   contract, check identity, config keys, Worker boundaries. **Read before writing any code.** A lane
   that invents a name this document already fixes diverges silently from every other lane.
+- **Cloudflare Workers design rules** — how code must behave on this runtime. **Read before writing
+  any code.** The domain contract owns *what* the interfaces are; this owns *how* they must be
+  implemented. Every rule exists because the obvious approach is wrong here in a way that is
+  expensive or silent.
 - **Platform feasibility and capability findings** — verified platform limits, structural blockers,
-  and 22 implementer traps drawn from primary sources. Reading it prevents re-deriving expensive
+  and 27 implementer traps drawn from primary sources. Reading it prevents re-deriving expensive
   facts and re-walking known dead ends.
 
 ## Non-negotiable rules
