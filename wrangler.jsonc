@@ -1,0 +1,157 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "compatibility_date": "2026-08-17",
+  "env": {
+    "ingest": {
+      "name": "dmarc-reporties-ingest",
+      "main": "src/workers/ingest.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "r2_buckets": [
+        {
+          "binding": "ARCHIVE",
+          "bucket_name": "dmarc-reporties-archive",
+        },
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "INGEST_QUEUE",
+            "queue": "dmarc-reporties-ingest",
+          },
+        ],
+      },
+      "vars": {
+        "REPORTING_DOMAIN": "reports.example.invalid",
+        "DEFAULT_TENANT_ID": "default",
+        "MAX_DECOMPRESSED_BYTES": "26214400",
+      },
+    },
+    "processor": {
+      "name": "dmarc-reporties-processor",
+      "main": "src/workers/processor.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "r2_buckets": [
+        {
+          "binding": "ARCHIVE",
+          "bucket_name": "dmarc-reporties-archive",
+        },
+      ],
+      "analytics_engine_datasets": [
+        {
+          "binding": "ANALYTICS",
+          "dataset": "dmarc-reporties",
+        },
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "INGEST_QUEUE",
+            "queue": "dmarc-reporties-ingest",
+          },
+        ],
+        "consumers": [
+          {
+            "queue": "dmarc-reporties-ingest",
+            "max_retries": 5,
+            "dead_letter_queue": "dmarc-reporties-ingest-dlq",
+          },
+        ],
+      },
+      "kv_namespaces": [
+        {
+          "binding": "CACHE",
+        },
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+        },
+      ],
+      "vars": {
+        "DEFAULT_TENANT_ID": "default",
+        "DETAIL_RETENTION_DAYS": "730",
+        "MAX_DECOMPRESSED_BYTES": "26214400",
+        "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
+        "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
+      },
+    },
+    "app": {
+      "name": "dmarc-reporties-app",
+      "main": "src/workers/app.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "analytics_engine_datasets": [
+        {
+          "binding": "ANALYTICS",
+          "dataset": "dmarc-reporties",
+        },
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "CACHE",
+        },
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+        },
+      ],
+      "vars": {
+        "ACCESS_TEAM_DOMAIN": "https://access.example.invalid",
+        "ACCESS_POLICY_AUD": "replace-at-deploy",
+        "DEFAULT_TENANT_ID": "default",
+        "DETAIL_RETENTION_DAYS": "730",
+        "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
+        "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
+      },
+    },
+    "public": {
+      "name": "dmarc-reporties-public",
+      "main": "src/workers/public.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "r2_buckets": [
+        {
+          "binding": "ARCHIVE",
+          "bucket_name": "dmarc-reporties-archive",
+        },
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "INGEST_QUEUE",
+            "queue": "dmarc-reporties-ingest",
+          },
+        ],
+      },
+      "vars": {
+        "REPORTING_DOMAIN": "reports.example.invalid",
+        "DEFAULT_TENANT_ID": "default",
+        "MAX_DECOMPRESSED_BYTES": "26214400",
+      },
+    },
+  },
+}

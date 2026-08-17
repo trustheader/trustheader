@@ -42,5 +42,6 @@ coverage/
 test-results/
 
 # Scratch
+codex/
 tmp/
 *.local
