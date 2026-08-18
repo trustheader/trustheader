@@ -1,0 +1,202 @@
+import { decodeMessage } from '../ingest/decode';
+import { parseAggregateReport } from '../ingest/parse';
+import { MalformedInput } from '../shared/errors';
+import { correlationFromR2Key, createLogger } from '../shared/logging';
+import type { IngestMessage } from '../shared/types';
+import type { AnalyticsWriter } from './analytics';
+import { PermanentQueueFailure } from './queue-consumer';
+import { type ReportDatabase, writeAggregateReport } from './report-writer';
+import {
+  type RollupBudget,
+  type RollupWriteResult,
+  writeReportRollups,
+} from './report-rollup';
+import { type TriageDatabase, type TriageKind, recordTriage } from './triage';
+
+export interface ArchiveReader {
+  get(
+    key: string,
+  ): Promise<{ readonly body: ReadableStream<Uint8Array> } | null>;
+}
+
+export interface ArchivedReportProcessorOptions {
+  readonly archive: ArchiveReader;
+  readonly reports: ReportDatabase;
+  readonly triage: TriageDatabase;
+  readonly analytics: AnalyticsWriter;
+  readonly rollupBudgetFactory: () => RollupBudget;
+  readonly maxDecompressedBytes: number;
+  readonly now?: () => Date;
+  readonly logger?: ReturnType<typeof createLogger>;
+}
+
+export function createArchivedReportProcessor(
+  options: ArchivedReportProcessorOptions,
+) {
+  const now = options.now ?? (() => new Date());
+  const logger = options.logger ?? createLogger('processor');
+  return {
+    async process(message: IngestMessage, attempts: number): Promise<void> {
+      const rollupBudget = options.rollupBudgetFactory();
+      const archived = await options.archive.get(message.r2Key);
+      if (archived === null) {
+        throw new PermanentQueueFailure(
+          'archive-missing',
+          'the archived payload does not exist',
+        );
+      }
+      const decoded = await decodeMessage(archived.body, {
+        maxDecompressedBytes: options.maxDecompressedBytes,
+      });
+      let permanentFailure: PermanentQueueFailure | null = null;
+      for (const [
+        attachmentIndex,
+        decodedReport,
+      ] of decoded.reports.entries()) {
+        const attachment = decodedReport.attachment;
+        const triage = (
+          kind: TriageKind,
+          errorCode: string,
+          errorDetail: string,
+        ): Promise<void> =>
+          recordTriage(options.triage, {
+            message,
+            kind,
+            detectedReportType: decodedReport.reportType,
+            attachmentIndex,
+            attachmentFilename: attachment?.filename ?? null,
+            attachmentContentType: attachment?.mimeType ?? null,
+            errorCode,
+            errorDetail,
+            attempts,
+            observedAt: now().toISOString(),
+          });
+        if (decodedReport.error !== null) {
+          await triage(
+            'malformed',
+            decodedReport.error.code,
+            decodedReport.error.message,
+          );
+          permanentFailure ??= new PermanentQueueFailure(
+            decodedReport.error.code,
+            decodedReport.error.message,
+          );
+          continue;
+        }
+        if (
+          decodedReport.reportType === 'unknown' ||
+          decodedReport.payload === null
+        ) {
+          await triage(
+            'unknown',
+            'unclassified-payload',
+            'payload format was not recognised',
+          );
+          continue;
+        }
+        if (decodedReport.reportType !== 'dmarc-aggregate') {
+          await triage(
+            'unsupported',
+            'parser-unavailable',
+            'the detected report type has no storage parser yet',
+          );
+          permanentFailure ??= new PermanentQueueFailure(
+            'parser-unavailable',
+            'the detected report type has no storage parser yet',
+          );
+          continue;
+        }
+
+        const parsed = parseAggregateReport(decodedReport.payload.bytes);
+        if (!parsed.ok || parsed.data === null) {
+          await triage(
+            'malformed',
+            'aggregate-parse-failed',
+            parsed.error ?? 'aggregate report parsing failed',
+          );
+          permanentFailure ??= new PermanentQueueFailure(
+            'aggregate-parse-failed',
+            parsed.error ?? 'aggregate report parsing failed',
+          );
+          continue;
+        }
+
+        let result: Awaited<ReturnType<typeof writeAggregateReport>>;
+        try {
+          result = await writeAggregateReport(options.reports, {
+            tenantId: message.tenantId,
+            r2Key: message.r2Key,
+            receivedAt: message.receivedAt,
+            schemaGeneration: parsed.schemaGeneration,
+            report: parsed.data,
+          });
+        } catch (error: unknown) {
+          if (!(error instanceof MalformedInput)) throw error;
+          await triage('malformed', error.code, error.message);
+          permanentFailure ??= new PermanentQueueFailure(
+            error.code,
+            error.message,
+          );
+          continue;
+        }
+        if (result.status === 'unmonitored') {
+          await triage(
+            'unmonitored',
+            'unmonitored-domain',
+            `policy domain ${result.policyDomain} is not monitored`,
+          );
+          continue;
+        }
+        logger.info(
+          'storage-write-complete',
+          correlationFromR2Key(message.r2Key),
+          {
+            reportType: 'dmarc-aggregate',
+            outcome: result.status,
+            itemCount: result.detailRowCount,
+          },
+        );
+        if (result.status === 'stored') {
+          const rollup = writeReportRollups(
+            options.analytics,
+            result.rollups,
+            rollupBudget,
+          );
+          for (const issue of rollupTriageIssues(rollup)) {
+            await triage(issue.kind, issue.errorCode, issue.errorDetail);
+          }
+        }
+      }
+      if (permanentFailure !== null) throw permanentFailure;
+    },
+  };
+}
+
+export function rollupTriageIssues(
+  result: Pick<RollupWriteResult, 'failed' | 'overflow'>,
+): readonly {
+  kind: Extract<TriageKind, 'rollup-failed' | 'rollup-overflow'>;
+  errorCode: string;
+  errorDetail: string;
+}[] {
+  const issues: {
+    kind: Extract<TriageKind, 'rollup-failed' | 'rollup-overflow'>;
+    errorCode: string;
+    errorDetail: string;
+  }[] = [];
+  if (result.failed > 0) {
+    issues.push({
+      kind: 'rollup-failed',
+      errorCode: 'rollup-write-failed',
+      errorDetail: `${String(result.failed)} rollup points failed to write`,
+    });
+  }
+  if (result.overflow > 0) {
+    issues.push({
+      kind: 'rollup-overflow',
+      errorCode: 'rollup-cap-exceeded',
+      errorDetail: `${String(result.overflow)} rollup points require reprocessing`,
+    });
+  }
+  return issues;
+}

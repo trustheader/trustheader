@@ -1,0 +1,229 @@
+import { expect, it, vi } from 'vitest';
+
+import type { ParsedAggregateReport } from '../../src/ingest/parse';
+import {
+  type ReportDatabase,
+  type SqlCommand,
+  writeAggregateReport,
+} from '../../src/storage/report-writer';
+
+it('submits the report and every child row in one transactional batch', async () => {
+  const batch = vi.fn((commands: readonly SqlCommand[]) => {
+    void commands;
+    return Promise.resolve();
+  });
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes('FROM monitored_domain')
+        ? { is_active: 1 }
+        : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch,
+  };
+
+  const result = await writeAggregateReport(db, aggregateInput(), {
+    idGenerator: sequentialIds(100),
+  });
+
+  expect(result).toMatchObject({
+    status: 'stored',
+    reportId: 100,
+    detailRowCount: 1,
+  });
+  expect(batch).toHaveBeenCalledOnce();
+  const batched = batch.mock.calls[0]?.[0] ?? [];
+  expect(batched).toHaveLength(5);
+  expect(batched.map((statement) => statement.sql)).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('INSERT INTO report'),
+      expect.stringContaining('INSERT INTO dmarc_row'),
+      expect.stringContaining('INSERT INTO dmarc_auth_dkim'),
+      expect.stringContaining('INSERT INTO dmarc_auth_spf'),
+      expect.stringContaining('INSERT INTO dmarc_override'),
+    ]),
+  );
+});
+
+it('returns an explicit outcome when the policy domain is not monitored', async () => {
+  const batch = vi.fn((commands: readonly SqlCommand[]) => {
+    void commands;
+    return Promise.resolve();
+  });
+  const db: ReportDatabase = {
+    first<T>(): Promise<T | null> {
+      return Promise.resolve(null);
+    },
+    batch,
+  };
+
+  await expect(writeAggregateReport(db, aggregateInput())).resolves.toEqual({
+    status: 'unmonitored',
+    policyDomain: 'example.invalid',
+  });
+  expect(batch).not.toHaveBeenCalled();
+});
+
+it('returns the existing report without writing child rows on replay', async () => {
+  const batch = vi.fn((commands: readonly SqlCommand[]) => {
+    void commands;
+    return Promise.resolve();
+  });
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      let result: Record<string, unknown> | null = null;
+      if (command.sql.includes('FROM monitored_domain')) {
+        result = { is_active: 1 };
+      } else if (command.sql.includes('FROM report')) {
+        result = { id: 55 };
+      }
+      return Promise.resolve(result as T | null);
+    },
+    batch,
+  };
+
+  await expect(writeAggregateReport(db, aggregateInput())).resolves.toEqual({
+    status: 'duplicate',
+    reportId: 55,
+    detailRowCount: 1,
+  });
+  expect(batch).not.toHaveBeenCalled();
+});
+
+it('treats a concurrent UNIQUE-conflict winner as a duplicate', async () => {
+  let reportLookups = 0;
+  const batch = vi.fn(() =>
+    Promise.reject(new Error('UNIQUE constraint failed')),
+  );
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      let result: Record<string, unknown> | null = null;
+      if (command.sql.includes('FROM monitored_domain')) {
+        result = { is_active: 1 };
+      } else if (command.sql.includes('FROM report')) {
+        reportLookups += 1;
+        result = reportLookups === 1 ? null : { id: 89 };
+      }
+      return Promise.resolve(result as T | null);
+    },
+    batch,
+  };
+
+  await expect(writeAggregateReport(db, aggregateInput())).resolves.toEqual({
+    status: 'duplicate',
+    reportId: 89,
+    detailRowCount: 1,
+  });
+  expect(batch).toHaveBeenCalledOnce();
+});
+
+it('returns one rollup whose count reconciles with each stored detail row', async () => {
+  const batches: (readonly SqlCommand[])[] = [];
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes('FROM monitored_domain')
+        ? { is_active: 1 }
+        : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch(commands: readonly SqlCommand[]): Promise<void> {
+      batches.push(commands);
+      return Promise.resolve();
+    },
+  };
+
+  const result = await writeAggregateReport(db, aggregateInput(), {
+    idGenerator: sequentialIds(200),
+  });
+  if (result.status !== 'stored') throw new Error('report was not stored');
+
+  const storedCounts = (batches[0] ?? [])
+    .filter((command) => command.sql.includes('INSERT INTO dmarc_row'))
+    .map((command) => command.params[4]);
+  expect(result.rollups.map((point) => point.messageCount)).toEqual(
+    storedCounts,
+  );
+  expect(result.rollups[0]).toMatchObject({
+    tenantId: 'default',
+    policyDomain: 'example.invalid',
+    sourceIp: '192.0.2.1',
+    reporterOrg: 'Synthetic Reporter',
+    providerKey: '',
+  });
+});
+
+function sequentialIds(start: number): () => number {
+  let next = start;
+  return () => next++;
+}
+
+function aggregateInput() {
+  return {
+    tenantId: 'default',
+    r2Key: 'raw/dmarc-aggregate/2026-08-18/synthetic.eml',
+    receivedAt: '2026-08-18T01:00:00.000Z',
+    schemaGeneration: 'rfc9990' as const,
+    report: {
+      version: '1.0',
+      reportMetadata: {
+        orgName: 'Synthetic Reporter',
+        email: 'reports@reporter.example.invalid',
+        extraContactInfo: null,
+        reportId: 'synthetic-report-1',
+        dateRange: { begin: 1_786_924_800, end: 1_787_011_200 },
+        errors: [],
+        generator: null,
+      },
+      policyPublished: {
+        domain: 'example.invalid',
+        discoveryMethod: null,
+        p: 'reject',
+        sp: null,
+        np: null,
+        psd: null,
+        fo: null,
+        adkim: null,
+        aspf: null,
+        testing: null,
+        pct: null,
+      },
+      records: [
+        {
+          row: {
+            sourceIp: '192.0.2.1',
+            count: 12,
+            policyEvaluated: {
+              disposition: 'reject',
+              dkim: 'pass',
+              spf: 'fail',
+              reasons: [{ type: 'local-policy', comment: 'synthetic' }],
+            },
+          },
+          identifiers: {
+            headerFrom: 'example.invalid',
+            envelopeFrom: null,
+            envelopeTo: null,
+          },
+          authResults: {
+            dkim: [
+              {
+                domain: 'example.invalid',
+                selector: 'synthetic',
+                result: 'pass',
+                humanResult: null,
+              },
+            ],
+            spf: [
+              {
+                domain: 'example.invalid',
+                scope: 'mfrom',
+                result: 'pass',
+                humanResult: null,
+              },
+            ],
+          },
+        },
+      ],
+    } satisfies ParsedAggregateReport,
+  };
+}

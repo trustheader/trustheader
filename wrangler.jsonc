@@ -85,12 +85,22 @@
             "binding": "INGEST_QUEUE",
             "queue": "dmarc-reporties-ingest",
           },
+          {
+            "binding": "INGEST_DLQ",
+            "queue": "dmarc-reporties-ingest-dlq",
+          },
         ],
         "consumers": [
           {
             "queue": "dmarc-reporties-ingest",
             "max_retries": 5,
+            "retry_delay": 30,
             "dead_letter_queue": "dmarc-reporties-ingest-dlq",
+          },
+          {
+            "queue": "dmarc-reporties-ingest-dlq",
+            "max_retries": 5,
+            "retry_delay": 30,
           },
         ],
       },
