@@ -16,6 +16,14 @@ export default defineConfig(
   },
   eslint.configs.recommended,
   {
+    files: ['src/client/**/*.jsx'],
+    languageOptions: {
+      parserOptions: {
+        ecmaFeatures: { jsx: true },
+      },
+    },
+  },
+  {
     files: ['**/*.ts'],
     extends: [
       tseslint.configs.strictTypeChecked,

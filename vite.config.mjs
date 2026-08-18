@@ -1,4 +1,5 @@
 import { cloudflare } from '@cloudflare/vite-plugin';
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 export default defineConfig(({ mode }) => ({
@@ -6,6 +7,7 @@ export default defineConfig(({ mode }) => ({
     mode === 'test'
       ? []
       : [
+          react(),
           cloudflare({
             configPath: 'scripts/dev/config/app.jsonc',
             remoteBindings: false,

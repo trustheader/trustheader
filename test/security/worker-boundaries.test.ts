@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { handleAppRequest } from '../../src/workers/app';
 import { handlePublicRequest } from '../../src/workers/public';
@@ -17,6 +17,46 @@ describe('Worker route boundaries', () => {
     );
 
     expect(response.status).toBe(401);
+  });
+
+  it('rejects an unauthenticated SPA route before reading an asset', async () => {
+    const assetsFetch = vi.fn(() => Promise.resolve(new Response('shell')));
+    const response = await handleAppRequest(
+      new Request('https://dashboard.example.invalid/assessment/history'),
+      { ...validAccessEnv, ASSETS: { fetch: assetsFetch } },
+    );
+
+    expect(response.status).toBe(401);
+    expect(assetsFetch).not.toHaveBeenCalled();
+  });
+
+  it('serves the SPA through the asset binding only after authentication', async () => {
+    const assetsFetch = vi.fn(() =>
+      Promise.resolve(new Response('<main>Authenticated shell</main>')),
+    );
+    const request = new Request(
+      'https://dashboard.example.invalid/assessment/history',
+      {
+        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      },
+    );
+
+    const response = await handleAppRequest(
+      request,
+      { ...validAccessEnv, ASSETS: { fetch: assetsFetch } },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: validAccessEnv.ACCESS_POLICY_AUD,
+            iss: validAccessEnv.ACCESS_TEAM_DOMAIN,
+            exp: Math.floor(Date.now() / 1000) + 60,
+            nbf: Math.floor(Date.now() / 1000) - 60,
+          }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(assetsFetch).toHaveBeenCalledWith(request);
   });
 
   it('serves the public policy path without credentials', async () => {

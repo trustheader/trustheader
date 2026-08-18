@@ -45,10 +45,18 @@ function createFixture(options = {}) {
             traces: signal('grafana-traces'),
           },
         };
+  const app = {
+    ...worker,
+    assets: {
+      binding: 'ASSETS',
+      not_found_handling: 'single-page-application',
+      run_worker_first: options.appWorkerFirst !== false,
+    },
+  };
   writeFileSync(
     path.join(root, 'wrangler.jsonc'),
     JSON.stringify({
-      env: { ingest: worker, processor: worker, app: worker, public: worker },
+      env: { ingest: worker, processor: worker, app, public: worker },
     }),
   );
   return root;
@@ -80,6 +88,12 @@ describe('Workers policy check', () => {
   it('fails rather than skipping missing observability input', () => {
     expect(runPolicy(createFixture({ observability: false }))).toContain(
       'Design rule 11: ingest observability.logs.enabled must be explicitly true.',
+    );
+  });
+
+  it('requires all application assets to traverse Worker authentication', () => {
+    expect(runPolicy(createFixture({ appWorkerFirst: false }))).toContain(
+      'app assets must set run_worker_first to true',
     );
   });
 

@@ -152,6 +152,14 @@ function checkObservability(config, failures) {
   }
 }
 
+function checkAppAssetAuthentication(config, failures) {
+  if (config.env?.app?.assets?.run_worker_first !== true) {
+    failures.push(
+      'Domain contract §6: app assets must set run_worker_first to true so every dashboard request traverses Worker authentication.',
+    );
+  }
+}
+
 function checkUnboundedIo(relativePath, source, failures) {
   const promiseAllWithMap = /Promise\.all\s*\(\s*[\s\S]{0,500}?\.map\s*\(/g;
   if (promiseAllWithMap.test(source)) {
@@ -306,7 +314,10 @@ async function main() {
       `Design rule 11: unable to read required wrangler.jsonc: ${error.message}`,
     );
   }
-  if (config) checkObservability(config, failures);
+  if (config) {
+    checkObservability(config, failures);
+    checkAppAssetAuthentication(config, failures);
+  }
 
   try {
     for (const sourcePath of await filesBelow(sourceRoot, '.ts')) {

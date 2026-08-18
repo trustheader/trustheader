@@ -15,9 +15,13 @@ export type { Finding, ReportType } from '../shared/types';
 
 const logger = createLogger('app');
 
+interface AppEnvironment extends AccessEnvironment {
+  ASSETS?: Pick<Fetcher, 'fetch'>;
+}
+
 export async function handleAppRequest(
   request: Request,
-  env: AccessEnvironment,
+  env: AppEnvironment,
   verification: AccessVerificationOptions = {},
 ): Promise<Response> {
   const context = createOperationContext(
@@ -67,6 +71,15 @@ export async function handleAppRequest(
       { status: 'ok' },
       { headers: { 'x-correlation-id': context.correlationId } },
     );
+  }
+
+  if (env.ASSETS !== undefined) {
+    const response = await env.ASSETS.fetch(request);
+    logger.info('request-received', context, {
+      outcome: 'accepted',
+      httpStatus: response.status,
+    });
+    return response;
   }
 
   logger.info('request-rejected', context, {
