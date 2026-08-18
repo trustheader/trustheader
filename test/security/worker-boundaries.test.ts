@@ -60,7 +60,7 @@ describe('Worker route boundaries', () => {
   });
 
   it('serves the public policy path without credentials', async () => {
-    const response = handlePublicRequest(
+    const response = await handlePublicRequest(
       new Request(
         'https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt',
       ),
@@ -75,12 +75,41 @@ describe('Worker route boundaries', () => {
     );
   });
 
-  it('does not resolve an app route on the public Worker', () => {
-    const response = handlePublicRequest(
+  it('does not resolve an app route on the public Worker', async () => {
+    const response = await handlePublicRequest(
       new Request('https://public.example.invalid/api/health'),
     );
 
     expect(response.status).toBe(404);
+  });
+
+  it('dispatches the anonymous TLS-report path through its edge rate limit', async () => {
+    const limit = vi.fn(() => Promise.resolve({ success: true }));
+    const response = await handlePublicRequest(
+      new Request('https://reports.example.invalid/v1/tls', {
+        method: 'POST',
+        headers: {
+          'cf-connecting-ip': '192.0.2.10',
+          'content-length': '2',
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      }),
+      {
+        ARCHIVE: {
+          put: vi.fn(),
+          get: vi.fn(),
+          delete: vi.fn(),
+        },
+        INGEST_QUEUE: { send: vi.fn() },
+        DEFAULT_TENANT_ID: 'default',
+        MAX_RAW_REPORT_BYTES: '26214400',
+        TLSRPT_RATE_LIMITER: { limit },
+      },
+    );
+
+    expect(response.status).toBe(415);
+    expect(limit).toHaveBeenCalledWith({ key: 'default:192.0.2.10' });
   });
 
   it('does not resolve a public route on the app Worker after authentication', async () => {

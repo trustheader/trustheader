@@ -6,11 +6,15 @@ import {
   writeReportRollups,
 } from '../../src/storage/report-rollup';
 
-it('writes every point when an invocation reaches the 250 point limit', () => {
+it('writes every point when an invocation reaches the 250 point limit', async () => {
   const analytics = { writeDataPoint: vi.fn() };
   const points = Array.from({ length: 250 }, (_, index) => rollupPoint(index));
 
-  const result = writeReportRollups(analytics, points, createRollupBudget());
+  const result = await writeReportRollups(
+    analytics,
+    points,
+    createRollupBudget(),
+  );
 
   expect(result).toEqual({
     attempted: 250,
@@ -21,9 +25,9 @@ it('writes every point when an invocation reaches the 250 point limit', () => {
   expect(analytics.writeDataPoint).toHaveBeenCalledTimes(250);
 });
 
-it('returns an explicit overflow count instead of silently truncating point 251', () => {
+it('returns an explicit overflow count instead of silently truncating point 251', async () => {
   const analytics = { writeDataPoint: vi.fn() };
-  const result = writeReportRollups(
+  const result = await writeReportRollups(
     analytics,
     Array.from({ length: 251 }, (_, index) => rollupPoint(index)),
     createRollupBudget(),
@@ -38,19 +42,16 @@ it('returns an explicit overflow count instead of silently truncating point 251'
   expect(analytics.writeDataPoint).toHaveBeenCalledTimes(250);
 });
 
-it('isolates a rejected analytics write from the durable report outcome', () => {
+it('isolates a rejected analytics write from the durable report outcome', async () => {
   const analytics = {
     writeDataPoint(): void {
       throw new Error('analytics unavailable');
     },
   };
 
-  expect(() =>
+  await expect(
     writeReportRollups(analytics, [rollupPoint(0)], createRollupBudget()),
-  ).not.toThrow();
-  expect(
-    writeReportRollups(analytics, [rollupPoint(1)], createRollupBudget()),
-  ).toEqual({ attempted: 1, written: 0, failed: 1, overflow: 0 });
+  ).resolves.toEqual({ attempted: 1, written: 0, failed: 1, overflow: 0 });
 });
 
 function rollupPoint(index: number): RollupPoint {

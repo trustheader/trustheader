@@ -157,7 +157,7 @@ export function createArchivedReportProcessor(
           },
         );
         if (result.status === 'stored') {
-          const rollup = writeReportRollups(
+          const rollup = await writeReportRollups(
             options.analytics,
             result.rollups,
             rollupBudget,

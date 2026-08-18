@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest';
 
 import {
+  analyticsIndex,
   weightedCount,
   weightedMessageSum,
   writeRollup,
 } from '../../src/storage/analytics';
 
-it('writes every rollup field at its frozen Analytics Engine position', () => {
+it('writes every rollup field at its frozen Analytics Engine position', async () => {
   const points: unknown[] = [];
   const analytics = {
     writeDataPoint(point: unknown): void {
@@ -14,7 +15,7 @@ it('writes every rollup field at its frozen Analytics Engine position', () => {
     },
   };
 
-  writeRollup(analytics, {
+  await writeRollup(analytics, {
     tenantId: 'default',
     reportType: 'dmarc-aggregate',
     policyDomain: 'example.invalid',
@@ -43,6 +44,25 @@ it('writes every rollup field at its frozen Analytics Engine position', () => {
       doubles: [12],
     },
   ]);
+});
+
+it('preserves legacy indexes through the 96-byte boundary', async () => {
+  const policyDomain = 'a'.repeat(94);
+
+  await expect(analyticsIndex('t', policyDomain)).resolves.toBe(
+    `t:${policyDomain}`,
+  );
+});
+
+it('uses a bounded versioned digest above 96 UTF-8 bytes', async () => {
+  const first = await analyticsIndex('tenant', 'é'.repeat(46));
+  const repeated = await analyticsIndex('tenant', 'é'.repeat(46));
+  const distinct = await analyticsIndex('tenan', `t${'é'.repeat(46)}`);
+
+  expect(first).toMatch(/^sha256-v1:[0-9a-f]{64}$/);
+  expect(new TextEncoder().encode(first)).toHaveLength(74);
+  expect(repeated).toBe(first);
+  expect(distinct).not.toBe(first);
 });
 
 it('weights sampled aggregate counts and message totals by _sample_interval', () => {

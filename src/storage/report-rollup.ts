@@ -19,11 +19,11 @@ export function createRollupBudget(): RollupBudget {
   return { remaining: 250 };
 }
 
-export function writeReportRollups(
+export async function writeReportRollups(
   analytics: AnalyticsWriter,
   points: readonly RollupPoint[],
   budget: RollupBudget,
-): RollupWriteResult {
+): Promise<RollupWriteResult> {
   let written = 0;
   let failed = 0;
   let overflow = 0;
@@ -34,7 +34,7 @@ export function writeReportRollups(
     }
     budget.remaining -= 1;
     try {
-      writeRollup(analytics, point);
+      await writeRollup(analytics, point);
       written += 1;
     } catch {
       failed += 1;

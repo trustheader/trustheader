@@ -26,12 +26,44 @@ export interface RollupPoint {
   messageCount: number;
 }
 
-export function writeRollup(
+const analyticsIndexByteLimit = 96;
+const textEncoder = new TextEncoder();
+
+export async function analyticsIndex(
+  tenantId: string,
+  policyDomain: string,
+  subtle: SubtleCrypto = crypto.subtle,
+): Promise<string> {
+  const legacy = `${tenantId}:${policyDomain}`;
+  if (textEncoder.encode(legacy).byteLength <= analyticsIndexByteLimit) {
+    return legacy;
+  }
+
+  const tenant = textEncoder.encode(tenantId);
+  const domain = textEncoder.encode(policyDomain);
+  const tenantLength = textEncoder.encode(`${String(tenant.byteLength)}:`);
+  const domainLength = textEncoder.encode(`${String(domain.byteLength)}:`);
+  const identity = new Uint8Array(
+    tenantLength.byteLength +
+      tenant.byteLength +
+      domainLength.byteLength +
+      domain.byteLength,
+  );
+  let offset = 0;
+  for (const part of [tenantLength, tenant, domainLength, domain]) {
+    identity.set(part, offset);
+    offset += part.byteLength;
+  }
+  const digest = new Uint8Array(await subtle.digest('SHA-256', identity));
+  return `sha256-v1:${hex(digest)}`;
+}
+
+export async function writeRollup(
   analytics: AnalyticsWriter,
   point: RollupPoint,
-): void {
+): Promise<void> {
   analytics.writeDataPoint({
-    indexes: [`${point.tenantId}:${point.policyDomain}`],
+    indexes: [await analyticsIndex(point.tenantId, point.policyDomain)],
     blobs: [
       point.reportType,
       point.policyDomain,
@@ -44,6 +76,12 @@ export function writeRollup(
     ],
     doubles: [point.messageCount],
   });
+}
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  );
 }
 
 export interface SampledCount {

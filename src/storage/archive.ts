@@ -61,6 +61,13 @@ export interface ArchivedRaw {
   sha256: string;
 }
 
+export class ArchiveSizeMismatchError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('raw stream size did not match message metadata', options);
+    this.name = 'ArchiveSizeMismatchError';
+  }
+}
+
 export function createArchiveKeyGenerator(): (
   input: ArchiveKeyInput,
 ) => string {
@@ -120,16 +127,14 @@ export async function archiveRaw({
       ]);
     } catch (error) {
       if (hashingStream.size !== rawSize) {
-        throw new Error('raw stream size did not match message metadata', {
-          cause: error,
-        });
+        throw new ArchiveSizeMismatchError({ cause: error });
       }
       throw error;
     }
 
     const sha256 = hashingStream.digest.hex();
     if (hashingStream.size !== rawSize) {
-      throw new Error('raw stream size did not match message metadata');
+      throw new ArchiveSizeMismatchError();
     }
     const staged = await bucket.get(stagingKey);
     if (staged === null) {
