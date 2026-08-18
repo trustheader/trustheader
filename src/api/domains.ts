@@ -375,7 +375,11 @@ function withSuggestions(
       : {
           ...record,
           value,
-          rationale: `${record.rationale} This value preserves the DMARC record already published for this domain, including its policy and any other tags, and adds this platform's report address to the existing rua list.`,
+          // The baseline rationale explains p=none, which is untrue of a
+          // merged value that retains a stronger published policy. Replace it
+          // rather than appending to it.
+          rationale:
+            "Preserves the DMARC record already published for this domain, including its policy and every other tag, and adds this platform's report address to the existing rua list. Publishing this changes where reports are sent and nothing else.",
         };
   });
 }
