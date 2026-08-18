@@ -6,6 +6,15 @@ import {
   type AccessVerificationOptions,
 } from '../security/access';
 import { apiError, apiSuccess } from './http';
+import { handleDataExport, type ExportRepository } from './export';
+import {
+  handleAssessmentSurface,
+  handleReportSurface,
+  handleSourceCollection,
+  handleSourceDetail,
+  handleTlsSurface,
+  type ProductSurfaceDependencies,
+} from './product-surfaces';
 import type { EnqueueResult } from '../shared/types';
 import type {
   ApiAssessmentRepository,
@@ -20,25 +29,38 @@ export const API_V1_ROUTES = [
   { method: 'POST', path: '/api/v1/assessments' },
   { method: 'GET', path: '/api/v1/assessments' },
   { method: 'GET', path: '/api/v1/assessments/:runId' },
+  { method: 'GET', path: '/api/v1/export' },
+  { method: 'GET', path: '/api/v1/report-surface' },
+  { method: 'GET', path: '/api/v1/assessment-surface' },
+  { method: 'GET', path: '/api/v1/sources' },
+  { method: 'GET', path: '/api/v1/sources/:sourceIp' },
+  { method: 'GET', path: '/api/v1/tls' },
 ] as const;
 
 export interface ApiAssessmentCoordinator {
   enqueueSubject(kind: 'assessment', subject: string): Promise<EnqueueResult>;
 }
 
-export interface ApiHandlerDependencies {
+export interface ApiHandlerDependencies extends ProductSurfaceDependencies {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
   readonly tenantId: string;
   readonly reports: ApiReportRepository;
   readonly assessments?: ApiAssessmentRepository;
   readonly coordinator?: ApiAssessmentCoordinator;
+  readonly exports?: ExportRepository;
 }
 
 const reportsPath = '/api/v1/reports';
 const reportDetailPrefix = `${reportsPath}/`;
 const assessmentsPath = '/api/v1/assessments';
 const assessmentDetailPrefix = `${assessmentsPath}/`;
+const exportPath = '/api/v1/export';
+const reportSurfacePath = '/api/v1/report-surface';
+const assessmentSurfacePath = '/api/v1/assessment-surface';
+const sourcesPath = '/api/v1/sources';
+const sourceDetailPrefix = `${sourcesPath}/`;
+const tlsPath = '/api/v1/tls';
 const allowedListQueryKeys = new Set(['policyDomain', 'limit']);
 const domainLabelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
@@ -49,6 +71,24 @@ export async function routeApiV1Request(
   const pathname = new URL(request.url).pathname;
   if (pathname === reportsPath) {
     return handleListReports(request, dependencies);
+  }
+  if (pathname === exportPath) {
+    return handleDataExport(request, dependencies);
+  }
+  if (pathname === reportSurfacePath) {
+    return handleReportSurface(request, dependencies);
+  }
+  if (pathname === assessmentSurfacePath) {
+    return handleAssessmentSurface(request, dependencies);
+  }
+  if (pathname === sourcesPath) {
+    return handleSourceCollection(request, dependencies);
+  }
+  if (pathname.startsWith(sourceDetailPrefix)) {
+    return handleSourceDetail(request, dependencies);
+  }
+  if (pathname === tlsPath) {
+    return handleTlsSurface(request, dependencies);
   }
   if (pathname.startsWith(reportDetailPrefix)) {
     return handleGetReport(request, dependencies);

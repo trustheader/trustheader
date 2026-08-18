@@ -1,6 +1,12 @@
-import { decodeMessage } from '../ingest/decode';
-import { parseAggregateReport } from '../ingest/parse';
+import {
+  decodeMessage,
+  DecodeError,
+  type DecodedReport,
+} from '../ingest/decode';
+import { parseAggregateReport, parseTlsRptReport } from '../ingest/parse';
 import type { ObservedSource } from '../enrichment/observed-source';
+import { readArchivedTlsRptPayload } from '../features/tls/direct-payload';
+import { writeTlsRptReport } from '../features/tls/report-writer';
 import { MalformedInput } from '../shared/errors';
 import { correlationFromR2Key, createLogger } from '../shared/logging';
 import type { IngestMessage } from '../shared/types';
@@ -50,14 +56,55 @@ export function createArchivedReportProcessor(
           'the archived payload does not exist',
         );
       }
-      const decoded = await decodeMessage(archived.body, {
-        maxDecompressedBytes: options.maxDecompressedBytes,
-      });
+      let decodedReports: readonly DecodedReport[];
+      if (message.reportTypeHint === 'tlsrpt') {
+        let archivedTlsRpt: Awaited<
+          ReturnType<typeof readArchivedTlsRptPayload>
+        >;
+        try {
+          archivedTlsRpt = await readArchivedTlsRptPayload(
+            archived.body,
+            options.maxDecompressedBytes,
+          );
+        } catch (error: unknown) {
+          if (!(error instanceof DecodeError)) throw error;
+          await recordTriage(options.triage, {
+            message,
+            kind: 'malformed',
+            detectedReportType: 'tlsrpt',
+            attachmentIndex: 0,
+            attachmentFilename: null,
+            attachmentContentType: null,
+            errorCode: error.code,
+            errorDetail: error.message,
+            attempts,
+            observedAt: now().toISOString(),
+          });
+          throw new PermanentQueueFailure(error.code, error.message);
+        }
+        if (archivedTlsRpt.kind === 'direct') {
+          decodedReports = [
+            {
+              reportType: 'tlsrpt',
+              payload: archivedTlsRpt.payload,
+              attachment: null,
+              error: null,
+            },
+          ];
+        } else {
+          const decoded = await decodeMessage(archivedTlsRpt.bytes, {
+            maxDecompressedBytes: options.maxDecompressedBytes,
+          });
+          decodedReports = decoded.reports;
+        }
+      } else {
+        const decoded = await decodeMessage(archived.body, {
+          maxDecompressedBytes: options.maxDecompressedBytes,
+        });
+        decodedReports = decoded.reports;
+      }
       let permanentFailure: PermanentQueueFailure | null = null;
-      for (const [
-        attachmentIndex,
-        decodedReport,
-      ] of decoded.reports.entries()) {
+      for (const [attachmentIndex, decodedReport] of decodedReports.entries()) {
         const attachment = decodedReport.attachment;
         const triage = (
           kind: TriageKind,
@@ -89,8 +136,12 @@ export function createArchivedReportProcessor(
           continue;
         }
         if (
-          decodedReport.reportType === 'unknown' ||
-          decodedReport.payload === null
+          decodedReport.payload === null ||
+          (decodedReport.reportType === 'unknown' &&
+            !(
+              message.reportTypeHint === 'tlsrpt' &&
+              decodedReport.payload.format === 'json'
+            ))
         ) {
           await triage(
             'unknown',
@@ -99,6 +150,62 @@ export function createArchivedReportProcessor(
           );
           continue;
         }
+        if (
+          decodedReport.reportType === 'tlsrpt' ||
+          (message.reportTypeHint === 'tlsrpt' &&
+            decodedReport.payload.format === 'json')
+        ) {
+          const parsed = parseTlsRptReport(decodedReport.payload.bytes);
+          if (!parsed.ok || parsed.data === null) {
+            await triage(
+              'malformed',
+              'tlsrpt-parse-failed',
+              parsed.error ?? 'TLS-RPT report parsing failed',
+            );
+            permanentFailure ??= new PermanentQueueFailure(
+              'tlsrpt-parse-failed',
+              parsed.error ?? 'TLS-RPT report parsing failed',
+            );
+            continue;
+          }
+
+          let result: Awaited<ReturnType<typeof writeTlsRptReport>>;
+          try {
+            result = await writeTlsRptReport(options.reports, {
+              tenantId: message.tenantId,
+              r2Key: message.r2Key,
+              receivedAt: message.receivedAt,
+              report: parsed.data,
+            });
+          } catch (error: unknown) {
+            if (!(error instanceof MalformedInput)) throw error;
+            await triage('malformed', error.code, error.message);
+            permanentFailure ??= new PermanentQueueFailure(
+              error.code,
+              error.message,
+            );
+            continue;
+          }
+          if (result.status === 'unmonitored') {
+            await triage(
+              'unmonitored',
+              'unmonitored-domain',
+              `policy domain ${result.policyDomain} is not monitored`,
+            );
+            continue;
+          }
+          logger.info(
+            'storage-write-complete',
+            correlationFromR2Key(message.r2Key),
+            {
+              reportType: 'tlsrpt',
+              outcome: result.status,
+              itemCount: result.failureDetailCount,
+            },
+          );
+          continue;
+        }
+
         if (decodedReport.reportType !== 'dmarc-aggregate') {
           await triage(
             'unsupported',

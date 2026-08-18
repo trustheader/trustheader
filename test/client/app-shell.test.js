@@ -13,6 +13,57 @@ describe('authenticated application shell', () => {
     expect(resolveAppRoute('/domains/example.invalid')).toBe(
       '/domains/:domain',
     );
+    expect(resolveAppRoute('/reports')).toBe('/reports');
+    expect(resolveAppRoute('/assessments')).toBe('/assessments');
+    expect(resolveAppRoute('/sources')).toBe('/sources');
+    expect(resolveAppRoute('/sources/2001%3Adb8%3A%3A1')).toBe(
+      '/sources/:source',
+    );
+    expect(resolveAppRoute('/tls')).toBe('/tls');
+  });
+
+  it('mounts every read surface behind the authenticated SPA shell', () => {
+    for (const [pathname, search] of [
+      ['/reports', '?policyDomain=example.invalid'],
+      ['/assessments', '?policyDomain=example.invalid'],
+      ['/sources', ''],
+      ['/sources/192.0.2.1', ''],
+      ['/tls', '?policyDomain=example.invalid'],
+    ]) {
+      const markup = renderToStaticMarkup(
+        createElement(AppShell, { pathname, search }),
+      );
+
+      expect(markup).toContain('Loading product data');
+      expect(markup).toContain('href="/reports');
+      expect(markup).toContain('href="/assessments');
+      expect(markup).toContain('href="/sources"');
+      expect(markup).toContain('href="/tls');
+    }
+  });
+
+  it('does not query a domain surface without an explicit domain', () => {
+    const markup = renderToStaticMarkup(
+      createElement(AppShell, { pathname: '/reports' }),
+    );
+
+    expect(markup).toContain('Choose a policy domain');
+    expect(markup).toContain('Domain onboarding remains unavailable');
+  });
+
+  it('preserves the selected policy domain across domain-scoped navigation', () => {
+    const markup = renderToStaticMarkup(
+      createElement(AppShell, {
+        pathname: '/reports',
+        search: '?policyDomain=Example.Invalid',
+      }),
+    );
+
+    expect(markup).toContain('href="/reports?policyDomain=Example.Invalid"');
+    expect(markup).toContain(
+      'href="/assessments?policyDomain=Example.Invalid"',
+    );
+    expect(markup).toContain('href="/tls?policyDomain=Example.Invalid"');
   });
 
   it('renders an accessible first-run walkthrough', () => {

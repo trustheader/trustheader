@@ -13,7 +13,7 @@ export interface IngestMessage {
   sha256: string;
 }
 
-export type SchemaGeneration = 'rfc7489' | 'rfc9990';
+export type SchemaGeneration = 'rfc7489' | 'rfc9990' | 'rfc8460';
 
 export interface ParseWarning {
   code: string;

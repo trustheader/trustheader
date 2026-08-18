@@ -45,7 +45,7 @@ it('archives the hostile email stream before enqueueing its pointer-only message
   await handler.email(
     {
       from: 'sender@example.invalid',
-      to: 'recipient@example.invalid',
+      to: 'recipient@reports.example.invalid',
       headers: new Headers({ 'message-id': '<message@example.invalid>' }),
       raw: streamFrom(new TextEncoder().encode('abc')),
       rawSize: 3,
@@ -59,6 +59,7 @@ it('archives the hostile email stream before enqueueing its pointer-only message
           return Promise.resolve();
         },
       },
+      REPORTING_DOMAIN: 'reports.example.invalid',
       DEFAULT_TENANT_ID: 'default',
     },
   );
@@ -74,7 +75,7 @@ it('archives the hostile email stream before enqueueing its pointer-only message
       r2Key: 'raw/unknown/2026-08-17/01K2ABCDEF0123456789ABCDEF.eml',
       reportTypeHint: 'unknown',
       envelopeFrom: 'sender@example.invalid',
-      envelopeTo: 'recipient@example.invalid',
+      envelopeTo: 'recipient@reports.example.invalid',
       messageId: '<message@example.invalid>',
       receivedAt: '2026-08-17T12:34:56.000Z',
       rawSize: 3,

@@ -24,6 +24,7 @@ export interface OperationContext {
 export interface LogFields {
   reportType?: ReportType;
   outcome?: 'accepted' | 'rejected' | 'stored' | 'duplicate' | 'unavailable';
+  mailDisposition?: 'reject' | 'drop' | 'forward';
   httpStatus?: number;
   itemCount?: number;
   dependency?: ExternalDependency;
@@ -91,6 +92,9 @@ function safeFields(fields: LogFields): LogFields {
       ? {}
       : { reportType: fields.reportType }),
     ...(fields.outcome === undefined ? {} : { outcome: fields.outcome }),
+    ...(fields.mailDisposition === undefined
+      ? {}
+      : { mailDisposition: fields.mailDisposition }),
     ...(fields.httpStatus === undefined
       ? {}
       : { httpStatus: fields.httpStatus }),

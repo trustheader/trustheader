@@ -191,6 +191,31 @@ describe('data export validation and boundaries', () => {
     expect(repository.streamExportRows).not.toHaveBeenCalled();
   });
 
+  it('authenticates before reporting a missing export repository', async () => {
+    const configured = dependencies();
+    const missingRepository: ExportHandlerDependencies = {
+      accessEnvironment: configured.accessEnvironment,
+      accessVerification: configured.accessVerification,
+      tenantId: configured.tenantId,
+    };
+    const unauthenticated = await handleDataExport(
+      new Request(
+        'https://dashboard.example.invalid/api/v1/export?resource=reports&format=json',
+      ),
+      missingRepository,
+    );
+    const authenticated = await handleDataExport(
+      authenticatedRequest('resource=reports&format=json'),
+      missingRepository,
+    );
+
+    expect(unauthenticated.status).toBe(401);
+    expect(authenticated.status).toBe(500);
+    await expect(authenticated.json()).resolves.toMatchObject({
+      error: { code: 'configuration-error' },
+    });
+  });
+
   it.each([
     'format=csv',
     'resource=reports',

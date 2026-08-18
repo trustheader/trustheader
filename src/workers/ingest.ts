@@ -5,6 +5,10 @@ import {
   type ArchiveKeyInput,
   type FixedLengthStreamFactory,
 } from '../storage/archive';
+import {
+  isRecipientWithinReportingDomain,
+  isValidEnvelopeAddress,
+} from '../ingest/addressing';
 import { createLogger, createOperationContext } from '../shared/logging';
 import type { IngestMessage } from '../shared/types';
 
@@ -16,6 +20,8 @@ interface IngestEmail {
   headers: Headers;
   raw: ReadableStream<Uint8Array>;
   rawSize: number;
+  setReject?: (reason: string) => void;
+  forward?: (recipient: string) => Promise<unknown>;
 }
 
 interface IngestEnvironment {
@@ -23,6 +29,9 @@ interface IngestEnvironment {
   INGEST_QUEUE: {
     send(message: IngestMessage): Promise<unknown>;
   };
+  REPORTING_DOMAIN?: string;
+  OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
+  OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
   DEFAULT_TENANT_ID: string;
 }
 
@@ -47,6 +56,67 @@ export function createIngestHandler({
     async email(message: IngestEmail, env: IngestEnvironment): Promise<void> {
       const context = createOperationContext();
       const receivedAt = now().toISOString();
+      const reportingDomain = env.REPORTING_DOMAIN;
+      if (reportingDomain === undefined || reportingDomain.trim() === '') {
+        const error = new Error(
+          'REPORTING_DOMAIN is required for email ingest',
+        );
+        logger.error('operation-failed', context, error, {
+          reportType: 'unknown',
+          outcome: 'unavailable',
+        });
+        throw error;
+      }
+
+      if (!isRecipientWithinReportingDomain(message.to, reportingDomain)) {
+        try {
+          const disposition = resolveOutOfScopeDisposition(
+            env.OUT_OF_SCOPE_MAIL_DISPOSITION,
+          );
+          logger.info('request-received', context, {
+            reportType: 'unknown',
+            outcome: 'rejected',
+            itemCount: 1,
+          });
+          logger.warn('request-rejected', context, {
+            reportType: 'unknown',
+            outcome: 'rejected',
+            itemCount: 1,
+            mailDisposition: disposition,
+          });
+          if (disposition === 'drop') return;
+          if (disposition === 'reject') {
+            if (message.setReject === undefined) {
+              throw new Error('Email runtime did not provide setReject()');
+            }
+            message.setReject('recipient is outside the reporting domain');
+            return;
+          }
+
+          const fallback = env.OUT_OF_SCOPE_MAIL_FORWARD_TO?.trim();
+          if (
+            fallback === undefined ||
+            fallback === '' ||
+            !isValidEnvelopeAddress(fallback)
+          ) {
+            throw new Error(
+              'OUT_OF_SCOPE_MAIL_FORWARD_TO must be a valid envelope recipient when forwarding out-of-scope mail',
+            );
+          }
+          if (message.forward === undefined) {
+            throw new Error('Email runtime did not provide forward()');
+          }
+          await message.forward(fallback);
+          return;
+        } catch (error) {
+          logger.error('operation-failed', context, error, {
+            reportType: 'unknown',
+            outcome: 'unavailable',
+          });
+          throw error;
+        }
+      }
+
       logger.info('request-received', context, {
         reportType: 'unknown',
         outcome: 'accepted',
@@ -102,6 +172,24 @@ export function createIngestHandler({
       }
     },
   };
+}
+
+type OutOfScopeMailDisposition = 'reject' | 'drop' | 'forward';
+
+function resolveOutOfScopeDisposition(
+  value: string | undefined,
+): OutOfScopeMailDisposition {
+  const normalized = value?.trim().toLowerCase() ?? 'reject';
+  if (
+    normalized === 'reject' ||
+    normalized === 'drop' ||
+    normalized === 'forward'
+  ) {
+    return normalized;
+  }
+  throw new Error(
+    'OUT_OF_SCOPE_MAIL_DISPOSITION must be reject, drop, or forward',
+  );
 }
 
 export default createIngestHandler() satisfies ExportedHandler<Cloudflare.IngestEnv>;

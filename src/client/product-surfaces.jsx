@@ -1,0 +1,263 @@
+import { useEffect, useState } from 'react';
+
+import AssessmentSurface from '../features/assessments/assessment-surface.jsx';
+import {
+  AlignmentBreakdownView,
+  ReportBrowserView,
+  SourceVolumeView,
+} from '../features/reports/views.js';
+import SourceDrilldown from '../features/sources/source-drilldown.jsx';
+import SourceInventory from '../features/sources/source-inventory.jsx';
+import { TlsRptAnalyticsView } from '../features/tls/analytics-view';
+
+export function ReportSurfacePage({ search = '' }) {
+  const policyDomain = parameter(search, 'policyDomain');
+  const filters = reportFilters(search, policyDomain);
+  const path = policyDomain === null ? null : reportSurfacePath(filters);
+  const state = useSurface(path);
+  if (policyDomain === null) return <DomainSelection surface="reports" />;
+  if (state.status !== 'ready') return <SurfaceState state={state} />;
+  return (
+    <div data-feature="report-surface">
+      <div className="page-heading">
+        <p className="eyebrow">Report evidence</p>
+        <h1>{policyDomain}</h1>
+        <p>
+          Count-weighted source volume, raw authentication and evaluated
+          alignment, and the retained report browser.
+        </p>
+      </div>
+      <SourceVolumeView projection={state.data.sourceVolume} />
+      <AlignmentBreakdownView projection={state.data.alignment} />
+      <ReportBrowserView
+        filters={filters}
+        reports={state.data.reports}
+        triageItems={state.data.triageItems}
+      />
+    </div>
+  );
+}
+
+export function AssessmentSurfacePage({ search = '' }) {
+  const policyDomain = parameter(search, 'policyDomain');
+  const selectedRun = parameter(search, 'runId');
+  const [rangeDays, setRangeDays] = useState(30);
+  const path =
+    policyDomain === null
+      ? null
+      : `/api/v1/assessment-surface?policyDomain=${encodeURIComponent(policyDomain)}&rangeDays=${rangeDays}${selectedRun === null ? '' : `&runId=${encodeURIComponent(selectedRun)}`}`;
+  const state = useSurface(path);
+  if (policyDomain === null) return <DomainSelection surface="assessments" />;
+  if (state.status !== 'ready') return <SurfaceState state={state} />;
+  return (
+    <AssessmentSurface
+      history={state.data.history}
+      detail={state.data.detail}
+      selectorHealth={state.data.selectorHealth}
+      complianceTrend={state.data.complianceTrend}
+      onRangeChange={setRangeDays}
+    />
+  );
+}
+
+export function SourceInventoryPage() {
+  const state = useSurface('/api/v1/sources');
+  const [selectedAsn, setSelectedAsn] = useState('all');
+  if (state.status !== 'ready') return <SurfaceState state={state} />;
+  return (
+    <SourceInventory
+      sources={state.data.sources}
+      truncated={state.data.truncated}
+      selectedAsn={selectedAsn}
+      onAsnChange={setSelectedAsn}
+    />
+  );
+}
+
+export function SourceDrilldownPage({ pathname }) {
+  const encoded = pathname.slice('/sources/'.length);
+  const path =
+    encoded === ''
+      ? null
+      : `/api/v1/sources/${encodeURIComponent(safeDecode(encoded))}`;
+  const state = useSurface(path);
+  if (path === null)
+    return <SurfaceError detail="The source address is missing." />;
+  if (state.status !== 'ready') return <SurfaceState state={state} />;
+  return (
+    <SourceDrilldown
+      data={state.data.source.data}
+      forwarding={state.data.source.forwarding}
+      actionsAvailable={false}
+    />
+  );
+}
+
+export function TlsSurfacePage({ search = '' }) {
+  const policyDomain = parameter(search, 'policyDomain');
+  const [rangeDays, setRangeDays] = useState(30);
+  const path =
+    policyDomain === null
+      ? null
+      : `/api/v1/tls?policyDomain=${encodeURIComponent(policyDomain)}&rangeDays=${rangeDays}`;
+  const state = useSurface(path);
+  if (policyDomain === null) return <DomainSelection surface="TLS reporting" />;
+  if (state.status !== 'ready') return <SurfaceState state={state} />;
+  return (
+    <div data-feature="tls-surface">
+      <label>
+        Reporting range{' '}
+        <select
+          value={rangeDays}
+          onChange={(event) => setRangeDays(Number(event.target.value))}
+        >
+          <option value="7">7 days</option>
+          <option value="30">30 days</option>
+          <option value="90">90 days</option>
+        </select>
+      </label>
+      <TlsRptAnalyticsView analytics={state.data.analytics} />
+    </div>
+  );
+}
+
+function useSurface(path) {
+  const [state, setState] = useState({
+    status: path === null ? 'idle' : 'loading',
+  });
+  useEffect(() => {
+    if (path === null) {
+      setState({ status: 'idle' });
+      return undefined;
+    }
+    const controller = new globalThis.AbortController();
+    let ignore = false;
+    setState({ status: 'loading' });
+    void globalThis
+      .fetch(path, {
+        headers: { accept: 'application/json' },
+        signal: controller.signal,
+      })
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok || body?.status !== 'ok') {
+          throw new Error(
+            body?.error?.message ??
+              `The request failed with ${response.status}.`,
+          );
+        }
+        if (!ignore) setState({ status: 'ready', data: body.data });
+      })
+      .catch((error) => {
+        if (ignore || error?.name === 'AbortError') return;
+        setState({
+          status: 'error',
+          detail:
+            error instanceof Error
+              ? error.message
+              : 'The surface could not be loaded.',
+        });
+      });
+    return () => {
+      ignore = true;
+      controller.abort();
+    };
+  }, [path]);
+  return state;
+}
+
+function SurfaceState({ state }) {
+  return state.status === 'error' ? (
+    <SurfaceError detail={state.detail} />
+  ) : (
+    <section className="empty-state" aria-live="polite">
+      <h1>Loading product data</h1>
+      <p>The authenticated view is reading tenant-scoped data.</p>
+    </section>
+  );
+}
+
+function SurfaceError({ detail }) {
+  return (
+    <section className="empty-state" role="alert">
+      <h1>This view could not be loaded</h1>
+      <p>{detail}</p>
+    </section>
+  );
+}
+
+function DomainSelection({ surface }) {
+  return (
+    <section className="empty-state">
+      <h1>Choose a policy domain</h1>
+      <p>
+        Open this {surface} view with a validated <code>policyDomain</code>{' '}
+        query parameter. Domain onboarding remains unavailable until its API and
+        DNS-verification contract is frozen.
+      </p>
+      <a className="button" href="/domains">
+        Review domain setup
+      </a>
+    </section>
+  );
+}
+
+function parameter(search, name) {
+  const values = new globalThis.URLSearchParams(search).getAll(name);
+  if (values.length !== 1) return null;
+  const value = values[0]?.trim();
+  return value ? value : null;
+}
+
+function reportFilters(search, policyDomain) {
+  const parameters = new globalThis.URLSearchParams(search);
+  const reporter = singleOptional(parameters, 'reporter');
+  const reportType = singleOptional(parameters, 'reportType');
+  const periodStart = dateEpoch(singleOptional(parameters, 'periodStart'));
+  const periodEndValue = singleOptional(parameters, 'periodEnd');
+  const periodEnd =
+    periodEndValue === null ? undefined : dateEpoch(periodEndValue, 86_399);
+  return {
+    policyDomain,
+    ...(reporter === null ? {} : { reporter }),
+    ...(reportType === null ? {} : { reportType }),
+    ...(periodStart === undefined ? {} : { periodStart }),
+    ...(periodEnd === undefined ? {} : { periodEnd }),
+  };
+}
+
+function reportSurfacePath(filters) {
+  const parameters = new globalThis.URLSearchParams({
+    policyDomain: filters.policyDomain,
+  });
+  for (const key of ['reporter', 'reportType', 'periodStart', 'periodEnd']) {
+    const value = filters[key];
+    if (value !== undefined && value !== null) {
+      parameters.set(key, String(value));
+    }
+  }
+  return `/api/v1/report-surface?${parameters.toString()}`;
+}
+
+function singleOptional(parameters, name) {
+  const values = parameters.getAll(name);
+  if (values.length !== 1) return null;
+  const value = values[0]?.trim();
+  return value ? value : null;
+}
+
+function dateEpoch(value, offsetSeconds = 0) {
+  if (value === null || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return undefined;
+  const milliseconds = globalThis.Date.parse(`${value}T00:00:00.000Z`);
+  return globalThis.Number.isFinite(milliseconds)
+    ? Math.floor(milliseconds / 1_000) + offsetSeconds
+    : undefined;
+}
+
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return '';
+  }
+}

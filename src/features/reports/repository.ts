@@ -1,0 +1,612 @@
+import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
+import type { ReportType } from '../../shared/types';
+import type {
+  AlignmentObservation,
+  RawDkimResult,
+  RawSpfResult,
+  ReportArchiveReference,
+  ReportBrowserItem,
+  ReportBrowserQuery,
+  ReportsFeatureRepository,
+  SourceVolumeProjection,
+  TriageBrowserItem,
+} from './models';
+
+const sourceVolumeSql = `
+  WITH source_totals AS (
+    SELECT
+      d.tenant_id,
+      d.source_ip,
+      MAX(COALESCE(s.as_org, s.provider_key)) AS provider_name,
+      SUM(d.count) AS total_messages,
+      SUM(CASE
+        WHEN lower(d.dkim_evaluated) = 'pass'
+          OR lower(d.spf_evaluated) = 'pass'
+        THEN d.count ELSE 0 END) AS pass_messages,
+      SUM(CASE
+        WHEN lower(d.dkim_evaluated) = 'fail'
+          AND lower(d.spf_evaluated) = 'fail'
+        THEN d.count ELSE 0 END) AS fail_messages,
+      SUM(CASE
+        WHEN lower(d.dkim_evaluated) != 'pass'
+          AND lower(d.spf_evaluated) != 'pass'
+          AND NOT (
+            lower(d.dkim_evaluated) = 'fail'
+            AND lower(d.spf_evaluated) = 'fail'
+          )
+        THEN d.count ELSE 0 END) AS unknown_messages
+    FROM dmarc_row d
+    INNER JOIN report r
+      ON r.tenant_id = d.tenant_id AND r.id = d.report_id
+    LEFT JOIN source s
+      ON s.tenant_id = d.tenant_id AND s.ip = d.source_ip
+    WHERE d.tenant_id = ? AND r.tenant_id = ? AND r.policy_domain = ?
+    GROUP BY d.tenant_id, d.source_ip
+  ), ranked AS (
+    SELECT
+      *,
+      ROW_NUMBER() OVER (
+        ORDER BY total_messages DESC, source_ip ASC
+      ) AS source_rank,
+      COUNT(*) OVER () AS source_count,
+      SUM(total_messages) OVER () AS all_messages,
+      SUM(pass_messages) OVER () AS all_pass_messages,
+      SUM(fail_messages) OVER () AS all_fail_messages,
+      SUM(unknown_messages) OVER () AS all_unknown_messages
+    FROM source_totals
+  )
+  SELECT * FROM ranked
+  WHERE source_rank <= ?
+  ORDER BY source_rank
+`;
+
+const alignmentRowsSql = `
+  SELECT
+    d.tenant_id, d.id, d.source_ip, d.count, d.header_from,
+    d.dkim_evaluated, d.spf_evaluated
+  FROM dmarc_row d
+  INNER JOIN report r
+    ON r.tenant_id = d.tenant_id AND r.id = d.report_id
+  WHERE d.tenant_id = ? AND r.tenant_id = ? AND r.policy_domain = ?
+  ORDER BY r.period_end DESC, d.count DESC, d.id DESC
+  LIMIT ?
+`;
+
+const triageBrowserSql = `
+  SELECT
+    tenant_id, id, report_type_hint, detected_report_type, kind,
+    received_at, error_code, error_detail, reprocess_status
+  FROM ingest_triage
+  WHERE tenant_id = ? AND reprocess_status != 'resolved'
+  ORDER BY last_seen_at DESC, id DESC
+  LIMIT ?
+`;
+
+const reportArchiveSql = `
+  SELECT tenant_id, id, report_type, r2_key
+  FROM report
+  WHERE tenant_id = ? AND id = ?
+`;
+
+export function createD1ReportsFeatureRepository(
+  database: TenantDatabase,
+): ReportsFeatureRepository {
+  return {
+    async getSourceVolume(tenantId, policyDomain, maxRows) {
+      const tenant = requiredTenantId(tenantId);
+      const domain = requiredPolicyDomain(policyDomain);
+      const limit = requiredLimit(maxRows);
+      const result = await query(
+        database,
+        tenant,
+        sourceVolumeSql,
+        tenant,
+        domain,
+        limit,
+      );
+      return sourceVolumeFromRows(result.results, tenant);
+    },
+
+    async listAlignmentObservations(tenantId, policyDomain, limit) {
+      const tenant = requiredTenantId(tenantId);
+      const domain = requiredPolicyDomain(policyDomain);
+      const pageSize = requiredLimit(limit);
+      const result = await query(
+        database,
+        tenant,
+        alignmentRowsSql,
+        tenant,
+        domain,
+        pageSize,
+      );
+      const baseRows = result.results.map((row) =>
+        alignmentBaseFromRow(row, tenant),
+      );
+      if (baseRows.length === 0) return [];
+
+      const ids = baseRows.map(({ id }) => id);
+      const placeholders = ids.map(() => '?').join(', ');
+      const dkimResult = await query(
+        database,
+        tenant,
+        `SELECT tenant_id, dmarc_row_id, domain, selector, result, human_result
+         FROM dmarc_auth_dkim
+         WHERE tenant_id = ? AND dmarc_row_id IN (${placeholders})
+         ORDER BY dmarc_row_id, domain, selector`,
+        ...ids,
+      );
+      const spfResult = await query(
+        database,
+        tenant,
+        `SELECT tenant_id, dmarc_row_id, domain, scope, result
+         FROM dmarc_auth_spf
+         WHERE tenant_id = ? AND dmarc_row_id IN (${placeholders})
+         ORDER BY dmarc_row_id, domain, scope`,
+        ...ids,
+      );
+      const dkimByRow = collectDkim(dkimResult.results, tenant, ids);
+      const spfByRow = collectSpf(spfResult.results, tenant, ids);
+      return baseRows.map((row) => ({
+        ...row,
+        rawDkim: dkimByRow.get(row.id) ?? [],
+        rawSpf: spfByRow.get(row.id) ?? [],
+      }));
+    },
+
+    async listReportBrowserItems(tenantId, filters) {
+      const tenant = requiredTenantId(tenantId);
+      const browserQuery = buildReportBrowserQuery(filters);
+      const result = await query(
+        database,
+        tenant,
+        browserQuery.sql,
+        ...browserQuery.values,
+      );
+      return result.results.map((row) => reportBrowserFromRow(row, tenant));
+    },
+
+    async listTriageBrowserItems(tenantId, limit) {
+      const tenant = requiredTenantId(tenantId);
+      const result = await query(
+        database,
+        tenant,
+        triageBrowserSql,
+        requiredLimit(limit),
+      );
+      return result.results.map((row) => triageBrowserFromRow(row, tenant));
+    },
+
+    async findReportArchiveReference(tenantId, reportId) {
+      const tenant = requiredTenantId(tenantId);
+      if (!Number.isSafeInteger(reportId) || reportId < 1) {
+        throw new Error('reportId must be a positive safe integer');
+      }
+      assertTenantScopedSql(reportArchiveSql);
+      const row = await database
+        .prepare(reportArchiveSql)
+        .bind(tenant, reportId)
+        .first();
+      return row === null ? null : archiveReferenceFromRow(row, tenant);
+    },
+  };
+}
+
+function buildReportBrowserQuery(filters: ReportBrowserQuery): {
+  readonly sql: string;
+  readonly values: readonly unknown[];
+} {
+  const predicates = ['tenant_id = ?', 'policy_domain = ?'];
+  const values: unknown[] = [requiredPolicyDomain(filters.policyDomain)];
+  const reporter = filters.reporter?.trim().toLowerCase();
+  if (reporter !== undefined && reporter.length > 0) {
+    predicates.push("lower(COALESCE(reporter_org, '')) LIKE ? ESCAPE '~'");
+    values.push(`%${escapeLike(reporter)}%`);
+  }
+  if (filters.reportType !== undefined) {
+    if (!isReportType(filters.reportType)) {
+      throw new Error('reportType is invalid');
+    }
+    predicates.push('report_type = ?');
+    values.push(filters.reportType);
+  }
+  const periodStart = optionalEpoch(filters.periodStart, 'periodStart');
+  const periodEnd = optionalEpoch(filters.periodEnd, 'periodEnd');
+  if (
+    periodStart !== undefined &&
+    periodEnd !== undefined &&
+    periodStart > periodEnd
+  ) {
+    throw new Error('periodStart must not be after periodEnd');
+  }
+  if (periodStart !== undefined) {
+    predicates.push('period_end >= ?');
+    values.push(periodStart);
+  }
+  if (periodEnd !== undefined) {
+    predicates.push('period_start <= ?');
+    values.push(periodEnd);
+  }
+  values.push(requiredLimit(filters.limit));
+  return {
+    sql: `
+      SELECT
+        tenant_id, id, report_type, reporter_org, policy_domain,
+        period_start, period_end, received_at, record_count
+      FROM report
+      WHERE ${predicates.join(' AND ')}
+      ORDER BY received_at DESC, id DESC
+      LIMIT ?
+    `,
+    values,
+  };
+}
+
+function optionalEpoch(value: number | undefined, field: string) {
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${field} must be a non-negative safe integer`);
+  }
+  return value;
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[~%_]/gu, (character) => `~${character}`);
+}
+
+function sourceVolumeFromRows(
+  values: readonly unknown[],
+  tenantId: string,
+): SourceVolumeProjection {
+  const rows = values.map((value) => sourceVolumeRow(value, tenantId));
+  if (rows.length === 0) return { rows: [], longTail: null };
+  const first = rows[0];
+  if (first === undefined) return { rows: [], longTail: null };
+  const visibleMessages = rows.reduce(
+    (total, row) => total + row.view.totalMessages,
+    0,
+  );
+  const visiblePass = rows.reduce(
+    (total, row) => total + row.view.passMessages,
+    0,
+  );
+  const visibleFail = rows.reduce(
+    (total, row) => total + row.view.failMessages,
+    0,
+  );
+  const visibleUnknown = rows.reduce(
+    (total, row) => total + row.view.unknownMessages,
+    0,
+  );
+  const hiddenSourceCount = first.sourceCount - rows.length;
+  if (
+    hiddenSourceCount < 0 ||
+    first.allPassMessages + first.allFailMessages + first.allUnknownMessages !==
+      first.allMessages ||
+    visibleMessages > first.allMessages ||
+    visiblePass > first.allPassMessages ||
+    visibleFail > first.allFailMessages ||
+    visibleUnknown > first.allUnknownMessages ||
+    rows.some(
+      (row) =>
+        row.sourceCount !== first.sourceCount ||
+        row.allMessages !== first.allMessages ||
+        row.allPassMessages !== first.allPassMessages ||
+        row.allFailMessages !== first.allFailMessages ||
+        row.allUnknownMessages !== first.allUnknownMessages,
+    )
+  ) {
+    throw new Error('Source volume query returned inconsistent window totals');
+  }
+  return {
+    rows: rows.map(({ view }) => view),
+    longTail:
+      hiddenSourceCount <= 0
+        ? null
+        : {
+            sourceCount: hiddenSourceCount,
+            totalMessages: first.allMessages - visibleMessages,
+            passMessages: first.allPassMessages - visiblePass,
+            failMessages: first.allFailMessages - visibleFail,
+            unknownMessages: first.allUnknownMessages - visibleUnknown,
+          },
+  };
+}
+
+function sourceVolumeRow(value: unknown, tenantId: string) {
+  const row = tenantRow(value, tenantId, 'Source volume');
+  const sourceIp = stringField(row, 'source_ip');
+  const providerName = nullableStringField(row, 'provider_name');
+  const totalMessages = nonNegativeInteger(row, 'total_messages');
+  const passMessages = nonNegativeInteger(row, 'pass_messages');
+  const failMessages = nonNegativeInteger(row, 'fail_messages');
+  const unknownMessages = nonNegativeInteger(row, 'unknown_messages');
+  const sourceCount = nonNegativeInteger(row, 'source_count');
+  const allMessages = nonNegativeInteger(row, 'all_messages');
+  const allPassMessages = nonNegativeInteger(row, 'all_pass_messages');
+  const allFailMessages = nonNegativeInteger(row, 'all_fail_messages');
+  const allUnknownMessages = nonNegativeInteger(row, 'all_unknown_messages');
+  nonNegativeInteger(row, 'source_rank');
+  if (passMessages + failMessages + unknownMessages !== totalMessages) {
+    throw new Error('Source volume query returned inconsistent totals');
+  }
+  return {
+    view: {
+      sourceIp,
+      providerName,
+      totalMessages,
+      passMessages,
+      failMessages,
+      unknownMessages,
+      alignedPassRate:
+        passMessages + failMessages === 0
+          ? null
+          : (passMessages / (passMessages + failMessages)) * 100,
+      sourceHref: null,
+    },
+    sourceCount,
+    allMessages,
+    allPassMessages,
+    allFailMessages,
+    allUnknownMessages,
+  };
+}
+
+function alignmentBaseFromRow(
+  value: unknown,
+  tenantId: string,
+): Omit<AlignmentObservation, 'rawDkim' | 'rawSpf'> {
+  const row = tenantRow(value, tenantId, 'Alignment');
+  return {
+    id: positiveInteger(row, 'id'),
+    sourceIp: stringField(row, 'source_ip'),
+    count: nonNegativeInteger(row, 'count'),
+    headerFrom: stringField(row, 'header_from'),
+    dkimEvaluated: stringField(row, 'dkim_evaluated'),
+    spfEvaluated: stringField(row, 'spf_evaluated'),
+  };
+}
+
+function collectDkim(
+  values: readonly unknown[],
+  tenantId: string,
+  allowedIds: readonly number[],
+): ReadonlyMap<number, readonly RawDkimResult[]> {
+  const result = new Map<number, RawDkimResult[]>();
+  for (const value of values) {
+    const row = tenantRow(value, tenantId, 'DKIM authentication');
+    const id = positiveInteger(row, 'dmarc_row_id');
+    if (!allowedIds.includes(id))
+      throw new Error('DKIM row crossed its parent boundary');
+    const current = result.get(id) ?? [];
+    current.push({
+      domain: nullableStringField(row, 'domain'),
+      selector: nullableStringField(row, 'selector'),
+      result: stringField(row, 'result'),
+      humanResult: nullableStringField(row, 'human_result'),
+    });
+    result.set(id, current);
+  }
+  return result;
+}
+
+function collectSpf(
+  values: readonly unknown[],
+  tenantId: string,
+  allowedIds: readonly number[],
+): ReadonlyMap<number, readonly RawSpfResult[]> {
+  const result = new Map<number, RawSpfResult[]>();
+  for (const value of values) {
+    const row = tenantRow(value, tenantId, 'SPF authentication');
+    const id = positiveInteger(row, 'dmarc_row_id');
+    if (!allowedIds.includes(id))
+      throw new Error('SPF row crossed its parent boundary');
+    const current = result.get(id) ?? [];
+    current.push({
+      domain: nullableStringField(row, 'domain'),
+      scope: stringField(row, 'scope'),
+      result: stringField(row, 'result'),
+    });
+    result.set(id, current);
+  }
+  return result;
+}
+
+function reportBrowserFromRow(
+  value: unknown,
+  tenantId: string,
+): ReportBrowserItem {
+  const row = tenantRow(value, tenantId, 'Report browser');
+  const reportType = reportTypeField(row, 'report_type');
+  return {
+    id: positiveInteger(row, 'id'),
+    reportType,
+    reporterName: nullableStringField(row, 'reporter_org'),
+    policyDomain: stringField(row, 'policy_domain'),
+    periodStart: nonNegativeInteger(row, 'period_start'),
+    periodEnd: nonNegativeInteger(row, 'period_end'),
+    receivedAt: stringField(row, 'received_at'),
+    recordCount: nonNegativeInteger(row, 'record_count'),
+    warnings: {
+      state: 'unavailable',
+      items: [],
+      detail: 'Parse warnings are not persisted by the applied report schema.',
+    },
+    authenticity: {
+      state: 'unknown',
+      label: 'Not recorded',
+      detail: 'The applied report schema has no persisted authenticity result.',
+    },
+    archive: {
+      state: 'unavailable',
+      downloadHref: null,
+      detail: 'No authenticated raw-archive download route is frozen.',
+    },
+  };
+}
+
+function triageBrowserFromRow(
+  value: unknown,
+  tenantId: string,
+): TriageBrowserItem {
+  const row = tenantRow(value, tenantId, 'Triage browser');
+  const kind = stringField(row, 'kind');
+  const reprocessStatus = stringField(row, 'reprocess_status');
+  if (!isTriageKind(kind) || !isReprocessStatus(reprocessStatus)) {
+    throw new Error('Triage browser query returned an invalid row');
+  }
+  return {
+    id: positiveInteger(row, 'id'),
+    reportTypeHint: reportTypeField(row, 'report_type_hint'),
+    detectedReportType: nullableReportTypeField(row, 'detected_report_type'),
+    kind,
+    receivedAt: stringField(row, 'received_at'),
+    errorCode: stringField(row, 'error_code'),
+    errorDetail: stringField(row, 'error_detail'),
+    reprocessStatus,
+  };
+}
+
+function archiveReferenceFromRow(
+  value: unknown,
+  tenantId: string,
+): ReportArchiveReference {
+  const row = tenantRow(value, tenantId, 'Report archive');
+  return {
+    reportId: positiveInteger(row, 'id'),
+    reportType: reportTypeField(row, 'report_type'),
+    r2Key: stringField(row, 'r2_key'),
+  };
+}
+
+async function query(
+  database: TenantDatabase,
+  tenantId: string,
+  sql: string,
+  ...values: unknown[]
+): Promise<{ results: unknown[] }> {
+  assertTenantScopedSql(sql);
+  return database
+    .prepare(sql)
+    .bind(tenantId, ...values)
+    .all();
+}
+
+function requiredTenantId(value: string): string {
+  const tenantId = value.trim();
+  if (tenantId.length === 0) throw new Error('tenantId is required');
+  return tenantId;
+}
+
+function requiredPolicyDomain(value: string): string {
+  const policyDomain = value.trim().toLowerCase();
+  if (policyDomain.length === 0) throw new Error('policyDomain is required');
+  return policyDomain;
+}
+
+function requiredLimit(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 100) {
+    throw new Error('limit must be a safe integer from 1 through 100');
+  }
+  return value;
+}
+
+function tenantRow(
+  value: unknown,
+  tenantId: string,
+  label: string,
+): Record<string, unknown> {
+  if (!isRecord(value) || value.tenant_id !== tenantId) {
+    throw new Error(`${label} query crossed its tenant boundary`);
+  }
+  return value;
+}
+
+function stringField(row: Record<string, unknown>, field: string): string {
+  const value = row[field];
+  if (typeof value !== 'string') throw new Error(`Invalid ${field}`);
+  return value;
+}
+
+function nullableStringField(
+  row: Record<string, unknown>,
+  field: string,
+): string | null {
+  const value = row[field];
+  if (value !== null && typeof value !== 'string') {
+    throw new Error(`Invalid ${field}`);
+  }
+  return value;
+}
+
+function positiveInteger(row: Record<string, unknown>, field: string): number {
+  const value = nonNegativeInteger(row, field);
+  if (value < 1) throw new Error(`Invalid ${field}`);
+  return value;
+}
+
+function nonNegativeInteger(
+  row: Record<string, unknown>,
+  field: string,
+): number {
+  const value = row[field];
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Invalid ${field}`);
+  }
+  return value;
+}
+
+function reportTypeField(
+  row: Record<string, unknown>,
+  field: string,
+): ReportType {
+  const value = row[field];
+  if (!isReportType(value)) throw new Error(`Invalid ${field}`);
+  return value;
+}
+
+function nullableReportTypeField(
+  row: Record<string, unknown>,
+  field: string,
+): ReportType | null {
+  const value = row[field];
+  if (value !== null && !isReportType(value))
+    throw new Error(`Invalid ${field}`);
+  return value;
+}
+
+function isReportType(value: unknown): value is ReportType {
+  return (
+    value === 'dmarc-aggregate' ||
+    value === 'dmarc-failure' ||
+    value === 'tlsrpt' ||
+    value === 'unknown'
+  );
+}
+
+function isTriageKind(value: string): value is TriageBrowserItem['kind'] {
+  return (
+    value === 'unknown' ||
+    value === 'malformed' ||
+    value === 'unmonitored' ||
+    value === 'unsupported' ||
+    value === 'archive-missing' ||
+    value === 'rollup-overflow' ||
+    value === 'rollup-failed' ||
+    value === 'dead-letter'
+  );
+}
+
+function isReprocessStatus(
+  value: string,
+): value is TriageBrowserItem['reprocessStatus'] {
+  return (
+    value === 'pending' ||
+    value === 'requested' ||
+    value === 'processing' ||
+    value === 'resolved'
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

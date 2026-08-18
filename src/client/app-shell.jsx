@@ -1,6 +1,13 @@
 import { useState } from 'react';
 
 import { resolveAppRoute } from './routes';
+import {
+  AssessmentSurfacePage,
+  ReportSurfacePage,
+  SourceDrilldownPage,
+  SourceInventoryPage,
+  TlsSurfacePage,
+} from './product-surfaces.jsx';
 
 const modeDetails = {
   central: {
@@ -15,12 +22,13 @@ const modeDetails = {
   },
 };
 
-export default function AppShell({ pathname = '/' }) {
+export default function AppShell({ pathname = '/', search = '' }) {
   const [theme, setTheme] = useState('system');
   const [draftDomain, setDraftDomain] = useState('');
   const [ingestMode, setIngestMode] = useState('central');
   const [previewNotice, setPreviewNotice] = useState('');
   const route = resolveAppRoute(pathname);
+  const policyDomain = selectedPolicyDomain(search);
 
   return (
     <div className="app" data-theme={theme === 'system' ? undefined : theme}>
@@ -62,9 +70,30 @@ export default function AppShell({ pathname = '/' }) {
           >
             Domains
           </a>
-          <span className="nav-disabled">
-            Reports <span className="nav-coming-soon">Soon</span>
-          </span>
+          <a
+            aria-current={route === '/reports' ? 'page' : undefined}
+            href={domainSurfaceHref('/reports', policyDomain)}
+          >
+            Reports
+          </a>
+          <a
+            aria-current={route === '/assessments' ? 'page' : undefined}
+            href={domainSurfaceHref('/assessments', policyDomain)}
+          >
+            Assessments
+          </a>
+          <a
+            aria-current={route.startsWith('/sources') ? 'page' : undefined}
+            href="/sources"
+          >
+            Sources
+          </a>
+          <a
+            aria-current={route === '/tls' ? 'page' : undefined}
+            href={domainSurfaceHref('/tls', policyDomain)}
+          >
+            TLS delivery
+          </a>
         </nav>
 
         <main id="main-content" className="main-content" tabIndex="-1">
@@ -85,10 +114,32 @@ export default function AppShell({ pathname = '/' }) {
               previewNotice={previewNotice}
             />
           ) : null}
+          {route === '/reports' ? <ReportSurfacePage search={search} /> : null}
+          {route === '/assessments' ? (
+            <AssessmentSurfacePage search={search} />
+          ) : null}
+          {route === '/sources' ? <SourceInventoryPage /> : null}
+          {route === '/sources/:source' ? (
+            <SourceDrilldownPage pathname={pathname} />
+          ) : null}
+          {route === '/tls' ? <TlsSurfacePage search={search} /> : null}
         </main>
       </div>
     </div>
   );
+}
+
+function selectedPolicyDomain(search) {
+  const values = new globalThis.URLSearchParams(search).getAll('policyDomain');
+  if (values.length !== 1) return null;
+  const value = values[0]?.trim();
+  return value ? value : null;
+}
+
+function domainSurfaceHref(path, policyDomain) {
+  return policyDomain === null
+    ? path
+    : `${path}?policyDomain=${encodeURIComponent(policyDomain)}`;
 }
 
 function FirstRun() {

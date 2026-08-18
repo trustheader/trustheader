@@ -4,6 +4,7 @@ import {
   createCentralReportAddress,
   createExternalAuthorizationRecord,
   generateReportToken,
+  isRecipientWithinReportingDomain,
   resolveIngestAddress,
   type IngestAddressRoute,
 } from '../../src/ingest/addressing';
@@ -18,6 +19,22 @@ const centralRoute: IngestAddressRoute = {
 };
 
 describe('ingest addressing', () => {
+  it.each([
+    ['TOKEN@REPORTS.EXAMPLE.', 'reports.example', true],
+    ['token@tenant.reports.example', 'reports.example', true],
+    ['token@example', 'reports.example', false],
+    ['token@notifications.example', 'reports.example', false],
+    ['', 'reports.example', false],
+    ['not-an-address', 'reports.example', false],
+  ])(
+    'classifies envelope recipient %s against %s',
+    (recipient, reportingDomain, expected) => {
+      expect(isRecipientWithinReportingDomain(recipient, reportingDomain)).toBe(
+        expected,
+      );
+    },
+  );
+
   it('generates an email-safe report token with 192 bits of randomness', () => {
     const generated = generateReportToken((bytes) => {
       bytes.forEach((_, index) => {

@@ -11,6 +11,9 @@ if (root === null) throw new Error('Application root is missing.');
 
 createRoot(root).render(
   <StrictMode>
-    <AppShell pathname={globalThis.location.pathname} />
+    <AppShell
+      pathname={globalThis.location.pathname}
+      search={globalThis.location.search}
+    />
   </StrictMode>,
 );

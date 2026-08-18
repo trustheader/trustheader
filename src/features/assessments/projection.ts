@@ -1,0 +1,475 @@
+import type {
+  ApiAssessmentRun,
+  ApiAssessmentRunSummary,
+} from '../../api/repository';
+import {
+  buildComplianceTrend,
+  type ComplianceTrendRangeDays,
+  type ComplianceTrendRow,
+} from '../../analytics/compliance-trend';
+import type { CheckCatalogueEntry } from '../../assessment/catalogue';
+import {
+  DKIM_SELECTOR_CATALOGUE,
+  type DkimSelectorSweepHit,
+} from '../../assessment/checks/dkim/selector-sweep';
+import { scoreFindings } from '../../assessment/scoring';
+import type { Finding } from '../../shared/types';
+import type { SelectorPassRateBucketRow } from './repository';
+import type {
+  AssessmentCatalogueView,
+  AssessmentDetailView,
+  AssessmentFindingCategory,
+  AssessmentFindingGroup,
+  AssessmentFindingSeverity,
+  AssessmentFindingView,
+  AssessmentHistoryItem,
+  ComplianceTrendResponse,
+  SelectorDiscoverySource,
+  SelectorDnsState,
+  SelectorAssessmentInput,
+  SelectorHealthItem,
+  SelectorHealthResponse,
+  SelectorKeyStrength,
+  SelectorPassRatePoint,
+} from './types';
+
+const severityOrder: Readonly<Record<AssessmentFindingSeverity, number>> = {
+  critical: 0,
+  warn: 1,
+  info: 2,
+};
+
+const statusOrder = {
+  fail: 0,
+  error: 1,
+  warn: 2,
+  skipped: 3,
+  info: 4,
+  pass: 5,
+} as const;
+
+export function projectAssessmentHistory(
+  runs: readonly ApiAssessmentRunSummary[],
+): readonly AssessmentHistoryItem[] {
+  return Object.freeze(
+    runs.map((run, index) => {
+      const previous = runs[index + 1];
+      return Object.freeze({
+        runId: run.id,
+        policyDomain: run.policyDomain,
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+        score: run.score,
+        grade: run.grade,
+        outcome: run.outcome,
+        errorCode: run.errorCode,
+        scoreChange:
+          run.score === null ||
+          previous?.score === null ||
+          previous === undefined
+            ? null
+            : round(run.score - previous.score),
+      });
+    }),
+  );
+}
+
+export function projectAssessmentDetail(
+  run: ApiAssessmentRun,
+  catalogue: readonly CheckCatalogueEntry[],
+): AssessmentDetailView {
+  const catalogueById = new Map(catalogue.map((entry) => [entry.id, entry]));
+  const findings = run.findings.map((finding) => {
+    const entry = catalogueById.get(finding.checkId);
+    const category = entry?.category ?? categoryFromCheckId(finding.checkId);
+    return Object.freeze({
+      checkId: finding.checkId,
+      category,
+      title: entry?.title ?? finding.checkId,
+      status: finding.status,
+      severity: finding.severity,
+      observed: finding.observed,
+      expected: finding.expected,
+      detail: finding.detail,
+      skipReason:
+        finding.status === 'skipped'
+          ? (finding.detail ?? 'No skip reason was recorded.')
+          : null,
+      remediation:
+        entry?.remediation ??
+        'No remediation is available because this historical check is not present in the current catalogue.',
+      catalogueAnchor: catalogueAnchor(finding.checkId),
+    } satisfies AssessmentFindingView);
+  });
+  const groups = groupFindings(findings);
+  const weighted = run.findings.map((finding) => ({
+    finding: finding satisfies Finding,
+    severity: finding.severity,
+  }));
+  const derivedScore = scoreFindings(weighted);
+
+  return Object.freeze({
+    runId: run.id,
+    policyDomain: run.policyDomain,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    outcome: run.outcome,
+    errorCode: run.errorCode,
+    score: Object.freeze({
+      recordedScore: run.score,
+      derivedScore: derivedScore.score,
+      grade: derivedScore.grade ?? run.grade,
+      earnedWeight: derivedScore.earnedWeight,
+      availableWeight: derivedScore.availableWeight,
+      skippedCount: derivedScore.components.filter(
+        (component) => !component.included,
+      ).length,
+      components: Object.freeze(
+        derivedScore.components.map((component) =>
+          Object.freeze({
+            checkId: component.checkId,
+            status: component.status,
+            severity: component.severity,
+            weight: component.weight,
+            earnedWeight: component.earnedWeight,
+            included: component.included,
+          }),
+        ),
+      ),
+    }),
+    groups,
+    catalogue: Object.freeze(
+      findings.map((finding) =>
+        catalogueView(finding, catalogueById.get(finding.checkId)),
+      ),
+    ),
+  });
+}
+
+export function projectSelectorHealth(
+  policyDomain: string,
+  rows: readonly SelectorPassRateBucketRow[],
+  assessments: readonly SelectorAssessmentInput[] = [],
+  catalogueHits: readonly DkimSelectorSweepHit[] = [],
+): SelectorHealthResponse {
+  const domain = requiredDomain(policyDomain);
+  const bySelector = new Map<string, MutableSelector>();
+  for (const row of rows) {
+    const selector = requiredSelector(row.selector);
+    const state = selectorState(bySelector, selector);
+    state.discoverySources.add('report-observed');
+    state.sourceIps.add(row.sourceIp);
+    state.firstSeen = minimum(state.firstSeen, row.firstSeen);
+    state.lastSeen = maximum(state.lastSeen, row.lastSeen);
+    addCounts(state, row.passMessages, row.totalMessages);
+    const bucket = state.history.get(row.bucketDate) ?? {
+      passMessages: 0,
+      totalMessages: 0,
+    };
+    addCounts(bucket, row.passMessages, row.totalMessages);
+    state.history.set(row.bucketDate, bucket);
+  }
+
+  const assessmentsBySelector = new Map<string, SelectorAssessmentInput>();
+  for (const assessment of assessments) {
+    if (requiredDomain(assessment.domain) !== domain) {
+      throw new Error('Selector assessment crossed its policy-domain boundary');
+    }
+    const selector = requiredSelector(assessment.selector);
+    assessmentsBySelector.set(selector, assessment);
+    const state = selectorState(bySelector, selector);
+    state.discoverySources.add('report-observed');
+    for (const sourceIp of assessment.sourceIps) state.sourceIps.add(sourceIp);
+    state.firstSeen = minimum(state.firstSeen, assessment.firstSeen);
+    state.lastSeen = maximum(state.lastSeen, assessment.lastSeen);
+  }
+
+  const catalogueHitsBySelector = new Map<string, DkimSelectorSweepHit>();
+  for (const hit of catalogueHits) {
+    const selector = requiredSelector(hit.selector);
+    if (hit.dnsName !== `${selector}._domainkey.${domain}`) {
+      throw new Error(
+        'Selector catalogue result crossed its policy-domain boundary',
+      );
+    }
+    catalogueHitsBySelector.set(selector, hit);
+    selectorState(bySelector, selector).discoverySources.add('catalogue-probe');
+  }
+
+  const selectors = [...bySelector.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([selector, state]) =>
+      selectorHealthItem(
+        domain,
+        selector,
+        state,
+        assessmentsBySelector.get(selector),
+        catalogueHitsBySelector.get(selector),
+      ),
+    );
+
+  return Object.freeze({
+    policyDomain: domain,
+    catalogueCoverage: Object.freeze({
+      method: 'selector-catalogue' as const,
+      ...DKIM_SELECTOR_CATALOGUE.coverage,
+    }),
+    selectors: Object.freeze(selectors),
+  });
+}
+
+export function projectComplianceTrend(
+  policyDomain: string,
+  rows: readonly ComplianceTrendRow[],
+  options: {
+    readonly rangeDays: ComplianceTrendRangeDays;
+    readonly endDate: string;
+  },
+): ComplianceTrendResponse {
+  const points = buildComplianceTrend(rows, options);
+  return Object.freeze({
+    policyDomain: requiredDomain(policyDomain),
+    rangeDays: options.rangeDays,
+    endDate: options.endDate,
+    coverage: Object.freeze({
+      bestEffort: true as const,
+      limitation:
+        'Aggregate-report coverage is best-effort and is commonly around 80% of real traffic. Missing days are shown as gaps.',
+    }),
+    points,
+  });
+}
+
+function groupFindings(
+  findings: readonly AssessmentFindingView[],
+): readonly AssessmentFindingGroup[] {
+  const grouped = new Map<AssessmentFindingCategory, AssessmentFindingView[]>();
+  for (const finding of findings) {
+    const group = grouped.get(finding.category) ?? [];
+    group.push(finding);
+    grouped.set(finding.category, group);
+  }
+  return Object.freeze(
+    [...grouped.entries()]
+      .map(([category, categoryFindings]) => ({
+        category,
+        findings: Object.freeze(categoryFindings.sort(compareFindings)),
+      }))
+      .sort((left, right) => {
+        const leftSeverity =
+          severityOrder[left.findings[0]?.severity ?? 'info'];
+        const rightSeverity =
+          severityOrder[right.findings[0]?.severity ?? 'info'];
+        return (
+          leftSeverity - rightSeverity ||
+          left.category.localeCompare(right.category)
+        );
+      })
+      .map((group) => Object.freeze(group)),
+  );
+}
+
+function compareFindings(
+  left: AssessmentFindingView,
+  right: AssessmentFindingView,
+): number {
+  return (
+    severityOrder[left.severity] - severityOrder[right.severity] ||
+    statusOrder[left.status] - statusOrder[right.status] ||
+    left.checkId.localeCompare(right.checkId)
+  );
+}
+
+function catalogueView(
+  finding: AssessmentFindingView,
+  entry: CheckCatalogueEntry | undefined,
+): AssessmentCatalogueView {
+  return Object.freeze({
+    checkId: finding.checkId,
+    anchor: finding.catalogueAnchor,
+    category: finding.category,
+    title: finding.title,
+    severity: finding.severity,
+    rationale:
+      entry?.rationale ??
+      'This historical check is not present in the current catalogue.',
+    remediation: finding.remediation,
+    prerequisites: entry?.prerequisites ?? Object.freeze([]),
+  });
+}
+
+function categoryFromCheckId(checkId: string): AssessmentFindingCategory {
+  const prefix = checkId.split('-', 1)[0];
+  return prefix === 'spf' ||
+    prefix === 'dkim' ||
+    prefix === 'dmarc' ||
+    prefix === 'mx' ||
+    prefix === 'dnssec' ||
+    prefix === 'tls' ||
+    prefix === 'bimi' ||
+    prefix === 'arc' ||
+    prefix === 'hygiene'
+    ? prefix
+    : 'unknown';
+}
+
+function catalogueAnchor(checkId: string): string {
+  return `check-catalogue-${encodeURIComponent(checkId)}`;
+}
+
+interface MutableCounts {
+  passMessages: number;
+  totalMessages: number;
+}
+
+interface MutableSelector extends MutableCounts {
+  readonly discoverySources: Set<SelectorDiscoverySource>;
+  readonly sourceIps: Set<string>;
+  firstSeen: number | null;
+  lastSeen: number | null;
+  readonly history: Map<string, MutableCounts>;
+}
+
+function selectorState(
+  bySelector: Map<string, MutableSelector>,
+  selector: string,
+): MutableSelector {
+  const existing = bySelector.get(selector);
+  if (existing !== undefined) return existing;
+  const created: MutableSelector = {
+    discoverySources: new Set(),
+    sourceIps: new Set(),
+    firstSeen: null,
+    lastSeen: null,
+    passMessages: 0,
+    totalMessages: 0,
+    history: new Map(),
+  };
+  bySelector.set(selector, created);
+  return created;
+}
+
+function selectorHealthItem(
+  domain: string,
+  selector: string,
+  state: MutableSelector,
+  assessment: SelectorAssessmentInput | undefined,
+  catalogueHit: DkimSelectorSweepHit | undefined,
+): SelectorHealthItem {
+  const passRateHistory = Object.freeze(
+    [...state.history.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([date, counts]) =>
+        Object.freeze({
+          date,
+          passMessages: counts.passMessages,
+          totalMessages: counts.totalMessages,
+          passRate: rate(counts),
+        } satisfies SelectorPassRatePoint),
+      ),
+  );
+  const dnsState: SelectorDnsState =
+    assessment?.posture ??
+    (catalogueHit === undefined ? 'not-assessed' : 'present');
+  return Object.freeze({
+    selector,
+    dnsName: `${selector}._domainkey.${domain}`,
+    discoverySources: Object.freeze([...state.discoverySources].sort()),
+    catalogueOperator: catalogueHit?.operator ?? null,
+    sourceIps: Object.freeze([...state.sourceIps].sort()),
+    firstSeen: state.firstSeen,
+    lastSeen: state.lastSeen,
+    passMessages: state.passMessages,
+    totalMessages: state.totalMessages,
+    passRate: rate(state),
+    passRateHistory,
+    dnsState,
+    dnsRecordMissing: dnsState === 'missing',
+    keyStrength: keyStrength(assessment),
+    rotationStale: assessment?.stale ?? null,
+    detail:
+      assessment?.detail ??
+      (catalogueHit === undefined
+        ? 'DNS posture has not been assessed for this selector.'
+        : 'A best-effort catalogue probe found a valid DKIM record.'),
+    remediation: assessment?.remediation ?? null,
+  });
+}
+
+function keyStrength(
+  assessment: SelectorAssessmentInput | undefined,
+): SelectorKeyStrength {
+  const key = assessment?.key;
+  if (key?.status !== 'valid' || key.bits === null) {
+    return Object.freeze({
+      keyType: key?.keyType ?? null,
+      bits: null,
+      label: 'Not available',
+    });
+  }
+  return Object.freeze({
+    keyType: key.keyType,
+    bits: key.bits,
+    label: `${keyTypeLabel(key.keyType)} ${String(key.bits)}-bit`,
+  });
+}
+
+function keyTypeLabel(keyType: string): string {
+  if (keyType === 'rsa') return 'RSA';
+  if (keyType === 'ed25519') return 'Ed25519';
+  return keyType.toUpperCase();
+}
+
+function addCounts(
+  target: MutableCounts,
+  passMessages: number,
+  totalMessages: number,
+): void {
+  if (
+    !Number.isSafeInteger(passMessages) ||
+    !Number.isSafeInteger(totalMessages) ||
+    passMessages < 0 ||
+    totalMessages < 0 ||
+    passMessages > totalMessages
+  ) {
+    throw new Error('Selector pass-rate counts are invalid');
+  }
+  target.passMessages += passMessages;
+  target.totalMessages += totalMessages;
+  if (
+    !Number.isSafeInteger(target.passMessages) ||
+    !Number.isSafeInteger(target.totalMessages)
+  ) {
+    throw new Error('Selector pass-rate counts exceed the safe integer range');
+  }
+}
+
+function rate(counts: MutableCounts): number | null {
+  return counts.totalMessages === 0
+    ? null
+    : round((counts.passMessages / counts.totalMessages) * 100);
+}
+
+function minimum(current: number | null, value: number): number {
+  return current === null ? value : Math.min(current, value);
+}
+
+function maximum(current: number | null, value: number): number {
+  return current === null ? value : Math.max(current, value);
+}
+
+function requiredDomain(value: string): string {
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  if (normalized === '') throw new Error('policyDomain is required');
+  return normalized;
+}
+
+function requiredSelector(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === '') throw new Error('Selector is required');
+  return normalized;
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100;
+}

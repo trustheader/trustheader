@@ -46,6 +46,7 @@ describe('structured logger', () => {
     const logger = createLogger('ingest', sink);
     const unsafeFields = {
       outcome: 'unavailable',
+      mailDisposition: 'reject',
       token: 'must-not-appear',
       recipient: 'person@example.invalid',
       body: 'full message body',
@@ -64,6 +65,7 @@ describe('structured logger', () => {
       worker: 'ingest',
       correlationId: '01K2ABCDEF0123456789ABCDEF',
       outcome: 'unavailable',
+      mailDisposition: 'reject',
     });
     expect(output).not.toContain('must-not-appear');
     expect(output).not.toContain('person@example.invalid');

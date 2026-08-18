@@ -4,6 +4,30 @@ const REPORT_TOKEN_PATTERN = /^[a-f0-9]{48}$/;
 
 export type IngestMode = 'central' | 'per-zone';
 
+/**
+ * Returns whether an SMTP envelope recipient belongs to the configured
+ * reporting namespace. Malformed recipients and malformed reporting domains
+ * fail closed.
+ */
+export function isRecipientWithinReportingDomain(
+  envelopeRecipient: string,
+  reportingDomain: string,
+): boolean {
+  const recipient = parseEnvelopeAddress(envelopeRecipient);
+  const normalizedReportingDomain = normalizeDomain(reportingDomain);
+  if (recipient === null || !isDnsName(normalizedReportingDomain)) {
+    return false;
+  }
+  return (
+    recipient.domain === normalizedReportingDomain ||
+    recipient.domain.endsWith(`.${normalizedReportingDomain}`)
+  );
+}
+
+export function isValidEnvelopeAddress(value: string): boolean {
+  return parseEnvelopeAddress(value) !== null;
+}
+
 export interface IngestAddressRoute {
   readonly tenantId: string;
   readonly domain: string;

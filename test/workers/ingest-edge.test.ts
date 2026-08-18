@@ -4,6 +4,243 @@ import { createLogger } from '../../src/shared/logging';
 import { createIngestHandler } from '../../src/workers/ingest';
 
 describe('ingest email edge', () => {
+  it.each([
+    ['an apex address', 'person@example.invalid'],
+    ['another zone subdomain', 'person@notifications.example.invalid'],
+  ])(
+    'rejects %s before archive or queue side effects',
+    async (_description, recipient) => {
+      const raw = new TextEncoder().encode('ordinary email');
+      const archive = memoryArchive();
+      const queued: unknown[] = [];
+      const rejected: string[] = [];
+      const logs: string[] = [];
+      const handler = handlerFor('01K2EDGE000000000000000000', logs);
+
+      await handler.email(
+        email(raw, recipient, (reason) => rejected.push(reason)),
+        environment(archive.bucket, (message) => {
+          queued.push(message);
+          return Promise.resolve();
+        }),
+      );
+
+      expect(rejected).toEqual(['recipient is outside the reporting domain']);
+      expect(archive.objects).toHaveLength(0);
+      expect(queued).toHaveLength(0);
+      const records = logs.map(parseLog);
+      expect(records.map((record) => record.event)).toEqual([
+        'request-received',
+        'request-rejected',
+      ]);
+      expect(new Set(records.map((record) => record.correlationId)).size).toBe(
+        1,
+      );
+      expect(records.at(-1)?.mailDisposition).toBe('reject');
+    },
+  );
+
+  it('silently drops out-of-scope mail when configured', async () => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const rejected: string[] = [];
+    const forwarded: string[] = [];
+    const logs: string[] = [];
+    const handler = handlerFor('01K2EDGE000000000000000004', logs);
+
+    await handler.email(
+      email(
+        new TextEncoder().encode('ordinary email'),
+        'person@example.invalid',
+        (reason) => rejected.push(reason),
+        (recipient) => {
+          forwarded.push(recipient);
+          return Promise.resolve();
+        },
+      ),
+      environment(
+        archive.bucket,
+        (message) => {
+          queued.push(message);
+          return Promise.resolve();
+        },
+        { OUT_OF_SCOPE_MAIL_DISPOSITION: 'drop' },
+      ),
+    );
+
+    expect(rejected).toHaveLength(0);
+    expect(forwarded).toHaveLength(0);
+    expect(archive.objects).toHaveLength(0);
+    expect(queued).toHaveLength(0);
+    expect(logs.map(parseLog).at(-1)?.mailDisposition).toBe('drop');
+  });
+
+  it('forwards out-of-scope mail to the configured fallback before returning', async () => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const forwarded: string[] = [];
+    const logs: string[] = [];
+    const handler = handlerFor('01K2EDGE000000000000000005', logs);
+
+    await handler.email(
+      email(
+        new TextEncoder().encode('ordinary email'),
+        'person@example.invalid',
+        () => undefined,
+        (recipient) => {
+          forwarded.push(recipient);
+          return Promise.resolve();
+        },
+      ),
+      environment(
+        archive.bucket,
+        (message) => {
+          queued.push(message);
+          return Promise.resolve();
+        },
+        {
+          OUT_OF_SCOPE_MAIL_DISPOSITION: 'forward',
+          OUT_OF_SCOPE_MAIL_FORWARD_TO: 'operator@example.invalid',
+        },
+      ),
+    );
+
+    expect(forwarded).toEqual(['operator@example.invalid']);
+    expect(archive.objects).toHaveLength(0);
+    expect(queued).toHaveLength(0);
+    expect(logs.map(parseLog).at(-1)?.mailDisposition).toBe('forward');
+  });
+
+  it('propagates forwarding failure without archive or queue side effects', async () => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const handler = handlerFor('01K2EDGE000000000000000006');
+
+    await expect(
+      handler.email(
+        email(
+          new TextEncoder().encode('ordinary email'),
+          'person@example.invalid',
+          () => undefined,
+          () => Promise.reject(new Error('fallback unavailable')),
+        ),
+        environment(
+          archive.bucket,
+          (message) => {
+            queued.push(message);
+            return Promise.resolve();
+          },
+          {
+            OUT_OF_SCOPE_MAIL_DISPOSITION: 'forward',
+            OUT_OF_SCOPE_MAIL_FORWARD_TO: 'operator@example.invalid',
+          },
+        ),
+      ),
+    ).rejects.toThrow('fallback unavailable');
+
+    expect(archive.objects).toHaveLength(0);
+    expect(queued).toHaveLength(0);
+  });
+
+  it('requires a fallback address before forwarding out-of-scope mail', async () => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const handler = handlerFor('01K2EDGE000000000000000007');
+
+    await expect(
+      handler.email(
+        email(
+          new TextEncoder().encode('ordinary email'),
+          'person@example.invalid',
+        ),
+        environment(
+          archive.bucket,
+          (message) => {
+            queued.push(message);
+            return Promise.resolve();
+          },
+          { OUT_OF_SCOPE_MAIL_DISPOSITION: 'forward' },
+        ),
+      ),
+    ).rejects.toThrow(
+      'OUT_OF_SCOPE_MAIL_FORWARD_TO must be a valid envelope recipient when forwarding out-of-scope mail',
+    );
+
+    expect(archive.objects).toHaveLength(0);
+    expect(queued).toHaveLength(0);
+  });
+
+  it('rejects an invalid forwarding recipient without side effects', async () => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const handler = handlerFor('01K2EDGE000000000000000008');
+
+    await expect(
+      handler.email(
+        email(
+          new TextEncoder().encode('ordinary email'),
+          'person@example.invalid',
+        ),
+        environment(
+          archive.bucket,
+          (message) => {
+            queued.push(message);
+            return Promise.resolve();
+          },
+          {
+            OUT_OF_SCOPE_MAIL_DISPOSITION: 'forward',
+            OUT_OF_SCOPE_MAIL_FORWARD_TO: 'not an address',
+          },
+        ),
+      ),
+    ).rejects.toThrow('must be a valid envelope recipient');
+
+    expect(archive.objects).toHaveLength(0);
+    expect(queued).toHaveLength(0);
+  });
+
+  it('logs an unsupported disposition as an operation failure', async () => {
+    const archive = memoryArchive();
+    const logs: string[] = [];
+    const handler = handlerFor('01K2EDGE000000000000000009', logs);
+
+    await expect(
+      handler.email(
+        email(
+          new TextEncoder().encode('ordinary email'),
+          'person@example.invalid',
+        ),
+        environment(archive.bucket, () => Promise.resolve(), {
+          OUT_OF_SCOPE_MAIL_DISPOSITION: 'archive-anyway',
+        }),
+      ),
+    ).rejects.toThrow('must be reject, drop, or forward');
+
+    expect(logs.map(parseLog).at(-1)?.event).toBe('operation-failed');
+  });
+
+  it('accepts a recipient on the configured reporting domain', async () => {
+    const raw = new TextEncoder().encode('report email');
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const rejected: string[] = [];
+    const handler = handlerFor('01K2EDGE000000000000000003');
+
+    await handler.email(
+      email(raw, 'token@reports.example.invalid', (reason) =>
+        rejected.push(reason),
+      ),
+      environment(archive.bucket, (message) => {
+        queued.push(message);
+        return Promise.resolve();
+      }),
+    );
+
+    expect(rejected).toHaveLength(0);
+    expect(archive.objects).toHaveLength(1);
+    expect(queued).toHaveLength(1);
+  });
+
   it('streams one hostile MIME body into a non-empty archive and matching digest', async () => {
     const raw = new TextEncoder().encode(
       `Content-Transfer-Encoding: base64\r\n\r\n${'A'.repeat(2_000)}`,
@@ -58,7 +295,7 @@ describe('ingest email edge', () => {
   });
 });
 
-function handlerFor(id: string) {
+function handlerFor(id: string, logs: string[] = []) {
   return createIngestHandler({
     now: () => new Date('2026-08-18T01:02:03.000Z'),
     keyGenerator: () => `raw/unknown/2026-08-18/${id}.eml`,
@@ -66,36 +303,49 @@ function handlerFor(id: string) {
       new TransformStream<Uint8Array, Uint8Array>(),
     logger: createLogger('ingest', {
       log(message) {
-        void message;
+        logs.push(message);
       },
       warn(message) {
-        void message;
+        logs.push(message);
       },
       error(message) {
-        void message;
+        logs.push(message);
       },
     }),
   });
 }
 
-function email(raw: Uint8Array) {
+function email(
+  raw: Uint8Array,
+  to = 'token@reports.example.invalid',
+  setReject: (reason: string) => void = () => undefined,
+  forward: (recipient: string) => Promise<void> = () => Promise.resolve(),
+) {
   return {
     from: 'sender@example.invalid',
-    to: 'token@reports.example.invalid',
+    to,
     headers: new Headers({ 'message-id': '<report@example.invalid>' }),
     raw: streamFrom(raw),
     rawSize: raw.byteLength,
+    setReject,
+    forward,
   };
 }
 
 function environment(
   bucket: ReturnType<typeof memoryArchive>['bucket'],
   send: (message: unknown) => Promise<void>,
+  options: {
+    OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
+    OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
+  } = {},
 ) {
   return {
     ARCHIVE: bucket,
     INGEST_QUEUE: { send },
+    REPORTING_DOMAIN: 'reports.example.invalid',
     DEFAULT_TENANT_ID: 'default',
+    ...options,
   };
 }
 
@@ -153,4 +403,25 @@ async function sha256(value: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, '0'),
   ).join('');
+}
+
+function parseLog(message: string): {
+  event: string;
+  correlationId: string;
+  mailDisposition?: string;
+} {
+  const value = JSON.parse(message) as Record<string, unknown>;
+  if (
+    typeof value.event !== 'string' ||
+    typeof value.correlationId !== 'string'
+  ) {
+    throw new Error('log record did not match the structured logging shape');
+  }
+  return {
+    event: value.event,
+    correlationId: value.correlationId,
+    ...(typeof value.mailDisposition === 'string'
+      ? { mailDisposition: value.mailDisposition }
+      : {}),
+  };
 }

@@ -1,10 +1,19 @@
-const knownRoutes = new Set(['/', '/domains', '/domains/new']);
+const knownRoutes = new Set([
+  '/',
+  '/domains',
+  '/domains/new',
+  '/reports',
+  '/assessments',
+  '/sources',
+  '/tls',
+]);
 
 export function resolveAppRoute(pathname) {
   const path = pathname.replace(/\/+$/, '') || '/';
 
   if (knownRoutes.has(path)) return path;
   if (path.startsWith('/domains/')) return '/domains/:domain';
+  if (path.startsWith('/sources/')) return '/sources/:source';
   return '/';
 }
 

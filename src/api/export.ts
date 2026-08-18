@@ -55,7 +55,7 @@ export interface ExportHandlerDependencies {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
   readonly tenantId: string;
-  readonly exports: ExportRepository;
+  readonly exports?: ExportRepository;
 }
 
 const allowedQueryKeys = new Set([
@@ -106,6 +106,9 @@ export async function handleDataExport(
 
   const query = exportQueryFromUrl(new URL(request.url));
   if (query === null) return invalidRequest();
+  if (dependencies.exports === undefined) {
+    return apiError(500, 'configuration-error', 'Internal configuration error');
+  }
 
   try {
     const rows = await dependencies.exports.streamExportRows(
@@ -160,9 +163,7 @@ function exportQueryFromUrl(url: URL): ExportQuery | null {
     from === null ||
     to === null ||
     limit === null ||
-    (from !== undefined &&
-      to !== undefined &&
-      Date.parse(from) > Date.parse(to))
+    (from !== undefined && to !== undefined && !boundsAreOrdered(from, to))
   ) {
     return null;
   }
@@ -192,6 +193,14 @@ function exportQueryFromUrl(url: URL): ExportQuery | null {
   return resourceValue === 'reports'
     ? { resource: 'reports', ...common }
     : { resource: 'sources', ...common };
+}
+
+function boundsAreOrdered(from: string, to: string): boolean {
+  const fromMilliseconds = Date.parse(from);
+  const toMilliseconds = Date.parse(to);
+  return datePattern.test(to)
+    ? fromMilliseconds < toMilliseconds + 86_400_000
+    : fromMilliseconds <= toMilliseconds;
 }
 
 function singleValue(

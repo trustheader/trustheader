@@ -37,6 +37,7 @@
       },
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "OUT_OF_SCOPE_MAIL_DISPOSITION": "reject",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
       },

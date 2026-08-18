@@ -6,6 +6,11 @@ import {
   createD1TenantAssessmentStore,
   createD1TenantReportStore,
 } from '../api/repository';
+import { createD1ExportRepository } from '../features/export/d1-repository';
+import { createD1ReportsFeatureRepository } from '../features/reports';
+import { createD1SourceDatabase } from '../features/sources/repository';
+import { createAssessmentFeatureRepository } from '../features/assessments';
+import { createD1TlsRptAnalyticsRepository } from '../features/tls/analytics-repository';
 import { apiAccessErrorResponse, routeApiV1Request } from '../api/routes';
 import { resolveDefaultTenantId, type TenantDatabase } from '../data/tenant';
 import {
@@ -56,14 +61,23 @@ export async function handleAppRequest(
       );
     }
     const tenantId = resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
+    const assessmentRepository = createApiAssessmentRepository(
+      createD1TenantAssessmentStore(env.DB),
+    );
     return routeApiV1Request(request, {
       accessEnvironment: env,
       accessVerification: verification,
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
-      assessments: createApiAssessmentRepository(
-        createD1TenantAssessmentStore(env.DB),
+      assessments: assessmentRepository,
+      reportSurfaces: createD1ReportsFeatureRepository(env.DB),
+      sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
+      assessmentSurfaces: createAssessmentFeatureRepository(
+        assessmentRepository,
+        env.DB,
       ),
+      tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
+      exports: createD1ExportRepository(env.DB),
       ...(env.TENANT_COORDINATOR === undefined
         ? {}
         : { coordinator: env.TENANT_COORDINATOR.getByName(tenantId) }),
