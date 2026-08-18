@@ -329,7 +329,9 @@ function DomainDetail({ detail, verification, busy, onVerify, onRemove }) {
               </dl>
               <CopyButton value={record.value} name={record.name} />
               {result?.detail ? (
-                <p className="record-detail">{result.detail}</p>
+                <p className={`record-detail record-detail-${result.status}`}>
+                  {result.detail}
+                </p>
               ) : null}
               {result && result.observed.length > 0 ? (
                 <details>

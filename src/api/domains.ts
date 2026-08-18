@@ -1,4 +1,5 @@
 import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+import { createLogger, createOperationContext } from '../shared/logging';
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
@@ -31,6 +32,8 @@ export interface DomainHandlerDependencies {
   readonly now?: () => Date;
   readonly createReportToken?: () => string;
 }
+
+const logger = createLogger('app');
 
 export const DOMAINS_PATH = '/api/v1/domains';
 const DOMAIN_DETAIL_PREFIX = `${DOMAINS_PATH}/`;
@@ -250,7 +253,13 @@ async function verifyDomain(
     try {
       const lookup = await lookupTxt(resolver, record.name);
       observed = { records: lookup.records, unresolved: false };
-    } catch {
+    } catch (error) {
+      // The response deliberately stays generic, but swallowing the cause
+      // makes an unverifiable result undiagnosable. Log it.
+      logger.error('operation-failed', createOperationContext(), error, {
+        outcome: 'unavailable',
+        dependency: 'dns',
+      });
       observed = { records: [], unresolved: true };
     }
     results.push(verifyRecord(record, { name: record.name, ...observed }));

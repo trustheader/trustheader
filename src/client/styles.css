@@ -569,8 +569,15 @@ legend {
   content: '? ';
 }
 
-.record-detail {
+.record-detail-missing,
+.record-detail-mismatch {
   color: var(--danger);
+}
+
+/* An unchecked record is not a failed one. Colouring it as danger is the same
+   conflation of unknown with failure that the scoring rules forbid. */
+.record-detail-unverifiable {
+  color: var(--warning);
 }
 
 .notice-error {
