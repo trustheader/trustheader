@@ -169,6 +169,26 @@ function checkUnboundedIo(relativePath, source, failures) {
   }
 }
 
+function checkDetachedGlobalFetch(relativePath, source, failures) {
+  if (relativePath.endsWith('src/shared/fetcher.ts')) return;
+  // The global fetch loses its receiver when it is stored, destructured or
+  // called through a parenthesised expression, and workerd then rejects the
+  // call with "Illegal invocation". Tests never catch it because they inject
+  // their own fetcher, so this has to be caught statically.
+  const detached = /(\?\?|\|\|)\s*fetch\b(?!\s*\()/g;
+  if (detached.test(source)) {
+    failures.push(
+      `Design rule 14: ${relativePath} falls back to the bare global fetch. Import defaultFetch from shared/fetcher; a detached fetch throws Illegal invocation at runtime.`,
+    );
+  }
+  const assigned = /(?:const|let|var|this\.\w+)\s*(?:\w+\s*)?=\s*fetch\s*;/g;
+  if (assigned.test(source)) {
+    failures.push(
+      `Design rule 14: ${relativePath} assigns the global fetch to a variable. Import defaultFetch from shared/fetcher instead.`,
+    );
+  }
+}
+
 function unwrapped(expression) {
   if (
     ts.isParenthesizedExpression(expression) ||
@@ -324,6 +344,7 @@ async function main() {
       const source = await readFile(sourcePath, 'utf8');
       const relativePath = path.relative(root, sourcePath);
       checkUnboundedIo(relativePath, source, failures);
+      checkDetachedGlobalFetch(relativePath, source, failures);
       checkResolverBypass(relativePath, source, failures);
     }
   } catch (error) {

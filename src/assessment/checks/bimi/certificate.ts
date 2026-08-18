@@ -1,3 +1,4 @@
+import { defaultFetch } from '../../../shared/fetcher';
 import { defineCheck } from '../../registry';
 import { narrowAssessmentContext } from '../../context';
 import { parseBimiAssertion, txtRecords } from './shared';
@@ -63,7 +64,7 @@ const plugin = defineCheck(
 
       let certificateResponse: Response;
       try {
-        certificateResponse = await (context.fetcher ?? fetch)(
+        certificateResponse = await (context.fetcher ?? defaultFetch)(
           assertion.evidence.href,
           {
             redirect: 'error',

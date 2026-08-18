@@ -1,3 +1,4 @@
+import { defaultFetch } from '../shared/fetcher';
 /**
  * Publishes external reporting authorization records into the zone the
  * platform operates. The record lives in the reporting infrastructure zone,
@@ -45,7 +46,7 @@ export function createAuthorizationPublisher(
       'authorization publisher requires an API token and zone id',
     );
   }
-  const doFetch = config.fetch ?? fetch;
+  const doFetch = config.fetch ?? defaultFetch;
   const apiBase = (config.apiBase ?? DEFAULT_API_BASE).replace(/\/$/u, '');
   const headers = {
     authorization: `Bearer ${apiToken}`,

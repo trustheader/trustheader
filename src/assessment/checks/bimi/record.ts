@@ -1,3 +1,4 @@
+import { defaultFetch } from '../../../shared/fetcher';
 import { defineCheck } from '../../registry';
 import { narrowAssessmentContext } from '../../context';
 import { lookupTxt } from '../dmarc/dns';
@@ -94,7 +95,7 @@ const plugin = defineCheck(
 
       const logo = await fetchAndValidateLogo(
         assertion.location,
-        context.fetcher ?? fetch,
+        context.fetcher ?? defaultFetch,
       );
       if (!logo.ok) {
         return {

@@ -1,3 +1,4 @@
+import { defaultFetch } from '../../../shared/fetcher';
 import {
   VersionedDatasetCache,
   VersionedR2Dataset,
@@ -155,10 +156,13 @@ export async function loadPublicSuffixIndex(
 export async function refreshPublicSuffixIndex(
   options: PublicSuffixRefreshOptions,
 ): Promise<PublicSuffixRefreshResult> {
-  const response = await (options.fetcher ?? fetch)(PUBLIC_SUFFIX_LIST_URL, {
-    headers: { Accept: 'text/plain' },
-    signal: AbortSignal.timeout(60_000),
-  });
+  const response = await (options.fetcher ?? defaultFetch)(
+    PUBLIC_SUFFIX_LIST_URL,
+    {
+      headers: { Accept: 'text/plain' },
+      signal: AbortSignal.timeout(60_000),
+    },
+  );
   if (!response.ok) {
     throw new Error(
       `Public suffix refresh returned HTTP ${String(response.status)}.`,

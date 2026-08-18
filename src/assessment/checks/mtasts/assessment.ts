@@ -1,3 +1,4 @@
+import { defaultFetch } from '../../../shared/fetcher';
 import { narrowAssessmentContext } from '../../context';
 import { defineCheck } from '../../registry';
 import type { Finding } from '../../../shared/types';
@@ -60,7 +61,7 @@ export default defineCheck(
       const policyUrl = `https://mta-sts.${context.domain}${POLICY_PATH}`;
       let response: Response;
       try {
-        response = await (context.fetcher ?? fetch)(policyUrl, {
+        response = await (context.fetcher ?? defaultFetch)(policyUrl, {
           redirect: 'manual',
           signal: AbortSignal.timeout(POLICY_FETCH_TIMEOUT_MS),
         });

@@ -1,3 +1,4 @@
+import { defaultFetch } from '../shared/fetcher';
 import { Gunzip } from 'fflate';
 
 import {
@@ -526,7 +527,7 @@ export async function lookupAsn(
 export async function refreshAsnIndex(
   options: AsnRefreshOptions,
 ): Promise<AsnRefreshResult> {
-  const fetcher = options.fetcher ?? fetch;
+  const fetcher = options.fetcher ?? defaultFetch;
   const response = await fetcher(IPTOASN_COMBINED_URL, {
     headers: { Accept: 'application/gzip' },
     signal: AbortSignal.timeout(60_000),

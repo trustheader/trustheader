@@ -1,3 +1,4 @@
+import { defaultFetch } from './fetcher';
 /**
  * DNS-over-HTTPS resolver shared by every assessment check. Requests are
  * coalesced before they enter the bounded pool, so a full assessment cannot
@@ -233,7 +234,7 @@ export class DohResolver implements Resolver {
       0,
       MAX_RETRIES,
     );
-    this.fetcher = config.fetch ?? fetch;
+    this.fetcher = config.fetch ?? defaultFetch;
   }
 
   query(
