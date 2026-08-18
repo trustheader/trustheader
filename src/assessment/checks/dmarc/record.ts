@@ -30,6 +30,11 @@ export interface DmarcTags {
   readonly ri: number | null;
 }
 
+export interface DmarcTagEntry {
+  readonly name: string;
+  readonly value: string;
+}
+
 export interface ParsedDmarcRecord {
   readonly raw: string;
   readonly tags: DmarcTags;
@@ -41,6 +46,14 @@ export interface ParsedDmarcRecord {
   readonly effectivePolicy: DmarcPolicy | null;
   readonly existingSubdomainPolicy: DmarcPolicy | null;
   readonly nonExistentSubdomainPolicy: DmarcPolicy | null;
+  /**
+   * Every accepted tag (known or unrecognised) in the order it first
+   * appeared in the raw record, one entry per distinct tag name. A repeated
+   * tag name is already an error and is not re-added here. This exists so a
+   * record can be reconstructed or merged without re-deriving tag order from
+   * `raw` a second time.
+   */
+  readonly orderedTags: readonly DmarcTagEntry[];
 }
 
 export interface DmarcRecordAssessment {
@@ -75,6 +88,7 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
   const warnings: string[] = [];
   const values = new Map<string, string>();
   const unknownTags: Record<string, string> = {};
+  const orderedTags: DmarcTagEntry[] = [];
   const segments = raw.split(';');
 
   for (let index = 0; index < segments.length; index += 1) {
@@ -99,6 +113,7 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
       continue;
     }
     values.set(name, value);
+    orderedTags.push({ name, value });
     if (!KNOWN_TAGS.has(name)) {
       unknownTags[name] = value;
     }
@@ -207,6 +222,7 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
     effectivePolicy,
     existingSubdomainPolicy: sp ?? effectivePolicy,
     nonExistentSubdomainPolicy: np ?? sp ?? effectivePolicy,
+    orderedTags: Object.freeze(orderedTags),
   });
 }
 

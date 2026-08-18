@@ -151,6 +151,20 @@ describe('record verification', () => {
     expect(result.detail).toContain('rua');
   });
 
+  it('refuses to suggest a merge when more than one DMARC record is published', () => {
+    const result = verifyRecord(policy, {
+      name: policy.name,
+      records: [
+        'v=DMARC1; p=reject; rua=mailto:one@other.invalid',
+        'v=DMARC1; p=none; rua=mailto:two@other.invalid',
+      ],
+      unresolved: false,
+    });
+    expect(result.status).toBe('mismatch');
+    expect(result.suggestedValue).toBeNull();
+    expect(result.detail).toContain('no DMARC policy in effect');
+  });
+
   it('reports missing when the name holds no DMARC record', () => {
     const result = verifyRecord(policy, {
       name: policy.name,
@@ -186,6 +200,143 @@ describe('record verification', () => {
     });
     expect(result.status).toBe('published');
   });
+
+  it('has no suggestion for a published, missing or unverifiable record, or for authorization', () => {
+    const published = verifyRecord(policy, {
+      name: policy.name,
+      records: [`v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`],
+      unresolved: false,
+    });
+    const missing = verifyRecord(policy, {
+      name: policy.name,
+      records: [],
+      unresolved: false,
+    });
+    const unverifiable = verifyRecord(policy, {
+      name: policy.name,
+      records: [],
+      unresolved: true,
+    });
+    const authorizationResult = verifyRecord(authorization, {
+      name: authorization.name,
+      records: ['v=DMARC1;'],
+      unresolved: false,
+    });
+    expect(published.suggestedValue).toBeNull();
+    expect(missing.suggestedValue).toBeNull();
+    expect(unverifiable.suggestedValue).toBeNull();
+    expect(authorizationResult.suggestedValue).toBeNull();
+  });
+
+  it('produces no suggestion when the mismatch check itself finds our address already present', () => {
+    const result = verifyRecord(policy, {
+      name: policy.name,
+      records: [`v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`],
+      unresolved: false,
+    });
+    expect(result.status).toBe('published');
+    expect(result.suggestedValue).toBeNull();
+  });
+
+  describe('merged suggestion', () => {
+    it('never weakens an existing p=reject policy', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [`v=DMARC1; p=reject; rua=mailto:existing@reports.invalid`],
+        unresolved: false,
+      });
+      expect(result.status).toBe('mismatch');
+      expect(result.suggestedValue).toBe(
+        `v=DMARC1; p=reject; rua=mailto:existing@reports.invalid,mailto:${TOKEN}@${REPORTING}`,
+      );
+    });
+
+    it('never weakens an existing p=quarantine policy', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [
+          `v=DMARC1; p=quarantine; rua=mailto:existing@reports.invalid`,
+        ],
+        unresolved: false,
+      });
+      expect(result.suggestedValue).toContain('p=quarantine');
+      expect(result.suggestedValue).not.toContain('p=none');
+    });
+
+    it('carries ruf and fo through verbatim', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [
+          `v=DMARC1; p=reject; rua=mailto:existing@reports.invalid; ruf=mailto:forensics@reports.invalid; fo=1:d`,
+        ],
+        unresolved: false,
+      });
+      expect(result.suggestedValue).toContain(
+        'ruf=mailto:forensics@reports.invalid',
+      );
+      expect(result.suggestedValue).toContain('fo=1:d');
+    });
+
+    it('preserves an unrecognised tag untouched', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [
+          `v=DMARC1; p=reject; rua=mailto:existing@reports.invalid; zzz=custom-value`,
+        ],
+        unresolved: false,
+      });
+      expect(result.suggestedValue).toContain('zzz=custom-value');
+    });
+
+    it('appends our address to the existing rua list rather than replacing it', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [
+          `v=DMARC1; p=reject; rua=mailto:one@reports.invalid,mailto:two@reports.invalid`,
+        ],
+        unresolved: false,
+      });
+      expect(result.suggestedValue).toBe(
+        `v=DMARC1; p=reject; rua=mailto:one@reports.invalid,mailto:two@reports.invalid,mailto:${TOKEN}@${REPORTING}`,
+      );
+    });
+
+    it('preserves tag order with v=DMARC1 kept first', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [
+          `v=DMARC1; adkim=s; p=reject; rua=mailto:existing@reports.invalid; sp=reject`,
+        ],
+        unresolved: false,
+      });
+      const value = result.suggestedValue;
+      expect(value).not.toBeNull();
+      const nonNullValue: string = value ?? '';
+      const order = nonNullValue
+        .split(';')
+        .map((tag) => tag.trim().split('=')[0]);
+      expect(order).toEqual(['v', 'adkim', 'p', 'rua', 'sp']);
+    });
+
+    it('supplies p=none only when the observed record has no p tag at all', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [`v=DMARC1; rua=mailto:existing@reports.invalid`],
+        unresolved: false,
+      });
+      expect(result.suggestedValue).toContain('p=none');
+    });
+
+    it('is null when the observed record cannot be matched as v=DMARC1 at all', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [],
+        unresolved: false,
+      });
+      expect(result.status).toBe('missing');
+      expect(result.suggestedValue).toBeNull();
+    });
+  });
 });
 
 describe('verification summary', () => {
@@ -207,6 +358,7 @@ describe('verification summary', () => {
         observed: [record.value],
         status: 'published' as const,
         detail: null,
+        suggestedValue: null,
       })),
       at,
     );
@@ -225,6 +377,7 @@ describe('verification summary', () => {
           observed: [],
           status: 'missing' as const,
           detail: 'absent',
+          suggestedValue: null,
         },
         {
           kind: 'external-authorization' as const,
@@ -233,6 +386,7 @@ describe('verification summary', () => {
           observed: ['v=DMARC1;'],
           status: 'published' as const,
           detail: null,
+          suggestedValue: null,
         },
       ],
       at,
@@ -252,13 +406,14 @@ describe('verification summary', () => {
         observed: [],
         status: 'unverifiable' as const,
         detail: 'lookup failed',
+        suggestedValue: null,
       })),
       at,
     );
     expect(summary.missingRecords).toEqual([]);
   });
 
-  it('lists a mismatched record as one still to publish', () => {
+  it('lists a mismatched record as one still to publish, carrying the merged suggestion', () => {
     const summary = summarizeVerification(
       required,
       [
@@ -269,6 +424,8 @@ describe('verification summary', () => {
           observed: ['v=DMARC1; p=none; rua=mailto:elsewhere@other.invalid'],
           status: 'mismatch' as const,
           detail: 'wrong rua',
+          suggestedValue:
+            'v=DMARC1; p=none; rua=mailto:elsewhere@other.invalid,mailto:merged@example.invalid',
         },
         {
           kind: 'external-authorization' as const,
@@ -277,6 +434,7 @@ describe('verification summary', () => {
           observed: ['v=DMARC1;'],
           status: 'published' as const,
           detail: null,
+          suggestedValue: null,
         },
       ],
       at,
@@ -284,6 +442,37 @@ describe('verification summary', () => {
     expect(summary.missingRecords.map((item) => item.name)).toEqual([
       nth(required, 0).name,
     ]);
+    expect(nth(summary.missingRecords, 0).value).toBe(
+      'v=DMARC1; p=none; rua=mailto:elsewhere@other.invalid,mailto:merged@example.invalid',
+    );
+  });
+
+  it('falls back to the plain required value when a mismatch carries no suggestion', () => {
+    const summary = summarizeVerification(
+      required,
+      [
+        {
+          kind: 'dmarc-policy' as const,
+          name: nth(required, 0).name,
+          expected: nth(required, 0).value,
+          observed: [],
+          status: 'mismatch' as const,
+          detail: 'unparseable',
+          suggestedValue: null,
+        },
+        {
+          kind: 'external-authorization' as const,
+          name: nth(required, 1).name,
+          expected: nth(required, 1).value,
+          observed: ['v=DMARC1;'],
+          status: 'published' as const,
+          detail: null,
+          suggestedValue: null,
+        },
+      ],
+      at,
+    );
+    expect(nth(summary.missingRecords, 0).value).toBe(nth(required, 0).value);
   });
 
   it('is unverifiable, not incomplete, when nothing failed but a lookup did not complete', () => {
@@ -296,6 +485,7 @@ describe('verification summary', () => {
         observed: [],
         status: 'unverifiable' as const,
         detail: 'lookup failed',
+        suggestedValue: null,
       })),
       at,
     );

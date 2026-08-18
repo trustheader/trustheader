@@ -3,6 +3,7 @@ import {
   createExternalAuthorizationRecord,
   type IngestMode,
 } from '../ingest/addressing';
+import { parseDmarcRecord } from '../assessment/checks/dmarc/record';
 
 export type RecordKind = 'dmarc-policy' | 'external-authorization';
 export type RecordStatus =
@@ -26,6 +27,13 @@ export interface RecordVerification {
   readonly observed: readonly string[];
   readonly status: RecordStatus;
   readonly detail: string | null;
+  /**
+   * The merged record to publish in place of `expected`, when an existing
+   * record already holds tags worth preserving. Non-null only for a
+   * `dmarc-policy` record whose status is `mismatch`; null in every other
+   * case, including every `external-authorization` record.
+   */
+  readonly suggestedValue: string | null;
 }
 
 export interface DomainVerification {
@@ -142,6 +150,7 @@ export function verifyRecord(
       status: 'unverifiable' as const,
       detail:
         'The DNS lookup did not complete, so this record is neither confirmed present nor confirmed absent.',
+      suggestedValue: null,
     });
   }
 
@@ -157,6 +166,7 @@ export function verifyRecord(
         observed.records.length === 0
           ? `No TXT record exists at ${required.name}.`
           : `A TXT record exists at ${required.name} but none of them start with v=DMARC1.`,
+      suggestedValue: null,
     });
   }
 
@@ -165,6 +175,7 @@ export function verifyRecord(
       ...base,
       status: 'published' as const,
       detail: null,
+      suggestedValue: null,
     });
   }
 
@@ -174,14 +185,74 @@ export function verifyRecord(
   );
 
   if (matched === undefined) {
+    const firstCandidate = candidates[0];
     return Object.freeze({
       ...base,
       status: 'mismatch' as const,
-      detail: `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? 'the expected address'}. Add that address to the existing rua rather than replacing the record.`,
+      detail:
+        candidates.length > 1
+          ? `More than one DMARC record is published at ${required.name}. RFC 9989 section 4.10 requires receivers to discard all of them, so this domain currently has no DMARC policy in effect and no reports are being sent anywhere. Consolidate them into a single record before adding this address.`
+          : `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? 'the expected address'}. Add that address to the existing rua rather than replacing the record.`,
+      // Merging into one of several records would produce a record the
+      // operator publishes while the conflicting one remains, leaving the
+      // domain with no policy at all. Consolidation has to come first.
+      suggestedValue:
+        candidates.length !== 1 || firstCandidate === undefined
+          ? null
+          : mergeDmarcRecord(required.value, firstCandidate),
     });
   }
 
-  return Object.freeze({ ...base, status: 'published' as const, detail: null });
+  return Object.freeze({
+    ...base,
+    status: 'published' as const,
+    detail: null,
+    suggestedValue: null,
+  });
+}
+
+/**
+ * Merges this platform's requirements into an existing DMARC record rather
+ * than replacing it. Every tag the platform does not own is preserved
+ * verbatim, in its original order, with `v=DMARC1` kept first. The
+ * platform's report address is appended to the existing `rua` list (RFC
+ * 9989 section 4.8 defines `rua` as comma-separated). The policy is never
+ * weakened: an existing `p` tag is retained exactly as published, and
+ * `p=none` is only ever supplied when the observed record has no `p` tag
+ * at all.
+ */
+function mergeDmarcRecord(requiredValue: string, observedRaw: string): string {
+  // extractRua already returns the full scheme-qualified URI (e.g.
+  // "mailto:token@reporting.invalid"), not a bare address.
+  const ourUri = extractRua(requiredValue)[0] ?? '';
+
+  const observed = parseDmarcRecord(observedRaw);
+  const withoutV = observed.orderedTags.filter((tag) => tag.name !== 'v');
+  const entries = withoutV.map((tag) => ({ ...tag }));
+
+  if (!entries.some((tag) => tag.name === 'p')) {
+    entries.push({ name: 'p', value: 'none' });
+  }
+
+  const alreadyPresent = (observed.tags.rua ?? []).some(
+    (uri) => uri.uri.toLowerCase() === ourUri.toLowerCase(),
+  );
+  const ruaIndex = entries.findIndex((tag) => tag.name === 'rua');
+  if (ruaIndex === -1) {
+    entries.push({ name: 'rua', value: ourUri });
+  } else if (!alreadyPresent) {
+    const existing = entries[ruaIndex];
+    if (existing !== undefined) {
+      entries[ruaIndex] = {
+        name: 'rua',
+        value: `${existing.value},${ourUri}`,
+      };
+    }
+  }
+
+  return ['v=DMARC1', ...entries.map((tag) => `${tag.name}=${tag.value}`)].join(
+    '; ',
+  );
 }
 
 export function summarizeVerification(
@@ -202,12 +273,12 @@ export function summarizeVerification(
 
   // A record that could not be checked is not reported as absent. Unknown is
   // neither a pass nor a failure, exactly as a skipped assessment check is.
-  const actionable = new Set(
+  const actionable = new Map(
     results
       .filter(
         (result) => result.status === 'missing' || result.status === 'mismatch',
       )
-      .map((result) => result.name),
+      .map((result) => [result.name, result.suggestedValue] as const),
   );
 
   return Object.freeze({
@@ -215,7 +286,14 @@ export function summarizeVerification(
     checkedAt,
     records: Object.freeze([...results]),
     missingRecords: Object.freeze(
-      required.filter((record) => actionable.has(record.name)),
+      required
+        .filter((record) => actionable.has(record.name))
+        .map((record) => {
+          const suggestedValue = actionable.get(record.name) ?? null;
+          return suggestedValue === null
+            ? record
+            : Object.freeze({ ...record, value: suggestedValue });
+        }),
     ),
   });
 }
