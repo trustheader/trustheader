@@ -12,13 +12,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": false,
+          "persist": true,
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
-          "head_sampling_rate": 0.1,
-          "persist": false,
+          "head_sampling_rate": 1,
+          "persist": true,
         },
       },
       "r2_buckets": [
@@ -60,13 +60,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": false,
+          "persist": true,
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
-          "head_sampling_rate": 0.1,
-          "persist": false,
+          "head_sampling_rate": 1,
+          "persist": true,
         },
       },
       "d1_databases": [
@@ -149,8 +149,12 @@
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
         "MAX_DECOMPRESSED_BYTES": "26214400",
-        "DNS_RESOLVER_PRIMARY": "https://cloudflare-dns.com/dns-query",
-        "DNS_RESOLVER_SECONDARY": "https://dns.google/dns-query",
+        // Google's JSON API lives at /resolve; /dns-query is RFC 8484
+        // wireformat and would not answer these JSON queries. A Worker cannot
+        // subrequest a Cloudflare-owned IP (error 1024), so cloudflare-dns.com
+        // is unreachable from this runtime and cannot be the primary.
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://cloudflare-dns.com/dns-query",
       },
     },
     "app": {
@@ -175,13 +179,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": false,
+          "persist": true,
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
-          "head_sampling_rate": 0.1,
-          "persist": false,
+          "head_sampling_rate": 1,
+          "persist": true,
         },
       },
       "d1_databases": [
@@ -236,8 +240,12 @@
         "REPORTING_DOMAIN": "reports.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
-        "DNS_RESOLVER_PRIMARY": "https://cloudflare-dns.com/dns-query",
-        "DNS_RESOLVER_SECONDARY": "https://dns.google/dns-query",
+        // Google's JSON API lives at /resolve; /dns-query is RFC 8484
+        // wireformat and would not answer these JSON queries. A Worker cannot
+        // subrequest a Cloudflare-owned IP (error 1024), so cloudflare-dns.com
+        // is unreachable from this runtime and cannot be the primary.
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://cloudflare-dns.com/dns-query",
       },
     },
     "public": {
@@ -256,13 +264,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": false,
+          "persist": true,
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
-          "head_sampling_rate": 0.1,
-          "persist": false,
+          "head_sampling_rate": 1,
+          "persist": true,
         },
       },
       "d1_databases": [
