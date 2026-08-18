@@ -192,7 +192,12 @@
       //   npx wrangler secret put ACCESS_POLICY_AUD  --env app -c wrangler.jsonc
       // See .dev.vars.example for the expected shapes.
       "secrets": {
-        "required": ["ACCESS_TEAM_DOMAIN", "ACCESS_POLICY_AUD"],
+        "required": [
+          "ACCESS_TEAM_DOMAIN",
+          "ACCESS_POLICY_AUD",
+          "REPORT_AUTH_DNS_TOKEN",
+          "REPORT_AUTH_ZONE_ID",
+        ],
       },
       "vars": {
         "DEFAULT_TENANT_ID": "default",

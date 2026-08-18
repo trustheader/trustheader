@@ -65,20 +65,24 @@ so mixing them is impossible rather than merely discouraged.
 Worker is simultaneously reachable at its `workers.dev` subdomain, preview URLs, routes and custom
 domains; a hostname-scoped Access policy enforces nothing on the others.
 
-### No competitor or vendor names in comparisons; mail operators may be named as data
+### No competitor or vendor names in comparisons; third parties may be named as data
 
 **Never** name a competing product, a vendor, or a tool in a feature comparison. Write "common in
 other tooling" or "a standard capability in this category". This applies to tasks, docs, code
 comments, commit messages and UI copy. Standing constraint from the project owner.
 
-**Mail infrastructure operators and mailbox providers MAY be named** where a published standard, an
-observed DNS value or an observed SMTP value already names them, and naming them is what makes the
-output useful: DKIM selector catalogues, receiver bulk-sender policy thresholds, BIMI consumer
-support states, and platform-specific ingest modes. A selector catalogue whose keys are anonymised
-cannot tell an operator which platform signs their mail, which is the entire point of the check.
+**Any third party this product interoperates with MAY be named** where naming it is what makes the
+integration or the output usable. That covers mail infrastructure operators and mailbox providers
+named by a published standard, an observed DNS value or an observed SMTP value — DKIM selector
+catalogues, receiver bulk-sender policy thresholds, BIMI consumer support states, platform-specific
+ingest modes — and equally the targets of an integration: chat platforms, webhook destinations,
+identity providers, DNS providers. A selector catalogue whose keys are anonymised cannot tell an
+operator which platform signs their mail, and a notification integration that will not name its
+destination cannot be configured.
 
-The line is purpose, not vocabulary. Naming an operator to attribute observed mail is data. Naming
-any product to say this tool is better than it is a comparison, and is forbidden.
+The line is purpose, not vocabulary. Naming a third party to attribute observed mail, or to make an
+integration usable, is data. Naming any product to say this tool is better than it is a comparison,
+and is forbidden.
 
 ### The tracker is bound for a public repository
 
