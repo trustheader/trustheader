@@ -67,6 +67,20 @@
           "migrations_dir": "migrations",
         },
       ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "TENANT_COORDINATOR",
+            "class_name": "TenantCoordinator",
+          },
+        ],
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["TenantCoordinator"],
+        },
+      ],
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
@@ -122,6 +136,7 @@
         },
       ],
       "vars": {
+        "REPORTING_DOMAIN": "reports.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
         "MAX_DECOMPRESSED_BYTES": "26214400",
@@ -167,6 +182,15 @@
           "migrations_dir": "migrations",
         },
       ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "TENANT_COORDINATOR",
+            "class_name": "TenantCoordinator",
+            "script_name": "dmarc-reporties-processor",
+          },
+        ],
+      },
       "analytics_engine_datasets": [
         {
           "binding": "ANALYTICS",

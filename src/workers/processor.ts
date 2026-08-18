@@ -17,8 +17,10 @@ import {
   createObservedSourceEnrichmentSink,
 } from '../storage/observed-source';
 import { createD1TriageDatabase, recordTriage } from '../storage/triage';
+import { TenantCoordinator as TenantCoordinatorBase } from '../coordination/tenant-coordinator';
 
 export type { IngestMessage, ReportType } from '../shared/types';
+export class TenantCoordinator extends TenantCoordinatorBase {}
 export {
   PermanentQueueFailure,
   processDeadLetterBatch,
@@ -37,10 +39,24 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
     ): Promise<void> {
       let firstFailure: unknown;
       try {
+        await enqueueScheduledAssessments(env);
+      } catch (error: unknown) {
+        firstFailure = error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: 'error',
+            event: 'assessment-scheduling-failed',
+            worker: 'processor',
+            cron: controller.cron,
+          }),
+        );
+      }
+      try {
         const result = await refreshAsnIndex({ bucket: env.REFERENCE_DATA });
         logReferenceDataRefresh('info', 'iptoasn', controller.cron, result);
       } catch (error: unknown) {
-        firstFailure = error;
+        firstFailure ??= error;
         logReferenceDataRefresh('error', 'iptoasn', controller.cron, {
           status: 'unavailable',
         });
@@ -67,7 +83,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       if (firstFailure !== undefined) {
         throw firstFailure instanceof Error
           ? firstFailure
-          : new Error('Reference-data refresh failed.');
+          : new Error('Scheduled processor work failed.');
       }
     },
     async queue(
@@ -136,6 +152,24 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       );
     },
   };
+}
+
+async function enqueueScheduledAssessments(
+  env: Cloudflare.ProcessorEnv,
+): Promise<void> {
+  const result = await env.DB.prepare(
+    `SELECT domain FROM monitored_domain
+     WHERE tenant_id = ? AND is_active = 1
+     ORDER BY domain`,
+  )
+    .bind(env.DEFAULT_TENANT_ID)
+    .all<{ domain: string }>();
+  const coordinator = (
+    env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>
+  ).getByName(env.DEFAULT_TENANT_ID);
+  for (const row of result.results) {
+    await coordinator.enqueueSubject('assessment', row.domain);
+  }
 }
 
 function logReferenceDataRefresh(

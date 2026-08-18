@@ -2,22 +2,37 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   API_V1_ROUTES,
+  handleAssessmentCollection,
+  handleGetAssessment,
   handleGetReport,
   handleListReports,
   routeApiV1Request,
   type ApiHandlerDependencies,
 } from '../../src/api/routes';
-import type { ApiReportRepository } from '../../src/api/repository';
+import type {
+  ApiAssessmentRepository,
+  ApiReportRepository,
+} from '../../src/api/repository';
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
   ACCESS_POLICY_AUD: 'a'.repeat(32),
 };
 
-function authenticatedRequest(path: string, method = 'GET'): Request {
+function authenticatedRequest(
+  path: string,
+  method = 'GET',
+  requestBody?: object,
+): Request {
   return new Request(`https://dashboard.example.invalid${path}`, {
     method,
-    headers: { 'cf-access-jwt-assertion': 'synthetic-access-token' },
+    headers: {
+      'cf-access-jwt-assertion': 'synthetic-access-token',
+      ...(requestBody === undefined
+        ? {}
+        : { 'content-type': 'application/json' }),
+    },
+    ...(requestBody === undefined ? {} : { body: JSON.stringify(requestBody) }),
   });
 }
 
@@ -53,11 +68,120 @@ async function body(response: Response): Promise<unknown> {
 }
 
 describe('API v1 routing and authentication', () => {
-  it('defines the frozen versioned read routes', () => {
+  it('defines the frozen versioned routes', () => {
     expect(API_V1_ROUTES).toEqual([
       { method: 'GET', path: '/api/v1/reports' },
       { method: 'GET', path: '/api/v1/reports/:reportId' },
+      { method: 'POST', path: '/api/v1/assessments' },
+      { method: 'GET', path: '/api/v1/assessments' },
+      { method: 'GET', path: '/api/v1/assessments/:runId' },
     ]);
+  });
+
+  it.each([
+    [
+      'assessment list',
+      handleAssessmentCollection,
+      '/api/v1/assessments',
+      'GET',
+    ],
+    [
+      'assessment trigger',
+      handleAssessmentCollection,
+      '/api/v1/assessments',
+      'POST',
+    ],
+    ['assessment detail', handleGetAssessment, '/api/v1/assessments/41', 'GET'],
+  ] as const)(
+    'authenticates inside the %s handler',
+    async (_, handler, path, method) => {
+      const listAssessmentRuns = vi.fn(() => Promise.resolve([]));
+      const findAssessmentRun = vi.fn(() => Promise.resolve(null));
+      const assessments: ApiAssessmentRepository = {
+        listAssessmentRuns,
+        findAssessmentRun,
+      };
+      const enqueueSubject = vi.fn(() =>
+        Promise.resolve({
+          enqueued: true,
+          state: 'queued' as const,
+          scheduledFor: Date.now(),
+        }),
+      );
+      const response = await handler(
+        new Request(`https://dashboard.example.invalid${path}`, {
+          method,
+          ...(method === 'POST'
+            ? { body: JSON.stringify({ policyDomain: 'example.invalid' }) }
+            : {}),
+        }),
+        {
+          ...dependencies(),
+          assessments,
+          coordinator: { enqueueSubject },
+        },
+      );
+
+      expect(response.status).toBe(401);
+      expect(listAssessmentRuns).not.toHaveBeenCalled();
+      expect(findAssessmentRun).not.toHaveBeenCalled();
+      expect(enqueueSubject).not.toHaveBeenCalled();
+    },
+  );
+
+  it('accepts exactly the frozen assessment trigger body and returns 202', async () => {
+    const enqueueSubject = vi.fn(() =>
+      Promise.resolve({
+        enqueued: true,
+        state: 'queued' as const,
+        scheduledFor: Date.now(),
+      }),
+    );
+    const deps = { ...dependencies(), coordinator: { enqueueSubject } };
+    const accepted = await handleAssessmentCollection(
+      authenticatedRequest('/api/v1/assessments', 'POST', {
+        policyDomain: 'Example.Invalid',
+      }),
+      deps,
+    );
+    const rejected = await handleAssessmentCollection(
+      authenticatedRequest('/api/v1/assessments', 'POST', {
+        policyDomain: 'example.invalid',
+        extra: true,
+      }),
+      deps,
+    );
+
+    expect(accepted.status).toBe(202);
+    expect(await body(accepted)).toMatchObject({
+      data: { policyDomain: 'example.invalid', status: 'queued' },
+    });
+    expect(rejected.status).toBe(400);
+    expect(enqueueSubject).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an assessment trigger without a JSON media type', async () => {
+    const enqueueSubject = vi.fn(() =>
+      Promise.resolve({
+        enqueued: true,
+        state: 'queued' as const,
+        scheduledFor: Date.now(),
+      }),
+    );
+    const response = await handleAssessmentCollection(
+      new Request('https://dashboard.example.invalid/api/v1/assessments', {
+        method: 'POST',
+        headers: {
+          'cf-access-jwt-assertion': 'synthetic-access-token',
+          'content-type': 'text/plain',
+        },
+        body: JSON.stringify({ policyDomain: 'example.invalid' }),
+      }),
+      { ...dependencies(), coordinator: { enqueueSubject } },
+    );
+
+    expect(response.status).toBe(400);
+    expect(enqueueSubject).not.toHaveBeenCalled();
   });
 
   it.each([

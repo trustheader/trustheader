@@ -24,7 +24,10 @@ export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
   const lineSegments = buildLineSegments(positionedPoints);
 
   return (
-    <section aria-labelledby="compliance-trend-heading">
+    <section
+      className="compliance-trend"
+      aria-labelledby="compliance-trend-heading"
+    >
       <div
         style={{
           display: 'flex',
@@ -144,33 +147,39 @@ export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
         )}
       </svg>
 
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <caption>Daily aligned authentication results</caption>
-        <thead>
-          <tr>
-            <th scope="col">Date</th>
-            <th scope="col">Aligned pass rate</th>
-            <th scope="col">Aligned messages</th>
-            <th scope="col">Total messages</th>
-          </tr>
-        </thead>
-        <tbody>
-          {points.map((point) => (
-            <tr key={point.date} data-state={point.gap ? 'gap' : 'reported'}>
-              <th scope="row">{point.date}</th>
-              {point.gap ? (
-                <td colSpan="3">No reports</td>
-              ) : (
-                <>
-                  <td>{formatRate(point.alignedPassRate)}</td>
-                  <td>{point.alignedPassMessages}</td>
-                  <td>{point.totalMessages}</td>
-                </>
-              )}
+      <div
+        className="table-scroll"
+        tabIndex="0"
+        aria-label="Scrollable daily results table"
+      >
+        <table>
+          <caption>Daily aligned authentication results</caption>
+          <thead>
+            <tr>
+              <th scope="col">Date</th>
+              <th scope="col">Aligned pass rate</th>
+              <th scope="col">Aligned messages</th>
+              <th scope="col">Total messages</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {points.map((point) => (
+              <tr key={point.date} data-state={point.gap ? 'gap' : 'reported'}>
+                <th scope="row">{point.date}</th>
+                {point.gap ? (
+                  <td colSpan="3">No reports</td>
+                ) : (
+                  <>
+                    <td>{formatRate(point.alignedPassRate)}</td>
+                    <td>{point.alignedPassMessages}</td>
+                    <td>{point.totalMessages}</td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

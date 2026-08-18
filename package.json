@@ -27,10 +27,13 @@
     "typecheck": "tsc --noEmit",
     "types": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --config wrangler.jsonc",
     "types:check": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --check --config wrangler.jsonc",
-    "test": "vitest run"
+    "test": "npm run test:unit && npm run test:workers",
+    "test:unit": "vitest run --exclude 'test/coordination/**'",
+    "test:workers": "vitest run --config vitest.workers.config.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.52.1",
+    "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.2.0",
     "@types/react": "^19.2.18",

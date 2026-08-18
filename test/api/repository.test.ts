@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import type { TenantDatabase } from '../../src/data/tenant';
 import {
+  createApiAssessmentRepository,
   createApiReportRepository,
+  createD1TenantAssessmentStore,
   createD1TenantReportStore,
 } from '../../src/api/repository';
 
@@ -98,5 +100,50 @@ describe('tenant-scoped API repository', () => {
       }),
     ).rejects.toThrow('tenantId');
     expect(captures).toHaveLength(0);
+  });
+});
+
+describe('tenant-scoped assessment history repository', () => {
+  it('renders a legacy NULL outcome as unknown and binds tenant first', async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createApiAssessmentRepository(
+      createD1TenantAssessmentStore(
+        database(
+          [
+            {
+              id: 91,
+              tenant_id: 'tenant-a',
+              domain: 'example.invalid',
+              started_at: '2026-08-18T00:00:00.000Z',
+              finished_at: null,
+              score: null,
+              grade: null,
+              outcome: null,
+              error_code: null,
+            },
+          ],
+          captures,
+        ),
+      ),
+    );
+
+    await expect(
+      repository.listAssessmentRuns('tenant-a', {
+        policyDomain: 'example.invalid',
+        limit: 10,
+      }),
+    ).resolves.toEqual([
+      {
+        id: 91,
+        policyDomain: 'example.invalid',
+        startedAt: '2026-08-18T00:00:00.000Z',
+        finishedAt: null,
+        score: null,
+        grade: null,
+        outcome: 'unknown',
+        errorCode: null,
+      },
+    ]);
+    expect(captures[0]?.bindings).toEqual(['tenant-a', 'example.invalid', 10]);
   });
 });

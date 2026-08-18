@@ -1,7 +1,9 @@
 import { createLogger, createOperationContext } from '../shared/logging';
 import { apiError } from '../api/http';
 import {
+  createApiAssessmentRepository,
   createApiReportRepository,
+  createD1TenantAssessmentStore,
   createD1TenantReportStore,
 } from '../api/repository';
 import { apiAccessErrorResponse, routeApiV1Request } from '../api/routes';
@@ -17,6 +19,7 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
 } from '../security/access';
+import type { TenantCoordinator } from '../coordination/tenant-coordinator';
 
 export type { Finding, ReportType } from '../shared/types';
 
@@ -26,6 +29,7 @@ interface AppEnvironment extends AccessEnvironment {
   ASSETS?: Pick<Fetcher, 'fetch'>;
   DB?: TenantDatabase;
   DEFAULT_TENANT_ID?: string;
+  TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
 }
 
 export async function handleAppRequest(
@@ -51,11 +55,18 @@ export async function handleAppRequest(
         'Internal configuration error',
       );
     }
+    const tenantId = resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
     return routeApiV1Request(request, {
       accessEnvironment: env,
       accessVerification: verification,
-      tenantId: resolveDefaultTenantId(env.DEFAULT_TENANT_ID),
+      tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
+      assessments: createApiAssessmentRepository(
+        createD1TenantAssessmentStore(env.DB),
+      ),
+      ...(env.TENANT_COORDINATOR === undefined
+        ? {}
+        : { coordinator: env.TENANT_COORDINATOR.getByName(tenantId) }),
     });
   }
 
@@ -124,6 +135,10 @@ export async function handleAppRequest(
 
 export default {
   fetch(request, env): Promise<Response> {
-    return handleAppRequest(request, env);
+    return handleAppRequest(request, {
+      ...env,
+      TENANT_COORDINATOR:
+        env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+    });
   },
 } satisfies ExportedHandler<Cloudflare.AppEnv>;

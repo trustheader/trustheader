@@ -33,7 +33,14 @@ export interface CheckPlugin {
 export interface CheckRegistry {
   readonly checks: readonly Check[];
   readonly plugins: readonly CheckPlugin[];
-  run(context: AssessmentContext): Promise<Finding[]>;
+  run(
+    context: AssessmentContext,
+    options?: CheckRegistryRunOptions,
+  ): Promise<Finding[]>;
+}
+
+export interface CheckRegistryRunOptions {
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -64,10 +71,16 @@ export function createCheckRegistry(
   return Object.freeze({
     checks: Object.freeze(orderedPlugins.map(({ check }) => check)),
     plugins: Object.freeze(orderedPlugins),
-    async run(context: AssessmentContext): Promise<Finding[]> {
+    async run(
+      context: AssessmentContext,
+      options: CheckRegistryRunOptions = {},
+    ): Promise<Finding[]> {
       const findings = new Map<string, Finding>();
 
       for (const plugin of orderedPlugins) {
+        if (isAborted(options.signal)) {
+          break;
+        }
         const blocked = plugin.prerequisites.some((prerequisiteId) => {
           const status = findings.get(prerequisiteId)?.status;
           return status === 'skipped' || status === 'error';
@@ -85,17 +98,29 @@ export function createCheckRegistry(
         }
 
         try {
-          const result: unknown = await plugin.check.run(context);
+          const result: unknown = await settleBeforeAbort(
+            plugin.check.run(context),
+            options.signal,
+          );
           findings.set(
             plugin.check.id,
             normalizeFinding(plugin.check.id, result) ??
               executionErrorFinding(plugin.check.id),
           );
         } catch {
+          if (isAborted(options.signal)) {
+            break;
+          }
           findings.set(plugin.check.id, executionErrorFinding(plugin.check.id));
         }
       }
 
+      if (isAborted(options.signal)) {
+        return orderedPlugins.flatMap(({ check }) => {
+          const finding = findings.get(check.id);
+          return finding === undefined ? [] : [finding];
+        });
+      }
       return orderedPlugins.map(({ check }) => {
         const finding = findings.get(check.id);
         if (finding === undefined) {
@@ -105,6 +130,40 @@ export function createCheckRegistry(
       });
     },
   });
+}
+
+function settleBeforeAbort<T>(
+  operation: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (signal === undefined) return operation;
+  if (signal.aborted) {
+    return Promise.reject(new Error('Assessment execution was aborted.'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new Error('Assessment execution was aborted.'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    void operation.then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(
+          error instanceof Error
+            ? error
+            : new Error('Assessment check execution failed.'),
+        );
+      },
+    );
+  });
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 function discoverPlugins(

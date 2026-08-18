@@ -63,6 +63,82 @@ export interface Finding {
   detail: string | null;
 }
 
+export type LeaseKind =
+  'assessment' | 'alert-evaluation' | 'index-refresh' | 'backfill';
+
+export type RunOutcome = 'complete' | 'partial' | 'failed';
+export type AlertSeverity = 'info' | 'warning' | 'critical';
+
+export interface LeaseResult {
+  acquired: boolean;
+  leaseId: string | null;
+  expiresAt: number;
+}
+
+export interface RunState {
+  kind: LeaseKind;
+  status: 'idle' | 'scheduled' | 'running';
+  leaseHolder: string | null;
+  leaseExpiresAt: number | null;
+  nextRunAt: number | null;
+  lastStartedAt: number | null;
+  lastFinishedAt: number | null;
+  lastOutcome: RunOutcome | null;
+  lastErrorCode: string | null;
+  consecutiveFailures: number;
+  cursor: string | null;
+}
+
+export interface AlertEvent {
+  tenantId: string;
+  alertRuleId: number;
+  domain: string;
+  eventType: string;
+  severity: AlertSeverity;
+  detail: string | null;
+  eventKey: string;
+  createdAt: string;
+}
+
+export interface ClaimResult {
+  claimed: boolean;
+  claimToken: string | null;
+  suppressedUntil: number | null;
+}
+
+export interface EnqueueResult {
+  enqueued: boolean;
+  state: 'queued' | 'already-queued' | 'running';
+  scheduledFor: number | null;
+}
+
+export interface CoordinatorFailure {
+  tenantId: string;
+  kind: LeaseKind;
+  errorCode: string;
+  retryCount: number;
+  cursor: string | null;
+  occurredAt: string;
+}
+
+export interface ChunkResult {
+  outcome: RunOutcome;
+  cursor: string | null;
+  errorCode: string | null;
+}
+
+export interface LeaseKindHandler {
+  readonly kind: LeaseKind;
+  runChunk(ctx: CoordinatorRunContext): Promise<ChunkResult>;
+}
+
+export interface CoordinatorRunContext {
+  tenantId: string;
+  leaseId: string;
+  cursor: string | null;
+  deadlineAt: number;
+}
+
 export interface TenantScopedRow {
   tenant_id: string;
 }
@@ -170,6 +246,9 @@ export interface AssessmentRunRow extends TenantScopedRow {
   finished_at: string | null;
   score: number | null;
   grade: string | null;
+  kind: string | null;
+  outcome: RunOutcome | null;
+  error_code: string | null;
 }
 
 export interface AssessmentFindingRow extends TenantScopedRow {
@@ -218,4 +297,5 @@ export interface AlertEventRow extends TenantScopedRow {
   detail: string | null;
   created_at: string;
   delivered_at: string | null;
+  event_key?: string | null;
 }

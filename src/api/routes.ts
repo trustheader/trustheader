@@ -6,22 +6,39 @@ import {
   type AccessVerificationOptions,
 } from '../security/access';
 import { apiError, apiSuccess } from './http';
-import type { ApiReportRepository, ReportListQuery } from './repository';
+import type { EnqueueResult } from '../shared/types';
+import type {
+  ApiAssessmentRepository,
+  ApiReportRepository,
+  AssessmentListQuery,
+  ReportListQuery,
+} from './repository';
 
 export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/reports' },
   { method: 'GET', path: '/api/v1/reports/:reportId' },
+  { method: 'POST', path: '/api/v1/assessments' },
+  { method: 'GET', path: '/api/v1/assessments' },
+  { method: 'GET', path: '/api/v1/assessments/:runId' },
 ] as const;
+
+export interface ApiAssessmentCoordinator {
+  enqueueSubject(kind: 'assessment', subject: string): Promise<EnqueueResult>;
+}
 
 export interface ApiHandlerDependencies {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
   readonly tenantId: string;
   readonly reports: ApiReportRepository;
+  readonly assessments?: ApiAssessmentRepository;
+  readonly coordinator?: ApiAssessmentCoordinator;
 }
 
 const reportsPath = '/api/v1/reports';
 const reportDetailPrefix = `${reportsPath}/`;
+const assessmentsPath = '/api/v1/assessments';
+const assessmentDetailPrefix = `${assessmentsPath}/`;
 const allowedListQueryKeys = new Set(['policyDomain', 'limit']);
 const domainLabelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
@@ -36,7 +53,122 @@ export async function routeApiV1Request(
   if (pathname.startsWith(reportDetailPrefix)) {
     return handleGetReport(request, dependencies);
   }
+  if (pathname === assessmentsPath) {
+    return handleAssessmentCollection(request, dependencies);
+  }
+  if (pathname.startsWith(assessmentDetailPrefix)) {
+    return handleGetAssessment(request, dependencies);
+  }
   return apiError(404, 'route-not-found', 'API route not found');
+}
+
+export async function handleAssessmentCollection(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  try {
+    await authenticateAccessRequest(
+      request,
+      dependencies.accessEnvironment,
+      dependencies.accessVerification,
+    );
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
+
+  if (request.method === 'GET') {
+    if (dependencies.assessments === undefined) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    if (request.body !== null) return invalidRequest();
+    const query = assessmentListQueryFromUrl(new URL(request.url));
+    if (query === null) return invalidRequest();
+    try {
+      const assessments = await dependencies.assessments.listAssessmentRuns(
+        requiredTenantId(dependencies.tenantId),
+        query,
+      );
+      return apiSuccess({ assessments });
+    } catch {
+      return apiError(500, 'internal-error', 'Internal server error');
+    }
+  }
+
+  if (request.method === 'POST') {
+    if (dependencies.coordinator === undefined) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    const url = new URL(request.url);
+    if ([...url.searchParams].length !== 0) return invalidRequest();
+    if (!isJsonContentType(request.headers.get('content-type'))) {
+      return invalidRequest();
+    }
+    const policyDomain = await policyDomainFromAssessmentBody(request);
+    if (policyDomain === null) return invalidRequest();
+    try {
+      const result = await dependencies.coordinator.enqueueSubject(
+        'assessment',
+        policyDomain,
+      );
+      return apiSuccess({ policyDomain, status: result.state }, 202);
+    } catch {
+      return apiError(500, 'internal-error', 'Internal server error');
+    }
+  }
+
+  return apiError(405, 'method-not-allowed', 'Method not allowed', {
+    allow: 'GET, POST',
+  });
+}
+
+export async function handleGetAssessment(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  try {
+    await authenticateAccessRequest(
+      request,
+      dependencies.accessEnvironment,
+      dependencies.accessVerification,
+    );
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
+
+  if (request.method !== 'GET') {
+    return apiError(405, 'method-not-allowed', 'Method not allowed', {
+      allow: 'GET',
+    });
+  }
+  if (dependencies.assessments === undefined) {
+    return apiError(500, 'configuration-error', 'Internal configuration error');
+  }
+  if (request.body !== null) return invalidRequest();
+
+  const url = new URL(request.url);
+  const runId = assessmentRunIdFromPath(url.pathname);
+  if (runId === null || [...url.searchParams].length !== 0) {
+    return invalidRequest();
+  }
+  try {
+    const assessment = await dependencies.assessments.findAssessmentRun(
+      requiredTenantId(dependencies.tenantId),
+      runId,
+    );
+    return assessment === null
+      ? apiError(404, 'resource-not-found', 'Assessment run not found')
+      : apiSuccess({ assessment });
+  } catch {
+    return apiError(500, 'internal-error', 'Internal server error');
+  }
 }
 
 export async function handleListReports(
@@ -136,6 +268,25 @@ function listQueryFromUrl(url: URL): ReportListQuery | null {
     : { policyDomain, limit };
 }
 
+function assessmentListQueryFromUrl(url: URL): AssessmentListQuery | null {
+  return listQueryFromUrl(url);
+}
+
+async function policyDomainFromAssessmentBody(
+  request: Request,
+): Promise<string | null> {
+  let value: unknown;
+  try {
+    value = await request.json();
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || Object.keys(value).length !== 1) return null;
+  return normalizedDomain(
+    typeof value.policyDomain === 'string' ? value.policyDomain : undefined,
+  );
+}
+
 function normalizedDomain(value: string | undefined): string | null {
   if (value === undefined) return null;
   const normalized = value.toLowerCase();
@@ -154,6 +305,13 @@ function pageLimit(value: string | undefined): number | null {
 
 function reportIdFromPath(pathname: string): number | null {
   const value = pathname.slice(reportDetailPrefix.length);
+  if (!/^[1-9][0-9]*$/u.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function assessmentRunIdFromPath(pathname: string): number | null {
+  const value = pathname.slice(assessmentDetailPrefix.length);
   if (!/^[1-9][0-9]*$/u.test(value)) return null;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : null;
@@ -179,4 +337,12 @@ export function apiAccessErrorResponse(error: unknown): Response {
     return apiError(401, 'authentication-required', 'Access denied');
   }
   return apiError(403, 'access-denied', 'Access denied');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isJsonContentType(value: string | null): boolean {
+  return value?.split(';', 1)[0]?.trim().toLowerCase() === 'application/json';
 }
