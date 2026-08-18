@@ -86,7 +86,7 @@ export function createAuthorizationPublisher(
             body: JSON.stringify({
               type: 'TXT',
               name,
-              content: value,
+              content: quoteForZone(value),
               ttl: 3600,
               comment: 'DMARC external reporting authorization',
             }),
@@ -111,6 +111,19 @@ export function createAuthorizationPublisher(
 /** Never surfaces provider detail that could carry credential material. */
 function failed(detail: string): PublishOutcome {
   return { status: 'failed', detail };
+}
+
+/**
+ * A DMARC authorisation value contains a semicolon, which starts a comment in
+ * zone-file syntax, so an unquoted value is ambiguous and the provider's
+ * editor flags it. Quoting resolves to the identical character string on the
+ * wire, verified against records stored both ways.
+ */
+function quoteForZone(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.startsWith('"') && trimmed.endsWith('"')
+    ? trimmed
+    : `"${trimmed}"`;
 }
 
 function unquote(value: string): string {

@@ -51,7 +51,13 @@ describe('external authorization publisher', () => {
     });
     expect(doFetch).toHaveBeenCalledTimes(2);
     const body: unknown = JSON.parse(bodyOf(nth(doFetch.mock.calls, 1)[1]));
-    expect(body).toMatchObject({ type: 'TXT', name: NAME, content: VALUE });
+    // Quoted so the provider's zone editor does not flag the semicolon as
+    // ambiguous. The wire representation is identical either way.
+    expect(body).toMatchObject({
+      type: 'TXT',
+      name: NAME,
+      content: `"${VALUE}"`,
+    });
   });
 
   it('is idempotent when the record already exists', async () => {
