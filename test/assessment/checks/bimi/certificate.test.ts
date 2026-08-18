@@ -1,0 +1,287 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import certificatePlugin from '../../../../src/assessment/checks/bimi/certificate';
+import { parseMarkCertificateChain } from '../../../../src/assessment/checks/bimi/certificate-parser';
+import type { DnsResponse, Resolver } from '../../../../src/shared/resolver';
+
+const REGISTERED_MARK_CERTIFICATE = `-----BEGIN CERTIFICATE-----
+MIIDrDCCApSgAwIBAgIUa9RuOgdpmMd2Ccs+LC2n4KlW+SowDQYJKoZIhvcNAQEL
+BQAwWDEWMBQGA1UEAwwNYnJhbmQuZXhhbXBsZTEdMBsGA1UECgwURXhhbXBsZSBP
+cmdhbmlzYXRpb24xHzAdBgorBgEEAYOeXwENDA9SZWdpc3RlcmVkIE1hcmswHhcN
+MjYwODE4MDA1MzE1WhcNMzYwODE1MDA1MzE1WjBYMRYwFAYDVQQDDA1icmFuZC5l
+eGFtcGxlMR0wGwYDVQQKDBRFeGFtcGxlIE9yZ2FuaXNhdGlvbjEfMB0GCisGAQQB
+g55fAQ0MD1JlZ2lzdGVyZWQgTWFyazCCASIwDQYJKoZIhvcNAQEBBQADggEPADCC
+AQoCggEBALb9H+sIz7cAgbKeaiPLraedCsOkXQd81VvWnA/UYA8cefxhkoSeQSb8
+q2DUhqQplCisbn14AkbxMnvY/nTbvf0MuudUEUHmiDC8EUauTK5a6MLwEiCxxMva
+jCNzQrGg59lBWerjdkW/RkyHImTDutdSAbyzWCLM4U+SMRrCAfFZMR1JyKtQaZiL
+NffHPJIVcjt2pYcM9tzp0oAFl14F5YjlJgzCyi4y8fiRorDbPQB4LLQJjXCtlh1c
+iPFBkCmRTkkPynMNuqkjC0s/cUHzwBbcl1rOic2GwsmaHdFIJc1jtzjN3rWkKqbC
+2UFj2e91/YCrWaQkhnYV2Ez30qxVchECAwEAAaNuMGwwDAYDVR0TAQH/BAIwADAO
+BgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAx8wGAYDVR0RBBEwD4IN
+YnJhbmQuZXhhbXBsZTAdBgNVHQ4EFgQUpaqqSddxKgZsxL7REaYVqppuTacwDQYJ
+KoZIhvcNAQELBQADggEBAHld/QYqzEPE3wQh8W+cpcLdIDwBJWMtJmVxGZ7VqhRc
+uL2+4eKgmQJoCMjkq/Ko5ejT9ccwEC/ADLSrq6mjQYL5b5DDLnPjAnkNGZDR6wtW
+sC6g6zcO+BFB1r8RVdHX8CYQDpHuv7OIb619uXXbYdVFtrrSrrOmeWih6mvdITlx
+lUG0FiQpcUyt+f9H5Z4J3yOrH7OlgXonNJFvvFKZz3q1n5j+d+hrEndzfT5tJLDw
+0DFJYy3baxtTnM7koPVMndfXwjXpv+d961qScvvr6Ajm3PYz0dxwiZ1X+28Y4j6r
+NRKj3YbwLyfyRqmkyqr3ZGY26UDaFdSLvGEUZ0YNpl8=
+-----END CERTIFICATE-----`;
+
+const PRIOR_USE_MARK_CERTIFICATE = `-----BEGIN CERTIFICATE-----
+MIIDqjCCApKgAwIBAgIUTgwqj3nWWaPttLxNgc3AOQx02kQwDQYJKoZIhvcNAQEL
+BQAwVzEWMBQGA1UEAwwNYnJhbmQuZXhhbXBsZTEdMBsGA1UECgwURXhhbXBsZSBP
+cmdhbmlzYXRpb24xHjAcBgorBgEEAYOeXwENDA5QcmlvciBVc2UgTWFyazAeFw0y
+NjA4MTgwMTAwNThaFw0zNjA4MTUwMTAwNThaMFcxFjAUBgNVBAMMDWJyYW5kLmV4
+YW1wbGUxHTAbBgNVBAoMFEV4YW1wbGUgT3JnYW5pc2F0aW9uMR4wHAYKKwYBBAGD
+nl8BDQwOUHJpb3IgVXNlIE1hcmswggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEK
+AoIBAQC4G0LlY7IeZdray50FH5FXObvs5s2VULCvQ/cscUktgt4MmiAI/Fqi54Jd
+EM13wu5IZUWLFXCQRjpY5/v0QMAcDo9fFSTaqwOeGnEK6wTu11KdaTrY9yp13ajV
+R3CubTEYMWpe/Glq8XTOOSfcW4f5cozEgTiin5oo35k0BMEmZ7c4ZUO//11WKHp2
+K65+1R6OaMLAXteivGkya4kAfsVWrNSp5rdfhH0ozGTWxX93G3SB6hgAYS6jaRBG
+VZAWZF3sVQibWslLd+qXjuqdwvzNo1DFu4QTTdbgkcpASNJm7u0Rh52WqWNha9E4
+gnALWThw2EqDBx6jz3JzqNbJsj/jAgMBAAGjbjBsMAwGA1UdEwEB/wQCMAAwDgYD
+VR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMfMBgGA1UdEQQRMA+CDWJy
+YW5kLmV4YW1wbGUwHQYDVR0OBBYEFDNQgtYUS7d3V9tG/FhvLUyGTF06MA0GCSqG
+SIb3DQEBCwUAA4IBAQA5QW5uz4YYm5dPtCmM4qAQaw8fQfoPD1q2Yk/iMOn1zf95
+UX8CdJ2pN4/gNiEsyGNlz+6HUkaaODZxXRHGZCYxXuctow5PH8opjqWu/vGgd9DO
+/eCw+hrBKaZPN6TfT1uy/2eS3mRnUyRSU+FJTbkiebTDxQ410T7KuFApYC4+Uv/G
+/sHwR/DAnqMOrNqEF9+T2nR6fIg6XxwQ5GJft4Zhcas7LCZblk0QyJ/ctBvSLvHB
+DSmxgb4asYE4BOfA8bxTCJyJOShZDVpX0I46kK9svCijKa5GZM1amfMoHZgSwyw0
+mNuuQcck6Z04RAhtw8pIsfNzvZ/GAvaZKiYQG6ge
+-----END CERTIFICATE-----`;
+
+function txtResponse(record: string): DnsResponse {
+  return {
+    transport: 'json',
+    resolver: 'primary',
+    message: {
+      Status: 0,
+      Answer: [
+        {
+          name: 'default._bimi.example.test.',
+          type: 16,
+          TTL: 300,
+          data: `"${record}"`,
+        },
+      ],
+    },
+  };
+}
+
+function resolverFor(record: string): Resolver {
+  return { query: () => Promise.resolve(txtResponse(record)) };
+}
+
+describe('BIMI mark certificate check', () => {
+  it('flags a missing certificate where receiver display requires one', async () => {
+    await expect(
+      certificatePlugin.check.run({
+        domain: 'example.test',
+        resolver: resolverFor('v=BIMI1; l=https://assets.example/logo.svg; a='),
+      }),
+    ).resolves.toMatchObject({
+      checkId: 'bimi-certificate',
+      status: 'warn',
+      observed: 'No mark certificate is published',
+    });
+  });
+
+  it('skips certificate assessment for an explicit no-logo declaration', async () => {
+    await expect(
+      certificatePlugin.check.run({
+        domain: 'example.test',
+        resolver: resolverFor('v=BIMI1; l=; a=;'),
+      }),
+    ).resolves.toMatchObject({
+      status: 'skipped',
+      observed: 'The BIMI assertion explicitly declines logo publication',
+    });
+  });
+
+  it('parses certificate identity, type and validity without claiming chain trust', async () => {
+    const timeoutSignal = new AbortController().signal;
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(timeoutSignal);
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(REGISTERED_MARK_CERTIFICATE, {
+          headers: { 'content-type': 'application/pem-certificate-chain' },
+        }),
+      ),
+    );
+    const finding = await certificatePlugin.check.run({
+      domain: 'example.test',
+      resolver: resolverFor(
+        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+      ),
+      fetcher,
+      now: Date.parse('2026-08-18T12:00:00Z'),
+    });
+
+    expect(finding).toMatchObject({
+      status: 'pass',
+      observed:
+        'subject=CN=brand.example, O=Example Organisation, markType=Registered Mark; issuer=CN=brand.example, O=Example Organisation, markType=Registered Mark; notBefore=2026-08-18T00:53:15.000Z; notAfter=2036-08-15T00:53:15.000Z; type=VMC',
+    });
+    expect(finding.detail).toContain(
+      'Certificate chain validation was not performed because this runtime has no configured receiver trust store.',
+    );
+    expect(finding.detail).toContain(
+      'VMC has the broadest certificate-profile support',
+    );
+    expect(fetcher).toHaveBeenCalledWith('https://assets.example/mark.pem', {
+      redirect: 'error',
+      signal: timeoutSignal,
+    });
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    timeout.mockRestore();
+  });
+
+  it('rejects non-ASCII bytes before decoding a PEM response', async () => {
+    const pem = new TextEncoder().encode(REGISTERED_MARK_CERTIFICATE);
+    const body = new Uint8Array(pem.byteLength + 1);
+    body[0] = 0x80;
+    body.set(pem, 1);
+
+    await expect(
+      certificatePlugin.check.run({
+        domain: 'example.test',
+        resolver: resolverFor(
+          'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+        ),
+        fetcher: () => Promise.resolve(new Response(body)),
+      }),
+    ).resolves.toMatchObject({
+      status: 'fail',
+      observed: 'Certificate chain is not ASCII PEM.',
+    });
+  });
+
+  it.each([
+    ['PrintableString', 0x13],
+    ['IA5String', 0x16],
+  ] as const)(
+    'rejects non-ASCII bytes in a %s certificate name',
+    (_name, tag) => {
+      expect(
+        parseMarkCertificateChain(nonAsciiNameCertificate(tag)),
+      ).toBeNull();
+    },
+  );
+
+  it('identifies a common mark certificate and states its narrower support', async () => {
+    const finding = await certificatePlugin.check.run({
+      domain: 'example.test',
+      resolver: resolverFor(
+        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+      ),
+      fetcher: () => Promise.resolve(new Response(PRIOR_USE_MARK_CERTIFICATE)),
+      now: Date.parse('2026-08-18T12:00:00Z'),
+    });
+
+    expect(finding).toMatchObject({ status: 'pass' });
+    expect(finding.observed).toContain('markType=Prior Use Mark');
+    expect(finding.observed).toContain('type=CMC');
+    expect(finding.detail).toContain(
+      'CMC support is narrower and receiver-specific.',
+    );
+  });
+
+  it('warns inside the configured certificate expiry window', async () => {
+    const finding = await certificatePlugin.check.run({
+      domain: 'example.test',
+      resolver: resolverFor(
+        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+      ),
+      fetcher: () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      now: Date.parse('2036-08-10T00:53:15Z'),
+    });
+
+    expect(finding.status).toBe('warn');
+    expect(finding.detail).toContain(
+      'The certificate is within the configured expiry warning window.',
+    );
+  });
+
+  it('fails an expired certificate', async () => {
+    const finding = await certificatePlugin.check.run({
+      domain: 'example.test',
+      resolver: resolverFor(
+        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+      ),
+      fetcher: () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      now: Date.parse('2036-08-16T00:53:15Z'),
+    });
+
+    expect(finding.status).toBe('fail');
+    expect(finding.detail).toContain('The certificate has expired.');
+  });
+
+  it.each([
+    ['malformed PEM', 'not a certificate', {}],
+    [
+      'a certificate wrapped in unrelated content',
+      `<html>${REGISTERED_MARK_CERTIFICATE}</html>`,
+      {},
+    ],
+    [
+      'a duplicated certificate',
+      `${REGISTERED_MARK_CERTIFICATE}\n${REGISTERED_MARK_CERTIFICATE}`,
+      {},
+    ],
+    [
+      'an oversized declared certificate chain',
+      REGISTERED_MARK_CERTIFICATE,
+      { 'content-length': '262145' },
+    ],
+  ] as const)(
+    'rejects %s as hostile certificate input',
+    async (_caseName, body, headers) => {
+      const finding = await certificatePlugin.check.run({
+        domain: 'example.test',
+        resolver: resolverFor(
+          'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+        ),
+        fetcher: () => Promise.resolve(new Response(body, { headers })),
+      });
+
+      expect(finding.status).toBe('fail');
+      expect(finding.detail).toContain(
+        'The remotely supplied certificate was treated as hostile input.',
+      );
+    },
+  );
+});
+
+function nonAsciiNameCertificate(tag: number): string {
+  const encoded = REGISTERED_MARK_CERTIFICATE.replace(
+    /-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s/g,
+    '',
+  );
+  const binary = atob(encoded);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const name = new TextEncoder().encode('brand.example');
+  const offset = bytes.findIndex(
+    (_byte, index) =>
+      bytes[index] === 0x0c &&
+      bytes[index + 1] === name.byteLength &&
+      name.every((byte, nameIndex) => bytes[index + 2 + nameIndex] === byte),
+  );
+  if (offset < 0) {
+    throw new Error('Certificate fixture name was not found.');
+  }
+  bytes[offset] = tag;
+  bytes[offset + 2] = 0x80;
+  let mutated = '';
+  for (const byte of bytes) {
+    mutated += String.fromCharCode(byte);
+  }
+  const base64 = btoa(mutated)
+    .match(/.{1,64}/g)
+    ?.join('\n');
+  if (base64 === undefined) {
+    throw new Error('Certificate fixture could not be encoded.');
+  }
+  return `-----BEGIN CERTIFICATE-----\n${base64}\n-----END CERTIFICATE-----`;
+}

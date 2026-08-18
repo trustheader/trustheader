@@ -1,4 +1,4 @@
-/* global TextDecoder, URL */
+/* global TextDecoder, TextEncoder, URL */
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
+import { unwrapPayload } from '../../src/ingest/decode/index.ts';
+
 import {
   ADVERSARIAL_FIXTURES,
-  TIER_B_RESUME_BOUNDARY,
-  UNPROVEN_UNTIL_TIER_B,
+  TIER_B_COVERAGE,
+  UNPROVEN_AFTER_TIER_B,
 } from '../fixtures/ingest/adversarial/manifest.mjs';
 import {
   createCompleteCompressedFixture,
@@ -176,14 +178,38 @@ describe('adversarial ingest corpus', () => {
     expect(() => gunzipSync(truncated)).toThrow();
   });
 
-  it('records the exact Tier B handoff without claiming production rejection', () => {
-    expect(TIER_B_RESUME_BOUNDARY).toBe(
-      'Tier B (MSS-0023/MSS-0024): wire every manifest entry through production ingest hardening, prove safe rejection before parser invocation, and add ingest-path CI coverage.',
+  it('routes every corpus entry through production hardening', async () => {
+    const limits = {
+      maxDecompressedBytes: 64 * 1024,
+      maxContainerDepth: 4,
+    };
+    const expectedCodes = new Map([
+      ['billion-laughs', 'doctype-or-entity'],
+      ['external-entity', 'doctype-or-entity'],
+      ['zip-bomb', 'zip-entry-size-exceeded'],
+      ['deeply-nested-containers', 'container-depth-exceeded'],
+      ['oversized-decompressed-payload', 'decompressed-size-exceeded'],
+      ['truncated-compressed-stream', 'invalid-gzip'],
+    ]);
+
+    for (const entry of ADVERSARIAL_FIXTURES) {
+      const payload =
+        entry.representation === 'xml'
+          ? new TextEncoder().encode(readFixture(entry.source))
+          : entry.build();
+      await expect(unwrapPayload(payload, limits)).rejects.toMatchObject({
+        kind: 'malformed-input',
+        code: expectedCodes.get(entry.id),
+      });
+    }
+  });
+
+  it('records the Tier B coverage without claiming caller integration', () => {
+    expect(TIER_B_COVERAGE).toBe(
+      'Every manifest entry is rejected safely by production payload unwrapping before report parsing.',
     );
-    expect(UNPROVEN_UNTIL_TIER_B).toEqual([
-      'production safe pre-parser rejection',
-      'parser non-invocation',
-      'ingest-path CI wiring',
+    expect(UNPROVEN_AFTER_TIER_B).toEqual([
+      'queue-consumer caller integration',
     ]);
   });
 });

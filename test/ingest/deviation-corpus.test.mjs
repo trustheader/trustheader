@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { parseAggregateReport } from '../../src/ingest/parse/aggregate';
+
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 const corpusRoot = join(
   repositoryRoot,
@@ -189,5 +191,38 @@ describe('DMARC deviation fixture corpus', () => {
     expect(corpusText).not.toMatch(
       /\b(?:account|zone|tenant)[-_ ]?(?:id|identifier)\b/i,
     );
+  });
+
+  it('parses every manifest fixture without dropping deviations or warnings', () => {
+    const expectedWarnings = new Map([
+      ['empty-auth-results', ['empty-auth-results']],
+      ['missing-selector', ['missing-selector']],
+      ['non-domain-org-name', ['non-domain-org-name']],
+      ['mixed-case-enums', ['mixed-case-enum']],
+      ['empty-present-elements', ['empty-element']],
+      ['zero-record-report', ['zero-record-report']],
+      ['zero-byte-body', ['empty-document']],
+      ['lang-attributed-fields', ['lang-attribute-unwrapped']],
+      ['non-standard-reason-type', ['unknown-reason-type']],
+      ['expanded-ipv6', ['ipv6-normalized']],
+    ]);
+
+    for (const fixture of manifest.fixtures) {
+      let result;
+      expect(() => {
+        result = parseAggregateReport(fixtureSource(fixture));
+      }).not.toThrow();
+      expect(result).toBeDefined();
+      if (fixture.schemaGeneration !== null)
+        expect(result.schemaGeneration).toBe(fixture.schemaGeneration);
+      if (fixture.format === 'empty') expect(result.ok).toBe(false);
+      else expect(result.ok).toBe(true);
+
+      const warningCodes = new Set(
+        result.warnings.map((warning) => warning.code),
+      );
+      for (const code of expectedWarnings.get(fixture.deviationId) ?? [])
+        expect(warningCodes).toContain(code);
+    }
   });
 });

@@ -25,5 +25,5 @@ occur in either form.
 3. Keep the body free of credentials, personal data, real domains, and non-reserved addresses.
 4. Run `npm test -- test/ingest/deviation-corpus.test.mjs` and `npm run typecheck`.
 
-The integrity test intentionally does not import or imitate a parser. Parser behavior and warning
-retention remain Tier B work and are tracked by MSS-0030 until the parser exists.
+The corpus test runs every fixture through the production aggregate parser. It pins schema-generation
+preservation and deviation-specific warning retention without claiming queue-consumer orchestration.

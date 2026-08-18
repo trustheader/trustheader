@@ -5,13 +5,11 @@ import {
   createZipBombFixture,
 } from './generators.mjs';
 
-export const TIER_B_RESUME_BOUNDARY =
-  'Tier B (MSS-0023/MSS-0024): wire every manifest entry through production ingest hardening, prove safe rejection before parser invocation, and add ingest-path CI coverage.';
+export const TIER_B_COVERAGE =
+  'Every manifest entry is rejected safely by production payload unwrapping before report parsing.';
 
-export const UNPROVEN_UNTIL_TIER_B = Object.freeze([
-  'production safe pre-parser rejection',
-  'parser non-invocation',
-  'ingest-path CI wiring',
+export const UNPROVEN_AFTER_TIER_B = Object.freeze([
+  'queue-consumer caller integration',
 ]);
 
 export const ADVERSARIAL_FIXTURES = Object.freeze([
