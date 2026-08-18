@@ -142,7 +142,11 @@ export async function verifyAccessJwt(
     algorithms: ['RS256'],
     audience: config.audience,
     issuer: config.issuer,
-    requiredClaims: ['aud', 'iss', 'exp', 'nbf'],
+    // nbf is validated whenever it is present, but its presence is not
+    // required: a service token JWT carries type, aud, exp, iss, common_name,
+    // iat and an empty sub, and no nbf at all. Requiring it would reject every
+    // non-identity caller while adding nothing over exp.
+    requiredClaims: ['aud', 'iss', 'exp'],
   });
   return payload;
 }

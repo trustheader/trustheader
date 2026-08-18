@@ -62,6 +62,24 @@ async function signAccessToken(
 }
 
 describe('Access configuration', () => {
+  it('accepts a service token JWT, which carries no nbf claim', async () => {
+    // A service token payload is type, aud, exp, iss, common_name, iat and an
+    // empty sub. Requiring nbf to be present would reject every non-identity
+    // caller while adding nothing over exp.
+    const token = await signAccessToken({}, { kid: activeKeyId, omit: 'nbf' });
+
+    await expect(
+      verifyAccessJwt(
+        token,
+        accessConfigFromEnv({
+          ACCESS_TEAM_DOMAIN: issuer,
+          ACCESS_POLICY_AUD: audience,
+        }),
+        localKeyResolver,
+      ),
+    ).resolves.toMatchObject({ iss: issuer, aud: audience });
+  });
+
   it.each([
     {},
     { ACCESS_TEAM_DOMAIN: '', ACCESS_POLICY_AUD: audience },
@@ -136,7 +154,6 @@ describe('Access JWT verification', () => {
     ['exp', { exp: 1 }, undefined],
     ['nbf', { nbf: Math.floor(Date.now() / 1000) + 300 }, undefined],
     ['required exp', {}, 'exp'],
-    ['required nbf', {}, 'nbf'],
   ] as const)('rejects an invalid %s claim', async (_name, overrides, omit) => {
     const token = await signAccessToken(overrides, {
       kid: activeKeyId,
