@@ -1,0 +1,95 @@
+{
+  "organization-name": "Synthetic Transport Reporter",
+  "date-range": {
+    "start-datetime": "2026-08-17T00:00:00Z",
+    "end-datetime": "2026-08-17T23:59:59Z"
+  },
+  "contact-info": "reports@reporter.example.invalid",
+  "report-id": "synthetic-tlsrpt-001",
+  "policies": [
+    {
+      "policy": {
+        "policy-type": "sts",
+        "policy-string": ["version: STSv1", "mode: testing"],
+        "policy-domain": "example.invalid",
+        "mx-host": "*.mail.example.invalid"
+      },
+      "summary": {
+        "total-successful-session-count": 5326,
+        "total-failure-session-count": 303
+      },
+      "failure-details": [
+        {
+          "result-type": "starttls-not-supported",
+          "sending-mta-ip": "192.0.2.1",
+          "receiving-mx-hostname": "mx-1.example.invalid",
+          "receiving-mx-helo": "mx-1.example.invalid",
+          "receiving-ip": "198.51.100.1",
+          "failed-session-count": 1,
+          "additional-information": "https://reports.example.invalid/detail/1",
+          "failure-reason-code": "STARTTLS_NOT_ADVERTISED"
+        },
+        {
+          "result-type": "certificate-host-mismatch",
+          "sending-mta-ip": "192.0.2.2",
+          "receiving-mx-hostname": "mx-2.example.invalid",
+          "failed-session-count": 2
+        },
+        {
+          "result-type": "certificate-expired",
+          "sending-mta-ip": "192.0.2.3",
+          "receiving-mx-hostname": "mx-3.example.invalid",
+          "failed-session-count": 3
+        },
+        {
+          "result-type": "tlsa-invalid",
+          "sending-mta-ip": "192.0.2.4",
+          "receiving-mx-hostname": "mx-4.example.invalid",
+          "failed-session-count": 4
+        },
+        {
+          "result-type": "dnssec-invalid",
+          "sending-mta-ip": "192.0.2.5",
+          "receiving-mx-hostname": "mx-5.example.invalid",
+          "failed-session-count": 5
+        },
+        {
+          "result-type": "dane-required",
+          "sending-mta-ip": "192.0.2.6",
+          "receiving-mx-hostname": "mx-6.example.invalid",
+          "failed-session-count": 6
+        },
+        {
+          "result-type": "certificate-not-trusted",
+          "sending-mta-ip": "192.0.2.7",
+          "receiving-mx-hostname": "mx-7.example.invalid",
+          "failed-session-count": 7
+        },
+        {
+          "result-type": "sts-policy-invalid",
+          "sending-mta-ip": "192.0.2.8",
+          "receiving-mx-hostname": "mx-8.example.invalid",
+          "failed-session-count": 8
+        },
+        {
+          "result-type": "sts-webpki-invalid",
+          "sending-mta-ip": "192.0.2.9",
+          "receiving-mx-hostname": "mx-9.example.invalid",
+          "failed-session-count": 9
+        },
+        {
+          "result-type": "validation-failure",
+          "sending-mta-ip": "192.0.2.10",
+          "receiving-mx-hostname": "mx-10.example.invalid",
+          "failed-session-count": 10
+        },
+        {
+          "result-type": "sts-policy-fetch-error",
+          "sending-mta-ip": "192.0.2.11",
+          "receiving-mx-hostname": "mx-11.example.invalid",
+          "failed-session-count": 11
+        }
+      ]
+    }
+  ]
+}

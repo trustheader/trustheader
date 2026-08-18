@@ -18,3 +18,4 @@ export type {
   ParsedReportMetadata,
   ParsedSpfAuthResult,
 } from './types';
+export * from './tlsrpt';

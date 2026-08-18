@@ -14,11 +14,13 @@ const EXPECTED_PREREQUISITES = {
   'hygiene-bulk-sender': ['spf-record', 'dmarc-policy'],
   'mx-hygiene': [],
   'mx-null': ['mx-hygiene'],
+  'tls-mta-sts': ['mx-hygiene'],
   'spf-address-space': ['spf-record', 'spf-lookup-count'],
   'spf-lookup-count': ['spf-record'],
   'spf-policy-strength': ['spf-record'],
   'spf-record': [],
   'tls-dane': ['mx-hygiene', 'dnssec-records'],
+  'tls-reporting': [],
 } as const;
 
 describe('default assessment registry', () => {
