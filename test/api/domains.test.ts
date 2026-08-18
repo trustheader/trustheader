@@ -1,0 +1,347 @@
+import { describe, expect, it, vi, type Mock } from 'vitest';
+
+import { handleDomainsRequest } from '../../src/api/domains';
+import type { DomainHandlerDependencies } from '../../src/api/domains';
+import type { MonitoredDomainStore } from '../../src/data/domains';
+import type { Resolver } from '../../src/shared/resolver';
+import type { MonitoredDomainRow } from '../../src/shared/types';
+
+const REPORTING = 'reports.example.invalid';
+const TOKEN = 'b'.repeat(48);
+
+const accessEnvironment = {
+  ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
+  ACCESS_POLICY_AUD: 'a'.repeat(32),
+};
+
+function request(path: string, method = 'GET', requestBody?: unknown): Request {
+  return new Request(`https://dashboard.example.invalid${path}`, {
+    method,
+    headers: {
+      'cf-access-jwt-assertion': 'synthetic-access-token',
+      ...(requestBody === undefined
+        ? {}
+        : { 'content-type': 'application/json' }),
+    },
+    ...(requestBody === undefined ? {} : { body: JSON.stringify(requestBody) }),
+  });
+}
+
+function row(overrides: Partial<MonitoredDomainRow> = {}): MonitoredDomainRow {
+  return {
+    tenant_id: 'tenant-a',
+    domain: 'other.invalid',
+    added_at: '2026-08-18T00:00:00.000Z',
+    ingest_mode: 'central',
+    report_token: TOKEN,
+    is_active: 1,
+    ...overrides,
+  };
+}
+
+function store(
+  rows: MonitoredDomainRow[] = [],
+  onInsert: () => void = () => undefined,
+): MonitoredDomainStore & { insert: Mock; list: Mock } {
+  return {
+    list: vi.fn<MonitoredDomainStore['list']>(() => Promise.resolve(rows)),
+    find: vi.fn<MonitoredDomainStore['find']>((_tenantId, domain) =>
+      Promise.resolve(rows.find((item) => item.domain === domain) ?? null),
+    ),
+    insert: vi.fn<MonitoredDomainStore['insert']>(() => {
+      onInsert();
+      return Promise.resolve();
+    }),
+    remove: vi.fn<MonitoredDomainStore['remove']>(() => Promise.resolve(true)),
+    retainedCounts: vi.fn<MonitoredDomainStore['retainedCounts']>(() =>
+      Promise.resolve({ reports: 3, assessmentRuns: 2 }),
+    ),
+  };
+}
+
+function txtResolver(answers: Record<string, string[]>): Resolver {
+  const query = (name: string): Promise<unknown> =>
+    Promise.resolve({
+      transport: 'json' as const,
+      message: {
+        Status: 0,
+        Answer: (answers[name] ?? []).map((data) => ({
+          name,
+          type: 16,
+          TTL: 60,
+          data: `"${data}"`,
+        })),
+      },
+    });
+  return { query } as unknown as Resolver;
+}
+
+function dependencies(
+  overrides: Partial<DomainHandlerDependencies> = {},
+): DomainHandlerDependencies {
+  return {
+    accessEnvironment,
+    accessVerification: {
+      verifyToken: vi.fn(() => Promise.resolve({ sub: 'user-1' })),
+    },
+    tenantId: 'tenant-a',
+    reportingDomain: REPORTING,
+    domains: store(),
+    now: () => new Date('2026-08-18T12:00:00.000Z'),
+    createReportToken: () => TOKEN,
+    ...overrides,
+  };
+}
+
+interface RecordShape {
+  kind: string;
+  name: string;
+  type: string;
+  value: string;
+  publishedBy: string;
+  rationale: string;
+}
+
+interface VerificationShape {
+  status: string;
+  checkedAt: string;
+  records: RecordShape[];
+  missingRecords: RecordShape[];
+}
+
+interface DetailShape {
+  domain: string;
+  reportAddress: string;
+  requiredRecords: RecordShape[];
+  verification: VerificationShape | null;
+}
+
+async function dataOf(response: Response): Promise<unknown> {
+  const body: { data?: unknown } = await response.json();
+  return body.data;
+}
+
+describe('domain management API', () => {
+  it('rejects an unauthenticated request before touching storage', async () => {
+    const domains = store();
+    const response = await handleDomainsRequest(
+      new Request('https://dashboard.example.invalid/api/v1/domains'),
+      dependencies({ domains }),
+    );
+    expect(response.status).toBe(401);
+    expect(domains.list.mock.calls).toHaveLength(0);
+  });
+
+  it('lists monitored domains with their report address', async () => {
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains'),
+      dependencies({ domains: store([row()]) }),
+    );
+    expect(response.status).toBe(200);
+    const data = (await dataOf(response)) as { domains: unknown[] };
+    expect(data.domains).toEqual([
+      {
+        domain: 'other.invalid',
+        ingestMode: 'central',
+        reportingDomain: REPORTING,
+        reportAddress: `${TOKEN}@${REPORTING}`,
+        addedAt: '2026-08-18T00:00:00.000Z',
+        isActive: true,
+      },
+    ]);
+  });
+
+  it('adds a domain and returns the exact records to publish', async () => {
+    const domains = store();
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', {
+        domain: 'Other.Invalid',
+        ingestMode: 'central',
+      }),
+      dependencies({ domains }),
+    );
+    expect(response.status).toBe(201);
+    const data = (await dataOf(response)) as { domain: DetailShape };
+    expect(data.domain.requiredRecords).toEqual([
+      expect.objectContaining({
+        kind: 'dmarc-policy',
+        name: '_dmarc.other.invalid',
+        value: `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
+        publishedBy: 'customer',
+      }),
+      expect.objectContaining({
+        kind: 'external-authorization',
+        name: `other.invalid._report._dmarc.${REPORTING}`,
+        publishedBy: 'platform',
+      }),
+    ]);
+    expect(data.domain.verification).toBeNull();
+  });
+
+  it('inserts the row before publishing the authorization record', async () => {
+    const order: string[] = [];
+    const domains = store([], () => order.push('insert'));
+    const publisher = {
+      publish: vi.fn(() => {
+        order.push('publish');
+        return Promise.resolve({ status: 'created' as const });
+      }),
+    };
+    await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', {
+        domain: 'other.invalid',
+        ingestMode: 'central',
+      }),
+      dependencies({ domains, authorizationPublisher: publisher }),
+    );
+    expect(order).toEqual(['insert', 'publish']);
+  });
+
+  it('still returns the domain when the authorization DNS write fails', async () => {
+    const publisher = {
+      publish: vi.fn(() =>
+        Promise.resolve({ status: 'failed' as const, detail: 'refused' }),
+      ),
+    };
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', {
+        domain: 'other.invalid',
+        ingestMode: 'central',
+      }),
+      dependencies({ authorizationPublisher: publisher }),
+    );
+    expect(response.status).toBe(201);
+  });
+
+  it('publishes no record for a domain whose reporting domain is internal', async () => {
+    const publisher = { publish: vi.fn() };
+    await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', {
+        domain: 'example.invalid',
+        ingestMode: 'central',
+      }),
+      dependencies({ authorizationPublisher: publisher }),
+    );
+    expect(publisher.publish).not.toHaveBeenCalled();
+  });
+
+  it('rejects a duplicate domain and writes nothing', async () => {
+    const domains = store([row()]);
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', {
+        domain: 'other.invalid',
+        ingestMode: 'central',
+      }),
+      dependencies({ domains }),
+    );
+    expect(response.status).toBe(400);
+    expect(domains.insert.mock.calls).toHaveLength(0);
+  });
+
+  it.each([
+    { domain: 'other.invalid' },
+    { domain: 'other.invalid', ingestMode: 'sideways' },
+    { domain: 'not a domain', ingestMode: 'central' },
+    { domain: 'other.invalid', ingestMode: 'central', extra: 1 },
+  ])('rejects invalid add input %j', async (requestBody) => {
+    const domains = store();
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', requestBody),
+      dependencies({ domains }),
+    );
+    expect(response.status).toBe(400);
+    expect(domains.insert.mock.calls).toHaveLength(0);
+  });
+
+  it('verifies published records against live DNS', async () => {
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid/verify', 'POST'),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () =>
+          txtResolver({
+            '_dmarc.other.invalid': [
+              `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
+            ],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ['v=DMARC1;'],
+          }),
+      }),
+    );
+    const data = (await dataOf(response)) as {
+      verification: VerificationShape;
+    };
+    expect(data.verification.status).toBe('verified');
+    expect(data.verification.missingRecords).toEqual([]);
+  });
+
+  it('names the exact missing record when DNS is incomplete', async () => {
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid/verify', 'POST'),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () =>
+          txtResolver({
+            [`other.invalid._report._dmarc.${REPORTING}`]: ['v=DMARC1;'],
+          }),
+      }),
+    );
+    const data = (await dataOf(response)) as {
+      verification: VerificationShape;
+    };
+    expect(data.verification.status).toBe('incomplete');
+    expect(data.verification.missingRecords).toHaveLength(1);
+    expect(data.verification.missingRecords.map((item) => item.name)).toEqual([
+      '_dmarc.other.invalid',
+    ]);
+  });
+
+  it('reports unverifiable rather than missing when DNS cannot be reached', async () => {
+    const failing = {
+      query: vi.fn(() => Promise.reject(new Error('resolver down'))),
+    } as unknown as Resolver;
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid/verify', 'POST'),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () => failing,
+      }),
+    );
+    const data = (await dataOf(response)) as {
+      verification: VerificationShape;
+    };
+    expect(data.verification.status).toBe('unverifiable');
+  });
+
+  it('states the retention outcome when removing a domain', async () => {
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'DELETE'),
+      dependencies({ domains: store([row()]) }),
+    );
+    const data = (await dataOf(response)) as {
+      removal: Record<string, unknown>;
+    };
+    expect(data.removal).toMatchObject({
+      reportsRetained: 3,
+      assessmentRunsRetained: 2,
+      archiveRetained: true,
+      ingestDisposition: 'rejected-as-unknown',
+    });
+  });
+
+  it('returns not-found for a domain this tenant does not monitor', async () => {
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/absent.invalid'),
+      dependencies({ domains: store([]) }),
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it('rejects an unsupported method', async () => {
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains', 'PUT'),
+      dependencies(),
+    );
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('GET, POST');
+  });
+});

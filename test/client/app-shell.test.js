@@ -78,18 +78,16 @@ describe('authenticated application shell', () => {
     expect(markup).toContain('first data may take several days');
   });
 
-  it('shows configuration and no-data states without claiming a mutation', () => {
+  it('mounts a live domain-management surface with a real add control', () => {
     const markup = renderToStaticMarkup(
       createElement(AppShell, { pathname: '/domains/new' }),
     );
 
-    expect(markup).toContain('Add or edit a domain');
+    expect(markup).toContain('Configure monitored domains');
     expect(markup).toContain('Central routing');
     expect(markup).toContain('Per-domain routing');
-    expect(markup).toContain('Copy record unavailable');
-    expect(markup).toContain('Misconfigured · action needed');
-    expect(markup).toContain('Import a backfill');
-    expect(markup).toContain('Removing a domain');
-    expect(markup).toContain('does not create or edit a monitored domain');
+    expect(markup).toContain('<button type="submit">Add domain</button>');
+    expect(markup).not.toContain('does not create or edit a monitored domain');
+    expect(markup).not.toContain('Copy record unavailable');
   });
 });

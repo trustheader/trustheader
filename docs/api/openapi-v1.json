@@ -5,15 +5,27 @@
     "version": "v1",
     "description": "Authenticated, tenant-scoped application routes frozen by the v1 domain contract."
   },
-  "servers": [{ "url": "/" }],
-  "security": [{ "accessJwt": [] }],
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "accessJwt": []
+    }
+  ],
   "paths": {
     "/api/v1/reports": {
       "get": {
         "operationId": "listReports",
         "parameters": [
-          { "$ref": "#/components/parameters/PolicyDomain" },
-          { "$ref": "#/components/parameters/ListLimit" }
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          }
         ],
         "responses": {
           "200": {
@@ -22,7 +34,9 @@
               "application/json": {
                 "schema": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
                     {
                       "type": "object",
                       "properties": {
@@ -46,14 +60,20 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
     "/api/v1/reports/{reportId}": {
       "get": {
         "operationId": "getReport",
-        "parameters": [{ "$ref": "#/components/parameters/ReportId" }],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ReportId"
+          }
+        ],
         "responses": {
           "200": {
             "description": "One tenant-scoped report summary.",
@@ -61,7 +81,9 @@
               "application/json": {
                 "schema": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
                     {
                       "type": "object",
                       "properties": {
@@ -82,7 +104,9 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
@@ -90,8 +114,12 @@
       "get": {
         "operationId": "listAssessments",
         "parameters": [
-          { "$ref": "#/components/parameters/PolicyDomain" },
-          { "$ref": "#/components/parameters/ListLimit" }
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          }
         ],
         "responses": {
           "200": {
@@ -100,7 +128,9 @@
               "application/json": {
                 "schema": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
                     {
                       "type": "object",
                       "properties": {
@@ -124,7 +154,9 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       },
       "post": {
@@ -138,7 +170,9 @@
                 "type": "object",
                 "required": ["policyDomain"],
                 "properties": {
-                  "policyDomain": { "$ref": "#/components/schemas/Domain" }
+                  "policyDomain": {
+                    "$ref": "#/components/schemas/Domain"
+                  }
                 },
                 "additionalProperties": false
               }
@@ -152,7 +186,9 @@
               "application/json": {
                 "schema": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
                     {
                       "type": "object",
                       "properties": {
@@ -177,14 +213,20 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
     "/api/v1/assessments/{runId}": {
       "get": {
         "operationId": "getAssessment",
-        "parameters": [{ "$ref": "#/components/parameters/RunId" }],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
         "responses": {
           "200": {
             "description": "One tenant-scoped assessment run and its findings.",
@@ -192,7 +234,9 @@
               "application/json": {
                 "schema": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
                     {
                       "type": "object",
                       "properties": {
@@ -213,7 +257,9 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
@@ -235,25 +281,34 @@
             "name": "format",
             "in": "query",
             "required": true,
-            "schema": { "type": "string", "enum": ["csv", "json"] }
+            "schema": {
+              "type": "string",
+              "enum": ["csv", "json"]
+            }
           },
           {
             "name": "policyDomain",
             "in": "query",
             "required": false,
-            "schema": { "$ref": "#/components/schemas/Domain" }
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
           },
           {
             "name": "from",
             "in": "query",
             "required": false,
-            "schema": { "$ref": "#/components/schemas/ExportTime" }
+            "schema": {
+              "$ref": "#/components/schemas/ExportTime"
+            }
           },
           {
             "name": "to",
             "in": "query",
             "required": false,
-            "schema": { "$ref": "#/components/schemas/ExportTime" }
+            "schema": {
+              "$ref": "#/components/schemas/ExportTime"
+            }
           },
           {
             "name": "status",
@@ -292,7 +347,9 @@
             "description": "A streamed JSON array or CSV document for the selected resource.",
             "headers": {
               "Content-Disposition": {
-                "schema": { "type": "string" },
+                "schema": {
+                  "type": "string"
+                },
                 "description": "Attachment filename derived from the selected resource and format."
               }
             },
@@ -302,17 +359,29 @@
                   "type": "array",
                   "items": {
                     "oneOf": [
-                      { "$ref": "#/components/schemas/ExportReport" },
-                      { "$ref": "#/components/schemas/ExportSource" },
-                      { "$ref": "#/components/schemas/ExportFinding" }
+                      {
+                        "$ref": "#/components/schemas/ExportReport"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ExportSource"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ExportFinding"
+                      }
                     ]
                   }
                 }
               },
-              "text/csv": { "schema": { "type": "string" } }
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
@@ -321,7 +390,9 @@
         "operationId": "getReportSurface",
         "description": "Returns the mounted report dashboard projection for one policy domain.",
         "parameters": [
-          { "$ref": "#/components/parameters/PolicyDomain" },
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          },
           {
             "name": "limit",
             "in": "query",
@@ -337,7 +408,11 @@
             "name": "reporter",
             "in": "query",
             "required": false,
-            "schema": { "type": "string", "minLength": 1, "maxLength": 200 }
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
           },
           {
             "name": "reportType",
@@ -352,13 +427,19 @@
             "name": "periodStart",
             "in": "query",
             "required": false,
-            "schema": { "type": "integer", "minimum": 0 }
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           },
           {
             "name": "periodEnd",
             "in": "query",
             "required": false,
-            "schema": { "type": "integer", "minimum": 0 }
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -366,11 +447,15 @@
             "description": "Report volume, alignment, browser and triage projections.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
@@ -379,7 +464,9 @@
         "operationId": "getAssessmentSurface",
         "description": "Returns the mounted assessment history, detail, selector-health and trend projection for one policy domain.",
         "parameters": [
-          { "$ref": "#/components/parameters/PolicyDomain" },
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          },
           {
             "name": "rangeDays",
             "in": "query",
@@ -394,7 +481,10 @@
             "name": "runId",
             "in": "query",
             "required": false,
-            "schema": { "type": "integer", "minimum": 1 }
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         ],
         "responses": {
@@ -402,11 +492,15 @@
             "description": "Assessment projections for the selected domain and time range.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
@@ -420,11 +514,15 @@
             "description": "Source inventory.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
@@ -437,7 +535,11 @@
             "name": "sourceIp",
             "in": "path",
             "required": true,
-            "schema": { "type": "string", "minLength": 1, "maxLength": 45 }
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 45
+            }
           }
         ],
         "responses": {
@@ -445,11 +547,15 @@
             "description": "Source drilldown.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },
@@ -458,7 +564,9 @@
         "operationId": "getTlsRptAnalytics",
         "description": "Returns tenant-scoped TLS-RPT analytics for one policy domain and bounded lookback range.",
         "parameters": [
-          { "$ref": "#/components/parameters/PolicyDomain" },
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          },
           {
             "name": "rangeDays",
             "in": "query",
@@ -477,7 +585,9 @@
               "application/json": {
                 "schema": {
                   "allOf": [
-                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
                     {
                       "type": "object",
                       "properties": {
@@ -502,7 +612,262 @@
               }
             }
           },
-          "default": { "$ref": "#/components/responses/ApiError" }
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/domains": {
+      "get": {
+        "operationId": "listDomains",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Every monitored domain for the tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["domains"],
+                          "properties": {
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/DomainSummary"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addDomain",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["domain", "ingestMode"],
+                "properties": {
+                  "domain": {
+                    "$ref": "#/components/schemas/Domain"
+                  },
+                  "ingestMode": {
+                    "type": "string",
+                    "enum": ["central", "per-zone"]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The monitored domain and the exact records to publish.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["domain"],
+                          "properties": {
+                            "domain": {
+                              "$ref": "#/components/schemas/DomainDetail"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/domains/{domain}": {
+      "get": {
+        "operationId": "getDomain",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One monitored domain with its required records.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["domain"],
+                          "properties": {
+                            "domain": {
+                              "$ref": "#/components/schemas/DomainDetail"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeDomain",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The domain was removed; retained data is stated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["domain", "removal"],
+                          "properties": {
+                            "domain": {
+                              "$ref": "#/components/schemas/Domain"
+                            },
+                            "removal": {
+                              "$ref": "#/components/schemas/RemovalOutcome"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/domains/{domain}/verify": {
+      "post": {
+        "operationId": "verifyDomain",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live DNS verification naming every absent record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["domain", "verification"],
+                          "properties": {
+                            "domain": {
+                              "$ref": "#/components/schemas/Domain"
+                            },
+                            "verification": {
+                              "$ref": "#/components/schemas/DomainVerification"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     }
@@ -521,7 +886,9 @@
         "name": "policyDomain",
         "in": "query",
         "required": true,
-        "schema": { "$ref": "#/components/schemas/Domain" }
+        "schema": {
+          "$ref": "#/components/schemas/Domain"
+        }
       },
       "ListLimit": {
         "name": "limit",
@@ -538,13 +905,19 @@
         "name": "reportId",
         "in": "path",
         "required": true,
-        "schema": { "type": "integer", "minimum": 1 }
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
       },
       "RunId": {
         "name": "runId",
         "in": "path",
         "required": true,
-        "schema": { "type": "integer", "minimum": 1 }
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "responses": {
@@ -552,7 +925,9 @@
         "description": "Stable v1 error envelope.",
         "content": {
           "application/json": {
-            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
           }
         }
       }
@@ -568,9 +943,15 @@
         "type": "object",
         "required": ["apiVersion", "status", "data"],
         "properties": {
-          "apiVersion": { "const": "v1" },
-          "status": { "const": "ok" },
-          "data": { "type": "object" }
+          "apiVersion": {
+            "const": "v1"
+          },
+          "status": {
+            "const": "ok"
+          },
+          "data": {
+            "type": "object"
+          }
         },
         "additionalProperties": false
       },
@@ -578,8 +959,12 @@
         "type": "object",
         "required": ["apiVersion", "status", "error"],
         "properties": {
-          "apiVersion": { "const": "v1" },
-          "status": { "const": "error" },
+          "apiVersion": {
+            "const": "v1"
+          },
+          "status": {
+            "const": "error"
+          },
           "error": {
             "type": "object",
             "required": ["code", "message"],
@@ -597,7 +982,9 @@
                   "internal-error"
                 ]
               },
-              "message": { "type": "string" }
+              "message": {
+                "type": "string"
+              }
             },
             "additionalProperties": false
           }
@@ -616,16 +1003,33 @@
           "recordCount"
         ],
         "properties": {
-          "id": { "type": "integer", "minimum": 1 },
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
           "reportType": {
             "type": "string",
             "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]
           },
-          "policyDomain": { "$ref": "#/components/schemas/Domain" },
-          "periodStart": { "type": "integer", "minimum": 0 },
-          "periodEnd": { "type": "integer", "minimum": 0 },
-          "receivedAt": { "type": "string", "format": "date-time" },
-          "recordCount": { "type": "integer", "minimum": 0 }
+          "policyDomain": {
+            "$ref": "#/components/schemas/Domain"
+          },
+          "periodStart": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "periodEnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recordCount": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
@@ -642,17 +1046,34 @@
           "errorCode"
         ],
         "properties": {
-          "id": { "type": "integer", "minimum": 1 },
-          "policyDomain": { "$ref": "#/components/schemas/Domain" },
-          "startedAt": { "type": "string", "format": "date-time" },
-          "finishedAt": { "type": ["string", "null"], "format": "date-time" },
-          "score": { "type": ["number", "null"] },
-          "grade": { "type": ["string", "null"] },
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "policyDomain": {
+            "$ref": "#/components/schemas/Domain"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "score": {
+            "type": ["number", "null"]
+          },
+          "grade": {
+            "type": ["string", "null"]
+          },
           "outcome": {
             "type": "string",
             "enum": ["complete", "partial", "failed", "unknown"]
           },
-          "errorCode": { "type": ["string", "null"] }
+          "errorCode": {
+            "type": ["string", "null"]
+          }
         },
         "additionalProperties": false
       },
@@ -667,7 +1088,9 @@
           "detail"
         ],
         "properties": {
-          "checkId": { "type": "string" },
+          "checkId": {
+            "type": "string"
+          },
           "status": {
             "type": "string",
             "enum": ["pass", "fail", "warn", "info", "skipped", "error"]
@@ -676,9 +1099,15 @@
             "type": "string",
             "enum": ["critical", "warn", "info"]
           },
-          "observed": { "type": ["string", "null"] },
-          "expected": { "type": ["string", "null"] },
-          "detail": { "type": ["string", "null"] }
+          "observed": {
+            "type": ["string", "null"]
+          },
+          "expected": {
+            "type": ["string", "null"]
+          },
+          "detail": {
+            "type": ["string", "null"]
+          }
         },
         "additionalProperties": false
       },
@@ -703,24 +1132,49 @@
           "record_count"
         ],
         "properties": {
-          "id": { "type": "integer", "minimum": 1 },
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
           "report_type": {
             "type": "string",
             "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]
           },
-          "reporter_org": { "type": ["string", "null"] },
-          "reporter_email": { "type": "string" },
-          "external_report_id": { "type": "string" },
-          "policy_domain": { "$ref": "#/components/schemas/Domain" },
-          "period_start": { "type": "integer", "minimum": 0 },
-          "period_end": { "type": "integer", "minimum": 0 },
-          "r2_key": { "type": "string" },
+          "reporter_org": {
+            "type": ["string", "null"]
+          },
+          "reporter_email": {
+            "type": "string"
+          },
+          "external_report_id": {
+            "type": "string"
+          },
+          "policy_domain": {
+            "$ref": "#/components/schemas/Domain"
+          },
+          "period_start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "period_end": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "r2_key": {
+            "type": "string"
+          },
           "schema_generation": {
             "type": "string",
             "enum": ["rfc7489", "rfc9990", "rfc8460"]
           },
-          "received_at": { "type": "string", "format": "date-time" },
-          "record_count": { "type": "integer", "minimum": 0 }
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "record_count": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
@@ -738,18 +1192,36 @@
           "last_seen"
         ],
         "properties": {
-          "ip": { "type": "string" },
-          "ptr": { "type": ["string", "null"] },
+          "ip": {
+            "type": "string"
+          },
+          "ptr": {
+            "type": ["string", "null"]
+          },
           "fcrdns_ok": {
             "type": ["integer", "null"],
             "enum": [0, 1, null]
           },
-          "asn": { "type": ["integer", "null"] },
-          "as_org": { "type": ["string", "null"] },
-          "provider_key": { "type": ["string", "null"] },
-          "classification": { "type": ["string", "null"] },
-          "first_seen": { "type": "string", "format": "date-time" },
-          "last_seen": { "type": "string", "format": "date-time" }
+          "asn": {
+            "type": ["integer", "null"]
+          },
+          "as_org": {
+            "type": ["string", "null"]
+          },
+          "provider_key": {
+            "type": ["string", "null"]
+          },
+          "classification": {
+            "type": ["string", "null"]
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          }
         },
         "additionalProperties": false
       },
@@ -765,8 +1237,13 @@
           "detail"
         ],
         "properties": {
-          "assessment_run_id": { "type": "integer", "minimum": 1 },
-          "check_id": { "type": "string" },
+          "assessment_run_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "check_id": {
+            "type": "string"
+          },
           "status": {
             "type": "string",
             "enum": ["pass", "fail", "warn", "info", "skipped", "error"]
@@ -775,9 +1252,15 @@
             "type": "string",
             "enum": ["critical", "warn", "info"]
           },
-          "observed": { "type": ["string", "null"] },
-          "expected": { "type": ["string", "null"] },
-          "detail": { "type": ["string", "null"] }
+          "observed": {
+            "type": ["string", "null"]
+          },
+          "expected": {
+            "type": ["string", "null"]
+          },
+          "detail": {
+            "type": ["string", "null"]
+          }
         },
         "additionalProperties": false
       },
@@ -785,8 +1268,14 @@
         "type": "object",
         "required": ["successfulSessions", "failedSessions"],
         "properties": {
-          "successfulSessions": { "type": "integer", "minimum": 0 },
-          "failedSessions": { "type": "integer", "minimum": 0 }
+          "successfulSessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedSessions": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
@@ -800,11 +1289,25 @@
           "failedSessions"
         ],
         "properties": {
-          "periodStart": { "type": "integer", "minimum": 0 },
-          "periodEnd": { "type": "integer", "minimum": 0 },
-          "mxHost": { "type": ["string", "null"] },
-          "successfulSessions": { "type": "integer", "minimum": 0 },
-          "failedSessions": { "type": "integer", "minimum": 0 }
+          "periodStart": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "periodEnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mxHost": {
+            "type": ["string", "null"]
+          },
+          "successfulSessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedSessions": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
@@ -817,10 +1320,19 @@
           "registered"
         ],
         "properties": {
-          "resultType": { "type": "string" },
-          "failedSessions": { "type": "integer", "minimum": 0 },
-          "explanation": { "type": "string" },
-          "registered": { "type": "boolean" }
+          "resultType": {
+            "type": "string"
+          },
+          "failedSessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "registered": {
+            "type": "boolean"
+          }
         },
         "additionalProperties": false
       },
@@ -834,11 +1346,26 @@
           "failedSessions"
         ],
         "properties": {
-          "rank": { "type": "integer", "minimum": 1 },
-          "mxHost": { "type": "string" },
-          "failureRate": { "type": "number", "minimum": 0, "maximum": 100 },
-          "successfulSessions": { "type": "integer", "minimum": 0 },
-          "failedSessions": { "type": "integer", "minimum": 0 }
+          "rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mxHost": {
+            "type": "string"
+          },
+          "failureRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "successfulSessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedSessions": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
@@ -853,12 +1380,29 @@
           "failedSessions"
         ],
         "properties": {
-          "reporter": { "type": "string" },
-          "reportCount": { "type": "integer", "minimum": 0 },
-          "firstPeriodStart": { "type": "integer", "minimum": 0 },
-          "lastPeriodEnd": { "type": "integer", "minimum": 0 },
-          "successfulSessions": { "type": "integer", "minimum": 0 },
-          "failedSessions": { "type": "integer", "minimum": 0 }
+          "reporter": {
+            "type": "string"
+          },
+          "reportCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "firstPeriodStart": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastPeriodEnd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "successfulSessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedSessions": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
@@ -874,24 +1418,39 @@
           "reporters"
         ],
         "properties": {
-          "policyDomain": { "$ref": "#/components/schemas/Domain" },
-          "receivedSince": { "type": "string", "format": "date-time" },
-          "totals": { "$ref": "#/components/schemas/TlsRptSessionTotals" },
+          "policyDomain": {
+            "$ref": "#/components/schemas/Domain"
+          },
+          "receivedSince": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TlsRptSessionTotals"
+          },
           "timeSeries": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/TlsRptTimePoint" }
+            "items": {
+              "$ref": "#/components/schemas/TlsRptTimePoint"
+            }
           },
           "failureTypes": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/TlsRptFailureType" }
+            "items": {
+              "$ref": "#/components/schemas/TlsRptFailureType"
+            }
           },
           "failingMxHosts": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/TlsRptFailingMxHost" }
+            "items": {
+              "$ref": "#/components/schemas/TlsRptFailingMxHost"
+            }
           },
           "reporters": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/TlsRptReporterCoverage" }
+            "items": {
+              "$ref": "#/components/schemas/TlsRptReporterCoverage"
+            }
           }
         },
         "additionalProperties": false
@@ -910,26 +1469,239 @@
           "findings"
         ],
         "properties": {
-          "id": { "type": "integer", "minimum": 1 },
-          "policyDomain": { "$ref": "#/components/schemas/Domain" },
-          "startedAt": { "type": "string", "format": "date-time" },
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "policyDomain": {
+            "$ref": "#/components/schemas/Domain"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "finishedAt": {
             "type": ["string", "null"],
             "format": "date-time"
           },
-          "score": { "type": ["number", "null"] },
-          "grade": { "type": ["string", "null"] },
+          "score": {
+            "type": ["number", "null"]
+          },
+          "grade": {
+            "type": ["string", "null"]
+          },
           "outcome": {
             "type": "string",
             "enum": ["complete", "partial", "failed", "unknown"]
           },
-          "errorCode": { "type": ["string", "null"] },
+          "errorCode": {
+            "type": ["string", "null"]
+          },
           "findings": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Finding" }
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            }
           }
         },
         "additionalProperties": false
+      },
+      "RequiredDnsRecord": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "type",
+          "value",
+          "publishedBy",
+          "rationale"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["dmarc-policy", "external-authorization"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["TXT"]
+          },
+          "value": {
+            "type": "string"
+          },
+          "publishedBy": {
+            "type": "string",
+            "enum": ["customer", "platform"]
+          },
+          "rationale": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecordVerification": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "expected",
+          "observed",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["dmarc-policy", "external-authorization"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "observed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["published", "missing", "mismatch", "unverifiable"]
+          },
+          "detail": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "DomainVerification": {
+        "type": "object",
+        "required": ["status", "checkedAt", "records", "missingRecords"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["verified", "incomplete", "unverifiable"]
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordVerification"
+            }
+          },
+          "missingRecords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequiredDnsRecord"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemovalOutcome": {
+        "type": "object",
+        "required": [
+          "reportsRetained",
+          "assessmentRunsRetained",
+          "archiveRetained",
+          "ingestDisposition",
+          "summary"
+        ],
+        "properties": {
+          "reportsRetained": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "assessmentRunsRetained": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "archiveRetained": {
+            "type": "boolean",
+            "enum": [true]
+          },
+          "ingestDisposition": {
+            "type": "string",
+            "enum": ["rejected-as-unknown"]
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DomainSummary": {
+        "type": "object",
+        "required": [
+          "domain",
+          "ingestMode",
+          "reportingDomain",
+          "reportAddress",
+          "addedAt",
+          "isActive"
+        ],
+        "properties": {
+          "domain": {
+            "$ref": "#/components/schemas/Domain"
+          },
+          "ingestMode": {
+            "type": "string",
+            "enum": ["central", "per-zone"]
+          },
+          "reportingDomain": {
+            "type": "string"
+          },
+          "reportAddress": {
+            "type": "string"
+          },
+          "addedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DomainDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DomainSummary"
+          },
+          {
+            "type": "object",
+            "required": ["requiredRecords", "verification", "removal"],
+            "properties": {
+              "requiredRecords": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RequiredDnsRecord"
+                }
+              },
+              "verification": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DomainVerification"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "removal": {
+                "$ref": "#/components/schemas/RemovalOutcome"
+              }
+            }
+          }
+        ]
       }
     }
   }

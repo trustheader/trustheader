@@ -1,11 +1,9 @@
 import {
-  AccessConfigurationError,
-  AccessTokenMissingError,
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
 } from '../security/access';
-import { apiError, apiSuccess } from './http';
+import { apiError, apiSuccess, apiAccessErrorResponse } from './http';
 import { handleDataExport, type ExportRepository } from './export';
 import {
   handleAssessmentSurface,
@@ -15,6 +13,11 @@ import {
   handleTlsSurface,
   type ProductSurfaceDependencies,
 } from './product-surfaces';
+import {
+  handleDomainsRequest,
+  isDomainsPath,
+  type DomainHandlerDependencies,
+} from './domains';
 import type { EnqueueResult } from '../shared/types';
 import type {
   ApiAssessmentRepository,
@@ -35,13 +38,24 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/sources' },
   { method: 'GET', path: '/api/v1/sources/:sourceIp' },
   { method: 'GET', path: '/api/v1/tls' },
+  { method: 'GET', path: '/api/v1/domains' },
+  { method: 'POST', path: '/api/v1/domains' },
+  { method: 'GET', path: '/api/v1/domains/:domain' },
+  { method: 'DELETE', path: '/api/v1/domains/:domain' },
+  { method: 'POST', path: '/api/v1/domains/:domain/verify' },
 ] as const;
 
 export interface ApiAssessmentCoordinator {
   enqueueSubject(kind: 'assessment', subject: string): Promise<EnqueueResult>;
 }
 
-export interface ApiHandlerDependencies extends ProductSurfaceDependencies {
+export interface ApiHandlerDependencies
+  extends
+    ProductSurfaceDependencies,
+    Omit<
+      DomainHandlerDependencies,
+      'accessEnvironment' | 'accessVerification' | 'tenantId'
+    > {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
   readonly tenantId: string;
@@ -69,6 +83,9 @@ export async function routeApiV1Request(
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
   const pathname = new URL(request.url).pathname;
+  if (isDomainsPath(pathname)) {
+    return handleDomainsRequest(request, dependencies);
+  }
   if (pathname === reportsPath) {
     return handleListReports(request, dependencies);
   }
@@ -369,15 +386,7 @@ function invalidRequest(): Response {
   return apiError(400, 'invalid-request', 'Request input is invalid');
 }
 
-export function apiAccessErrorResponse(error: unknown): Response {
-  if (error instanceof AccessConfigurationError) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
-  }
-  if (error instanceof AccessTokenMissingError) {
-    return apiError(401, 'authentication-required', 'Access denied');
-  }
-  return apiError(403, 'access-denied', 'Access denied');
-}
+export { apiAccessErrorResponse } from './http';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

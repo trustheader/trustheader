@@ -7,6 +7,9 @@ import {
   createD1TenantReportStore,
 } from '../api/repository';
 import { createD1ExportRepository } from '../features/export/d1-repository';
+import { createD1MonitoredDomainStore } from '../data/domains';
+import { createAuthorizationPublisher } from '../dns/authorization-publisher';
+import { createResolver } from '../shared/resolver';
 import { createD1ReportsFeatureRepository } from '../features/reports';
 import { createD1SourceDatabase } from '../features/sources/repository';
 import { createAssessmentFeatureRepository } from '../features/assessments';
@@ -34,6 +37,11 @@ interface AppEnvironment extends AccessEnvironment {
   ASSETS?: Pick<Fetcher, 'fetch'>;
   DB?: TenantDatabase;
   DEFAULT_TENANT_ID?: string;
+  REPORTING_DOMAIN?: string;
+  DNS_RESOLVER_PRIMARY?: string;
+  DNS_RESOLVER_SECONDARY?: string;
+  REPORT_AUTH_DNS_TOKEN?: string;
+  REPORT_AUTH_ZONE_ID?: string;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
 }
 
@@ -64,6 +72,23 @@ export async function handleAppRequest(
     const assessmentRepository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(env.DB),
     );
+    const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
+    const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
+    const apiToken = env.REPORT_AUTH_DNS_TOKEN?.trim();
+    const zoneId = env.REPORT_AUTH_ZONE_ID?.trim();
+    // An empty secret must read as absent; the publisher throws on a blank
+    // credential and that would escape the v1 error envelope.
+    const reportAuth =
+      apiToken === undefined ||
+      apiToken === '' ||
+      zoneId === undefined ||
+      zoneId === ''
+        ? null
+        : { apiToken, zoneId };
+    const resolverEndpoints =
+      primaryEndpoint === undefined || secondaryEndpoint === undefined
+        ? null
+        : { primaryEndpoint, secondaryEndpoint };
     return routeApiV1Request(request, {
       accessEnvironment: env,
       accessVerification: verification,
@@ -78,6 +103,21 @@ export async function handleAppRequest(
       ),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
       exports: createD1ExportRepository(env.DB),
+      domains: createD1MonitoredDomainStore(env.DB),
+      ...(env.REPORTING_DOMAIN === undefined
+        ? {}
+        : { reportingDomain: env.REPORTING_DOMAIN }),
+      ...(resolverEndpoints === null
+        ? {}
+        : {
+            createVerificationResolver: (): ReturnType<typeof createResolver> =>
+              createResolver(resolverEndpoints),
+          }),
+      ...(reportAuth === null
+        ? {}
+        : {
+            authorizationPublisher: createAuthorizationPublisher(reportAuth),
+          }),
       ...(env.TENANT_COORDINATOR === undefined
         ? {}
         : { coordinator: env.TENANT_COORDINATOR.getByName(tenantId) }),

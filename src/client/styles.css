@@ -446,3 +446,139 @@ legend {
     gap: 0.15rem;
   }
 }
+
+/* Domain management. Status is carried by a text label and a shape cue as well
+   as colour, so it survives both themes and colour-vision differences. */
+.domain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.domain-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-muted);
+}
+
+.domain-list li small {
+  display: block;
+  color: var(--muted);
+}
+
+.domain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.record-list {
+  display: grid;
+  gap: 1rem;
+  padding-left: 1.1rem;
+}
+
+.record-list > li {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.record-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.record-heading h3 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.record-fields {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.5rem 0;
+}
+
+.record-fields div {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) 1fr;
+  gap: 0.75rem;
+}
+
+.record-fields dt {
+  color: var(--muted);
+}
+
+.record-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.record-status,
+.verification {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid currentcolor;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.record-published,
+.verification-verified {
+  color: var(--positive);
+}
+
+.record-published::before,
+.verification-verified::before {
+  content: '✓ ';
+}
+
+.record-missing,
+.record-mismatch,
+.verification-incomplete {
+  color: var(--danger);
+}
+
+.record-missing::before,
+.record-mismatch::before,
+.verification-incomplete::before {
+  content: '✗ ';
+}
+
+.record-unverifiable,
+.verification-unverifiable {
+  color: var(--warning);
+}
+
+.record-unverifiable::before,
+.verification-unverifiable::before {
+  content: '? ';
+}
+
+.record-detail {
+  color: var(--danger);
+}
+
+.notice-error {
+  border-left: 4px solid var(--danger);
+  color: var(--danger);
+}
+
+.button-danger {
+  background: var(--danger);
+  color: var(--button-text);
+}

@@ -68,7 +68,8 @@ function requiredPageSize(limit: number): number {
   return limit;
 }
 
-function prepareTenantScoped(
+/** The single guarded entry point for tenant-scoped SQL in this directory. */
+export function prepareTenantScoped(
   database: TenantDatabase,
   tenantId: string,
   sql: string,

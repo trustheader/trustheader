@@ -1,3 +1,8 @@
+import {
+  AccessConfigurationError,
+  AccessTokenMissingError,
+} from '../security/access';
+
 export const API_VERSION = 'v1' as const;
 
 export type ApiErrorCode =
@@ -61,4 +66,18 @@ export function apiError(
     error: { code, message },
   };
   return new Response(JSON.stringify(body), { status, headers });
+}
+
+/**
+ * Lives here rather than in the router so any handler module can build the
+ * access-failure envelope without importing the router and creating a cycle.
+ */
+export function apiAccessErrorResponse(error: unknown): Response {
+  if (error instanceof AccessConfigurationError) {
+    return apiError(500, 'configuration-error', 'Internal configuration error');
+  }
+  if (error instanceof AccessTokenMissingError) {
+    return apiError(401, 'authentication-required', 'Access denied');
+  }
+  return apiError(403, 'access-denied', 'Access denied');
 }

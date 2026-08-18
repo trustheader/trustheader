@@ -35,9 +35,17 @@
           },
         ],
       },
+      // OUT_OF_SCOPE_MAIL_FORWARD_TO is bound as a SECRET, not a var. It is a
+      // real mailbox address and this repository is going public. Set it with:
+      //   npx wrangler secret put OUT_OF_SCOPE_MAIL_FORWARD_TO --env ingest -c wrangler.jsonc
+      // The destination must already be a verified Email Routing destination
+      // address, or Cloudflare refuses the forward at delivery time.
+      "secrets": {
+        "required": ["OUT_OF_SCOPE_MAIL_FORWARD_TO"],
+      },
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
-        "OUT_OF_SCOPE_MAIL_DISPOSITION": "reject",
+        "OUT_OF_SCOPE_MAIL_DISPOSITION": "forward",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
       },
@@ -225,6 +233,7 @@
         ],
       },
       "vars": {
+        "REPORTING_DOMAIN": "reports.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
         "DNS_RESOLVER_PRIMARY": "https://cloudflare-dns.com/dns-query",
