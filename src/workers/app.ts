@@ -1,4 +1,11 @@
 import { createLogger, createOperationContext } from '../shared/logging';
+import { apiError } from '../api/http';
+import {
+  createApiReportRepository,
+  createD1TenantReportStore,
+} from '../api/repository';
+import { apiAccessErrorResponse, routeApiV1Request } from '../api/routes';
+import { resolveDefaultTenantId, type TenantDatabase } from '../data/tenant';
 import {
   isSourceAvailabilityPath,
   sourceAvailabilityResponse,
@@ -17,6 +24,8 @@ const logger = createLogger('app');
 
 interface AppEnvironment extends AccessEnvironment {
   ASSETS?: Pick<Fetcher, 'fetch'>;
+  DB?: TenantDatabase;
+  DEFAULT_TENANT_ID?: string;
 }
 
 export async function handleAppRequest(
@@ -27,6 +36,28 @@ export async function handleAppRequest(
   const context = createOperationContext(
     request.headers.get('x-correlation-id') ?? undefined,
   );
+  const url = new URL(request.url);
+
+  if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) {
+    try {
+      await authenticateAccessRequest(request, env, verification);
+    } catch (error) {
+      return apiAccessErrorResponse(error);
+    }
+    if (env.DB === undefined) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    return routeApiV1Request(request, {
+      accessEnvironment: env,
+      accessVerification: verification,
+      tenantId: resolveDefaultTenantId(env.DEFAULT_TENANT_ID),
+      reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
+    });
+  }
 
   try {
     await authenticateAccessRequest(request, env, verification);
@@ -53,7 +84,6 @@ export async function handleAppRequest(
     });
   }
 
-  const url = new URL(request.url);
   if (isSourceAvailabilityPath(url.pathname)) {
     logger.info('request-received', context, {
       outcome: 'accepted',

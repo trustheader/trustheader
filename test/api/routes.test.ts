@@ -1,0 +1,220 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  API_V1_ROUTES,
+  handleGetReport,
+  handleListReports,
+  routeApiV1Request,
+  type ApiHandlerDependencies,
+} from '../../src/api/routes';
+import type { ApiReportRepository } from '../../src/api/repository';
+
+const accessEnvironment = {
+  ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
+  ACCESS_POLICY_AUD: 'a'.repeat(32),
+};
+
+function authenticatedRequest(path: string, method = 'GET'): Request {
+  return new Request(`https://dashboard.example.invalid${path}`, {
+    method,
+    headers: { 'cf-access-jwt-assertion': 'synthetic-access-token' },
+  });
+}
+
+function repository() {
+  const listReports = vi.fn<ApiReportRepository['listReports']>(() =>
+    Promise.resolve([]),
+  );
+  const findReport = vi.fn<ApiReportRepository['findReport']>(() =>
+    Promise.resolve(null),
+  );
+  return {
+    reports: { listReports, findReport },
+    listReports,
+    findReport,
+  };
+}
+
+function dependencies(
+  reports: ApiReportRepository = repository().reports,
+): ApiHandlerDependencies {
+  return {
+    accessEnvironment,
+    accessVerification: {
+      verifyToken: vi.fn(() => Promise.resolve({ sub: 'user-1' })),
+    },
+    tenantId: 'tenant-a',
+    reports,
+  };
+}
+
+async function body(response: Response): Promise<unknown> {
+  return response.json();
+}
+
+describe('API v1 routing and authentication', () => {
+  it('defines the frozen versioned read routes', () => {
+    expect(API_V1_ROUTES).toEqual([
+      { method: 'GET', path: '/api/v1/reports' },
+      { method: 'GET', path: '/api/v1/reports/:reportId' },
+    ]);
+  });
+
+  it.each([
+    [
+      'list handler',
+      handleListReports,
+      '/api/v1/reports?policyDomain=example.invalid',
+    ],
+    ['detail handler', handleGetReport, '/api/v1/reports/41'],
+  ])(
+    'authenticates inside the %s before repository access',
+    async (_, handler, path) => {
+      const harness = repository();
+      const response = await handler(
+        new Request(`https://dashboard.example.invalid${path}`),
+        dependencies(harness.reports),
+      );
+
+      expect(response.status).toBe(401);
+      expect(await body(response)).toEqual({
+        apiVersion: 'v1',
+        status: 'error',
+        error: { code: 'authentication-required', message: 'Access denied' },
+      });
+      expect(harness.listReports).not.toHaveBeenCalled();
+      expect(harness.findReport).not.toHaveBeenCalled();
+    },
+  );
+
+  it('routes authenticated requests to the concrete handlers', async () => {
+    const harness = repository();
+    const deps = dependencies(harness.reports);
+
+    const listResponse = await routeApiV1Request(
+      authenticatedRequest(
+        '/api/v1/reports?policyDomain=example.invalid&limit=25',
+      ),
+      deps,
+    );
+    const detailResponse = await routeApiV1Request(
+      authenticatedRequest('/api/v1/reports/41'),
+      deps,
+    );
+
+    expect(listResponse.status).toBe(200);
+    expect(await body(listResponse)).toEqual({
+      apiVersion: 'v1',
+      status: 'ok',
+      data: { reports: [] },
+    });
+    expect(harness.listReports).toHaveBeenCalledWith('tenant-a', {
+      policyDomain: 'example.invalid',
+      limit: 25,
+    });
+    expect(detailResponse.status).toBe(404);
+    expect(harness.findReport).toHaveBeenCalledWith('tenant-a', 41);
+  });
+});
+
+describe('API v1 validation and errors', () => {
+  it.each([
+    '/api/v1/reports',
+    '/api/v1/reports?policyDomain=not%20a%20domain',
+    '/api/v1/reports?policyDomain=example.invalid&limit=0',
+    '/api/v1/reports?policyDomain=example.invalid&limit=2&limit=3',
+    '/api/v1/reports?policyDomain=example.invalid&unknown=value',
+    '/api/v1/reports/not-a-number',
+    '/api/v1/reports/1?unexpected=value',
+  ])('rejects malformed path and query input: %s', async (path) => {
+    const harness = repository();
+    const response = await routeApiV1Request(
+      authenticatedRequest(path),
+      dependencies(harness.reports),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await body(response)).toEqual({
+      apiVersion: 'v1',
+      status: 'error',
+      error: { code: 'invalid-request', message: 'Request input is invalid' },
+    });
+    expect(harness.listReports).not.toHaveBeenCalled();
+    expect(harness.findReport).not.toHaveBeenCalled();
+  });
+
+  it('rejects a body on the GET-only routes without consuming it', async () => {
+    const harness = repository();
+    const request = new Request(
+      'https://dashboard.example.invalid/api/v1/reports?policyDomain=example.invalid',
+      {
+        method: 'POST',
+        headers: { 'cf-access-jwt-assertion': 'synthetic-access-token' },
+        body: '{malformed-json',
+      },
+    );
+    Object.defineProperty(request, 'method', { value: 'GET' });
+
+    const response = await handleListReports(
+      request,
+      dependencies(harness.reports),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await body(response)).toEqual({
+      apiVersion: 'v1',
+      status: 'error',
+      error: { code: 'invalid-request', message: 'Request input is invalid' },
+    });
+    expect(harness.listReports).not.toHaveBeenCalled();
+  });
+
+  it('returns the same JSON error envelope for method, route, and storage failures', async () => {
+    const failingRepository: ApiReportRepository = {
+      listReports: vi.fn(() =>
+        Promise.reject(new Error('database unavailable')),
+      ),
+      findReport: vi.fn(() => Promise.resolve(null)),
+    };
+    const deps = dependencies(failingRepository);
+
+    const responses = await Promise.all([
+      routeApiV1Request(
+        authenticatedRequest(
+          '/api/v1/reports?policyDomain=example.invalid',
+          'POST',
+        ),
+        deps,
+      ),
+      routeApiV1Request(authenticatedRequest('/api/v1/unknown'), deps),
+      routeApiV1Request(
+        authenticatedRequest('/api/v1/reports?policyDomain=example.invalid'),
+        deps,
+      ),
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([
+      405, 404, 500,
+    ]);
+    for (const response of responses) {
+      expect(response.headers.get('content-type')).toBe(
+        'application/json; charset=utf-8',
+      );
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      const responseBody = await body(response);
+      expect(responseBody).toMatchObject({
+        apiVersion: 'v1',
+        status: 'error',
+      });
+      if (!isRecord(responseBody) || !isRecord(responseBody.error)) {
+        throw new Error('Expected the API error envelope');
+      }
+      expect(typeof responseBody.error.code).toBe('string');
+      expect(typeof responseBody.error.message).toBe('string');
+    }
+  });
+});
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
