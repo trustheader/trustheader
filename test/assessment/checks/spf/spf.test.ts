@@ -295,21 +295,190 @@ describe('SPF recursive lookup analysis', () => {
 });
 
 describe('SPF secondary limits and policy strength', () => {
-  it('enforces the mx address-query limit and leaves ptr cardinality not-assessable', async () => {
-    const mxRecords = Array.from(
-      { length: 11 },
-      (_, index) => `${String(index)} mx${String(index)}.sender.test.`,
-    );
-    const analysis = await analyzeSpf(
-      context({
+  it.each([
+    { addressCount: 9, expectedStatus: 'within-limit' },
+    { addressCount: 10, expectedStatus: 'within-limit' },
+    { addressCount: 11, expectedStatus: 'exceeded' },
+  ] as const)(
+    'checks a ptr mechanism with $addressCount address queries against its own limit',
+    async ({ addressCount, expectedStatus }) => {
+      const ptrHostnames = Array.from(
+        { length: addressCount },
+        (_, index) => `host${String(index)}.sender.test.`,
+      );
+      const resolver = new FixtureResolver({
+        'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
+        '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+      });
+
+      const analysis = await analyzeSpf({
+        domain: 'sender.test',
+        resolver,
+        observedSourceIps: ['192.0.2.1'],
+      });
+
+      expect(analysis.ptrAddressLimitStatus).toBe(expectedStatus);
+      expect(resolver.calls).toContain('1.2.0.192.in-addr.arpa|PTR');
+      expect(resolver.calls.some((call) => /\|(A|AAAA)$/.test(call))).toBe(
+        false,
+      );
+    },
+  );
+
+  it('uses the IPv6 reverse name without issuing discarded forward queries', async () => {
+    const reverseName =
+      '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa';
+    const resolver = new FixtureResolver({
+      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
+      [`${reverseName}|PTR`]: { data: ['mail.sender.test.'] },
+    });
+
+    const analysis = await analyzeSpf({
+      domain: 'sender.test',
+      resolver,
+      observedSourceIps: ['2001:db8::1'],
+    });
+
+    expect(analysis.ptrAddressLimitStatus).toBe('within-limit');
+    expect(resolver.calls).toContain(`${reverseName}|PTR`);
+    expect(resolver.calls).not.toContain('mail.sender.test|AAAA');
+  });
+
+  it.each([
+    { addressCount: 9, exceeded: false, expectedQueries: 18 },
+    { addressCount: 10, exceeded: false, expectedQueries: 20 },
+    { addressCount: 11, exceeded: true, expectedQueries: 0 },
+  ])(
+    'checks an mx mechanism with $addressCount address targets against its own limit',
+    async ({ addressCount, exceeded, expectedQueries }) => {
+      const mxRecords = Array.from(
+        { length: addressCount },
+        (_, index) => `${String(index)} mx${String(index)}.sender.test.`,
+      );
+      const resolver = new FixtureResolver({
         'sender.test|TXT': { data: [txt('v=spf1 mx ptr -all')] },
         'sender.test|MX': { data: mxRecords },
-      }),
-    );
+      });
+      const analysis = await analyzeSpf({ domain: 'sender.test', resolver });
 
-    expect(analysis.mxAddressLimitExceeded).toBe(true);
+      expect(analysis.mxAddressLimitExceeded).toBe(exceeded);
+      expect(analysis.ptrAddressLimitStatus).toBe('not-assessable');
+      expect(analysis.ptrDeprecated).toBe(true);
+      expect(
+        resolver.calls.filter((call) =>
+          /^mx\d+\.sender\.test\|(A|AAAA)$/.test(call),
+        ),
+      ).toHaveLength(expectedQueries);
+    },
+  );
+
+  it('applies the mx address-query limit independently to each mechanism', async () => {
+    const mxRecords = Array.from(
+      { length: 6 },
+      (_, index) => `${String(index)} mx${String(index)}.sender.test.`,
+    );
+    const resolver = new FixtureResolver({
+      'sender.test|TXT': {
+        data: [txt('v=spf1 mx:one.sender.test mx:two.sender.test -all')],
+      },
+      'one.sender.test|MX': { data: mxRecords },
+      'two.sender.test|MX': { data: mxRecords },
+    });
+
+    const analysis = await analyzeSpf({ domain: 'sender.test', resolver });
+
+    expect(analysis.mxAddressLimitExceeded).toBe(false);
+    expect(
+      resolver.calls.filter((call) =>
+        /^mx\d+\.sender\.test\|(A|AAAA)$/.test(call),
+      ),
+    ).toHaveLength(24);
+  });
+
+  it('memoizes ptr cardinality across repeated ptr mechanisms', async () => {
+    const ptrHostnames = Array.from(
+      { length: 6 },
+      (_, index) => `host${String(index)}.sender.test.`,
+    );
+    const resolver = new FixtureResolver({
+      'sender.test|TXT': {
+        data: [txt('v=spf1 ptr:one.sender.test ptr:two.sender.test -all')],
+      },
+      '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+    });
+
+    const analysis = await analyzeSpf({
+      domain: 'sender.test',
+      resolver,
+      observedSourceIps: ['192.0.2.1'],
+    });
+
+    expect(analysis.ptrAddressLimitStatus).toBe('within-limit');
+    expect(resolver.calls.filter((call) => call.endsWith('|PTR'))).toEqual([
+      '1.2.0.192.in-addr.arpa|PTR',
+    ]);
+  });
+
+  it('keeps exceeded evidence when a later observed source is inconclusive', async () => {
+    const ptrHostnames = Array.from(
+      { length: 11 },
+      (_, index) => `host${String(index)}.sender.test.`,
+    );
+    const resolver = new FixtureResolver({
+      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
+      '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+    });
+
+    const analysis = await analyzeSpf({
+      domain: 'sender.test',
+      resolver,
+      observedSourceIps: ['192.0.2.1', 'not-an-address'],
+    });
+
+    expect(analysis.ptrAddressLimitStatus).toBe('exceeded');
+  });
+
+  it('rejects hostile PTR values before they can become resolver names', async () => {
+    const resolver = new FixtureResolver({
+      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
+      '1.2.0.192.in-addr.arpa|PTR': {
+        data: ['valid.sender.test.', 'bad_name.sender.test.', '-bad.test.'],
+      },
+    });
+
+    const analysis = await analyzeSpf({
+      domain: 'sender.test',
+      resolver,
+      observedSourceIps: ['192.0.2.1'],
+    });
+
+    expect(analysis.ptrAddressLimitStatus).toBe('within-limit');
+    expect(resolver.calls).toEqual([
+      'sender.test|TXT',
+      'sender.test|SPF',
+      '1.2.0.192.in-addr.arpa|PTR',
+    ]);
+  });
+
+  it('bounds source evidence and refuses to claim a complete result after truncation', async () => {
+    const observedSourceIps = Array.from(
+      { length: 21 },
+      (_, index) => `192.0.2.${String(index + 1)}`,
+    );
+    const resolver = new FixtureResolver({
+      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
+    });
+
+    const analysis = await analyzeSpf({
+      domain: 'sender.test',
+      resolver,
+      observedSourceIps,
+    });
+
     expect(analysis.ptrAddressLimitStatus).toBe('not-assessable');
-    expect(analysis.ptrDeprecated).toBe(true);
+    expect(resolver.calls.filter((call) => call.endsWith('|PTR'))).toHaveLength(
+      20,
+    );
   });
 
   it('classifies an assessable ptr address-limit breach as a secondary-limit failure', () => {
@@ -463,5 +632,24 @@ describe('SPF check plugins', () => {
 
     expect(finding.status).toBe('info');
     expect(finding.detail).toContain('display-name spoofing');
+  });
+
+  it('reports an observed ptr address-limit breach through the check seam', async () => {
+    const ptrHostnames = Array.from(
+      { length: 11 },
+      (_, index) => `host${String(index)}.sender.test.`,
+    );
+    const finding = await secondaryLimitsPlugin.check.run(
+      context(
+        {
+          'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
+          '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+        },
+        { observedSourceIps: ['192.0.2.1'] },
+      ),
+    );
+
+    expect(finding.status).toBe('fail');
+    expect(finding.observed).toContain('ptr address limit status=exceeded');
   });
 });

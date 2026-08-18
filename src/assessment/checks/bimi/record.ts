@@ -117,7 +117,8 @@ const plugin = defineCheck(
           `The ${String(logo.size)}-byte logo passed the enforced structural and security subset. ` +
           'The full Relax NG schema validation was not performed, including rendered two-colour verification; linked resources are rejected conservatively. ' +
           'Only the supplied domain DMARC record is inspected here; organizational-domain equivalence is not independently derived. ' +
-          'Display remains receiver-specific: some major business-mail providers do not render standard BIMI logos, and no display is guaranteed.',
+          'Provider display support: Apple Mail, Fastmail, Gmail, Yahoo and Zoho Mail are listed as supporting BIMI; Microsoft is listed as not supporting BIMI. ' +
+          'A supporting provider still applies its own eligibility and local display policy, so a valid assertion never guarantees that a logo will be shown.',
       };
     },
   },

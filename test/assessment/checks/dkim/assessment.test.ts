@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { assessDkimSelectors } from '../../../../src/assessment/checks/dkim/assessment';
+import observedSelectorCheck from '../../../../src/assessment/checks/dkim/observed';
 import type { DnsResponse, Resolver } from '../../../../src/shared/resolver';
 import type { DkimSelectorObservation } from '../../../../src/storage/dkim-selectors';
 
@@ -96,6 +97,63 @@ describe('DKIM selector assessment', () => {
     expect(result[0]).toMatchObject({
       posture: 'pass',
       key: { status: 'valid', keyType: 'ed25519', bits: 256 },
+    });
+  });
+});
+
+describe('report-observed DKIM selector check', () => {
+  it('emits a failing critical finding for an observed selector missing from DNS', async () => {
+    expect(observedSelectorCheck.check.severity).toBe('critical');
+
+    const finding = await observedSelectorCheck.check.run({
+      domain: 'example.invalid',
+      resolver: resolverReturning(dnsResponse()),
+      dkimSelectorObservations: observations(),
+    });
+
+    expect(finding).toMatchObject({
+      checkId: 'dkim-observed-selector-records',
+      status: 'fail',
+      expected:
+        'Every report-observed selector publishes a valid, non-revoked DKIM key',
+    });
+    expect(finding.observed).toContain('rotating-2026: missing');
+    expect(finding.detail).toContain('broken rotation');
+  });
+
+  it('emits a failing critical finding for an observed revoked selector', async () => {
+    const finding = await observedSelectorCheck.check.run({
+      domain: 'example.invalid',
+      resolver: resolverReturning(dnsResponse('v=DKIM1; p=')),
+      dkimSelectorObservations: observations(),
+    });
+
+    expect(finding).toMatchObject({
+      checkId: 'dkim-observed-selector-records',
+      status: 'fail',
+    });
+    expect(finding.observed).toContain('rotating-2026: revoked');
+    expect(finding.detail).toContain('explicitly revoked');
+  });
+
+  it('reports malformed stored observations as an error rather than a context skip', async () => {
+    const finding = await observedSelectorCheck.check.run({
+      domain: 'example.invalid',
+      resolver: resolverReturning(dnsResponse()),
+      dkimSelectorObservations: [
+        {
+          domain: 'example.invalid',
+          selector: 'broken-window',
+          sourceIp: '192.0.2.10',
+          firstSeen: 2,
+          lastSeen: 1,
+        },
+      ],
+    });
+
+    expect(finding).toMatchObject({
+      status: 'error',
+      observed: 'Invalid selector observation input',
     });
   });
 });

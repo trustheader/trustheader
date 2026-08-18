@@ -68,9 +68,9 @@ export type AggregateReportWriteResult =
 const insertReportSql = `
   INSERT INTO report (
     id, tenant_id, report_type, reporter_org, reporter_email,
-    external_report_id, policy_domain, period_start, period_end, r2_key,
+    external_report_id, policy_domain, discovery_method, period_start, period_end, r2_key,
     schema_generation, received_at, record_count
-  ) VALUES (?, ?, 'dmarc-aggregate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ) VALUES (?, ?, 'dmarc-aggregate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 const insertDmarcRowSql = `
@@ -136,6 +136,7 @@ export async function writeAggregateReport(
         fields.reporterEmail,
         fields.externalReportId,
         fields.policyDomain,
+        fields.discoveryMethod,
         fields.periodStart,
         fields.periodEnd,
         input.r2Key,
@@ -269,6 +270,11 @@ function requiredReportFields(report: ParsedAggregateReport) {
     reporterEmail: reportMetadata.email,
     externalReportId: reportMetadata.reportId,
     policyDomain: policyPublished.domain,
+    discoveryMethod:
+      policyPublished.discoveryMethod === 'psl' ||
+      policyPublished.discoveryMethod === 'treewalk'
+        ? policyPublished.discoveryMethod
+        : null,
     periodStart: reportMetadata.dateRange.begin,
     periodEnd: reportMetadata.dateRange.end,
   };

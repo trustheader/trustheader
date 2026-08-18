@@ -1,6 +1,8 @@
 import bimiCertificate from './checks/bimi/certificate';
 import bimiRecordLogo from './checks/bimi/record';
 import dmarcOrganisationalDomain from './checks/dmarc/discovery';
+import dkimObservedSelectors from './checks/dkim/observed';
+import dkimSelectorCatalogue from './checks/dkim/selector-sweep';
 import dmarcExternalDestination from './checks/dmarc/external-destinations';
 import dmarcPolicy from './checks/dmarc/record';
 import dnssecAlgorithm from './checks/dnssec/algorithm';
@@ -22,6 +24,8 @@ export const assessmentRegistry = createCheckRegistry({
   './checks/bimi/certificate': { default: bimiCertificate },
   './checks/bimi/record': { default: bimiRecordLogo },
   './checks/dmarc/discovery': { default: dmarcOrganisationalDomain },
+  './checks/dkim/observed': { default: dkimObservedSelectors },
+  './checks/dkim/selector-sweep': { default: dkimSelectorCatalogue },
   './checks/dmarc/external-destinations': {
     default: dmarcExternalDestination,
   },

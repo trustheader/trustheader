@@ -15,7 +15,7 @@ import { decodeTxtPresentation } from '../txt';
 
 export type SpfAssessmentContext = Pick<
   AssessmentExecutionContext,
-  'domain' | 'resolver'
+  'domain' | 'resolver' | 'observedSourceIps'
 >;
 
 export type SpfRecordState =
@@ -85,6 +85,7 @@ interface MutableAnalysis {
   voidLookupCount: number;
   mxAddressLimitExceeded: boolean;
   ptrAddressLimitStatus: PtrAddressLimitStatus;
+  ptrAddressLimitPromise?: Promise<boolean>;
   ptrDeprecated: boolean;
   recursionLoop: boolean;
   legacySpfRr: boolean;
@@ -111,6 +112,7 @@ interface LoadedRecord {
 const LOOKUP_LIMIT = 10;
 const VOID_LOOKUP_LIMIT = 2;
 const ADDRESS_LOOKUP_LIMIT = 10;
+const MAX_PTR_SOURCE_IPS = 20;
 const FLATTENED_IP_MECHANISM_THRESHOLD = 5;
 
 export async function analyzeSpf(
@@ -146,6 +148,7 @@ export async function analyzeSpf(
       state,
       new Set<string>(),
       true,
+      context.observedSourceIps ?? [],
     );
   }
 
@@ -189,6 +192,7 @@ async function walkRecord(
   state: MutableAnalysis,
   ancestors: Set<string>,
   authorize: boolean,
+  observedSourceIps: readonly string[],
 ): Promise<SpfTreeNode> {
   if (ancestors.has(domain)) {
     state.recursionLoop = true;
@@ -205,7 +209,9 @@ async function walkRecord(
   state.hasMacro ||= record.hasMacro;
   for (const ptr of record.mechanisms.filter(({ kind }) => kind === 'ptr')) {
     state.ptrDeprecated = true;
-    state.ptrAddressLimitStatus = 'not-assessable';
+    if (observedSourceIps.length === 0) {
+      state.ptrAddressLimitStatus = 'not-assessable';
+    }
     state.nonEnumerableTerms.add(ptr.raw);
   }
   const hasAll = record.mechanisms.some(({ kind }) => kind === 'all');
@@ -261,6 +267,7 @@ async function walkRecord(
         state,
         path,
         authorize,
+        observedSourceIps,
       ),
     );
   }
@@ -309,6 +316,7 @@ async function walkRecord(
         state,
         path,
         authorize,
+        observedSourceIps,
       );
       terms.push(
         freezeTerm({
@@ -338,16 +346,21 @@ async function evaluateLookupMechanism(
   state: MutableAnalysis,
   path: Set<string>,
   authorize: boolean,
+  observedSourceIps: readonly string[],
 ): Promise<SpfTreeTerm> {
   if (mechanism.kind === 'ptr') {
     state.ptrDeprecated = true;
-    state.ptrAddressLimitStatus = 'not-assessable';
     state.nonEnumerableTerms.add(mechanism.raw);
+    const assessable = await checkPtrAddressLimit(
+      resolver,
+      observedSourceIps,
+      state,
+    );
     return freezeTerm({
       term: mechanism.raw,
       kind: mechanism.kind,
       lookup: true,
-      outcome: 'not-assessable',
+      outcome: assessable ? 'non-enumerable' : 'not-assessable',
     });
   }
 
@@ -381,6 +394,7 @@ async function evaluateLookupMechanism(
       state,
       path,
       authorize && mechanism.qualifier === '+',
+      observedSourceIps,
     );
     return freezeTerm({
       term: mechanism.raw,
@@ -433,6 +447,55 @@ async function evaluateLookupMechanism(
     lookup: true,
     outcome: exists.state === 'void' ? 'void' : 'non-enumerable',
   });
+}
+
+async function checkPtrAddressLimit(
+  resolver: Resolver,
+  observedSourceIps: readonly string[],
+  state: MutableAnalysis,
+): Promise<boolean> {
+  state.ptrAddressLimitPromise ??= evaluatePtrAddressLimit(
+    resolver,
+    observedSourceIps,
+    state,
+  );
+  return state.ptrAddressLimitPromise;
+}
+
+async function evaluatePtrAddressLimit(
+  resolver: Resolver,
+  observedSourceIps: readonly string[],
+  state: MutableAnalysis,
+): Promise<boolean> {
+  if (observedSourceIps.length === 0) {
+    state.ptrAddressLimitStatus = 'not-assessable';
+    return false;
+  }
+
+  let inconclusive = observedSourceIps.length > MAX_PTR_SOURCE_IPS;
+  let exceeded = false;
+  for (const sourceIp of observedSourceIps.slice(0, MAX_PTR_SOURCE_IPS)) {
+    const reverse = reverseLookupForAddress(sourceIp);
+    if (reverse === undefined) {
+      inconclusive = true;
+      continue;
+    }
+    const ptr = await queryData(resolver, reverse.name, 'PTR');
+    if (ptr.state === 'error') {
+      inconclusive = true;
+      continue;
+    }
+    const hostnames = ptr.data.map(ptrHostname).filter(isString);
+    if (hostnames.length > ADDRESS_LOOKUP_LIMIT) {
+      exceeded = true;
+    }
+  }
+  state.ptrAddressLimitStatus = exceeded
+    ? 'exceeded'
+    : inconclusive
+      ? 'not-assessable'
+      : 'within-limit';
+  return exceeded || !inconclusive;
 }
 
 function addLiteralNetwork(
@@ -687,6 +750,43 @@ function evaluatedTerm(mechanism: SpfMechanism, isVoid: boolean): SpfTreeTerm {
 function mxHostname(value: string): string | undefined {
   const match = /^\d+\s+([^\s]+)\.?$/.exec(value.trim());
   return match?.[1]?.replace(/\.$/, '').toLowerCase();
+}
+
+interface ReverseLookup {
+  readonly name: string;
+}
+
+function reverseLookupForAddress(value: string): ReverseLookup | undefined {
+  const ipv4 = parseIpv4(value);
+  if (ipv4 !== undefined) {
+    const octets = [24, 16, 8, 0].map((shift) => (ipv4 >>> shift) & 255);
+    return {
+      name: `${octets.reverse().join('.')}.in-addr.arpa`,
+    };
+  }
+  const ipv6 = ipv6ToBigInt(value);
+  if (ipv6 === undefined) return undefined;
+  return {
+    name: `${ipv6
+      .toString(16)
+      .padStart(32, '0')
+      .split('')
+      .reverse()
+      .join('.')}.ip6.arpa`,
+  };
+}
+
+function ptrHostname(value: string): string | undefined {
+  const hostname = value.trim().replace(/\.$/, '').toLowerCase();
+  if (hostname === '' || hostname.length > 253 || hostname.includes('..')) {
+    return undefined;
+  }
+  const labels = hostname.split('.');
+  return labels.every((label) =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label),
+  )
+    ? hostname
+    : undefined;
 }
 
 function normalizeDomain(value: string): string {

@@ -96,7 +96,7 @@ export async function resolveReverseDns(
   }
   const ipv6 = parseIpv6(address);
   if (ipv6 !== null) {
-    const normalizedAddress = formatIpv6(ipv6);
+    const normalizedAddress = formatIpv6(ipv6, { ipv4MappedDotted: true });
     const reverseName = `${ipv6
       .map((group) => group.toString(16).padStart(4, '0'))
       .join('')
@@ -142,7 +142,7 @@ export async function resolveReverseDns(
         .map(({ data }) => parseIpv6(data))
         .filter((value): value is readonly number[] => value !== null);
       const forwardAddresses = forwardGroups.map((groups) =>
-        formatIpv6(groups),
+        formatIpv6(groups, { ipv4MappedDotted: true }),
       );
       if (forwardGroups.some((value) => equalIpGroups(value, ipv6))) {
         return {

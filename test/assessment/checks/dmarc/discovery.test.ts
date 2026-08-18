@@ -215,6 +215,45 @@ describe('organisational-domain check plugin', () => {
     expect(finding.detail).toContain('not asserted as a pass');
   });
 
+  it('surfaces divergence against an injected immutable public-suffix index', async () => {
+    const resolver = mappedResolver({
+      '_dmarc.division.example.test': ['v=DMARC1; p=reject; psd=n'],
+    });
+
+    const finding = await organisationalDomainCheck.check.run({
+      domain: 'division.example.test',
+      resolver,
+      publicSuffixIndex: {
+        ruleCount: 1,
+        organisationalDomain: () => 'example.test',
+      },
+    });
+
+    expect(finding.status).toBe('warn');
+    expect(finding.detail).toContain('divergence is surfaced explicitly');
+    expect(finding.detail).toContain('example.test');
+  });
+
+  it('treats a corrupt injected suffix index as an unavailable comparison', async () => {
+    const resolver = mappedResolver({
+      '_dmarc.example.test': ['v=DMARC1; p=reject; psd=n'],
+    });
+
+    const finding = await organisationalDomainCheck.check.run({
+      domain: 'mail.example.test',
+      resolver,
+      publicSuffixIndex: {
+        ruleCount: 1,
+        organisationalDomain: () => {
+          throw new Error('corrupt index');
+        },
+      },
+    });
+
+    expect(finding.status).toBe('skipped');
+    expect(finding.detail).toContain('comparison was skipped');
+  });
+
   it('reports a partial walk as error while retaining ancestor evidence', async () => {
     const resolver = mappedResolver(
       {

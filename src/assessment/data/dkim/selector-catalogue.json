@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "coverage": {
+    "bestEffort": true,
+    "complete": false,
+    "limitation": "DKIM selectors cannot be enumerated from DNS; misses do not prove that a domain has no other selectors.",
+    "contributionGuide": "docs/data-sources/dkim-selectors.md"
+  },
+  "staticSelectors": [
+    {
+      "selector": "google",
+      "operator": "Google Workspace",
+      "sourceUrl": "https://support.google.com/a/answer/180504?hl=en"
+    },
+    {
+      "selector": "selector1",
+      "operator": "Microsoft 365",
+      "sourceUrl": "https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure"
+    },
+    {
+      "selector": "selector2",
+      "operator": "Microsoft 365",
+      "sourceUrl": "https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure"
+    },
+    {
+      "selector": "fm1",
+      "operator": "Fastmail",
+      "sourceUrl": "https://www.fastmail.help/hc/en-us/articles/1500000280261-Manual-DNS-configuration"
+    },
+    {
+      "selector": "fm2",
+      "operator": "Fastmail",
+      "sourceUrl": "https://www.fastmail.help/hc/en-us/articles/1500000280261-Manual-DNS-configuration"
+    },
+    {
+      "selector": "fm3",
+      "operator": "Fastmail",
+      "sourceUrl": "https://www.fastmail.help/hc/en-us/articles/1500000280261-Manual-DNS-configuration"
+    }
+  ],
+  "rotationConventions": [
+    {
+      "template": "{YYYYMM}",
+      "operator": "Self-managed",
+      "sourceUrl": "docs/data-sources/dkim-selectors.md",
+      "period": "month",
+      "lookBehind": 13,
+      "lookAhead": 1
+    },
+    {
+      "template": "selector{YYYYMM}",
+      "operator": "Self-managed",
+      "sourceUrl": "docs/data-sources/dkim-selectors.md",
+      "period": "month",
+      "lookBehind": 13,
+      "lookAhead": 1
+    },
+    {
+      "template": "dkim{YYYYMM}",
+      "operator": "Self-managed",
+      "sourceUrl": "docs/data-sources/dkim-selectors.md",
+      "period": "month",
+      "lookBehind": 13,
+      "lookAhead": 1
+    },
+    {
+      "template": "{YYYYMMDD}",
+      "operator": "Self-managed",
+      "sourceUrl": "docs/data-sources/dkim-selectors.md",
+      "period": "day",
+      "lookBehind": 14,
+      "lookAhead": 3
+    },
+    {
+      "template": "selector{YYYYMMDD}",
+      "operator": "Self-managed",
+      "sourceUrl": "docs/data-sources/dkim-selectors.md",
+      "period": "day",
+      "lookBehind": 14,
+      "lookAhead": 3
+    }
+  ]
+}

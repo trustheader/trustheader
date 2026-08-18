@@ -43,6 +43,7 @@ it('submits the report and every child row in one transactional batch', async ()
       expect.stringContaining('INSERT INTO dmarc_override'),
     ]),
   );
+  expect(batched[0]?.params).toContain('treewalk');
 });
 
 it('returns an explicit outcome when the policy domain is not monitored', async () => {
@@ -176,7 +177,7 @@ function aggregateInput() {
       },
       policyPublished: {
         domain: 'example.invalid',
-        discoveryMethod: null,
+        discoveryMethod: 'treewalk',
         p: 'reject',
         sp: null,
         np: null,

@@ -47,10 +47,22 @@ describe('bulk-sender mandate check', () => {
       'Spam rate: not-assessable; requires receiver postmaster data',
     );
     expect(finding.detail).toContain(
-      'two numeric-volume profiles apply above 5,000 messages/day to their respective consumer-mailbox audiences',
+      'Google requires Postmaster Tools spam rates below 0.30% and recommends staying below 0.10%',
     );
     expect(finding.detail).toContain(
-      'a separate bulk profile publishes no numeric daily-volume threshold',
+      'Yahoo requires bulk-sender complaint rates below 0.3%',
+    );
+    expect(finding.detail).toContain(
+      'Google scope: more than 5,000 messages/day to personal Gmail accounts',
+    );
+    expect(finding.detail).toContain(
+      'Microsoft scope: more than 5,000 emails/day to Outlook.com consumer addresses at hotmail.com, live.com and outlook.com',
+    );
+    expect(finding.detail).toContain(
+      'this threshold does not describe Exchange Online business recipients',
+    );
+    expect(finding.detail).toContain(
+      'Yahoo scope: its bulk-sender requirements publish no numeric daily-volume threshold',
     );
     expect(finding.detail).toContain(
       'no direct email-authentication mandate is claimed',
@@ -119,7 +131,7 @@ describe('bulk-sender mandate check', () => {
     });
 
     expect(finding.detail).toContain(
-      'Supplied total exceeds 5,000/day; applicability to each numeric profile remains not-assessable without per-audience volume.',
+      'Supplied total exceeds 5,000/day; Google and Microsoft applicability remains not-assessable without provider-scoped volume.',
     );
   });
 
@@ -138,7 +150,7 @@ describe('bulk-sender mandate check', () => {
     });
 
     expect(finding.detail).toContain(
-      'Supplied total does not exceed 5,000/day; numeric profiles are not shown in scope, while the no-threshold profile may still apply.',
+      'Supplied total does not exceed 5,000/day; Google and Microsoft numeric thresholds are not shown in scope, while Yahoo may still treat the sender as bulk because it publishes no numeric threshold.',
     );
   });
 });

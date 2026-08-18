@@ -244,7 +244,13 @@ describe('BIMI record and logo check', () => {
       'full Relax NG schema validation was not performed',
     );
     expect(finding.detail).toContain(
-      'some major business-mail providers do not render standard BIMI logos',
+      'Apple Mail, Fastmail, Gmail, Yahoo and Zoho Mail are listed as supporting BIMI',
+    );
+    expect(finding.detail).toContain(
+      'Microsoft is listed as not supporting BIMI',
+    );
+    expect(finding.detail).toContain(
+      'a valid assertion never guarantees that a logo will be shown',
     );
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith('https://assets.example/logo.svg', {

@@ -71,14 +71,16 @@ const plugin = defineCheck(
         'One-click unsubscribe: not-assessable; requires message headers from bulk mail.',
         'PTR: not-assessable; requires observed sending IP addresses and forward-confirmation evidence.',
         'TLS delivery: not-assessable; requires passive delivery-report evidence.',
-        'Spam rate: not-assessable; requires receiver postmaster data. The published ceiling is below 0.30%, with a below-0.10% operational target in one numeric profile.',
-        'Mandate scope: two numeric-volume profiles apply above 5,000 messages/day to their respective consumer-mailbox audiences; a separate bulk profile publishes no numeric daily-volume threshold.',
+        'Spam rate: not-assessable; requires receiver postmaster data. Google requires Postmaster Tools spam rates below 0.30% and recommends staying below 0.10%; Yahoo requires bulk-sender complaint rates below 0.3%.',
+        "Google scope: more than 5,000 messages/day to personal Gmail accounts; this threshold is receiver-scoped, not the domain's total daily volume.",
+        'Microsoft scope: more than 5,000 emails/day to Outlook.com consumer addresses at hotmail.com, live.com and outlook.com; this threshold does not describe Exchange Online business recipients.',
+        'Yahoo scope: its bulk-sender requirements publish no numeric daily-volume threshold.',
         'Regulatory mapping: no direct email-authentication mandate is claimed; two commonly cited regimes do not name these protocols.',
         context.reportVolume === undefined
           ? 'Domain volume: not-assessable; no daily receiver-scoped volume was supplied.'
           : context.reportVolume > 5_000
-            ? 'Domain volume: Supplied total exceeds 5,000/day; applicability to each numeric profile remains not-assessable without per-audience volume.'
-            : 'Domain volume: Supplied total does not exceed 5,000/day; numeric profiles are not shown in scope, while the no-threshold profile may still apply.',
+            ? 'Domain volume: Supplied total exceeds 5,000/day; Google and Microsoft applicability remains not-assessable without provider-scoped volume.'
+            : 'Domain volume: Supplied total does not exceed 5,000/day; Google and Microsoft numeric thresholds are not shown in scope, while Yahoo may still treat the sender as bulk because it publishes no numeric threshold.',
       ].join(' ');
 
       return {

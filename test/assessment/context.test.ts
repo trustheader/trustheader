@@ -23,7 +23,21 @@ describe('internal assessment context narrowing', () => {
       dnssecExpiryWarningMs: 7 * 24 * 60 * 60 * 1000,
       certificateExpiryWarningMs: 30 * 24 * 60 * 60 * 1000,
       knownDkimSelectors: ['selector-a'],
+      dkimSelectorObservations: [
+        {
+          domain: 'example.invalid',
+          selector: 'selector-b',
+          sourceIp: '192.0.2.1',
+          firstSeen: 1,
+          lastSeen: 2,
+        },
+      ],
+      observedSourceIps: ['192.0.2.1', '2001:db8::1'],
       reportingDomain: 'reports.example.invalid',
+      publicSuffixIndex: {
+        ruleCount: 1,
+        organisationalDomain: () => 'example.invalid',
+      },
     });
 
     expect(context).toMatchObject({
@@ -33,11 +47,17 @@ describe('internal assessment context narrowing', () => {
       now: 1_787_011_200_000,
       reportVolume: 12,
       intentionallyNonSending: false,
-      knownDkimSelectors: ['selector-a'],
+      knownDkimSelectors: ['selector-a', 'selector-b'],
       reportingDomain: 'reports.example.invalid',
     });
     expect(Object.isFrozen(context)).toBe(true);
+    expect(context.knownDkimSelectors).toEqual(['selector-a', 'selector-b']);
     expect(Object.isFrozen(context.knownDkimSelectors)).toBe(true);
+    expect(Object.isFrozen(context.dkimSelectorObservations)).toBe(true);
+    expect(Object.isFrozen(context.dkimSelectorObservations?.[0])).toBe(true);
+    expect(context.observedSourceIps).toEqual(['192.0.2.1', '2001:db8::1']);
+    expect(Object.isFrozen(context.observedSourceIps)).toBe(true);
+    expect(context.publicSuffixIndex?.ruleCount).toBe(1);
   });
 
   it.each([
@@ -48,6 +68,25 @@ describe('internal assessment context narrowing', () => {
     { domain: 'example.invalid', resolver, reportVolume: -1 },
     { domain: 'example.invalid', resolver, now: Number.NaN },
     { domain: 'example.invalid', resolver, knownDkimSelectors: [''] },
+    {
+      domain: 'example.invalid',
+      resolver,
+      dkimSelectorObservations: [
+        {
+          domain: 'example.invalid',
+          selector: 'selector-a',
+          sourceIp: '192.0.2.1',
+          firstSeen: 2,
+          lastSeen: 1,
+        },
+      ],
+    },
+    { domain: 'example.invalid', resolver, observedSourceIps: ['192.0.2.999'] },
+    {
+      domain: 'example.invalid',
+      resolver,
+      publicSuffixIndex: { ruleCount: 0, organisationalDomain: () => null },
+    },
   ])('rejects malformed runtime context %#', (value) => {
     expect(() => narrowAssessmentContext(value)).toThrow(
       AssessmentContextError,

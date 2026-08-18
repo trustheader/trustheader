@@ -1,5 +1,8 @@
 import type { AssessmentContext } from '../shared/types';
 import type { Resolver } from '../shared/resolver';
+import { parseIpv6 } from '../shared/ip';
+import type { DkimSelectorObservation } from '../storage/dkim-selectors';
+import type { PublicSuffixIndex } from './checks/dmarc/public-suffix';
 
 /**
  * Internal runtime inputs for check implementations. The public Check seam
@@ -16,7 +19,10 @@ export interface AssessmentExecutionContext {
   readonly dnssecExpiryWarningMs?: number;
   readonly certificateExpiryWarningMs?: number;
   readonly knownDkimSelectors?: readonly string[];
+  readonly dkimSelectorObservations?: readonly DkimSelectorObservation[];
+  readonly observedSourceIps?: readonly string[];
   readonly reportingDomain?: string;
+  readonly publicSuffixIndex?: PublicSuffixIndex;
 }
 
 export class AssessmentContextError extends Error {
@@ -43,7 +49,10 @@ export function narrowAssessmentContext(
     dnssecExpiryWarningMs,
     certificateExpiryWarningMs,
     knownDkimSelectors,
+    dkimSelectorObservations,
+    observedSourceIps,
     reportingDomain,
+    publicSuffixIndex,
   } = value;
 
   if (
@@ -61,10 +70,27 @@ export function narrowAssessmentContext(
     (knownDkimSelectors !== undefined &&
       (!Array.isArray(knownDkimSelectors) ||
         !knownDkimSelectors.every(isNonEmptyString))) ||
-    (reportingDomain !== undefined && !isDomain(reportingDomain))
+    (dkimSelectorObservations !== undefined &&
+      (!Array.isArray(dkimSelectorObservations) ||
+        !dkimSelectorObservations.every(isDkimSelectorObservation))) ||
+    (observedSourceIps !== undefined &&
+      (!Array.isArray(observedSourceIps) ||
+        !observedSourceIps.every(isIpAddress))) ||
+    (reportingDomain !== undefined && !isDomain(reportingDomain)) ||
+    (publicSuffixIndex !== undefined && !isPublicSuffixIndex(publicSuffixIndex))
   ) {
     throw new AssessmentContextError();
   }
+
+  const effectiveKnownDkimSelectors =
+    dkimSelectorObservations === undefined
+      ? knownDkimSelectors
+      : [
+          ...new Set([
+            ...(knownDkimSelectors ?? []),
+            ...dkimSelectorObservations.map(({ selector }) => selector),
+          ]),
+        ];
 
   return Object.freeze({
     domain,
@@ -79,10 +105,25 @@ export function narrowAssessmentContext(
     ...(certificateExpiryWarningMs === undefined
       ? {}
       : { certificateExpiryWarningMs }),
-    ...(knownDkimSelectors === undefined
+    ...(effectiveKnownDkimSelectors === undefined
       ? {}
-      : { knownDkimSelectors: Object.freeze([...knownDkimSelectors]) }),
+      : {
+          knownDkimSelectors: Object.freeze([...effectiveKnownDkimSelectors]),
+        }),
+    ...(dkimSelectorObservations === undefined
+      ? {}
+      : {
+          dkimSelectorObservations: Object.freeze(
+            dkimSelectorObservations.map((observation) =>
+              Object.freeze({ ...observation }),
+            ),
+          ),
+        }),
+    ...(observedSourceIps === undefined
+      ? {}
+      : { observedSourceIps: Object.freeze([...observedSourceIps]) }),
     ...(reportingDomain === undefined ? {} : { reportingDomain }),
+    ...(publicSuffixIndex === undefined ? {} : { publicSuffixIndex }),
   });
 }
 
@@ -109,6 +150,42 @@ function isDomain(value: unknown): value is string {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
+}
+
+function isIpAddress(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (parseIpv6(value) !== null) return true;
+  const parts = value.split('.');
+  return (
+    parts.length === 4 &&
+    parts.every(
+      (part) => /^(?:0|[1-9]\d{0,2})$/u.test(part) && Number(part) <= 255,
+    )
+  );
+}
+
+export function isDkimSelectorObservation(
+  value: unknown,
+): value is DkimSelectorObservation {
+  return (
+    isRecord(value) &&
+    isDomain(value.domain) &&
+    isNonEmptyString(value.selector) &&
+    isIpAddress(value.sourceIp) &&
+    Number.isSafeInteger(value.firstSeen) &&
+    Number(value.firstSeen) >= 0 &&
+    Number.isSafeInteger(value.lastSeen) &&
+    Number(value.lastSeen) >= Number(value.firstSeen)
+  );
+}
+
+function isPublicSuffixIndex(value: unknown): value is PublicSuffixIndex {
+  return (
+    isRecord(value) &&
+    Number.isSafeInteger(value.ruleCount) &&
+    Number(value.ruleCount) > 0 &&
+    typeof value.organisationalDomain === 'function'
+  );
 }
 
 function isNonNegativeFiniteNumber(value: unknown): value is number {

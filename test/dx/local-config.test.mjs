@@ -61,6 +61,12 @@ describe('local Worker configuration', () => {
       '2026-08-17',
       '2026-08-17',
     ]);
+    expect(configs[0].assets).toMatchObject({
+      directory: '../../../dist/client',
+      binding: 'ASSETS',
+      not_found_handling: 'single-page-application',
+      run_worker_first: true,
+    });
     expect(configs[2].r2_buckets).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

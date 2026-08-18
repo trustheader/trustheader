@@ -1,5 +1,6 @@
 import { decodeMessage } from '../ingest/decode';
 import { parseAggregateReport } from '../ingest/parse';
+import type { ObservedSource } from '../enrichment/observed-source';
 import { MalformedInput } from '../shared/errors';
 import { correlationFromR2Key, createLogger } from '../shared/logging';
 import type { IngestMessage } from '../shared/types';
@@ -26,9 +27,12 @@ export interface ArchivedReportProcessorOptions {
   readonly analytics: AnalyticsWriter;
   readonly rollupBudgetFactory: () => RollupBudget;
   readonly maxDecompressedBytes: number;
+  readonly enrichSource?: (source: ObservedSource) => Promise<void>;
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
 }
+
+const MAX_ENRICHED_SOURCES_PER_MESSAGE = 100;
 
 export function createArchivedReportProcessor(
   options: ArchivedReportProcessorOptions,
@@ -38,6 +42,7 @@ export function createArchivedReportProcessor(
   return {
     async process(message: IngestMessage, attempts: number): Promise<void> {
       const rollupBudget = options.rollupBudgetFactory();
+      const sourceIps = new Set<string>();
       const archived = await options.archive.get(message.r2Key);
       if (archived === null) {
         throw new PermanentQueueFailure(
@@ -165,6 +170,42 @@ export function createArchivedReportProcessor(
           for (const issue of rollupTriageIssues(rollup)) {
             await triage(issue.kind, issue.errorCode, issue.errorDetail);
           }
+        }
+        for (const { row } of parsed.data.records) {
+          if (row.sourceIp !== null) sourceIps.add(row.sourceIp);
+        }
+      }
+      if (options.enrichSource !== undefined) {
+        const selectedSources = [...sourceIps].slice(
+          0,
+          MAX_ENRICHED_SOURCES_PER_MESSAGE,
+        );
+        for (const ip of selectedSources) {
+          try {
+            await options.enrichSource({
+              tenantId: message.tenantId,
+              ip,
+              observedAt: message.receivedAt,
+            });
+          } catch (error: unknown) {
+            logger.error(
+              'operation-failed',
+              correlationFromR2Key(message.r2Key),
+              error,
+              {
+                reportType: 'dmarc-aggregate',
+                outcome: 'unavailable',
+                dependency: 'd1',
+              },
+            );
+          }
+        }
+        if (sourceIps.size > selectedSources.length) {
+          logger.warn('operation-failed', correlationFromR2Key(message.r2Key), {
+            reportType: 'dmarc-aggregate',
+            outcome: 'unavailable',
+            itemCount: sourceIps.size - selectedSources.length,
+          });
         }
       }
       if (permanentFailure !== null) throw permanentFailure;

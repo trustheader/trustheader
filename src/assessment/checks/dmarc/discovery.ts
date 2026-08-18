@@ -253,18 +253,40 @@ const organisationalDomainCheck = defineCheck({
       result.failures.length === 0
         ? ''
         : ` DNS did not return a conclusive answer at ${result.failures.map(({ queryName }) => queryName).join(', ')}; successful ancestor evidence was retained but the result is partial.`;
+    let pslDomain: string | null | undefined;
+    try {
+      pslDomain = narrowed.publicSuffixIndex?.organisationalDomain(
+        result.subjectDomain,
+      );
+    } catch {
+      pslDomain = null;
+    }
+    const comparison =
+      pslDomain === undefined || pslDomain === null
+        ? null
+        : compareDiscoveryWithPsl(result.organisationalDomain, pslDomain);
     return {
       checkId: 'dmarc-organisational-domain',
       status: !result.conclusive
         ? 'error'
         : result.ambiguousDomains.length > 0
           ? 'warn'
-          : 'skipped',
+          : comparison === null
+            ? 'skipped'
+            : comparison.diverges
+              ? 'warn'
+              : 'pass',
       observed: `${result.organisationalDomain} via ${String(result.queryNames.length)} bounded queries${result.conclusive ? '' : ' (partial)'}`,
-      expected: 'Compare this tree-walk result with legacy report evidence',
+      expected:
+        'The RFC 9989 tree walk and legacy public-suffix method agree, with receiver migration evidence reported separately',
       detail:
         `The RFC 9989 tree walk selected ${result.organisationalDomain} and stopped by ${result.stoppedBy}.` +
-        `${ambiguity}${failures} A legacy suffix-list result was not supplied to this check, so divergence is not asserted as a pass.`,
+        `${ambiguity}${failures}` +
+        (comparison === null
+          ? ' The legacy public-suffix index was unavailable, so comparison was skipped and is not asserted as a pass.'
+          : comparison.diverges
+            ? ` The legacy public-suffix method selected ${comparison.pslOrganisationalDomain}; the divergence is surfaced explicitly.`
+            : ` The legacy public-suffix method also selected ${comparison.pslOrganisationalDomain}.`),
     };
   },
 });

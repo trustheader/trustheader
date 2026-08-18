@@ -5,6 +5,8 @@ import registry, { assessmentRegistry } from '../../src/assessment/index';
 const EXPECTED_PREREQUISITES = {
   'bimi-certificate': ['bimi-record-logo'],
   'bimi-record-logo': ['dmarc-policy'],
+  'dkim-observed-selector-records': [],
+  'dkim-selector-catalogue': [],
   'dmarc-external-destination': ['dmarc-policy'],
   'dmarc-organisational-domain': [],
   'dmarc-policy': [],
