@@ -1,0 +1,244 @@
+{
+  "manifestVersion": 1,
+  "purpose": "Public-safe DMARC aggregate-report deviation corpus for parser integration.",
+  "publicSafety": {
+    "domains": ["example.invalid"],
+    "ipv4Ranges": ["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"],
+    "ipv6Prefix": "2001:db8::/32"
+  },
+  "requiredDeviationIds": [
+    "empty-auth-results",
+    "missing-selector",
+    "non-domain-org-name",
+    "duplicate-report-ids",
+    "mixed-case-enums",
+    "empty-present-elements",
+    "zero-record-report",
+    "zero-byte-body",
+    "lang-attributed-fields",
+    "non-standard-reason-type",
+    "compressed-ipv6",
+    "expanded-ipv6"
+  ],
+  "fixtures": [
+    {
+      "id": "empty-auth-results",
+      "deviationId": "empty-auth-results",
+      "name": "Empty auth_results block",
+      "description": "The auth_results container is present but has no child authentication results.",
+      "path": "empty-auth-results.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc9990",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "emptyPaths": ["auth_results"]
+      }
+    },
+    {
+      "id": "missing-selector",
+      "deviationId": "missing-selector",
+      "name": "Missing DKIM selector",
+      "description": "A DKIM authentication result has a domain and result but no selector element.",
+      "path": "missing-selector.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc7489",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {}
+    },
+    {
+      "id": "non-domain-org-name",
+      "deviationId": "non-domain-org-name",
+      "name": "Non-domain reporter organisation name",
+      "description": "The self-declared organisation name is free text rather than a domain name.",
+      "path": "non-domain-org-name.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc9990",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {}
+    },
+    {
+      "id": "duplicate-report-id-legacy",
+      "deviationId": "duplicate-report-ids",
+      "name": "Duplicate report ID, legacy schema",
+      "description": "A legacy-schema report shares its external report ID with a separate report body.",
+      "path": "duplicate-report-id-legacy.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc7489",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "reportId": "synthetic-duplicate-report-001"
+      },
+      "duplicateGroup": "duplicate-report-id-001"
+    },
+    {
+      "id": "duplicate-report-id-current",
+      "deviationId": "duplicate-report-ids",
+      "name": "Duplicate report ID, current schema",
+      "description": "A current-schema report shares its external report ID with a separate report body.",
+      "path": "duplicate-report-id-current.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc9990",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "reportId": "synthetic-duplicate-report-001"
+      },
+      "duplicateGroup": "duplicate-report-id-001"
+    },
+    {
+      "id": "mixed-case-enums",
+      "deviationId": "mixed-case-enums",
+      "name": "Mixed-case enum values",
+      "description": "Policy, disposition, and authentication enum values use mixed casing.",
+      "path": "mixed-case-enums.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc9990",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {}
+    },
+    {
+      "id": "empty-present-elements",
+      "deviationId": "empty-present-elements",
+      "name": "Empty-but-present elements",
+      "description": "Optional elements are present with empty content or as self-closing elements.",
+      "path": "empty-present-elements.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc7489",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "emptyPaths": [
+          "record/identifiers/envelope_from",
+          "record/identifiers/envelope_to",
+          "record/row/policy_evaluated/reason/comment",
+          "record/auth_results/dkim/selector",
+          "record/auth_results/dkim/human_result"
+        ]
+      }
+    },
+    {
+      "id": "zero-record-report",
+      "deviationId": "zero-record-report",
+      "name": "Zero-record report",
+      "description": "The report metadata and published policy are present but there are no detail records.",
+      "path": "zero-record-report.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc9990",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "recordCount": 0
+      }
+    },
+    {
+      "id": "zero-byte-body",
+      "deviationId": "zero-byte-body",
+      "name": "Zero-byte body",
+      "description": "The received body contains no bytes at all.",
+      "path": "zero-byte-body.xml",
+      "format": "empty",
+      "schemaGeneration": null,
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source ingest issue history."
+      },
+      "expected": {}
+    },
+    {
+      "id": "lang-attributed-fields",
+      "deviationId": "lang-attributed-fields",
+      "name": "Language-attributed fields",
+      "description": "Text fields carry an XML lang attribute and must be unwrapped as text.",
+      "path": "lang-attributed-fields.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc7489",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {}
+    },
+    {
+      "id": "non-standard-reason-type",
+      "deviationId": "non-standard-reason-type",
+      "name": "Non-standard reason type",
+      "description": "A policy override reason uses the open-string value arc.",
+      "path": "non-standard-reason-type.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc9990",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "reasonType": "arc"
+      }
+    },
+    {
+      "id": "compressed-ipv6",
+      "deviationId": "compressed-ipv6",
+      "name": "Compressed IPv6 source address",
+      "description": "The source IP uses the compressed representation permitted by the schema.",
+      "path": "compressed-ipv6.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc9990",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "sourceIp": "2001:db8::1"
+      }
+    },
+    {
+      "id": "expanded-ipv6",
+      "deviationId": "expanded-ipv6",
+      "name": "Expanded IPv6 source address",
+      "description": "The source IP uses the fully expanded representation permitted by the schema.",
+      "path": "expanded-ipv6.xml",
+      "format": "xml",
+      "schemaGeneration": "rfc7489",
+      "observedInWild": true,
+      "provenance": {
+        "category": "primary-source-issue-history",
+        "note": "Documented in durable primary-source parser issue history."
+      },
+      "expected": {
+        "sourceIp": "2001:0db8:0000:0000:0000:0000:0000:0001"
+      }
+    }
+  ]
+}
