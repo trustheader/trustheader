@@ -16,7 +16,14 @@
       "binding": "ARCHIVE",
       "bucket_name": "dmarc-reporties-archive-local",
     },
+    {
+      "binding": "REFERENCE_DATA",
+      "bucket_name": "dmarc-reporties-reference-data-local",
+    },
   ],
+  "triggers": {
+    "crons": ["17 3 * * *"],
+  },
   "kv_namespaces": [
     {
       "binding": "CACHE",

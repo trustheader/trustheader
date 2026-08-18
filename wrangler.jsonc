@@ -72,7 +72,14 @@
           "binding": "ARCHIVE",
           "bucket_name": "dmarc-reporties-archive",
         },
+        {
+          "binding": "REFERENCE_DATA",
+          "bucket_name": "dmarc-reporties-reference-data",
+        },
       ],
+      "triggers": {
+        "crons": ["17 3 * * *"],
+      },
       "analytics_engine_datasets": [
         {
           "binding": "ANALYTICS",

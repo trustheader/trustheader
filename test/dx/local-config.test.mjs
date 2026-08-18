@@ -18,7 +18,7 @@ function readJsonc(worker) {
 }
 
 describe('local Worker configuration', () => {
-  it('declares the same local D1, R2, KV, and Queue resources for every Worker', () => {
+  it('declares common local resources plus processor-only reference data', () => {
     const configs = workerNames.map(readJsonc);
 
     for (const config of configs) {
@@ -29,12 +29,14 @@ describe('local Worker configuration', () => {
           database_name: 'dmarc-reporties-local',
         }),
       ]);
-      expect(config.r2_buckets).toEqual([
-        expect.objectContaining({
-          binding: 'ARCHIVE',
-          bucket_name: 'dmarc-reporties-archive-local',
-        }),
-      ]);
+      expect(config.r2_buckets).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            binding: 'ARCHIVE',
+            bucket_name: 'dmarc-reporties-archive-local',
+          }),
+        ]),
+      );
       expect(config.kv_namespaces).toEqual([
         expect.objectContaining({
           binding: 'CACHE',
@@ -59,5 +61,17 @@ describe('local Worker configuration', () => {
       '2026-08-17',
       '2026-08-17',
     ]);
+    expect(configs[2].r2_buckets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          binding: 'REFERENCE_DATA',
+          bucket_name: 'dmarc-reporties-reference-data-local',
+        }),
+      ]),
+    );
+    expect(configs[2].triggers.crons).toEqual(['17 3 * * *']);
+    for (const config of [configs[0], configs[1], configs[3]]) {
+      expect(config.r2_buckets).toHaveLength(1);
+    }
   });
 });

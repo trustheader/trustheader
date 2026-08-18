@@ -1,3 +1,4 @@
+import { refreshAsnIndex } from '../enrichment/asn-index';
 import { createArchivedReportProcessor } from '../storage/report-processor';
 import {
   type DeadLetterEnvelope,
@@ -22,6 +23,23 @@ export interface ProcessorHandlerOptions {
 
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
+    async scheduled(
+      controller: ScheduledController,
+      env: Cloudflare.ProcessorEnv,
+    ): Promise<void> {
+      const result = await refreshAsnIndex({ bucket: env.REFERENCE_DATA });
+      console.log(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: 'info',
+          event: 'reference-data-refreshed',
+          worker: 'processor',
+          dataset: 'iptoasn',
+          cron: controller.cron,
+          ...result,
+        }),
+      );
+    },
     async queue(
       batch: MessageBatch,
       env: Cloudflare.ProcessorEnv,

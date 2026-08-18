@@ -25,8 +25,8 @@
     "lint": "eslint . && npm run format:check",
     "policy:check": "node scripts/policy/check.mjs",
     "typecheck": "tsc --noEmit",
-    "types": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false",
-    "types:check": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --check",
+    "types": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --config wrangler.jsonc",
+    "types:check": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --check --config wrangler.jsonc",
     "test": "vitest run"
   },
   "devDependencies": {

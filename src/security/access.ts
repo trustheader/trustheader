@@ -11,7 +11,6 @@ export const accessJwtHeader = 'cf-access-jwt-assertion';
 export interface AccessEnvironment {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_POLICY_AUD?: string;
-  INTERIM_AUTH_SECRET?: string;
 }
 
 export interface AccessConfig {
@@ -58,35 +57,9 @@ const placeholderPattern =
   /(?:example\.invalid|replace(?:-at-deploy)?|placeholder|<[^>]+>)/i;
 const audiencePattern = /^[A-Za-z0-9_-]{32,128}$/;
 const allZeroAudiencePattern = /^0+$/;
-const bearerAuthorizationPattern = /^Bearer +([^\s]+)$/i;
-const textEncoder = new TextEncoder();
 
 function invalidConfiguration(): never {
   throw new AccessConfigurationError();
-}
-
-async function validInterimBearer(
-  request: Request,
-  secret: string | undefined,
-): Promise<boolean> {
-  if (!secret) {
-    return false;
-  }
-
-  const authorization = request.headers.get('authorization');
-  const bearer =
-    authorization === null
-      ? undefined
-      : bearerAuthorizationPattern.exec(authorization)?.[1];
-  if (bearer === undefined) {
-    return false;
-  }
-
-  const [bearerDigest, secretDigest] = await Promise.all([
-    crypto.subtle.digest('SHA-256', textEncoder.encode(bearer)),
-    crypto.subtle.digest('SHA-256', textEncoder.encode(secret)),
-  ]);
-  return crypto.subtle.timingSafeEqual(bearerDigest, secretDigest);
 }
 
 export function accessConfigFromEnv(env: AccessEnvironment): AccessConfig {
@@ -179,10 +152,6 @@ export async function authenticateAccessRequest(
   env: AccessEnvironment,
   options: AccessVerificationOptions = {},
 ): Promise<JWTPayload> {
-  if (await validInterimBearer(request, env.INTERIM_AUTH_SECRET)) {
-    return {};
-  }
-
   const config = accessConfigFromEnv(env);
   const token = request.headers.get(accessJwtHeader);
   if (token === null || token.trim() === '') {
