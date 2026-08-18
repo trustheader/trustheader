@@ -48,7 +48,9 @@ async function apiRequest(path, options = {}) {
 export default function DomainManagement({ pathname = '/domains' }) {
   const [domains, setDomains] = useState(null);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  // Carries a tone as well as text: a success and a problem must not be
+  // styled identically.
+  const [notice, setNotice] = useState(null);
   const [detail, setDetail] = useState(null);
   // Held with the domain it describes, so one domain's result can never
   // render under another's detail panel.
@@ -96,7 +98,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
   async function run(action) {
     setBusy(true);
     setError('');
-    setNotice('');
+    setNotice(null);
     try {
       await action();
     } catch (cause) {
@@ -116,9 +118,10 @@ export default function DomainManagement({ pathname = '/domains' }) {
       setDetail(data.domain);
       setVerified(null);
       setDraftDomain('');
-      setNotice(
-        `${data.domain.domain} is now monitored. Publish the records below, then verify.`,
-      );
+      setNotice({
+        tone: 'success',
+        text: `${data.domain.domain} is now monitored. Publish the records below, then verify.`,
+      });
       await refresh();
     });
   };
@@ -133,8 +136,14 @@ export default function DomainManagement({ pathname = '/domains' }) {
       setVerified({ domain, verification: data.verification });
       setNotice(
         data.verification.status === 'verified'
-          ? `${domain} is verified. Reports will arrive on the receivers' own schedule, typically within a day.`
-          : `${domain} is not fully verified yet. The exact records still needed are listed below.`,
+          ? {
+              tone: 'success',
+              text: `${domain} is verified. Reports will arrive on the receivers' own schedule, typically within a day.`,
+            }
+          : {
+              tone: 'warning',
+              text: `${domain} is not fully verified yet. The exact records still needed are listed below.`,
+            },
       );
     });
 
@@ -147,7 +156,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
       );
       setDetail(null);
       setVerified(null);
-      setNotice(data.removal.summary);
+      setNotice({ tone: 'info', text: data.removal.summary });
       await refresh();
     });
 
@@ -168,8 +177,8 @@ export default function DomainManagement({ pathname = '/domains' }) {
         </p>
       ) : null}
       {notice ? (
-        <p className="notice" role="status">
-          {notice}
+        <p className={`notice notice-${notice.tone}`} role="status">
+          {notice.text}
         </p>
       ) : null}
 

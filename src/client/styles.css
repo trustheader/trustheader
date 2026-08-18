@@ -585,6 +585,15 @@ legend {
   color: var(--danger);
 }
 
+/* The base .notice is amber, so without these a success reads as a warning. */
+.notice-success {
+  border-left-color: var(--positive);
+}
+
+.notice-info {
+  border-left-color: var(--accent);
+}
+
 .button-danger {
   background: var(--danger);
   color: var(--button-text);

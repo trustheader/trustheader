@@ -260,21 +260,6 @@ async function verifyDomain(
         outcome: 'unavailable',
         dependency: 'dns',
       });
-      // TEMPORARY DIAGNOSTIC. Remove once the resolver failure is identified.
-      // The sanitised log above classifies every resolver fault as an
-      // unclassified error, which is not enough to act on.
-      console.error(
-        JSON.stringify({
-          diagnostic: 'dns-verify-failure',
-          name: record.name,
-          error: error instanceof Error ? error.message : String(error),
-          errorName: error instanceof Error ? error.name : 'unknown',
-          cause:
-            error instanceof Error && error.cause instanceof Error
-              ? error.cause.message
-              : null,
-        }),
-      );
       observed = { records: [], unresolved: true };
     }
     results.push(verifyRecord(record, { name: record.name, ...observed }));
