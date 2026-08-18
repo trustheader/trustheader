@@ -7,7 +7,10 @@
     "node": ">=24"
   },
   "dependencies": {
+    "fflate": "^0.8.3",
     "jose": "^6.2.9",
+    "postal-mime": "^3.0.0",
+    "saxes": "^6.0.0",
     "ulid": "^3.0.2"
   },
   "scripts": {
@@ -24,8 +27,8 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
     "@cloudflare/vite-plugin": "^1.52.1",
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.2.0",
     "eslint": "^10.8.1",
     "prettier": "^3.9.6",
