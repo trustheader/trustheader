@@ -102,7 +102,7 @@ export async function handleDomainsRequest(
   if (request.method === 'GET') {
     if (request.body !== null) return invalidRequest();
     return apiSuccess({
-      domain: await detailFor(dependencies, store, row, reportingDomain, null),
+      domain: await detailFor(dependencies, store, row, reportingDomain),
     });
   }
   if (request.method === 'DELETE') {
@@ -205,7 +205,7 @@ async function addDomain(
 
   return apiSuccess(
     {
-      domain: await detailFor(dependencies, store, row, reportingDomain, null),
+      domain: await detailFor(dependencies, store, row, reportingDomain),
     },
     201,
   );
@@ -229,21 +229,12 @@ async function publishPlatformRecords(
   }
 }
 
-async function verifyDomain(
+async function runVerification(
   dependencies: DomainHandlerDependencies,
-  row: MonitoredDomainRow,
-  reportingDomain: string,
-): Promise<Response> {
+  required: readonly RequiredDnsRecord[],
+): Promise<DomainVerification | null> {
   const createResolver = dependencies.createVerificationResolver;
-  if (createResolver === undefined) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
-  }
-  const required = requiredRecordsFor(
-    row.domain,
-    row.ingest_mode as IngestMode,
-    row.report_token,
-    reportingDomain,
-  );
+  if (createResolver === undefined) return null;
   // Deliberately uncached: a user verifies seconds after publishing, and the
   // cached resolver's TTL floor would report a live record as missing.
   const resolver = createResolver();
@@ -265,10 +256,30 @@ async function verifyDomain(
     results.push(verifyRecord(record, { name: record.name, ...observed }));
   }
   const checkedAt = (dependencies.now?.() ?? new Date()).toISOString();
-  return apiSuccess({
-    domain: row.domain,
-    verification: summarizeVerification(required, results, checkedAt),
-  });
+  return summarizeVerification(required, results, checkedAt);
+}
+
+async function verifyDomain(
+  dependencies: DomainHandlerDependencies,
+  row: MonitoredDomainRow,
+  reportingDomain: string,
+): Promise<Response> {
+  if (dependencies.createVerificationResolver === undefined) {
+    return apiError(500, 'configuration-error', 'Internal configuration error');
+  }
+  const verification = await runVerification(
+    dependencies,
+    requiredRecordsFor(
+      row.domain,
+      row.ingest_mode as IngestMode,
+      row.report_token,
+      reportingDomain,
+    ),
+  );
+  if (verification === null) {
+    return apiError(500, 'configuration-error', 'Internal configuration error');
+  }
+  return apiSuccess({ domain: row.domain, verification });
 }
 
 async function removeDomain(
@@ -316,23 +327,57 @@ async function detailFor(
   store: MonitoredDomainStore,
   row: MonitoredDomainRow,
   reportingDomain: string,
-  verification: DomainVerification | null,
 ) {
   const retained = await store.retainedCounts(
     dependencies.tenantId,
     row.domain,
   );
+  const required = requiredRecordsFor(
+    row.domain,
+    row.ingest_mode as IngestMode,
+    row.report_token,
+    reportingDomain,
+  );
+  // Detail always verifies. Without the observed record there is no way to
+  // know that a policy already exists, and the baseline record carries
+  // p=none, so showing it unverified would invite the operator to publish a
+  // policy downgrade. The merged value only exists once DNS has been read.
+  const verification = await runVerification(dependencies, required);
   return {
     ...summaryFor(row, reportingDomain),
-    requiredRecords: requiredRecordsFor(
-      row.domain,
-      row.ingest_mode as IngestMode,
-      row.report_token,
-      reportingDomain,
-    ),
+    requiredRecords: withSuggestions(required, verification),
     verification,
     removal: removalOutcome(retained.reports, retained.assessmentRuns),
   };
+}
+
+/**
+ * Replaces a record's value with the merged suggestion where verification
+ * produced one, so the value displayed and copied is the one that is actually
+ * safe to publish rather than a replacement that would drop existing tags.
+ */
+function withSuggestions(
+  required: readonly RequiredDnsRecord[],
+  verification: DomainVerification | null,
+): readonly RequiredDnsRecord[] {
+  if (verification === null) return required;
+  const suggested = new Map<string, string>();
+  for (const result of verification.records) {
+    if (result.suggestedValue !== null) {
+      suggested.set(result.name, result.suggestedValue);
+    }
+  }
+  if (suggested.size === 0) return required;
+  return required.map((record) => {
+    const value = suggested.get(record.name);
+    return value === undefined
+      ? record
+      : {
+          ...record,
+          value,
+          rationale: `${record.rationale} This value preserves the DMARC record already published for this domain, including its policy and any other tags, and adds this platform's report address to the existing rua list.`,
+        };
+  });
 }
 
 function removalOutcome(reports: number, assessmentRuns: number) {
