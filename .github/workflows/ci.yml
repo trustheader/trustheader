@@ -41,13 +41,20 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Build client assets
+        run: npm run build
       - name: Resolve deployment configuration
         env:
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
-          ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN }}
-          ACCESS_POLICY_AUD: ${{ secrets.ACCESS_POLICY_AUD }}
         run: node scripts/ci/resolve-config.mjs --input wrangler.jsonc --output "$RUNNER_TEMP/wrangler.resolved.json"
+      # Cross-Worker deploys are not atomic. Validate every local bundle first so
+      # a config or build failure in a later Worker cannot follow earlier deploys.
+      - name: Preflight all Worker bundles
+        run: |
+          for worker_env in ingest processor app public; do
+            npx wrangler deploy --dry-run --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
+          done
       - name: Apply database migrations
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

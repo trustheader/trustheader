@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global URL, console */
+/* global console */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,17 +7,11 @@ import process from 'node:process';
 
 import ts from 'typescript';
 
-const REQUIRED_ENVIRONMENT = [
-  'D1_DATABASE_ID',
-  'KV_NAMESPACE_ID',
-  'ACCESS_TEAM_DOMAIN',
-  'ACCESS_POLICY_AUD',
-];
+const REQUIRED_ENVIRONMENT = ['D1_DATABASE_ID', 'KV_NAMESPACE_ID'];
 const d1DatabaseIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const kvNamespaceIdPattern =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
-const accessAudiencePattern = /^[A-Za-z0-9_-]{20,}$/;
 
 function fail(message) {
   throw new Error(message);
@@ -51,24 +45,6 @@ function valueFromEnvironment(name) {
   return value.trim();
 }
 
-function validateAccessTeamDomain(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    fail('ACCESS_TEAM_DOMAIN must be an HTTPS URL');
-  }
-  if (
-    url.protocol !== 'https:' ||
-    url.pathname !== '/' ||
-    url.search !== '' ||
-    url.hash !== '' ||
-    /(?:^|\.)(?:invalid|example|test|localhost)$/i.test(url.hostname)
-  ) {
-    fail('ACCESS_TEAM_DOMAIN must be a non-placeholder HTTPS team domain URL');
-  }
-}
-
 function validatedEnvironment() {
   const values = Object.fromEntries(
     REQUIRED_ENVIRONMENT.map((name) => [name, valueFromEnvironment(name)]),
@@ -78,13 +54,6 @@ function validatedEnvironment() {
   }
   if (!kvNamespaceIdPattern.test(values.KV_NAMESPACE_ID)) {
     fail('KV_NAMESPACE_ID must be a namespace identifier');
-  }
-  validateAccessTeamDomain(values.ACCESS_TEAM_DOMAIN);
-  if (
-    !accessAudiencePattern.test(values.ACCESS_POLICY_AUD) ||
-    /^0+$/.test(values.ACCESS_POLICY_AUD)
-  ) {
-    fail('ACCESS_POLICY_AUD must be a non-placeholder audience identifier');
   }
   return values;
 }
@@ -139,6 +108,13 @@ function resolveEnvironmentConfig(
         outputOutsideRepository,
       );
     }
+    if (typeof environment.assets?.directory === 'string') {
+      environment.assets.directory = absolutePathIfNeeded(
+        environment.assets.directory,
+        repositoryRoot,
+        outputOutsideRepository,
+      );
+    }
     for (const binding of environment.d1_databases ?? []) {
       if (binding?.binding === 'DB') {
         binding.database_id = values.D1_DATABASE_ID;
@@ -170,8 +146,8 @@ function resolveEnvironmentConfig(
   if (app.vars === null || typeof app.vars !== 'object') {
     fail('app Worker is missing vars');
   }
-  app.vars.ACCESS_TEAM_DOMAIN = values.ACCESS_TEAM_DOMAIN;
-  app.vars.ACCESS_POLICY_AUD = values.ACCESS_POLICY_AUD;
+  delete app.vars.ACCESS_TEAM_DOMAIN;
+  delete app.vars.ACCESS_POLICY_AUD;
 }
 
 async function main() {

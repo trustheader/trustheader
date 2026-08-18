@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,9 +23,6 @@ const temporaryPaths = [];
 const resolvedValues = {
   D1_DATABASE_ID: '12345678-1234-4234-8234-123456789abc',
   KV_NAMESPACE_ID: '0123456789abcdef0123456789abcdef',
-  ACCESS_TEAM_DOMAIN: 'https://access.example.com',
-  ACCESS_POLICY_AUD:
-    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-',
 };
 
 function temporaryDirectory(prefix) {
@@ -77,38 +75,6 @@ describe('deployment configuration resolver', () => {
     expect(result.error).not.toContain(resolvedValues.D1_DATABASE_ID);
   });
 
-  it('fails closed for a placeholder Access issuer', () => {
-    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
-    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
-    const input = path.join(inputRoot, 'wrangler.jsonc');
-    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
-
-    const result = runResolver(input, path.join(outputRoot, 'wrangler.json'), {
-      ...resolvedValues,
-      ACCESS_TEAM_DOMAIN: 'https://access.example.invalid',
-    });
-
-    expect(result.status).toBe(1);
-    expect(result.error).toContain('ACCESS_TEAM_DOMAIN');
-    expect(result.error).not.toContain('https://access.example.invalid');
-  });
-
-  it('fails closed for an all-zero Access audience placeholder', () => {
-    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
-    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
-    const input = path.join(inputRoot, 'wrangler.jsonc');
-    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
-
-    const result = runResolver(input, path.join(outputRoot, 'wrangler.json'), {
-      ...resolvedValues,
-      ACCESS_POLICY_AUD: '0'.repeat(64),
-    });
-
-    expect(result.status).toBe(1);
-    expect(result.error).toContain('ACCESS_POLICY_AUD');
-    expect(result.error).not.toContain('0'.repeat(64));
-  });
-
   it('rejects an output path inside the tracked configuration directory', () => {
     const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
     const input = path.join(inputRoot, 'wrangler.jsonc');
@@ -120,6 +86,67 @@ describe('deployment configuration resolver', () => {
     expect(result.status).toBe(1);
     expect(result.error).toContain('ephemeral path outside the repository');
     expect(existsSync(output)).toBe(false);
+  });
+
+  it('keeps relative client assets rooted in the tracked configuration directory', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    const output = path.join(outputRoot, 'wrangler.resolved.json');
+    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
+
+    const result = runResolver(input, output);
+    const resolved = JSON.parse(readFileSync(output, 'utf8'));
+
+    expect(result.status).toBe(0);
+    expect(resolved.env.app.assets.directory).toBe(
+      path.join(inputRoot, 'dist/client'),
+    );
+  });
+
+  it('preserves an absolute client asset directory', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    const output = path.join(outputRoot, 'wrangler.resolved.json');
+    const absoluteAssets = path.join(inputRoot, 'prebuilt/client');
+    const trackedConfig = readFileSync(
+      path.join(repositoryRoot, 'wrangler.jsonc'),
+      'utf8',
+    );
+    writeFileSync(
+      input,
+      trackedConfig.replace(
+        '"directory": "./dist/client"',
+        `"directory": ${JSON.stringify(absoluteAssets)}`,
+      ),
+    );
+
+    const result = runResolver(input, output);
+    const resolved = JSON.parse(readFileSync(output, 'utf8'));
+
+    expect(result.status).toBe(0);
+    expect(resolved.env.app.assets.directory).toBe(absoluteAssets);
+  });
+
+  it('does not turn protected Access identifiers into deploy-time vars', () => {
+    const inputRoot = temporaryDirectory('dmarc-reporties-config-input-');
+    const outputRoot = temporaryDirectory('dmarc-reporties-config-output-');
+    const input = path.join(inputRoot, 'wrangler.jsonc');
+    const output = path.join(outputRoot, 'wrangler.resolved.json');
+    copyFileSync(path.join(repositoryRoot, 'wrangler.jsonc'), input);
+
+    const result = runResolver(input, output, {
+      ...resolvedValues,
+      ACCESS_TEAM_DOMAIN: 'https://access.example.com',
+      ACCESS_POLICY_AUD:
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-',
+    });
+    const resolved = JSON.parse(readFileSync(output, 'utf8'));
+
+    expect(result.status).toBe(0);
+    expect(resolved.env.app.vars).not.toHaveProperty('ACCESS_TEAM_DOMAIN');
+    expect(resolved.env.app.vars).not.toHaveProperty('ACCESS_POLICY_AUD');
   });
 
   it('writes a resolved config outside the repository without printing values', () => {
@@ -144,12 +171,6 @@ describe('deployment configuration resolver', () => {
     );
     expect(resolved.env.app.kv_namespaces[0].id).toBe(
       resolvedValues.KV_NAMESPACE_ID,
-    );
-    expect(resolved.env.app.vars.ACCESS_TEAM_DOMAIN).toBe(
-      resolvedValues.ACCESS_TEAM_DOMAIN,
-    );
-    expect(resolved.env.app.vars.ACCESS_POLICY_AUD).toBe(
-      resolvedValues.ACCESS_POLICY_AUD,
     );
     expect(resolved.env.ingest.main).toBe(
       path.join(inputRoot, 'src/workers/ingest.ts'),
