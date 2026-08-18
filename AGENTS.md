@@ -65,11 +65,20 @@ so mixing them is impossible rather than merely discouraged.
 Worker is simultaneously reachable at its `workers.dev` subdomain, preview URLs, routes and custom
 domains; a hostname-scoped Access policy enforces nothing on the others.
 
-### No product or vendor names anywhere in this repository
+### No competitor or vendor names in comparisons; mail operators may be named as data
 
-Feature comparisons are written as "common in other tooling" or "a standard capability in this
-category". This applies to tasks, docs, code comments, commit messages and UI copy. Standing
-constraint from the project owner.
+**Never** name a competing product, a vendor, or a tool in a feature comparison. Write "common in
+other tooling" or "a standard capability in this category". This applies to tasks, docs, code
+comments, commit messages and UI copy. Standing constraint from the project owner.
+
+**Mail infrastructure operators and mailbox providers MAY be named** where a published standard, an
+observed DNS value or an observed SMTP value already names them, and naming them is what makes the
+output useful: DKIM selector catalogues, receiver bulk-sender policy thresholds, BIMI consumer
+support states, and platform-specific ingest modes. A selector catalogue whose keys are anonymised
+cannot tell an operator which platform signs their mail, which is the entire point of the check.
+
+The line is purpose, not vocabulary. Naming an operator to attribute observed mail is data. Naming
+any product to say this tool is better than it is a comparison, and is forbidden.
 
 ### The tracker is bound for a public repository
 
