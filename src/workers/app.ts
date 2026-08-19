@@ -22,6 +22,15 @@ import { createD1SourceDatabase } from '../features/sources/repository';
 import { createAssessmentFeatureRepository } from '../features/assessments';
 import { createD1TlsRptAnalyticsRepository } from '../features/tls/analytics-repository';
 import {
+  createAlertApiStore,
+  createD1AlertStoreDatabase,
+  type AlertChannelTestDelivery,
+} from '../api/alert-store';
+import {
+  createAlertRepository,
+  createD1AlertDatabase,
+} from '../alerting/repository';
+import {
   apiAccessErrorResponse,
   routeApiV1Request,
   type ApiHandlerDependencies,
@@ -68,6 +77,14 @@ export interface AppScheduledDependencies {
 }
 
 const CLEANUP_BATCH_SIZE = 25;
+
+const unavailableAlertChannelTestDelivery: AlertChannelTestDelivery = {
+  test(): Promise<never> {
+    return Promise.reject(
+      new Error('Synthetic alert test-event identity is not configured.'),
+    );
+  },
+};
 
 export async function handleAppScheduled(
   env: AppEnvironment,
@@ -129,6 +146,9 @@ export async function handleAppRequest(
     const assessmentRepository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(env.DB),
     );
+    const alertRepository = createAlertRepository(
+      createD1AlertDatabase(env.DB as D1Database),
+    );
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
     const publisher = authorizationPublisherFor(env);
@@ -150,6 +170,11 @@ export async function handleAppRequest(
         env.DB,
       ),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
+      alerts: createAlertApiStore(
+        createD1AlertStoreDatabase(env.DB as D1Database),
+        alertRepository,
+        unavailableAlertChannelTestDelivery,
+      ),
       exports: createD1ExportRepository(env.DB),
       ...(reportImport === undefined ? {} : { reportImport }),
       domains: createD1MonitoredDomainStore(env.DB),

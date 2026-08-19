@@ -20,6 +20,7 @@ describe('authenticated application shell', () => {
       '/sources/:source',
     );
     expect(resolveAppRoute('/tls')).toBe('/tls');
+    expect(resolveAppRoute('/alerts')).toBe('/alerts');
   });
 
   it('mounts every read surface behind the authenticated SPA shell', () => {
@@ -29,16 +30,20 @@ describe('authenticated application shell', () => {
       ['/sources', ''],
       ['/sources/192.0.2.1', ''],
       ['/tls', '?policyDomain=example.invalid'],
+      ['/alerts', ''],
     ]) {
       const markup = renderToStaticMarkup(
         createElement(AppShell, { pathname, search }),
       );
 
-      expect(markup).toContain('Loading product data');
+      expect(markup).toContain(
+        pathname === '/alerts' ? 'Loading alerts' : 'Loading product data',
+      );
       expect(markup).toContain('href="/reports');
       expect(markup).toContain('href="/assessments');
       expect(markup).toContain('href="/sources"');
       expect(markup).toContain('href="/tls');
+      expect(markup).toContain('href="/alerts"');
     }
   });
 

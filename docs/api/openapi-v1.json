@@ -224,6 +224,361 @@
         }
       }
     },
+    "/api/v1/alerts/rules": {
+      "get": {
+        "operationId": "listAlertRules",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Every seeded alert rule for the tenant with its parsed v1 configuration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["rules"],
+                          "properties": {
+                            "rules": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/AlertRule"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/alerts/rules/{ruleId}": {
+      "patch": {
+        "operationId": "updateAlertRule",
+        "parameters": [
+          {
+            "name": "ruleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AlertRulePatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The alert rule with its merged configuration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["rule"],
+                          "properties": {
+                            "rule": { "$ref": "#/components/schemas/AlertRule" }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/alerts/channels": {
+      "get": {
+        "operationId": "listAlertChannels",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Tenant alert channels with targets redacted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["channels"],
+                          "properties": {
+                            "channels": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/AlertChannel"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      },
+      "post": {
+        "operationId": "createAlertChannel",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NewAlertChannel" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The created alert channel with its target redacted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["channel"],
+                          "properties": {
+                            "channel": {
+                              "$ref": "#/components/schemas/AlertChannel"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/alerts/channels/{channelId}": {
+      "delete": {
+        "operationId": "deleteAlertChannel",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/AlertChannelId" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deleted channel and rule IDs it was detached from.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["channel", "detachedFromRules"],
+                          "properties": {
+                            "channel": {
+                              "$ref": "#/components/schemas/AlertChannel"
+                            },
+                            "detachedFromRules": {
+                              "type": "array",
+                              "items": { "type": "integer", "minimum": 1 }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/alerts/channels/{channelId}/test": {
+      "post": {
+        "operationId": "testAlertChannel",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/AlertChannelId" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The real delivery attempt for a synthetic event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["attempt"],
+                          "properties": {
+                            "attempt": {
+                              "$ref": "#/components/schemas/AlertDeliveryAttempt"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/alerts/history": {
+      "get": {
+        "operationId": "listAlertHistory",
+        "parameters": [
+          {
+            "name": "policyDomain",
+            "in": "query",
+            "required": false,
+            "schema": { "$ref": "#/components/schemas/AlertPolicyDomain" }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": { "$ref": "#/components/schemas/AlertSeverity" }
+          },
+          { "$ref": "#/components/parameters/ListLimit" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest alert events for the tenant with delivery attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["events"],
+                          "properties": {
+                            "events": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/AlertHistoryEntry"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/alerts/digests": {
+      "get": {
+        "operationId": "listAlertDigests",
+        "parameters": [{ "$ref": "#/components/parameters/ListLimit" }],
+        "responses": {
+          "200": {
+            "description": "Newest alert digests for the tenant with delivery attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["digests"],
+                          "properties": {
+                            "digests": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/AlertDigest"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/assessments": {
       "get": {
         "operationId": "listAssessments",
@@ -1202,6 +1557,268 @@
         "minLength": 1,
         "maxLength": 253,
         "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$"
+      },
+      "AlertSeverity": {
+        "type": "string",
+        "enum": ["critical", "warn", "info"]
+      },
+      "AlertPolicyDomain": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253,
+        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+      },
+      "AlertChannelId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
+      "AlertScope": {
+        "oneOf": [
+          { "const": "all" },
+          {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/components/schemas/AlertPolicyDomain" }
+          }
+        ]
+      },
+      "AlertParameters": {
+        "type": "object",
+        "additionalProperties": {
+          "type": ["string", "number", "boolean"]
+        }
+      },
+      "AlertSuppression": {
+        "type": "object",
+        "required": ["startsAt", "endsAt"],
+        "properties": {
+          "startsAt": { "type": "string", "format": "date-time" },
+          "endsAt": { "type": "string", "format": "date-time" },
+          "domains": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/components/schemas/AlertPolicyDomain" }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlertRuleConfigV1": {
+        "type": "object",
+        "required": [
+          "configVersion",
+          "delivery",
+          "scope",
+          "channelIds",
+          "threshold",
+          "evaluationIntervalSeconds",
+          "dedupeWindowSeconds",
+          "suppressions",
+          "parameters"
+        ],
+        "properties": {
+          "configVersion": { "const": 1 },
+          "delivery": {
+            "type": "string",
+            "enum": ["immediate", "digest"]
+          },
+          "scope": { "$ref": "#/components/schemas/AlertScope" },
+          "channelIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/components/schemas/AlertChannelId" }
+          },
+          "threshold": { "type": "number", "minimum": 0 },
+          "evaluationIntervalSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "dedupeWindowSeconds": { "type": "integer", "minimum": 0 },
+          "suppressions": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AlertSuppression" }
+          },
+          "parameters": { "$ref": "#/components/schemas/AlertParameters" }
+        },
+        "additionalProperties": false
+      },
+      "AlertRule": {
+        "type": "object",
+        "required": ["ruleId", "ruleType", "enabled", "severity", "config"],
+        "properties": {
+          "ruleId": { "type": "integer", "minimum": 1 },
+          "ruleType": { "type": "string", "minLength": 1 },
+          "enabled": { "type": "boolean" },
+          "severity": { "$ref": "#/components/schemas/AlertSeverity" },
+          "config": { "$ref": "#/components/schemas/AlertRuleConfigV1" }
+        },
+        "additionalProperties": false
+      },
+      "AlertRulePatch": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "severity": { "$ref": "#/components/schemas/AlertSeverity" },
+          "delivery": {
+            "type": "string",
+            "enum": ["immediate", "digest"]
+          },
+          "scope": { "$ref": "#/components/schemas/AlertScope" },
+          "channelIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/components/schemas/AlertChannelId" }
+          },
+          "threshold": { "type": "number", "minimum": 0 },
+          "parameters": { "$ref": "#/components/schemas/AlertParameters" }
+        },
+        "additionalProperties": false
+      },
+      "NewAlertChannel": {
+        "type": "object",
+        "required": ["channelId", "kind", "target"],
+        "properties": {
+          "channelId": { "$ref": "#/components/schemas/AlertChannelId" },
+          "kind": {
+            "type": "string",
+            "enum": ["webhook", "email", "slack", "teams"]
+          },
+          "target": { "type": "string", "minLength": 1, "maxLength": 2048 }
+        },
+        "additionalProperties": false
+      },
+      "AlertChannel": {
+        "type": "object",
+        "description": "Public channel representation. The full target is never returned.",
+        "required": [
+          "channelId",
+          "kind",
+          "enabled",
+          "targetPreview",
+          "createdAt",
+          "lastAttemptAt",
+          "lastOutcome"
+        ],
+        "properties": {
+          "channelId": { "$ref": "#/components/schemas/AlertChannelId" },
+          "kind": {
+            "type": "string",
+            "enum": ["webhook", "email", "slack", "teams"]
+          },
+          "enabled": { "type": "boolean" },
+          "targetPreview": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "lastAttemptAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "lastOutcome": {
+            "type": ["string", "null"],
+            "enum": [
+              "delivered",
+              "retryable-failure",
+              "permanent-failure",
+              null
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlertDeliveryAttempt": {
+        "type": "object",
+        "required": [
+          "attemptId",
+          "eventId",
+          "digestId",
+          "channelId",
+          "attemptNumber",
+          "at",
+          "outcome",
+          "statusCode",
+          "detail"
+        ],
+        "properties": {
+          "attemptId": { "type": "string", "minLength": 1 },
+          "eventId": { "type": ["integer", "null"], "minimum": 1 },
+          "digestId": { "type": ["string", "null"] },
+          "channelId": { "$ref": "#/components/schemas/AlertChannelId" },
+          "attemptNumber": { "type": "integer", "minimum": 1 },
+          "at": { "type": "string", "format": "date-time" },
+          "outcome": {
+            "type": "string",
+            "enum": ["delivered", "retryable-failure", "permanent-failure"]
+          },
+          "statusCode": { "type": ["integer", "null"] },
+          "detail": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      },
+      "AlertHistoryEntry": {
+        "type": "object",
+        "required": [
+          "eventId",
+          "ruleId",
+          "ruleType",
+          "eventKey",
+          "policyDomain",
+          "eventType",
+          "severity",
+          "detail",
+          "createdAt",
+          "deliveryState",
+          "attempts"
+        ],
+        "properties": {
+          "eventId": { "type": "integer", "minimum": 1 },
+          "ruleId": { "type": "integer", "minimum": 1 },
+          "ruleType": { "type": "string", "minLength": 1 },
+          "eventKey": { "type": ["string", "null"] },
+          "policyDomain": { "$ref": "#/components/schemas/AlertPolicyDomain" },
+          "eventType": { "type": "string", "minLength": 1 },
+          "severity": { "$ref": "#/components/schemas/AlertSeverity" },
+          "detail": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "deliveryState": {
+            "type": "string",
+            "enum": ["pending", "delivered", "digested", "failed"]
+          },
+          "attempts": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AlertDeliveryAttempt" }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlertDigest": {
+        "type": "object",
+        "required": [
+          "digestId",
+          "periodStart",
+          "periodEnd",
+          "eventIds",
+          "state",
+          "attempts"
+        ],
+        "properties": {
+          "digestId": { "type": "string", "minLength": 1 },
+          "periodStart": { "type": "string", "format": "date-time" },
+          "periodEnd": { "type": "string", "format": "date-time" },
+          "eventIds": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "state": {
+            "type": "string",
+            "enum": ["pending", "delivered", "failed"]
+          },
+          "attempts": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AlertDeliveryAttempt" }
+          }
+        },
+        "additionalProperties": false
       },
       "ImportOutcome": {
         "type": "object",

@@ -1,0 +1,664 @@
+import { parseAlertRuleConfig } from '../alerting/engine';
+import type {
+  AlertDeliveryAttempt,
+  AlertHistoryEntry,
+  AlertRepository,
+  AlertRuleRecord,
+} from '../alerting/repository';
+import type { AlertSeverity } from '../shared/types';
+import type {
+  AlertApiStore,
+  AlertAttemptOutcome,
+  AlertChannelKind,
+  AlertChannelRecord,
+  AlertDigestRecord,
+  AlertRulePatch,
+  DeletedAlertChannel,
+  NewAlertChannel,
+} from './alerts';
+
+export interface AlertStoreQuery {
+  readonly sql: string;
+  readonly params: readonly (string | number | null)[];
+}
+
+export interface AlertStoreDatabase {
+  all(query: AlertStoreQuery): Promise<readonly Record<string, unknown>[]>;
+  first(query: AlertStoreQuery): Promise<Record<string, unknown> | null>;
+  /** The database adapter must execute every query atomically, in order. */
+  batch(
+    queries: readonly AlertStoreQuery[],
+  ): Promise<readonly (readonly Record<string, unknown>[])[]>;
+}
+
+export function createD1AlertStoreDatabase(
+  database: D1Database,
+): AlertStoreDatabase {
+  return {
+    async all(query): Promise<readonly Record<string, unknown>[]> {
+      const result = await database
+        .prepare(query.sql)
+        .bind(...query.params)
+        .all();
+      return result.results;
+    },
+    first(query): Promise<Record<string, unknown> | null> {
+      return database
+        .prepare(query.sql)
+        .bind(...query.params)
+        .first();
+    },
+    async batch(queries) {
+      const results = await database.batch<Record<string, unknown>>(
+        queries.map((query) =>
+          database.prepare(query.sql).bind(...query.params),
+        ),
+      );
+      return results.map((result) => result.results);
+    },
+  };
+}
+
+export interface AlertTestChannel {
+  readonly channelId: string;
+  readonly kind: AlertChannelKind;
+  readonly target: string;
+}
+
+export interface AlertChannelTestDelivery {
+  test(
+    tenantId: string,
+    channel: AlertTestChannel,
+  ): Promise<AlertDeliveryAttempt>;
+}
+
+export interface AlertApiStoreOptions {
+  readonly now?: () => Date;
+}
+
+type AlertReadRepository = Pick<AlertRepository, 'listRules' | 'listHistory'>;
+
+export function createAlertApiStore(
+  database: AlertStoreDatabase,
+  repository: AlertReadRepository,
+  testDelivery: AlertChannelTestDelivery,
+  options: AlertApiStoreOptions = {},
+): AlertApiStore {
+  const currentTime = options.now ?? (() => new Date());
+  return {
+    listRules(tenantId): Promise<readonly AlertRuleRecord[]> {
+      return repository.listRules(requiredTenant(tenantId));
+    },
+
+    async updateRule(tenantId, ruleId, patch): Promise<AlertRuleRecord | null> {
+      const tenant = requiredTenant(tenantId);
+      if (!positiveInteger(ruleId)) throw new Error('alert rule ID is invalid');
+      const currentRow = await database.first({
+        sql: `
+          SELECT tenant_id, id, rule_type, config_json, is_enabled
+          FROM alert_rule
+          WHERE tenant_id = ? AND id = ?
+        `,
+        params: [tenant, ruleId],
+      });
+      if (currentRow === null) return null;
+      const current = ruleFromRow(currentRow, tenant);
+      const mutation = mergedRule(current, patch);
+      const updatedAt = currentTime().toISOString();
+      const updated = await database.first({
+        sql: `
+          UPDATE alert_rule
+          SET config_json = ?2, is_enabled = ?3, updated_at = ?4
+          WHERE tenant_id = ?1 AND id = ?5
+          RETURNING tenant_id, id
+        `,
+        params: [
+          tenant,
+          JSON.stringify(mutation.config),
+          mutation.enabled ? 1 : 0,
+          updatedAt,
+          ruleId,
+        ],
+      });
+      if (updated === null) throw new Error('alert rule not found');
+      assertTenantRow(updated, tenant, 'alert rule update');
+      return {
+        ...current,
+        enabled: mutation.enabled,
+        severity: mutation.severity,
+        config: mutation.config,
+      };
+    },
+
+    async listChannels(tenantId): Promise<readonly AlertChannelRecord[]> {
+      const tenant = requiredTenant(tenantId);
+      const rows = await database.all({
+        sql: `
+          SELECT
+            tenant_id, channel_id, kind, enabled, target, created_at,
+            last_attempt_at, last_outcome
+          FROM alert_channel
+          WHERE tenant_id = ?
+          ORDER BY channel_id
+        `,
+        params: [tenant],
+      });
+      return rows.map((row) => publicChannelFromRow(row, tenant));
+    },
+
+    async createChannel(tenantId, input): Promise<AlertChannelRecord> {
+      const tenant = requiredTenant(tenantId);
+      validNewChannel(input);
+      const createdAt = currentTime().toISOString();
+      const row = await database.first({
+        sql: `
+          INSERT INTO alert_channel (
+            tenant_id, channel_id, kind, enabled, target, created_at,
+            last_attempt_at, last_outcome
+          ) VALUES (?, ?, ?, 1, ?, ?, NULL, NULL)
+          RETURNING
+            tenant_id, channel_id, kind, enabled, target, created_at,
+            last_attempt_at, last_outcome
+        `,
+        params: [tenant, input.channelId, input.kind, input.target, createdAt],
+      });
+      if (row === null) throw new Error('alert channel insert returned no row');
+      return publicChannelFromRow(row, tenant);
+    },
+
+    async deleteChannel(
+      tenantId,
+      channelId,
+    ): Promise<DeletedAlertChannel | null> {
+      const tenant = requiredTenant(tenantId);
+      if (!validChannelId(channelId))
+        throw new Error('alert channel ID is invalid');
+      const updatedAt = currentTime().toISOString();
+      const [detachedRows = [], deletedRows = []] = await database.batch([
+        {
+          sql: `
+            UPDATE alert_rule
+            SET
+              config_json = json_remove(
+                json_set(
+                  config_json,
+                  '$.channelIds',
+                  json(COALESCE((
+                    SELECT json_group_array(value)
+                    FROM json_each(
+                      CASE
+                        WHEN json_type(config_json, '$.channelIds') = 'array'
+                          THEN json_extract(config_json, '$.channelIds')
+                        WHEN json_type(config_json, '$.channels') = 'array'
+                          THEN json_extract(config_json, '$.channels')
+                        ELSE json_array()
+                      END
+                    )
+                    WHERE value <> ?2
+                  ), '[]'))
+                ),
+                '$.channels'
+              ),
+              updated_at = ?3
+            WHERE tenant_id = ?1
+              AND EXISTS (
+                SELECT 1 FROM alert_channel
+                WHERE tenant_id = ?1 AND channel_id = ?2
+              )
+              AND EXISTS (
+                SELECT 1
+                FROM json_each(
+                  CASE
+                    WHEN json_type(config_json, '$.channelIds') = 'array'
+                      THEN json_extract(config_json, '$.channelIds')
+                    WHEN json_type(config_json, '$.channels') = 'array'
+                      THEN json_extract(config_json, '$.channels')
+                    ELSE json_array()
+                  END
+                )
+                WHERE value = ?2
+              )
+            RETURNING tenant_id, id
+          `,
+          params: [tenant, channelId, updatedAt],
+        },
+        {
+          sql: `
+            DELETE FROM alert_channel
+            WHERE tenant_id = ? AND channel_id = ?
+            RETURNING
+              tenant_id, channel_id, kind, enabled, target, created_at,
+              last_attempt_at, last_outcome
+          `,
+          params: [tenant, channelId],
+        },
+      ]);
+      const deletedRow = deletedRows[0];
+      if (deletedRow === undefined) return null;
+      if (deletedRows.length !== 1) {
+        throw new Error('alert channel delete returned multiple rows');
+      }
+      const detachedFromRules = detachedRows.map((row) => {
+        assertTenantRow(row, tenant, 'alert rule detachment');
+        if (!positiveInteger(row.id)) {
+          throw new Error('alert rule detachment returned an invalid ID');
+        }
+        return row.id;
+      });
+      detachedFromRules.sort((left, right) => left - right);
+      return {
+        channel: publicChannelFromRow(deletedRow, tenant),
+        detachedFromRules,
+      };
+    },
+
+    async testChannel(
+      tenantId,
+      channelId,
+    ): Promise<AlertDeliveryAttempt | null> {
+      const tenant = requiredTenant(tenantId);
+      if (!validChannelId(channelId))
+        throw new Error('alert channel ID is invalid');
+      const row = await database.first({
+        sql: `
+          SELECT tenant_id, channel_id, kind, target
+          FROM alert_channel
+          WHERE tenant_id = ? AND channel_id = ?
+        `,
+        params: [tenant, channelId],
+      });
+      if (row === null) return null;
+      const channel = testChannelFromRow(row, tenant);
+      const attempt = await testDelivery.test(tenant, channel);
+      if (
+        attempt.channelId !== channel.channelId ||
+        attempt.detail?.includes(channel.target) === true
+      ) {
+        throw new Error('alert test delivery returned an invalid attempt');
+      }
+      return attempt;
+    },
+
+    listHistory(tenantId, query): Promise<readonly AlertHistoryEntry[]> {
+      return repository.listHistory(requiredTenant(tenantId), query);
+    },
+
+    async listDigests(tenantId, limit): Promise<readonly AlertDigestRecord[]> {
+      const tenant = requiredTenant(tenantId);
+      const pageSize = boundedLimit(limit);
+      const rows = await database.all({
+        sql: `
+          SELECT tenant_id, digest_id, period_start, period_end, state
+          FROM alert_digest
+          WHERE tenant_id = ?
+          ORDER BY period_end DESC, digest_id DESC
+          LIMIT ?
+        `,
+        params: [tenant, pageSize],
+      });
+      const digests = rows.map((row) => digestFromRow(row, tenant));
+      if (digests.length === 0) return [];
+      const placeholders = digests.map(() => '?').join(', ');
+      const digestIds = digests.map((digest) => digest.digestId);
+      const memberRows = await database.all({
+        sql: `
+          SELECT tenant_id, digest_id, event_id
+          FROM alert_digest_member
+          WHERE tenant_id = ? AND digest_id IN (${placeholders})
+          ORDER BY digest_id, event_id
+        `,
+        params: [tenant, ...digestIds],
+      });
+      const attemptRows = await database.all({
+        sql: `
+          SELECT
+            tenant_id, attempt_id, event_id, digest_id, channel_id,
+            attempt_number, at, outcome, status_code, detail
+          FROM alert_delivery_attempt
+          WHERE tenant_id = ? AND digest_id IN (${placeholders})
+          ORDER BY at, attempt_number, attempt_id
+        `,
+        params: [tenant, ...digestIds],
+      });
+      const eventIdsByDigest = new Map<string, number[]>();
+      for (const row of memberRows) {
+        assertTenantRow(row, tenant, 'alert digest member');
+        if (
+          typeof row.digest_id !== 'string' ||
+          !positiveInteger(row.event_id)
+        ) {
+          throw new Error('alert digest member query returned an invalid row');
+        }
+        const eventIds = eventIdsByDigest.get(row.digest_id) ?? [];
+        eventIds.push(row.event_id);
+        eventIdsByDigest.set(row.digest_id, eventIds);
+      }
+      const attemptsByDigest = new Map<string, AlertDeliveryAttempt[]>();
+      for (const row of attemptRows) {
+        const attempt = attemptFromRow(row, tenant);
+        if (attempt.digestId === null || attempt.eventId !== null) {
+          throw new Error('alert digest query returned an event attempt');
+        }
+        const attempts = attemptsByDigest.get(attempt.digestId) ?? [];
+        attempts.push(attempt);
+        attemptsByDigest.set(attempt.digestId, attempts);
+      }
+      return digests.map((digest) => ({
+        ...digest,
+        eventIds: eventIdsByDigest.get(digest.digestId) ?? [],
+        attempts: attemptsByDigest.get(digest.digestId) ?? [],
+      }));
+    },
+  };
+}
+
+function mergedRule(
+  current: AlertRuleRecord,
+  patch: AlertRulePatch,
+): Pick<AlertRuleRecord, 'enabled' | 'severity' | 'config'> {
+  if (patch.enabled !== undefined && typeof patch.enabled !== 'boolean') {
+    throw new Error('alert rule enabled state is invalid');
+  }
+  if (patch.severity !== undefined && !isSeverity(patch.severity)) {
+    throw new Error('alert rule severity is invalid');
+  }
+  if (patch.parameters !== undefined && !validParameters(patch.parameters)) {
+    throw new Error('alert rule parameters are invalid');
+  }
+  const severity = patch.severity ?? current.severity;
+  const candidate = {
+    ...current.config,
+    ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
+    ...(patch.scope === undefined ? {} : { scope: patch.scope }),
+    ...(patch.channelIds === undefined ? {} : { channelIds: patch.channelIds }),
+    ...(patch.threshold === undefined ? {} : { threshold: patch.threshold }),
+    parameters: {
+      ...current.config.parameters,
+      ...patch.parameters,
+      severity,
+    },
+  };
+  const config = parseAlertRuleConfig(JSON.stringify(candidate), severity);
+  return {
+    enabled: patch.enabled ?? current.enabled,
+    severity,
+    config,
+  };
+}
+
+function ruleFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertRuleRecord {
+  assertTenantRow(row, tenantId, 'alert rule');
+  if (
+    !positiveInteger(row.id) ||
+    typeof row.rule_type !== 'string' ||
+    row.rule_type.trim() === '' ||
+    typeof row.config_json !== 'string' ||
+    (row.is_enabled !== 0 && row.is_enabled !== 1)
+  ) {
+    throw new Error('alert rule query returned an invalid row');
+  }
+  const severity = severityFromConfig(row.config_json);
+  return {
+    ruleId: row.id,
+    ruleType: row.rule_type,
+    enabled: row.is_enabled === 1,
+    severity,
+    config: parseAlertRuleConfig(row.config_json, severity),
+  };
+}
+
+function publicChannelFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertChannelRecord {
+  const channel = privateChannelFromRow(row, tenantId);
+  if (
+    (row.enabled !== 0 && row.enabled !== 1) ||
+    typeof row.created_at !== 'string' ||
+    !nullableString(row.last_attempt_at) ||
+    !nullableOutcome(row.last_outcome)
+  ) {
+    throw new Error('alert channel query returned an invalid row');
+  }
+  return {
+    channelId: channel.channelId,
+    kind: channel.kind,
+    enabled: row.enabled === 1,
+    targetPreview: targetPreview(channel.kind, channel.target),
+    createdAt: row.created_at,
+    lastAttemptAt: row.last_attempt_at,
+    lastOutcome: row.last_outcome,
+  };
+}
+
+function privateChannelFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertTestChannel {
+  assertTenantRow(row, tenantId, 'alert channel');
+  if (
+    typeof row.channel_id !== 'string' ||
+    !validChannelId(row.channel_id) ||
+    !isChannelKind(row.kind) ||
+    typeof row.target !== 'string'
+  ) {
+    throw new Error('alert channel query returned an invalid row');
+  }
+  return {
+    channelId: row.channel_id,
+    kind: row.kind,
+    target: row.target,
+  };
+}
+
+function testChannelFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertTestChannel {
+  return privateChannelFromRow(row, tenantId);
+}
+
+function digestFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertDigestRecord {
+  assertTenantRow(row, tenantId, 'alert digest');
+  if (
+    typeof row.digest_id !== 'string' ||
+    row.digest_id.trim() === '' ||
+    typeof row.period_start !== 'string' ||
+    typeof row.period_end !== 'string' ||
+    (row.state !== 'pending' &&
+      row.state !== 'delivered' &&
+      row.state !== 'failed')
+  ) {
+    throw new Error('alert digest query returned an invalid row');
+  }
+  return {
+    digestId: row.digest_id,
+    periodStart: row.period_start,
+    periodEnd: row.period_end,
+    eventIds: [],
+    state: row.state,
+    attempts: [],
+  };
+}
+
+function attemptFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertDeliveryAttempt {
+  assertTenantRow(row, tenantId, 'alert delivery attempt');
+  if (
+    typeof row.attempt_id !== 'string' ||
+    !nullablePositiveInteger(row.event_id) ||
+    !nullableString(row.digest_id) ||
+    typeof row.channel_id !== 'string' ||
+    !positiveInteger(row.attempt_number) ||
+    row.attempt_number > 3 ||
+    typeof row.at !== 'string' ||
+    !isAttemptOutcome(row.outcome) ||
+    !nullableStatusCode(row.status_code) ||
+    !nullableString(row.detail) ||
+    (row.event_id === null) === (row.digest_id === null)
+  ) {
+    throw new Error('alert delivery attempt query returned an invalid row');
+  }
+  return {
+    attemptId: row.attempt_id,
+    eventId: row.event_id,
+    digestId: row.digest_id,
+    channelId: row.channel_id,
+    attemptNumber: row.attempt_number,
+    at: row.at,
+    outcome: row.outcome,
+    statusCode: row.status_code,
+    detail: row.detail,
+  };
+}
+
+function validNewChannel(channel: NewAlertChannel): void {
+  if (
+    !validChannelId(channel.channelId) ||
+    !isChannelKind(channel.kind) ||
+    !validTarget(channel.kind, channel.target)
+  ) {
+    throw new Error('alert channel is invalid');
+  }
+}
+
+function targetPreview(kind: AlertChannelKind, target: string): string {
+  if (!validTarget(kind, target)) {
+    throw new Error('alert channel target is invalid');
+  }
+  if (kind === 'email') {
+    return `••••••••@${target.slice(target.lastIndexOf('@') + 1)}`;
+  }
+  return `${new URL(target).origin}/••••••••`;
+}
+
+function validTarget(kind: AlertChannelKind, target: string): boolean {
+  if (target.trim() !== target || target === '' || target.length > 2048) {
+    return false;
+  }
+  if (kind === 'email') {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(target);
+  }
+  try {
+    const url = new URL(target);
+    return (
+      url.protocol === 'https:' &&
+      url.username === '' &&
+      url.password === '' &&
+      url.hash === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+function severityFromConfig(source: string): AlertSeverity {
+  const parsed: unknown = JSON.parse(source);
+  if (!isRecord(parsed)) throw new Error('alert rule config is invalid');
+  const parameters = parsed.parameters;
+  const severity =
+    isRecord(parameters) && parameters.severity !== undefined
+      ? parameters.severity
+      : parsed.severity;
+  return isSeverity(severity) ? severity : 'info';
+}
+
+function requiredTenant(value: string): string {
+  const tenant = value.trim();
+  if (tenant === '') throw new Error('tenantId must not be empty');
+  return tenant;
+}
+
+function boundedLimit(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 100) {
+    throw new Error('alert digest limit must be from 1 through 100');
+  }
+  return value;
+}
+
+function assertTenantRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+  label: string,
+): void {
+  if (row.tenant_id !== tenantId) {
+    throw new Error(`${label} crossed its tenant boundary`);
+  }
+}
+
+function validChannelId(value: string): boolean {
+  return value.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value);
+}
+
+function isChannelKind(value: unknown): value is AlertChannelKind {
+  return (
+    value === 'webhook' ||
+    value === 'email' ||
+    value === 'slack' ||
+    value === 'teams'
+  );
+}
+
+function isSeverity(value: unknown): value is AlertSeverity {
+  return value === 'critical' || value === 'warn' || value === 'info';
+}
+
+function validParameters(
+  value: Readonly<Record<string, string | number | boolean>>,
+): boolean {
+  return (
+    isRecord(value) &&
+    Object.values(value).every(
+      (item) =>
+        typeof item === 'string' ||
+        typeof item === 'boolean' ||
+        (typeof item === 'number' && Number.isFinite(item)),
+    )
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function nullablePositiveInteger(value: unknown): value is number | null {
+  return value === null || positiveInteger(value);
+}
+
+function nullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function nullableOutcome(value: unknown): value is AlertAttemptOutcome | null {
+  return value === null || isAttemptOutcome(value);
+}
+
+function isAttemptOutcome(value: unknown): value is AlertAttemptOutcome {
+  return (
+    value === 'delivered' ||
+    value === 'retryable-failure' ||
+    value === 'permanent-failure'
+  );
+}
+
+function nullableStatusCode(value: unknown): value is number | null {
+  return (
+    value === null ||
+    (typeof value === 'number' &&
+      Number.isSafeInteger(value) &&
+      value >= 100 &&
+      value <= 599)
+  );
+}

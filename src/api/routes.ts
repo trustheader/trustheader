@@ -32,6 +32,11 @@ import {
   REPORT_REPROCESS_PATH,
   type ReportImportDependencies,
 } from './report-import';
+import {
+  handleAlertsRequest,
+  isAlertsPath,
+  type AlertApiStore,
+} from './alerts';
 
 export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/reports' },
@@ -54,6 +59,14 @@ export const API_V1_ROUTES = [
   { method: 'PATCH', path: '/api/v1/domains/:domain' },
   { method: 'DELETE', path: '/api/v1/domains/:domain' },
   { method: 'POST', path: '/api/v1/domains/:domain/verify' },
+  { method: 'GET', path: '/api/v1/alerts/rules' },
+  { method: 'PATCH', path: '/api/v1/alerts/rules/:ruleId' },
+  { method: 'GET', path: '/api/v1/alerts/channels' },
+  { method: 'POST', path: '/api/v1/alerts/channels' },
+  { method: 'DELETE', path: '/api/v1/alerts/channels/:channelId' },
+  { method: 'POST', path: '/api/v1/alerts/channels/:channelId/test' },
+  { method: 'GET', path: '/api/v1/alerts/history' },
+  { method: 'GET', path: '/api/v1/alerts/digests' },
 ] as const;
 
 export interface ApiAssessmentCoordinator {
@@ -78,6 +91,7 @@ export interface ApiHandlerDependencies
     ReportImportDependencies,
     'accessEnvironment' | 'accessVerification' | 'tenantId'
   >;
+  readonly alerts?: AlertApiStore;
 }
 
 const reportsPath = '/api/v1/reports';
@@ -100,6 +114,9 @@ export async function routeApiV1Request(
   const pathname = new URL(request.url).pathname;
   if (isDomainsPath(pathname)) {
     return handleDomainsRequest(request, dependencies);
+  }
+  if (isAlertsPath(pathname)) {
+    return handleAlertsRequest(request, dependencies);
   }
   if (pathname === REPORT_IMPORT_PATH || pathname === REPORT_REPROCESS_PATH) {
     if (dependencies.reportImport === undefined) {

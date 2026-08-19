@@ -91,6 +91,61 @@ describe('application API integration', () => {
     expect(verifyToken).toHaveBeenCalledTimes(2);
   });
 
+  it('mounts the tenant-scoped alert API store in the app Worker', async () => {
+    const captured: { sql?: string; bindings?: unknown[] } = {};
+    const statement = {
+      bind(...values: unknown[]) {
+        captured.bindings = values;
+        return statement;
+      },
+      all() {
+        return Promise.resolve({ results: [] });
+      },
+      first() {
+        return Promise.resolve(null);
+      },
+      run() {
+        return Promise.resolve({});
+      },
+    };
+    const issuer = 'https://example-team.cloudflareaccess.com';
+    const audience = 'a'.repeat(32);
+
+    const response = await handleAppRequest(
+      new Request('https://dashboard.example.invalid/api/v1/alerts/rules', {
+        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        DEFAULT_TENANT_ID: 'tenant-a',
+        DB: {
+          prepare(sql: string) {
+            captured.sql = sql;
+            return statement;
+          },
+        },
+      },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: audience,
+            iss: issuer,
+            exp: Math.floor(Date.now() / 1000) + 60,
+          }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      apiVersion: 'v1',
+      status: 'ok',
+      data: { rules: [] },
+    });
+    expect(captured.sql).toMatch(/FROM alert_rule/iu);
+    expect(captured.bindings).toEqual(['tenant-a']);
+  });
+
   it('returns the stable configuration envelope for a malformed import ceiling', async () => {
     const issuer = 'https://example-team.cloudflareaccess.com';
     const audience = 'a'.repeat(32);

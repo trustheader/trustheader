@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { resolveAppRoute } from './routes';
 import DomainManagement from './domain-management.jsx';
+import AlertsPage from './alerts.jsx';
 import {
   AssessmentSurfacePage,
   ReportSurfacePage,
@@ -79,6 +80,12 @@ export default function AppShell({ pathname = '/', search = '' }) {
           >
             TLS delivery
           </a>
+          <a
+            aria-current={route === '/alerts' ? 'page' : undefined}
+            href="/alerts"
+          >
+            Alerts
+          </a>
         </nav>
 
         <main id="main-content" className="main-content" tabIndex="-1">
@@ -97,6 +104,7 @@ export default function AppShell({ pathname = '/', search = '' }) {
             <SourceDrilldownPage pathname={pathname} />
           ) : null}
           {route === '/tls' ? <TlsSurfacePage search={search} /> : null}
+          {route === '/alerts' ? <AlertsPage /> : null}
         </main>
       </div>
     </div>

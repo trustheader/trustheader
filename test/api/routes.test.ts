@@ -90,6 +90,14 @@ describe('API v1 routing and authentication', () => {
       { method: 'PATCH', path: '/api/v1/domains/:domain' },
       { method: 'DELETE', path: '/api/v1/domains/:domain' },
       { method: 'POST', path: '/api/v1/domains/:domain/verify' },
+      { method: 'GET', path: '/api/v1/alerts/rules' },
+      { method: 'PATCH', path: '/api/v1/alerts/rules/:ruleId' },
+      { method: 'GET', path: '/api/v1/alerts/channels' },
+      { method: 'POST', path: '/api/v1/alerts/channels' },
+      { method: 'DELETE', path: '/api/v1/alerts/channels/:channelId' },
+      { method: 'POST', path: '/api/v1/alerts/channels/:channelId/test' },
+      { method: 'GET', path: '/api/v1/alerts/history' },
+      { method: 'GET', path: '/api/v1/alerts/digests' },
     ]);
   });
 

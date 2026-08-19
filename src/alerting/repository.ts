@@ -327,7 +327,7 @@ function validNewEvent(event: NewAlertEventRecord): NewAlertEventRecord {
     !Number.isSafeInteger(event.ruleId) ||
     event.ruleId <= 0 ||
     (event.eventKey !== null && event.eventKey.trim() === '') ||
-    event.policyDomain.trim() === '' ||
+    !isPolicyDomain(event.policyDomain) ||
     event.eventType.trim() === '' ||
     !isSeverity(event.severity) ||
     event.createdAt.trim() === '' ||
@@ -336,6 +336,17 @@ function validNewEvent(event: NewAlertEventRecord): NewAlertEventRecord {
     throw new Error('alert event is invalid');
   }
   return event;
+}
+
+function isPolicyDomain(value: string): boolean {
+  return (
+    value.length <= 253 &&
+    value === value.toLowerCase() &&
+    !value.endsWith('.') &&
+    value
+      .split('.')
+      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+  );
 }
 
 function isDeliveryState(value: unknown): value is AlertEventDeliveryState {

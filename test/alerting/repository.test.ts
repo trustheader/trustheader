@@ -162,6 +162,30 @@ describe('alert repository', () => {
     }
   });
 
+  it('rejects non-canonical policy domains before writing alert history', async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      await expect(
+        repository.createEvent('default', {
+          ruleId: seededRuleId(database),
+          eventKey: null,
+          policyDomain: 'Example.INVALID',
+          eventType: 'new-condition',
+          severity: 'warn',
+          detail: null,
+          createdAt: '2026-08-19T04:00:00.000Z',
+          deliveryState: 'pending',
+        }),
+      ).rejects.toThrow('alert event is invalid');
+      expect(
+        database.prepare('SELECT COUNT(*) AS count FROM alert_event').get(),
+      ).toEqual({ count: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
   it('marks one tenant event delivered without crossing the tenant boundary', async () => {
     const database = migratedDatabase();
     try {
