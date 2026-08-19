@@ -219,8 +219,39 @@ describe('domain management API', () => {
         reportAddress: `${TOKEN}@${REPORTING}`,
         addedAt: '2026-08-18T00:00:00.000Z',
         isActive: true,
+        health: null,
       },
     ]);
+  });
+
+  it('projects stored health without resolving DNS and marks only results older than 36 hours stale', async () => {
+    const createResolver = vi.fn(() => {
+      throw new Error('GET list must not resolve DNS');
+    });
+    const snapshot = verifiedSnapshot();
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains'),
+      dependencies({
+        domains: store([row()]),
+        snapshots: snapshots(snapshot),
+        createVerificationResolver: createResolver,
+        now: () => new Date('2026-08-20T12:00:00.001Z'),
+      }),
+    );
+
+    const data = (await dataOf(response)) as {
+      domains: Array<{ health: Record<string, unknown> | null }>;
+    };
+    expect(data.domains[0]?.health).toEqual({
+      status: 'verified',
+      observedAt: snapshot.observedAt,
+      isStale: true,
+      staleAfterHours: 36,
+      actionNeededCount: 0,
+      uncheckedCount: 0,
+    });
+    expect(createResolver).not.toHaveBeenCalled();
   });
 
   it('adds a domain and returns the exact records to publish', async () => {

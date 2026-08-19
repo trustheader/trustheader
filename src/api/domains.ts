@@ -14,6 +14,7 @@ import {
   verifyRecord,
   type DomainVerification,
   type RequiredDnsRecord,
+  type VerificationStatus,
 } from '../domains/records';
 import { decodeTxtPresentation } from '../assessment/checks/txt';
 import {
@@ -143,8 +144,32 @@ async function listDomains(
 ): Promise<Response> {
   try {
     const rows = await store.list(dependencies.tenantId);
+    const domains = [];
+    for (const row of rows) {
+      const required = requiredRecordsFor(
+        row.domain,
+        row.ingest_mode as IngestMode,
+        row.report_token,
+        reportingDomain,
+      );
+      const snapshot = await dependencies.snapshots?.latest(
+        dependencies.tenantId,
+        row.domain,
+      );
+      domains.push(
+        summaryFor(
+          row,
+          reportingDomain,
+          healthFromSnapshot(
+            required,
+            snapshot ?? null,
+            dependencies.now?.() ?? new Date(),
+          ),
+        ),
+      );
+    }
     return apiSuccess({
-      domains: rows.map((row) => summaryFor(row, reportingDomain)),
+      domains,
     });
   } catch {
     return apiError(500, 'internal-error', 'Internal server error');
@@ -415,7 +440,44 @@ async function removeDomain(
   }
 }
 
-function summaryFor(row: MonitoredDomainRow, reportingDomain: string) {
+interface DomainHealth {
+  readonly status: VerificationStatus;
+  readonly observedAt: string;
+  readonly isStale: boolean;
+  readonly staleAfterHours: 36;
+  readonly actionNeededCount: number;
+  readonly uncheckedCount: number;
+}
+
+function healthFromSnapshot(
+  required: readonly RequiredDnsRecord[],
+  snapshot: DomainDnsSnapshot | null,
+  now: Date,
+): DomainHealth | null {
+  if (snapshot === null) return null;
+  const verification = verificationFromSnapshot(required, snapshot);
+  if (verification === null) return null;
+  return {
+    status: verification.status,
+    observedAt: snapshot.observedAt,
+    isStale:
+      now.getTime() - new Date(snapshot.observedAt).getTime() >
+      36 * 60 * 60 * 1_000,
+    staleAfterHours: 36,
+    actionNeededCount: verification.records.filter(
+      (record) => record.status === 'missing' || record.status === 'mismatch',
+    ).length,
+    uncheckedCount: verification.records.filter(
+      (record) => record.status === 'unverifiable',
+    ).length,
+  };
+}
+
+function summaryFor(
+  row: MonitoredDomainRow,
+  reportingDomain: string,
+  health: DomainHealth | null = null,
+) {
   const ingestMode = row.ingest_mode as IngestMode;
   return {
     domain: row.domain,
@@ -429,6 +491,7 @@ function summaryFor(row: MonitoredDomainRow, reportingDomain: string) {
     ),
     addedAt: row.added_at,
     isActive: row.is_active === 1,
+    health,
   };
 }
 
