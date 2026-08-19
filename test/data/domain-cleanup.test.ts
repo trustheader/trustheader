@@ -33,6 +33,41 @@ describe('domain authorization cleanup store', () => {
     expect(batch).toHaveBeenCalledOnce();
     expect(batch.mock.calls.flat()[0]).toHaveLength(2);
   });
+
+  it('binds the tenant before cleanup status fields when marking a candidate complete', async () => {
+    const run = vi.fn(() => Promise.resolve());
+    const statement = {
+      bind: vi.fn(() => ({ run })),
+    };
+    const prepare = vi.fn((sql: string) => {
+      void sql;
+      return statement;
+    });
+    const store = createD1DomainCleanupStore({ prepare } as never);
+    const candidate = cleanupCandidate({
+      recordName: 'example.invalid._report._dmarc.reports.example.invalid',
+      recordValue: 'v=DMARC1;',
+      policyDomain: 'example.invalid',
+      reportingDomain: 'reports.example.invalid',
+      now: '2026-08-19T00:00:00.000Z',
+    });
+
+    await store.complete(candidate, '2026-08-19T00:01:00.000Z');
+
+    expect(prepare.mock.calls[0]?.[0]).toContain('status = ?2');
+    expect(statement.bind).toHaveBeenCalledWith(
+      'default',
+      'completed',
+      0,
+      candidate.nextAttemptAt,
+      null,
+      '2026-08-19T00:01:00.000Z',
+      '2026-08-19T00:01:00.000Z',
+      candidate.recordName,
+      candidate.recordValue,
+    );
+    expect(run).toHaveBeenCalledOnce();
+  });
 });
 
 describe('cleanup processing', () => {

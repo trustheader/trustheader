@@ -12,6 +12,10 @@ import {
   ensureDefaultTenant,
   resolveDefaultTenantId,
 } from '../../src/data/tenant';
+import {
+  cleanupCandidate,
+  createD1DomainCleanupStore,
+} from '../../src/data/domain-cleanup';
 
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 const migrationPath = join(repositoryRoot, 'migrations', '0001_initial.sql');
@@ -404,6 +408,68 @@ describe('initial D1 migration', () => {
           )
           .all(),
       ).toEqual([{ status: 'pending', attempt_count: 0 }]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it('marks authorization cleanup complete through the D1 store against the applied schema', async () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      const candidate = cleanupCandidate({
+        recordName: 'other.invalid._report._dmarc.reports.example.invalid',
+        recordValue: 'v=DMARC1;',
+        policyDomain: 'other.invalid',
+        reportingDomain: 'reports.example.invalid',
+        now: '2026-08-19T00:00:00Z',
+      });
+      database
+        .prepare(
+          `INSERT INTO dns_authorization_cleanup
+             (tenant_id, record_name, record_value, policy_domain,
+              reporting_domain, status, attempt_count, next_attempt_at,
+              last_error, created_at, updated_at, completed_at)
+           VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?, NULL)`,
+        )
+        .run(
+          'default',
+          candidate.recordName,
+          candidate.recordValue,
+          candidate.policyDomain,
+          candidate.reportingDomain,
+          candidate.nextAttemptAt,
+          candidate.createdAt,
+          candidate.updatedAt,
+        );
+      const store = createD1DomainCleanupStore({
+        prepare(sql) {
+          return {
+            bind(...values) {
+              return {
+                run() {
+                  database.prepare(sql).run(...values);
+                  return Promise.resolve();
+                },
+              };
+            },
+          };
+        },
+      });
+
+      await store.complete(candidate, '2026-08-19T00:01:00Z');
+
+      expect(
+        database
+          .prepare(
+            `SELECT status, completed_at FROM dns_authorization_cleanup
+             WHERE tenant_id = 'default' AND record_name = ?`,
+          )
+          .get(candidate.recordName),
+      ).toEqual({
+        status: 'completed',
+        completed_at: '2026-08-19T00:01:00Z',
+      });
     } finally {
       database.close();
     }

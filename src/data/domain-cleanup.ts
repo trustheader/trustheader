@@ -243,9 +243,9 @@ async function updateCandidate(
     database,
     DEFAULT_TENANT_ID,
     `UPDATE dns_authorization_cleanup
-       SET status = ?, attempt_count = ?, next_attempt_at = ?, last_error = ?,
-           updated_at = ?, completed_at = ?
-       WHERE tenant_id = ? AND record_name = ? AND record_value = ?`,
+       SET status = ?2, attempt_count = ?3, next_attempt_at = ?4,
+           last_error = ?5, updated_at = ?6, completed_at = ?7
+       WHERE tenant_id = ?1 AND record_name = ?8 AND record_value = ?9`,
     [
       update.status,
       update.attemptCount ?? candidate.attemptCount,
