@@ -48,10 +48,11 @@ it('triages a parsed report missing required storage fields as permanent', async
 it('stores a directly archived aggregate XML report', async () => {
   const reports = storingReportDatabase();
   const batch = vi.spyOn(reports, 'batch');
+  const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(aggregateXml({ includeReporterEmail: true })),
     reports,
-    triage: capturingTriageDatabase([]),
+    triage: capturingTriageDatabase(triageCommands),
     analytics: {
       writeDataPoint(point): void {
         void point;
@@ -69,6 +70,42 @@ it('stores a directly archived aggregate XML report', async () => {
     1,
   );
 
+  expect(batch).toHaveBeenCalledOnce();
+  expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.sql).toContain("reprocess_status = 'resolved'");
+  expect(triageCommands[0]?.params).toEqual([
+    'default',
+    'raw/dmarc-aggregate/2026-08-18/direct-aggregate.xml',
+    0,
+    expect.any(String),
+  ]);
+});
+
+it('retries when the exceptional triage-resolution write fails after storage', async () => {
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, 'batch');
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(aggregateXml({ includeReporterEmail: true })),
+    reports,
+    triage: {
+      run: () => Promise.reject(new Error('triage resolve unavailable')),
+      all: () => Promise.resolve([]),
+      first: () => Promise.resolve(null),
+    },
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody('direct-resolve-failure'),
+        r2Key: 'raw/dmarc-aggregate/2026-08-18/direct-resolve-failure.xml',
+      },
+      1,
+    ),
+  ).rejects.toThrow('triage resolve unavailable');
   expect(batch).toHaveBeenCalledOnce();
 });
 

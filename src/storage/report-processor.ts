@@ -21,7 +21,12 @@ import {
   type RollupWriteResult,
   writeReportRollups,
 } from './report-rollup';
-import { type TriageDatabase, type TriageKind, recordTriage } from './triage';
+import {
+  type TriageDatabase,
+  type TriageKind,
+  recordTriage,
+  resolveClassifiedTriage,
+} from './triage';
 
 export interface ArchiveReader {
   get(
@@ -191,6 +196,12 @@ export function createArchivedReportProcessor(
               itemCount: result.failureDetailCount,
             },
           );
+          await resolveClassifiedTriage(options.triage, {
+            tenantId: message.tenantId,
+            r2Key: message.r2Key,
+            attachmentIndex,
+            resolvedAt: now().toISOString(),
+          });
           continue;
         }
 
@@ -256,6 +267,12 @@ export function createArchivedReportProcessor(
             itemCount: result.detailRowCount,
           },
         );
+        await resolveClassifiedTriage(options.triage, {
+          tenantId: message.tenantId,
+          r2Key: message.r2Key,
+          attachmentIndex,
+          resolvedAt: now().toISOString(),
+        });
         if (result.status === 'stored') {
           const rollup = await writeReportRollups(
             options.analytics,

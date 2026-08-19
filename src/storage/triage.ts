@@ -178,3 +178,35 @@ export async function requestTriageReprocess(
   });
   return result.changes === 1;
 }
+
+export async function resolveClassifiedTriage(
+  db: TriageDatabase,
+  input: {
+    readonly tenantId: string;
+    readonly r2Key: string;
+    readonly attachmentIndex: number;
+    readonly resolvedAt: string;
+  },
+): Promise<number> {
+  const result = await db.run({
+    sql: `WITH input (tenant_id, r2_key, attachment_index, resolved_at) AS (
+      VALUES (?, ?, ?, ?)
+    )
+    UPDATE ingest_triage
+      SET reprocess_status = 'resolved',
+          resolved_at = (SELECT resolved_at FROM input),
+          last_seen_at = (SELECT resolved_at FROM input)
+      WHERE tenant_id = (SELECT tenant_id FROM input)
+        AND r2_key = (SELECT r2_key FROM input)
+        AND attachment_index = (SELECT attachment_index FROM input)
+        AND kind IN ('unknown', 'malformed', 'unmonitored', 'unsupported')
+        AND reprocess_status != 'resolved'`,
+    params: [
+      input.tenantId,
+      input.r2Key,
+      input.attachmentIndex,
+      input.resolvedAt,
+    ],
+  });
+  return result.changes;
+}

@@ -7,6 +7,7 @@ import {
   listTriage,
   recordTriage,
   requestTriageReprocess,
+  resolveClassifiedTriage,
 } from '../../src/storage/triage';
 
 it('records unknown payload metadata idempotently for operator triage', async () => {
@@ -112,6 +113,37 @@ it('reclassifies a retained payload and requests local reprocessing', async () =
     '2026-08-18T02:00:00.000Z',
     'default',
     7,
+  ]);
+});
+
+it('resolves only classification triage for one tenant-bound attachment', async () => {
+  const commands: TriageSqlCommand[] = [];
+  const db: TriageDatabase = {
+    run(command): Promise<{ changes: number }> {
+      commands.push(command);
+      return Promise.resolve({ changes: 2 });
+    },
+    all: () => Promise.resolve([]),
+    first: () => Promise.resolve(null),
+  };
+
+  await expect(
+    resolveClassifiedTriage(db, {
+      tenantId: 'default',
+      r2Key: 'raw/unknown/2026-08-18/synthetic.eml',
+      attachmentIndex: 0,
+      resolvedAt: '2026-08-18T03:00:00.000Z',
+    }),
+  ).resolves.toBe(2);
+  expect(commands[0]?.sql).toContain("reprocess_status = 'resolved'");
+  expect(commands[0]?.sql).toContain(
+    "kind IN ('unknown', 'malformed', 'unmonitored', 'unsupported')",
+  );
+  expect(commands[0]?.params).toEqual([
+    'default',
+    'raw/unknown/2026-08-18/synthetic.eml',
+    0,
+    '2026-08-18T03:00:00.000Z',
   ]);
 });
 
