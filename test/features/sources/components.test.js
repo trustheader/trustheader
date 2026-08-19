@@ -100,6 +100,9 @@ describe('source drilldown component', () => {
         onTag: vi.fn(),
         onMarkThirdParty: vi.fn(),
         onForwardingDecision: vi.fn(),
+        historyHasMore: true,
+        historyError: 'temporary failure',
+        onLoadMoreHistory: vi.fn(),
       }),
     );
 
@@ -115,6 +118,8 @@ describe('source drilldown component', () => {
     expect(markup).toContain('Reject classification');
     expect(markup).toContain('Approve source');
     expect(markup).toContain('Mark third-party');
+    expect(markup).toContain('Load older observations');
+    expect(markup).toContain('Use the button to retry');
   });
 });
 

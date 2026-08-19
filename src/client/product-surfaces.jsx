@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import AssessmentSurface from '../features/assessments/assessment-surface.jsx';
 import {
@@ -76,21 +76,146 @@ export function SourceInventoryPage() {
 
 export function SourceDrilldownPage({ pathname }) {
   const encoded = pathname.slice('/sources/'.length);
+  const sourceIp = encoded === '' ? null : safeDecode(encoded);
   const path =
-    encoded === ''
+    sourceIp === null || sourceIp === ''
       ? null
-      : `/api/v1/sources/${encodeURIComponent(safeDecode(encoded))}`;
+      : `/api/v1/sources/${encodeURIComponent(sourceIp)}`;
   const state = useSurface(path);
+  const observations = useSourceObservations(sourceIp);
   if (path === null)
     return <SurfaceError detail="The source address is missing." />;
   if (state.status !== 'ready') return <SurfaceState state={state} />;
+  const history =
+    observations.status === 'ready'
+      ? observations.items
+      : state.data.source.data.history;
   return (
     <SourceDrilldown
-      data={state.data.source.data}
+      data={{ ...state.data.source.data, history }}
       forwarding={state.data.source.forwarding}
       actionsAvailable={false}
+      historyHasMore={
+        observations.status === 'ready' && observations.nextCursor !== null
+      }
+      historyLoading={observations.loadingMore === true}
+      historyError={observations.pageError}
+      onLoadMoreHistory={observations.loadMore}
     />
   );
+}
+
+function useSourceObservations(sourceIp) {
+  const activeSource = useRef(sourceIp);
+  const [state, setState] = useState({
+    status: sourceIp === null ? 'idle' : 'loading',
+    items: [],
+    nextCursor: null,
+    loadingMore: false,
+    pageError: null,
+  });
+  useEffect(() => {
+    activeSource.current = sourceIp;
+    if (sourceIp === null) return undefined;
+    const controller = new globalThis.AbortController();
+    let ignore = false;
+    setState({
+      status: 'loading',
+      items: [],
+      nextCursor: null,
+      loadingMore: false,
+      pageError: null,
+    });
+    void fetchObservationPage(sourceIp, null, controller.signal)
+      .then((page) => {
+        if (!ignore) {
+          setState({
+            status: 'ready',
+            items: page.observations,
+            nextCursor: page.nextCursor,
+            loadingMore: false,
+            pageError: null,
+          });
+        }
+      })
+      .catch((error) => {
+        if (ignore || error?.name === 'AbortError') return;
+        setState({
+          status: 'error',
+          items: [],
+          nextCursor: null,
+          loadingMore: false,
+          pageError: null,
+        });
+      });
+    return () => {
+      ignore = true;
+      controller.abort();
+    };
+  }, [sourceIp]);
+
+  const loadMore = useCallback(() => {
+    if (
+      sourceIp === null ||
+      state.status !== 'ready' ||
+      state.nextCursor === null ||
+      state.loadingMore
+    ) {
+      return;
+    }
+    const cursor = state.nextCursor;
+    const requestedSource = sourceIp;
+    setState((current) => ({
+      ...current,
+      loadingMore: true,
+      pageError: null,
+    }));
+    void fetchObservationPage(requestedSource, cursor)
+      .then((page) => {
+        if (activeSource.current !== requestedSource) return;
+        setState((current) => ({
+          status: 'ready',
+          items: appendUniqueObservations(current.items, page.observations),
+          nextCursor: page.nextCursor,
+          loadingMore: false,
+          pageError: null,
+        }));
+      })
+      .catch((error) => {
+        if (activeSource.current !== requestedSource) return;
+        setState((current) => ({
+          ...current,
+          loadingMore: false,
+          pageError:
+            error instanceof Error
+              ? error.message
+              : 'Older observations could not be loaded.',
+        }));
+      });
+  }, [sourceIp, state]);
+
+  return { ...state, loadMore };
+}
+
+async function fetchObservationPage(sourceIp, cursor, signal) {
+  const parameters = new globalThis.URLSearchParams({ limit: '50' });
+  if (cursor !== null) parameters.set('cursor', cursor);
+  const response = await globalThis.fetch(
+    `/api/v1/sources/${encodeURIComponent(sourceIp)}/observations?${parameters.toString()}`,
+    signal === undefined ? undefined : { signal },
+  );
+  const body = await response.json();
+  if (!response.ok || body?.status !== 'ok') {
+    throw new Error(
+      body?.error?.message ?? `The request failed with ${response.status}.`,
+    );
+  }
+  return body.data;
+}
+
+export function appendUniqueObservations(current, next) {
+  const seen = new Set(current.map((item) => item.rowId));
+  return [...current, ...next.filter((item) => !seen.has(item.rowId))];
 }
 
 export function TlsSurfacePage({ search = '' }) {

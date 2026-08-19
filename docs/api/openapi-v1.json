@@ -559,6 +559,76 @@
         }
       }
     },
+    "/api/v1/sources/{sourceIp}/observations": {
+      "get": {
+        "operationId": "listSourceObservations",
+        "description": "Returns one source's retained authentication observations using opaque keyset pagination.",
+        "parameters": [
+          {
+            "name": "sourceIp",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 45
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest source observations and an opaque next cursor, or null at the end.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["observations", "nextCursor"],
+                          "properties": {
+                            "observations": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/SourceObservation"
+                              }
+                            },
+                            "nextCursor": {
+                              "type": ["string", "null"]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/tls": {
       "get": {
         "operationId": "getTlsRptAnalytics",
@@ -1187,6 +1257,73 @@
           },
           "detail": {
             "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceAuthResult": {
+        "type": "object",
+        "required": ["domain", "selector", "scope", "result", "humanResult"],
+        "properties": {
+          "domain": { "type": "string" },
+          "selector": { "type": ["string", "null"] },
+          "scope": { "type": ["string", "null"] },
+          "result": { "type": "string" },
+          "humanResult": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      },
+      "PresentedOverrideReason": {
+        "type": "object",
+        "required": ["value", "name", "meaning", "recognised", "comment"],
+        "properties": {
+          "value": { "type": "string" },
+          "name": { "type": "string" },
+          "meaning": { "type": "string" },
+          "recognised": { "type": "boolean" },
+          "comment": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      },
+      "SourceObservation": {
+        "type": "object",
+        "required": [
+          "rowId",
+          "reportId",
+          "policyDomain",
+          "periodStart",
+          "periodEnd",
+          "messageCount",
+          "disposition",
+          "dkimEvaluated",
+          "spfEvaluated",
+          "dkimAuthResults",
+          "spfAuthResults",
+          "overrideReasons"
+        ],
+        "properties": {
+          "rowId": { "type": "integer", "minimum": 1 },
+          "reportId": { "type": "integer", "minimum": 1 },
+          "policyDomain": { "$ref": "#/components/schemas/Domain" },
+          "periodStart": { "type": "integer", "minimum": 0 },
+          "periodEnd": { "type": "integer", "minimum": 0 },
+          "messageCount": { "type": "integer", "minimum": 0 },
+          "disposition": { "type": "string" },
+          "dkimEvaluated": { "type": "string" },
+          "spfEvaluated": { "type": "string" },
+          "dkimAuthResults": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SourceAuthResult" }
+          },
+          "spfAuthResults": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SourceAuthResult" }
+          },
+          "overrideReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresentedOverrideReason"
+            }
           }
         },
         "additionalProperties": false

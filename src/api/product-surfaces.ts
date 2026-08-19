@@ -23,6 +23,7 @@ import type {
 import {
   loadSourceDrilldown,
   loadSourceInventory,
+  loadSourceObservationPage,
 } from '../features/sources/repository';
 import type { TlsRptAnalyticsRepository } from '../features/tls/analytics-model';
 import {
@@ -32,6 +33,7 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
 } from '../security/access';
+import { parseIpv6 } from '../shared/ip';
 import { apiError, apiSuccess } from './http';
 
 export interface ProductSurfaceDependencies {
@@ -148,6 +150,50 @@ export async function handleSourceDetail(
     return source === null
       ? apiError(404, 'resource-not-found', 'Source not found')
       : apiSuccess({ source });
+  } catch {
+    return internalError();
+  }
+}
+
+export async function handleSourceObservations(
+  request: Request,
+  dependencies: ProductSurfaceDependencies,
+): Promise<Response> {
+  const rejected = await authenticate(request, dependencies);
+  if (rejected !== null) return rejected;
+  if (request.method !== 'GET') return methodNotAllowed();
+  if (request.body !== null || dependencies.sourceSurfaces === undefined) {
+    return dependencies.sourceSurfaces === undefined
+      ? configurationError()
+      : invalidRequest();
+  }
+  const url = new URL(request.url);
+  const sourceIp = sourceIpFromSuffixedPath(url.pathname, '/observations');
+  const page = observationPageQuery(url);
+  if (sourceIp === null || page === null) return invalidRequest();
+  try {
+    const result = await loadSourceObservationPage(
+      dependencies.sourceSurfaces,
+      requiredTenantId(dependencies.tenantId),
+      sourceIp,
+      {
+        limit: page.limit,
+        ...(page.after === null ? {} : { after: page.after }),
+      },
+    );
+    if (result === null) {
+      return apiError(404, 'resource-not-found', 'Source not found');
+    }
+    if (page.after !== null && result.observations.length === 0) {
+      return invalidRequest();
+    }
+    return apiSuccess({
+      observations: result.observations,
+      nextCursor:
+        result.next === null
+          ? null
+          : encodeObservationCursor(page.limit, result.next),
+    });
   } catch {
     return internalError();
   }
@@ -433,7 +479,100 @@ function sourceIpFromPath(pathname: string): string | null {
   if (encoded === '' || encoded.includes('/')) return null;
   try {
     const decoded = decodeURIComponent(encoded).trim();
-    return decoded === '' || decoded.length > 45 ? null : decoded;
+    return decoded === '' || decoded.length > 45 || !isSourceIp(decoded)
+      ? null
+      : decoded;
+  } catch {
+    return null;
+  }
+}
+
+function isSourceIp(value: string): boolean {
+  if (parseIpv6(value) !== null) return true;
+  const parts = value.split('.');
+  return (
+    parts.length === 4 &&
+    parts.every(
+      (part) => /^(?:0|[1-9]\d{0,2})$/u.test(part) && Number(part) <= 255,
+    )
+  );
+}
+
+function sourceIpFromSuffixedPath(
+  pathname: string,
+  suffix: string,
+): string | null {
+  if (!pathname.endsWith(suffix)) return null;
+  return sourceIpFromPath(pathname.slice(0, -suffix.length));
+}
+
+interface ObservationCursor {
+  readonly version: 1;
+  readonly limit: number;
+  readonly periodEnd: number;
+  readonly rowId: number;
+}
+
+function observationPageQuery(url: URL): {
+  readonly limit: number;
+  readonly after: { readonly periodEnd: number; readonly rowId: number } | null;
+} | null {
+  for (const key of url.searchParams.keys()) {
+    if (key !== 'limit' && key !== 'cursor') return null;
+  }
+  const limits = url.searchParams.getAll('limit');
+  const cursors = url.searchParams.getAll('cursor');
+  if (limits.length > 1 || cursors.length > 1) return null;
+  const cursor =
+    cursors.length === 0 ? null : decodeObservationCursor(cursors[0] ?? '');
+  if (cursors.length === 1 && cursor === null) return null;
+  const explicitLimit =
+    limits.length === 0 ? null : normalizedLimit(limits[0] ?? '');
+  if (limits.length === 1 && explicitLimit === null) return null;
+  const limit = explicitLimit ?? cursor?.limit ?? 50;
+  if (
+    cursor !== null &&
+    explicitLimit !== null &&
+    explicitLimit !== cursor.limit
+  ) {
+    return null;
+  }
+  return {
+    limit,
+    after:
+      cursor === null
+        ? null
+        : { periodEnd: cursor.periodEnd, rowId: cursor.rowId },
+  };
+}
+
+function encodeObservationCursor(
+  limit: number,
+  next: { readonly periodEnd: number; readonly rowId: number },
+): string {
+  const value: ObservationCursor = { version: 1, limit, ...next };
+  return btoa(JSON.stringify(value))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/u, '');
+}
+
+function decodeObservationCursor(value: string): ObservationCursor | null {
+  if (value === '' || !/^[A-Za-z0-9_-]+$/u.test(value)) return null;
+  try {
+    const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const parsed = JSON.parse(atob(padded)) as Partial<ObservationCursor>;
+    return parsed.version === 1 &&
+      Number.isSafeInteger(parsed.limit) &&
+      Number(parsed.limit) >= 1 &&
+      Number(parsed.limit) <= 100 &&
+      Number.isSafeInteger(parsed.periodEnd) &&
+      Number(parsed.periodEnd) >= 0 &&
+      Number.isSafeInteger(parsed.rowId) &&
+      Number(parsed.rowId) >= 1
+      ? (parsed as ObservationCursor)
+      : null;
   } catch {
     return null;
   }

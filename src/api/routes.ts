@@ -10,6 +10,7 @@ import {
   handleReportSurface,
   handleSourceCollection,
   handleSourceDetail,
+  handleSourceObservations,
   handleTlsSurface,
   type ProductSurfaceDependencies,
 } from './product-surfaces';
@@ -37,6 +38,7 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/assessment-surface' },
   { method: 'GET', path: '/api/v1/sources' },
   { method: 'GET', path: '/api/v1/sources/:sourceIp' },
+  { method: 'GET', path: '/api/v1/sources/:sourceIp/observations' },
   { method: 'GET', path: '/api/v1/tls' },
   { method: 'GET', path: '/api/v1/domains' },
   { method: 'POST', path: '/api/v1/domains' },
@@ -101,6 +103,12 @@ export async function routeApiV1Request(
   }
   if (pathname === sourcesPath) {
     return handleSourceCollection(request, dependencies);
+  }
+  if (
+    pathname.startsWith(sourceDetailPrefix) &&
+    pathname.endsWith('/observations')
+  ) {
+    return handleSourceObservations(request, dependencies);
   }
   if (pathname.startsWith(sourceDetailPrefix)) {
     return handleSourceDetail(request, dependencies);

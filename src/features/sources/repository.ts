@@ -99,6 +99,22 @@ export interface SourceInventoryResult {
   readonly truncated: boolean;
 }
 
+export interface SourceObservationPageQuery {
+  readonly limit: number;
+  readonly after?: {
+    readonly periodEnd: number;
+    readonly rowId: number;
+  };
+}
+
+export interface SourceObservationPage {
+  readonly observations: readonly SourceHistoryPoint[];
+  readonly next: {
+    readonly periodEnd: number;
+    readonly rowId: number;
+  } | null;
+}
+
 export interface SourceLabelWrite {
   readonly tenantId: string;
   readonly sourceIp: string;
@@ -368,6 +384,175 @@ export async function loadSourceDrilldown(
   });
 
   return Object.freeze({ data, forwarding: assessForwarding(history) });
+}
+
+export async function loadSourceObservationPage(
+  database: SourceDatabase,
+  tenantId: string,
+  sourceIp: string,
+  query: SourceObservationPageQuery,
+): Promise<SourceObservationPage | null> {
+  const scope = requiredScope(tenantId, sourceIp);
+  if (
+    !Number.isSafeInteger(query.limit) ||
+    query.limit < 1 ||
+    query.limit > 100
+  ) {
+    throw new Error('Source observation page limit is invalid.');
+  }
+  const source = await database.first<{ readonly tenant_id: string }>({
+    sql: 'SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?',
+    params: scope,
+  });
+  if (source === null) return null;
+  assertTenant(source.tenant_id, tenantId);
+
+  const after = query.after;
+  const historyRows = await database.all<HistoryRow>({
+    sql: `
+      SELECT
+        row.tenant_id, row.id AS row_id, row.report_id,
+        report.policy_domain, report.period_start, report.period_end,
+        row.count AS message_count, row.disposition,
+        row.dkim_evaluated, row.spf_evaluated
+      FROM dmarc_row AS row
+      INNER JOIN report
+        ON report.tenant_id = row.tenant_id
+       AND report.id = row.report_id
+      WHERE row.tenant_id = ? AND row.source_ip = ?
+        ${
+          after === undefined
+            ? ''
+            : `AND (
+              report.period_end < ? OR
+              (report.period_end = ? AND row.id < ?)
+            )`
+        }
+      ORDER BY report.period_end DESC, row.id DESC
+      LIMIT ?
+    `,
+    params: [
+      ...scope,
+      ...(after === undefined
+        ? []
+        : [after.periodEnd, after.periodEnd, after.rowId]),
+      query.limit + 1,
+    ],
+  });
+  assertRowsTenant(historyRows, tenantId);
+  const hasMore = historyRows.length > query.limit;
+  const pageRows = Object.freeze(historyRows.slice(0, query.limit));
+  if (pageRows.length === 0) {
+    return Object.freeze({ observations: Object.freeze([]), next: null });
+  }
+
+  const rowIds = pageRows.map((row) => row.row_id);
+  const dkimRows: DkimRow[] = [];
+  const spfRows: SpfRow[] = [];
+  const overrideRows: OverrideRow[] = [];
+  // D1 accepts at most 100 bound parameters. Tenant and source occupy two,
+  // leaving 98 row IDs per child hydration query.
+  for (let offset = 0; offset < rowIds.length; offset += 98) {
+    const chunk = rowIds.slice(offset, offset + 98);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const childScope = [scope[0], scope[1], ...chunk];
+    dkimRows.push(
+      ...(await database.all<DkimRow>({
+        sql: `
+          SELECT auth.tenant_id, auth.dmarc_row_id AS row_id,
+                 auth.domain, auth.selector, auth.result, auth.human_result,
+                 report.period_start, report.period_end
+          FROM dmarc_auth_dkim AS auth
+          INNER JOIN dmarc_row AS row
+            ON row.tenant_id = auth.tenant_id AND row.id = auth.dmarc_row_id
+          INNER JOIN report
+            ON report.tenant_id = row.tenant_id AND report.id = row.report_id
+          WHERE auth.tenant_id = ? AND row.source_ip = ?
+            AND row.id IN (${placeholders})
+          ORDER BY report.period_end DESC, row.id DESC,
+                   auth.domain, auth.selector
+        `,
+        params: childScope,
+      })),
+    );
+    spfRows.push(
+      ...(await database.all<SpfRow>({
+        sql: `
+          SELECT auth.tenant_id, auth.dmarc_row_id AS row_id,
+                 auth.domain, auth.scope, auth.result
+          FROM dmarc_auth_spf AS auth
+          INNER JOIN dmarc_row AS row
+            ON row.tenant_id = auth.tenant_id AND row.id = auth.dmarc_row_id
+          WHERE auth.tenant_id = ? AND row.source_ip = ?
+            AND row.id IN (${placeholders})
+          ORDER BY row.id DESC, auth.domain, auth.scope
+        `,
+        params: childScope,
+      })),
+    );
+    overrideRows.push(
+      ...(await database.all<OverrideRow>({
+        sql: `
+          SELECT override.tenant_id, override.dmarc_row_id AS row_id,
+                 override.reason_type, override.comment
+          FROM dmarc_override AS override
+          INNER JOIN dmarc_row AS row
+            ON row.tenant_id = override.tenant_id
+           AND row.id = override.dmarc_row_id
+          WHERE override.tenant_id = ? AND row.source_ip = ?
+            AND row.id IN (${placeholders})
+          ORDER BY row.id DESC, override.reason_type
+        `,
+        params: childScope,
+      })),
+    );
+  }
+  assertRowsTenant(dkimRows, tenantId);
+  assertRowsTenant(spfRows, tenantId);
+  assertRowsTenant(overrideRows, tenantId);
+  const dkimByRow = groupByRow(dkimRows, (row): SourceAuthResult => ({
+    domain: row.domain,
+    selector: normalizedOptional(row.selector),
+    scope: null,
+    result: row.result,
+    humanResult: row.human_result,
+  }));
+  const spfByRow = groupByRow(spfRows, (row): SourceAuthResult => ({
+    domain: row.domain,
+    selector: null,
+    scope: row.scope,
+    result: row.result,
+    humanResult: null,
+  }));
+  const overridesByRow = groupByRow(overrideRows, (row) =>
+    presentOverrideReason(row.reason_type, row.comment),
+  );
+  const observations = Object.freeze(
+    pageRows.map((row) =>
+      Object.freeze({
+        rowId: row.row_id,
+        reportId: row.report_id,
+        policyDomain: row.policy_domain,
+        periodStart: row.period_start,
+        periodEnd: row.period_end,
+        messageCount: row.message_count,
+        disposition: row.disposition,
+        dkimEvaluated: row.dkim_evaluated,
+        spfEvaluated: row.spf_evaluated,
+        dkimAuthResults: dkimByRow.get(row.row_id) ?? Object.freeze([]),
+        spfAuthResults: spfByRow.get(row.row_id) ?? Object.freeze([]),
+        overrideReasons: overridesByRow.get(row.row_id) ?? Object.freeze([]),
+      }),
+    ),
+  );
+  const last = pageRows.at(-1);
+  return Object.freeze({
+    observations,
+    next:
+      hasMore && last !== undefined
+        ? Object.freeze({ periodEnd: last.period_end, rowId: last.row_id })
+        : null,
+  });
 }
 
 function boundedRows<T>(values: readonly T[]): {

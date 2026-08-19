@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   loadSourceDrilldown,
   loadSourceInventory,
+  loadSourceObservationPage,
   saveSourceLabel,
   type SourceDatabase,
   type SourceQuery,
@@ -180,6 +181,110 @@ describe('tenant-first source drilldown repository', () => {
 
     expect(result?.data.history).toHaveLength(100);
     expect(result?.data.detailTruncated).toBe(true);
+  });
+
+  it('keyset-pages observations by period end and row id with tenant-first child reads', async () => {
+    const captures: CapturedQuery[] = [];
+    const database: SourceDatabase = {
+      first<T>(query: SourceQuery): Promise<T | null> {
+        captures.push(query);
+        return Promise.resolve({ tenant_id: 'tenant-a' } as T);
+      },
+      all<T>(query: SourceQuery): Promise<readonly T[]> {
+        captures.push(query);
+        if (query.sql.includes('row.count AS message_count')) {
+          return rows<T>([
+            {
+              tenant_id: 'tenant-a',
+              row_id: 11,
+              report_id: 7,
+              policy_domain: 'example.invalid',
+              period_start: 1_787_011_200,
+              period_end: 1_787_097_600,
+              message_count: 40,
+              disposition: 'none',
+              dkim_evaluated: 'pass',
+              spf_evaluated: 'fail',
+            },
+          ]);
+        }
+        return Promise.resolve([]);
+      },
+      run(): Promise<void> {
+        return Promise.resolve();
+      },
+    };
+
+    const page = await loadSourceObservationPage(
+      database,
+      'tenant-a',
+      '192.0.2.45',
+      { limit: 2, after: { periodEnd: 1_787_184_000, rowId: 20 } },
+    );
+
+    expect(page?.observations).toHaveLength(1);
+    expect(page?.next).toBeNull();
+    expect(captures[1]?.sql).toContain('report.period_end < ?');
+    expect(captures[1]?.sql).toContain('row.id < ?');
+    expect(captures[1]?.params).toEqual([
+      'tenant-a',
+      '192.0.2.45',
+      1_787_184_000,
+      1_787_184_000,
+      20,
+      3,
+    ]);
+    for (const query of captures.slice(2)) {
+      expect(query.params.slice(0, 2)).toEqual(['tenant-a', '192.0.2.45']);
+    }
+  });
+
+  it('chunks a 100-row observation page under the D1 bound-parameter limit', async () => {
+    const captures: CapturedQuery[] = [];
+    const database: SourceDatabase = {
+      first<T>(): Promise<T | null> {
+        return Promise.resolve({ tenant_id: 'tenant-a' } as T);
+      },
+      all<T>(query: SourceQuery): Promise<readonly T[]> {
+        captures.push(query);
+        if (query.sql.includes('row.count AS message_count')) {
+          return rows<T>(
+            Array.from({ length: 100 }, (_, index) => ({
+              tenant_id: 'tenant-a',
+              row_id: index + 1,
+              report_id: index + 1,
+              policy_domain: 'example.invalid',
+              period_start: 1_787_011_200 - index,
+              period_end: 1_787_097_600 - index,
+              message_count: 1,
+              disposition: 'none',
+              dkim_evaluated: 'pass',
+              spf_evaluated: 'pass',
+            })),
+          );
+        }
+        return Promise.resolve([]);
+      },
+      run(): Promise<void> {
+        return Promise.resolve();
+      },
+    };
+
+    const page = await loadSourceObservationPage(
+      database,
+      'tenant-a',
+      '192.0.2.45',
+      { limit: 100 },
+    );
+
+    expect(page?.observations).toHaveLength(100);
+    const childQueries = captures.filter((query) =>
+      query.sql.includes('row.id IN'),
+    );
+    expect(childQueries).toHaveLength(6);
+    expect(childQueries.every((query) => query.params.length <= 100)).toBe(
+      true,
+    );
   });
 
   it.each([

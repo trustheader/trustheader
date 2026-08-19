@@ -5,6 +5,7 @@ import {
   handleReportSurface,
   handleSourceCollection,
   handleSourceDetail,
+  handleSourceObservations,
   handleTlsSurface,
   type ProductSurfaceDependencies,
 } from '../../src/api/product-surfaces';
@@ -261,6 +262,45 @@ describe('authenticated product surface routes', () => {
     });
   });
 
+  it('returns opaque source-observation cursors and rejects a changed page limit', async () => {
+    const sourceSurfaces: SourceDatabase = {
+      first<T>(): Promise<T | null> {
+        return Promise.resolve({ tenant_id: 'tenant-a' } as T);
+      },
+      all<T>(query: SourceQuery): Promise<readonly T[]> {
+        if (query.sql.includes('row.count AS message_count')) {
+          return Promise.resolve([
+            observationRow(12, 1_787_097_600),
+            observationRow(11, 1_787_011_200),
+          ] as T[]);
+        }
+        return Promise.resolve([]);
+      },
+      run(): Promise<void> {
+        return Promise.resolve();
+      },
+    };
+    const first = await handleSourceObservations(
+      request('/api/v1/sources/192.0.2.8/observations?limit=1'),
+      { ...baseDependencies(), sourceSurfaces },
+    );
+    const firstBody: {
+      data: { observations: unknown[]; nextCursor: string };
+    } = await first.json();
+
+    expect(first.status).toBe(200);
+    expect(firstBody.data.observations).toHaveLength(1);
+    expect(firstBody.data.nextCursor).toEqual(expect.any(String));
+
+    const changedLimit = await handleSourceObservations(
+      request(
+        `/api/v1/sources/192.0.2.8/observations?limit=2&cursor=${encodeURIComponent(firstBody.data.nextCursor)}`,
+      ),
+      { ...baseDependencies(), sourceSurfaces },
+    );
+    expect(changedLimit.status).toBe(400);
+  });
+
   it('bounds TLS analytics by a validated range and tenant', async () => {
     const getDomainAnalytics = vi.fn<
       TlsRptAnalyticsRepository['getDomainAnalytics']
@@ -291,3 +331,18 @@ describe('authenticated product surface routes', () => {
     });
   });
 });
+
+function observationRow(rowId: number, periodEnd: number) {
+  return {
+    tenant_id: 'tenant-a',
+    row_id: rowId,
+    report_id: rowId,
+    policy_domain: 'example.invalid',
+    period_start: periodEnd - 86_400,
+    period_end: periodEnd,
+    message_count: 1,
+    disposition: 'none',
+    dkim_evaluated: 'pass',
+    spf_evaluated: 'pass',
+  };
+}

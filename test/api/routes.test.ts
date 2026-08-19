@@ -80,6 +80,7 @@ describe('API v1 routing and authentication', () => {
       { method: 'GET', path: '/api/v1/assessment-surface' },
       { method: 'GET', path: '/api/v1/sources' },
       { method: 'GET', path: '/api/v1/sources/:sourceIp' },
+      { method: 'GET', path: '/api/v1/sources/:sourceIp/observations' },
       { method: 'GET', path: '/api/v1/tls' },
       { method: 'GET', path: '/api/v1/domains' },
       { method: 'POST', path: '/api/v1/domains' },

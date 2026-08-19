@@ -6,6 +6,10 @@ export default function SourceDrilldown({
   onTag,
   onMarkThirdParty,
   onForwardingDecision,
+  historyHasMore = false,
+  historyLoading = false,
+  historyError = null,
+  onLoadMoreHistory,
 }) {
   const { source, history, selectors, labels } = data;
 
@@ -184,6 +188,22 @@ export default function SourceDrilldown({
             </tbody>
           </table>
         </div>
+        {historyHasMore ? (
+          <button
+            type="button"
+            disabled={historyLoading}
+            onClick={() => onLoadMoreHistory?.()}
+          >
+            {historyLoading
+              ? 'Loading older observations…'
+              : 'Load older observations'}
+          </button>
+        ) : null}
+        {historyError ? (
+          <p className="notice" role="alert">
+            Older observations could not be loaded. Use the button to retry.
+          </p>
+        ) : null}
       </section>
     </article>
   );
