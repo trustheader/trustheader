@@ -151,6 +151,47 @@ describe('OpenAPI v1 artifact', () => {
     });
   });
 
+  it('defines the field-complete overview, source-decision, and alert-window shapes', () => {
+    const schemas = readArtifact().components.schemas;
+
+    expect(schemas.Overview).toMatchObject({
+      required: [
+        'monitoredDomains',
+        'messageVolume',
+        'alignedPassRate',
+        'sendingSources',
+        'attention',
+        'recentActivity',
+      ],
+      additionalProperties: false,
+    });
+    expect(schemas.OverviewAttentionItem.properties.state.enum).toEqual([
+      'action-needed',
+      'could-not-check',
+      'stale',
+      'unchecked',
+    ]);
+    expect(
+      schemas.SourceBulkDecisionRequest.properties.sourceIps,
+    ).toMatchObject({
+      minItems: 1,
+      maxItems: 100,
+      uniqueItems: true,
+    });
+    expect(schemas.SourceDecisionPatch).toMatchObject({
+      minProperties: 1,
+      additionalProperties: false,
+    });
+    expect(schemas.SourceDecisionRecord.required).toContain('decidedAt');
+    expect(schemas.AlertRuleConfigV1.required).toEqual(
+      expect.arrayContaining(['baselineWindowDays', 'comparisonWindowDays']),
+    );
+    expect(schemas.AlertRuleConfigV1.properties.baselineWindowDays).toEqual({
+      type: ['integer', 'null'],
+      minimum: 1,
+    });
+  });
+
   it('describes the mounted streaming export operation and bounded inputs', () => {
     const artifact = readArtifact();
     const operation = artifact.paths['/api/v1/export'].get;

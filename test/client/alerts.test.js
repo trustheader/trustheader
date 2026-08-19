@@ -1,10 +1,49 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { AlertsDashboard, buildRulePatch } from '../../src/client/alerts.jsx';
+import {
+  AlertsDashboard,
+  NewRuleUnavailableAction,
+  alertApiRequest,
+  buildRulePatch,
+} from '../../src/client/alerts.jsx';
 
 describe('alerts dashboard', () => {
+  it('explains why new rule creation is unavailable without title-only text', () => {
+    const markup = renderToStaticMarkup(
+      createElement(NewRuleUnavailableAction),
+    );
+
+    expect(markup).toContain('disabled=""');
+    expect(markup).toContain(
+      'aria-describedby="new-rule-unavailable-description"',
+    );
+    expect(markup).toContain('Custom rule creation is not available yet.');
+    expect(markup).not.toContain('title=');
+  });
+
+  it('uses the injected bound request function for API calls', async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        new globalThis.Response(
+          JSON.stringify({ status: 'ok', data: { rules: [] } }),
+          { headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+
+    await expect(
+      alertApiRequest('/api/v1/alerts/rules', {}, request),
+    ).resolves.toEqual({
+      rules: [],
+    });
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/alerts/rules',
+      expect.objectContaining({ headers: { accept: 'application/json' } }),
+    );
+  });
+
   it('builds only frozen mutable rule fields', () => {
     expect(
       buildRulePatch({
@@ -90,6 +129,7 @@ describe('alerts dashboard', () => {
         digests: [
           {
             digestId: 'digest-1',
+            channelId: 'primary',
             periodStart: '2026-08-18T00:00:00.000Z',
             periodEnd: '2026-08-19T00:00:00.000Z',
             eventIds: [12],
@@ -104,15 +144,16 @@ describe('alerts dashboard', () => {
       }),
     );
 
-    expect(markup).toContain('Alert rules');
+    expect(markup).toContain('>Rules</button>');
     expect(markup).toContain('assessment-regression');
     expect(markup).toContain('https://hooks.example.invalid/••••••••');
     expect(markup).toContain('Test');
     expect(markup).toContain('Remove');
+    expect(markup).toContain('id="alert-history-heading"');
     expect(markup).toContain('Score declined.');
     expect(markup).toContain('permanent-failure');
     expect(markup).toContain('400');
-    expect(markup).toContain('digest-1');
+    expect(markup).toContain('Events: 12');
     expect(markup).toContain('failed');
   });
 });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  applySourceDecision,
+  loadSourceDecision,
+  loadSourceDecisionHistory,
   loadSourceDrilldown,
   loadSourceInventory,
   loadSourceObservationPage,
@@ -12,6 +15,237 @@ import {
 type CapturedQuery = SourceQuery;
 
 describe('tenant-first source drilldown repository', () => {
+  it('projects a never-reviewed source without inventing a time or identity', async () => {
+    const captures: CapturedQuery[] = [];
+    let firstCall = 0;
+    const database: SourceDatabase = {
+      first<T>(query: SourceQuery): Promise<T | null> {
+        captures.push(query);
+        firstCall += 1;
+        return Promise.resolve(
+          (firstCall === 1 ? { tenant_id: 'tenant-a' } : null) as T | null,
+        );
+      },
+      all(): Promise<readonly never[]> {
+        return Promise.resolve([]);
+      },
+      run(): Promise<void> {
+        return Promise.resolve();
+      },
+    };
+
+    await expect(
+      loadSourceDecision(database, 'tenant-a', '192.0.2.45'),
+    ).resolves.toEqual({
+      sourceIp: '192.0.2.45',
+      decision: 'unreviewed',
+      tags: [],
+      note: null,
+      mutedUntil: null,
+      forwardingVerdict: null,
+      decidedAt: null,
+      decidedBy: null,
+    });
+    expect(captures.every((query) => query.params[0] === 'tenant-a')).toBe(
+      true,
+    );
+  });
+
+  it('atomically persists the current decision and append-only history', async () => {
+    const captures: CapturedQuery[] = [];
+    const batches: (readonly SourceQuery[])[] = [];
+    let decisionReads = 0;
+    const database: SourceDatabase = {
+      first<T>(query: SourceQuery): Promise<T | null> {
+        captures.push(query);
+        if (query.sql.includes('FROM source_decision')) {
+          decisionReads += 1;
+          return Promise.resolve(
+            (decisionReads === 1
+              ? null
+              : {
+                  tenant_id: 'tenant-a',
+                  source_ip: '192.0.2.45',
+                  decision: 'approved',
+                  tags: '["expected","transactional"]',
+                  note: 'Expected sender',
+                  muted_until: null,
+                  forwarding_verdict: 'confirmed',
+                  decided_at: '2026-08-19T12:00:00.000Z',
+                  decided_by: 'service-token:test',
+                }) as T | null,
+          );
+        }
+        return Promise.resolve({ tenant_id: 'tenant-a' } as T);
+      },
+      all<T>(query: SourceQuery): Promise<readonly T[]> {
+        captures.push(query);
+        if (!query.sql.includes('source_decision_history')) {
+          return Promise.resolve([]);
+        }
+        return rows<T>([
+          {
+            tenant_id: 'tenant-a',
+            source_ip: '192.0.2.45',
+            at: '2026-08-19T12:00:00.000Z',
+            by_identity: 'service-token:test',
+            from_decision: 'unreviewed',
+            to_decision: 'approved',
+            tags_added: '["expected","transactional"]',
+            tags_removed: '[]',
+            note_changed: 1,
+            muted_until: null,
+            forwarding_verdict: 'confirmed',
+          },
+        ]);
+      },
+      run(): Promise<void> {
+        return Promise.resolve();
+      },
+      batch(queries) {
+        batches.push(queries);
+        return Promise.resolve([{ changes: 1 }, { changes: 1 }]);
+      },
+    };
+
+    const result = await applySourceDecision(database, {
+      tenantId: 'tenant-a',
+      sourceIp: '192.0.2.45',
+      decision: 'approved',
+      tags: ['Transactional', 'expected', 'transactional'],
+      note: ' Expected sender ',
+      forwardingVerdict: 'confirmed',
+      decidedAt: '2026-08-19T12:00:00.000Z',
+      decidedBy: 'service-token:test',
+    });
+
+    expect(result?.decision).toMatchObject({
+      decision: 'approved',
+      tags: ['expected', 'transactional'],
+      note: 'Expected sender',
+      forwardingVerdict: 'confirmed',
+      decidedAt: '2026-08-19T12:00:00.000Z',
+      decidedBy: 'service-token:test',
+    });
+    expect(result?.history).toHaveLength(1);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(2);
+    expect(batches[0]?.[0]?.params.slice(0, 2)).toEqual([
+      'tenant-a',
+      '192.0.2.45',
+    ]);
+    expect(batches[0]?.[1]?.params.slice(0, 2)).toEqual([
+      'tenant-a',
+      '192.0.2.45',
+    ]);
+  });
+
+  it('retries a lost compare-and-swap and records the committed prior state', async () => {
+    const batches: (readonly SourceQuery[])[] = [];
+    let decisionRead = 0;
+    const database: SourceDatabase = {
+      first<T>(query: SourceQuery): Promise<T | null> {
+        if (!query.sql.includes('FROM source_decision')) {
+          return Promise.resolve({ tenant_id: 'tenant-a' } as T);
+        }
+        decisionRead += 1;
+        return Promise.resolve(
+          (decisionRead === 1
+            ? null
+            : {
+                tenant_id: 'tenant-a',
+                source_ip: '192.0.2.45',
+                decision: 'unauthorized',
+                tags: '["investigate"]',
+                note: null,
+                muted_until: null,
+                forwarding_verdict: null,
+                decided_at: '2026-08-19T11:59:59.000Z',
+                decided_by: 'service-token:concurrent',
+              }) as T | null,
+        );
+      },
+      all<T>(): Promise<readonly T[]> {
+        return rows<T>([
+          {
+            tenant_id: 'tenant-a',
+            source_ip: '192.0.2.45',
+            at: '2026-08-19T12:00:00.000Z',
+            by_identity: 'service-token:test',
+            from_decision: 'unauthorized',
+            to_decision: 'approved',
+            tags_added: '[]',
+            tags_removed: '["investigate"]',
+            note_changed: 0,
+            muted_until: '2026-08-20T11:30:00.000Z',
+            forwarding_verdict: null,
+          },
+        ]);
+      },
+      run(): Promise<void> {
+        return Promise.resolve();
+      },
+      batch(queries) {
+        batches.push(queries);
+        return Promise.resolve(
+          batches.length === 1
+            ? [{ changes: 0 }, { changes: 0 }]
+            : [{ changes: 1 }, { changes: 1 }],
+        );
+      },
+    };
+
+    const result = await applySourceDecision(database, {
+      tenantId: 'tenant-a',
+      sourceIp: '192.0.2.45',
+      decision: 'approved',
+      tags: [],
+      mutedUntil: '2026-08-20T12:30:00+01:00',
+      decidedAt: '2026-08-19T13:00:00+01:00',
+      decidedBy: 'service-token:test',
+    });
+
+    expect(batches).toHaveLength(2);
+    expect(batches[1]?.[1]?.params[4]).toBe('unauthorized');
+    expect(result?.decision).toMatchObject({
+      decision: 'approved',
+      mutedUntil: '2026-08-20T11:30:00.000Z',
+      decidedAt: '2026-08-19T12:00:00.000Z',
+    });
+    expect(result?.history[0]?.fromDecision).toBe('unauthorized');
+  });
+
+  it('rejects a foreign decision-history row before projecting it', async () => {
+    const database: SourceDatabase = {
+      first<T>(): Promise<T | null> {
+        return Promise.resolve({ tenant_id: 'tenant-a' } as T);
+      },
+      all<T>(): Promise<readonly T[]> {
+        return rows<T>([
+          {
+            tenant_id: 'tenant-b',
+            source_ip: '192.0.2.45',
+            at: '2026-08-19T12:00:00.000Z',
+            by_identity: 'service-token:test',
+            from_decision: 'unreviewed',
+            to_decision: 'approved',
+            tags_added: '[]',
+            tags_removed: '[]',
+            note_changed: 0,
+            muted_until: null,
+            forwarding_verdict: null,
+          },
+        ]);
+      },
+      run(): Promise<void> {
+        return Promise.resolve();
+      },
+    };
+
+    await expect(
+      loadSourceDecisionHistory(database, 'tenant-a', '192.0.2.45', 100),
+    ).rejects.toThrow('cross-tenant');
+  });
   it('lists a tenant inventory with retained message volume and tenant first', async () => {
     const captures: CapturedQuery[] = [];
     const database: SourceDatabase = {

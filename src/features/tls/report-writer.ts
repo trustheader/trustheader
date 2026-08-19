@@ -1,4 +1,5 @@
 import type { ParsedTlsRptReport } from '../../ingest/parse/tlsrpt';
+import type { TlsRptParseWarning } from '../../ingest/parse/tlsrpt';
 import { MalformedInput } from '../../shared/errors';
 import type { ReportDatabase, SqlCommand } from '../../storage/report-writer';
 
@@ -6,6 +7,10 @@ export interface TlsRptReportInput {
   readonly tenantId: string;
   readonly r2Key: string;
   readonly receivedAt: string;
+  readonly rawSize: number;
+  readonly sha256: string;
+  readonly envelopeFrom: string;
+  readonly warnings: readonly TlsRptParseWarning[];
   readonly report: ParsedTlsRptReport;
 }
 
@@ -45,8 +50,15 @@ const insertReportSql = `
   INSERT INTO report (
     id, tenant_id, report_type, reporter_org, reporter_email,
     external_report_id, policy_domain, period_start, period_end, r2_key,
-    schema_generation, received_at, record_count
-  ) VALUES (?, ?, 'tlsrpt', ?, ?, ?, ?, ?, ?, ?, 'rfc8460', ?, ?)
+    schema_generation, received_at, record_count, raw_size, sha256,
+    authenticity_envelope_from
+  ) VALUES (?, ?, 'tlsrpt', ?, ?, ?, ?, ?, ?, ?, 'rfc8460', ?, ?, ?, ?, ?)
+`;
+
+const insertWarningSql = `
+  INSERT INTO report_warning (
+    tenant_id, report_id, warning_index, code, path, message
+  ) VALUES (?, ?, ?, ?, ?, ?)
 `;
 
 const insertPolicySql = `
@@ -69,6 +81,7 @@ export async function writeTlsRptReport(
   input: TlsRptReportInput,
   options: TlsRptReportWriterOptions = {},
 ): Promise<TlsRptReportWriteResult> {
+  validateEvidenceInput(input);
   const fields = requiredReportFields(input.report);
   const receivedAt = canonicalInstant(input.receivedAt);
   const monitored = await database.first<{
@@ -109,9 +122,26 @@ export async function writeTlsRptReport(
         input.r2Key,
         receivedAt,
         input.report.policies.length,
+        input.rawSize,
+        input.sha256,
+        input.envelopeFrom,
       ],
     },
   ];
+
+  for (const [warningIndex, warning] of input.warnings.entries()) {
+    commands.push({
+      sql: insertWarningSql,
+      params: [
+        input.tenantId,
+        reportId,
+        warningIndex,
+        warning.code,
+        warning.path,
+        warning.message,
+      ],
+    });
+  }
 
   let failureDetailCount = 0;
   for (const policy of input.report.policies) {
@@ -173,6 +203,19 @@ export async function writeTlsRptReport(
     policyCount: input.report.policies.length,
     failureDetailCount,
   };
+}
+
+function validateEvidenceInput(input: TlsRptReportInput): void {
+  if (
+    !Number.isSafeInteger(input.rawSize) ||
+    input.rawSize < 0 ||
+    !/^[0-9a-f]{64}$/u.test(input.sha256)
+  ) {
+    throw new MalformedInput(
+      'TLS-RPT evidence metadata is invalid',
+      'invalid-payload',
+    );
+  }
 }
 
 interface RequiredReportFields {

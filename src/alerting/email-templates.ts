@@ -1,0 +1,476 @@
+export interface RenderedAlertEmail {
+  readonly subject: string;
+  readonly html: string;
+  readonly text: string;
+}
+
+interface EmailLinks {
+  readonly surfaceHref: string;
+  readonly settingsHref: string;
+}
+
+interface IncidentEmailBase extends EmailLinks {
+  readonly policyDomain: string;
+}
+
+export interface ComplianceRegressionEmail extends IncidentEmailBase {
+  readonly kind: 'compliance-regression';
+  readonly previousAlignedPercent: number | null;
+  readonly currentAlignedPercent: number | null;
+  readonly responsibleSources: readonly string[];
+}
+
+export interface NewSenderEmail extends IncidentEmailBase {
+  readonly kind: 'new-sender';
+  readonly sourceIp: string;
+  readonly messageCount: number | null;
+  readonly observationHours: number | null;
+  readonly previouslyObserved: boolean | null;
+}
+
+export interface PolicyDowngradeEmail extends IncidentEmailBase {
+  readonly kind: 'policy-downgrade';
+  readonly previousPolicy: string | null;
+  readonly currentPolicy: string | null;
+  readonly previousRecord: string | null;
+  readonly currentRecord: string | null;
+  readonly lightkeepInitiated: boolean | null;
+}
+
+export interface FailureSpikeEmail extends IncidentEmailBase {
+  readonly kind: 'failure-spike';
+  readonly mechanism: string;
+  readonly multiplier: number | null;
+  readonly currentFailurePercent: number | null;
+  readonly baselineFailurePercent: number | null;
+  readonly baselineDays: number;
+  readonly responsibleSources: readonly string[];
+}
+
+export interface TlsDeliveryEmail extends IncidentEmailBase {
+  readonly kind: 'tls-delivery';
+  readonly resultType: string;
+  readonly mxHost: string | null;
+  readonly failedSessions: number | null;
+  readonly reportingSenders: number | null;
+}
+
+export type DigestDomainState =
+  'healthy' | 'action-needed' | 'could-not-check' | 'stale' | 'unchecked';
+
+export interface DigestDomain {
+  readonly policyDomain: string;
+  readonly state: DigestDomainState;
+  readonly summary: string;
+  readonly surfaceHref: string;
+}
+
+export interface DigestFinding {
+  readonly title: string;
+  readonly detail: string | null;
+  readonly surfaceHref: string;
+}
+
+export interface DailyDigestEmail extends EmailLinks {
+  readonly kind: 'daily-digest';
+  readonly channelId: string;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+  readonly domains: readonly DigestDomain[];
+  readonly findings: readonly DigestFinding[];
+}
+
+export type AlertEmailInput =
+  | ComplianceRegressionEmail
+  | NewSenderEmail
+  | PolicyDowngradeEmail
+  | FailureSpikeEmail
+  | TlsDeliveryEmail
+  | DailyDigestEmail;
+
+interface EmailBody {
+  readonly subject: string;
+  readonly preheader: string;
+  readonly category: string;
+  readonly tone: 'info' | 'warn' | 'critical';
+  readonly heading: string;
+  readonly introduction: string;
+  readonly evidenceHtml: string;
+  readonly evidenceText: readonly string[];
+  readonly reassurance: string;
+  readonly actionLabel: string;
+  readonly actionHref: string;
+  readonly subscriptionReason: string;
+  readonly settingsHref: string;
+}
+
+const colors = {
+  info: { background: '#e2f0ea', foreground: '#00764d' },
+  warn: { background: '#f8eace', foreground: '#905e00' },
+  critical: { background: '#fbe2df', foreground: '#c21725' },
+} as const;
+
+export function renderAlertEmail(input: AlertEmailInput): RenderedAlertEmail {
+  const body = emailBody(input);
+  return {
+    subject: body.subject,
+    html: htmlDocument(body),
+    text: textDocument(body),
+  };
+}
+
+function emailBody(input: AlertEmailInput): EmailBody {
+  switch (input.kind) {
+    case 'compliance-regression':
+      return complianceBody(input);
+    case 'new-sender':
+      return newSenderBody(input);
+    case 'policy-downgrade':
+      return policyDowngradeBody(input);
+    case 'failure-spike':
+      return failureSpikeBody(input);
+    case 'tls-delivery':
+      return tlsDeliveryBody(input);
+    case 'daily-digest':
+      return digestBody(input);
+  }
+}
+
+function complianceBody(input: ComplianceRegressionEmail): EmailBody {
+  const previous = percentage(input.previousAlignedPercent);
+  const current = percentage(input.currentAlignedPercent);
+  const sourceCount = input.responsibleSources.length;
+  return incidentBody(input, {
+    subject: `Compliance regression for ${input.policyDomain}`,
+    preheader: `Aligned authentication declined for ${input.policyDomain}.`,
+    category: 'Compliance regression',
+    tone: 'critical',
+    heading: `Aligned authentication declined for ${input.policyDomain}`,
+    introduction: `Lightkeep detected a decline in aligned authentication for ${input.policyDomain}.`,
+    evidenceHtml: statRow([
+      ['Previous', previous],
+      ['Current', current],
+      ['Sources responsible', String(sourceCount)],
+    ]),
+    evidenceText: [
+      `Previous aligned pass rate: ${previous}`,
+      `Current aligned pass rate: ${current}`,
+      `Sources responsible: ${String(sourceCount)}`,
+      ...input.responsibleSources.map((source) => `- ${source}`),
+    ],
+    reassurance:
+      'This is a monitoring alert only. Lightkeep did not change mail flow or block a source.',
+    actionLabel: `Review ${input.policyDomain}`,
+    subscriptionReason: `You're receiving this because this channel is subscribed to compliance regression alerts for ${input.policyDomain}.`,
+  });
+}
+
+function newSenderBody(input: NewSenderEmail): EmailBody {
+  const messages = integerOrUnavailable(input.messageCount);
+  const period =
+    input.observationHours === null
+      ? 'Observation period unavailable'
+      : `Last ${String(input.observationHours)} hours`;
+  const history =
+    input.previouslyObserved === null
+      ? 'Prior history unavailable'
+      : input.previouslyObserved
+        ? 'Observed previously'
+        : 'No prior history';
+  return incidentBody(input, {
+    subject: `New sender detected for ${input.policyDomain}`,
+    preheader: `${input.sourceIp} was detected sending for ${input.policyDomain}.`,
+    category: 'New sender',
+    tone: 'info',
+    heading: `A new sender appeared for ${input.policyDomain}`,
+    introduction: `Lightkeep observed ${input.sourceIp} sending mail using ${input.policyDomain}.`,
+    evidenceHtml:
+      statRow([
+        ['Source', input.sourceIp],
+        ['Messages', messages],
+        ['History', history],
+      ]) + detailList([['Observation period', period]]),
+    evidenceText: [
+      `Source: ${input.sourceIp}`,
+      `Messages: ${messages}`,
+      `Period: ${period}`,
+      `History: ${history}`,
+    ],
+    reassurance:
+      'New does not mean malicious. Lightkeep has not classified or blocked this source.',
+    actionLabel: `Review ${input.sourceIp}`,
+    subscriptionReason: `You're receiving this because this channel is subscribed to new-sender alerts for ${input.policyDomain}.`,
+  });
+}
+
+function policyDowngradeBody(input: PolicyDowngradeEmail): EmailBody {
+  const previousPolicy = valueOrUnavailable(input.previousPolicy);
+  const currentPolicy = valueOrUnavailable(input.currentPolicy);
+  const initiated =
+    input.lightkeepInitiated === null
+      ? 'Whether Lightkeep initiated this change is unavailable.'
+      : input.lightkeepInitiated
+        ? 'This change matches a Lightkeep-initiated domain mutation.'
+        : 'No Lightkeep-initiated change is recorded for this observation.';
+  return incidentBody(input, {
+    subject: `Policy downgrade detected for ${input.policyDomain}`,
+    preheader: `The published DMARC policy weakened for ${input.policyDomain}.`,
+    category: 'Policy downgrade',
+    tone: 'critical',
+    heading: `DMARC enforcement weakened for ${input.policyDomain}`,
+    introduction: `The stored DNS evidence shows a policy change from ${previousPolicy} to ${currentPolicy}.`,
+    evidenceHtml: detailList([
+      ['Previous record', valueOrUnavailable(input.previousRecord)],
+      ['Current record', valueOrUnavailable(input.currentRecord)],
+    ]),
+    evidenceText: [
+      `Previous policy: ${previousPolicy}`,
+      `Current policy: ${currentPolicy}`,
+      `Previous record: ${valueOrUnavailable(input.previousRecord)}`,
+      `Current record: ${valueOrUnavailable(input.currentRecord)}`,
+    ],
+    reassurance: `This is a monitoring alert only. ${initiated}`,
+    actionLabel: `Review ${input.policyDomain}`,
+    subscriptionReason: `You're receiving this because this channel is subscribed to DNS drift alerts for ${input.policyDomain}.`,
+  });
+}
+
+function failureSpikeBody(input: FailureSpikeEmail): EmailBody {
+  const multiplier =
+    input.multiplier === null
+      ? 'Unavailable'
+      : `${formatNumber(input.multiplier)}×`;
+  return incidentBody(input, {
+    subject: `${input.mechanism} failure spike for ${input.policyDomain}`,
+    preheader: `${input.mechanism} failures increased for ${input.policyDomain}.`,
+    category: 'Failure spike',
+    tone: 'warn',
+    heading: `${input.mechanism} failures spiked for ${input.policyDomain}`,
+    introduction: `Lightkeep detected a statistically significant increase against the ${String(input.baselineDays)}-day baseline.`,
+    evidenceHtml:
+      statRow([
+        ['Above baseline', multiplier],
+        ['Current failure rate', percentage(input.currentFailurePercent)],
+        ['Baseline failure rate', percentage(input.baselineFailurePercent)],
+      ]) +
+      (input.responsibleSources.length === 0
+        ? ''
+        : detailList(
+            input.responsibleSources.map((source) => [
+              'Source responsible',
+              source,
+            ]),
+          )),
+    evidenceText: [
+      `Above baseline: ${multiplier}`,
+      `Current failure rate: ${percentage(input.currentFailurePercent)}`,
+      `Baseline failure rate: ${percentage(input.baselineFailurePercent)}`,
+      ...input.responsibleSources.map(
+        (source) => `Source responsible: ${source}`,
+      ),
+    ],
+    reassurance:
+      'This is a monitoring alert only. Lightkeep has not blocked any source.',
+    actionLabel: `Review ${input.policyDomain}`,
+    subscriptionReason: `You're receiving this because this channel is subscribed to failure spike alerts for ${input.policyDomain}.`,
+  });
+}
+
+function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
+  const reporters = integerOrUnavailable(input.reportingSenders);
+  const reporterIntroduction =
+    input.reportingSenders === null
+      ? `The number of reporting senders is unavailable. A ${input.resultType} result was submitted.`
+      : `${reporters} reporting ${input.reportingSenders === 1 ? 'sender' : 'senders'} submitted a ${input.resultType} result.`;
+  return incidentBody(input, {
+    subject: `TLS delivery issue reported for ${input.policyDomain}`,
+    preheader: `Senders reported ${input.resultType} for ${input.policyDomain}.`,
+    category: 'TLS delivery issue',
+    tone: 'critical',
+    heading: `TLS delivery issue reported for ${input.policyDomain}`,
+    introduction: `${reporterIntroduction} Reports may lag a real-world fix; this is submitted evidence, not a live probe.`,
+    evidenceHtml: detailList([
+      ['Affected host', valueOrUnavailable(input.mxHost)],
+      ['Failed sessions', integerOrUnavailable(input.failedSessions)],
+      ['Reporting senders', reporters],
+    ]),
+    evidenceText: [
+      `Result: ${input.resultType}`,
+      `Affected host: ${valueOrUnavailable(input.mxHost)}`,
+      `Failed sessions: ${integerOrUnavailable(input.failedSessions)}`,
+      `Reporting senders: ${reporters}`,
+    ],
+    reassurance:
+      'This is a monitoring alert only. Lightkeep did not probe or change the receiving mail server.',
+    actionLabel: `Review TLS delivery for ${input.policyDomain}`,
+    subscriptionReason: `You're receiving this because this channel is subscribed to TLS delivery alerts for ${input.policyDomain}.`,
+  });
+}
+
+function digestBody(input: DailyDigestEmail): EmailBody {
+  const period = `${formatTimestamp(input.periodStart)} to ${formatTimestamp(input.periodEnd)}`;
+  const domainRows =
+    input.domains.length === 0
+      ? detailList([
+          ['Domains', 'No monitored domains were in this channel snapshot.'],
+        ])
+      : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.domains
+          .map(
+            (domain, index) =>
+              `<tr><td style="padding:12px 16px;${index + 1 === input.domains.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#11161f;font-weight:bold;"><a href="${attribute(domain.surfaceHref)}" style="color:#11161f;text-decoration:underline;">${escape(domain.policyDomain)}</a></td><td style="padding:12px 16px;${index + 1 === input.domains.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${domainColor(domain.state)};text-align:right;">${escape(domain.summary)}</td></tr>`,
+          )
+          .join('')}</table>`;
+  const findingRows =
+    input.findings.length === 0
+      ? detailList([
+          ['Open findings', 'No findings were included in this digest.'],
+        ])
+      : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.findings
+          .map(
+            (finding, index) =>
+              `<tr><td style="padding:14px 16px;${index + 1 === input.findings.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(finding.surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escape(finding.title)}</a>${finding.detail === null ? '' : `<br>${escape(finding.detail)}`}</td></tr>`,
+          )
+          .join('')}</table>`;
+  return {
+    subject: `Your daily Lightkeep digest`,
+    preheader: `${String(input.findings.length)} findings across ${String(input.domains.length)} monitored domains.`,
+    category: 'Daily digest',
+    tone: 'info',
+    heading: `Your daily Lightkeep digest`,
+    introduction: `This channel's snapshotted membership contains ${String(input.domains.length)} monitored domains and ${String(input.findings.length)} findings for the half-open period ${period}.`,
+    evidenceHtml: `${sectionLabel('Domains')}${domainRows}${sectionLabel('Open findings')}${findingRows}`,
+    evidenceText: [
+      `Channel: ${input.channelId}`,
+      `Period: [${input.periodStart}, ${input.periodEnd})`,
+      'Domains:',
+      ...(input.domains.length === 0
+        ? ['- No monitored domains in the channel snapshot.']
+        : input.domains.map(
+            (domain) =>
+              `- ${domain.policyDomain}: ${domain.summary} (${domain.surfaceHref})`,
+          )),
+      'Open findings:',
+      ...(input.findings.length === 0
+        ? ['- None included.']
+        : input.findings.map(
+            (finding) =>
+              `- ${finding.title}${finding.detail === null ? '' : ` — ${finding.detail}`} (${finding.surfaceHref})`,
+          )),
+    ],
+    reassurance:
+      'This digest includes only events enrolled in this channel for the stated half-open period. Critical alerts continue to deliver immediately.',
+    actionLabel: 'Open your overview',
+    actionHref: input.surfaceHref,
+    subscriptionReason: `You're receiving this because channel ${input.channelId} is subscribed to the daily digest.`,
+    settingsHref: input.settingsHref,
+  };
+}
+
+function incidentBody(
+  input: IncidentEmailBase,
+  body: Omit<EmailBody, 'actionHref' | 'settingsHref'>,
+): EmailBody {
+  return {
+    ...body,
+    actionHref: input.surfaceHref,
+    settingsHref: input.settingsHref,
+  };
+}
+
+function htmlDocument(body: EmailBody): string {
+  const tone = colors[body.tone];
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(body.subject)}</title><!--[if mso]><style>table {border-collapse:collapse}.fallback-font{font-family:Arial,sans-serif!important}</style><![endif]--></head>
+<body style="margin:0;padding:0;background-color:#f9f6f2;"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f9f6f2;">${escape(body.preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f6f2;"><tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#ffffff;border:1px solid #e0ded9;border-radius:12px;">
+<tr><td style="padding:28px 40px 20px;border-bottom:1px solid #e0ded9;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:28px;height:28px;background-color:#ece2ff;border-radius:7px;text-align:center;vertical-align:middle;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#7b50b9;">L</td><td style="padding-left:10px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#11161f;">Lightkeep</td></tr></table></td></tr>
+<tr><td style="padding:32px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:${tone.background};color:${tone.foreground};border-radius:999px;padding:4px 12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;">${escape(body.category)}</td></tr></table><h1 style="margin:16px 0 12px;font-family:Arial,Helvetica,sans-serif;font-size:21px;line-height:1.35;color:#11161f;">${escape(body.heading)}</h1><p style="margin:0 0 20px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#343b45;">${escape(body.introduction)}</p></td></tr>
+<tr><td style="padding:0 40px 4px;">${body.evidenceHtml}</td></tr>
+<tr><td style="padding:20px 40px 4px;"><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#6c727b;">${escape(body.reassurance)}</p></td></tr>
+<tr><td style="padding:24px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#00764d" style="background-color:#00764d;border-radius:8px;"><a href="${attribute(body.actionHref)}" target="_blank" style="display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#fff;text-decoration:none;border-radius:8px;">${escape(body.actionLabel)} &rarr;</a></td></tr></table></td></tr>
+<tr><td style="padding:28px 40px 32px;border-top:1px solid #e0ded9;"><p style="margin:20px 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#6c727b;">${escape(body.subscriptionReason)}</p><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;"><a href="${attribute(body.settingsHref)}" style="color:#00764d;text-decoration:underline;">Manage alert settings</a></p></td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+function textDocument(body: EmailBody): string {
+  return [
+    'Lightkeep',
+    body.category,
+    '',
+    body.heading,
+    body.introduction,
+    '',
+    ...body.evidenceText,
+    '',
+    body.reassurance,
+    '',
+    `${body.actionLabel}: ${body.actionHref}`,
+    '',
+    body.subscriptionReason,
+    `Manage alert settings: ${body.settingsHref}`,
+  ].join('\n');
+}
+
+function statRow(values: readonly (readonly [string, string])[]): string {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f6f2;border-radius:10px;"><tr>${values
+    .map(
+      ([label, value], index) =>
+        `<td width="${String(Math.floor(100 / values.length))}%" align="center" style="padding:18px 8px;${index === 0 ? '' : 'border-left:1px solid #e0ded9;'}"><div style="font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:bold;color:#343b45;">${escape(value)}</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#6c727b;margin-top:4px;">${escape(label)}</div></td>`,
+    )
+    .join('')}</tr></table>`;
+}
+
+function detailList(values: readonly (readonly [string, string])[]): string {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${values
+    .map(
+      ([label, value], index) =>
+        `<tr><td style="padding:14px 16px;${index + 1 === values.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><strong>${escape(label)}:</strong><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escape(value)}</span></td></tr>`,
+    )
+    .join('')}</table>`;
+}
+
+function sectionLabel(label: string): string {
+  return `<p style="margin:20px 0 10px;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;color:#6c727b;">${escape(label)}</p>`;
+}
+
+function percentage(value: number | null): string {
+  return value === null ? 'Unavailable' : `${formatNumber(value)}%`;
+}
+
+function integerOrUnavailable(value: number | null): string {
+  return value === null ? 'Unavailable' : value.toLocaleString('en-GB');
+}
+
+function valueOrUnavailable(value: string | null): string {
+  return value === null || value.trim() === '' ? 'Unavailable' : value;
+}
+
+function formatNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? value : date.toISOString();
+}
+
+function domainColor(state: DigestDomainState): string {
+  if (state === 'healthy') return '#00764d';
+  if (state === 'action-needed') return '#c21725';
+  if (state === 'could-not-check' || state === 'stale') return '#905e00';
+  return '#6c727b';
+}
+
+function escape(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function attribute(value: string): string {
+  return escape(value);
+}

@@ -59,6 +59,39 @@ export interface SourceLabel {
   readonly updatedAt: string;
 }
 
+export type SourceDecision =
+  'unreviewed' | 'approved' | 'third-party' | 'unauthorized';
+
+export type ForwardingVerdict = 'confirmed' | 'rejected';
+
+export interface SourceDecisionRecord {
+  readonly sourceIp: string;
+  readonly decision: SourceDecision;
+  readonly tags: readonly string[];
+  readonly note: string | null;
+  readonly mutedUntil: string | null;
+  readonly forwardingVerdict: ForwardingVerdict | null;
+  readonly decidedAt: string | null;
+  readonly decidedBy: string | null;
+}
+
+export interface SourceDecisionHistoryEntry {
+  readonly at: string;
+  readonly by: string;
+  readonly fromDecision: SourceDecision;
+  readonly toDecision: SourceDecision;
+  readonly tagsAdded: readonly string[];
+  readonly tagsRemoved: readonly string[];
+  readonly noteChanged: boolean;
+  readonly mutedUntil: string | null;
+  readonly forwardingVerdict: ForwardingVerdict | null;
+}
+
+export interface SourceDecisionMutationResult {
+  readonly decision: SourceDecisionRecord;
+  readonly history: readonly SourceDecisionHistoryEntry[];
+}
+
 export interface SourceDrilldownData {
   readonly source: SourceEnrichment;
   readonly history: readonly SourceHistoryPoint[];

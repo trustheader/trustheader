@@ -9,6 +9,9 @@ export interface AlertQuery {
 export interface AlertDatabase {
   all(query: AlertQuery): Promise<readonly Record<string, unknown>[]>;
   first(query: AlertQuery): Promise<Record<string, unknown> | null>;
+  batch(
+    queries: readonly AlertQuery[],
+  ): Promise<readonly (readonly Record<string, unknown>[])[]>;
 }
 
 export function createD1AlertDatabase(database: D1Database): AlertDatabase {
@@ -25,6 +28,14 @@ export function createD1AlertDatabase(database: D1Database): AlertDatabase {
         .prepare(query.sql)
         .bind(...query.params)
         .first();
+    },
+    async batch(queries) {
+      const results = await database.batch<Record<string, unknown>>(
+        queries.map((query) =>
+          database.prepare(query.sql).bind(...query.params),
+        ),
+      );
+      return results.map((result) => result.results);
     },
   };
 }
@@ -61,7 +72,7 @@ export interface AlertHistoryEntry {
   readonly ruleId: number;
   readonly ruleType: string;
   readonly eventKey: string | null;
-  readonly policyDomain: string;
+  readonly policyDomain: string | null;
   readonly eventType: string;
   readonly severity: AlertSeverity;
   readonly detail: string | null;
@@ -79,12 +90,18 @@ export interface AlertHistoryQuery {
 export interface NewAlertEventRecord {
   readonly ruleId: number;
   readonly eventKey: string | null;
-  readonly policyDomain: string;
+  readonly claimToken?: string | null;
+  readonly policyDomain: string | null;
   readonly eventType: string;
   readonly severity: AlertSeverity;
   readonly detail: string | null;
   readonly createdAt: string;
   readonly deliveryState: AlertEventDeliveryState;
+}
+
+export interface NewDigestedAlertEventRecord extends NewAlertEventRecord {
+  readonly deliveryState: 'digested';
+  readonly channelIds: readonly string[];
 }
 
 export interface AlertRepository {
@@ -97,6 +114,21 @@ export interface AlertRepository {
     tenantId: string,
     event: NewAlertEventRecord,
   ): Promise<AlertHistoryEntry>;
+  createDigestedEvent(
+    tenantId: string,
+    event: NewDigestedAlertEventRecord,
+  ): Promise<AlertHistoryEntry>;
+  lastEvaluatedAt(
+    tenantId: string,
+    ruleId: number,
+    policyDomain: string,
+  ): Promise<string | null>;
+  markEvaluated(
+    tenantId: string,
+    ruleId: number,
+    policyDomain: string,
+    evaluatedAt: string,
+  ): Promise<void>;
   appendAttempt(
     tenantId: string,
     attempt: NewAlertDeliveryAttempt,
@@ -211,8 +243,8 @@ export function createAlertRepository(
         sql: `
           INSERT INTO alert_event (
             tenant_id, alert_rule_id, domain, event_type, severity, detail,
-            created_at, delivered_at, event_key, delivery_state
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+            created_at, delivered_at, event_key, delivery_state, claim_token
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
           RETURNING id
         `,
         params: [
@@ -225,6 +257,7 @@ export function createAlertRepository(
           input.createdAt,
           input.eventKey,
           input.deliveryState,
+          input.claimToken ?? null,
         ],
       });
       if (
@@ -248,6 +281,143 @@ export function createAlertRepository(
         deliveryState: input.deliveryState,
         attempts: [],
       };
+    },
+    async createDigestedEvent(tenantId, event): Promise<AlertHistoryEntry> {
+      const tenant = requiredTenant(tenantId);
+      const input = validNewEvent(event);
+      const channelIds = uniqueChannelIds(event.channelIds);
+      const rule = await database.first({
+        sql: `
+          SELECT tenant_id, rule_type
+          FROM alert_rule
+          WHERE tenant_id = ? AND id = ?
+        `,
+        params: [tenant, input.ruleId],
+      });
+      if (rule === null) throw new Error('alert rule does not exist');
+      if (rule.tenant_id !== tenant || typeof rule.rule_type !== 'string') {
+        throw new Error('alert rule query crossed its tenant boundary');
+      }
+      const eventId = randomEventId();
+      const queries: AlertQuery[] = [
+        {
+          sql: `
+            INSERT INTO alert_event (
+              id, tenant_id, alert_rule_id, domain, event_type, severity,
+              detail, created_at, delivered_at, event_key, delivery_state,
+              claim_token
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'digested', ?)
+          `,
+          params: [
+            eventId,
+            tenant,
+            input.ruleId,
+            input.policyDomain,
+            input.eventType,
+            input.severity,
+            input.detail,
+            input.createdAt,
+            input.eventKey,
+            input.claimToken ?? null,
+          ],
+        },
+      ];
+      for (const channelId of channelIds) {
+        queries.push({
+          sql: `
+            INSERT INTO alert_digest (
+              tenant_id, digest_id, channel_id, period_start, period_end,
+              state
+            )
+            SELECT ?, ?, ?, ?, ?, 'pending'
+            WHERE NOT EXISTS (
+              SELECT 1 FROM alert_digest
+              WHERE tenant_id = ? AND channel_id = ? AND state = 'pending'
+                AND period_end = period_start
+            )
+          `,
+          params: [
+            tenant,
+            crypto.randomUUID(),
+            channelId,
+            input.createdAt,
+            input.createdAt,
+            tenant,
+            channelId,
+          ],
+        });
+        queries.push({
+          sql: `
+            INSERT INTO alert_digest_member (
+              tenant_id, digest_id, event_id, channel_id
+            ) VALUES (
+              ?,
+              (SELECT digest_id FROM alert_digest
+               WHERE tenant_id = ? AND channel_id = ? AND state = 'pending'
+                 AND period_end = period_start
+               ORDER BY period_start, digest_id LIMIT 1),
+              ?, ?
+            )
+          `,
+          params: [tenant, tenant, channelId, eventId, channelId],
+        });
+      }
+      await database.batch(queries);
+      return {
+        eventId,
+        ruleId: input.ruleId,
+        ruleType: rule.rule_type,
+        eventKey: input.eventKey,
+        policyDomain: input.policyDomain,
+        eventType: input.eventType,
+        severity: input.severity,
+        detail: input.detail,
+        createdAt: input.createdAt,
+        deliveryState: 'digested',
+        attempts: [],
+      };
+    },
+    async lastEvaluatedAt(tenantId, ruleId, policyDomain) {
+      const tenant = requiredTenant(tenantId);
+      validEvaluationKey(ruleId, policyDomain);
+      const row = await database.first({
+        sql: `
+          SELECT tenant_id, last_evaluated_at
+          FROM alert_rule_evaluation
+          WHERE tenant_id = ? AND alert_rule_id = ? AND domain = ?
+        `,
+        params: [tenant, ruleId, policyDomain],
+      });
+      if (row === null) return null;
+      if (
+        row.tenant_id !== tenant ||
+        typeof row.last_evaluated_at !== 'string' ||
+        row.last_evaluated_at.trim() === ''
+      ) {
+        throw new Error('alert evaluation query crossed its tenant boundary');
+      }
+      return row.last_evaluated_at;
+    },
+    async markEvaluated(tenantId, ruleId, policyDomain, evaluatedAt) {
+      const tenant = requiredTenant(tenantId);
+      validEvaluationKey(ruleId, policyDomain);
+      if (evaluatedAt.trim() === '') {
+        throw new Error('alert evaluation timestamp is invalid');
+      }
+      const row = await database.first({
+        sql: `
+          INSERT INTO alert_rule_evaluation (
+            tenant_id, alert_rule_id, domain, last_evaluated_at
+          ) VALUES (?, ?, ?, ?)
+          ON CONFLICT (tenant_id, alert_rule_id, domain) DO UPDATE SET
+            last_evaluated_at = excluded.last_evaluated_at
+          RETURNING tenant_id
+        `,
+        params: [tenant, ruleId, policyDomain, evaluatedAt],
+      });
+      if (row?.tenant_id !== tenant) {
+        throw new Error('alert evaluation write crossed its tenant boundary');
+      }
     },
     async appendAttempt(tenantId, attempt): Promise<AlertDeliveryAttempt> {
       const tenant = requiredTenant(tenantId);
@@ -307,7 +477,7 @@ export function createAlertRepository(
 function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
   if (
     attempt.attemptId.trim() === '' ||
-    (attempt.eventId === null) === (attempt.digestId === null) ||
+    (attempt.eventId !== null && attempt.digestId !== null) ||
     !isNullablePositiveInteger(attempt.eventId) ||
     (attempt.digestId !== null && attempt.digestId.trim() === '') ||
     attempt.channelId.trim() === '' ||
@@ -327,7 +497,8 @@ function validNewEvent(event: NewAlertEventRecord): NewAlertEventRecord {
     !Number.isSafeInteger(event.ruleId) ||
     event.ruleId <= 0 ||
     (event.eventKey !== null && event.eventKey.trim() === '') ||
-    !isPolicyDomain(event.policyDomain) ||
+    event.claimToken?.trim() === '' ||
+    (event.policyDomain !== null && !isPolicyDomain(event.policyDomain)) ||
     event.eventType.trim() === '' ||
     !isSeverity(event.severity) ||
     event.createdAt.trim() === '' ||
@@ -336,6 +507,37 @@ function validNewEvent(event: NewAlertEventRecord): NewAlertEventRecord {
     throw new Error('alert event is invalid');
   }
   return event;
+}
+
+function validEvaluationKey(ruleId: number, policyDomain: string): void {
+  if (
+    !Number.isSafeInteger(ruleId) ||
+    ruleId <= 0 ||
+    !isPolicyDomain(policyDomain)
+  ) {
+    throw new Error('alert evaluation key is invalid');
+  }
+}
+
+function uniqueChannelIds(values: readonly string[]): readonly string[] {
+  if (values.length === 0) {
+    throw new Error('digest channel IDs must be nonempty');
+  }
+  const unique = new Set<string>();
+  for (const value of values) {
+    if (value.trim() === '' || unique.has(value)) {
+      throw new Error('digest channel IDs must be unique and nonempty');
+    }
+    unique.add(value);
+  }
+  return [...unique];
+}
+
+function randomEventId(): number {
+  const words = crypto.getRandomValues(new Uint32Array(2));
+  const high = words[0] ?? 0;
+  const low = words[1] ?? 0;
+  return (high & 0x1fffff) * 0x1_0000_0000 + low || 1;
 }
 
 function isPolicyDomain(value: string): boolean {
@@ -381,7 +583,7 @@ function attemptFromRow(
   ) {
     throw new Error('alert attempt query returned an invalid row');
   }
-  if ((row.event_id === null) === (row.digest_id === null)) {
+  if (row.event_id !== null && row.digest_id !== null) {
     throw new Error('alert attempt query returned an invalid parent');
   }
   return {
@@ -412,7 +614,7 @@ function historyFromRow(
     !Number.isSafeInteger(row.alert_rule_id) ||
     row.alert_rule_id <= 0 ||
     typeof row.rule_type !== 'string' ||
-    typeof row.domain !== 'string' ||
+    !isNullableString(row.domain) ||
     typeof row.event_type !== 'string' ||
     !isSeverity(row.severity) ||
     !isNullableString(row.detail) ||

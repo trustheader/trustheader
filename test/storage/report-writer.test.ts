@@ -33,10 +33,11 @@ it('submits the report and every child row in one transactional batch', async ()
   });
   expect(batch).toHaveBeenCalledOnce();
   const batched = batch.mock.calls[0]?.[0] ?? [];
-  expect(batched).toHaveLength(5);
+  expect(batched).toHaveLength(6);
   expect(batched.map((statement) => statement.sql)).toEqual(
     expect.arrayContaining([
       expect.stringContaining('INSERT INTO report'),
+      expect.stringContaining('INSERT INTO report_warning'),
       expect.stringContaining('INSERT INTO dmarc_row'),
       expect.stringContaining('INSERT INTO dmarc_auth_dkim'),
       expect.stringContaining('INSERT INTO dmarc_auth_spf'),
@@ -154,6 +155,31 @@ it('returns the existing report without writing child rows on replay', async () 
   expect(batch).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['negative raw size', { rawSize: -1 }],
+  ['fractional raw size', { rawSize: 1.5 }],
+  ['unsafe raw size', { rawSize: Number.MAX_SAFE_INTEGER + 1 }],
+  ['non-hex digest', { sha256: 'g'.repeat(64) }],
+  ['uppercase digest', { sha256: 'A'.repeat(64) }],
+  ['short digest', { sha256: 'a'.repeat(63) }],
+])(
+  'rejects invalid evidence metadata (%s) before database work',
+  async (_name, patch) => {
+    const first = vi.fn(() =>
+      Promise.reject(new Error('database must not be queried')),
+    );
+    const batch = vi.fn(() =>
+      Promise.reject(new Error('database must not be written')),
+    );
+
+    await expect(
+      writeAggregateReport({ first, batch }, { ...aggregateInput(), ...patch }),
+    ).rejects.toMatchObject({ code: 'invalid-payload' });
+    expect(first).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  },
+);
+
 it('treats a concurrent UNIQUE-conflict winner as a duplicate', async () => {
   let reportLookups = 0;
   const batch = vi.fn(() =>
@@ -227,6 +253,16 @@ function aggregateInput() {
     r2Key: 'raw/dmarc-aggregate/2026-08-18/synthetic.eml',
     receivedAt: '2026-08-18T01:00:00.000Z',
     schemaGeneration: 'rfc9990' as const,
+    rawSize: 512,
+    sha256: 'a'.repeat(64),
+    envelopeFrom: 'reports@reporter.example.invalid',
+    warnings: [
+      {
+        code: 'synthetic-warning',
+        path: '/feedback/report_metadata',
+        message: 'Synthetic parser warning.',
+      },
+    ],
     report: {
       version: '1.0',
       reportMetadata: {

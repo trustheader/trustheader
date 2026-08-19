@@ -49,10 +49,11 @@ describe('TLS-RPT report writer', () => {
       1_787_011_199,
     ]);
     const commands = batch.mock.calls[0]?.[0] ?? [];
-    expect(commands).toHaveLength(3);
+    expect(commands).toHaveLength(4);
     expect(commands[0]?.sql).toContain('INSERT INTO report');
-    expect(commands[1]?.sql).toContain('INSERT INTO tlsrpt_policy');
-    expect(commands[2]?.sql).toContain('INSERT INTO tlsrpt_failure');
+    expect(commands[1]?.sql).toContain('INSERT INTO report_warning');
+    expect(commands[2]?.sql).toContain('INSERT INTO tlsrpt_policy');
+    expect(commands[3]?.sql).toContain('INSERT INTO tlsrpt_failure');
     expect(commands[0]?.params).toEqual([
       100,
       'default',
@@ -65,8 +66,19 @@ describe('TLS-RPT report writer', () => {
       'raw/tlsrpt/2026-08-18/synthetic.json',
       '2026-08-18T01:00:00.000Z',
       1,
+      256,
+      'b'.repeat(64),
+      'reports@reporter.example.invalid',
     ]);
     expect(commands[1]?.params).toEqual([
+      'default',
+      100,
+      0,
+      'synthetic-warning',
+      '/policies/0',
+      'Synthetic parser warning.',
+    ]);
+    expect(commands[2]?.params).toEqual([
       101,
       'default',
       100,
@@ -76,7 +88,7 @@ describe('TLS-RPT report writer', () => {
       12,
       3,
     ]);
-    expect(commands[2]?.params).toEqual([
+    expect(commands[3]?.params).toEqual([
       'default',
       101,
       'certificate-expired',
@@ -200,6 +212,31 @@ describe('TLS-RPT report writer', () => {
       }),
     ).rejects.toMatchObject({ code: 'invalid-payload' });
   });
+
+  it.each([
+    ['negative raw size', { rawSize: -1 }],
+    ['fractional raw size', { rawSize: 1.5 }],
+    ['unsafe raw size', { rawSize: Number.MAX_SAFE_INTEGER + 1 }],
+    ['non-hex digest', { sha256: 'g'.repeat(64) }],
+    ['uppercase digest', { sha256: 'A'.repeat(64) }],
+    ['short digest', { sha256: 'a'.repeat(63) }],
+  ])(
+    'rejects invalid evidence metadata (%s) before database work',
+    async (_name, patch) => {
+      const first = vi.fn(() =>
+        Promise.reject(new Error('database must not be queried')),
+      );
+      const batch = vi.fn(() =>
+        Promise.reject(new Error('database must not be written')),
+      );
+
+      await expect(
+        writeTlsRptReport({ first, batch }, { ...reportInput(), ...patch }),
+      ).rejects.toMatchObject({ code: 'invalid-payload' });
+      expect(first).not.toHaveBeenCalled();
+      expect(batch).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects an excessive total failure-detail count before database work', async () => {
     const input = reportInput();
@@ -339,6 +376,16 @@ function reportInput() {
     tenantId: 'default',
     r2Key: 'raw/tlsrpt/2026-08-18/synthetic.json',
     receivedAt: '2026-08-18T02:00:00+01:00',
+    rawSize: 256,
+    sha256: 'b'.repeat(64),
+    envelopeFrom: 'reports@reporter.example.invalid',
+    warnings: [
+      {
+        code: 'synthetic-warning',
+        path: '/policies/0',
+        message: 'Synthetic parser warning.',
+      },
+    ],
     report: {
       organizationName: 'Synthetic Transport Reporter',
       dateRange: {

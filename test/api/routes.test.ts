@@ -70,8 +70,11 @@ async function body(response: Response): Promise<unknown> {
 describe('API v1 routing and authentication', () => {
   it('defines the frozen versioned routes', () => {
     expect(API_V1_ROUTES).toEqual([
+      { method: 'GET', path: '/api/v1/overview' },
       { method: 'GET', path: '/api/v1/reports' },
       { method: 'GET', path: '/api/v1/reports/:reportId' },
+      { method: 'GET', path: '/api/v1/reports/:reportId/raw' },
+      { method: 'GET', path: '/api/v1/reports/:reportId/evidence' },
       { method: 'POST', path: '/api/v1/reports/import' },
       { method: 'POST', path: '/api/v1/reports/reprocess' },
       { method: 'POST', path: '/api/v1/assessments' },
@@ -82,6 +85,9 @@ describe('API v1 routing and authentication', () => {
       { method: 'GET', path: '/api/v1/assessment-surface' },
       { method: 'GET', path: '/api/v1/sources' },
       { method: 'GET', path: '/api/v1/sources/:sourceIp' },
+      { method: 'PATCH', path: '/api/v1/sources/:sourceIp' },
+      { method: 'POST', path: '/api/v1/sources/decisions' },
+      { method: 'GET', path: '/api/v1/sources/:sourceIp/history' },
       { method: 'GET', path: '/api/v1/sources/:sourceIp/observations' },
       { method: 'GET', path: '/api/v1/tls' },
       { method: 'GET', path: '/api/v1/domains' },

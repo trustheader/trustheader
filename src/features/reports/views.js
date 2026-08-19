@@ -329,6 +329,7 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
 }
 
 export function ReportBrowserView({
+  section = 'all',
   filters,
   reports,
   triageItems,
@@ -339,139 +340,213 @@ export function ReportBrowserView({
   return h(
     Fragment,
     null,
-    h(
-      'section',
-      { 'aria-labelledby': 'report-browser-heading' },
-      h('h2', { id: 'report-browser-heading' }, 'Report browser'),
-      h(
-        'form',
-        { role: 'search', 'aria-label': 'Filter reports' },
-        h('h3', null, 'Filter reports'),
-        filterInput('Policy domain', 'policyDomain', filters.policyDomain),
-        filterInput('Reporter', 'reporter', filters.reporter),
-        h(
-          'label',
-          null,
-          'Report type ',
+    section === 'triage'
+      ? null
+      : h(
+          'section',
+          { 'aria-labelledby': 'report-browser-heading' },
+          h('h2', { id: 'report-browser-heading' }, 'Report browser'),
           h(
-            'select',
-            { name: 'reportType', defaultValue: filters.reportType ?? '' },
-            h('option', { value: '' }, 'All report types'),
-            h('option', { value: 'dmarc-aggregate' }, 'DMARC aggregate'),
-            h('option', { value: 'dmarc-failure' }, 'DMARC failure'),
-            h('option', { value: 'tlsrpt' }, 'SMTP TLS'),
-            h('option', { value: 'unknown' }, 'Unknown'),
-          ),
-        ),
-        filterInput(
-          'Period starts on or after',
-          'periodStart',
-          filters.periodStart === undefined
-            ? ''
-            : formatEpoch(filters.periodStart),
-        ),
-        filterInput(
-          'Period ends on or before',
-          'periodEnd',
-          filters.periodEnd === undefined ? '' : formatEpoch(filters.periodEnd),
-        ),
-        h('button', { type: 'submit' }, 'Apply filters'),
-      ),
-      reports.length === 0
-        ? h('p', { role: 'status' }, 'No reports match these filters.')
-        : h(
-            'ol',
-            null,
-            ...reports.map((report) =>
+            'form',
+            { role: 'search', 'aria-label': 'Filter reports' },
+            h('h3', null, 'Filter reports'),
+            filterInput('Policy domain', 'policyDomain', filters.policyDomain),
+            filterInput('Reporter', 'reporter', filters.reporter),
+            h(
+              'label',
+              null,
+              'Report type ',
               h(
-                'li',
-                { key: report.id },
-                h(
-                  'article',
-                  { 'aria-labelledby': `report-${report.id}` },
-                  h(
-                    'h3',
-                    { id: `report-${report.id}` },
-                    `${report.policyDomain} · ${report.reportType}`,
-                  ),
-                  h(
-                    'p',
-                    null,
-                    `${report.reporterName ?? 'Reporter not supplied'} · ${formatNumber(report.recordCount)} records · received ${report.receivedAt}`,
-                  ),
-                  h(
-                    'p',
-                    null,
-                    `Period ${formatEpoch(report.periodStart)} to ${formatEpoch(report.periodEnd)}`,
-                  ),
-                  warningView(report.warnings),
-                  h(
-                    'p',
-                    null,
-                    h(
-                      'strong',
-                      null,
-                      `Authenticity confidence: ${report.authenticity.label}. `,
-                    ),
-                    report.authenticity.detail,
-                  ),
-                  report.archive.state === 'available' &&
-                    report.archive.downloadHref !== null
-                    ? h(
-                        'a',
-                        {
-                          href: report.archive.downloadHref,
-                          download: true,
-                        },
-                        'Download original archived bytes',
-                      )
-                    : h(
-                        'p',
-                        null,
-                        h('strong', null, 'Original download unavailable. '),
-                        report.archive.detail,
-                      ),
-                  typeof onReprocess === 'function' &&
-                    typeof report.archive.objectKey === 'string' &&
-                    report.archive.objectKey.length > 0
-                    ? h(
-                        'button',
-                        {
-                          type: 'button',
-                          disabled: reprocessingReportId !== null,
-                          onClick: () => onReprocess(report),
-                        },
-                        reprocessingReportId === report.id
-                          ? 'Queueing reprocess…'
-                          : 'Reprocess archived report',
-                      )
-                    : null,
-                  reprocessResultView(reprocessResults[report.id]),
-                ),
+                'select',
+                { name: 'reportType', defaultValue: filters.reportType ?? '' },
+                h('option', { value: '' }, 'All report types'),
+                h('option', { value: 'dmarc-aggregate' }, 'DMARC aggregate'),
+                h('option', { value: 'dmarc-failure' }, 'DMARC failure'),
+                h('option', { value: 'tlsrpt' }, 'SMTP TLS'),
+                h('option', { value: 'unknown' }, 'Unknown'),
               ),
             ),
+            filterInput(
+              'Period starts on or after',
+              'periodStart',
+              filters.periodStart === undefined
+                ? ''
+                : formatEpoch(filters.periodStart),
+            ),
+            filterInput(
+              'Period ends on or before',
+              'periodEnd',
+              filters.periodEnd === undefined
+                ? ''
+                : formatEpoch(filters.periodEnd),
+            ),
+            h('button', { type: 'submit' }, 'Apply filters'),
           ),
-    ),
-    h(
-      'section',
-      { 'aria-labelledby': 'triage-heading' },
-      h('h2', { id: 'triage-heading' }, 'Unknown and unparsed payloads'),
-      triageItems.length === 0
-        ? h('p', null, 'There are no unresolved payloads waiting for triage.')
-        : h(
-            'ul',
-            null,
-            ...triageItems.map((item) =>
-              triageItemView(
-                item,
+          reports.length === 0
+            ? h('p', { role: 'status' }, 'No reports match these filters.')
+            : reportTable(
+                reports,
                 onReprocess,
                 reprocessingReportId,
                 reprocessResults,
               ),
+        ),
+    section === 'reports'
+      ? null
+      : h(
+          'section',
+          { 'aria-labelledby': 'triage-heading' },
+          h('h2', { id: 'triage-heading' }, 'Unknown and unparsed payloads'),
+          triageItems.length === 0
+            ? h(
+                'p',
+                null,
+                'There are no unresolved payloads waiting for triage.',
+              )
+            : h(
+                'ul',
+                { 'aria-label': 'Payloads needing triage' },
+                ...triageItems.map((item) =>
+                  triageItemView(
+                    item,
+                    onReprocess,
+                    reprocessingReportId,
+                    reprocessResults,
+                  ),
+                ),
+              ),
+        ),
+  );
+}
+
+function reportTable(
+  reports,
+  onReprocess,
+  reprocessingReportId,
+  reprocessResults,
+) {
+  return h(
+    'div',
+    {
+      style: { overflowX: 'auto' },
+      tabIndex: 0,
+      role: 'region',
+      'aria-label': 'Scrollable report table',
+    },
+    h(
+      'table',
+      null,
+      h('caption', null, 'Ingested reports, newest first'),
+      h(
+        'thead',
+        null,
+        h(
+          'tr',
+          null,
+          h('th', { scope: 'col' }, 'Reporter · type'),
+          h('th', { scope: 'col' }, 'Period · received'),
+          h('th', { scope: 'col' }, 'Warnings'),
+          h('th', { scope: 'col' }, 'Authenticity'),
+          h('th', { scope: 'col' }, 'Archive'),
+        ),
+      ),
+      h(
+        'tbody',
+        null,
+        ...reports.map((report) =>
+          h(
+            'tr',
+            { key: report.id },
+            h(
+              'th',
+              { scope: 'row', id: `report-${report.id}` },
+              report.reporterName ?? 'Reporter not supplied',
+              h(
+                'small',
+                { style: { display: 'block' } },
+                `${report.policyDomain} · ${report.reportType} · ${formatNumber(report.recordCount)} records`,
+              ),
+            ),
+            h(
+              'td',
+              null,
+              `${formatEpoch(report.periodStart)} to ${formatEpoch(report.periodEnd)}`,
+              h(
+                'small',
+                { style: { display: 'block' } },
+                `Received ${report.receivedAt}`,
+              ),
+            ),
+            h('td', null, warningView(report.warnings)),
+            h(
+              'td',
+              null,
+              h(
+                'p',
+                null,
+                h(
+                  'strong',
+                  null,
+                  `Authenticity confidence: ${report.authenticity.label}. `,
+                ),
+                report.authenticity.detail,
+              ),
+            ),
+            h(
+              'td',
+              null,
+              report.archive.state === 'available' &&
+                report.archive.downloadHref !== null
+                ? h(
+                    'a',
+                    {
+                      href: report.archive.downloadHref,
+                      download: true,
+                    },
+                    'Download original archived bytes',
+                  )
+                : h(
+                    'p',
+                    null,
+                    h('strong', null, 'Original download unavailable. '),
+                    report.archive.detail,
+                  ),
+              typeof onReprocess === 'function' &&
+                typeof report.archive.objectKey === 'string' &&
+                report.archive.objectKey.length > 0
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      disabled: reprocessingReportId !== null,
+                      onClick: () => onReprocess(report),
+                    },
+                    reprocessingReportId === report.id
+                      ? 'Queueing reprocess…'
+                      : 'Reprocess archived report',
+                  )
+                : null,
+              reprocessResultView(reprocessResults[report.id]),
             ),
           ),
+        ),
+      ),
     ),
   );
+}
+
+function triageKindLabel(kind) {
+  const labels = {
+    unknown: 'Unknown format',
+    malformed: 'Malformed payload',
+    unmonitored: 'Unmonitored domain',
+    unsupported: 'Unsupported report',
+    'archive-missing': 'Archive missing',
+    'rollup-overflow': 'Rollup overflow',
+    'rollup-failed': 'Rollup failed',
+    'dead-letter': 'Dead letter',
+  };
+  return labels[kind] ?? 'Other triage item';
 }
 
 function triageItemView(
@@ -483,8 +558,14 @@ function triageItemView(
   const resultKey = `triage-${item.id}`;
   return h(
     'li',
-    { key: item.id },
-    h('strong', null, `${item.kind} · ${item.errorCode} · ${item.receivedAt}`),
+    { key: item.id, 'aria-labelledby': `triage-item-${item.id}` },
+    h(
+      'strong',
+      { id: `triage-item-${item.id}` },
+      `${triageKindLabel(item.kind)} · `,
+      h('code', null, item.errorCode),
+      ` · ${item.receivedAt}`,
+    ),
     h('p', null, item.errorDetail),
     h('p', null, `Reprocessing: ${item.reprocessStatus}`),
     typeof onReprocess === 'function' &&

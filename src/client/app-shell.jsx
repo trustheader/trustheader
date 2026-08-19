@@ -26,6 +26,7 @@ import {
 } from './theme-preference.js';
 import DomainManagement from './domain-management.jsx';
 import AlertsPage from './alerts.jsx';
+import OverviewPage from './overview.jsx';
 import {
   AssessmentSurfacePage,
   ReportSurfacePage,
@@ -246,7 +247,7 @@ export default function AppShell({ pathname = '/', search = '' }) {
         </header>
 
         <main id="main-content" className="main-content" tabIndex="-1">
-          {route === '/' ? <FirstRun /> : null}
+          {route === '/' ? <OverviewPage /> : null}
           {route === '/domains' ||
           route === '/domains/new' ||
           route === '/domains/:domain' ? (
@@ -315,52 +316,6 @@ function findCurrentLabel(route) {
     if (item !== undefined) return item.label;
   }
   return 'Overview';
-}
-
-function FirstRun() {
-  return (
-    <>
-      <div className="page-heading">
-        <p className="eyebrow">First run</p>
-        <h1>Start by adding a monitored domain</h1>
-        <p>
-          Publishing the required DNS records is the point at which reporting
-          can begin. Until then, an empty dashboard is expected.
-        </p>
-      </div>
-      <section
-        className="onboarding-card"
-        aria-labelledby="walkthrough-heading"
-      >
-        <h2 id="walkthrough-heading">Set up reporting</h2>
-        <ol className="step-list">
-          <li>
-            <strong>Add a monitored domain.</strong> Choose the domain and the
-            ingest mode that fits its routing.
-          </li>
-          <li>
-            <strong>Publish the generated DNS records.</strong> Verification
-            checks the exact records, rather than asking for confirmation.
-          </li>
-          <li>
-            <strong>Wait for reports.</strong> Receiver schedules vary, so first
-            data may take several days after verification succeeds.
-          </li>
-        </ol>
-        <a className="button" href="/domains/new">
-          Add a monitored domain
-        </a>
-      </section>
-      <section className="empty-state" aria-labelledby="no-reports-heading">
-        <h2 id="no-reports-heading">No reports yet</h2>
-        <p>
-          There are no monitored domains yet. Once a domain is verified, this
-          view will clearly distinguish waiting for reports from a missing DNS
-          record that prevents delivery.
-        </p>
-      </section>
-    </>
-  );
 }
 
 function UnavailableSurface({ title }) {

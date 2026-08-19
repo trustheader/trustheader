@@ -8,6 +8,11 @@ import {
   type SourceHistoryPoint,
   type SourceInventoryItem,
   type SourceLabel,
+  type SourceDecision,
+  type SourceDecisionHistoryEntry,
+  type SourceDecisionMutationResult,
+  type SourceDecisionRecord,
+  type ForwardingVerdict,
   type SourceSelectorObservation,
 } from './model';
 
@@ -20,6 +25,39 @@ export interface SourceDatabase {
   first<T>(query: SourceQuery): Promise<T | null>;
   all<T>(query: SourceQuery): Promise<readonly T[]>;
   run(query: SourceQuery): Promise<void>;
+  batch?(
+    queries: readonly SourceQuery[],
+  ): Promise<readonly SourceBatchResult[]>;
+}
+
+export interface SourceBatchResult {
+  readonly changes: number;
+}
+
+interface DecisionRow {
+  readonly tenant_id: string;
+  readonly source_ip: string;
+  readonly decision: SourceDecision;
+  readonly tags: string;
+  readonly note: string | null;
+  readonly muted_until: string | null;
+  readonly forwarding_verdict: ForwardingVerdict | null;
+  readonly decided_at: string;
+  readonly decided_by: string;
+}
+
+interface DecisionHistoryRow {
+  readonly tenant_id: string;
+  readonly source_ip: string;
+  readonly at: string;
+  readonly by_identity: string;
+  readonly from_decision: SourceDecision;
+  readonly to_decision: SourceDecision;
+  readonly tags_added: string;
+  readonly tags_removed: string;
+  readonly note_changed: 0 | 1;
+  readonly muted_until: string | null;
+  readonly forwarding_verdict: ForwardingVerdict | null;
 }
 
 interface SourceRow {
@@ -124,6 +162,21 @@ export interface SourceLabelWrite {
   readonly updatedAt: string;
 }
 
+export interface SourceDecisionPatch {
+  readonly decision?: SourceDecision;
+  readonly tags?: readonly string[];
+  readonly note?: string | null;
+  readonly mutedUntil?: string | null;
+  readonly forwardingVerdict?: ForwardingVerdict | null;
+}
+
+export interface SourceDecisionWrite extends SourceDecisionPatch {
+  readonly tenantId: string;
+  readonly sourceIp: string;
+  readonly decidedAt: string;
+  readonly decidedBy: string;
+}
+
 export function createD1SourceDatabase(database: D1Database): SourceDatabase {
   return {
     async first<T>(query: SourceQuery): Promise<T | null> {
@@ -145,7 +198,136 @@ export function createD1SourceDatabase(database: D1Database): SourceDatabase {
         .bind(...query.params)
         .run();
     },
+    async batch(
+      queries: readonly SourceQuery[],
+    ): Promise<readonly SourceBatchResult[]> {
+      const results = await database.batch(
+        queries.map((query) =>
+          database.prepare(query.sql).bind(...query.params),
+        ),
+      );
+      return results.map((result) => ({ changes: result.meta.changes }));
+    },
   };
+}
+
+export async function loadSourceDecision(
+  database: SourceDatabase,
+  tenantId: string,
+  sourceIp: string,
+): Promise<SourceDecisionRecord | null> {
+  const scope = requiredScope(tenantId, sourceIp);
+  const source = await database.first<{ readonly tenant_id: string }>({
+    sql: 'SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?',
+    params: scope,
+  });
+  if (source === null) return null;
+  assertTenant(source.tenant_id, tenantId);
+  const row = await database.first<DecisionRow>({
+    sql: `
+      SELECT tenant_id, source_ip, decision, tags, note, muted_until,
+             forwarding_verdict, decided_at, decided_by
+      FROM source_decision
+      WHERE tenant_id = ? AND source_ip = ?
+    `,
+    params: scope,
+  });
+  if (row === null) return untouchedDecision(sourceIp);
+  assertTenant(row.tenant_id, tenantId);
+  return decisionFromRow(row);
+}
+
+export async function loadSourceDecisionHistory(
+  database: SourceDatabase,
+  tenantId: string,
+  sourceIp: string,
+  limit: number,
+): Promise<readonly SourceDecisionHistoryEntry[] | null> {
+  const scope = requiredScope(tenantId, sourceIp);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error('Source decision history limit is invalid.');
+  }
+  const source = await database.first<{ readonly tenant_id: string }>({
+    sql: 'SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?',
+    params: scope,
+  });
+  if (source === null) return null;
+  assertTenant(source.tenant_id, tenantId);
+  const rows = await database.all<DecisionHistoryRow>({
+    sql: `
+      SELECT tenant_id, source_ip, at, by_identity, from_decision, to_decision,
+             tags_added, tags_removed, note_changed, muted_until,
+             forwarding_verdict
+      FROM source_decision_history
+      WHERE tenant_id = ? AND source_ip = ?
+      ORDER BY at DESC, id DESC
+      LIMIT ?
+    `,
+    params: [...scope, limit],
+  });
+  assertRowsTenant(rows, tenantId);
+  return Object.freeze(rows.map(historyFromRow));
+}
+
+export async function applySourceDecision(
+  database: SourceDatabase,
+  write: SourceDecisionWrite,
+): Promise<SourceDecisionMutationResult | null> {
+  const scope = requiredScope(write.tenantId, write.sourceIp);
+  const decidedAt = canonicalTimestamp(write.decidedAt, 'decision timestamp');
+  const decidedBy = requiredText(write.decidedBy, 'decision identity');
+  if (database.batch === undefined) {
+    throw new Error('Source decision storage requires atomic batch support.');
+  }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const current = await loadSourceDecision(
+      database,
+      write.tenantId,
+      write.sourceIp,
+    );
+    if (current === null) return null;
+    const next = mergeDecision(current, write, decidedAt, decidedBy);
+    const tagsAdded = next.tags.filter((tag) => !current.tags.includes(tag));
+    const tagsRemoved = current.tags.filter((tag) => !next.tags.includes(tag));
+    const results = await database.batch([
+      decisionCompareAndSwap(scope, current, next),
+      {
+        sql: `
+          INSERT INTO source_decision_history (
+            tenant_id, source_ip, at, by_identity, from_decision, to_decision,
+            tags_added, tags_removed, note_changed, muted_until,
+            forwarding_verdict
+          )
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE changes() = 1
+        `,
+        params: [
+          ...scope,
+          decidedAt,
+          decidedBy,
+          current.decision,
+          next.decision,
+          JSON.stringify(tagsAdded),
+          JSON.stringify(tagsRemoved),
+          current.note === next.note ? 0 : 1,
+          next.mutedUntil,
+          next.forwardingVerdict,
+        ],
+      },
+    ]);
+    if (results[0]?.changes !== 1 || results[1]?.changes !== 1) continue;
+    const history = await loadSourceDecisionHistory(
+      database,
+      write.tenantId,
+      write.sourceIp,
+      100,
+    );
+    if (history === null) {
+      throw new Error('Source disappeared after its decision was stored.');
+    }
+    return Object.freeze({ decision: next, history });
+  }
+  throw new Error('Source decision changed concurrently; retry the request.');
 }
 
 export async function saveSourceLabel(
@@ -587,6 +769,203 @@ function labelFromRow(row: LabelRow): SourceLabel {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
+}
+
+function untouchedDecision(sourceIp: string): SourceDecisionRecord {
+  return Object.freeze({
+    sourceIp,
+    decision: 'unreviewed',
+    tags: Object.freeze([]),
+    note: null,
+    mutedUntil: null,
+    forwardingVerdict: null,
+    decidedAt: null,
+    decidedBy: null,
+  });
+}
+
+function decisionFromRow(row: DecisionRow): SourceDecisionRecord {
+  return Object.freeze({
+    sourceIp: row.source_ip,
+    decision: checkedDecision(row.decision),
+    tags: parseStoredTags(row.tags),
+    note: row.note,
+    mutedUntil: canonicalOptionalTimestamp(row.muted_until, 'mute timestamp'),
+    forwardingVerdict: checkedForwardingVerdict(row.forwarding_verdict),
+    decidedAt: canonicalTimestamp(row.decided_at, 'decision timestamp'),
+    decidedBy: row.decided_by,
+  });
+}
+
+function historyFromRow(row: DecisionHistoryRow): SourceDecisionHistoryEntry {
+  return Object.freeze({
+    at: canonicalTimestamp(row.at, 'history timestamp'),
+    by: row.by_identity,
+    fromDecision: checkedDecision(row.from_decision),
+    toDecision: checkedDecision(row.to_decision),
+    tagsAdded: parseStoredTags(row.tags_added),
+    tagsRemoved: parseStoredTags(row.tags_removed),
+    noteChanged: row.note_changed === 1,
+    mutedUntil: canonicalOptionalTimestamp(row.muted_until, 'mute timestamp'),
+    forwardingVerdict: checkedForwardingVerdict(row.forwarding_verdict),
+  });
+}
+
+function mergeDecision(
+  current: SourceDecisionRecord,
+  patch: SourceDecisionPatch,
+  decidedAt: string,
+  decidedBy: string,
+): SourceDecisionRecord {
+  return Object.freeze({
+    sourceIp: current.sourceIp,
+    decision:
+      patch.decision === undefined
+        ? current.decision
+        : checkedDecision(patch.decision),
+    tags: patch.tags === undefined ? current.tags : normalizedTags(patch.tags),
+    note: patch.note === undefined ? current.note : normalizedNote(patch.note),
+    mutedUntil:
+      patch.mutedUntil === undefined
+        ? current.mutedUntil
+        : normalizedTimestamp(patch.mutedUntil, 'mute timestamp'),
+    forwardingVerdict:
+      patch.forwardingVerdict === undefined
+        ? current.forwardingVerdict
+        : checkedForwardingVerdict(patch.forwardingVerdict),
+    decidedAt,
+    decidedBy,
+  });
+}
+
+function decisionCompareAndSwap(
+  scope: readonly [string, string],
+  current: SourceDecisionRecord,
+  next: SourceDecisionRecord,
+): SourceQuery {
+  const nextValues = [
+    next.decision,
+    JSON.stringify(next.tags),
+    next.note,
+    next.mutedUntil,
+    next.forwardingVerdict,
+    next.decidedAt,
+    next.decidedBy,
+  ];
+  if (current.decidedAt === null && current.decidedBy === null) {
+    return {
+      sql: `
+        INSERT INTO source_decision (
+          tenant_id, source_ip, decision, tags, note, muted_until,
+          forwarding_verdict, decided_at, decided_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (tenant_id, source_ip) DO NOTHING
+      `,
+      params: [...scope, ...nextValues],
+    };
+  }
+  return {
+    sql: `
+      UPDATE source_decision
+      SET decision = ?, tags = ?, note = ?, muted_until = ?,
+          forwarding_verdict = ?, decided_at = ?, decided_by = ?
+      WHERE tenant_id = ? AND source_ip = ?
+        AND decision = ? AND tags = ? AND note IS ? AND muted_until IS ?
+        AND forwarding_verdict IS ? AND decided_at = ? AND decided_by = ?
+    `,
+    params: [
+      ...nextValues,
+      ...scope,
+      current.decision,
+      JSON.stringify(current.tags),
+      current.note,
+      current.mutedUntil,
+      current.forwardingVerdict,
+      current.decidedAt,
+      current.decidedBy,
+    ],
+  };
+}
+
+function normalizedTags(values: readonly string[]): readonly string[] {
+  const tags = [...new Set(values.map((value) => value.trim().toLowerCase()))];
+  if (tags.some((tag) => tag === '') || tags.length > 16) {
+    throw new Error('Source decision tags are invalid.');
+  }
+  return Object.freeze(tags.sort());
+}
+
+function normalizedNote(value: string | null): string | null {
+  if (value === null) return null;
+  const note = value.trim();
+  if (note.length > 1000) throw new Error('Source decision note is too long.');
+  return note === '' ? null : note;
+}
+
+function normalizedTimestamp(
+  value: string | null,
+  name: string,
+): string | null {
+  return canonicalOptionalTimestamp(value, name);
+}
+
+function canonicalOptionalTimestamp(
+  value: string | null,
+  name: string,
+): string | null {
+  return value === null ? null : canonicalTimestamp(value, name);
+}
+
+function canonicalTimestamp(value: string, name: string): string {
+  const timestamp = value.trim();
+  const parsed = new Date(timestamp);
+  if (timestamp === '' || Number.isNaN(parsed.getTime())) {
+    throw new Error(`Source ${name} is invalid.`);
+  }
+  return parsed.toISOString();
+}
+
+function parseStoredTags(value: string): readonly string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('Source decision contains invalid stored tags.');
+  }
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every((tag) => typeof tag === 'string')
+  ) {
+    throw new Error('Source decision contains invalid stored tags.');
+  }
+  return normalizedTags(parsed);
+}
+
+function checkedDecision(value: string): SourceDecision {
+  if (
+    value !== 'unreviewed' &&
+    value !== 'approved' &&
+    value !== 'third-party' &&
+    value !== 'unauthorized'
+  ) {
+    throw new Error('Source decision contains an unknown decision.');
+  }
+  return value;
+}
+
+function checkedForwardingVerdict(
+  value: string | null,
+): ForwardingVerdict | null {
+  if (value !== null && value !== 'confirmed' && value !== 'rejected') {
+    throw new Error('Source decision contains an unknown forwarding verdict.');
+  }
+  return value;
+}
+
+function requiredText(value: string, name: string): string {
+  const normalized = value.trim();
+  if (normalized === '') throw new Error(`Source ${name} is required.`);
+  return normalized;
 }
 
 function selectorObservations(

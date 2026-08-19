@@ -2,6 +2,7 @@ import { createCheckCatalogue } from '../assessment/catalogue';
 import { assessmentRegistry } from '../assessment/index';
 import type {
   ReportBrowserQuery,
+  ReportEvidenceRepository,
   ReportsFeatureRepository,
 } from '../features/reports/models';
 import { buildAlignmentBreakdown } from '../features/reports/projections';
@@ -22,6 +23,8 @@ import type {
 } from '../features/sources/repository';
 import {
   loadSourceDrilldown,
+  loadSourceDecision,
+  loadSourceDecisionHistory,
   loadSourceInventory,
   loadSourceObservationPage,
 } from '../features/sources/repository';
@@ -41,6 +44,7 @@ export interface ProductSurfaceDependencies {
   readonly accessVerification: AccessVerificationOptions;
   readonly tenantId: string;
   readonly reportSurfaces?: ReportsFeatureRepository;
+  readonly reportEvidence?: ReportEvidenceRepository;
   readonly assessmentSurfaces?: AssessmentFeatureRepository;
   readonly sourceSurfaces?: SourceDatabase;
   readonly tlsSurfaces?: TlsRptAnalyticsRepository;
@@ -147,9 +151,21 @@ export async function handleSourceDetail(
       requiredTenantId(dependencies.tenantId),
       sourceIp,
     );
-    return source === null
-      ? apiError(404, 'resource-not-found', 'Source not found')
-      : apiSuccess({ source });
+    if (source === null) {
+      return apiError(404, 'resource-not-found', 'Source not found');
+    }
+    const decision = await loadSourceDecision(
+      dependencies.sourceSurfaces,
+      requiredTenantId(dependencies.tenantId),
+      sourceIp,
+    );
+    const decisionHistory = await loadSourceDecisionHistory(
+      dependencies.sourceSurfaces,
+      requiredTenantId(dependencies.tenantId),
+      sourceIp,
+      100,
+    );
+    return apiSuccess({ source: { ...source, decision, decisionHistory } });
   } catch {
     return internalError();
   }

@@ -162,6 +162,241 @@ describe('alert repository', () => {
     }
   });
 
+  it('persists a tenant-wide event and its claim token atomically', async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+
+      const created = await repository.createEvent('default', {
+        ruleId: seededRuleId(database),
+        eventKey: 'tenant-health',
+        claimToken: 'claim-1',
+        policyDomain: null,
+        eventType: 'ingest-pipeline-health',
+        severity: 'critical',
+        detail: null,
+        createdAt: '2026-08-19T04:30:00.000Z',
+        deliveryState: 'pending',
+      });
+
+      expect(created).toMatchObject({
+        policyDomain: null,
+      });
+      expect(
+        database
+          .prepare(
+            `SELECT domain, claim_token FROM alert_event
+             WHERE tenant_id = 'default' AND id = ?`,
+          )
+          .get(created.eventId),
+      ).toEqual({ domain: null, claim_token: 'claim-1' });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('stores per-rule per-domain evaluation cadence without crossing tenants', async () => {
+    const database = migratedDatabase();
+    try {
+      database.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-b', 'Tenant B', '2026-08-19T00:00:00.000Z');
+      `);
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      const ruleId = seededRuleId(database);
+
+      await expect(
+        repository.lastEvaluatedAt('default', ruleId, 'example.invalid'),
+      ).resolves.toBeNull();
+      await repository.markEvaluated(
+        'default',
+        ruleId,
+        'example.invalid',
+        '2026-08-19T05:00:00.000Z',
+      );
+      await expect(
+        repository.lastEvaluatedAt('default', ruleId, 'example.invalid'),
+      ).resolves.toBe('2026-08-19T05:00:00.000Z');
+      await expect(
+        repository.lastEvaluatedAt('tenant-b', ruleId, 'example.invalid'),
+      ).resolves.toBeNull();
+    } finally {
+      database.close();
+    }
+  });
+
+  it('records a channel test attempt without creating alert history', async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+
+      await expect(
+        repository.appendAttempt('default', {
+          attemptId: 'test-attempt-1',
+          eventId: null,
+          digestId: null,
+          channelId: 'operations',
+          attemptNumber: 1,
+          at: '2026-08-19T05:30:00.000Z',
+          outcome: 'delivered',
+          statusCode: null,
+          detail: null,
+        }),
+      ).resolves.toMatchObject({ eventId: null, digestId: null });
+      expect(
+        database.prepare('SELECT COUNT(*) AS count FROM alert_event').get(),
+      ).toEqual({ count: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('snapshots each digest channel at enrolment and reuses its pending digest', async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      const ruleId = seededRuleId(database);
+
+      const first = await repository.createDigestedEvent('default', {
+        ruleId,
+        eventKey: 'digest-first',
+        claimToken: 'claim-first',
+        policyDomain: 'example.invalid',
+        eventType: 'digest-condition',
+        severity: 'warn',
+        detail: null,
+        createdAt: '2026-08-19T06:00:00.000Z',
+        deliveryState: 'digested',
+        channelIds: ['email-primary', 'webhook-primary'],
+      });
+      const second = await repository.createDigestedEvent('default', {
+        ruleId,
+        eventKey: 'digest-second',
+        claimToken: 'claim-second',
+        policyDomain: 'example.invalid',
+        eventType: 'digest-condition',
+        severity: 'info',
+        detail: null,
+        createdAt: '2026-08-19T06:05:00.000Z',
+        deliveryState: 'digested',
+        channelIds: ['email-primary', 'webhook-primary'],
+      });
+
+      expect(first.eventId).not.toBe(second.eventId);
+      expect(
+        database
+          .prepare(
+            `SELECT channel_id, period_start, period_end, state
+             FROM alert_digest ORDER BY channel_id`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          channel_id: 'email-primary',
+          period_start: '2026-08-19T06:00:00.000Z',
+          period_end: '2026-08-19T06:00:00.000Z',
+          state: 'pending',
+        },
+        {
+          channel_id: 'webhook-primary',
+          period_start: '2026-08-19T06:00:00.000Z',
+          period_end: '2026-08-19T06:00:00.000Z',
+          state: 'pending',
+        },
+      ]);
+      expect(
+        database
+          .prepare(
+            `SELECT channel_id, event_id FROM alert_digest_member
+             ORDER BY channel_id, event_id`,
+          )
+          .all(),
+      ).toEqual(
+        expect.arrayContaining([
+          { channel_id: 'email-primary', event_id: first.eventId },
+          { channel_id: 'email-primary', event_id: second.eventId },
+          { channel_id: 'webhook-primary', event_id: first.eventId },
+          { channel_id: 'webhook-primary', event_id: second.eventId },
+        ]),
+      );
+    } finally {
+      database.close();
+    }
+  });
+
+  it('rejects digest enrolment without a channel before writing an event', async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      await expect(
+        repository.createDigestedEvent('default', {
+          ruleId: seededRuleId(database),
+          eventKey: 'digest-without-channel',
+          claimToken: 'claim-1',
+          policyDomain: 'example.invalid',
+          eventType: 'digest-condition',
+          severity: 'warn',
+          detail: null,
+          createdAt: '2026-08-19T06:00:00.000Z',
+          deliveryState: 'digested',
+          channelIds: [],
+        }),
+      ).rejects.toThrow('digest channel IDs must be nonempty');
+      expect(
+        database.prepare('SELECT COUNT(*) AS count FROM alert_event').get(),
+      ).toEqual({ count: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('atomically reuses one open digest when enrolments race', async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(
+        racingAlertDatabase(sqliteAlertDatabase(database)),
+      );
+      const ruleId = seededRuleId(database);
+      const event = (suffix: string) => ({
+        ruleId,
+        eventKey: `digest-${suffix}`,
+        claimToken: `claim-${suffix}`,
+        policyDomain: 'example.invalid',
+        eventType: 'digest-condition',
+        severity: 'warn' as const,
+        detail: null,
+        createdAt: '2026-08-19T06:00:00.000Z',
+        deliveryState: 'digested' as const,
+        channelIds: ['email-primary'],
+      });
+
+      await Promise.all([
+        repository.createDigestedEvent('default', event('first')),
+        repository.createDigestedEvent('default', event('second')),
+      ]);
+
+      expect(
+        database
+          .prepare(
+            `SELECT COUNT(*) AS count FROM alert_digest
+             WHERE tenant_id = 'default' AND channel_id = 'email-primary'
+               AND state = 'pending' AND period_end = period_start`,
+          )
+          .get(),
+      ).toEqual({ count: 1 });
+      expect(
+        database
+          .prepare(
+            `SELECT COUNT(*) AS count FROM alert_digest_member
+             WHERE tenant_id = 'default' AND channel_id = 'email-primary'`,
+          )
+          .get(),
+      ).toEqual({ count: 2 });
+    } finally {
+      database.close();
+    }
+  });
+
   it('rejects non-canonical policy domains before writing alert history', async () => {
     const database = migratedDatabase();
     try {
@@ -334,5 +569,40 @@ function sqliteAlertDatabase(database: DatabaseSync): AlertDatabase {
         database.prepare(query.sql).get(...query.params) ?? null,
       );
     },
+    batch(queries) {
+      database.exec('BEGIN');
+      try {
+        const results = queries.map((query) =>
+          database.prepare(query.sql).all(...query.params),
+        );
+        database.exec('COMMIT');
+        return Promise.resolve(results);
+      } catch (error: unknown) {
+        database.exec('ROLLBACK');
+        return Promise.reject(
+          error instanceof Error ? error : new Error('batch failed'),
+        );
+      }
+    },
+  };
+}
+
+function racingAlertDatabase(database: AlertDatabase): AlertDatabase {
+  let ruleLookups = 0;
+  let release: (() => void) | undefined;
+  const bothAtRuleLookup = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    all: (query) => database.all(query),
+    async first(query) {
+      if (query.sql.includes('FROM alert_rule')) {
+        ruleLookups += 1;
+        if (ruleLookups === 2) release?.();
+        await bothAtRuleLookup;
+      }
+      return database.first(query);
+    },
+    batch: (queries) => database.batch(queries),
   };
 }

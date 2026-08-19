@@ -86,7 +86,7 @@ export function equalIpGroups(
   );
 }
 
-function parseIpv4(value: string): readonly number[] | null {
+export function parseIpv4(value: string): readonly number[] | null {
   const parts = value.split('.');
   if (parts.length !== 4) return null;
   const octets: number[] = [];

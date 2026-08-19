@@ -1,3 +1,12 @@
+import { useEffect, useRef, useState } from 'react';
+
+import {
+  Button,
+  Panel,
+  StatusPill,
+  TextField,
+} from '../../client/design-system.jsx';
+
 export default function SourceDrilldown({
   data,
   forwarding,
@@ -6,12 +15,16 @@ export default function SourceDrilldown({
   onTag,
   onMarkThirdParty,
   onForwardingDecision,
+  decision = null,
+  decisionHistory = [],
   historyHasMore = false,
   historyLoading = false,
   historyError = null,
   onLoadMoreHistory,
 }) {
   const { source, history, selectors, labels } = data;
+  const [contextEditorOpen, setContextEditorOpen] = useState(false);
+  const [focusMute, setFocusMute] = useState(false);
 
   return (
     <article aria-labelledby="source-heading">
@@ -25,31 +38,49 @@ export default function SourceDrilldown({
           </p>
         </div>
         <div aria-label="Source actions">
-          <button
-            type="button"
-            disabled={!actionsAvailable}
+          <Button
+            disabled={
+              !actionsAvailable ||
+              typeof onApprove !== 'function' ||
+              decision === null ||
+              decision.decision === 'approved'
+            }
             onClick={() => onApprove?.(source.ip)}
           >
             Approve source
-          </button>{' '}
-          <button
-            type="button"
-            disabled={!actionsAvailable}
-            onClick={() => onTag?.(source.ip)}
+          </Button>{' '}
+          <Button
+            intent="secondary"
+            disabled={
+              !actionsAvailable ||
+              typeof onTag !== 'function' ||
+              decision === null
+            }
+            aria-expanded={contextEditorOpen}
+            aria-controls="source-context-editor"
+            onClick={() => {
+              setFocusMute(false);
+              setContextEditorOpen((open) => !open);
+            }}
           >
             Add tag or note
-          </button>{' '}
-          <button
-            type="button"
-            disabled={!actionsAvailable}
+          </Button>{' '}
+          <Button
+            intent="secondary"
+            disabled={
+              !actionsAvailable ||
+              typeof onMarkThirdParty !== 'function' ||
+              decision === null ||
+              decision.decision === 'third-party'
+            }
             onClick={() => onMarkThirdParty?.(source.ip)}
           >
             Mark third-party
-          </button>
+          </Button>
         </div>
       </div>
 
-      <section className="panel" aria-labelledby="enrichment-heading">
+      <Panel aria-labelledby="enrichment-heading">
         <h2 id="enrichment-heading">Enrichment</h2>
         <dl className="boundary-list">
           <div>
@@ -74,12 +105,11 @@ export default function SourceDrilldown({
             </dd>
           </div>
         </dl>
-      </section>
+      </Panel>
 
       {!actionsAvailable ? (
         <p className="notice" role="note">
-          Source decisions are read-only until their history and mutation API
-          contract is frozen.
+          Source decision actions are unavailable in this view.
         </p>
       ) : null}
 
@@ -87,8 +117,38 @@ export default function SourceDrilldown({
         forwarding={forwarding}
         sourceIp={source.ip}
         actionsAvailable={actionsAvailable}
+        decision={decision}
         onDecision={onForwardingDecision}
       />
+
+      {decision === null ? null : (
+        <>
+          <SourceContextEditor
+            key={`${decision.sourceIp}:${decision.decidedAt ?? 'never'}`}
+            decision={decision}
+            focusMute={focusMute}
+            hidden={!contextEditorOpen}
+            onCancel={() => {
+              setFocusMute(false);
+              setContextEditorOpen(false);
+            }}
+            onSave={(patch) => {
+              onTag?.(source.ip, patch);
+              setFocusMute(false);
+              setContextEditorOpen(false);
+            }}
+          />
+          <DecisionPanel
+            decision={decision}
+            history={decisionHistory}
+            actionsAvailable={actionsAvailable && typeof onTag === 'function'}
+            onEditMute={() => {
+              setFocusMute(true);
+              setContextEditorOpen(true);
+            }}
+          />
+        </>
+      )}
 
       <section aria-labelledby="labels-heading">
         <h2 id="labels-heading">Operator context</h2>
@@ -209,14 +269,139 @@ export default function SourceDrilldown({
   );
 }
 
+export function normalizeSourceContext(tagsText, noteText, mutedUntilText) {
+  const tags = [
+    ...new Set(
+      tagsText
+        .split(',')
+        .map((tag) => tag.trim().toLowerCase())
+        .filter((tag) => tag !== ''),
+    ),
+  ];
+  if (tags.length > 16) {
+    return { error: 'Use no more than 16 tags.' };
+  }
+  if (noteText.length > 1000) {
+    return { error: 'Keep the note to 1,000 characters or fewer.' };
+  }
+  const note = noteText.trim();
+  const mutedUntil = normalizedMuteTimestamp(mutedUntilText);
+  if (mutedUntil === undefined) {
+    return { error: 'Choose a valid mute end time or clear the field.' };
+  }
+  return {
+    patch: { tags, note: note === '' ? null : note, mutedUntil },
+  };
+}
+
+export function SourceContextEditor({
+  decision,
+  focusMute,
+  hidden = false,
+  onSave,
+  onCancel,
+}) {
+  const [tagsText, setTagsText] = useState(decision.tags.join(', '));
+  const [noteText, setNoteText] = useState(decision.note ?? '');
+  const [mutedUntilText, setMutedUntilText] = useState(
+    localDateTime(decision.mutedUntil),
+  );
+  const [error, setError] = useState(null);
+  const muteInput = useRef(null);
+
+  useEffect(() => {
+    if (focusMute) muteInput.current?.focus();
+  }, [focusMute]);
+
+  function submit(event) {
+    event.preventDefault();
+    const normalized = normalizeSourceContext(
+      tagsText,
+      noteText,
+      mutedUntilText,
+    );
+    if (normalized.error !== undefined) {
+      setError(normalized.error);
+      return;
+    }
+    setError(null);
+    onSave(normalized.patch);
+  }
+
+  return (
+    <Panel
+      as="form"
+      id="source-context-editor"
+      aria-labelledby="source-context-editor-heading"
+      hidden={hidden}
+      onSubmit={submit}
+    >
+      <h2 id="source-context-editor-heading">Tag or annotate this source</h2>
+      <TextField
+        label="Tags"
+        name="source-tags"
+        value={tagsText}
+        onChange={(event) => setTagsText(event.currentTarget.value)}
+        hint="Comma-separated. Tags are saved lowercase and deduplicated; maximum 16."
+        autoComplete="off"
+      />
+      <TextField
+        ref={muteInput}
+        label="Mute alerts until"
+        name="source-muted-until"
+        type="datetime-local"
+        value={mutedUntilText}
+        onChange={(event) => setMutedUntilText(event.currentTarget.value)}
+        hint="Leave blank for not muted. Muting suppresses alerts, never source data."
+      />
+      <Button intent="ghost" onClick={() => setMutedUntilText('')}>
+        Clear mute
+      </Button>
+      <TextField
+        label="Operator note"
+        name="source-note"
+        value={noteText}
+        maxLength={1000}
+        onChange={(event) => setNoteText(event.currentTarget.value)}
+        hint={`${String(noteText.length)} of 1,000 characters.`}
+        autoComplete="off"
+      />
+      {error === null ? null : (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      <Button type="submit">Save context</Button>{' '}
+      <Button intent="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
+    </Panel>
+  );
+}
+
+function localDateTime(value) {
+  if (value === null) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+function normalizedMuteTimestamp(value) {
+  if (value === '') return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 function ForwardingPanel({
   forwarding,
   sourceIp,
   actionsAvailable,
+  decision,
   onDecision,
 }) {
   return (
-    <section className="panel" aria-labelledby="forwarding-heading">
+    <Panel aria-labelledby="forwarding-heading">
       <p className="eyebrow">Heuristic, not certainty</p>
       <h2 id="forwarding-heading">{forwardingLabel(forwarding.label)}</h2>
       <p>
@@ -233,22 +418,94 @@ function ForwardingPanel({
         Likely forwarded: {forwarding.likelyForwardedMessages} messages. Likely
         unauthorised: {forwarding.likelyUnauthorisedMessages} messages.
       </p>
-      <button
-        type="button"
-        disabled={!actionsAvailable}
-        onClick={() => onDecision?.(sourceIp, 'confirm-forwarding')}
+      <Button
+        intent="secondary"
+        disabled={
+          !actionsAvailable ||
+          typeof onDecision !== 'function' ||
+          decision === null ||
+          decision.forwardingVerdict === 'confirmed'
+        }
+        onClick={() => onDecision?.(sourceIp, 'confirmed')}
       >
         Confirm classification
-      </button>{' '}
-      <button
-        type="button"
-        disabled={!actionsAvailable}
-        onClick={() => onDecision?.(sourceIp, 'reject-forwarding')}
+      </Button>{' '}
+      <Button
+        intent="secondary"
+        disabled={
+          !actionsAvailable ||
+          typeof onDecision !== 'function' ||
+          decision === null ||
+          decision.forwardingVerdict === 'rejected'
+        }
+        onClick={() => onDecision?.(sourceIp, 'rejected')}
       >
         Reject classification
-      </button>
-    </section>
+      </Button>
+    </Panel>
   );
+}
+
+function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
+  const neverReviewed = decision.decidedAt === null;
+  return (
+    <Panel aria-labelledby="source-decision-heading">
+      <h2 id="source-decision-heading">Operator decision</h2>
+      <p>
+        <StatusPill tone={decisionTone(decision.decision)}>
+          {decisionLabel(decision.decision)}
+        </StatusPill>
+        {neverReviewed
+          ? ' Never reviewed.'
+          : ` Decided ${decision.decidedAt} by ${decision.decidedBy}.`}
+      </p>
+      <p>
+        Tags: {decision.tags.length === 0 ? 'None' : decision.tags.join(', ')}
+        {' · '}Note: {decision.note ?? 'None'}
+      </p>
+      <p>
+        Alert mute:{' '}
+        {decision.mutedUntil === null
+          ? 'Not muted'
+          : `Muted until ${decision.mutedUntil}`}
+      </p>
+      <Button intent="ghost" disabled={!actionsAvailable} onClick={onEditMute}>
+        Set alert mute
+      </Button>
+      <h3>Decision history</h3>
+      {history.length === 0 ? (
+        <p>No operator decision has been recorded.</p>
+      ) : (
+        <ol>
+          {history.map((entry) => (
+            <li key={`${entry.at}:${entry.by}`}>
+              {entry.at} · {entry.by} · {decisionLabel(entry.fromDecision)} to{' '}
+              {decisionLabel(entry.toDecision)}
+              {entry.tagsAdded.length > 0
+                ? ` · tags added: ${entry.tagsAdded.join(', ')}`
+                : ''}
+              {entry.tagsRemoved.length > 0
+                ? ` · tags removed: ${entry.tagsRemoved.join(', ')}`
+                : ''}
+              {entry.noteChanged ? ' · note changed' : ''}
+            </li>
+          ))}
+        </ol>
+      )}
+    </Panel>
+  );
+}
+
+function decisionLabel(decision) {
+  if (decision === 'third-party') return 'Third-party';
+  if (decision === 'unauthorized') return 'Unauthorised';
+  return `${decision.slice(0, 1).toUpperCase()}${decision.slice(1)}`;
+}
+
+function decisionTone(decision) {
+  if (decision === 'approved' || decision === 'third-party') return 'success';
+  if (decision === 'unauthorized') return 'ember';
+  return 'neutral';
 }
 
 function formatBoolean(value) {

@@ -1,0 +1,124 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+
+import { loadOverview } from '../../src/client/overview.jsx';
+import Overview from '../../src/features/overview/overview.jsx';
+
+const overview = {
+  monitoredDomains: 2,
+  messageVolume: 1200,
+  alignedPassRate: 98.4,
+  sendingSources: 12,
+  attention: [
+    {
+      policyDomain: 'example.com',
+      state: 'could-not-check',
+      status: 'unverifiable',
+      stale: false,
+      observedAt: '2026-08-19T12:00:00.000Z',
+      actionNeededCount: 0,
+      uncheckedCount: 1,
+      href: '/domains/example.com',
+    },
+  ],
+  recentActivity: [
+    {
+      id: 'alert-1',
+      kind: 'alert',
+      title: 'New sender detected',
+      detail: 'example.com',
+      occurredAt: '2026-08-19T12:00:00.000Z',
+      href: '/alerts',
+      tone: 'info',
+    },
+  ],
+};
+
+describe('overview client', () => {
+  it('loads the authenticated overview envelope', async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        globalThis.Response.json({
+          apiVersion: 'v1',
+          status: 'ok',
+          data: { overview },
+        }),
+      ),
+    );
+
+    await expect(loadOverview(request)).resolves.toEqual(overview);
+    expect(request).toHaveBeenCalledWith('/api/v1/overview', {
+      headers: { accept: 'application/json' },
+    });
+  });
+
+  it('rejects a response whose nested alignment shape is incomplete', async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        globalThis.Response.json({
+          apiVersion: 'v1',
+          status: 'ok',
+          data: {
+            overview: {
+              ...overview,
+              attention: [{ ...overview.attention[0], stale: 'no' }],
+            },
+          },
+        }),
+      ),
+    );
+
+    await expect(loadOverview(request)).rejects.toThrow(
+      'The request failed with 200.',
+    );
+  });
+
+  it('renders stats, distinct attention state, activity and their links', () => {
+    const html = renderToStaticMarkup(createElement(Overview, { overview }));
+
+    expect(html).toContain('Messages observed (30d)');
+    expect(html).toContain('1,200');
+    expect(html).toContain('Could not check');
+    expect(html).toContain('href="/domains/example.com"');
+    expect(html).toContain('href="/alerts"');
+    expect(html).toContain('19/08/2026, 12:00:00 UTC');
+  });
+
+  it('renders an unknown attention state neutrally instead of throwing', () => {
+    const html = renderToStaticMarkup(
+      createElement(Overview, {
+        overview: {
+          ...overview,
+          attention: [
+            {
+              ...overview.attention[0],
+              state: 'future-state',
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(html).toContain('Unknown state');
+    expect(html).toContain('status-pill-neutral');
+    expect(html).toContain('href="/domains/example.com"');
+  });
+
+  it('renders the first-run route instead of an empty stat grid', () => {
+    const html = renderToStaticMarkup(
+      createElement(Overview, {
+        overview: {
+          ...overview,
+          monitoredDomains: 0,
+          attention: [],
+          recentActivity: [],
+        },
+      }),
+    );
+
+    expect(html).toContain('Start by adding a monitored domain');
+    expect(html).toContain('href="/domains/new"');
+    expect(html).not.toContain('Domains monitored');
+  });
+});

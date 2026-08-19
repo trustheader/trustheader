@@ -1,5 +1,7 @@
 import { createElement as h, type ReactElement } from 'react';
 
+// @ts-expect-error -- Client design-system components are authored in JSX.
+import { EmptyState, Panel, StatCard } from '../../client/design-system.jsx';
 import type { TlsRptAnalytics } from './analytics-model';
 
 export interface TlsRptAnalyticsViewProps {
@@ -11,11 +13,13 @@ export function TlsRptAnalyticsView({
 }: TlsRptAnalyticsViewProps): ReactElement {
   if (analytics.timeSeries.length === 0) {
     return h(
-      'section',
-      { className: 'empty-state', 'aria-labelledby': 'tls-rpt-heading' },
-      h('h1', { id: 'tls-rpt-heading' }, 'Reported TLS delivery'),
-      h('p', null, 'No TLS delivery reports were received in this range.'),
-      h('p', null, 'Missing coverage is not evidence that delivery succeeded.'),
+      EmptyState,
+      { title: 'No TLS delivery reports were received in this range' },
+      h(
+        'p',
+        null,
+        'Coverage is voluntary. Missing coverage is not evidence that delivery succeeded.',
+      ),
       h(
         'p',
         null,
@@ -41,28 +45,42 @@ export function TlsRptAnalyticsView({
     h(
       'section',
       { className: 'state-grid', 'aria-label': 'TLS delivery totals' },
-      metric(
-        'Successful sessions',
-        formatCount(analytics.totals.successfulSessions),
-        'state-waiting',
-      ),
-      metric(
-        'Failed sessions',
-        formatCount(analytics.totals.failedSessions),
-        'state-problem',
-      ),
-      metric('Reporting senders', formatCount(analytics.reporters.length)),
+      h(StatCard, {
+        label: 'Successful sessions',
+        value: formatCount(analytics.totals.successfulSessions),
+      }),
+      h(StatCard, {
+        label: 'Failed sessions',
+        value: formatCount(analytics.totals.failedSessions),
+        tone: analytics.totals.failedSessions > 0 ? 'ember' : 'neutral',
+      }),
+      h(StatCard, {
+        label: 'Reporting senders',
+        value: formatCount(analytics.reporters.length),
+      }),
     ),
     h(
-      'section',
+      Panel,
       {
+        variant: 'flush',
         className: 'state-section',
         'aria-labelledby': 'tls-over-time-heading',
       },
       h(
         'h2',
-        { id: 'tls-over-time-heading' },
+        {
+          id: 'tls-over-time-heading',
+          style: { padding: '1.1rem 1.25rem 0' },
+        },
         'Policy-wide submitted sessions over time',
+      ),
+      h(
+        'p',
+        {
+          role: 'note',
+          style: { padding: '0 1.25rem', color: 'var(--color-ink-faint)' },
+        },
+        'Successful and failed session totals are reported for the policy as a whole and cannot be attributed to an individual MX host. Policy MX targets describe the policy that was evaluated, not where a session landed.',
       ),
       h(
         'div',
@@ -93,14 +111,20 @@ export function TlsRptAnalyticsView({
               h(
                 'tr',
                 {
-                  key: `${String(point.periodStart)}:${String(point.periodEnd)}:${point.mxHost ?? ''}`,
+                  key: `${String(point.periodStart)}:${String(point.periodEnd)}:${point.policyMxTargets.join(',')}`,
                 },
                 h(
                   'th',
                   { scope: 'row' },
                   formatPeriod(point.periodStart, point.periodEnd),
                 ),
-                h('td', null, point.mxHost ?? 'Not reported'),
+                h(
+                  'td',
+                  null,
+                  point.policyMxTargets.length === 0
+                    ? 'Not reported'
+                    : point.policyMxTargets.join(', '),
+                ),
                 h('td', null, formatCount(point.successfulSessions)),
                 h('td', null, formatCount(point.failedSessions)),
                 h(
@@ -115,8 +139,12 @@ export function TlsRptAnalyticsView({
       ),
     ),
     h(
-      'section',
-      { className: 'state-section', 'aria-labelledby': 'tls-failures-heading' },
+      Panel,
+      {
+        variant: 'flush',
+        className: 'state-section',
+        'aria-labelledby': 'tls-failures-heading',
+      },
       h('h2', { id: 'tls-failures-heading' }, 'Failure explanations'),
       analytics.failureTypes.length === 0
         ? h(
@@ -149,12 +177,17 @@ export function TlsRptAnalyticsView({
           ),
     ),
     h(
-      'section',
+      Panel,
       {
         className: 'state-section',
         'aria-labelledby': 'tls-failing-mx-heading',
       },
       h('h2', { id: 'tls-failing-mx-heading' }, 'Failing MX hosts'),
+      h(
+        'p',
+        { role: 'note', className: 'muted' },
+        'MX host rankings use failure details only. Successful sessions are never allocated to these hosts.',
+      ),
       analytics.failingMxHosts.length === 0
         ? h(
             'p',
@@ -175,8 +208,9 @@ export function TlsRptAnalyticsView({
           ),
     ),
     h(
-      'section',
+      Panel,
       {
+        variant: 'flush',
         className: 'state-section',
         'aria-labelledby': 'tls-reporters-heading',
       },
@@ -225,15 +259,6 @@ export function TlsRptAnalyticsView({
         ),
       ),
     ),
-  );
-}
-
-function metric(label: string, value: string, stateClass = ''): ReactElement {
-  return h(
-    'section',
-    { className: `state-card ${stateClass}`.trim() },
-    h('p', { className: 'state-label' }, label),
-    h('p', null, h('strong', null, value)),
   );
 }
 

@@ -1,4 +1,5 @@
 import { parseAlertRuleConfig } from '../alerting/engine';
+import { isValidAlertChannelTarget } from '../alerting/channel-target';
 import type {
   AlertDeliveryAttempt,
   AlertHistoryEntry,
@@ -272,6 +273,8 @@ export function createAlertApiStore(
       const attempt = await testDelivery.test(tenant, channel);
       if (
         attempt.channelId !== channel.channelId ||
+        attempt.eventId !== null ||
+        attempt.digestId !== null ||
         attempt.detail?.includes(channel.target) === true
       ) {
         throw new Error('alert test delivery returned an invalid attempt');
@@ -288,7 +291,8 @@ export function createAlertApiStore(
       const pageSize = boundedLimit(limit);
       const rows = await database.all({
         sql: `
-          SELECT tenant_id, digest_id, period_start, period_end, state
+          SELECT
+            tenant_id, digest_id, channel_id, period_start, period_end, state
           FROM alert_digest
           WHERE tenant_id = ?
           ORDER BY period_end DESC, digest_id DESC
@@ -302,7 +306,7 @@ export function createAlertApiStore(
       const digestIds = digests.map((digest) => digest.digestId);
       const memberRows = await database.all({
         sql: `
-          SELECT tenant_id, digest_id, event_id
+          SELECT tenant_id, digest_id, event_id, channel_id
           FROM alert_digest_member
           WHERE tenant_id = ? AND digest_id IN (${placeholders})
           ORDER BY digest_id, event_id
@@ -325,6 +329,10 @@ export function createAlertApiStore(
         assertTenantRow(row, tenant, 'alert digest member');
         if (
           typeof row.digest_id !== 'string' ||
+          typeof row.channel_id !== 'string' ||
+          row.channel_id !==
+            digests.find((digest) => digest.digestId === row.digest_id)
+              ?.channelId ||
           !positiveInteger(row.event_id)
         ) {
           throw new Error('alert digest member query returned an invalid row');
@@ -469,6 +477,8 @@ function digestFromRow(
   if (
     typeof row.digest_id !== 'string' ||
     row.digest_id.trim() === '' ||
+    typeof row.channel_id !== 'string' ||
+    row.channel_id.trim() === '' ||
     typeof row.period_start !== 'string' ||
     typeof row.period_end !== 'string' ||
     (row.state !== 'pending' &&
@@ -479,6 +489,7 @@ function digestFromRow(
   }
   return {
     digestId: row.digest_id,
+    channelId: row.channel_id,
     periodStart: row.period_start,
     periodEnd: row.period_end,
     eventIds: [],
@@ -503,7 +514,7 @@ function attemptFromRow(
     !isAttemptOutcome(row.outcome) ||
     !nullableStatusCode(row.status_code) ||
     !nullableString(row.detail) ||
-    (row.event_id === null) === (row.digest_id === null)
+    (row.event_id !== null && row.digest_id !== null)
   ) {
     throw new Error('alert delivery attempt query returned an invalid row');
   }
@@ -524,40 +535,20 @@ function validNewChannel(channel: NewAlertChannel): void {
   if (
     !validChannelId(channel.channelId) ||
     !isChannelKind(channel.kind) ||
-    !validTarget(channel.kind, channel.target)
+    !isValidAlertChannelTarget(channel.kind, channel.target)
   ) {
     throw new Error('alert channel is invalid');
   }
 }
 
 function targetPreview(kind: AlertChannelKind, target: string): string {
-  if (!validTarget(kind, target)) {
+  if (!isValidAlertChannelTarget(kind, target)) {
     throw new Error('alert channel target is invalid');
   }
   if (kind === 'email') {
     return `••••••••@${target.slice(target.lastIndexOf('@') + 1)}`;
   }
   return `${new URL(target).origin}/••••••••`;
-}
-
-function validTarget(kind: AlertChannelKind, target: string): boolean {
-  if (target.trim() !== target || target === '' || target.length > 2048) {
-    return false;
-  }
-  if (kind === 'email') {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(target);
-  }
-  try {
-    const url = new URL(target);
-    return (
-      url.protocol === 'https:' &&
-      url.username === '' &&
-      url.password === '' &&
-      url.hash === ''
-    );
-  } catch {
-    return false;
-  }
 }
 
 function severityFromConfig(source: string): AlertSeverity {

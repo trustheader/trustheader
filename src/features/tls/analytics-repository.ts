@@ -20,7 +20,7 @@ const timeSeriesSql = `
     r.tenant_id,
     r.period_start,
     r.period_end,
-    p.mx_host,
+    p.mx_host AS policy_mx_targets,
     SUM(p.success_count) AS successful_sessions,
     SUM(p.failure_count) AS failed_sessions
   FROM report AS r
@@ -189,7 +189,7 @@ function timePointFromRow(value: unknown, tenantId: string): TlsRptTimePoint {
   return {
     periodStart: nonnegativeInteger(row.period_start, 'period_start'),
     periodEnd: nonnegativeInteger(row.period_end, 'period_end'),
-    mxHost: nullableString(row.mx_host, 'mx_host'),
+    policyMxTargets: policyMxTargets(row.policy_mx_targets),
     successfulSessions: nonnegativeInteger(
       row.successful_sessions,
       'successful_sessions',
@@ -273,9 +273,16 @@ function nonemptyString(value: unknown, field: string): string {
   return value;
 }
 
-function nullableString(value: unknown, field: string): string | null {
-  if (value === null) return null;
-  return nonemptyString(value, field);
+function policyMxTargets(value: unknown): readonly string[] {
+  if (value === null) return Object.freeze([]);
+  const targets = nonemptyString(value, 'policy_mx_targets')
+    .split(',')
+    .map((target) => target.trim().toLowerCase())
+    .filter((target) => target !== '');
+  if (targets.length === 0) {
+    throw new Error('TLS-RPT analytics returned invalid policy_mx_targets');
+  }
+  return Object.freeze([...new Set(targets)]);
 }
 
 function nonnegativeInteger(value: unknown, field: string): number {

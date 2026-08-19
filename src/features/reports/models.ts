@@ -156,6 +156,26 @@ export interface ReportArchiveReference {
   readonly r2Key: string;
 }
 
+export interface ReportAuthenticity {
+  readonly envelopeFrom: string;
+  readonly spfAligned: boolean | null;
+  readonly dkimAligned: boolean | null;
+  readonly assessedAt: string | null;
+  readonly detail: string | null;
+}
+
+export interface ReportEvidence {
+  readonly reportId: number;
+  readonly objectKey: string;
+  readonly receivedAt: string;
+  readonly rawSize: number;
+  readonly sha256: string;
+  readonly detectedFormat: ReportType;
+  readonly schemaGeneration: string;
+  readonly warnings: readonly ParseWarning[];
+  readonly authenticity: ReportAuthenticity;
+}
+
 export type MinimizedField =
   | { readonly state: 'retained'; readonly value: string }
   | { readonly state: 'redacted'; readonly reason: string }
@@ -208,4 +228,11 @@ export interface ReportsFeatureRepository {
     tenantId: string,
     reportId: number,
   ): Promise<ReportArchiveReference | null>;
+}
+
+export interface ReportEvidenceRepository {
+  findReportEvidence(
+    tenantId: string,
+    reportId: number,
+  ): Promise<ReportEvidence | null>;
 }

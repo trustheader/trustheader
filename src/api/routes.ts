@@ -27,20 +27,34 @@ import type {
   ReportListQuery,
 } from './repository';
 import {
+  handleReportArchiveRequest,
   handleReportImportRequest,
   REPORT_IMPORT_PATH,
   REPORT_REPROCESS_PATH,
   type ReportImportDependencies,
 } from './report-import';
+import type { ArchiveBucket } from '../storage/archive';
 import {
   handleAlertsRequest,
   isAlertsPath,
   type AlertApiStore,
 } from './alerts';
+import {
+  handleSourceDecisionRequest,
+  isSourceDecisionPath,
+} from './source-decisions';
+import {
+  handleOverviewRequest,
+  OVERVIEW_PATH,
+  type OverviewHandlerDependencies,
+} from './overview';
 
 export const API_V1_ROUTES = [
+  { method: 'GET', path: '/api/v1/overview' },
   { method: 'GET', path: '/api/v1/reports' },
   { method: 'GET', path: '/api/v1/reports/:reportId' },
+  { method: 'GET', path: '/api/v1/reports/:reportId/raw' },
+  { method: 'GET', path: '/api/v1/reports/:reportId/evidence' },
   { method: 'POST', path: '/api/v1/reports/import' },
   { method: 'POST', path: '/api/v1/reports/reprocess' },
   { method: 'POST', path: '/api/v1/assessments' },
@@ -51,6 +65,9 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/assessment-surface' },
   { method: 'GET', path: '/api/v1/sources' },
   { method: 'GET', path: '/api/v1/sources/:sourceIp' },
+  { method: 'PATCH', path: '/api/v1/sources/:sourceIp' },
+  { method: 'POST', path: '/api/v1/sources/decisions' },
+  { method: 'GET', path: '/api/v1/sources/:sourceIp/history' },
   { method: 'GET', path: '/api/v1/sources/:sourceIp/observations' },
   { method: 'GET', path: '/api/v1/tls' },
   { method: 'GET', path: '/api/v1/domains' },
@@ -77,6 +94,10 @@ export interface ApiHandlerDependencies
   extends
     ProductSurfaceDependencies,
     Omit<
+      OverviewHandlerDependencies,
+      'accessEnvironment' | 'accessVerification' | 'tenantId'
+    >,
+    Omit<
       DomainHandlerDependencies,
       'accessEnvironment' | 'accessVerification' | 'tenantId'
     > {
@@ -92,6 +113,7 @@ export interface ApiHandlerDependencies
     'accessEnvironment' | 'accessVerification' | 'tenantId'
   >;
   readonly alerts?: AlertApiStore;
+  readonly archive?: ArchiveBucket;
 }
 
 const reportsPath = '/api/v1/reports';
@@ -118,6 +140,9 @@ export async function routeApiV1Request(
   if (isAlertsPath(pathname)) {
     return handleAlertsRequest(request, dependencies);
   }
+  if (pathname === OVERVIEW_PATH) {
+    return handleOverviewRequest(request, dependencies);
+  }
   if (pathname === REPORT_IMPORT_PATH || pathname === REPORT_REPROCESS_PATH) {
     if (dependencies.reportImport === undefined) {
       return apiError(
@@ -133,6 +158,29 @@ export async function routeApiV1Request(
       ...dependencies.reportImport,
     });
   }
+  if (/^\/api\/v1\/reports\/[^/]+\/(?:raw|evidence)$/u.test(pathname)) {
+    if (
+      dependencies.archive === undefined ||
+      dependencies.reportSurfaces === undefined ||
+      dependencies.reportEvidence === undefined
+    ) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    return handleReportArchiveRequest(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      tenantId: dependencies.tenantId,
+      reports: {
+        ...dependencies.reportSurfaces,
+        ...dependencies.reportEvidence,
+      },
+      archive: dependencies.archive,
+    });
+  }
   if (pathname === reportsPath) {
     return handleListReports(request, dependencies);
   }
@@ -144,6 +192,9 @@ export async function routeApiV1Request(
   }
   if (pathname === assessmentSurfacePath) {
     return handleAssessmentSurface(request, dependencies);
+  }
+  if (isSourceDecisionPath(pathname, request.method)) {
+    return handleSourceDecisionRequest(request, dependencies);
   }
   if (pathname === sourcesPath) {
     return handleSourceCollection(request, dependencies);

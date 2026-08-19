@@ -85,6 +85,11 @@ describe('TLS-RPT analytics repository', () => {
       failedSessions: 45,
     });
     expect(analytics.timeSeries).toHaveLength(3);
+    expect(analytics.timeSeries[0]).toMatchObject({
+      policyMxTargets: ['mx-a.invalid', 'mx-b.invalid'],
+      successfulSessions: 90,
+      failedSessions: 10,
+    });
     expect(analytics.failingMxHosts).toEqual([
       {
         rank: 1,
@@ -228,7 +233,7 @@ function trendRow(
     tenant_id: tenantId,
     period_start: periodStart,
     period_end: periodEnd,
-    mx_host: mxHost,
+    policy_mx_targets: mxHost,
     successful_sessions: successfulSessions,
     failed_sessions: failedSessions,
   };

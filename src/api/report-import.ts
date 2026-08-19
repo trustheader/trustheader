@@ -11,6 +11,10 @@ import { disambiguateReport } from '../ingest/decode';
 import { reportAddressFor } from '../domains/records';
 import type { IngestMode } from '../ingest/addressing';
 import type { MonitoredDomainStore } from '../data/domains';
+import type {
+  ReportEvidenceRepository,
+  ReportsFeatureRepository,
+} from '../features/reports/models';
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
@@ -21,6 +25,9 @@ import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
 
 export const REPORT_IMPORT_PATH = '/api/v1/reports/import';
 export const REPORT_REPROCESS_PATH = '/api/v1/reports/reprocess';
+export const REPORT_RAW_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/raw$/u;
+export const REPORT_EVIDENCE_PATH_PATTERN =
+  /^\/api\/v1\/reports\/([^/]+)\/evidence$/u;
 const OPERATOR_UPLOAD_FROM = 'operator-upload@invalid';
 const archiveKeyPattern =
   /^raw\/(dmarc-aggregate|dmarc-failure|tlsrpt|unknown)\/(\d{4}-\d{2}-\d{2})\/([0-9A-HJKMNP-TV-Z]{26})\.(gz|zip|xml|json|eml)$/u;
@@ -47,6 +54,108 @@ export interface ReportImportDependencies {
   readonly keyGenerator?: (input: ArchiveKeyInput) => string;
   readonly fixedLengthStreamFactory?: FixedLengthStreamFactory;
   readonly archivePayload?: (input: ArchiveRawInput) => Promise<ArchivedRaw>;
+}
+
+export interface ReportArchiveDependencies {
+  readonly accessEnvironment: AccessEnvironment;
+  readonly accessVerification: AccessVerificationOptions;
+  readonly tenantId: string;
+  readonly reports: ReportsFeatureRepository & ReportEvidenceRepository;
+  readonly archive: ArchiveBucket;
+}
+
+export async function handleReportArchiveRequest(
+  request: Request,
+  dependencies: ReportArchiveDependencies,
+): Promise<Response> {
+  try {
+    await authenticateAccessRequest(
+      request,
+      dependencies.accessEnvironment,
+      dependencies.accessVerification,
+    );
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
+  if (request.method !== 'GET') {
+    return apiError(405, 'method-not-allowed', 'Method not allowed', {
+      allow: 'GET',
+    });
+  }
+  const url = new URL(request.url);
+  if ([...url.searchParams].length !== 0 || request.body !== null) {
+    return invalidRequest();
+  }
+  const rawMatch = REPORT_RAW_PATH_PATTERN.exec(url.pathname);
+  const evidenceMatch = REPORT_EVIDENCE_PATH_PATTERN.exec(url.pathname);
+  if (rawMatch === null && evidenceMatch === null) {
+    return apiError(404, 'route-not-found', 'API route not found');
+  }
+  const reportId = pathReportId((rawMatch ?? evidenceMatch)?.[1]);
+  if (reportId === null) return invalidRequest();
+  return rawMatch === null
+    ? reportEvidence(dependencies, reportId)
+    : rawReport(dependencies, reportId);
+}
+
+async function rawReport(
+  dependencies: ReportArchiveDependencies,
+  reportId: number,
+): Promise<Response> {
+  let reference;
+  try {
+    reference = await dependencies.reports.findReportArchiveReference(
+      dependencies.tenantId,
+      reportId,
+    );
+  } catch {
+    return internalError();
+  }
+  if (reference === null) return reportResourceNotFound();
+  let archived: Awaited<ReturnType<ArchiveBucket['get']>>;
+  try {
+    archived = await dependencies.archive.get(reference.r2Key);
+  } catch {
+    return internalError();
+  }
+  if (archived === null) return reportResourceNotFound();
+  return new Response(archived.body, {
+    status: 200,
+    headers: {
+      'cache-control': 'no-store',
+      'content-disposition': `attachment; filename="report-${String(reportId)}.bin"`,
+      'content-type': 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
+
+async function reportEvidence(
+  dependencies: ReportArchiveDependencies,
+  reportId: number,
+): Promise<Response> {
+  let evidence;
+  try {
+    evidence = await dependencies.reports.findReportEvidence(
+      dependencies.tenantId,
+      reportId,
+    );
+  } catch {
+    return internalError();
+  }
+  return evidence === null
+    ? reportResourceNotFound()
+    : apiSuccess({ evidence });
+}
+
+function pathReportId(value: string | undefined): number | null {
+  if (value === undefined || !/^[1-9][0-9]*$/u.test(value)) return null;
+  const reportId = Number(value);
+  return Number.isSafeInteger(reportId) ? reportId : null;
+}
+
+function reportResourceNotFound(): Response {
+  return apiError(404, 'resource-not-found', 'Report archive not found');
 }
 
 export async function handleReportImportRequest(

@@ -227,7 +227,7 @@ describe('reports feature repository', () => {
     );
   });
 
-  it('marks unavailable warning, authenticity and download data honestly', async () => {
+  it('marks legacy warning and authenticity data unavailable while keeping raw retrieval reachable', async () => {
     const repository = createD1ReportsFeatureRepository(
       database(
         [
@@ -243,8 +243,17 @@ describe('reports feature repository', () => {
               received_at: '2026-08-18T00:00:00.000Z',
               record_count: 2,
               r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+              schema_generation: 'rfc9990',
+              raw_size: null,
+              sha256: null,
+              authenticity_envelope_from: null,
+              authenticity_spf_aligned: null,
+              authenticity_dkim_aligned: null,
+              authenticity_assessed_at: null,
+              authenticity_detail: null,
             },
           ],
+          [],
         ],
         [],
       ),
@@ -257,10 +266,76 @@ describe('reports feature repository', () => {
 
     expect(report?.warnings.state).toBe('unavailable');
     expect(report?.authenticity.state).toBe('unknown');
-    expect(report?.archive.state).toBe('unavailable');
+    expect(report?.archive.state).toBe('available');
+    expect(report?.archive.downloadHref).toBe('/api/v1/reports/12/raw');
     expect(report?.archive.objectKey).toBe(
       'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
     );
+  });
+
+  it('renders persisted warnings and receipt-time authenticity without recomputing them', async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: 'tenant-a',
+              id: 12,
+              report_type: 'dmarc-aggregate',
+              reporter_org: 'Example receiver',
+              policy_domain: 'example.invalid',
+              period_start: 1_787_011_200,
+              period_end: 1_787_097_600,
+              received_at: '2026-08-18T00:00:00.000Z',
+              record_count: 2,
+              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+              schema_generation: 'rfc9990',
+              raw_size: 321,
+              sha256: 'a'.repeat(64),
+              authenticity_envelope_from: 'receiver@example.invalid',
+              authenticity_spf_aligned: 1,
+              authenticity_dkim_aligned: null,
+              authenticity_assessed_at: '2026-08-18T00:00:01.000Z',
+              authenticity_detail: 'SPF aligned at receipt.',
+            },
+          ],
+          [
+            {
+              tenant_id: 'tenant-a',
+              report_id: 12,
+              warning_index: 0,
+              code: 'unknown-enum',
+              path: 'feedback.record[0]',
+              message: 'An unknown value was retained.',
+            },
+          ],
+        ],
+        captures,
+      ),
+    );
+
+    const [report] = await repository.listReportBrowserItems('tenant-a', {
+      policyDomain: 'example.invalid',
+      limit: 25,
+    });
+
+    expect(report).toMatchObject({
+      warnings: {
+        state: 'recorded',
+        items: [{ code: 'unknown-enum', path: 'feedback.record[0]' }],
+      },
+      authenticity: {
+        state: 'unknown',
+        label: 'Observed at receipt',
+        detail: 'SPF aligned at receipt.',
+      },
+      archive: {
+        state: 'available',
+        downloadHref: '/api/v1/reports/12/raw',
+      },
+    });
+    expect(captures[1]?.bindings).toEqual(['tenant-a', 12]);
   });
 
   it('resolves a raw archive key only through a tenant-scoped report lookup', async () => {
@@ -289,6 +364,88 @@ describe('reports feature repository', () => {
       r2Key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
     });
     expect(captures[0]?.bindings).toEqual(['tenant-a', 12]);
+  });
+
+  it('returns field-complete stored evidence through a tenant-first lookup', async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: 'tenant-a',
+              id: 12,
+              report_type: 'dmarc-aggregate',
+              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+              received_at: '2026-08-18T00:00:00.000Z',
+              schema_generation: 'rfc9990',
+              raw_size: 321,
+              sha256: 'a'.repeat(64),
+              authenticity_envelope_from: 'receiver@example.invalid',
+              authenticity_spf_aligned: null,
+              authenticity_dkim_aligned: null,
+              authenticity_assessed_at: null,
+              authenticity_detail: null,
+            },
+          ],
+          [],
+        ],
+        captures,
+      ),
+    );
+
+    await expect(
+      repository.findReportEvidence('tenant-a', 12),
+    ).resolves.toEqual({
+      reportId: 12,
+      objectKey: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+      receivedAt: '2026-08-18T00:00:00.000Z',
+      rawSize: 321,
+      sha256: 'a'.repeat(64),
+      detectedFormat: 'dmarc-aggregate',
+      schemaGeneration: 'rfc9990',
+      warnings: [],
+      authenticity: {
+        envelopeFrom: 'receiver@example.invalid',
+        spfAligned: null,
+        dkimAligned: null,
+        assessedAt: null,
+        detail: null,
+      },
+    });
+    expect(captures[0]?.bindings).toEqual(['tenant-a', 12]);
+    expect(captures[1]?.bindings).toEqual(['tenant-a', 12]);
+  });
+
+  it('does not fabricate evidence for a pre-migration report', async () => {
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: 'tenant-a',
+              id: 12,
+              report_type: 'dmarc-aggregate',
+              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+              received_at: '2026-08-18T00:00:00.000Z',
+              schema_generation: 'rfc9990',
+              raw_size: null,
+              sha256: null,
+              authenticity_envelope_from: null,
+              authenticity_spf_aligned: null,
+              authenticity_dkim_aligned: null,
+              authenticity_assessed_at: null,
+              authenticity_detail: null,
+            },
+          ],
+        ],
+        [],
+      ),
+    );
+
+    await expect(
+      repository.findReportEvidence('tenant-a', 12),
+    ).resolves.toBeNull();
   });
 
   it('exposes the retained archive key on tenant-scoped triage items', async () => {

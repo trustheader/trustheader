@@ -6,7 +6,10 @@ import {
   assessForwarding,
   presentOverrideReason,
 } from '../../../src/features/sources/model';
-import SourceDrilldown from '../../../src/features/sources/source-drilldown.jsx';
+import SourceDrilldown, {
+  normalizeSourceContext,
+  SourceContextEditor,
+} from '../../../src/features/sources/source-drilldown.jsx';
 import SourceInventory from '../../../src/features/sources/source-inventory.jsx';
 
 describe('source inventory component', () => {
@@ -41,9 +44,85 @@ describe('source inventory component', () => {
     expect(markup).toContain('Showing the first 100 sources');
     expect(markup).toContain('inventory is truncated');
   });
+
+  it('renders bounded bulk decision controls when selection is wired', () => {
+    const markup = renderToStaticMarkup(
+      createElement(SourceInventory, {
+        sources: [source('192.0.2.1', 64_500, 'Example Network', 20)],
+        selectedSourceIps: ['192.0.2.1'],
+        onSelectionChange: vi.fn(),
+        onBulkDecision: vi.fn(),
+        busy: true,
+      }),
+    );
+
+    expect(markup).toContain('Select 192.0.2.1');
+    expect(markup).toContain('1 source selected');
+    expect(markup).toContain('Approve selected');
+    expect(markup).toContain('Mark selected third-party');
+    expect(markup).toMatch(/aria-label="Select 192\.0\.2\.1"[^>]*disabled=""/);
+    expect(markup).toMatch(/disabled=""[^>]*>Approve selected<\/button>/);
+  });
 });
 
 describe('source drilldown component', () => {
+  it('normalizes inline context and preserves an explicit mute instant', () => {
+    expect(
+      normalizeSourceContext(
+        ' Transactional, expected, transactional ',
+        ' Expected sender ',
+        '2026-08-20T13:30:00Z',
+      ),
+    ).toEqual({
+      patch: {
+        tags: ['transactional', 'expected'],
+        note: 'Expected sender',
+        mutedUntil: '2026-08-20T13:30:00.000Z',
+      },
+    });
+    expect(normalizeSourceContext('', ' ', '')).toEqual({
+      patch: { tags: [], note: null, mutedUntil: null },
+    });
+  });
+
+  it('rejects more than 16 tags and notes over 1,000 characters', () => {
+    expect(
+      normalizeSourceContext(
+        Array.from({ length: 17 }, (_, index) => `tag-${index}`).join(','),
+        '',
+        '',
+      ),
+    ).toEqual({ error: 'Use no more than 16 tags.' });
+    expect(normalizeSourceContext('', 'x'.repeat(1001), '')).toEqual({
+      error: 'Keep the note to 1,000 characters or fewer.',
+    });
+  });
+
+  it('renders accessible inline controls for tags, notes, and nullable mute time', () => {
+    const markup = renderToStaticMarkup(
+      createElement(SourceContextEditor, {
+        decision: {
+          sourceIp: '192.0.2.1',
+          tags: ['transactional'],
+          note: 'Expected sender',
+          mutedUntil: null,
+        },
+        focusMute: false,
+        onSave: vi.fn(),
+        onCancel: vi.fn(),
+      }),
+    );
+
+    expect(markup).toContain('Tag or annotate this source');
+    expect(markup).toContain('name="source-tags"');
+    expect(markup).toContain('name="source-note"');
+    expect(markup).toContain('maxLength="1000"');
+    expect(markup).toContain('name="source-muted-until"');
+    expect(markup).toContain('type="datetime-local"');
+    expect(markup).toContain('Clear mute');
+    expect(markup).toContain('Save context');
+  });
+
   it('renders selectors, raw auth, unknown overrides, heuristic limits, and operator actions', () => {
     const history = [
       {
@@ -103,6 +182,17 @@ describe('source drilldown component', () => {
         historyHasMore: true,
         historyError: 'temporary failure',
         onLoadMoreHistory: vi.fn(),
+        decision: {
+          sourceIp: '192.0.2.1',
+          decision: 'unreviewed',
+          tags: [],
+          note: null,
+          mutedUntil: null,
+          forwardingVerdict: null,
+          decidedAt: null,
+          decidedBy: null,
+        },
+        decisionHistory: [],
       }),
     );
 
@@ -118,8 +208,41 @@ describe('source drilldown component', () => {
     expect(markup).toContain('Reject classification');
     expect(markup).toContain('Approve source');
     expect(markup).toContain('Mark third-party');
+    expect(markup).toContain('aria-controls="source-context-editor"');
+    expect(markup).toMatch(/id="source-context-editor"[^>]*hidden=""/);
     expect(markup).toContain('Load older observations');
     expect(markup).toContain('Use the button to retry');
+    expect(markup).toContain('Never reviewed');
+    expect(markup).toContain('No operator decision has been recorded');
+  });
+
+  it('disables mutations until the current decision is available', () => {
+    const markup = renderToStaticMarkup(
+      createElement(SourceDrilldown, {
+        data: {
+          source: source('192.0.2.1', 64_500, 'Example Network', 1),
+          history: [],
+          selectors: [],
+          labels: [],
+          historyScope: 'retained-detail-window',
+          detailTruncated: false,
+        },
+        forwarding: assessForwarding([]),
+        decision: null,
+      }),
+    );
+
+    for (const label of [
+      'Approve source',
+      'Add tag or note',
+      'Mark third-party',
+      'Confirm classification',
+      'Reject classification',
+    ]) {
+      expect(markup).toMatch(
+        new RegExp(`<button[^>]*disabled=""[^>]*>${label}</button>`),
+      );
+    }
   });
 });
 

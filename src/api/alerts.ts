@@ -5,6 +5,7 @@ import type {
   AlertHistoryQuery,
   AlertRuleRecord,
 } from '../alerting/repository';
+import { isValidAlertChannelTarget } from '../alerting/channel-target';
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
@@ -40,6 +41,7 @@ export interface AlertChannelRecord {
 
 export interface AlertDigestRecord {
   readonly digestId: string;
+  readonly channelId: string;
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly eventIds: readonly number[];
@@ -269,7 +271,7 @@ async function parseNewChannel(
     !isChannelId(body.channelId) ||
     !isChannelKind(body.kind) ||
     typeof body.target !== 'string' ||
-    !isChannelTarget(body.kind, body.target)
+    !isValidAlertChannelTarget(body.kind, body.target)
   ) {
     return null;
   }
@@ -397,56 +399,6 @@ function isParameters(
         typeof item === 'boolean' ||
         isFiniteNumber(item),
     )
-  );
-}
-
-function isChannelTarget(kind: AlertChannelKind, value: string): boolean {
-  if (value.trim() !== value || value === '' || value.length > 2048)
-    return false;
-  if (kind === 'email') {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value);
-  }
-  try {
-    const target = new URL(value);
-    return (
-      target.protocol === 'https:' &&
-      target.username === '' &&
-      target.password === '' &&
-      target.hash === '' &&
-      isPublicHostname(target.hostname)
-    );
-  } catch {
-    return false;
-  }
-}
-
-function isPublicHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/u, '');
-  if (host === 'localhost' || host.endsWith('.localhost')) return false;
-  if (host === '::1' || host === '[::1]' || host === '0:0:0:0:0:0:0:1') {
-    return false;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host);
-  if (ipv4 === null) {
-    return (
-      !host.startsWith('fc') &&
-      !host.startsWith('fd') &&
-      !host.startsWith('fe8') &&
-      !host.startsWith('fe9') &&
-      !host.startsWith('fea') &&
-      !host.startsWith('feb')
-    );
-  }
-  const octets = ipv4.slice(1).map(Number);
-  if (octets.some((octet) => octet > 255)) return false;
-  const [first, second] = octets;
-  return !(
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second !== undefined && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168)
   );
 }
 

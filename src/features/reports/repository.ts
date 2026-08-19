@@ -7,6 +7,8 @@ import type {
   ReportArchiveReference,
   ReportBrowserItem,
   ReportBrowserQuery,
+  ReportEvidence,
+  ReportEvidenceRepository,
   ReportsFeatureRepository,
   SourceVolumeProjection,
   TriageBrowserItem,
@@ -88,9 +90,19 @@ const reportArchiveSql = `
   WHERE tenant_id = ? AND id = ?
 `;
 
+const reportEvidenceSql = `
+  SELECT
+    tenant_id, id, report_type, r2_key, received_at, schema_generation,
+    raw_size, sha256, authenticity_envelope_from,
+    authenticity_spf_aligned, authenticity_dkim_aligned,
+    authenticity_assessed_at, authenticity_detail
+  FROM report
+  WHERE tenant_id = ? AND id = ?
+`;
+
 export function createD1ReportsFeatureRepository(
   database: TenantDatabase,
-): ReportsFeatureRepository {
+): ReportsFeatureRepository & ReportEvidenceRepository {
   return {
     async getSourceVolume(tenantId, policyDomain, maxRows) {
       const tenant = requiredTenantId(tenantId);
@@ -162,7 +174,19 @@ export function createD1ReportsFeatureRepository(
         browserQuery.sql,
         ...browserQuery.values,
       );
-      return result.results.map((row) => reportBrowserFromRow(row, tenant));
+      const baseRows = result.results.map((row) =>
+        reportBrowserBaseFromRow(row, tenant),
+      );
+      if (baseRows.length === 0) return [];
+      const warnings = await listWarnings(
+        database,
+        tenant,
+        baseRows.map(({ item }) => item.id),
+      );
+      return baseRows.map(({ item, evidenceRecorded }) => ({
+        ...item,
+        warnings: warningState(warnings.get(item.id) ?? [], evidenceRecorded),
+      }));
     },
 
     async listTriageBrowserItems(tenantId, limit) {
@@ -187,6 +211,21 @@ export function createD1ReportsFeatureRepository(
         .bind(tenant, reportId)
         .first();
       return row === null ? null : archiveReferenceFromRow(row, tenant);
+    },
+
+    async findReportEvidence(tenantId, reportId) {
+      const tenant = requiredTenantId(tenantId);
+      requiredReportId(reportId);
+      assertTenantScopedSql(reportEvidenceSql);
+      const row = await database
+        .prepare(reportEvidenceSql)
+        .bind(tenant, reportId)
+        .first();
+      if (row === null) return null;
+      const evidence = evidenceFromRow(row, tenant);
+      if (evidence === null) return null;
+      const warnings = await listWarnings(database, tenant, [reportId]);
+      return { ...evidence, warnings: warnings.get(reportId) ?? [] };
     },
   };
 }
@@ -231,7 +270,10 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
     sql: `
       SELECT
         tenant_id, id, report_type, reporter_org, policy_domain,
-        period_start, period_end, received_at, record_count, r2_key
+        period_start, period_end, received_at, record_count, r2_key,
+        schema_generation, raw_size, sha256, authenticity_envelope_from,
+        authenticity_spf_aligned, authenticity_dkim_aligned,
+        authenticity_assessed_at, authenticity_detail
       FROM report
       WHERE ${predicates.join(' AND ')}
       ORDER BY received_at DESC, id DESC
@@ -411,38 +453,163 @@ function collectSpf(
   return result;
 }
 
-function reportBrowserFromRow(
+function reportBrowserBaseFromRow(
   value: unknown,
   tenantId: string,
-): ReportBrowserItem {
+): { readonly item: ReportBrowserItem; readonly evidenceRecorded: boolean } {
   const row = tenantRow(value, tenantId, 'Report browser');
   const reportType = reportTypeField(row, 'report_type');
+  const id = positiveInteger(row, 'id');
+  const rawSize = nullableNonNegativeInteger(row, 'raw_size');
+  const evidenceRecorded = rawSize !== null;
+  const authenticity = authenticityViewFromRow(row, evidenceRecorded);
   return {
-    id: positiveInteger(row, 'id'),
-    reportType,
-    reporterName: nullableStringField(row, 'reporter_org'),
-    policyDomain: stringField(row, 'policy_domain'),
-    periodStart: nonNegativeInteger(row, 'period_start'),
-    periodEnd: nonNegativeInteger(row, 'period_end'),
-    receivedAt: stringField(row, 'received_at'),
-    recordCount: nonNegativeInteger(row, 'record_count'),
-    warnings: {
+    item: {
+      id,
+      reportType,
+      reporterName: nullableStringField(row, 'reporter_org'),
+      policyDomain: stringField(row, 'policy_domain'),
+      periodStart: nonNegativeInteger(row, 'period_start'),
+      periodEnd: nonNegativeInteger(row, 'period_end'),
+      receivedAt: stringField(row, 'received_at'),
+      recordCount: nonNegativeInteger(row, 'record_count'),
+      warnings: warningState([], evidenceRecorded),
+      authenticity,
+      archive: {
+        state: 'available',
+        objectKey: stringField(row, 'r2_key'),
+        downloadHref: `/api/v1/reports/${String(id)}/raw`,
+        detail:
+          'Archived bytes are available through the authenticated download.',
+      },
+    },
+    evidenceRecorded,
+  };
+}
+
+async function listWarnings(
+  database: TenantDatabase,
+  tenantId: string,
+  reportIds: readonly number[],
+): Promise<
+  ReadonlyMap<
+    number,
+    readonly { code: string; path: string | null; message: string }[]
+  >
+> {
+  if (reportIds.length === 0) return new Map();
+  const placeholders = reportIds.map(() => '?').join(', ');
+  const result = await query(
+    database,
+    tenantId,
+    `SELECT tenant_id, report_id, warning_index, code, path, message
+     FROM report_warning
+     WHERE tenant_id = ? AND report_id IN (${placeholders})
+     ORDER BY report_id, warning_index`,
+    ...reportIds,
+  );
+  const byReport = new Map<
+    number,
+    { code: string; path: string | null; message: string }[]
+  >();
+  for (const value of result.results) {
+    const row = tenantRow(value, tenantId, 'Report warning');
+    const reportId = positiveInteger(row, 'report_id');
+    if (!reportIds.includes(reportId)) {
+      throw new Error('Report warning crossed its parent boundary');
+    }
+    nonNegativeInteger(row, 'warning_index');
+    const current = byReport.get(reportId) ?? [];
+    current.push({
+      code: stringField(row, 'code'),
+      path: nullableStringField(row, 'path'),
+      message: stringField(row, 'message'),
+    });
+    byReport.set(reportId, current);
+  }
+  return byReport;
+}
+
+function warningState(
+  warnings: readonly { code: string; path: string | null; message: string }[],
+  evidenceRecorded: boolean,
+): ReportBrowserItem['warnings'] {
+  if (!evidenceRecorded) {
+    return {
       state: 'unavailable',
       items: [],
-      detail: 'Parse warnings are not persisted by the applied report schema.',
-    },
-    authenticity: {
+      detail:
+        'This report predates stored parser evidence, so an empty warning set is unknown.',
+    };
+  }
+  return warnings.length === 0
+    ? { state: 'none', items: [] }
+    : { state: 'recorded', items: warnings };
+}
+
+function authenticityViewFromRow(
+  row: Record<string, unknown>,
+  evidenceRecorded: boolean,
+): ReportBrowserItem['authenticity'] {
+  if (!evidenceRecorded) {
+    return {
       state: 'unknown',
       label: 'Not recorded',
-      detail: 'The applied report schema has no persisted authenticity result.',
-    },
-    archive: {
-      state: 'unavailable',
-      objectKey: stringField(row, 'r2_key'),
-      downloadHref: null,
-      detail: 'No authenticated raw-archive download route is frozen.',
+      detail: 'This report predates stored receipt-time authenticity evidence.',
+    };
+  }
+  const spfAligned = nullableBooleanInteger(row, 'authenticity_spf_aligned');
+  const dkimAligned = nullableBooleanInteger(row, 'authenticity_dkim_aligned');
+  const assessedAt = nullableStringField(row, 'authenticity_assessed_at');
+  const detail = nullableStringField(row, 'authenticity_detail');
+  if (spfAligned === null && dkimAligned === null && assessedAt === null) {
+    return {
+      state: 'unknown',
+      label: 'Not evaluated at receipt',
+      detail:
+        detail ??
+        'SPF and DKIM alignment were not evaluated when this report arrived.',
+    };
+  }
+  return {
+    state: 'unknown',
+    label: 'Observed at receipt',
+    detail:
+      detail ??
+      `Receipt-time alignment: SPF ${alignmentWord(spfAligned)}, DKIM ${alignmentWord(dkimAligned)}.`,
+  };
+}
+
+function evidenceFromRow(
+  value: unknown,
+  tenantId: string,
+): Omit<ReportEvidence, 'warnings'> | null {
+  const row = tenantRow(value, tenantId, 'Report evidence');
+  const rawSize = nullableNonNegativeInteger(row, 'raw_size');
+  const sha256 = nullableStringField(row, 'sha256');
+  const envelopeFrom = nullableStringField(row, 'authenticity_envelope_from');
+  if (rawSize === null || sha256 === null || envelopeFrom === null) return null;
+  if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new Error('Invalid sha256');
+  return {
+    reportId: positiveInteger(row, 'id'),
+    objectKey: stringField(row, 'r2_key'),
+    receivedAt: stringField(row, 'received_at'),
+    rawSize,
+    sha256,
+    detectedFormat: reportTypeField(row, 'report_type'),
+    schemaGeneration: stringField(row, 'schema_generation'),
+    authenticity: {
+      envelopeFrom,
+      spfAligned: nullableBooleanInteger(row, 'authenticity_spf_aligned'),
+      dkimAligned: nullableBooleanInteger(row, 'authenticity_dkim_aligned'),
+      assessedAt: nullableStringField(row, 'authenticity_assessed_at'),
+      detail: nullableStringField(row, 'authenticity_detail'),
     },
   };
+}
+
+function alignmentWord(value: boolean | null): string {
+  return value === null ? 'not evaluated' : value ? 'aligned' : 'not aligned';
 }
 
 function triageBrowserFromRow(
@@ -544,6 +711,30 @@ function positiveInteger(row: Record<string, unknown>, field: string): number {
   const value = nonNegativeInteger(row, field);
   if (value < 1) throw new Error(`Invalid ${field}`);
   return value;
+}
+
+function requiredReportId(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error('reportId must be a positive safe integer');
+  }
+  return value;
+}
+
+function nullableNonNegativeInteger(
+  row: Record<string, unknown>,
+  field: string,
+): number | null {
+  return row[field] === null ? null : nonNegativeInteger(row, field);
+}
+
+function nullableBooleanInteger(
+  row: Record<string, unknown>,
+  field: string,
+): boolean | null {
+  const value = row[field];
+  if (value === null) return null;
+  if (value !== 0 && value !== 1) throw new Error(`Invalid ${field}`);
+  return value === 1;
 }
 
 function nonNegativeInteger(

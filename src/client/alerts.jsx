@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { defaultFetch } from '../shared/fetcher.ts';
+import {
+  Button,
+  EmptyState,
+  LoadingState,
+  Panel,
+  StatusPill,
+  TabPanel,
+  Tabs,
+  Toggle,
+} from './design-system.jsx';
+
 const severities = ['critical', 'warn', 'info'];
 const deliveryModes = ['immediate', 'digest'];
 const channelKinds = ['webhook', 'email', 'slack', 'teams'];
@@ -20,8 +32,12 @@ export function buildRulePatch(draft) {
   };
 }
 
-export async function alertApiRequest(path, options = {}) {
-  const response = await globalThis.fetch(path, {
+export async function alertApiRequest(
+  path,
+  options = {},
+  request = defaultFetch,
+) {
+  const response = await request(path, {
     headers: {
       accept: 'application/json',
       ...(options.body === undefined
@@ -86,17 +102,22 @@ export default function AlertsPage() {
     }
   }
 
-  if (model === null) return <p>Loading alerts…</p>;
+  if (model === null) {
+    return <LoadingState count={4} label="Loading alerts and notifications" />;
+  }
 
   return (
     <>
-      <div className="page-heading">
-        <p className="eyebrow">Notifications</p>
-        <h1>Alerts</h1>
-        <p>
-          Configure alert routing and inspect every delivery attempt, including
-          terminal failures.
-        </p>
+      <div className="page-heading page-heading-with-action">
+        <div>
+          <p className="eyebrow">Automation</p>
+          <h1>Alerts &amp; notifications</h1>
+          <p>
+            Configure alert rules and delivery channels, then review every
+            delivery attempt, including terminal failures.
+          </p>
+        </div>
+        <NewRuleUnavailableAction />
       </div>
       {error ? <p role="alert">{error}</p> : null}
       {notice ? <p>{notice}</p> : null}
@@ -147,6 +168,19 @@ export default function AlertsPage() {
   );
 }
 
+export function NewRuleUnavailableAction() {
+  return (
+    <div>
+      <Button disabled aria-describedby="new-rule-unavailable-description">
+        New rule
+      </Button>
+      <p id="new-rule-unavailable-description">
+        Custom rule creation is not available yet.
+      </p>
+    </div>
+  );
+}
+
 export function AlertsDashboard({
   rules,
   channels,
@@ -157,11 +191,26 @@ export function AlertsDashboard({
   onTestChannel,
   onRemoveChannel,
 }) {
+  const [activeTab, setActiveTab] = useState('rules');
+  const tabs = [
+    { id: 'rules', label: 'Rules' },
+    { id: 'channels', label: 'Delivery channels' },
+    { id: 'history', label: 'Alert history' },
+  ];
   return (
     <>
-      <section aria-labelledby="alert-rules-heading">
-        <h2 id="alert-rules-heading">Alert rules</h2>
-        {rules.length === 0 ? <p>No alert rules are available.</p> : null}
+      <Tabs
+        label="Alert settings and history"
+        tabs={tabs}
+        activeId={activeTab}
+        onChange={setActiveTab}
+      />
+      <TabPanel id="rules" activeId={activeTab}>
+        {rules.length === 0 ? (
+          <EmptyState title="No alert rules are available">
+            <p>The shipped rule catalogue could not be loaded.</p>
+          </EmptyState>
+        ) : null}
         {rules.map((rule) => (
           <RuleEditor
             key={rule.ruleId}
@@ -170,66 +219,92 @@ export function AlertsDashboard({
             onSave={onSaveRule}
           />
         ))}
-      </section>
+      </TabPanel>
 
-      <section aria-labelledby="alert-channels-heading">
-        <h2 id="alert-channels-heading">Delivery channels</h2>
+      <TabPanel id="channels" activeId={activeTab}>
         <AddChannelForm onAdd={onAddChannel} />
-        {channels.length === 0 ? <p>No channels configured.</p> : null}
-        <ul>
+        {channels.length === 0 ? (
+          <EmptyState title="No delivery channels configured">
+            <p>Add an allowlisted email address or an HTTPS webhook.</p>
+          </EmptyState>
+        ) : null}
+        <div className="panel-stack">
           {channels.map((channel) => (
-            <li key={channel.channelId}>
-              <strong>{channel.channelId}</strong> — {channel.kind} —{' '}
-              {channel.targetPreview}
-              {channel.lastOutcome ? ` — ${channel.lastOutcome}` : ''}{' '}
-              <button
-                type="button"
+            <Panel key={channel.channelId}>
+              <div className="panel-heading-row">
+                <div>
+                  <h2>{channel.channelId}</h2>
+                  <p>
+                    {channel.kind} · <code>{channel.targetPreview}</code>
+                  </p>
+                </div>
+                {channel.lastOutcome ? (
+                  <StatusPill tone={attemptTone(channel.lastOutcome)}>
+                    {channel.lastOutcome}
+                  </StatusPill>
+                ) : (
+                  <StatusPill>Not tested</StatusPill>
+                )}
+              </div>
+              <Button
+                intent="ghost"
                 onClick={() => onTestChannel(channel.channelId)}
               >
                 Test
-              </button>{' '}
-              <button
-                type="button"
+              </Button>{' '}
+              <Button
+                intent="destructive"
                 onClick={() => onRemoveChannel(channel.channelId)}
               >
                 Remove
-              </button>
-            </li>
+              </Button>
+            </Panel>
           ))}
-        </ul>
-      </section>
+        </div>
+      </TabPanel>
 
-      <section aria-labelledby="alert-history-heading">
+      <TabPanel id="history" activeId={activeTab}>
         <h2 id="alert-history-heading">Alert history</h2>
-        {events.length === 0 ? <p>No alert events recorded.</p> : null}
+        {events.length === 0 ? (
+          <EmptyState title="Nothing has fired yet">
+            <p>Alert events and their delivery attempts will appear here.</p>
+          </EmptyState>
+        ) : null}
         {events.map((event) => (
-          <article key={event.eventId}>
+          <Panel as="article" key={event.eventId}>
             <h3>
-              {event.ruleType} — {event.policyDomain}
+              {event.ruleType} — {event.policyDomain ?? 'All domains'}
             </h3>
             <p>
-              {event.severity} · {event.deliveryState} · {event.createdAt}
+              <StatusPill tone={severityTone(event.severity)}>
+                {event.severity}
+              </StatusPill>{' '}
+              <StatusPill tone={deliveryStateTone(event.deliveryState)}>
+                {event.deliveryState}
+              </StatusPill>{' '}
+              {event.createdAt}
             </p>
             {event.detail ? <p>{event.detail}</p> : null}
             <AttemptList attempts={event.attempts} />
-          </article>
+          </Panel>
         ))}
-      </section>
 
-      <section aria-labelledby="alert-digests-heading">
         <h2 id="alert-digests-heading">Digests</h2>
         {digests.length === 0 ? <p>No digests recorded.</p> : null}
         {digests.map((digest) => (
-          <article key={digest.digestId}>
-            <h3>{digest.digestId}</h3>
+          <Panel as="article" key={digest.digestId}>
+            <h3>{digest.channelId ?? digest.digestId}</h3>
             <p>
-              {digest.state} · {digest.periodStart} to {digest.periodEnd}
+              <StatusPill tone={deliveryStateTone(digest.state)}>
+                {digest.state}
+              </StatusPill>{' '}
+              {digest.periodStart} to {digest.periodEnd}
             </p>
             <p>Events: {digest.eventIds.join(', ') || 'none'}</p>
             <AttemptList attempts={digest.attempts} />
-          </article>
+          </Panel>
         ))}
-      </section>
+      </TabPanel>
     </>
   );
 }
@@ -286,18 +361,19 @@ function RuleEditor({ rule, channels, onSave }) {
   }
 
   return (
-    <form onSubmit={submit}>
+    <Panel as="form" onSubmit={submit} className="alert-rule-card">
       <fieldset>
-        <legend>{rule.ruleType}</legend>
+        <legend>{ruleTitle(rule.ruleType)}</legend>
         {formError === '' ? null : <p role="alert">{formError}</p>}
-        <label>
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-          />{' '}
-          Enabled
-        </label>{' '}
+        <Toggle label="Enabled" checked={enabled} onChange={setEnabled} />{' '}
+        {severity === 'critical' ? (
+          <StatusPill tone="ember">Critical severity</StatusPill>
+        ) : null}{' '}
+        {channelIds.map((channelId) => (
+          <StatusPill key={channelId} tone="info">
+            {channelId}
+          </StatusPill>
+        ))}
         <label>
           Severity{' '}
           <select
@@ -366,9 +442,9 @@ function RuleEditor({ rule, channels, onSave }) {
             onChange={(event) => setParameters(event.target.value)}
           />
         </label>{' '}
-        <button type="submit">Save rule</button>
+        <Button type="submit">Save rule</Button>
       </fieldset>
-    </form>
+    </Panel>
   );
 }
 
@@ -390,7 +466,8 @@ function AddChannelForm({ onAdd }) {
   }
 
   return (
-    <form onSubmit={submit}>
+    <Panel as="form" onSubmit={submit}>
+      <h2>Add a delivery channel</h2>
       <label>
         Channel ID{' '}
         <input
@@ -418,9 +495,38 @@ function AddChannelForm({ onAdd }) {
           onChange={(event) => setTarget(event.target.value)}
         />
       </label>{' '}
-      <button type="submit">Add channel</button>
-    </form>
+      <Button type="submit">Add channel</Button>
+    </Panel>
   );
+}
+
+function severityTone(severity) {
+  if (severity === 'critical') return 'ember';
+  if (severity === 'warn') return 'warn';
+  return 'info';
+}
+
+function deliveryStateTone(state) {
+  if (state === 'delivered' || state === 'digested') return 'success';
+  if (state === 'failed') return 'ember';
+  return 'neutral';
+}
+
+function attemptTone(outcome) {
+  if (outcome === 'delivered') return 'success';
+  if (outcome === 'retryable-failure') return 'warn';
+  return 'ember';
+}
+
+function ruleTitle(ruleType) {
+  const titles = {
+    'new-sender': 'New sender detected',
+    'compliance-posture-regression': 'Compliance regression',
+    'dns-drift-policy-downgrade': 'DNS drift & policy downgrade',
+    'failure-spike-delivery-health': 'Failure spike & TLS delivery',
+    'ingest-pipeline-health': 'Ingest pipeline health',
+  };
+  return titles[ruleType] ?? ruleType;
 }
 
 function AttemptList({ attempts }) {

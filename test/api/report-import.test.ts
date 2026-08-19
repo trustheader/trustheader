@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  handleReportArchiveRequest,
   handleReportImportRequest,
+  type ReportArchiveDependencies,
   type ReportImportDependencies,
 } from '../../src/api/report-import';
 import type { MonitoredDomainStore } from '../../src/data/domains';
+import type { ReportArchiveReference } from '../../src/features/reports/models';
 import type { ArchiveBucket, ArchiveRawInput } from '../../src/storage/archive';
 import type { MonitoredDomainRow } from '../../src/shared/types';
 
@@ -323,6 +326,152 @@ describe('archive reprocess API', () => {
     await expect(response.json()).resolves.toMatchObject({
       status: 'error',
       error: { code: 'internal-error' },
+    });
+  });
+});
+
+describe('raw report retrieval and evidence API', () => {
+  function archiveDependencies() {
+    return {
+      accessEnvironment,
+      accessVerification: {
+        verifyToken: vi.fn(() => Promise.resolve({ sub: 'user-1' })),
+      },
+      tenantId: 'tenant-a',
+      reports: {
+        getSourceVolume: vi.fn(),
+        listAlignmentObservations: vi.fn(),
+        listReportBrowserItems: vi.fn(),
+        listTriageBrowserItems: vi.fn(),
+        findReportArchiveReference: vi.fn(() =>
+          Promise.resolve<ReportArchiveReference | null>({
+            reportId: 12,
+            reportType: 'dmarc-aggregate',
+            r2Key: OBJECT_KEY,
+          }),
+        ),
+        findReportEvidence: vi.fn(() =>
+          Promise.resolve({
+            reportId: 12,
+            objectKey: OBJECT_KEY,
+            receivedAt: RECEIVED_AT,
+            rawSize: 11,
+            sha256: SHA256,
+            detectedFormat: 'dmarc-aggregate' as const,
+            schemaGeneration: 'rfc9990',
+            warnings: [],
+            authenticity: {
+              envelopeFrom: 'receiver@example.invalid',
+              spfAligned: null,
+              dkimAligned: null,
+              assessedAt: null,
+              detail: null,
+            },
+          }),
+        ),
+      },
+      archive: archiveBucket({
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('raw payload'));
+            controller.close();
+          },
+        }),
+      }),
+    } satisfies ReportArchiveDependencies;
+  }
+
+  function retrievalRequest(suffix: 'raw' | 'evidence', authenticated = true) {
+    const headers = authenticated
+      ? { 'cf-access-jwt-assertion': 'synthetic-access-token' }
+      : undefined;
+    return new Request(
+      `https://dashboard.example.invalid/api/v1/reports/12/${suffix}`,
+      headers === undefined ? undefined : { headers },
+    );
+  }
+
+  it('authenticates before validating the report ID or touching D1', async () => {
+    const dependencies = archiveDependencies();
+    const response = await handleReportArchiveRequest(
+      new Request(
+        'https://dashboard.example.invalid/api/v1/reports/not-an-id/raw',
+      ),
+      dependencies,
+    );
+
+    expect(response.status).toBe(401);
+    expect(
+      dependencies.reports.findReportArchiveReference,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('resolves the report through tenant-scoped D1 before streaming hostile bytes', async () => {
+    const dependencies = archiveDependencies();
+    const response = await handleReportArchiveRequest(
+      retrievalRequest('raw'),
+      dependencies,
+    );
+
+    expect(response.status).toBe(200);
+    expect(
+      dependencies.reports.findReportArchiveReference,
+    ).toHaveBeenCalledWith('tenant-a', 12);
+    expect(dependencies.archive.get).toHaveBeenCalledWith(OBJECT_KEY);
+    expect(response.headers.get('content-type')).toBe(
+      'application/octet-stream',
+    );
+    expect(response.headers.get('content-disposition')).toBe(
+      'attachment; filename="report-12.bin"',
+    );
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    await expect(response.text()).resolves.toBe('raw payload');
+  });
+
+  it('does not read R2 when the tenant-scoped report row is absent', async () => {
+    const dependencies = archiveDependencies();
+    dependencies.reports.findReportArchiveReference.mockResolvedValueOnce(null);
+
+    const response = await handleReportArchiveRequest(
+      retrievalRequest('raw'),
+      dependencies,
+    );
+
+    expect(response.status).toBe(404);
+    expect(dependencies.archive.get).not.toHaveBeenCalled();
+  });
+
+  it('returns resource-not-found when a present report points at a missing archive object', async () => {
+    const dependencies = archiveDependencies();
+    dependencies.archive.get.mockResolvedValueOnce(null);
+    const response = await handleReportArchiveRequest(
+      retrievalRequest('raw'),
+      dependencies,
+    );
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: 'resource-not-found' },
+    });
+  });
+
+  it('returns persisted evidence without touching the archive body', async () => {
+    const dependencies = archiveDependencies();
+    const response = await handleReportArchiveRequest(
+      retrievalRequest('evidence'),
+      dependencies,
+    );
+
+    expect(response.status).toBe(200);
+    expect(dependencies.reports.findReportEvidence).toHaveBeenCalledWith(
+      'tenant-a',
+      12,
+    );
+    expect(dependencies.archive.get).not.toHaveBeenCalled();
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'ok',
+      data: { evidence: { reportId: 12, rawSize: 11 } },
     });
   });
 });

@@ -168,6 +168,10 @@ export function createArchivedReportProcessor(
               tenantId: message.tenantId,
               r2Key: message.r2Key,
               receivedAt: message.receivedAt,
+              rawSize: message.rawSize,
+              sha256: message.sha256,
+              envelopeFrom: message.envelopeFrom,
+              warnings: parsed.warnings,
               report: parsed.data,
             });
           } catch (error: unknown) {
@@ -239,6 +243,10 @@ export function createArchivedReportProcessor(
             r2Key: message.r2Key,
             receivedAt: message.receivedAt,
             schemaGeneration: parsed.schemaGeneration,
+            rawSize: message.rawSize,
+            sha256: message.sha256,
+            envelopeFrom: message.envelopeFrom,
+            warnings: parsed.warnings,
             report: parsed.data,
           });
         } catch (error: unknown) {

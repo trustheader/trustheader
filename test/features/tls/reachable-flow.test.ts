@@ -166,6 +166,12 @@ function migratedDatabase(): DatabaseSync {
     '0002_ingest_triage.sql',
     '0003_report_discovery_method.sql',
     '0004_coordination.sql',
+    '0005_dns_snapshots.sql',
+    '0006_dns_authorization_cleanup.sql',
+    '0008_alerting.sql',
+    '0009_source_decisions.sql',
+    '0010_alerting_state.sql',
+    '0011_report_evidence.sql',
   ]) {
     sqlite.exec(
       readFileSync(

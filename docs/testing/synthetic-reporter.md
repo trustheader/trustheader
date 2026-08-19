@@ -18,21 +18,21 @@ in seconds, and be deliberately broken without consequence.
 
 Four registrable domains, all on the same account and registrar, all DNSSEC-signed.
 
-| Domain | Role |
-|---|---|
-| `reporter-a.example.invalid` | **Primary reporter.** Sends reports that should authenticate and align. Onboard for authenticated submission so it is signed automatically. |
+| Domain                  | Role                                                                                                                                                            |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reporter-a.example.invalid` | **Primary reporter.** Sends reports that should authenticate and align. Onboard for authenticated submission so it is signed automatically.                     |
 | `reporter-b.example.invalid` | **Second reporter.** The negative case: an identity that is neither a subject nor the expected reporter, for producing reports that deliberately fail to align. |
-| `lab.example.invalid` | **Controlled subjects.** A clean slate, so every record on it is one we chose. Apex plus three subdomains. |
-| `monitored.example.invalid` | **Legacy subject.** A real domain with real accumulated configuration. |
+| `lab.example.invalid`          | **Controlled subjects.** A clean slate, so every record on it is one we chose. Apex plus three subdomains.                                                      |
+| `monitored.example.invalid`     | **Legacy subject.** A real domain with real accumulated configuration.                                                                                          |
 
 ### The controlled subjects on `lab.example.invalid`
 
-| Name | Role |
-|---|---|
-| `lab.example.invalid` | Central ingest mode |
+| Name                   | Role                         |
+| ---------------------- | ---------------------------- |
+| `lab.example.invalid`         | Central ingest mode          |
 | `perzone.lab.example.invalid` | Per-zone ingest mode, own MX |
-| `broken.lab.example.invalid` | Permanently misconfigured |
-| `clean.lab.example.invalid` | Positive control |
+| `broken.lab.example.invalid`  | Permanently misconfigured    |
+| `clean.lab.example.invalid`   | Positive control             |
 
 Give each subdomain its own explicit DMARC record. A subdomain without one inherits the apex's and
 applies its subdomain policy, so a deliberate breakage is silently masked by a healthy parent and the

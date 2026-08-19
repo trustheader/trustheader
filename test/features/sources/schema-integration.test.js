@@ -6,6 +6,8 @@ import { fileURLToPath, URL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
+  applySourceDecision,
+  loadSourceDecision,
   loadSourceDrilldown,
   loadSourceInventory,
   saveSourceLabel,
@@ -69,6 +71,62 @@ describe('source projections against the applied schema', () => {
       sqlite.close();
     }
   });
+
+  it('persists a decision and history through additive migration 0009', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(
+        readFileSync(
+          join(repositoryRoot, 'migrations/0001_initial.sql'),
+          'utf8',
+        ),
+      );
+      sqlite.exec(
+        readFileSync(
+          join(repositoryRoot, 'migrations/0009_source_decisions.sql'),
+          'utf8',
+        ),
+      );
+      seedSourceHistory(sqlite);
+      const database = sqliteSourceDatabase(sqlite);
+
+      await expect(
+        loadSourceDecision(database, 'default', '192.0.2.45'),
+      ).resolves.toMatchObject({
+        decision: 'unreviewed',
+        decidedAt: null,
+        decidedBy: null,
+      });
+      await expect(
+        applySourceDecision(database, {
+          tenantId: 'default',
+          sourceIp: '192.0.2.45',
+          decision: 'third-party',
+          tags: ['transactional'],
+          note: 'Expected source',
+          mutedUntil: '2026-08-20T12:00:00.000Z',
+          forwardingVerdict: 'confirmed',
+          decidedAt: '2026-08-19T12:00:00.000Z',
+          decidedBy: 'service-token:schema-test',
+        }),
+      ).resolves.toMatchObject({
+        decision: {
+          decision: 'third-party',
+          tags: ['transactional'],
+          decidedBy: 'service-token:schema-test',
+        },
+        history: [
+          {
+            fromDecision: 'unreviewed',
+            toDecision: 'third-party',
+            tagsAdded: ['transactional'],
+          },
+        ],
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
 });
 
 function sqliteSourceDatabase(sqlite) {
@@ -84,6 +142,21 @@ function sqliteSourceDatabase(sqlite) {
     run(query) {
       sqlite.prepare(query.sql).run(...query.params);
       return Promise.resolve();
+    },
+    batch(queries) {
+      sqlite.exec('BEGIN');
+      const results = [];
+      try {
+        for (const query of queries) {
+          const result = sqlite.prepare(query.sql).run(...query.params);
+          results.push({ changes: Number(result.changes) });
+        }
+        sqlite.exec('COMMIT');
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+      return Promise.resolve(results);
     },
   };
 }

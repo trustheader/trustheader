@@ -17,6 +17,59 @@ const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 const now = new Date('2026-08-19T08:00:00.000Z');
 
 describe('alert dispatcher against the applied schema', () => {
+  it('snapshots digest channels before confirming the event claim', async () => {
+    const database = migratedDatabase();
+    try {
+      const operations: string[] = [];
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      const dispatcher = new AlertEventDispatcher({
+        coordinator: coordinator(operations),
+        store: repositoryStore(repository, operations),
+        delivery: {
+          deliver: () =>
+            Promise.reject(new Error('digest does not send inline')),
+        },
+        now: () => now,
+        id: () => 'unused-attempt-id',
+      });
+
+      await expect(
+        dispatcher.dispatch({
+          tenantId: 'default',
+          ruleId: seededRuleId(database),
+          ruleType: 'synthetic-rule',
+          eventKey: 'synthetic-rule:example.invalid:digest',
+          policyDomain: 'example.invalid',
+          eventType: 'digest',
+          severity: 'warn',
+          detail: null,
+          delivery: 'digest',
+          channelIds: ['email-primary', 'webhook-primary'],
+          dedupeWindowSeconds: 300,
+        }),
+      ).resolves.toEqual({ state: 'digested', delivered: 0 });
+
+      expect(operations).toEqual([
+        'claim:synthetic-rule:example.invalid:digest:300000',
+        'event:digested',
+        'confirm:synthetic-rule:example.invalid:digest:claim-1',
+      ]);
+      expect(
+        database
+          .prepare(
+            `SELECT channel_id FROM alert_digest
+             WHERE tenant_id = 'default' ORDER BY channel_id`,
+          )
+          .all(),
+      ).toEqual([
+        { channel_id: 'email-primary' },
+        { channel_id: 'webhook-primary' },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it('releases a claim when a foreign rule prevents the event write', async () => {
     const database = migratedDatabase();
     try {
@@ -176,13 +229,14 @@ describe('alert dispatcher against the applied schema', () => {
       expect(
         database
           .prepare(
-            `SELECT delivery_state, delivered_at FROM alert_event
+            `SELECT delivery_state, delivered_at, claim_token FROM alert_event
              WHERE tenant_id = 'default' AND id = 1`,
           )
           .get(),
       ).toEqual({
         delivery_state: 'delivered',
         delivered_at: now.toISOString(),
+        claim_token: 'claim-1',
       });
     } finally {
       database.close();
@@ -309,8 +363,13 @@ function repositoryStore(repository: AlertRepository, operations: string[]) {
       );
       return created;
     },
-    createDigestedEvent() {
-      return Promise.reject(new Error('digest dispatch is outside this test'));
+    async createDigestedEvent(
+      tenantId: string,
+      event: Parameters<AlertRepository['createDigestedEvent']>[1],
+    ) {
+      const created = await repository.createDigestedEvent(tenantId, event);
+      operations.push(`event:${created.deliveryState}`);
+      return created;
     },
     async appendAttempt(
       tenantId: string,
@@ -364,6 +423,21 @@ function sqliteAlertDatabase(database: DatabaseSync): AlertDatabase {
       return Promise.resolve(
         database.prepare(query.sql).get(...query.params) ?? null,
       );
+    },
+    batch(queries) {
+      database.exec('BEGIN');
+      try {
+        const results = queries.map((query) =>
+          database.prepare(query.sql).all(...query.params),
+        );
+        database.exec('COMMIT');
+        return Promise.resolve(results);
+      } catch (error: unknown) {
+        database.exec('ROLLBACK');
+        return Promise.reject(
+          error instanceof Error ? error : new Error('batch failed'),
+        );
+      }
     },
   };
 }

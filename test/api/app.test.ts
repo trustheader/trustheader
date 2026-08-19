@@ -192,6 +192,37 @@ describe('application API integration', () => {
     });
   });
 
+  it('treats a whitespace-only reporting domain as absent for overview', async () => {
+    const issuer = 'https://example-team.cloudflareaccess.com';
+    const audience = 'a'.repeat(32);
+    const response = await handleAppRequest(
+      new Request('https://dashboard.example.invalid/api/v1/overview', {
+        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        DEFAULT_TENANT_ID: 'tenant-a',
+        DB: { prepare: vi.fn() },
+        REPORTING_DOMAIN: '   ',
+      },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: audience,
+            iss: issuer,
+            exp: Math.floor(Date.now() / 1000) + 60,
+          }),
+      },
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'configuration-error' },
+    });
+  });
+
   it('retries due authorization cleanup candidates on the app schedule', async () => {
     const candidate = cleanupCandidate({
       recordName: 'example.invalid._report._dmarc.reports.example.invalid',

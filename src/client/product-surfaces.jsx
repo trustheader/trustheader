@@ -2,15 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import AssessmentSurface from '../features/assessments/assessment-surface.jsx';
 import { defaultFetch } from '../shared/fetcher.ts';
-import {
-  AlignmentBreakdownView,
-  ReportBrowserView,
-  ReportImportView,
-  SourceVolumeView,
-} from '../features/reports/views.js';
+import ReportsPage from './reports.jsx';
 import SourceDrilldown from '../features/sources/source-drilldown.jsx';
 import SourceInventory from '../features/sources/source-inventory.jsx';
 import { TlsRptAnalyticsView } from '../features/tls/analytics-view';
+import { updateSourceDecision, updateSourceDecisions } from './sources.jsx';
 
 export function ReportSurfacePage({ search = '' }) {
   const policyDomain = parameter(search, 'policyDomain');
@@ -119,34 +115,22 @@ export function ReportSurfacePage({ search = '' }) {
   if (policyDomain === null) return <DomainSelection surface="reports" />;
   if (state.status !== 'ready') return <SurfaceState state={state} />;
   return (
-    <div data-feature="report-surface">
-      <div className="page-heading">
-        <p className="eyebrow">Report evidence</p>
-        <h1>{policyDomain}</h1>
-        <p>
-          Count-weighted source volume, raw authentication and evaluated
-          alignment, and the retained report browser.
-        </p>
-      </div>
-      <ReportImportView
-        policyDomain={policyDomain}
-        outcomes={importOutcomes.filter(
-          (entry) => entry.policyDomain === policyDomain,
-        )}
-        busy={importBusy}
-        onFiles={importFiles}
-      />
-      <SourceVolumeView projection={state.data.sourceVolume} />
-      <AlignmentBreakdownView projection={state.data.alignment} />
-      <ReportBrowserView
-        filters={filters}
-        reports={state.data.reports}
-        triageItems={state.data.triageItems}
-        onReprocess={reprocessReport}
-        reprocessingReportId={reprocessingReportId}
-        reprocessResults={reprocessResults}
-      />
-    </div>
+    <ReportsPage
+      policyDomain={policyDomain}
+      filters={filters}
+      reports={state.data.reports}
+      triageItems={state.data.triageItems}
+      sourceVolume={state.data.sourceVolume}
+      alignment={state.data.alignment}
+      importOutcomes={importOutcomes.filter(
+        (entry) => entry.policyDomain === policyDomain,
+      )}
+      importBusy={importBusy}
+      onImportFiles={importFiles}
+      onReprocess={reprocessReport}
+      reprocessingReportId={reprocessingReportId}
+      reprocessResults={reprocessResults}
+    />
   );
 }
 
@@ -302,14 +286,58 @@ export function AssessmentSurfacePage({ search = '' }) {
 export function SourceInventoryPage() {
   const state = useSurface('/api/v1/sources');
   const [selectedAsn, setSelectedAsn] = useState('all');
+  const [selectedSourceIps, setSelectedSourceIps] = useState([]);
+  const [bulkState, setBulkState] = useState({ busy: false, message: null });
+  const bulkBusyRef = useRef(false);
+  const updateSelection = useCallback((sourceIp, selected) => {
+    setSelectedSourceIps((current) =>
+      selected
+        ? [...new Set([...current, sourceIp])]
+        : current.filter((candidate) => candidate !== sourceIp),
+    );
+  }, []);
+  const applyBulkDecision = useCallback(async (sourceIps, decision) => {
+    if (bulkBusyRef.current) return;
+    bulkBusyRef.current = true;
+    setBulkState({ busy: true, message: null });
+    try {
+      const outcome = await updateSourceDecisions(sourceIps, { decision });
+      setSelectedSourceIps([]);
+      setBulkState({
+        busy: false,
+        message: `${outcome.applied.length} applied; ${outcome.rejected.length} rejected.`,
+      });
+    } catch (error) {
+      setBulkState({
+        busy: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'The source decisions could not be stored.',
+      });
+    } finally {
+      bulkBusyRef.current = false;
+    }
+  }, []);
   if (state.status !== 'ready') return <SurfaceState state={state} />;
   return (
-    <SourceInventory
-      sources={state.data.sources}
-      truncated={state.data.truncated}
-      selectedAsn={selectedAsn}
-      onAsnChange={setSelectedAsn}
-    />
+    <>
+      {bulkState.message === null ? null : (
+        <p className="notice" role="status">
+          {bulkState.message}
+        </p>
+      )}
+      <SourceInventory
+        sources={state.data.sources}
+        truncated={state.data.truncated}
+        selectedAsn={selectedAsn}
+        onAsnChange={setSelectedAsn}
+        selectedSourceIps={selectedSourceIps}
+        onSelectionChange={updateSelection}
+        onBulkDecision={applyBulkDecision}
+        busy={bulkState.busy}
+      />
+    </>
   );
 }
 
@@ -322,6 +350,42 @@ export function SourceDrilldownPage({ pathname }) {
       : `/api/v1/sources/${encodeURIComponent(sourceIp)}`;
   const state = useSurface(path);
   const observations = useSourceObservations(sourceIp);
+  const [decisionState, setDecisionState] = useState({
+    decision: null,
+    history: [],
+    busy: false,
+    error: null,
+  });
+  useEffect(() => {
+    if (state.status !== 'ready') return;
+    setDecisionState({
+      decision: state.data.source.decision,
+      history: state.data.source.decisionHistory,
+      busy: false,
+      error: null,
+    });
+  }, [sourceIp, state]);
+  const applyDecision = useCallback(async (requestedSource, patch) => {
+    setDecisionState((current) => ({ ...current, busy: true, error: null }));
+    try {
+      const result = await updateSourceDecision(requestedSource, patch);
+      setDecisionState({
+        decision: result.decision,
+        history: result.history,
+        busy: false,
+        error: null,
+      });
+    } catch (error) {
+      setDecisionState((current) => ({
+        ...current,
+        busy: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'The source decision could not be stored.',
+      }));
+    }
+  }, []);
   if (path === null)
     return <SurfaceError detail="The source address is missing." />;
   if (state.status !== 'ready') return <SurfaceState state={state} />;
@@ -330,17 +394,35 @@ export function SourceDrilldownPage({ pathname }) {
       ? observations.items
       : state.data.source.data.history;
   return (
-    <SourceDrilldown
-      data={{ ...state.data.source.data, history }}
-      forwarding={state.data.source.forwarding}
-      actionsAvailable={false}
-      historyHasMore={
-        observations.status === 'ready' && observations.nextCursor !== null
-      }
-      historyLoading={observations.loadingMore === true}
-      historyError={observations.pageError}
-      onLoadMoreHistory={observations.loadMore}
-    />
+    <>
+      {decisionState.error === null ? null : (
+        <p className="notice" role="alert">
+          {decisionState.error}
+        </p>
+      )}
+      <SourceDrilldown
+        data={{ ...state.data.source.data, history }}
+        forwarding={state.data.source.forwarding}
+        actionsAvailable={!decisionState.busy}
+        decision={decisionState.decision}
+        decisionHistory={decisionState.history}
+        onApprove={(ip) => applyDecision(ip, { decision: 'approved' })}
+        onMarkThirdParty={(ip) =>
+          applyDecision(ip, { decision: 'third-party' })
+        }
+        onForwardingDecision={(ip, forwardingVerdict) =>
+          applyDecision(ip, { forwardingVerdict })
+        }
+        onTag={(ip, patch) => applyDecision(ip, patch)}
+        onMute={(ip, patch) => applyDecision(ip, patch)}
+        historyHasMore={
+          observations.status === 'ready' && observations.nextCursor !== null
+        }
+        historyLoading={observations.loadingMore === true}
+        historyError={observations.pageError}
+        onLoadMoreHistory={observations.loadMore}
+      />
+    </>
   );
 }
 
@@ -439,7 +521,7 @@ function useSourceObservations(sourceIp) {
 async function fetchObservationPage(sourceIp, cursor, signal) {
   const parameters = new globalThis.URLSearchParams({ limit: '50' });
   if (cursor !== null) parameters.set('cursor', cursor);
-  const response = await globalThis.fetch(
+  const response = await defaultFetch(
     `/api/v1/sources/${encodeURIComponent(sourceIp)}/observations?${parameters.toString()}`,
     signal === undefined ? undefined : { signal },
   );
@@ -497,11 +579,10 @@ function useSurface(path) {
     const controller = new globalThis.AbortController();
     let ignore = false;
     setState({ status: 'loading' });
-    void globalThis
-      .fetch(path, {
-        headers: { accept: 'application/json' },
-        signal: controller.signal,
-      })
+    void defaultFetch(path, {
+      headers: { accept: 'application/json' },
+      signal: controller.signal,
+    })
       .then(async (response) => {
         const body = await response.json();
         if (!response.ok || body?.status !== 'ok') {

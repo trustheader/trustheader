@@ -50,6 +50,7 @@ import {
 import type { TenantCoordinator } from '../coordination/tenant-coordinator';
 import type { ArchiveBucket } from '../storage/archive';
 import type { IngestMessage } from '../shared/types';
+import { createD1OverviewRepository } from '../features/overview';
 
 export type { Finding, ReportType } from '../shared/types';
 
@@ -149,10 +150,14 @@ export async function handleAppRequest(
     const alertRepository = createAlertRepository(
       createD1AlertDatabase(env.DB as D1Database),
     );
+    const domains = createD1MonitoredDomainStore(env.DB);
+    const snapshots = createD1DomainSnapshotStore(env.DB as D1Database);
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
     const publisher = authorizationPublisherFor(env);
     const reportImport = reportImportFor(env);
+    const reportSurfaces = createD1ReportsFeatureRepository(env.DB);
+    const reportingDomain = env.REPORTING_DOMAIN?.trim();
     const resolverEndpoints =
       primaryEndpoint === undefined || secondaryEndpoint === undefined
         ? null
@@ -163,7 +168,9 @@ export async function handleAppRequest(
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
       assessments: assessmentRepository,
-      reportSurfaces: createD1ReportsFeatureRepository(env.DB),
+      reportSurfaces,
+      reportEvidence: reportSurfaces,
+      ...(env.ARCHIVE === undefined ? {} : { archive: env.ARCHIVE }),
       sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
       assessmentSurfaces: createAssessmentFeatureRepository(
         assessmentRepository,
@@ -175,14 +182,25 @@ export async function handleAppRequest(
         alertRepository,
         unavailableAlertChannelTestDelivery,
       ),
+      ...(reportingDomain === undefined || reportingDomain === ''
+        ? {}
+        : {
+            overview: createD1OverviewRepository({
+              database: env.DB,
+              domains,
+              snapshots,
+              alerts: alertRepository,
+              reportingDomain,
+            }),
+          }),
       exports: createD1ExportRepository(env.DB),
       ...(reportImport === undefined ? {} : { reportImport }),
-      domains: createD1MonitoredDomainStore(env.DB),
-      snapshots: createD1DomainSnapshotStore(env.DB as D1Database),
+      domains,
+      snapshots,
       cleanup: createD1DomainCleanupStore(env.DB as D1Database),
-      ...(env.REPORTING_DOMAIN === undefined
+      ...(reportingDomain === undefined || reportingDomain === ''
         ? {}
-        : { reportingDomain: env.REPORTING_DOMAIN }),
+        : { reportingDomain }),
       ...(resolverEndpoints === null
         ? {}
         : {
@@ -284,11 +302,13 @@ function authorizationPublisherFor(
 function reportImportFor(
   env: AppEnvironment,
 ): ApiHandlerDependencies['reportImport'] {
+  const reportingDomain = env.REPORTING_DOMAIN?.trim();
   if (
     env.DB === undefined ||
     env.ARCHIVE === undefined ||
     env.INGEST_QUEUE === undefined ||
-    env.REPORTING_DOMAIN === undefined ||
+    reportingDomain === undefined ||
+    reportingDomain === '' ||
     env.MAX_RAW_REPORT_BYTES === undefined
   ) {
     return undefined;
@@ -296,7 +316,7 @@ function reportImportFor(
   const maxRawBytes = optionalPositiveInteger(env.MAX_RAW_REPORT_BYTES);
   if (maxRawBytes === null) return undefined;
   return {
-    reportingDomain: env.REPORTING_DOMAIN,
+    reportingDomain,
     domains: createD1MonitoredDomainStore(env.DB),
     archive: env.ARCHIVE,
     queue: env.INGEST_QUEUE,

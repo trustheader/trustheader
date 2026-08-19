@@ -1,0 +1,86 @@
+import type { AlertSeverity } from '../../shared/types';
+
+export type DomainVerificationStatus =
+  'verified' | 'incomplete' | 'unverifiable';
+
+export interface OverviewDomainHealth {
+  readonly status: DomainVerificationStatus;
+  readonly observedAt: string;
+  readonly isStale: boolean;
+  readonly staleAfterHours: number;
+  readonly actionNeededCount: number;
+  readonly uncheckedCount: number;
+}
+
+export interface OverviewDomainInput {
+  readonly domain: string;
+  readonly isActive: boolean;
+  readonly health: OverviewDomainHealth | null;
+}
+
+export interface OverviewRollupInput {
+  readonly _sample_interval: number;
+  readonly messageCount: number;
+  readonly sourceIp: string;
+  readonly dkimEvaluated: string;
+  readonly spfEvaluated: string;
+}
+
+export interface OverviewAlertActivityInput {
+  readonly eventId: number;
+  readonly eventType: string;
+  readonly policyDomain: string | null;
+  readonly severity: AlertSeverity;
+  readonly detail: string | null;
+  readonly createdAt: string;
+}
+
+export interface OverviewAssessmentActivityInput {
+  readonly runId: number;
+  readonly policyDomain: string;
+  readonly score: number | null;
+  readonly grade: string | null;
+  readonly outcome: 'complete' | 'partial' | 'failed' | 'unknown';
+  readonly finishedAt: string | null;
+}
+
+export interface OverviewInput {
+  readonly domains: readonly OverviewDomainInput[];
+  /** Pre-projection rollup rows; every row carries its sampling weight. */
+  readonly rollups: readonly OverviewRollupInput[];
+  readonly alerts: readonly OverviewAlertActivityInput[];
+  readonly assessments: readonly OverviewAssessmentActivityInput[];
+}
+
+export type OverviewAttentionState =
+  'action-needed' | 'could-not-check' | 'stale' | 'unchecked';
+
+export interface OverviewAttentionItem {
+  readonly policyDomain: string;
+  readonly state: OverviewAttentionState;
+  readonly status: DomainVerificationStatus | 'unchecked';
+  readonly stale: boolean;
+  readonly observedAt: string | null;
+  readonly actionNeededCount: number;
+  readonly uncheckedCount: number;
+  readonly href: string;
+}
+
+export interface OverviewActivityItem {
+  readonly id: string;
+  readonly kind: 'alert' | 'assessment';
+  readonly title: string;
+  readonly detail: string;
+  readonly occurredAt: string;
+  readonly href: string;
+  readonly tone: 'critical' | 'warn' | 'info' | 'neutral';
+}
+
+export interface OverviewModel {
+  readonly monitoredDomains: number;
+  readonly messageVolume: number;
+  readonly alignedPassRate: number | null;
+  readonly sendingSources: number;
+  readonly attention: readonly OverviewAttentionItem[];
+  readonly recentActivity: readonly OverviewActivityItem[];
+}

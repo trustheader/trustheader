@@ -241,6 +241,12 @@ describe('reports feature views', () => {
     expect(markup).toContain('Original download unavailable');
     expect(markup).toContain('Unknown and unparsed payloads');
     expect(markup).toContain('unrecognised-format');
+    expect(markup).toContain('role="region"');
+    expect(markup).toContain('aria-label="Scrollable report table"');
+    expect(markup).toContain('tabindex="0"');
+    expect(markup).toContain('Ingested reports, newest first');
+    expect(markup).toContain('aria-label="Payloads needing triage"');
+    expect(markup).toContain('Unknown format');
   });
 
   it('offers reprocess only for a mounted archive key and renders its ImportOutcome', () => {

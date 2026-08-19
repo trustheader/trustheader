@@ -73,16 +73,14 @@ describe('authenticated application shell', () => {
     expect(markup).toContain('href="/tls?policyDomain=Example.Invalid"');
   });
 
-  it('renders an accessible first-run walkthrough', () => {
+  it('renders the accessible overview route while stored data loads', () => {
     const markup = renderToStaticMarkup(
       createElement(AppShell, { pathname: '/' }),
     );
 
     expect(markup).toContain('Skip to main content');
     expect(markup).toContain('aria-label="Primary navigation"');
-    expect(markup).toContain('Start by adding a monitored domain');
-    expect(markup).toContain('Add a monitored domain');
-    expect(markup).toContain('first data may take several days');
+    expect(markup).toContain('aria-label="Loading overview"');
     expect(markup).toContain('Lightkeep');
     expect(markup).toContain('aria-label="Open navigation"');
     expect(markup).toContain('Monitoring');

@@ -27,6 +27,10 @@ describe('TLS-RPT analytics view', () => {
     expect(markup).toContain('Policy MX target set');
     expect(markup).not.toContain('>MX host<');
     expect(markup).toContain(
+      'Successful and failed session totals are reported for the policy as a whole and cannot be attributed to an individual MX host.',
+    );
+    expect(markup).toContain('MX host rankings use failure details only.');
+    expect(markup).toContain(
       'The receiving server presented an expired certificate.',
     );
     expect(markup).toContain('1. mx-a.invalid');
@@ -72,7 +76,7 @@ function populatedAnalytics(): TlsRptAnalytics {
       {
         periodStart: 1_787_011_200,
         periodEnd: 1_787_097_600,
-        mxHost: 'mx-a.invalid, mx-b.invalid',
+        policyMxTargets: ['mx-a.invalid', 'mx-b.invalid'],
         successfulSessions: 90,
         failedSessions: 10,
       },

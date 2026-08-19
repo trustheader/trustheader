@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "dmarc-reporties application API",
+    "title": "Lightkeep application API",
     "version": "v1",
     "description": "Authenticated, tenant-scoped application routes frozen by the v1 domain contract."
   },
@@ -16,6 +16,43 @@
     }
   ],
   "paths": {
+    "/api/v1/overview": {
+      "get": {
+        "operationId": "getOverview",
+        "responses": {
+          "200": {
+            "description": "Stored domain health, weighted mail activity, and recent persisted activity for the tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["overview"],
+                          "properties": {
+                            "overview": {
+                              "$ref": "#/components/schemas/Overview"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/reports": {
       "get": {
         "operationId": "listReports",
@@ -107,6 +144,40 @@
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
+        }
+      }
+    },
+    "/api/v1/reports/{reportId}/raw": {
+      "get": {
+        "operationId": "downloadRawReport",
+        "parameters": [{ "$ref": "#/components/parameters/ReportId" }],
+        "responses": {
+          "200": {
+            "description": "The tenant-scoped archived bytes as a hostile binary attachment.",
+            "content": {
+              "application/octet-stream": {
+                "schema": { "type": "string", "format": "binary" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/reports/{reportId}/evidence": {
+      "get": {
+        "operationId": "getReportEvidence",
+        "parameters": [{ "$ref": "#/components/parameters/ReportId" }],
+        "responses": {
+          "200": {
+            "description": "Persisted parser and receipt-time evidence for one tenant-scoped report.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
         }
       }
     },
@@ -1026,6 +1097,163 @@
             "$ref": "#/components/responses/ApiError"
           }
         }
+      },
+      "patch": {
+        "operationId": "updateSourceDecision",
+        "description": "Atomically stores one tenant-scoped source decision and its history entry.",
+        "parameters": [
+          {
+            "name": "sourceIp",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 45 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SourceDecisionPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied source decision and append-only history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["source"],
+                          "properties": {
+                            "source": {
+                              "$ref": "#/components/schemas/SourceDecisionMutationResult"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/sources/decisions": {
+      "post": {
+        "operationId": "updateSourceDecisions",
+        "description": "Applies validated source decisions independently and reports partial write failures.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceBulkDecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied and rejected source decisions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["applied", "rejected"],
+                          "properties": {
+                            "applied": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/SourceDecisionRecord"
+                              }
+                            },
+                            "rejected": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/SourceDecisionRejection"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/sources/{sourceIp}/history": {
+      "get": {
+        "operationId": "listSourceDecisionHistory",
+        "description": "Returns append-only source decision history newest first.",
+        "parameters": [
+          {
+            "name": "sourceIp",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 45 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source decision history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["history"],
+                          "properties": {
+                            "history": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/SourceDecisionHistoryEntry"
+                              }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
       }
     },
     "/api/v1/sources/{sourceIp}/observations": {
@@ -1558,6 +1786,223 @@
         "maxLength": 253,
         "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$"
       },
+      "Overview": {
+        "type": "object",
+        "required": [
+          "monitoredDomains",
+          "messageVolume",
+          "alignedPassRate",
+          "sendingSources",
+          "attention",
+          "recentActivity"
+        ],
+        "properties": {
+          "monitoredDomains": { "type": "integer", "minimum": 0 },
+          "messageVolume": { "type": "integer", "minimum": 0 },
+          "alignedPassRate": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "sendingSources": { "type": "integer", "minimum": 0 },
+          "attention": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OverviewAttentionItem" }
+          },
+          "recentActivity": {
+            "type": "array",
+            "maxItems": 10,
+            "items": { "$ref": "#/components/schemas/OverviewActivityItem" }
+          }
+        },
+        "additionalProperties": false
+      },
+      "OverviewAttentionItem": {
+        "type": "object",
+        "required": [
+          "policyDomain",
+          "state",
+          "status",
+          "stale",
+          "observedAt",
+          "actionNeededCount",
+          "uncheckedCount",
+          "href"
+        ],
+        "properties": {
+          "policyDomain": { "$ref": "#/components/schemas/Domain" },
+          "state": {
+            "type": "string",
+            "enum": ["action-needed", "could-not-check", "stale", "unchecked"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["verified", "incomplete", "unverifiable", "unchecked"]
+          },
+          "stale": { "type": "boolean" },
+          "observedAt": { "type": ["string", "null"], "format": "date-time" },
+          "actionNeededCount": { "type": "integer", "minimum": 0 },
+          "uncheckedCount": { "type": "integer", "minimum": 0 },
+          "href": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
+      "OverviewActivityItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "detail",
+          "occurredAt",
+          "href",
+          "tone"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["alert", "assessment"] },
+          "title": { "type": "string", "minLength": 1 },
+          "detail": { "type": "string" },
+          "occurredAt": { "type": "string", "format": "date-time" },
+          "href": { "type": "string", "minLength": 1 },
+          "tone": {
+            "type": "string",
+            "enum": ["critical", "warn", "info", "neutral"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceIp": {
+        "oneOf": [
+          { "type": "string", "format": "ipv4", "maxLength": 45 },
+          { "type": "string", "format": "ipv6", "maxLength": 45 }
+        ]
+      },
+      "SourceDecisionValue": {
+        "type": "string",
+        "enum": ["unreviewed", "approved", "third-party", "unauthorized"]
+      },
+      "ForwardingVerdict": {
+        "type": ["string", "null"],
+        "enum": ["confirmed", "rejected", null]
+      },
+      "SourceTags": {
+        "type": "array",
+        "maxItems": 16,
+        "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1 }
+      },
+      "SourceDecisionPatch": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "decision": { "$ref": "#/components/schemas/SourceDecisionValue" },
+          "tags": { "$ref": "#/components/schemas/SourceTags" },
+          "note": { "type": ["string", "null"], "maxLength": 1000 },
+          "mutedUntil": { "type": ["string", "null"], "format": "date-time" },
+          "forwardingVerdict": {
+            "$ref": "#/components/schemas/ForwardingVerdict"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceBulkDecisionRequest": {
+        "type": "object",
+        "required": ["sourceIps"],
+        "minProperties": 2,
+        "properties": {
+          "sourceIps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": { "$ref": "#/components/schemas/SourceIp" }
+          },
+          "decision": { "$ref": "#/components/schemas/SourceDecisionValue" },
+          "tags": { "$ref": "#/components/schemas/SourceTags" },
+          "mutedUntil": { "type": ["string", "null"], "format": "date-time" }
+        },
+        "additionalProperties": false
+      },
+      "SourceDecisionRecord": {
+        "type": "object",
+        "required": [
+          "sourceIp",
+          "decision",
+          "tags",
+          "note",
+          "mutedUntil",
+          "forwardingVerdict",
+          "decidedAt",
+          "decidedBy"
+        ],
+        "properties": {
+          "sourceIp": { "$ref": "#/components/schemas/SourceIp" },
+          "decision": { "$ref": "#/components/schemas/SourceDecisionValue" },
+          "tags": { "$ref": "#/components/schemas/SourceTags" },
+          "note": { "type": ["string", "null"], "maxLength": 1000 },
+          "mutedUntil": { "type": ["string", "null"], "format": "date-time" },
+          "forwardingVerdict": {
+            "$ref": "#/components/schemas/ForwardingVerdict"
+          },
+          "decidedAt": { "type": ["string", "null"], "format": "date-time" },
+          "decidedBy": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      },
+      "SourceDecisionHistoryEntry": {
+        "type": "object",
+        "required": [
+          "at",
+          "by",
+          "fromDecision",
+          "toDecision",
+          "tagsAdded",
+          "tagsRemoved",
+          "noteChanged",
+          "mutedUntil",
+          "forwardingVerdict"
+        ],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "by": { "type": "string", "minLength": 1 },
+          "fromDecision": {
+            "$ref": "#/components/schemas/SourceDecisionValue"
+          },
+          "toDecision": { "$ref": "#/components/schemas/SourceDecisionValue" },
+          "tagsAdded": { "$ref": "#/components/schemas/SourceTags" },
+          "tagsRemoved": { "$ref": "#/components/schemas/SourceTags" },
+          "noteChanged": { "type": "boolean" },
+          "mutedUntil": { "type": ["string", "null"], "format": "date-time" },
+          "forwardingVerdict": {
+            "$ref": "#/components/schemas/ForwardingVerdict"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceDecisionMutationResult": {
+        "type": "object",
+        "required": ["decision", "history"],
+        "properties": {
+          "decision": { "$ref": "#/components/schemas/SourceDecisionRecord" },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceDecisionHistoryEntry"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceDecisionRejection": {
+        "type": "object",
+        "required": ["sourceIp", "reason"],
+        "properties": {
+          "sourceIp": { "$ref": "#/components/schemas/SourceIp" },
+          "reason": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
       "AlertSeverity": {
         "type": "string",
         "enum": ["critical", "warn", "info"]
@@ -1614,6 +2059,8 @@
           "threshold",
           "evaluationIntervalSeconds",
           "dedupeWindowSeconds",
+          "baselineWindowDays",
+          "comparisonWindowDays",
           "suppressions",
           "parameters"
         ],
@@ -1635,6 +2082,14 @@
             "minimum": 0
           },
           "dedupeWindowSeconds": { "type": "integer", "minimum": 0 },
+          "baselineWindowDays": {
+            "type": ["integer", "null"],
+            "minimum": 1
+          },
+          "comparisonWindowDays": {
+            "type": ["integer", "null"],
+            "minimum": 1
+          },
           "suppressions": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/AlertSuppression" }
@@ -1775,7 +2230,12 @@
           "ruleId": { "type": "integer", "minimum": 1 },
           "ruleType": { "type": "string", "minLength": 1 },
           "eventKey": { "type": ["string", "null"] },
-          "policyDomain": { "$ref": "#/components/schemas/AlertPolicyDomain" },
+          "policyDomain": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/AlertPolicyDomain" },
+              { "type": "null" }
+            ]
+          },
           "eventType": { "type": "string", "minLength": 1 },
           "severity": { "$ref": "#/components/schemas/AlertSeverity" },
           "detail": { "type": ["string", "null"] },
@@ -1795,6 +2255,7 @@
         "type": "object",
         "required": [
           "digestId",
+          "channelId",
           "periodStart",
           "periodEnd",
           "eventIds",
@@ -1803,6 +2264,7 @@
         ],
         "properties": {
           "digestId": { "type": "string", "minLength": 1 },
+          "channelId": { "$ref": "#/components/schemas/AlertChannelId" },
           "periodStart": { "type": "string", "format": "date-time" },
           "periodEnd": { "type": "string", "format": "date-time" },
           "eventIds": {

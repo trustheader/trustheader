@@ -123,6 +123,33 @@ describe('alert API store', () => {
     }
   });
 
+  it.each([
+    'http://hooks.example.invalid/private',
+    'https://127.0.0.1/private',
+    'https://169.254.169.254/private',
+    'https://[::1]/private',
+    'https://[fe80::1]/private',
+  ])(
+    'rejects an unsafe webhook target at the store boundary: %s',
+    async (target) => {
+      const sqlite = migratedDatabase();
+      try {
+        await expect(
+          apiStore(sqlite).createChannel('default', {
+            channelId: 'primary',
+            kind: 'webhook',
+            target,
+          }),
+        ).rejects.toThrow('alert channel is invalid');
+        expect(
+          sqlite.prepare('SELECT COUNT(*) AS count FROM alert_channel').get(),
+        ).toEqual({ count: 0 });
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
   it('atomically deletes a channel and detaches it from every tenant rule', async () => {
     const sqlite = migratedDatabase();
     try {
@@ -280,18 +307,19 @@ describe('alert API store', () => {
       sqlite
         .prepare(
           `INSERT INTO alert_digest
-             (tenant_id, digest_id, period_start, period_end, state)
+             (tenant_id, digest_id, channel_id, period_start, period_end, state)
            VALUES
-             ('default', 'digest-1', '2026-08-18T00:00:00.000Z',
+             ('default', 'digest-1', 'primary', '2026-08-18T00:00:00.000Z',
               '2026-08-19T00:00:00.000Z', 'failed'),
-             ('tenant-b', 'digest-1', '2026-08-18T00:00:00.000Z',
+             ('tenant-b', 'digest-1', 'foreign', '2026-08-18T00:00:00.000Z',
               '2026-08-19T00:00:00.000Z', 'pending')`,
         )
         .run();
       sqlite
         .prepare(
-          `INSERT INTO alert_digest_member (tenant_id, digest_id, event_id)
-           VALUES ('default', 'digest-1', ?)`,
+          `INSERT INTO alert_digest_member
+             (tenant_id, digest_id, event_id, channel_id)
+           VALUES ('default', 'digest-1', ?, 'primary')`,
         )
         .run(event.eventId);
       sqlite.exec(`
@@ -312,6 +340,7 @@ describe('alert API store', () => {
       await expect(store.listDigests('default', 10)).resolves.toEqual([
         {
           digestId: 'digest-1',
+          channelId: 'primary',
           periodStart: '2026-08-18T00:00:00.000Z',
           periodEnd: '2026-08-19T00:00:00.000Z',
           eventIds: [event.eventId],
@@ -343,7 +372,7 @@ describe('alert API store', () => {
       const test = vi.fn<AlertChannelTestDelivery['test']>(() =>
         Promise.resolve({
           attemptId: 'test-attempt',
-          eventId: 1,
+          eventId: null,
           digestId: null,
           channelId: 'primary',
           attemptNumber: 1,
@@ -400,7 +429,7 @@ function successfulTestDelivery(): AlertChannelTestDelivery {
     test(_tenantId, channel) {
       return Promise.resolve({
         attemptId: 'test-attempt',
-        eventId: 1,
+        eventId: null,
         digestId: null,
         channelId: channel.channelId,
         attemptNumber: 1,
@@ -434,6 +463,21 @@ function sqliteAlertDatabase(sqlite: DatabaseSync): AlertDatabase {
       return Promise.resolve(
         sqlite.prepare(query.sql).get(...query.params) ?? null,
       );
+    },
+    batch(queries) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = queries.map((query) =>
+          sqlite.prepare(query.sql).all(...query.params),
+        );
+        sqlite.exec('COMMIT');
+        return Promise.resolve(results);
+      } catch (error: unknown) {
+        sqlite.exec('ROLLBACK');
+        return Promise.reject(
+          error instanceof Error ? error : new Error('batch failed'),
+        );
+      }
     },
   };
 }

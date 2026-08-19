@@ -1,6 +1,6 @@
 import type { ParsedAggregateReport } from '../ingest/parse';
 import { MalformedInput } from '../shared/errors';
-import type { SchemaGeneration } from '../shared/types';
+import type { ParseWarning, SchemaGeneration } from '../shared/types';
 import type { RollupPoint } from './analytics';
 
 export interface AggregateReportInput {
@@ -8,6 +8,10 @@ export interface AggregateReportInput {
   readonly r2Key: string;
   readonly receivedAt: string;
   readonly schemaGeneration: SchemaGeneration;
+  readonly rawSize: number;
+  readonly sha256: string;
+  readonly envelopeFrom: string;
+  readonly warnings: readonly ParseWarning[];
   readonly report: ParsedAggregateReport;
 }
 
@@ -69,8 +73,15 @@ const insertReportSql = `
   INSERT INTO report (
     id, tenant_id, report_type, reporter_org, reporter_email,
     external_report_id, policy_domain, discovery_method, period_start, period_end, r2_key,
-    schema_generation, received_at, record_count
-  ) VALUES (?, ?, 'dmarc-aggregate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    schema_generation, received_at, record_count, raw_size, sha256,
+    authenticity_envelope_from
+  ) VALUES (?, ?, 'dmarc-aggregate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+const insertWarningSql = `
+  INSERT INTO report_warning (
+    tenant_id, report_id, warning_index, code, path, message
+  ) VALUES (?, ?, ?, ?, ?, ?)
 `;
 
 const insertDmarcRowSql = `
@@ -103,6 +114,7 @@ export async function writeAggregateReport(
   input: AggregateReportInput,
   options: ReportWriterOptions = {},
 ): Promise<AggregateReportWriteResult> {
+  validateEvidenceInput(input);
   const fields = requiredReportFields(input.report);
   const monitored = await db.first<{ is_active: number }>({
     sql: `SELECT is_active FROM monitored_domain
@@ -143,9 +155,26 @@ export async function writeAggregateReport(
         input.schemaGeneration,
         input.receivedAt,
         input.report.records.length,
+        input.rawSize,
+        input.sha256,
+        input.envelopeFrom,
       ],
     },
   ];
+
+  for (const [warningIndex, warning] of input.warnings.entries()) {
+    statements.push({
+      sql: insertWarningSql,
+      params: [
+        input.tenantId,
+        reportId,
+        warningIndex,
+        warning.code,
+        warning.path,
+        warning.message,
+      ],
+    });
+  }
 
   for (const record of input.report.records) {
     const row = requiredRowFields(record);
@@ -235,6 +264,19 @@ export async function writeAggregateReport(
     detailRowCount: input.report.records.length,
     rollups,
   };
+}
+
+function validateEvidenceInput(input: AggregateReportInput): void {
+  if (
+    !Number.isSafeInteger(input.rawSize) ||
+    input.rawSize < 0 ||
+    !/^[0-9a-f]{64}$/u.test(input.sha256)
+  ) {
+    throw new MalformedInput(
+      'Aggregate report evidence is invalid',
+      'invalid-payload',
+    );
+  }
 }
 
 async function findDuplicate(
