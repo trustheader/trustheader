@@ -123,10 +123,7 @@ export function createNewSenderEvaluator(
             dkimPassMessages: observation.dkimPassMessages,
             spfPassMessages: observation.spfPassMessages,
           },
-          onboardingUrl: onboardingUrl(
-            context.policyDomain,
-            observation.sourceIp,
-          ),
+          onboardingUrl: onboardingUrl(observation.sourceIp),
         }),
       };
       return signal;
@@ -247,11 +244,6 @@ function isActivelyMuted(mutedUntil: string | null, now: Date): boolean {
   return end > now.getTime();
 }
 
-function onboardingUrl(policyDomain: string, sourceIp: string): string {
-  const parameters = new URLSearchParams({
-    policyDomain,
-    sourceIp,
-    decision: 'unreviewed',
-  });
-  return `/sources?${parameters.toString()}`;
+function onboardingUrl(sourceIp: string): string {
+  return `/sources/${encodeURIComponent(sourceIp)}`;
 }

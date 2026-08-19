@@ -96,8 +96,7 @@ describe('new-sender evaluator', () => {
         dkimPassMessages: 4,
         spfPassMessages: 5,
       },
-      onboardingUrl:
-        '/sources?policyDomain=example.invalid&sourceIp=192.0.2.44&decision=unreviewed',
+      onboardingUrl: '/sources/192.0.2.44',
     });
   });
 
