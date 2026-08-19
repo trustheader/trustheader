@@ -193,6 +193,7 @@ function authenticationSpike(
     detail: JSON.stringify({
       baselineFailurePercent: rounded(baselineRate * 100),
       comparisonFailurePercent: rounded(currentRate * 100),
+      baselineDays: input.baseline.length,
       responsibleSources: input.responsibleSources,
     }),
   };

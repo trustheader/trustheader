@@ -4,6 +4,12 @@ import type { AlertDispatchRequest } from './engine';
 import type { AlertAttemptOutcome } from './repository';
 import type { AlertDeliveryAttempt } from './repository';
 import { isValidAlertChannelTarget } from './channel-target';
+import {
+  renderAlertDispatchEmail,
+  renderDailyDigestEmail,
+} from './email-templates';
+import type { EmailLinks } from './email-templates';
+import type { FrozenAlertDigest } from './maintenance';
 
 export interface AlertChannelTarget {
   readonly channelId: string;
@@ -142,10 +148,16 @@ export function createAlertChannelTestDelivery(options: {
 
 type EmailBinding = Pick<SendEmail, 'send'>;
 
+const alertEmailLinks = {
+  surfaceHref: '/alerts',
+  settingsHref: '/alerts',
+} as const;
+
 export function createAlertChannelDelivery(options: {
   readonly channels: AlertChannelTargetStore;
   readonly email: EmailBinding;
   readonly emailFrom: string;
+  readonly emailLinks?: EmailLinks;
   readonly request?: typeof fetch;
   readonly timeoutMs?: number;
 }) {
@@ -173,20 +185,21 @@ export function createAlertChannelDelivery(options: {
         return permanent(`Alert channel ${channelId} has an unsafe target.`);
       }
       if (channel.kind === 'email') {
+        const rendered = renderAlertDispatchEmail(
+          event,
+          options.emailLinks ?? alertEmailLinks,
+        );
         try {
           await options.email.send({
             from: options.emailFrom,
             to: channel.target,
-            subject: `TrustHeader: ${event.eventType}`,
-            text: alertEmailText(event),
+            subject: rendered.subject,
+            html: rendered.html,
+            text: rendered.text,
           });
           return { outcome: 'delivered', statusCode: null, detail: null };
-        } catch {
-          return {
-            outcome: 'retryable-failure',
-            statusCode: null,
-            detail: 'Email delivery failed.',
-          };
+        } catch (error: unknown) {
+          return emailFailure(error);
         }
       }
       if (channel.kind === 'slack' || channel.kind === 'teams') {
@@ -228,6 +241,58 @@ export function createAlertChannelDelivery(options: {
   };
 }
 
+export function createAlertDigestDelivery(options: {
+  readonly channels: AlertChannelTargetStore;
+  readonly email: EmailBinding;
+  readonly emailFrom: string;
+  readonly emailLinks?: EmailLinks;
+  readonly tenantId: string;
+}) {
+  if (options.emailFrom.trim() === '') {
+    throw new Error('alert email sender is required');
+  }
+  return {
+    async deliver(
+      digest: FrozenAlertDigest,
+    ): Promise<AlertChannelDeliveryResult> {
+      const channel = await options.channels.find(
+        options.tenantId,
+        digest.channelId,
+      );
+      if (channel === null) {
+        return permanent(`Alert channel ${digest.channelId} does not exist.`);
+      }
+      if (!channel.enabled) {
+        return permanent(`Alert channel ${digest.channelId} is disabled.`);
+      }
+      if (
+        channel.kind !== 'email' ||
+        !isValidAlertChannelTarget(channel.kind, channel.target)
+      ) {
+        return permanent(
+          `Alert channel ${digest.channelId} cannot receive an email digest.`,
+        );
+      }
+      const rendered = renderDailyDigestEmail(
+        digest,
+        options.emailLinks ?? alertEmailLinks,
+      );
+      try {
+        await options.email.send({
+          from: options.emailFrom,
+          to: channel.target,
+          subject: rendered.subject,
+          html: rendered.html,
+          text: rendered.text,
+        });
+        return { outcome: 'delivered', statusCode: null, detail: null };
+      } catch (error: unknown) {
+        return emailFailure(error);
+      }
+    },
+  };
+}
+
 function webhookPayload(event: AlertDispatchRequest) {
   return {
     product: 'TrustHeader',
@@ -238,27 +303,60 @@ function webhookPayload(event: AlertDispatchRequest) {
   };
 }
 
-function alertEmailText(event: AlertDispatchRequest): string {
-  return [
-    'TrustHeader alert',
-    '',
-    `Severity: ${event.severity}`,
-    `Event: ${event.eventType}`,
-    event.policyDomain === null
-      ? 'Scope: All monitored domains'
-      : `Domain: ${event.policyDomain}`,
-    event.detail === null ? null : `Detail: ${event.detail}`,
-  ]
-    .filter((line): line is string => line !== null)
-    .join('\n');
-}
-
 function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
 function permanent(detail: string): AlertChannelDeliveryResult {
   return { outcome: 'permanent-failure', statusCode: null, detail };
+}
+
+function emailFailure(error: unknown): AlertChannelDeliveryResult {
+  const code = emailErrorCode(error);
+  if (code === 'E_RECIPIENT_NOT_ALLOWED') {
+    return permanent('Email recipient is not permitted by the send binding.');
+  }
+  if (code === 'E_RECIPIENT_SUPPRESSED') {
+    return permanent('Email recipient is suppressed by the delivery service.');
+  }
+  if (
+    code === 'E_VALIDATION_ERROR' ||
+    code === 'E_FIELD_MISSING' ||
+    code === 'E_TOO_MANY_RECIPIENTS' ||
+    code === 'E_TOO_MANY_ATTACHMENTS' ||
+    code === 'E_SENDER_NOT_VERIFIED' ||
+    code === 'E_SENDER_DOMAIN_NOT_AVAILABLE' ||
+    code === 'E_CONTENT_TOO_LARGE' ||
+    code === 'E_HEADER_NOT_ALLOWED'
+  ) {
+    return permanent('Email delivery configuration was rejected.');
+  }
+  if (code === 'E_DAILY_LIMIT_EXCEEDED') {
+    return {
+      outcome: 'retryable-failure',
+      statusCode: null,
+      detail: 'Email delivery daily volume limit was reached.',
+    };
+  }
+  if (code === 'E_RATE_LIMIT_EXCEEDED') {
+    return {
+      outcome: 'retryable-failure',
+      statusCode: null,
+      detail: 'Email delivery rate limit was reached.',
+    };
+  }
+  return {
+    outcome: 'retryable-failure',
+    statusCode: null,
+    detail: 'Email delivery failed.',
+  };
+}
+
+function emailErrorCode(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return null;
+  }
+  return typeof error.code === 'string' ? error.code : null;
 }
 
 function isChannelKind(value: unknown): value is AlertChannelKind {

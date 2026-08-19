@@ -119,6 +119,9 @@ describe('failure spike and TLS delivery detection', () => {
       eventType: 'authentication-failure-spike',
       severity: 'warn',
     });
+    expect(JSON.parse(result?.detail ?? '{}')).toMatchObject({
+      baselineDays: 14,
+    });
   });
 
   it('treats reported certificate expiry as critical and names the MX host', () => {

@@ -1,0 +1,257 @@
+import type {
+  AlertEvaluationSignal,
+  AlertRuleEvaluationContext,
+  AlertRuleEvaluatorV1,
+} from '../evaluation';
+import { prepareTenantScoped } from '../../data/tenant';
+
+/**
+ * Five aggregate-report messages is deliberately conservative: DMARC rows
+ * carry message volume, so this ignores the single-message forwarding noise
+ * called out by the rule while still surfacing a small synthetic sender.
+ * The seeded rule stores this value in `threshold`, where operators can tune it.
+ */
+export const DEFAULT_NEW_SENDER_VOLUME_FLOOR = 5;
+export const DEFAULT_NEW_SENDER_COMPARISON_DAYS = 1;
+
+export interface NewSenderProvider {
+  load(
+    context: AlertRuleEvaluationContext,
+  ): Promise<NewSenderObservation | null>;
+}
+
+export interface NewSenderObservation {
+  readonly sourceIp: string;
+  readonly messageCount: number;
+  readonly seenBeforeWindow: boolean;
+  readonly decision: 'unreviewed' | 'approved' | 'third-party' | 'unauthorized';
+  readonly mutedUntil: string | null;
+  readonly ptr: string | null;
+  readonly fcrdnsOk: boolean | null;
+  readonly asn: number | null;
+  readonly asOrg: string | null;
+  readonly providerKey: string | null;
+  readonly classification: string | null;
+  readonly dkimPassMessages: number;
+  readonly spfPassMessages: number;
+}
+
+interface NewSenderRow {
+  readonly source_ip: string;
+  readonly message_count: number;
+  readonly ptr: string | null;
+  readonly fcrdns_ok: 0 | 1 | null;
+  readonly asn: number | null;
+  readonly as_org: string | null;
+  readonly provider_key: string | null;
+  readonly classification: string | null;
+  readonly decision: NewSenderObservation['decision'];
+  readonly muted_until: string | null;
+  readonly dkim_pass_messages: number;
+  readonly spf_pass_messages: number;
+}
+
+export function createD1NewSenderProvider(
+  database: D1Database,
+): NewSenderProvider {
+  return {
+    async load(context) {
+      if (context.policyDomain === null) return null;
+      const comparisonDays =
+        context.config.comparisonWindowDays ??
+        DEFAULT_NEW_SENDER_COMPARISON_DAYS;
+      if (!Number.isSafeInteger(comparisonDays) || comparisonDays < 1) {
+        throw new Error(
+          'new-sender comparison window must be a positive integer',
+        );
+      }
+      const comparisonStart = new Date(
+        context.now.getTime() - comparisonDays * 86_400_000,
+      );
+      const row = (await prepareTenantScoped(
+        database,
+        context.tenantId,
+        NEW_SENDER_QUERY,
+        [
+          context.policyDomain,
+          comparisonStart.toISOString(),
+          context.now.toISOString(),
+          context.config.threshold,
+          context.rule.ruleId,
+        ],
+      ).first()) as NewSenderRow | null;
+      return row === null ? null : observationFromRow(row);
+    },
+  };
+}
+
+export function createNewSenderEvaluator(
+  provider: NewSenderProvider,
+): AlertRuleEvaluatorV1 {
+  return {
+    ruleType: 'new-sender',
+    async evaluate(context) {
+      if (context.policyDomain === null) return null;
+      const observation = await provider.load(context);
+      if (observation === null) return null;
+      validateObservation(observation);
+      if (
+        observation.seenBeforeWindow ||
+        observation.messageCount < context.config.threshold ||
+        observation.decision === 'approved' ||
+        isActivelyMuted(observation.mutedUntil, context.now)
+      ) {
+        return null;
+      }
+      const signal: AlertEvaluationSignal = {
+        value: observation.messageCount,
+        eventType: 'new-sender',
+        eventKey: `${String(context.rule.ruleId)}:${context.policyDomain}:new-sender:${observation.sourceIp}`,
+        severity: context.rule.severity,
+        detail: JSON.stringify({
+          sourceIp: observation.sourceIp,
+          messageCount: observation.messageCount,
+          enrichment: {
+            ptr: observation.ptr,
+            fcrdnsOk: observation.fcrdnsOk,
+            asn: observation.asn,
+            asOrg: observation.asOrg,
+            providerKey: observation.providerKey,
+            classification: observation.classification,
+          },
+          authentication: {
+            dkimPassMessages: observation.dkimPassMessages,
+            spfPassMessages: observation.spfPassMessages,
+          },
+          onboardingUrl: onboardingUrl(
+            context.policyDomain,
+            observation.sourceIp,
+          ),
+        }),
+      };
+      return signal;
+    },
+  };
+}
+
+const NEW_SENDER_QUERY = `
+  WITH candidate AS (
+    SELECT
+      row.tenant_id,
+      report.policy_domain,
+      row.source_ip,
+      SUM(row.count) AS message_count,
+      SUM(CASE WHEN lower(row.dkim_evaluated) = 'pass' THEN row.count ELSE 0 END)
+        AS dkim_pass_messages,
+      SUM(CASE WHEN lower(row.spf_evaluated) = 'pass' THEN row.count ELSE 0 END)
+        AS spf_pass_messages
+    FROM dmarc_row AS row
+    JOIN report
+      ON report.tenant_id = row.tenant_id
+     AND report.id = row.report_id
+    WHERE row.tenant_id = ?1
+      AND report.policy_domain = ?2
+      AND report.received_at >= ?3
+      AND report.received_at < ?4
+    GROUP BY row.tenant_id, report.policy_domain, row.source_ip
+  )
+  SELECT
+    candidate.source_ip,
+    candidate.message_count,
+    source.ptr,
+    source.fcrdns_ok,
+    source.asn,
+    source.as_org,
+    source.provider_key,
+    source.classification,
+    COALESCE(decision.decision, 'unreviewed') AS decision,
+    decision.muted_until,
+    candidate.dkim_pass_messages,
+    candidate.spf_pass_messages
+  FROM candidate
+  LEFT JOIN source
+    ON source.tenant_id = candidate.tenant_id
+   AND source.ip = candidate.source_ip
+  LEFT JOIN source_decision AS decision
+    ON decision.tenant_id = candidate.tenant_id
+   AND decision.source_ip = candidate.source_ip
+  WHERE candidate.message_count >= ?5
+    AND COALESCE(decision.decision, 'unreviewed') <> 'approved'
+    AND (decision.muted_until IS NULL OR decision.muted_until <= ?4)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM dmarc_row AS prior_row
+      JOIN report AS prior_report
+        ON prior_report.tenant_id = prior_row.tenant_id
+       AND prior_report.id = prior_row.report_id
+      WHERE prior_row.tenant_id = candidate.tenant_id
+        AND prior_report.policy_domain = candidate.policy_domain
+        AND prior_row.source_ip = candidate.source_ip
+        AND prior_report.received_at < ?3
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM alert_event AS event
+      WHERE event.tenant_id = candidate.tenant_id
+        AND event.alert_rule_id = ?6
+        AND event.domain = candidate.policy_domain
+        AND event.event_key =
+          CAST(?6 AS TEXT) || ':' || candidate.policy_domain ||
+          ':new-sender:' || candidate.source_ip
+    )
+  ORDER BY candidate.message_count DESC, candidate.source_ip
+  LIMIT 1
+`;
+
+function observationFromRow(row: NewSenderRow): NewSenderObservation {
+  return {
+    sourceIp: row.source_ip,
+    messageCount: row.message_count,
+    seenBeforeWindow: false,
+    decision: row.decision,
+    mutedUntil: row.muted_until,
+    ptr: row.ptr,
+    fcrdnsOk: row.fcrdns_ok === null ? null : row.fcrdns_ok === 1,
+    asn: row.asn,
+    asOrg: row.as_org,
+    providerKey: row.provider_key,
+    classification: row.classification,
+    dkimPassMessages: row.dkim_pass_messages,
+    spfPassMessages: row.spf_pass_messages,
+  };
+}
+
+function validateObservation(observation: NewSenderObservation): void {
+  if (
+    observation.sourceIp.trim() === '' ||
+    !validCount(observation.messageCount) ||
+    !validCount(observation.dkimPassMessages) ||
+    !validCount(observation.spfPassMessages) ||
+    observation.dkimPassMessages > observation.messageCount ||
+    observation.spfPassMessages > observation.messageCount
+  ) {
+    throw new Error('new-sender observation is invalid');
+  }
+}
+
+function validCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function isActivelyMuted(mutedUntil: string | null, now: Date): boolean {
+  if (mutedUntil === null) return false;
+  const end = Date.parse(mutedUntil);
+  if (!Number.isFinite(end)) {
+    throw new Error('new-sender mute timestamp is invalid');
+  }
+  return end > now.getTime();
+}
+
+function onboardingUrl(policyDomain: string, sourceIp: string): string {
+  const parameters = new URLSearchParams({
+    policyDomain,
+    sourceIp,
+    decision: 'unreviewed',
+  });
+  return `/sources?${parameters.toString()}`;
+}

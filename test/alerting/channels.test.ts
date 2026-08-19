@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createAlertChannelDelivery,
+  createAlertDigestDelivery,
   createAlertChannelTestDelivery,
   createAlertChannelTargetStore,
   type AlertChannelTarget,
@@ -140,7 +141,111 @@ describe('alert channel delivery', () => {
     expect(sentMessage.from).toBe('alerts@example.invalid');
     expect(sentMessage.to).toBe('operator@example.invalid');
     expect(sentMessage.subject).toContain('TrustHeader');
-    expect(sentMessage.text).toContain('Synthetic detail.');
+    expect(sentMessage.text).toContain('Event type: condition');
+    expect(sentMessage.text).not.toContain('Synthetic detail.');
+    expect(sentMessage.html).toContain('TrustHeader');
+  });
+
+  it('surfaces a restricted-recipient binding rejection as permanent', async () => {
+    const error = Object.assign(new Error('do not expose provider detail'), {
+      code: 'E_RECIPIENT_NOT_ALLOWED',
+    });
+    const delivery = createAlertChannelDelivery({
+      channels: channelStore({
+        channelId: 'primary',
+        kind: 'email',
+        enabled: true,
+        target: 'not-allowed@example.invalid',
+      }),
+      email: { send: () => Promise.reject(error) },
+      emailFrom: 'alerts@example.invalid',
+    });
+
+    await expect(delivery.deliver('primary', event)).resolves.toEqual({
+      outcome: 'permanent-failure',
+      statusCode: null,
+      detail: 'Email recipient is not permitted by the send binding.',
+    });
+  });
+
+  it.each([
+    ['E_RATE_LIMIT_EXCEEDED', 'retryable-failure'],
+    ['E_INTERNAL_SERVER_ERROR', 'retryable-failure'],
+    ['E_SENDER_NOT_VERIFIED', 'permanent-failure'],
+    ['E_CONTENT_TOO_LARGE', 'permanent-failure'],
+  ] as const)('classifies email error %s as %s', async (code, outcome) => {
+    const delivery = createAlertChannelDelivery({
+      channels: channelStore({
+        channelId: 'primary',
+        kind: 'email',
+        enabled: true,
+        target: 'operator@example.invalid',
+      }),
+      email: {
+        send: () =>
+          Promise.reject(Object.assign(new Error('provider'), { code })),
+      },
+      emailFrom: 'alerts@example.invalid',
+    });
+
+    await expect(delivery.deliver('primary', event)).resolves.toMatchObject({
+      outcome,
+      statusCode: null,
+    });
+  });
+
+  it('sends a rendered daily digest to exactly its snapshotted channel', async () => {
+    const sentMessages: (EmailMessage | EmailMessageBuilder)[] = [];
+    const send = vi.fn((message: EmailMessage | EmailMessageBuilder) => {
+      sentMessages.push(message);
+      return Promise.resolve({ messageId: 'digest-message' });
+    });
+    const delivery = createAlertDigestDelivery({
+      channels: channelStore({
+        channelId: 'primary',
+        kind: 'email',
+        enabled: true,
+        target: 'operator@example.invalid',
+      }),
+      email: { send },
+      emailFrom: 'alerts@example.invalid',
+      tenantId: 'default',
+    });
+
+    await expect(
+      delivery.deliver({
+        digestId: 'digest-1',
+        channelId: 'primary',
+        periodStart: '2026-08-18T03:00:00.000Z',
+        periodEnd: '2026-08-19T03:00:00.000Z',
+        attemptNumber: 0,
+        lastAttemptAt: null,
+        lastOutcome: null,
+        members: [
+          {
+            eventId: 1,
+            ruleType: 'failure-spike-delivery-health',
+            policyDomain: 'example.invalid',
+            eventType: 'authentication-failure-spike',
+            severity: 'warn',
+            detail: 'must stay in the application',
+            createdAt: '2026-08-18T12:00:00.000Z',
+          },
+        ],
+      }),
+    ).resolves.toEqual({
+      outcome: 'delivered',
+      statusCode: null,
+      detail: null,
+    });
+    const message = sentMessages[0];
+    if (message === undefined || !('subject' in message)) {
+      throw new Error('email builder was not used');
+    }
+    expect(message.to).toBe('operator@example.invalid');
+    expect(message.subject).toContain('daily');
+    expect(message.text).toContain('example.invalid');
+    expect(message.text).not.toContain('must stay in the application');
   });
 
   it('reports a missing channel without exposing any target', async () => {

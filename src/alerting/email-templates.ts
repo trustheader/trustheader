@@ -1,10 +1,13 @@
+import type { AlertDispatchRequest } from './engine';
+import type { FrozenAlertDigest } from './maintenance';
+
 export interface RenderedAlertEmail {
   readonly subject: string;
   readonly html: string;
   readonly text: string;
 }
 
-interface EmailLinks {
+export interface EmailLinks {
   readonly surfaceHref: string;
   readonly settingsHref: string;
 }
@@ -80,12 +83,20 @@ export interface DailyDigestEmail extends EmailLinks {
   readonly findings: readonly DigestFinding[];
 }
 
+export interface GenericAlertEmail extends EmailLinks {
+  readonly kind: 'generic-alert';
+  readonly severity: 'critical' | 'warn' | 'info';
+  readonly policyDomain: string | null;
+  readonly eventType: string;
+}
+
 export type AlertEmailInput =
   | ComplianceRegressionEmail
   | NewSenderEmail
   | PolicyDowngradeEmail
   | FailureSpikeEmail
   | TlsDeliveryEmail
+  | GenericAlertEmail
   | DailyDigestEmail;
 
 interface EmailBody {
@@ -119,6 +130,55 @@ export function renderAlertEmail(input: AlertEmailInput): RenderedAlertEmail {
   };
 }
 
+export function renderAlertDispatchEmail(
+  event: AlertDispatchRequest,
+  links: EmailLinks,
+): RenderedAlertEmail {
+  return renderAlertEmail(mappedAlertInput(event, links));
+}
+
+export function renderDailyDigestEmail(
+  digest: FrozenAlertDigest,
+  links: EmailLinks,
+): RenderedAlertEmail {
+  const membersByDomain = new Map<
+    string,
+    { critical: number; warn: number; info: number }
+  >();
+  for (const member of digest.members) {
+    if (member.policyDomain === null) continue;
+    const counts = membersByDomain.get(member.policyDomain) ?? {
+      critical: 0,
+      warn: 0,
+      info: 0,
+    };
+    counts[member.severity] += 1;
+    membersByDomain.set(member.policyDomain, counts);
+  }
+  const domains = [...membersByDomain.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([policyDomain, counts]) => ({
+      policyDomain,
+      state: 'action-needed' as const,
+      summary: severitySummary(counts),
+      surfaceHref: alertHref(links.surfaceHref, policyDomain),
+    }));
+  const findings = digest.members.map((member) => ({
+    title: `${humanEventType(member.eventType)} — ${member.policyDomain ?? 'All monitored domains'}`,
+    detail: `Severity: ${member.severity}`,
+    surfaceHref: alertHref(links.surfaceHref, member.policyDomain),
+  }));
+  return renderAlertEmail({
+    kind: 'daily-digest',
+    channelId: digest.channelId,
+    periodStart: digest.periodStart,
+    periodEnd: digest.periodEnd,
+    domains,
+    findings,
+    ...links,
+  });
+}
+
 function emailBody(input: AlertEmailInput): EmailBody {
   switch (input.kind) {
     case 'compliance-regression':
@@ -131,9 +191,96 @@ function emailBody(input: AlertEmailInput): EmailBody {
       return failureSpikeBody(input);
     case 'tls-delivery':
       return tlsDeliveryBody(input);
+    case 'generic-alert':
+      return genericAlertBody(input);
     case 'daily-digest':
       return digestBody(input);
   }
+}
+
+function mappedAlertInput(
+  event: AlertDispatchRequest,
+  links: EmailLinks,
+): AlertEmailInput {
+  const detail = parsedDetail(event.detail);
+  if (event.eventType === 'aligned-pass-rate-regression') {
+    return {
+      kind: 'compliance-regression',
+      policyDomain: event.policyDomain ?? 'All monitored domains',
+      previousAlignedPercent: numberField(detail, 'baselineAlignedPercent'),
+      currentAlignedPercent: numberField(detail, 'comparisonAlignedPercent'),
+      responsibleSources: [],
+      ...links,
+    };
+  }
+  if (event.eventType === 'authentication-failure-spike') {
+    return {
+      kind: 'failure-spike',
+      policyDomain: event.policyDomain ?? 'All monitored domains',
+      mechanism: 'Authentication',
+      multiplier: null,
+      currentFailurePercent: numberField(detail, 'comparisonFailurePercent'),
+      baselineFailurePercent: numberField(detail, 'baselineFailurePercent'),
+      baselineDays: numberField(detail, 'baselineDays') ?? 14,
+      responsibleSources: [],
+      ...links,
+    };
+  }
+  if (
+    event.eventType === 'tls-delivery-failure' ||
+    event.eventType === 'tls-certificate-expired'
+  ) {
+    return {
+      kind: 'tls-delivery',
+      policyDomain: event.policyDomain ?? 'All monitored domains',
+      resultType:
+        stringArrayField(detail, 'resultTypes')[0] ??
+        humanEventType(event.eventType),
+      mxHost: stringArrayField(detail, 'mxHosts')[0] ?? null,
+      failedSessions: null,
+      reportingSenders: null,
+      ...links,
+    };
+  }
+  return {
+    kind: 'generic-alert',
+    severity: event.severity,
+    policyDomain: event.policyDomain,
+    eventType: event.eventType,
+    ...links,
+  };
+}
+
+function genericAlertBody(input: GenericAlertEmail): EmailBody {
+  const scope = input.policyDomain ?? 'All monitored domains';
+  const finding = humanEventType(input.eventType);
+  return {
+    subject: `TrustHeader ${input.severity} alert: ${input.eventType}`,
+    preheader: `${finding} requires review in TrustHeader.`,
+    category: `${input.severity} alert`,
+    tone: input.severity,
+    heading: `${finding} for ${scope}`,
+    introduction:
+      'TrustHeader recorded an alert. The underlying report and authentication evidence remains in the protected application.',
+    evidenceHtml: detailList([
+      ['Severity', input.severity],
+      ['Scope', scope],
+      ['Event type', input.eventType],
+      ['Detail', 'Open TrustHeader to review the protected evidence.'],
+    ]),
+    evidenceText: [
+      `Severity: ${input.severity}`,
+      `Scope: ${scope}`,
+      `Event type: ${input.eventType}`,
+      'Detail: Open TrustHeader to review the protected evidence.',
+    ],
+    reassurance:
+      'This notification does not reproduce report contents or authentication detail.',
+    actionLabel: 'Review alert',
+    actionHref: input.surfaceHref,
+    subscriptionReason: `You're receiving this because this channel is subscribed to ${input.eventType} alerts.`,
+    settingsHref: input.settingsHref,
+  };
 }
 
 function complianceBody(input: ComplianceRegressionEmail): EmailBody {
@@ -460,6 +607,68 @@ function domainColor(state: DigestDomainState): string {
   if (state === 'action-needed') return '#c21725';
   if (state === 'could-not-check' || state === 'stale') return '#905e00';
   return '#6c727b';
+}
+
+function parsedDetail(value: string | null): Readonly<Record<string, unknown>> {
+  if (value === null || value.length > 16_384) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function numberField(
+  detail: Readonly<Record<string, unknown>>,
+  key: string,
+): number | null {
+  const value = detail[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function stringArrayField(
+  detail: Readonly<Record<string, unknown>>,
+  key: string,
+): readonly string[] {
+  const value = detail[key];
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+    ? value
+    : [];
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function humanEventType(value: string): string {
+  const words = value
+    .split('-')
+    .filter((word) => word !== '')
+    .join(' ');
+  return words === ''
+    ? 'Alert'
+    : `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+
+function severitySummary(counts: {
+  readonly critical: number;
+  readonly warn: number;
+  readonly info: number;
+}): string {
+  return [
+    counts.critical === 0 ? null : `${String(counts.critical)} critical`,
+    counts.warn === 0 ? null : `${String(counts.warn)} warning`,
+    counts.info === 0 ? null : `${String(counts.info)} informational`,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(', ');
+}
+
+function alertHref(base: string, policyDomain: string | null): string {
+  if (policyDomain === null) return base;
+  const separator = base.includes('?') ? '&' : '?';
+  return `${base}${separator}policyDomain=${encodeURIComponent(policyDomain)}`;
 }
 
 function escape(value: string): string {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  renderAlertDispatchEmail,
   renderAlertEmail,
+  renderDailyDigestEmail,
   type AlertEmailInput,
 } from '../../src/alerting/email-templates';
 
@@ -174,5 +176,104 @@ describe('TrustHeader email templates', () => {
     expect(rendered.html).not.toContain('<script>');
     expect(rendered.html).toContain('&lt;script&gt;');
     expect(rendered.html).toContain('192.0.2.14&amp;x');
+  });
+
+  it('maps a known event to its renderer without echoing hostile report detail', () => {
+    const hostile = '<script>authentication-detail</script>';
+    const rendered = renderAlertDispatchEmail(
+      {
+        tenantId: 'default',
+        ruleId: 1,
+        ruleType: 'failure-spike-delivery-health',
+        eventKey: 'known',
+        policyDomain: 'example.invalid',
+        eventType: 'authentication-failure-spike',
+        severity: 'warn',
+        detail: JSON.stringify({
+          baselineFailurePercent: 2,
+          comparisonFailurePercent: 12,
+          baselineDays: 7,
+          responsibleSources: [hostile],
+        }),
+        delivery: 'immediate',
+        channelIds: ['primary'],
+        dedupeWindowSeconds: 300,
+      },
+      links,
+    );
+
+    expect(rendered.subject).toContain('failure spike');
+    expect(rendered.text).toContain('Current failure rate: 12%');
+    expect(rendered.text).toContain('7-day baseline');
+    expect(rendered.html).not.toContain(hostile);
+    expect(rendered.html).not.toContain('authentication-detail');
+  });
+
+  it('uses the generic fallback for an unmapped event without blocking delivery detail', () => {
+    const hostile = 'raw report authentication detail must not leave the app';
+    const rendered = renderAlertDispatchEmail(
+      {
+        tenantId: 'default',
+        ruleId: 1,
+        ruleType: 'future-rule',
+        eventKey: null,
+        policyDomain: null,
+        eventType: 'future-event',
+        severity: 'critical',
+        detail: hostile,
+        delivery: 'immediate',
+        channelIds: ['primary'],
+        dedupeWindowSeconds: 0,
+      },
+      links,
+    );
+
+    expect(rendered.subject).toContain('future-event');
+    expect(rendered.text).toContain('Severity: critical');
+    expect(rendered.text).toContain('Scope: All monitored domains');
+    expect(rendered.text).not.toContain(hostile);
+    expect(rendered.html).not.toContain(hostile);
+  });
+
+  it('renders a useful daily digest from snapshotted members without raw details', () => {
+    const rendered = renderDailyDigestEmail(
+      {
+        digestId: 'digest-1',
+        channelId: 'primary',
+        periodStart: '2026-08-18T03:00:00.000Z',
+        periodEnd: '2026-08-19T03:00:00.000Z',
+        attemptNumber: 0,
+        lastAttemptAt: null,
+        lastOutcome: null,
+        members: [
+          {
+            eventId: 1,
+            ruleType: 'failure-spike-delivery-health',
+            policyDomain: 'example.invalid',
+            eventType: 'authentication-failure-spike',
+            severity: 'warn',
+            detail: 'hostile raw report detail',
+            createdAt: '2026-08-18T12:00:00.000Z',
+          },
+          {
+            eventId: 2,
+            ruleType: 'ingest-pipeline-health',
+            policyDomain: null,
+            eventType: 'ingest-pipeline-health',
+            severity: 'info',
+            detail: null,
+            createdAt: '2026-08-18T13:00:00.000Z',
+          },
+        ],
+      },
+      links,
+    );
+
+    expect(rendered.subject).toContain('daily');
+    expect(rendered.text).toContain('example.invalid');
+    expect(rendered.text).toContain('Authentication failure spike');
+    expect(rendered.text).toContain('Ingest pipeline health');
+    expect(rendered.text).not.toContain('hostile raw report detail');
+    expect(rendered.text).not.toContain('{"');
   });
 });

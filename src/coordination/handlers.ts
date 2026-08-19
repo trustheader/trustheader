@@ -18,9 +18,30 @@ import {
 } from '../storage/dkim-selectors';
 import {
   createAlertChannelDelivery,
+  createAlertDigestDelivery,
   createAlertChannelTargetStore,
   createD1AlertChannelDatabase,
 } from '../alerting/channels';
+import {
+  createD1IngestHealthVolumeProvider,
+  createIngestHealthEvaluator,
+} from '../alerting/evaluators/ingest-health';
+import {
+  createD1NewSenderProvider,
+  createNewSenderEvaluator,
+} from '../alerting/evaluators/new-sender';
+import {
+  createComplianceRegressionEvaluator,
+  createD1ComplianceRegressionProvider,
+} from '../alerting/evaluators/compliance-regression';
+import {
+  createD1DnsDriftProvider,
+  createDnsDriftEvaluator,
+} from '../alerting/evaluators/dns-drift';
+import {
+  createD1FailureSpikeProvider,
+  createFailureSpikeEvaluator,
+} from '../alerting/evaluators/failure-spike';
 import { AlertEventDispatcher } from '../alerting/engine';
 import {
   AlertEvaluationEngine,
@@ -34,6 +55,7 @@ import {
   createAlertRepository,
   createD1AlertDatabase,
 } from '../alerting/repository';
+import { createD1TriageDatabase } from '../storage/triage';
 import type { TenantCoordinator } from './tenant-coordinator';
 
 export type LeaseKindHandlerRegistry = Record<LeaseKind, LeaseKindHandler>;
@@ -84,6 +106,7 @@ export function createAlertEvaluationHandler(
         ctx.tenantId,
       ) as unknown as TenantCoordinator;
       const delivery = alertDelivery(env);
+      const digestDelivery = alertDigestDelivery(env, ctx.tenantId);
       const dispatcher = new AlertEventDispatcher({
         coordinator,
         store: repository,
@@ -94,7 +117,7 @@ export function createAlertEvaluationHandler(
       const evaluation = new AlertEvaluationEngine({
         store: repository,
         dispatcher,
-        evaluators: services.evaluators ?? defaultAlertEvaluators(),
+        evaluators: services.evaluators ?? defaultAlertEvaluators(env.DB),
       });
       const policyDomains =
         services.listPolicyDomains === undefined
@@ -109,22 +132,7 @@ export function createAlertEvaluationHandler(
         store: createD1AlertMaintenanceStore(database),
         coordinator,
         eventDelivery: delivery,
-        digestDelivery: {
-          deliver: (digest) =>
-            delivery.deliver(digest.channelId, {
-              tenantId: ctx.tenantId,
-              ruleId: 1,
-              ruleType: 'daily-digest',
-              eventKey: null,
-              policyDomain: null,
-              eventType: 'daily-digest',
-              severity: 'info',
-              detail: `Digest contains ${String(digest.members.length)} alert events.`,
-              delivery: 'digest',
-              channelIds: [digest.channelId],
-              dedupeWindowSeconds: 0,
-            }),
-        },
+        digestDelivery,
       });
       await maintenance.processEventRetries(ctx.tenantId, {
         deadlineAt: ctx.deadlineAt,
@@ -142,23 +150,19 @@ export function createAlertEvaluationHandler(
   };
 }
 
-function defaultAlertEvaluators(): readonly AlertRuleEvaluatorV1[] {
+function defaultAlertEvaluators(
+  database: D1Database,
+): readonly AlertRuleEvaluatorV1[] {
   return [
-    {
-      ruleType: 'ingest-pipeline-health',
-      scopeKind: 'tenant',
-      evaluate: () => Promise.resolve(null),
-    },
-    ...[
-      'new-sender',
-      'compliance-posture-regression',
-      'dns-drift-policy-downgrade',
-      'failure-spike-delivery-health',
-    ].map((ruleType) => ({
-      ruleType,
-      scopeKind: 'domain' as const,
-      evaluate: () => Promise.resolve(null),
-    })),
+    createIngestHealthEvaluator(
+      createD1IngestHealthVolumeProvider(createD1TriageDatabase(database)),
+    ),
+    createNewSenderEvaluator(createD1NewSenderProvider(database)),
+    createComplianceRegressionEvaluator(
+      createD1ComplianceRegressionProvider(database),
+    ),
+    createDnsDriftEvaluator(createD1DnsDriftProvider(database)),
+    createFailureSpikeEvaluator(createD1FailureSpikeProvider(database)),
   ];
 }
 
@@ -180,6 +184,31 @@ function alertDelivery(env: AlertingLeaseHandlerEnvironment) {
     ),
     email: env.EMAIL,
     emailFrom: sender,
+  });
+}
+
+function alertDigestDelivery(
+  env: AlertingLeaseHandlerEnvironment,
+  tenantId: string,
+) {
+  const sender = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
+  if (!isNotificationSender(sender, env.REPORTING_DOMAIN)) {
+    return {
+      deliver: () =>
+        Promise.resolve({
+          outcome: 'permanent-failure' as const,
+          statusCode: null,
+          detail: 'Alert notification sender is not configured safely.',
+        }),
+    };
+  }
+  return createAlertDigestDelivery({
+    channels: createAlertChannelTargetStore(
+      createD1AlertChannelDatabase(env.DB),
+    ),
+    email: env.EMAIL,
+    emailFrom: sender,
+    tenantId,
   });
 }
 

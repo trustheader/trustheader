@@ -1,0 +1,331 @@
+import type {
+  AlertRuleEvaluationContext,
+  AlertRuleEvaluatorV1,
+} from '../evaluation';
+import { detectFailureSpikeOrTlsIssue } from '../rules';
+import { prepareTenantScoped, type TenantDatabase } from '../../data/tenant';
+import { TLS_RPT_RESULT_TYPE_MEANINGS } from '../../ingest/parse/tlsrpt';
+
+export interface FailureSpikeEvaluationInput {
+  readonly baseline: readonly {
+    readonly failedMessages: number;
+    readonly evaluatedMessages: number;
+  }[];
+  readonly comparison: {
+    readonly failedMessages: number;
+    readonly evaluatedMessages: number;
+  } | null;
+  readonly tlsFailures: readonly {
+    readonly resultType: string;
+    readonly failedSessions: number;
+    readonly mxHost: string | null;
+  }[];
+  readonly responsibleSources: readonly string[];
+}
+
+export interface FailureSpikeProvider {
+  load(
+    tenantId: string,
+    policyDomain: string,
+    window: {
+      readonly baselineStart: Date;
+      readonly comparisonStart: Date;
+      readonly comparisonEnd: Date;
+    },
+  ): Promise<FailureSpikeEvaluationInput>;
+}
+
+export function createD1FailureSpikeProvider(
+  database: TenantDatabase,
+): FailureSpikeProvider {
+  return {
+    async load(tenantId, policyDomain, window) {
+      const domain = requiredValue(policyDomain, 'policy domain');
+      const baselineStart = epochSeconds(window.baselineStart);
+      const comparisonStart = epochSeconds(window.comparisonStart);
+      const comparisonEnd = epochSeconds(window.comparisonEnd);
+      if (
+        baselineStart >= comparisonStart ||
+        comparisonStart >= comparisonEnd
+      ) {
+        throw new Error('failure-spike window is invalid');
+      }
+
+      // Keep D1 operations sequential: platform I/O shares a six-connection cap.
+      const baselineRows = await query(
+        database,
+        tenantId,
+        authenticationRatesSql,
+        [domain, baselineStart, comparisonStart],
+      );
+      const comparisonRows = await query(
+        database,
+        tenantId,
+        authenticationRatesSql,
+        [domain, comparisonStart, comparisonEnd],
+      );
+      const sourceRows = await query(
+        database,
+        tenantId,
+        responsibleSourcesSql,
+        [domain, comparisonStart, comparisonEnd],
+      );
+      const tlsRows = await query(database, tenantId, tlsFailuresSql, [
+        domain,
+        comparisonStart,
+        comparisonEnd,
+      ]);
+
+      const baseline = baselineRows.map((value) => rateRow(value, tenantId));
+      const comparisonMeasurements = comparisonRows.map((value) =>
+        rateRow(value, tenantId),
+      );
+      const comparison = comparisonMeasurements.reduce(
+        (total, measurement) => ({
+          failedMessages: total.failedMessages + measurement.failedMessages,
+          evaluatedMessages:
+            total.evaluatedMessages + measurement.evaluatedMessages,
+        }),
+        { failedMessages: 0, evaluatedMessages: 0 },
+      );
+      return {
+        baseline,
+        comparison: comparisonMeasurements.length === 0 ? null : comparison,
+        responsibleSources: sourceRows.map((value) =>
+          stringField(tenantRow(value, tenantId), 'source_ip'),
+        ),
+        tlsFailures: tlsRows.flatMap((value) => {
+          const row = tenantRow(value, tenantId);
+          const resultType = stringField(row, 'result_type');
+          if (!Object.hasOwn(TLS_RPT_RESULT_TYPE_MEANINGS, resultType))
+            return [];
+          return [
+            {
+              resultType,
+              failedSessions: integerField(row, 'failed_sessions'),
+              mxHost: nullableStringField(row, 'receiving_mx_hostname'),
+            },
+          ];
+        }),
+      };
+    },
+  };
+}
+
+const authenticationRatesSql = `
+  SELECT
+    report.tenant_id,
+    date(report.period_end, 'unixepoch') AS bucket_day,
+    SUM(CASE
+      WHEN lower(row.dkim_evaluated) <> 'pass'
+       AND lower(row.spf_evaluated) <> 'pass'
+      THEN row.count ELSE 0 END) AS failed_messages,
+    SUM(row.count) AS evaluated_messages
+  FROM report
+  INNER JOIN dmarc_row AS row
+    ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+  WHERE report.tenant_id = ?
+    AND report.policy_domain = ?
+    AND report.report_type = 'dmarc-aggregate'
+    AND report.period_end >= ?
+    AND report.period_end < ?
+  GROUP BY report.tenant_id, bucket_day
+  ORDER BY bucket_day ASC
+  LIMIT 5001
+`;
+
+const responsibleSourcesSql = `
+  SELECT report.tenant_id, row.source_ip, SUM(row.count) AS failed_messages
+  FROM report
+  INNER JOIN dmarc_row AS row
+    ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+  WHERE report.tenant_id = ?
+    AND report.policy_domain = ?
+    AND report.report_type = 'dmarc-aggregate'
+    AND report.period_end >= ?
+    AND report.period_end < ?
+    AND lower(row.dkim_evaluated) <> 'pass'
+    AND lower(row.spf_evaluated) <> 'pass'
+  GROUP BY report.tenant_id, row.source_ip
+  ORDER BY failed_messages DESC, row.source_ip ASC
+  LIMIT 100
+`;
+
+const tlsFailuresSql = `
+  SELECT
+    report.tenant_id,
+    failure.result_type,
+    failure.receiving_mx_hostname,
+    SUM(failure.failed_session_count) AS failed_sessions
+  FROM report
+  INNER JOIN tlsrpt_policy AS policy
+    ON policy.tenant_id = report.tenant_id AND policy.report_id = report.id
+  INNER JOIN tlsrpt_failure AS failure
+    ON failure.tenant_id = policy.tenant_id
+   AND failure.tlsrpt_policy_id = policy.id
+  WHERE report.tenant_id = ?
+    AND policy.policy_domain = ?
+    AND report.report_type = 'tlsrpt'
+    AND report.period_end >= ?
+    AND report.period_end < ?
+  GROUP BY
+    report.tenant_id, failure.result_type, failure.receiving_mx_hostname
+  ORDER BY failed_sessions DESC, failure.result_type ASC
+  LIMIT 5001
+`;
+
+async function query(
+  database: TenantDatabase,
+  tenantId: string,
+  sql: string,
+  values: readonly unknown[],
+): Promise<readonly unknown[]> {
+  const result = await prepareTenantScoped(database, tenantId, sql, [
+    ...values,
+  ]).all();
+  if (result.results.length > 5_000) {
+    throw new Error('failure-spike query row limit exceeded');
+  }
+  return result.results;
+}
+
+function rateRow(value: unknown, tenantId: string) {
+  const row = tenantRow(value, tenantId);
+  return {
+    failedMessages: integerField(row, 'failed_messages'),
+    evaluatedMessages: integerField(row, 'evaluated_messages'),
+  };
+}
+
+function tenantRow(
+  value: unknown,
+  tenantId: string,
+): Readonly<Record<string, unknown>> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('failure-spike row is invalid');
+  }
+  const row = value as Readonly<Record<string, unknown>>;
+  if (row.tenant_id !== tenantId) {
+    throw new Error('failure-spike read crossed its tenant boundary');
+  }
+  return row;
+}
+
+function integerField(
+  row: Readonly<Record<string, unknown>>,
+  name: string,
+): number {
+  const value = row[name];
+  if (!Number.isSafeInteger(value) || (value as number) < 0) {
+    throw new Error(`failure-spike ${name} is invalid`);
+  }
+  return value as number;
+}
+
+function stringField(
+  row: Readonly<Record<string, unknown>>,
+  name: string,
+): string {
+  return requiredValue(row[name], name);
+}
+
+function nullableStringField(
+  row: Readonly<Record<string, unknown>>,
+  name: string,
+): string | null {
+  const value = row[name];
+  if (value === null) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  return requiredValue(value, name);
+}
+
+function requiredValue(value: unknown, name: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`failure-spike ${name} is required`);
+  }
+  return value.trim();
+}
+
+function epochSeconds(value: Date): number {
+  const timestamp = value.getTime();
+  if (!Number.isFinite(timestamp))
+    throw new Error('failure-spike date is invalid');
+  return Math.floor(timestamp / 1_000);
+}
+
+export function createFailureSpikeEvaluator(
+  provider: FailureSpikeProvider,
+): AlertRuleEvaluatorV1 {
+  return {
+    ruleType: 'failure-spike-delivery-health',
+    async evaluate(context: AlertRuleEvaluationContext) {
+      if (context.policyDomain === null) return null;
+      const baselineDays = windowDays(
+        context.config.baselineWindowDays,
+        14,
+        'baselineWindowDays',
+      );
+      const comparisonDays = windowDays(
+        context.config.comparisonWindowDays,
+        1,
+        'comparisonWindowDays',
+      );
+      const comparisonStart = daysBefore(context.now, comparisonDays);
+      const input = await provider.load(
+        context.tenantId,
+        context.policyDomain,
+        {
+          baselineStart: daysBefore(comparisonStart, baselineDays),
+          comparisonStart,
+          comparisonEnd: context.now,
+        },
+      );
+      return detectFailureSpikeOrTlsIssue({
+        ...input,
+        minimumBaselineDays: numericParameter(
+          context,
+          'minimumBaselineDays',
+          7,
+        ),
+        minimumSpikePercentagePoints: numericParameter(
+          context,
+          'minimumSpikePercentagePoints',
+          5,
+        ),
+        minimumComparedMessages: numericParameter(
+          context,
+          'minimumComparedMessages',
+          100,
+        ),
+      });
+    },
+  };
+}
+
+function windowDays(
+  configured: number | null,
+  fallback: number,
+  name: string,
+): number {
+  const value = configured ?? fallback;
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return value;
+}
+
+function numericParameter(
+  context: AlertRuleEvaluationContext,
+  name: string,
+  fallback: number,
+): number {
+  const value = context.config.parameters[name] ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${name} must be a non-negative number`);
+  }
+  return value;
+}
+
+function daysBefore(at: Date, days: number): Date {
+  return new Date(at.getTime() - days * 86_400_000);
+}
