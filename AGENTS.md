@@ -137,6 +137,16 @@ container, an entity-expansion attempt.
 
 **Evidence, not assertion.** Never claim green without having seen the output.
 
+**`report-inbox/` is the operator's local drop folder for real reports**, gitignored and never
+committed. It holds whatever the operator has collected — exports from other tooling, saved messages,
+files of unknown provenance — in any mix of formats and nesting. Import walks it recursively and
+detects format from content, not from the extension.
+
+Prefer it over the fixture corpus when proving a report or analytics surface: it is real reporter
+output rather than something written to satisfy a parser. Its contents are real monitored domains and
+real reporter addresses, so nothing derived from it may be quoted into `backlog/`, tests, fixtures or
+docs. Write the shape, not the instance.
+
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.50.1 -->
 <CRITICAL_INSTRUCTION>

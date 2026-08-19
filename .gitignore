@@ -45,3 +45,7 @@ test-results/
 codex/
 tmp/
 *.local
+
+# Operator-supplied reports, dropped locally for import. Real reporter
+# addresses and monitored domains live here; this repository goes public.
+report-inbox/
