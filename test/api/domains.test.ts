@@ -542,6 +542,23 @@ describe('domain management API', () => {
     });
   });
 
+  it('accepts a DELETE request with an empty body stream', async () => {
+    const domains = store([row()]);
+    const response = await handleDomainsRequest(
+      new Request(
+        'https://dashboard.example.invalid/api/v1/domains/other.invalid',
+        {
+          method: 'DELETE',
+          headers: { 'cf-access-jwt-assertion': 'synthetic-access-token' },
+          body: new Uint8Array(),
+        },
+      ),
+      dependencies({ domains }),
+    );
+
+    expect(response.status).toBe(200);
+  });
+
   it('removes the domain durably before recording provider deletion failure for retry', async () => {
     const domains = store([row()]);
     const cleanup = cleanupStore();

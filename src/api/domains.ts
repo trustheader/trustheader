@@ -130,7 +130,7 @@ export async function handleDomainsRequest(
     });
   }
   if (request.method === 'DELETE') {
-    if (request.body !== null) return invalidRequest();
+    if (await hasRequestPayload(request)) return invalidRequest();
     return removeDomain(dependencies, store, row, reportingDomain);
   }
   return methodNotAllowed('GET, DELETE');
@@ -537,6 +537,31 @@ function removalOutcome(reports: number, assessmentRuns: number) {
 
 function invalidRequest(): Response {
   return apiError(400, 'invalid-request', 'Request input is invalid');
+}
+
+async function hasRequestPayload(request: Request): Promise<boolean> {
+  if (request.body === null) return false;
+
+  const contentLength = request.headers.get('content-length');
+  if (contentLength !== null) {
+    if (!/^\d+$/.test(contentLength.trim())) return true;
+    return Number(contentLength) > 0;
+  }
+
+  const reader = request.body.getReader();
+  try {
+    // An Access-authenticated request can reach workerd with an empty stream
+    // instead of a null body. Probe without buffering attacker-controlled data.
+    for (let reads = 0; reads < 8; reads += 1) {
+      const { done, value } =
+        (await reader.read()) as ReadableStreamReadResult<Uint8Array>;
+      if (done) return false;
+      if (value.byteLength > 0) return true;
+    }
+    return true;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
 }
 
 function methodNotAllowed(allow: string): Response {
