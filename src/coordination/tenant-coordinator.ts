@@ -412,10 +412,8 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       }
       const cursor = this.#peekSubject(kind);
       this.#finishRunState(kind, 'failed', errorCode, cursor);
-      if (cursor !== null) {
-        const failures = this.#stateRow(kind)?.consecutive_failures ?? 1;
-        await this.scheduleNextRun(kind, Date.now() + retryDelayMs(failures));
-      }
+      const failures = this.#stateRow(kind)?.consecutive_failures ?? 1;
+      await this.scheduleNextRun(kind, Date.now() + retryDelayMs(failures));
     } finally {
       await this.releaseLease(kind, lease.leaseId);
     }

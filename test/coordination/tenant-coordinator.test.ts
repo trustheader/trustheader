@@ -498,6 +498,32 @@ describe('TenantCoordinator dispatch invariants', () => {
     });
   });
 
+  it('retains a next alarm when a subjectless handler throws', async () => {
+    const stub = coordinator('default');
+    await runInDurableObject(stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `INSERT INTO schedule (kind, next_run_at)
+         VALUES ('alert-evaluation', ?)`,
+        Date.now() - 1,
+      );
+      await state.storage.setAlarm(Date.now());
+    });
+
+    await runInDurableObject(stub, async (instance, state) => {
+      await (instance as TenantCoordinator).alarm();
+      await expect(
+        (instance as TenantCoordinator).getRunState('alert-evaluation'),
+      ).resolves.toMatchObject({
+        status: 'scheduled',
+        lastOutcome: 'failed',
+        lastErrorCode: 'handler-threw',
+      });
+      await expect(state.storage.getAlarm()).resolves.not.toBeNull();
+      state.storage.sql.exec('DELETE FROM schedule');
+      await state.storage.deleteAlarm();
+    });
+  });
+
   it('reschedules dequeued work when failed-run history cannot be written', async () => {
     const stub = coordinator('tenant-without-history-row');
     await seedAlarm(stub, 'assessment', ['broken domain', 'later.invalid']);
