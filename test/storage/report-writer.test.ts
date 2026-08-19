@@ -65,6 +65,22 @@ it('returns an explicit outcome when the policy domain is not monitored', async 
   expect(batch).not.toHaveBeenCalled();
 });
 
+it('does not attribute a new report to an inactive monitored domain', async () => {
+  const batch = vi.fn(() => Promise.resolve());
+  const db: ReportDatabase = {
+    first<T>(): Promise<T | null> {
+      return Promise.resolve({ is_active: 0 } as T);
+    },
+    batch,
+  };
+
+  await expect(writeAggregateReport(db, aggregateInput())).resolves.toEqual({
+    status: 'unmonitored',
+    policyDomain: 'example.invalid',
+  });
+  expect(batch).not.toHaveBeenCalled();
+});
+
 it('returns the existing report without writing child rows on replay', async () => {
   const batch = vi.fn((commands: readonly SqlCommand[]) => {
     void commands;
