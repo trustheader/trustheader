@@ -19,6 +19,12 @@ export interface MonitoredDomainStore {
     reportToken: string,
     addedAt: string,
   ): Promise<void>;
+  update(
+    tenantId: string,
+    domain: string,
+    ingestMode: IngestMode,
+    isActive: 0 | 1,
+  ): Promise<boolean>;
   remove(tenantId: string, domain: string): Promise<boolean>;
   retainedCounts(tenantId: string, domain: string): Promise<RetainedCounts>;
 }
@@ -73,6 +79,20 @@ export function createD1MonitoredDomainStore(
         `,
         [domain, addedAt, ingestMode, reportToken],
       ).run();
+    },
+
+    async update(tenantId, domain, ingestMode, isActive) {
+      const result = (await prepareTenantScoped(
+        database,
+        tenantId,
+        `
+          UPDATE monitored_domain
+          SET ingest_mode = ?2, is_active = ?3
+          WHERE tenant_id = ?1 AND domain = ?4
+        `,
+        [ingestMode, isActive, domain],
+      ).run()) as { meta?: { changes?: number } };
+      return (result.meta?.changes ?? 0) > 0;
     },
 
     async remove(tenantId, domain) {

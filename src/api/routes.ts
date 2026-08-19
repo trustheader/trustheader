@@ -41,6 +41,7 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/domains' },
   { method: 'POST', path: '/api/v1/domains' },
   { method: 'GET', path: '/api/v1/domains/:domain' },
+  { method: 'PATCH', path: '/api/v1/domains/:domain' },
   { method: 'DELETE', path: '/api/v1/domains/:domain' },
   { method: 'POST', path: '/api/v1/domains/:domain/verify' },
 ] as const;

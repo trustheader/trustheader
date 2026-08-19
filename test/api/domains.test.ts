@@ -45,7 +45,7 @@ function row(overrides: Partial<MonitoredDomainRow> = {}): MonitoredDomainRow {
 function store(
   rows: MonitoredDomainRow[] = [],
   onInsert: () => void = () => undefined,
-): MonitoredDomainStore & { insert: Mock; list: Mock } {
+): MonitoredDomainStore & { insert: Mock; update: Mock; list: Mock } {
   return {
     list: vi.fn<MonitoredDomainStore['list']>(() => Promise.resolve(rows)),
     find: vi.fn<MonitoredDomainStore['find']>((_tenantId, domain) =>
@@ -55,6 +55,7 @@ function store(
       onInsert();
       return Promise.resolve();
     }),
+    update: vi.fn<MonitoredDomainStore['update']>(() => Promise.resolve(true)),
     remove: vi.fn<MonitoredDomainStore['remove']>(() => Promise.resolve(true)),
     retainedCounts: vi.fn<MonitoredDomainStore['retainedCounts']>(() =>
       Promise.resolve({ reports: 3, assessmentRuns: 2 }),
@@ -184,6 +185,7 @@ interface VerificationShape {
 interface DetailShape {
   domain: string;
   reportAddress: string;
+  health: Record<string, unknown> | null;
   requiredRecords: RecordShape[];
   verification: VerificationShape | null;
 }
@@ -241,7 +243,7 @@ describe('domain management API', () => {
     );
 
     const data = (await dataOf(response)) as {
-      domains: Array<{ health: Record<string, unknown> | null }>;
+      domains: { health: Record<string, unknown> | null }[];
     };
     expect(data.domains[0]?.health).toEqual({
       status: 'verified',
@@ -252,6 +254,40 @@ describe('domain management API', () => {
       uncheckedCount: 0,
     });
     expect(createResolver).not.toHaveBeenCalled();
+  });
+
+  it('keeps action-needed and unchecked counts separate at the exact staleness boundary', async () => {
+    const snapshot = verifiedSnapshot();
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains'),
+      dependencies({
+        domains: store([row()]),
+        snapshots: snapshots({
+          ...snapshot,
+          records: snapshot.records.map((record) =>
+            record.recordKind === 'dmarc'
+              ? { ...record, state: 'absent' as const, value: null }
+              : {
+                  ...record,
+                  state: 'unresolved' as const,
+                  value: null,
+                  errorCode: 'dns-error',
+                },
+          ),
+        }),
+        now: () => new Date('2026-08-20T12:00:00.000Z'),
+      }),
+    );
+    const data = (await dataOf(response)) as {
+      domains: { health: Record<string, unknown> | null }[];
+    };
+
+    expect(data.domains[0]?.health).toMatchObject({
+      status: 'incomplete',
+      isStale: false,
+      actionNeededCount: 1,
+      uncheckedCount: 1,
+    });
   });
 
   it('adds a domain and returns the exact records to publish', async () => {
@@ -279,6 +315,159 @@ describe('domain management API', () => {
       }),
     ]);
     expect(data.domain.verification).toMatchObject({ status: 'incomplete' });
+  });
+
+  it('previews an ingest-mode change without writing and states every DNS consequence', async () => {
+    const domains = store([row()]);
+    const publisher = {
+      publish: vi.fn(),
+      remove: vi.fn(),
+    };
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', {
+        ingestMode: 'per-zone',
+        preview: true,
+      }),
+      dependencies({ domains, authorizationPublisher: publisher }),
+    );
+    const data = (await dataOf(response)) as {
+      change: Record<string, unknown>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(data.change).toMatchObject({
+      currentIngestMode: 'central',
+      requestedIngestMode: 'per-zone',
+      currentIsActive: true,
+      requestedIsActive: true,
+      currentReportAddress: `${TOKEN}@${REPORTING}`,
+      resultingReportAddress: 'dmarc@other.invalid',
+      effect: 'report-address-changed',
+      reportTokenPreserved: true,
+    });
+    expect(data.change.requiredRecordChanges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: 'update' }),
+        expect.objectContaining({ action: 'withdraw' }),
+      ]),
+    );
+    expect(domains.update.mock.calls).toHaveLength(0);
+    expect(publisher.publish).not.toHaveBeenCalled();
+    expect(publisher.remove).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unacknowledged report-address change without writing', async () => {
+    const domains = store([row()]);
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', {
+        ingestMode: 'per-zone',
+      }),
+      dependencies({ domains }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(domains.update.mock.calls).toHaveLength(0);
+  });
+
+  it('updates the row before withdrawing the obsolete platform record and preserves the report token', async () => {
+    const order: string[] = [];
+    const domains = store([row()]);
+    domains.update.mockImplementationOnce(() => {
+      order.push('update');
+      return Promise.resolve(true);
+    });
+    const publisher = {
+      publish: vi.fn(),
+      remove: vi.fn(() => {
+        order.push('remove');
+        return Promise.resolve({ status: 'deleted' as const });
+      }),
+    };
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', {
+        ingestMode: 'per-zone',
+        acknowledgeAddressChange: true,
+      }),
+      dependencies({ domains, authorizationPublisher: publisher }),
+    );
+    const data = (await dataOf(response)) as {
+      domain: { reportAddress: string; ingestMode: string };
+    };
+
+    expect(response.status).toBe(200);
+    expect(order.slice(0, 2)).toEqual(['update', 'remove']);
+    expect(domains.update.mock.calls[0]).toEqual([
+      'tenant-a',
+      'other.invalid',
+      'per-zone',
+      1,
+    ]);
+    expect(data.domain).toMatchObject({
+      ingestMode: 'per-zone',
+      reportAddress: 'dmarc@other.invalid',
+    });
+  });
+
+  it('deactivates without changing DNS and retains the existing report address', async () => {
+    const domains = store([row()]);
+    const publisher = { publish: vi.fn(), remove: vi.fn() };
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', {
+        isActive: false,
+      }),
+      dependencies({ domains, authorizationPublisher: publisher }),
+    );
+    const data = (await dataOf(response)) as {
+      domain: { isActive: boolean; reportAddress: string };
+      change: { consequence: string };
+    };
+
+    expect(response.status).toBe(200);
+    expect(domains.update.mock.calls[0]).toEqual([
+      'tenant-a',
+      'other.invalid',
+      'central',
+      0,
+    ]);
+    expect(data.domain).toMatchObject({
+      isActive: false,
+      reportAddress: `${TOKEN}@${REPORTING}`,
+    });
+    expect(data.change.consequence).toContain('changes no DNS');
+    expect(publisher.publish).not.toHaveBeenCalled();
+    expect(publisher.remove).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing verification configuration before mutating the row', async () => {
+    const domains = store([row()]);
+    const missingResolver = { ...dependencies({ domains }) };
+    delete missingResolver.createVerificationResolver;
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', { isActive: false }),
+      missingResolver,
+    );
+
+    expect(response.status).toBe(500);
+    expect(domains.update.mock.calls).toHaveLength(0);
+  });
+
+  it('reports a committed mutation as successful when its follow-up snapshot fails', async () => {
+    const domains = store([row()]);
+    const snapshotStore = snapshots(verifiedSnapshot());
+    snapshotStore.persist.mockRejectedValueOnce(new Error('D1 unavailable'));
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', { isActive: false }),
+      dependencies({ domains, snapshots: snapshotStore }),
+    );
+    const data = (await dataOf(response)) as {
+      domain: { isActive: boolean };
+    };
+
+    expect(response.status).toBe(200);
+    expect(domains.update.mock.calls).toHaveLength(1);
+    expect(data.domain.isActive).toBe(false);
   });
 
   it('inserts and publishes before snapshotting for response guidance', async () => {
@@ -493,6 +682,14 @@ describe('domain management API', () => {
 
     expect(response.status).toBe(200);
     expect(data.domain.verification).toMatchObject({ status: 'verified' });
+    expect(data.domain.health).toMatchObject({
+      status: 'verified',
+      observedAt: '2026-08-19T00:00:00.000Z',
+      isStale: false,
+      staleAfterHours: 36,
+      actionNeededCount: 0,
+      uncheckedCount: 0,
+    });
     expect(createResolver).not.toHaveBeenCalled();
     expect(snapshotStore.latest.mock.calls).toEqual([
       ['tenant-a', 'other.invalid'],

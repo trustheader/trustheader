@@ -109,6 +109,17 @@ export async function handleDomainsRequest(
   const domain = normalizeMonitoredDomain(decoded);
   if (domain === null) return invalidRequest();
 
+  if (!isVerify && request.method === 'PATCH') {
+    return mutateDomain(
+      request,
+      dependencies,
+      store,
+      snapshots,
+      domain,
+      reportingDomain,
+    );
+  }
+
   const row = await store.find(dependencies.tenantId, domain);
   if (row?.tenant_id !== dependencies.tenantId) {
     return apiError(404, 'resource-not-found', 'Monitored domain not found');
@@ -134,7 +145,287 @@ export async function handleDomainsRequest(
     if (await hasRequestPayload(request)) return invalidRequest();
     return removeDomain(dependencies, store, row, reportingDomain);
   }
-  return methodNotAllowed('GET, DELETE');
+  return methodNotAllowed('GET, PATCH, DELETE');
+}
+
+interface DomainMutationRequest {
+  readonly ingestMode?: IngestMode;
+  readonly isActive?: boolean;
+  readonly preview?: boolean;
+  readonly acknowledgeAddressChange?: boolean;
+}
+
+async function mutateDomain(
+  request: Request,
+  dependencies: DomainHandlerDependencies,
+  store: MonitoredDomainStore,
+  snapshots: DomainDnsSnapshotStore,
+  domain: string,
+  reportingDomain: string,
+): Promise<Response> {
+  const body = await parseMutationBody(request);
+  if (body === null) return invalidRequest();
+
+  const row = await store.find(dependencies.tenantId, domain);
+  if (row?.tenant_id !== dependencies.tenantId) {
+    return apiError(404, 'resource-not-found', 'Monitored domain not found');
+  }
+
+  const currentIngestMode = row.ingest_mode as IngestMode;
+  const requestedIngestMode = body.ingestMode ?? currentIngestMode;
+  const currentIsActive = row.is_active === 1;
+  const requestedIsActive = body.isActive ?? currentIsActive;
+  const currentRecords = requiredRecordsFor(
+    row.domain,
+    currentIngestMode,
+    row.report_token,
+    reportingDomain,
+  );
+  const requestedRecords = requiredRecordsFor(
+    row.domain,
+    requestedIngestMode,
+    row.report_token,
+    reportingDomain,
+  );
+  const currentReportAddress = reportAddressFor(
+    row.domain,
+    currentIngestMode,
+    row.report_token,
+    reportingDomain,
+  );
+  const resultingReportAddress = reportAddressFor(
+    row.domain,
+    requestedIngestMode,
+    row.report_token,
+    reportingDomain,
+  );
+  const modeChanged = requestedIngestMode !== currentIngestMode;
+  const change = {
+    currentIngestMode,
+    requestedIngestMode,
+    currentIsActive,
+    requestedIsActive,
+    currentReportAddress,
+    resultingReportAddress,
+    effect: modeChanged
+      ? ('report-address-changed' as const)
+      : ('report-address-unchanged' as const),
+    reportTokenPreserved: true as const,
+    requiredRecordChanges: requiredRecordChanges(
+      currentRecords,
+      requestedRecords,
+    ),
+    consequence: mutationConsequence({
+      modeChanged,
+      currentReportAddress,
+      resultingReportAddress,
+      currentIsActive,
+      requestedIsActive,
+    }),
+  };
+
+  if (body.preview === true) {
+    return apiSuccess({
+      domain: await detailFor(
+        dependencies,
+        store,
+        snapshots,
+        row,
+        reportingDomain,
+      ),
+      change,
+    });
+  }
+  if (modeChanged && body.acknowledgeAddressChange !== true) {
+    return invalidRequest();
+  }
+  if (dependencies.createVerificationResolver === undefined) {
+    return apiError(500, 'configuration-error', 'Internal configuration error');
+  }
+
+  try {
+    const updated = await store.update(
+      dependencies.tenantId,
+      row.domain,
+      requestedIngestMode,
+      requestedIsActive ? 1 : 0,
+    );
+    if (!updated) {
+      return apiError(404, 'resource-not-found', 'Monitored domain not found');
+    }
+  } catch {
+    return apiError(500, 'internal-error', 'Internal server error');
+  }
+
+  if (modeChanged) {
+    await reconcilePlatformRecords(
+      dependencies.authorizationPublisher,
+      currentRecords,
+      requestedRecords,
+    );
+  }
+  const updatedRow: MonitoredDomainRow = {
+    ...row,
+    ingest_mode: requestedIngestMode,
+    is_active: requestedIsActive ? 1 : 0,
+  };
+  try {
+    await captureAndPersist(
+      dependencies,
+      snapshots,
+      updatedRow,
+      reportingDomain,
+      'on-demand',
+    );
+  } catch {
+    // The domain mutation is already committed. Snapshot refresh is best-effort
+    // here so a transient follow-up failure cannot invite a duplicate mutation.
+  }
+  return apiSuccess({
+    domain: await detailFor(
+      dependencies,
+      store,
+      snapshots,
+      updatedRow,
+      reportingDomain,
+    ),
+    change,
+  });
+}
+
+async function parseMutationBody(
+  request: Request,
+): Promise<DomainMutationRequest | null> {
+  let value: unknown;
+  try {
+    value = await request.json();
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const allowed = new Set([
+    'ingestMode',
+    'isActive',
+    'preview',
+    'acknowledgeAddressChange',
+  ]);
+  if (
+    Object.keys(record).some((key) => !allowed.has(key)) ||
+    (!Object.hasOwn(record, 'ingestMode') && !Object.hasOwn(record, 'isActive'))
+  ) {
+    return null;
+  }
+  if (
+    (record.ingestMode !== undefined &&
+      (typeof record.ingestMode !== 'string' ||
+        !INGEST_MODES.has(record.ingestMode as IngestMode))) ||
+    (record.isActive !== undefined && typeof record.isActive !== 'boolean') ||
+    (record.preview !== undefined && typeof record.preview !== 'boolean') ||
+    (record.acknowledgeAddressChange !== undefined &&
+      typeof record.acknowledgeAddressChange !== 'boolean')
+  ) {
+    return null;
+  }
+  return record;
+}
+
+function requiredRecordChanges(
+  current: readonly RequiredDnsRecord[],
+  requested: readonly RequiredDnsRecord[],
+) {
+  const key = (record: RequiredDnsRecord) =>
+    `${record.kind}\u0000${record.name}`;
+  const currentByKey = new Map(current.map((record) => [key(record), record]));
+  const requestedByKey = new Map(
+    requested.map((record) => [key(record), record]),
+  );
+  const changes = [];
+  for (const record of requested) {
+    const previous = currentByKey.get(key(record));
+    changes.push({
+      action:
+        previous === undefined
+          ? ('publish' as const)
+          : previous.value === record.value
+            ? ('unchanged' as const)
+            : ('update' as const),
+      record,
+      previousValue: previous?.value ?? null,
+    });
+  }
+  for (const record of current) {
+    if (requestedByKey.has(key(record))) continue;
+    changes.push({
+      action: 'withdraw' as const,
+      record,
+      previousValue: record.value,
+    });
+  }
+  return Object.freeze(changes);
+}
+
+async function reconcilePlatformRecords(
+  publisher: AuthorizationPublisher | undefined,
+  current: readonly RequiredDnsRecord[],
+  requested: readonly RequiredDnsRecord[],
+): Promise<void> {
+  if (publisher === undefined) return;
+  const platformRecords = (records: readonly RequiredDnsRecord[]) =>
+    records.filter((record) => record.publishedBy === 'platform');
+  const next = platformRecords(requested);
+  for (const record of platformRecords(current)) {
+    if (
+      next.some(
+        (candidate) =>
+          candidate.name === record.name && candidate.value === record.value,
+      )
+    ) {
+      continue;
+    }
+    try {
+      await publisher.remove(record.name, record.value);
+    } catch {
+      continue;
+    }
+  }
+  const previous = platformRecords(current);
+  for (const record of next) {
+    if (
+      previous.some(
+        (candidate) =>
+          candidate.name === record.name && candidate.value === record.value,
+      )
+    ) {
+      continue;
+    }
+    try {
+      await publisher.publish(record.name, record.value);
+    } catch {
+      continue;
+    }
+  }
+}
+
+function mutationConsequence(input: {
+  readonly modeChanged: boolean;
+  readonly currentReportAddress: string;
+  readonly resultingReportAddress: string;
+  readonly currentIsActive: boolean;
+  readonly requestedIsActive: boolean;
+}): string {
+  if (input.modeChanged) {
+    return `The report address changes from ${input.currentReportAddress} to ${input.resultingReportAddress}. Receivers keep sending to the published address until its DNS record is updated, so reports sent to the old address will no longer be attributed after that change.`;
+  }
+  if (input.currentIsActive && !input.requestedIsActive) {
+    return 'Deactivation retains the domain, report token, stored reports, assessment history and raw archive. It changes no DNS, so receivers keep sending while new arrivals are archived as unknown rather than attributed.';
+  }
+  if (!input.currentIsActive && input.requestedIsActive) {
+    return 'Reactivation changes no DNS and restores attribution for reports arriving from this point onward. Reports received while inactive remain archived as unknown.';
+  }
+  return 'The requested values already match this domain, so its report address, attribution and DNS records stay unchanged.';
 }
 
 async function listDomains(
@@ -512,12 +803,18 @@ async function detailFor(
     row.report_token,
     reportingDomain,
   );
-  const verification = verificationFromSnapshot(
-    required,
-    await snapshots.latest(dependencies.tenantId, row.domain),
-  );
+  const snapshot = await snapshots.latest(dependencies.tenantId, row.domain);
+  const verification = verificationFromSnapshot(required, snapshot);
   return {
-    ...summaryFor(row, reportingDomain),
+    ...summaryFor(
+      row,
+      reportingDomain,
+      healthFromSnapshot(
+        required,
+        snapshot,
+        dependencies.now?.() ?? new Date(),
+      ),
+    ),
     requiredRecords: withSuggestions(required, verification),
     verification,
     removal: removalOutcome(retained.reports, retained.assessmentRuns),

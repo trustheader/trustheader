@@ -768,6 +768,86 @@
           }
         }
       },
+      "patch": {
+        "operationId": "updateDomain",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ingestMode": {
+                    "type": "string",
+                    "enum": ["central", "per-zone"]
+                  },
+                  "isActive": {
+                    "type": "boolean"
+                  },
+                  "preview": {
+                    "type": "boolean"
+                  },
+                  "acknowledgeAddressChange": {
+                    "type": "boolean"
+                  }
+                },
+                "anyOf": [
+                  { "required": ["ingestMode"] },
+                  { "required": ["isActive"] }
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The domain mutation preview or applied result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["domain", "change"],
+                          "properties": {
+                            "domain": {
+                              "$ref": "#/components/schemas/DomainDetail"
+                            },
+                            "change": {
+                              "$ref": "#/components/schemas/DomainChangePreview"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
       "delete": {
         "operationId": "removeDomain",
         "parameters": [
@@ -1637,6 +1717,115 @@
         },
         "additionalProperties": false
       },
+      "DomainHealth": {
+        "type": "object",
+        "required": [
+          "status",
+          "observedAt",
+          "isStale",
+          "staleAfterHours",
+          "actionNeededCount",
+          "uncheckedCount"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["verified", "incomplete", "unverifiable"]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isStale": {
+            "type": "boolean"
+          },
+          "staleAfterHours": {
+            "type": "integer",
+            "enum": [36]
+          },
+          "actionNeededCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uncheckedCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "RequiredDnsRecordChange": {
+        "type": "object",
+        "required": ["action", "record", "previousValue"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["publish", "update", "withdraw", "unchanged"]
+          },
+          "record": {
+            "$ref": "#/components/schemas/RequiredDnsRecord"
+          },
+          "previousValue": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "DomainChangePreview": {
+        "type": "object",
+        "required": [
+          "currentIngestMode",
+          "requestedIngestMode",
+          "currentIsActive",
+          "requestedIsActive",
+          "currentReportAddress",
+          "resultingReportAddress",
+          "effect",
+          "reportTokenPreserved",
+          "requiredRecordChanges",
+          "consequence"
+        ],
+        "properties": {
+          "currentIngestMode": {
+            "type": "string",
+            "enum": ["central", "per-zone"]
+          },
+          "requestedIngestMode": {
+            "type": "string",
+            "enum": ["central", "per-zone"]
+          },
+          "currentIsActive": {
+            "type": "boolean"
+          },
+          "requestedIsActive": {
+            "type": "boolean"
+          },
+          "currentReportAddress": {
+            "type": "string"
+          },
+          "resultingReportAddress": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string",
+            "enum": ["report-address-unchanged", "report-address-changed"]
+          },
+          "reportTokenPreserved": {
+            "type": "boolean",
+            "enum": [true]
+          },
+          "requiredRecordChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequiredDnsRecordChange"
+            }
+          },
+          "consequence": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "DomainSummary": {
         "type": "object",
         "required": [
@@ -1645,7 +1834,8 @@
           "reportingDomain",
           "reportAddress",
           "addedAt",
-          "isActive"
+          "isActive",
+          "health"
         ],
         "properties": {
           "domain": {
@@ -1667,6 +1857,16 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DomainHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
