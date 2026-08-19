@@ -46,6 +46,53 @@ it('submits the report and every child row in one transactional batch', async ()
   expect(batched[0]?.params).toContain('treewalk');
 });
 
+it('normalises an omitted RFC 9990 SPF scope to the only valid mfrom value', async () => {
+  const batch = vi.fn((commands: readonly SqlCommand[]) => {
+    void commands;
+    return Promise.resolve();
+  });
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes('FROM monitored_domain')
+        ? { is_active: 1 }
+        : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch,
+  };
+  const input = aggregateInput();
+  const record = input.report.records[0];
+  if (record === undefined) throw new Error('synthetic record is missing');
+
+  await writeAggregateReport(
+    db,
+    {
+      ...input,
+      report: {
+        ...input.report,
+        records: [
+          {
+            ...record,
+            authResults: {
+              ...record.authResults,
+              spf: record.authResults.spf.map((result) => ({
+                ...result,
+                scope: null,
+              })),
+            },
+          },
+        ],
+      },
+    },
+    { idGenerator: sequentialIds(150) },
+  );
+
+  const spfInsert = (batch.mock.calls[0]?.[0] ?? []).find((command) =>
+    command.sql.includes('INSERT INTO dmarc_auth_spf'),
+  );
+  expect(spfInsert?.params[3]).toBe('mfrom');
+});
+
 it('returns an explicit outcome when the policy domain is not monitored', async () => {
   const batch = vi.fn((commands: readonly SqlCommand[]) => {
     void commands;

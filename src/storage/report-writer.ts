@@ -193,12 +193,18 @@ export async function writeAggregateReport(
       });
     }
     for (const spf of record.authResults.spf) {
-      if (spf.domain === null || spf.scope === null || spf.result === null) {
+      if (spf.domain === null || spf.result === null) {
         invalidParsedReport();
       }
       statements.push({
         sql: insertSpfSql,
-        params: [input.tenantId, rowId, spf.domain, spf.scope, spf.result],
+        params: [
+          input.tenantId,
+          rowId,
+          spf.domain,
+          spf.scope ?? 'mfrom',
+          spf.result,
+        ],
       });
     }
     for (const reason of record.row.policyEvaluated.reasons) {
