@@ -48,6 +48,7 @@
   "vars": {
     "DEFAULT_TENANT_ID": "default",
     "DETAIL_RETENTION_DAYS": "730",
+    "MAX_RAW_REPORT_BYTES": "26214400",
     "MAX_DECOMPRESSED_BYTES": "26214400",
     "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
     "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",

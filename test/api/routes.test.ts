@@ -72,6 +72,8 @@ describe('API v1 routing and authentication', () => {
     expect(API_V1_ROUTES).toEqual([
       { method: 'GET', path: '/api/v1/reports' },
       { method: 'GET', path: '/api/v1/reports/:reportId' },
+      { method: 'POST', path: '/api/v1/reports/import' },
+      { method: 'POST', path: '/api/v1/reports/reprocess' },
       { method: 'POST', path: '/api/v1/assessments' },
       { method: 'GET', path: '/api/v1/assessments' },
       { method: 'GET', path: '/api/v1/assessments/:runId' },

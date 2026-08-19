@@ -148,6 +148,7 @@
         "REPORTING_DOMAIN": "reports.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
+        "MAX_RAW_REPORT_BYTES": "26214400",
         "MAX_DECOMPRESSED_BYTES": "26214400",
         // Google's JSON API lives at /resolve; /dns-query is RFC 8484
         // wireformat and would not answer these JSON queries. A Worker cannot
@@ -195,6 +196,20 @@
           "migrations_dir": "migrations",
         },
       ],
+      "r2_buckets": [
+        {
+          "binding": "ARCHIVE",
+          "bucket_name": "dmarc-reporties-archive",
+        },
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "INGEST_QUEUE",
+            "queue": "dmarc-reporties-ingest",
+          },
+        ],
+      },
       "durable_objects": {
         "bindings": [
           {
@@ -243,6 +258,7 @@
         "REPORTING_DOMAIN": "reports.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
+        "MAX_RAW_REPORT_BYTES": "26214400",
         // Google's JSON API lives at /resolve; /dns-query is RFC 8484
         // wireformat and would not answer these JSON queries. A Worker cannot
         // subrequest a Cloudflare-owned IP (error 1024), so cloudflare-dns.com

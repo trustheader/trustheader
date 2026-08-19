@@ -26,10 +26,18 @@ import type {
   AssessmentListQuery,
   ReportListQuery,
 } from './repository';
+import {
+  handleReportImportRequest,
+  REPORT_IMPORT_PATH,
+  REPORT_REPROCESS_PATH,
+  type ReportImportDependencies,
+} from './report-import';
 
 export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/reports' },
   { method: 'GET', path: '/api/v1/reports/:reportId' },
+  { method: 'POST', path: '/api/v1/reports/import' },
+  { method: 'POST', path: '/api/v1/reports/reprocess' },
   { method: 'POST', path: '/api/v1/assessments' },
   { method: 'GET', path: '/api/v1/assessments' },
   { method: 'GET', path: '/api/v1/assessments/:runId' },
@@ -66,6 +74,10 @@ export interface ApiHandlerDependencies
   readonly assessments?: ApiAssessmentRepository;
   readonly coordinator?: ApiAssessmentCoordinator;
   readonly exports?: ExportRepository;
+  readonly reportImport?: Omit<
+    ReportImportDependencies,
+    'accessEnvironment' | 'accessVerification' | 'tenantId'
+  >;
 }
 
 const reportsPath = '/api/v1/reports';
@@ -88,6 +100,21 @@ export async function routeApiV1Request(
   const pathname = new URL(request.url).pathname;
   if (isDomainsPath(pathname)) {
     return handleDomainsRequest(request, dependencies);
+  }
+  if (pathname === REPORT_IMPORT_PATH || pathname === REPORT_REPROCESS_PATH) {
+    if (dependencies.reportImport === undefined) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    return handleReportImportRequest(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      tenantId: dependencies.tenantId,
+      ...dependencies.reportImport,
+    });
   }
   if (pathname === reportsPath) {
     return handleListReports(request, dependencies);

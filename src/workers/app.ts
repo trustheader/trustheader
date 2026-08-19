@@ -21,7 +21,11 @@ import { createD1ReportsFeatureRepository } from '../features/reports';
 import { createD1SourceDatabase } from '../features/sources/repository';
 import { createAssessmentFeatureRepository } from '../features/assessments';
 import { createD1TlsRptAnalyticsRepository } from '../features/tls/analytics-repository';
-import { apiAccessErrorResponse, routeApiV1Request } from '../api/routes';
+import {
+  apiAccessErrorResponse,
+  routeApiV1Request,
+  type ApiHandlerDependencies,
+} from '../api/routes';
 import { resolveDefaultTenantId, type TenantDatabase } from '../data/tenant';
 import {
   isSourceAvailabilityPath,
@@ -35,6 +39,8 @@ import {
   type AccessVerificationOptions,
 } from '../security/access';
 import type { TenantCoordinator } from '../coordination/tenant-coordinator';
+import type { ArchiveBucket } from '../storage/archive';
+import type { IngestMessage } from '../shared/types';
 
 export type { Finding, ReportType } from '../shared/types';
 
@@ -50,6 +56,9 @@ interface AppEnvironment extends AccessEnvironment {
   REPORT_AUTH_DNS_TOKEN?: string;
   REPORT_AUTH_ZONE_ID?: string;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
+  ARCHIVE?: ArchiveBucket;
+  INGEST_QUEUE?: { send(message: IngestMessage): Promise<unknown> };
+  MAX_RAW_REPORT_BYTES?: string;
 }
 
 export interface AppScheduledDependencies {
@@ -123,6 +132,7 @@ export async function handleAppRequest(
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
     const publisher = authorizationPublisherFor(env);
+    const reportImport = reportImportFor(env);
     const resolverEndpoints =
       primaryEndpoint === undefined || secondaryEndpoint === undefined
         ? null
@@ -141,6 +151,7 @@ export async function handleAppRequest(
       ),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
       exports: createD1ExportRepository(env.DB),
+      ...(reportImport === undefined ? {} : { reportImport }),
       domains: createD1MonitoredDomainStore(env.DB),
       snapshots: createD1DomainSnapshotStore(env.DB as D1Database),
       cleanup: createD1DomainCleanupStore(env.DB as D1Database),
@@ -243,6 +254,35 @@ function authorizationPublisherFor(
     return null;
   }
   return createAuthorizationPublisher({ apiToken, zoneId });
+}
+
+function reportImportFor(
+  env: AppEnvironment,
+): ApiHandlerDependencies['reportImport'] {
+  if (
+    env.DB === undefined ||
+    env.ARCHIVE === undefined ||
+    env.INGEST_QUEUE === undefined ||
+    env.REPORTING_DOMAIN === undefined ||
+    env.MAX_RAW_REPORT_BYTES === undefined
+  ) {
+    return undefined;
+  }
+  const maxRawBytes = optionalPositiveInteger(env.MAX_RAW_REPORT_BYTES);
+  if (maxRawBytes === null) return undefined;
+  return {
+    reportingDomain: env.REPORTING_DOMAIN,
+    domains: createD1MonitoredDomainStore(env.DB),
+    archive: env.ARCHIVE,
+    queue: env.INGEST_QUEUE,
+    maxRawBytes,
+  };
+}
+
+function optionalPositiveInteger(value: string): number | null {
+  if (!/^[1-9][0-9]*$/u.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 export default {

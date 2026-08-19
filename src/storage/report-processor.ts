@@ -1,11 +1,14 @@
 import {
+  concatBytes,
   decodeMessage,
   DecodeError,
+  DEFAULT_MAX_COMPRESSED_BYTES,
+  disambiguateReport,
   type DecodedReport,
+  unwrapPayload,
 } from '../ingest/decode';
 import { parseAggregateReport, parseTlsRptReport } from '../ingest/parse';
 import type { ObservedSource } from '../enrichment/observed-source';
-import { readArchivedTlsRptPayload } from '../features/tls/direct-payload';
 import { writeTlsRptReport } from '../features/tls/report-writer';
 import { MalformedInput } from '../shared/errors';
 import { correlationFromR2Key, createLogger } from '../shared/logging';
@@ -33,6 +36,7 @@ export interface ArchivedReportProcessorOptions {
   readonly analytics: AnalyticsWriter;
   readonly rollupBudgetFactory: () => RollupBudget;
   readonly maxDecompressedBytes: number;
+  readonly maxRawBytes?: number;
   readonly enrichSource?: (source: ObservedSource) => Promise<void>;
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
@@ -57,13 +61,12 @@ export function createArchivedReportProcessor(
         );
       }
       let decodedReports: readonly DecodedReport[];
-      if (message.reportTypeHint === 'tlsrpt') {
-        let archivedTlsRpt: Awaited<
-          ReturnType<typeof readArchivedTlsRptPayload>
-        >;
+      if (isDirectArchiveKey(message.r2Key)) {
         try {
-          archivedTlsRpt = await readArchivedTlsRptPayload(
+          decodedReports = await decodeDirectArchive(
             archived.body,
+            message.r2Key,
+            options.maxRawBytes ?? DEFAULT_MAX_COMPRESSED_BYTES,
             options.maxDecompressedBytes,
           );
         } catch (error: unknown) {
@@ -71,7 +74,7 @@ export function createArchivedReportProcessor(
           await recordTriage(options.triage, {
             message,
             kind: 'malformed',
-            detectedReportType: 'tlsrpt',
+            detectedReportType: message.reportTypeHint,
             attachmentIndex: 0,
             attachmentFilename: null,
             attachmentContentType: null,
@@ -81,21 +84,6 @@ export function createArchivedReportProcessor(
             observedAt: now().toISOString(),
           });
           throw new PermanentQueueFailure(error.code, error.message);
-        }
-        if (archivedTlsRpt.kind === 'direct') {
-          decodedReports = [
-            {
-              reportType: 'tlsrpt',
-              payload: archivedTlsRpt.payload,
-              attachment: null,
-              error: null,
-            },
-          ];
-        } else {
-          const decoded = await decodeMessage(archivedTlsRpt.bytes, {
-            maxDecompressedBytes: options.maxDecompressedBytes,
-          });
-          decodedReports = decoded.reports;
         }
       } else {
         const decoded = await decodeMessage(archived.body, {
@@ -318,6 +306,59 @@ export function createArchivedReportProcessor(
       if (permanentFailure !== null) throw permanentFailure;
     },
   };
+}
+
+async function decodeDirectArchive(
+  body: ReadableStream<Uint8Array>,
+  r2Key: string,
+  maxRawBytes: number,
+  maxDecompressedBytes: number,
+): Promise<readonly DecodedReport[]> {
+  const bytes = await readBoundedArchive(body, maxRawBytes);
+  const filename = r2Key.split('/').at(-1) ?? null;
+  const payloads = await unwrapPayload(bytes, {
+    filename,
+    maxDecompressedBytes,
+  });
+  return payloads.map((payload) => ({
+    reportType: disambiguateReport({
+      bytes: payload.bytes,
+      filename: payload.diagnostics.filename,
+    }).reportType,
+    payload,
+    attachment: null,
+    error: null,
+  }));
+}
+
+function isDirectArchiveKey(r2Key: string): boolean {
+  return /\.(?:gz|zip|xml|json)$/u.test(r2Key);
+}
+
+async function readBoundedArchive(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      total += next.value.byteLength;
+      if (total > maxBytes) {
+        throw new DecodeError(
+          `archived input exceeds ${String(maxBytes)} bytes`,
+          'compressed-size-exceeded',
+        );
+      }
+      chunks.push(new Uint8Array(next.value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return concatBytes(chunks);
 }
 
 export function rollupTriageIssues(

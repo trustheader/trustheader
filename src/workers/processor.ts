@@ -131,8 +131,13 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           triage,
           analytics: env.ANALYTICS,
           rollupBudgetFactory: createRollupBudget,
+          maxRawBytes: requiredPositiveInteger(
+            env.MAX_RAW_REPORT_BYTES,
+            'MAX_RAW_REPORT_BYTES',
+          ),
           maxDecompressedBytes: requiredPositiveInteger(
             env.MAX_DECOMPRESSED_BYTES,
+            'MAX_DECOMPRESSED_BYTES',
           ),
           async enrichSource(source): Promise<void> {
             await enrichObservedSource(source, {
@@ -209,10 +214,10 @@ async function recordDeadLetter(
   });
 }
 
-function requiredPositiveInteger(value: string): number {
+function requiredPositiveInteger(value: string, name: string): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new Error('MAX_DECOMPRESSED_BYTES must be a positive integer');
+    throw new Error(`${name} must be a positive integer`);
   }
   return parsed;
 }

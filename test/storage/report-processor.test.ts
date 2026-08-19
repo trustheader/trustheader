@@ -45,6 +45,99 @@ it('triages a parsed report missing required storage fields as permanent', async
   );
 });
 
+it('stores a directly archived aggregate XML report', async () => {
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, 'batch');
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(aggregateXml({ includeReporterEmail: true })),
+    reports,
+    triage: capturingTriageDatabase([]),
+    analytics: {
+      writeDataPoint(point): void {
+        void point;
+      },
+    },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await processor.process(
+    {
+      ...messageBody('direct-aggregate'),
+      r2Key: 'raw/dmarc-aggregate/2026-08-18/direct-aggregate.xml',
+    },
+    1,
+  );
+
+  expect(batch).toHaveBeenCalledOnce();
+});
+
+it('triages an entity-bearing directly archived payload as permanent', async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(
+      '<!DOCTYPE feedback [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><feedback>&xxe;</feedback>',
+    ),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: {
+      writeDataPoint(point): void {
+        void point;
+      },
+    },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+    now: () => new Date('2026-08-18T03:00:00.000Z'),
+  });
+
+  let failure: unknown;
+  try {
+    await processor.process(
+      {
+        ...messageBody('direct-entity'),
+        r2Key: 'raw/unknown/2026-08-18/direct-entity.xml',
+        reportTypeHint: 'unknown',
+      },
+      1,
+    );
+  } catch (error: unknown) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(PermanentQueueFailure);
+  expect(failure).toMatchObject({ code: 'doctype-or-entity' });
+  expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.params).toEqual(
+    expect.arrayContaining(['malformed', 'doctype-or-entity']),
+  );
+});
+
+it('enforces the configured raw ceiling on a directly archived payload', async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(
+      '<feedback><report_metadata/><policy_published/></feedback>',
+    ),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxRawBytes: 8,
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody('direct-too-large'),
+        r2Key: 'raw/unknown/2026-08-18/direct-too-large.xml',
+      },
+      1,
+    ),
+  ).rejects.toMatchObject({ code: 'compressed-size-exceeded' });
+  expect(triageCommands).toHaveLength(1);
+});
+
 it('gives each queue message a fresh rollup budget', async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const points: unknown[] = [];
@@ -283,10 +376,27 @@ function messageBody(suffix: string) {
 }
 
 function aggregateMessage(options: { includeReporterEmail: boolean }): string {
+  const xml = aggregateXml(options);
+  return [
+    'From: sender@example.invalid',
+    'To: recipient@example.invalid',
+    'Content-Type: multipart/mixed; boundary="b"',
+    '',
+    '--b',
+    'Content-Type: application/xml',
+    'Content-Disposition: attachment; filename="report.xml"',
+    '',
+    xml,
+    '--b--',
+    '',
+  ].join('\r\n');
+}
+
+function aggregateXml(options: { includeReporterEmail: boolean }): string {
   const email = options.includeReporterEmail
     ? '<email>reports@reporter.example.invalid</email>'
     : '';
-  const xml = `<feedback>
+  return `<feedback>
     <report_metadata>
       <org_name>Synthetic Reporter</org_name>
       ${email}
@@ -302,17 +412,4 @@ function aggregateMessage(options: { includeReporterEmail: boolean }): string {
       <auth_results/>
     </record>
   </feedback>`;
-  return [
-    'From: sender@example.invalid',
-    'To: recipient@example.invalid',
-    'Content-Type: multipart/mixed; boundary="b"',
-    '',
-    '--b',
-    'Content-Type: application/xml',
-    'Content-Disposition: attachment; filename="report.xml"',
-    '',
-    xml,
-    '--b--',
-    '',
-  ].join('\r\n');
 }

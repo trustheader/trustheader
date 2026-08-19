@@ -1,0 +1,385 @@
+import {
+  archiveRaw,
+  createArchiveKeyGenerator,
+  type ArchiveBucket,
+  type ArchiveKeyInput,
+  type ArchiveRawInput,
+  type ArchivedRaw,
+  type FixedLengthStreamFactory,
+} from '../storage/archive';
+import { disambiguateReport } from '../ingest/decode';
+import { reportAddressFor } from '../domains/records';
+import type { IngestMode } from '../ingest/addressing';
+import type { MonitoredDomainStore } from '../data/domains';
+import {
+  authenticateAccessRequest,
+  type AccessEnvironment,
+  type AccessVerificationOptions,
+} from '../security/access';
+import type { IngestMessage, ReportType } from '../shared/types';
+import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+
+export const REPORT_IMPORT_PATH = '/api/v1/reports/import';
+export const REPORT_REPROCESS_PATH = '/api/v1/reports/reprocess';
+const OPERATOR_UPLOAD_FROM = 'operator-upload@invalid';
+const archiveKeyPattern =
+  /^raw\/(dmarc-aggregate|dmarc-failure|tlsrpt|unknown)\/(\d{4}-\d{2}-\d{2})\/([0-9A-HJKMNP-TV-Z]{26})\.(gz|zip|xml|json|eml)$/u;
+
+const mediaTypes = new Map<string, ArchiveKeyInput['extension']>([
+  ['message/rfc822', 'eml'],
+  ['application/gzip', 'gz'],
+  ['application/zip', 'zip'],
+  ['application/xml', 'xml'],
+  ['text/xml', 'xml'],
+  ['application/json', 'json'],
+]);
+
+export interface ReportImportDependencies {
+  readonly accessEnvironment: AccessEnvironment;
+  readonly accessVerification: AccessVerificationOptions;
+  readonly tenantId: string;
+  readonly reportingDomain: string;
+  readonly domains: MonitoredDomainStore;
+  readonly archive: ArchiveBucket;
+  readonly queue: { send(message: IngestMessage): Promise<unknown> };
+  readonly maxRawBytes: number;
+  readonly now?: () => Date;
+  readonly keyGenerator?: (input: ArchiveKeyInput) => string;
+  readonly fixedLengthStreamFactory?: FixedLengthStreamFactory;
+  readonly archivePayload?: (input: ArchiveRawInput) => Promise<ArchivedRaw>;
+}
+
+export async function handleReportImportRequest(
+  request: Request,
+  dependencies: ReportImportDependencies,
+): Promise<Response> {
+  try {
+    await authenticateAccessRequest(
+      request,
+      dependencies.accessEnvironment,
+      dependencies.accessVerification,
+    );
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
+  if (request.method !== 'POST') return methodNotAllowed();
+  return new URL(request.url).pathname === REPORT_IMPORT_PATH
+    ? importReport(request, dependencies)
+    : new URL(request.url).pathname === REPORT_REPROCESS_PATH
+      ? reprocessReport(request, dependencies)
+      : apiError(404, 'route-not-found', 'API route not found');
+}
+
+async function importReport(
+  request: Request,
+  dependencies: ReportImportDependencies,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const domains = url.searchParams.getAll('policyDomain');
+  if (
+    [...url.searchParams.keys()].some((key) => key !== 'policyDomain') ||
+    domains.length !== 1
+  ) {
+    return invalidRequest();
+  }
+  const extension = mediaTypes.get(
+    mediaTypeOf(request.headers.get('content-type')),
+  );
+  const policyDomain = normalizeDomain(domains[0] ?? '');
+  const declaredLength = declaredBodyLength(
+    request.headers.get('content-length'),
+  );
+  if (
+    extension === undefined ||
+    policyDomain === null ||
+    declaredLength === false ||
+    (typeof declaredLength === 'number' &&
+      declaredLength > dependencies.maxRawBytes) ||
+    request.body === null
+  ) {
+    return invalidRequest();
+  }
+  let row;
+  try {
+    row = await dependencies.domains.find(dependencies.tenantId, policyDomain);
+  } catch {
+    return internalError();
+  }
+  if (row?.tenant_id !== dependencies.tenantId || row.is_active !== 1) {
+    return invalidRequest();
+  }
+
+  let bytes: Uint8Array;
+  try {
+    bytes = await readBounded(
+      request.body as ReadableStream<Uint8Array>,
+      dependencies.maxRawBytes,
+    );
+  } catch {
+    return invalidRequest();
+  }
+  if (declaredLength !== undefined && bytes.byteLength !== declaredLength) {
+    return invalidRequest();
+  }
+  const receivedAt = (dependencies.now?.() ?? new Date()).toISOString();
+  const detectedFormat = detectReportType(bytes, extension);
+  const envelopeTo = reportAddressFor(
+    row.domain,
+    row.ingest_mode as IngestMode,
+    row.report_token,
+    dependencies.reportingDomain,
+  );
+  let archived: ArchivedRaw;
+  try {
+    const archive = dependencies.archivePayload ?? archiveRaw;
+    archived = await archive({
+      bucket: dependencies.archive,
+      raw: streamFrom(bytes),
+      reportType: detectedFormat,
+      receivedAt,
+      extension,
+      envelopeFrom: OPERATOR_UPLOAD_FROM,
+      envelopeTo,
+      messageId: null,
+      rawSize: bytes.byteLength,
+      keyGenerator: dependencies.keyGenerator ?? createArchiveKeyGenerator(),
+      ...(dependencies.fixedLengthStreamFactory === undefined
+        ? {}
+        : { fixedLengthStreamFactory: dependencies.fixedLengthStreamFactory }),
+    });
+  } catch {
+    return internalError();
+  }
+  const message: IngestMessage = {
+    tenantId: dependencies.tenantId,
+    r2Key: archived.r2Key,
+    reportTypeHint: detectedFormat,
+    envelopeFrom: OPERATOR_UPLOAD_FROM,
+    envelopeTo,
+    messageId: null,
+    receivedAt,
+    rawSize: bytes.byteLength,
+    sha256: archived.sha256,
+  };
+  let queued = true;
+  let rejectedReason: string | null = null;
+  try {
+    await dependencies.queue.send(message);
+  } catch {
+    queued = false;
+    rejectedReason =
+      'The archived report could not be queued; reprocess it from the archive.';
+  }
+  return apiSuccess(
+    {
+      import: {
+        source: 'operator-upload',
+        objectKey: archived.r2Key,
+        detectedFormat,
+        rawSize: bytes.byteLength,
+        sha256: archived.sha256,
+        queued,
+        rejectedReason,
+      },
+    },
+    202,
+  );
+}
+
+async function reprocessReport(
+  request: Request,
+  dependencies: ReportImportDependencies,
+): Promise<Response> {
+  const url = new URL(request.url);
+  if (
+    [...url.searchParams].length !== 0 ||
+    !isJson(request.headers.get('content-type'))
+  ) {
+    return invalidRequest();
+  }
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return invalidRequest();
+  }
+  if (
+    !isRecord(body) ||
+    Object.keys(body).length !== 1 ||
+    typeof body.objectKey !== 'string'
+  ) {
+    return invalidRequest();
+  }
+  const match = archiveKeyPattern.exec(body.objectKey);
+  if (match === null) return invalidRequest();
+  let archived: Awaited<ReturnType<ArchiveBucket['get']>>;
+  try {
+    archived = await dependencies.archive.get(body.objectKey);
+  } catch {
+    return internalError();
+  }
+  if (archived === null) {
+    return apiError(404, 'resource-not-found', 'Archive object not found');
+  }
+  const metadata = archived.customMetadata;
+  const message = ingestMessageFromMetadata(
+    dependencies.tenantId,
+    body.objectKey,
+    match[1] as ReportType,
+    metadata,
+  );
+  if (message === null) return internalError();
+  let queued = true;
+  let rejectedReason: string | null = null;
+  try {
+    await dependencies.queue.send(message);
+  } catch {
+    queued = false;
+    rejectedReason =
+      'The archived report could not be queued; retry reprocess later.';
+  }
+  return apiSuccess(
+    {
+      import: {
+        source: 'archive-reprocess',
+        objectKey: body.objectKey,
+        detectedFormat: message.reportTypeHint,
+        rawSize: message.rawSize,
+        sha256: message.sha256,
+        queued,
+        rejectedReason,
+      },
+    },
+    202,
+  );
+}
+
+function ingestMessageFromMetadata(
+  tenantId: string,
+  r2Key: string,
+  reportTypeHint: ReportType,
+  metadata: Record<string, string> | undefined,
+): IngestMessage | null {
+  const rawSize = Number(metadata?.['raw-size']);
+  const receivedAt = metadata?.['received-at'];
+  const sha256 = metadata?.sha256;
+  const envelopeFrom = metadata?.['envelope-from'];
+  const envelopeTo = metadata?.['envelope-to'];
+  if (
+    !Number.isSafeInteger(rawSize) ||
+    rawSize < 0 ||
+    receivedAt === undefined ||
+    !Number.isFinite(Date.parse(receivedAt)) ||
+    sha256 === undefined ||
+    !/^[a-f0-9]{64}$/u.test(sha256) ||
+    envelopeFrom === undefined ||
+    envelopeTo === undefined
+  ) {
+    return null;
+  }
+  const messageId = metadata?.['message-id'];
+  return {
+    tenantId,
+    r2Key,
+    reportTypeHint,
+    envelopeFrom,
+    envelopeTo,
+    messageId: messageId === undefined || messageId === '' ? null : messageId,
+    receivedAt,
+    rawSize,
+    sha256,
+  };
+}
+
+function detectReportType(
+  bytes: Uint8Array,
+  extension: ArchiveKeyInput['extension'],
+): ReportType {
+  if (extension === 'eml' || extension === 'gz' || extension === 'zip') {
+    return 'unknown';
+  }
+  try {
+    return disambiguateReport({ bytes }).reportType;
+  } catch {
+    return 'unknown';
+  }
+}
+
+async function readBounded(
+  stream: ReadableStream<Uint8Array>,
+  maximum: number,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      total += next.value.byteLength;
+      if (total > maximum)
+        throw new Error('request body exceeds the ingest ceiling');
+      chunks.push(new Uint8Array(next.value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function streamFrom(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+}
+
+function normalizeDomain(value: string): string | null {
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  return normalized.length > 0 &&
+    normalized.length <= 253 &&
+    !/\s|\.\./u.test(normalized)
+    ? normalized
+    : null;
+}
+
+function declaredBodyLength(value: string | null): number | undefined | false {
+  if (value === null) return undefined;
+  if (!/^(?:0|[1-9][0-9]*)$/u.test(value)) return false;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : false;
+}
+
+function isJson(value: string | null): boolean {
+  return mediaTypeOf(value) === 'application/json';
+}
+
+function mediaTypeOf(value: string | null): string {
+  return value?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function methodNotAllowed(): Response {
+  return apiError(405, 'method-not-allowed', 'Method not allowed', {
+    allow: 'POST',
+  });
+}
+
+function invalidRequest(): Response {
+  return apiError(400, 'invalid-request', 'Request input is invalid');
+}
+
+function internalError(): Response {
+  return apiError(500, 'internal-error', 'Internal server error');
+}

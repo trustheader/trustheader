@@ -110,6 +110,120 @@
         }
       }
     },
+    "/api/v1/reports/import": {
+      "post": {
+        "operationId": "importReport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "message/rfc822": {
+              "schema": {}
+            },
+            "application/gzip": {
+              "schema": {}
+            },
+            "application/zip": {
+              "schema": {}
+            },
+            "application/xml": {
+              "schema": {}
+            },
+            "text/xml": {
+              "schema": {}
+            },
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Payload archived and its queue outcome reported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["import"],
+                          "properties": {
+                            "import": {
+                              "$ref": "#/components/schemas/ImportOutcome"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/reports/reprocess": {
+      "post": {
+        "operationId": "reprocessReport",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["objectKey"],
+                "properties": {
+                  "objectKey": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Archive object re-enqueued and its queue outcome reported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["import"],
+                          "properties": {
+                            "import": {
+                              "$ref": "#/components/schemas/ImportOutcome"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/assessments": {
       "get": {
         "operationId": "listAssessments",
@@ -1088,6 +1202,34 @@
         "minLength": 1,
         "maxLength": 253,
         "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$"
+      },
+      "ImportOutcome": {
+        "type": "object",
+        "required": [
+          "source",
+          "objectKey",
+          "detectedFormat",
+          "rawSize",
+          "sha256",
+          "queued",
+          "rejectedReason"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["operator-upload", "archive-reprocess"]
+          },
+          "objectKey": { "type": "string", "minLength": 1 },
+          "detectedFormat": {
+            "type": "string",
+            "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]
+          },
+          "rawSize": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "queued": { "type": "boolean" },
+          "rejectedReason": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
       },
       "SuccessEnvelope": {
         "type": "object",

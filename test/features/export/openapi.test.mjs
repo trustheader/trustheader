@@ -115,6 +115,42 @@ describe('OpenAPI v1 artifact', () => {
     expect(detail.additionalProperties).toBe(false);
   });
 
+  it('freezes the raw import and archive reprocess contracts', () => {
+    const artifact = readArtifact();
+    const importOperation = artifact.paths['/api/v1/reports/import'].post;
+    const reprocessOperation = artifact.paths['/api/v1/reports/reprocess'].post;
+
+    expect(Object.keys(importOperation.requestBody.content).toSorted()).toEqual(
+      [
+        'application/gzip',
+        'application/json',
+        'application/xml',
+        'application/zip',
+        'message/rfc822',
+        'text/xml',
+      ],
+    );
+    expect(reprocessOperation.parameters).toEqual([]);
+    expect(
+      reprocessOperation.requestBody.content['application/json'].schema,
+    ).toMatchObject({
+      required: ['objectKey'],
+      additionalProperties: false,
+    });
+    expect(artifact.components.schemas.ImportOutcome).toMatchObject({
+      required: [
+        'source',
+        'objectKey',
+        'detectedFormat',
+        'rawSize',
+        'sha256',
+        'queued',
+        'rejectedReason',
+      ],
+      additionalProperties: false,
+    });
+  });
+
   it('describes the mounted streaming export operation and bounded inputs', () => {
     const artifact = readArtifact();
     const operation = artifact.paths['/api/v1/export'].get;

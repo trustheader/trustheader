@@ -91,6 +91,52 @@ describe('application API integration', () => {
     expect(verifyToken).toHaveBeenCalledTimes(2);
   });
 
+  it('returns the stable configuration envelope for a malformed import ceiling', async () => {
+    const issuer = 'https://example-team.cloudflareaccess.com';
+    const audience = 'a'.repeat(32);
+    const response = await handleAppRequest(
+      new Request(
+        'https://dashboard.example.invalid/api/v1/reports/import?policyDomain=example.invalid',
+        {
+          method: 'POST',
+          headers: {
+            'cf-access-jwt-assertion': 'verified-by-test-double',
+            'content-type': 'application/xml',
+          },
+          body: '<feedback/>',
+        },
+      ),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        DEFAULT_TENANT_ID: 'tenant-a',
+        DB: { prepare: vi.fn() },
+        REPORTING_DOMAIN: 'reports.example.invalid',
+        ARCHIVE: {
+          put: vi.fn(),
+          get: vi.fn(),
+          delete: vi.fn(),
+        },
+        INGEST_QUEUE: { send: vi.fn() },
+        MAX_RAW_REPORT_BYTES: 'invalid',
+      },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: audience,
+            iss: issuer,
+            exp: Math.floor(Date.now() / 1000) + 60,
+          }),
+      },
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'configuration-error' },
+    });
+  });
+
   it('retries due authorization cleanup candidates on the app schedule', async () => {
     const candidate = cleanupCandidate({
       recordName: 'example.invalid._report._dmarc.reports.example.invalid',

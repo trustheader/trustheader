@@ -31,7 +31,10 @@ export interface ArchiveBucket {
       onlyIf?: { etagDoesNotMatch: string };
     },
   ): Promise<unknown>;
-  get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>;
+  get(key: string): Promise<{
+    body: ReadableStream<Uint8Array>;
+    customMetadata?: Record<string, string>;
+  } | null>;
   delete(key: string): Promise<void>;
 }
 
