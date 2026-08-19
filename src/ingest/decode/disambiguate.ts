@@ -1,7 +1,11 @@
 import { decodeUtf8, toUint8Array, type ByteSource } from './bytes';
 import { assertNoDoctypeOrEntity } from './hardening';
 import { detectFormat, type PayloadFormat } from './magic';
-import { isArfMessage, type MimeParseResult } from './mime';
+import {
+  isArfMessage,
+  isArfReportPart,
+  type MimeParseResult,
+} from './mime';
 import { parseXmlRoot } from './xml';
 
 export type ReportType =
@@ -37,15 +41,18 @@ export function disambiguateReport(
     declaredContentType: input.declaredContentType ?? null,
   };
 
-  const arf = looksLikeArfText(bytes);
+  const mimeArf =
+    input.mime !== undefined &&
+    input.mime !== null &&
+    isArfMessage(input.mime) &&
+    isArfReportPart(input.declaredContentType);
+  const arf = looksLikeArfText(bytes) || mimeArf;
   if (arf) {
     return result(
       'dmarc-failure',
       format,
-      input.mime !== undefined &&
-        input.mime !== null &&
-        isArfMessage(input.mime)
-        ? 'validated ARF MIME structure and required fields'
+      mimeArf
+        ? 'validated ARF MIME structure'
         : 'validated ARF fields',
       diagnostics,
     );

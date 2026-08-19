@@ -89,8 +89,16 @@ export function isArfMessage(result: MimeParseResult): boolean {
     }
   }
   return result.attachments.some(
-    (attachment) =>
-      attachment.mimeType.toLowerCase() === 'message/feedback-report',
+    (attachment) => isArfReportPart(attachment.mimeType),
+  );
+}
+
+export function isArfReportPart(
+  contentType: string | null | undefined,
+): boolean {
+  return (
+    contentType?.split(';', 1)[0]?.trim().toLowerCase() ===
+    'message/feedback-report'
   );
 }
 

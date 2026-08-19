@@ -404,6 +404,8 @@ function detectReportType(
   bytes: Uint8Array,
   extension: ArchiveKeyInput['extension'],
 ): ReportType {
+  // This is a cheap upload hint. MIME and compressed containers are re-verified
+  // by the queue consumer after the immutable archive write.
   if (extension === 'eml' || extension === 'gz' || extension === 'zip') {
     return 'unknown';
   }

@@ -440,6 +440,38 @@ describe('ingest decode boundary', () => {
       }).reportType,
     ).toBe('unknown');
   });
+
+  it('routes a feedback-report MIME part before legacy ARF field checks', async () => {
+    const message = [
+      'Content-Type: multipart/report; report-type=feedback-report; boundary="a"',
+      '',
+      '--a',
+      'Content-Type: text/plain',
+      '',
+      'Failure report',
+      '--a',
+      'Content-Type: message/feedback-report',
+      '',
+      'Feedback-Type: auth-failure',
+      'Original-Mail-From: sender@example.invalid',
+      '--a',
+      'Content-Type: message/rfc822',
+      '',
+      'From: sender@example.invalid',
+      'To: recipient@example.invalid',
+      '',
+      'Message body',
+      '--a--',
+      '',
+    ].join('\r\n');
+
+    const decoded = await decodeMessage(message);
+
+    expect(decoded.reports.map((report) => report.reportType)).toEqual([
+      'dmarc-failure',
+      'unknown',
+    ]);
+  });
 });
 
 function base64Encode(bytes: Uint8Array): string {
