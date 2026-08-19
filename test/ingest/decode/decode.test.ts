@@ -350,6 +350,33 @@ describe('ingest decode boundary', () => {
     expect(
       disambiguateReport({
         bytes: encoder.encode(
+          JSON.stringify({
+            'organization-name': 'Example',
+            'date-range': {
+              'start-datetime': '2026-08-17T00:00:00Z',
+              'end-datetime': '2026-08-17T23:59:59Z',
+            },
+            'contact-info': 'postmaster@example.invalid',
+            'report-id': 'synthetic-tls-no-policy-001',
+            policies: [
+              {
+                policy: {
+                  'policy-type': 'no-policy-found',
+                  'policy-domain': 'example.invalid',
+                },
+                summary: {
+                  'total-successful-session-count': 0,
+                  'total-failure-session-count': 1,
+                },
+              },
+            ],
+          }),
+        ),
+      }).reportType,
+    ).toBe('tlsrpt');
+    expect(
+      disambiguateReport({
+        bytes: encoder.encode(
           new TextDecoder()
             .decode(tls)
             .replace('2026-08-17T00:00:00Z', '2026-02-30T00:00:00Z'),

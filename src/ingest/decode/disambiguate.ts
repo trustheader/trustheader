@@ -130,12 +130,21 @@ function isTlsReportJson(bytes: Uint8Array): boolean {
 }
 
 function isTlsPolicy(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    typeof value['policy-type'] !== 'string' ||
+    typeof value['policy-domain'] !== 'string'
+  ) {
+    return false;
+  }
+  const policyString = value['policy-string'];
+  const policyStringMayBeAbsent =
+    value['policy-type'].trim().toLowerCase() === 'no-policy-found';
   return (
-    isRecord(value) &&
-    typeof value['policy-type'] === 'string' &&
-    Array.isArray(value['policy-string']) &&
-    value['policy-string'].every((line) => typeof line === 'string') &&
-    typeof value['policy-domain'] === 'string'
+    (policyStringMayBeAbsent &&
+      (policyString === undefined || policyString === null)) ||
+    (Array.isArray(policyString) &&
+      policyString.every((line) => typeof line === 'string'))
   );
 }
 
