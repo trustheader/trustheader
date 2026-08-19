@@ -19,13 +19,13 @@ in seconds, and be deliberately broken without consequence.
 Five domains. Four is workable; the fifth is the positive control and is the cheapest useful one to
 add, because a suite with only a broken case cannot tell a regression from correct pessimism.
 
-| Role | Purpose | Notes |
-|---|---|---|
-| **reporter** | The synthetic reporter's identity. Sends every report. | Must be separate from every subject, or aligned and deliberately unaligned senders cannot be distinguished and report authenticity stays untestable. Onboard for authenticated submission so reports are signed automatically. |
-| **subject-central** | Monitored in central ingest mode. | Exercises the external authorisation record, since the reporting domain is neither equal to nor a subdomain of it. |
-| **subject-perzone** | Monitored in per-zone ingest mode. | Needs its own inbound mail. This is the only environment in which per-zone addressing can be developed at all. |
-| **subject-broken** | Permanently misconfigured. | A stable negative case for the assessment engine that nobody will accidentally fix. Vary what is broken over time; keep at least one thing broken always. |
-| **subject-clean** | Permanently well-configured. | The positive control. A stable case that should score at the top, so a scoring regression shows up as this domain dropping rather than as nobody noticing. |
+| Role                | Purpose                                                | Notes                                                                                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **reporter**        | The synthetic reporter's identity. Sends every report. | Must be separate from every subject, or aligned and deliberately unaligned senders cannot be distinguished and report authenticity stays untestable. Onboard for authenticated submission so reports are signed automatically. |
+| **subject-central** | Monitored in central ingest mode.                      | Exercises the external authorisation record, since the reporting domain is neither equal to nor a subdomain of it.                                                                                                             |
+| **subject-perzone** | Monitored in per-zone ingest mode.                     | Needs its own inbound mail. This is the only environment in which per-zone addressing can be developed at all.                                                                                                                 |
+| **subject-broken**  | Permanently misconfigured.                             | A stable negative case for the assessment engine that nobody will accidentally fix. Vary what is broken over time; keep at least one thing broken always.                                                                      |
+| **subject-clean**   | Permanently well-configured.                           | The positive control. A stable case that should score at the top, so a scoring regression shows up as this domain dropping rather than as nobody noticing.                                                                     |
 
 ## What each needs published
 
