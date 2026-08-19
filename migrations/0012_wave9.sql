@@ -5,12 +5,13 @@ PRAGMA defer_foreign_keys = ON;
 -- Production was verified empty before construction. An unexpected digest or
 -- member must stop the migration instead of having a lifecycle invented for it.
 CREATE TABLE migration_0012_empty_guard (
+  tenant_id TEXT NOT NULL,
   row_count INTEGER NOT NULL CHECK (row_count = 0)
 );
 INSERT INTO migration_0012_empty_guard
-SELECT COUNT(*) FROM alert_digest;
+SELECT 'migration', COUNT(*) FROM alert_digest;
 INSERT INTO migration_0012_empty_guard
-SELECT COUNT(*) FROM alert_digest_member;
+SELECT 'migration', COUNT(*) FROM alert_digest_member;
 DROP TABLE migration_0012_empty_guard;
 
 CREATE TABLE ingest_address (
@@ -48,10 +49,13 @@ CREATE TABLE ingest_address (
 -- The legacy table predates an is_active CHECK. Do not turn an unexpected
 -- value into a lifecycle state during backfill.
 CREATE TABLE migration_0012_monitored_domain_guard (
+  tenant_id TEXT NOT NULL,
   row_count INTEGER NOT NULL CHECK (row_count = 0)
 );
 INSERT INTO migration_0012_monitored_domain_guard
-SELECT COUNT(*) FROM monitored_domain WHERE is_active NOT IN (0, 1);
+SELECT 'migration', COUNT(*)
+FROM monitored_domain
+WHERE is_active NOT IN (0, 1);
 DROP TABLE migration_0012_monitored_domain_guard;
 
 CREATE UNIQUE INDEX ingest_address_active_central_token
