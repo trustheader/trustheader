@@ -462,20 +462,51 @@ export function ReportBrowserView({
             'ul',
             null,
             ...triageItems.map((item) =>
-              h(
-                'li',
-                { key: item.id },
-                h(
-                  'strong',
-                  null,
-                  `${item.kind} · ${item.errorCode} · ${item.receivedAt}`,
-                ),
-                h('p', null, item.errorDetail),
-                h('p', null, `Reprocessing: ${item.reprocessStatus}`),
+              triageItemView(
+                item,
+                onReprocess,
+                reprocessingReportId,
+                reprocessResults,
               ),
             ),
           ),
     ),
+  );
+}
+
+function triageItemView(
+  item,
+  onReprocess,
+  reprocessingReportId,
+  reprocessResults,
+) {
+  const resultKey = `triage-${item.id}`;
+  return h(
+    'li',
+    { key: item.id },
+    h('strong', null, `${item.kind} · ${item.errorCode} · ${item.receivedAt}`),
+    h('p', null, item.errorDetail),
+    h('p', null, `Reprocessing: ${item.reprocessStatus}`),
+    typeof onReprocess === 'function' &&
+      typeof item.objectKey === 'string' &&
+      item.objectKey.length > 0
+      ? h(
+          'button',
+          {
+            type: 'button',
+            disabled: reprocessingReportId !== null,
+            onClick: () =>
+              onReprocess({
+                id: resultKey,
+                archive: { objectKey: item.objectKey },
+              }),
+          },
+          reprocessingReportId === resultKey
+            ? 'Queueing reprocess…'
+            : 'Reprocess retained payload',
+        )
+      : null,
+    reprocessResultView(reprocessResults[resultKey]),
   );
 }
 

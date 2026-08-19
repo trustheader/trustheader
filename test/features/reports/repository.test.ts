@@ -291,6 +291,48 @@ describe('reports feature repository', () => {
     expect(captures[0]?.bindings).toEqual(['tenant-a', 12]);
   });
 
+  it('exposes the retained archive key on tenant-scoped triage items', async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: 'tenant-a',
+              id: 4,
+              r2_key: 'raw/unknown/2026-08-18/synthetic.eml',
+              report_type_hint: 'unknown',
+              detected_report_type: null,
+              kind: 'unknown',
+              received_at: '2026-08-18T00:00:00.000Z',
+              error_code: 'unrecognised-format',
+              error_detail: 'No supported report was found.',
+              reprocess_status: 'pending',
+            },
+          ],
+        ],
+        captures,
+      ),
+    );
+
+    await expect(
+      repository.listTriageBrowserItems('tenant-a', 10),
+    ).resolves.toEqual([
+      {
+        id: 4,
+        objectKey: 'raw/unknown/2026-08-18/synthetic.eml',
+        reportTypeHint: 'unknown',
+        detectedReportType: null,
+        kind: 'unknown',
+        receivedAt: '2026-08-18T00:00:00.000Z',
+        errorCode: 'unrecognised-format',
+        errorDetail: 'No supported report was found.',
+        reprocessStatus: 'pending',
+      },
+    ]);
+    expect(captures[0]?.bindings).toEqual(['tenant-a', 10]);
+  });
+
   it('fails closed when any returned row crosses the tenant boundary', async () => {
     const repository = createD1ReportsFeatureRepository(
       database(

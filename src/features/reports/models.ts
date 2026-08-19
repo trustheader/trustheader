@@ -132,6 +132,7 @@ export interface ReportBrowserQuery extends ReportBrowserFilters {
 
 export interface TriageBrowserItem {
   readonly id: number;
+  readonly objectKey: string;
   readonly reportTypeHint: ReportType;
   readonly detectedReportType: ReportType | null;
   readonly kind:

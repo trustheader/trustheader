@@ -74,7 +74,7 @@ const alignmentRowsSql = `
 
 const triageBrowserSql = `
   SELECT
-    tenant_id, id, report_type_hint, detected_report_type, kind,
+    tenant_id, id, r2_key, report_type_hint, detected_report_type, kind,
     received_at, error_code, error_detail, reprocess_status
   FROM ingest_triage
   WHERE tenant_id = ? AND reprocess_status != 'resolved'
@@ -457,6 +457,7 @@ function triageBrowserFromRow(
   }
   return {
     id: positiveInteger(row, 'id'),
+    objectKey: stringField(row, 'r2_key'),
     reportTypeHint: reportTypeField(row, 'report_type_hint'),
     detectedReportType: nullableReportTypeField(row, 'detected_report_type'),
     kind,

@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   AlignmentBreakdownView,
@@ -314,6 +314,61 @@ describe('reports feature views', () => {
     expect(withoutObjectKey).not.toContain('Reprocess archived report');
   });
 
+  it('offers the frozen archive reprocess action from a triage item', () => {
+    const objectKey = 'raw/unknown/2026-08-18/synthetic.eml';
+    const onReprocess = vi.fn();
+    const properties = {
+      filters: {},
+      reports: [],
+      triageItems: [
+        {
+          id: 4,
+          objectKey,
+          reportTypeHint: 'unknown',
+          detectedReportType: null,
+          kind: 'unknown',
+          receivedAt: '2026-08-18T01:00:00.000Z',
+          errorCode: 'unrecognised-format',
+          errorDetail: 'No supported report was found.',
+          reprocessStatus: 'pending',
+        },
+      ],
+      onReprocess,
+      reprocessResults: {
+        'triage-4': {
+          state: 'complete',
+          outcome: {
+            source: 'archive-reprocess',
+            objectKey,
+            detectedFormat: 'unknown',
+            rawSize: 123,
+            sha256: 'd'.repeat(64),
+            queued: true,
+            rejectedReason: null,
+          },
+        },
+      },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(ReportBrowserView, properties),
+    );
+    const button = findElement(
+      ReportBrowserView(properties),
+      (element) =>
+        element.type === 'button' &&
+        element.props.children === 'Reprocess retained payload',
+    );
+    button.props.onClick();
+
+    expect(markup).toContain('Reprocess retained payload');
+    expect(markup).toContain('Queued for parsing');
+    expect(markup).toContain('archive-reprocess');
+    expect(onReprocess).toHaveBeenCalledWith({
+      id: 'triage-4',
+      archive: { objectKey },
+    });
+  });
+
   it('explains low failure-report volume and labels redaction explicitly', () => {
     const emptyMarkup = renderToStaticMarkup(
       createElement(FailureReportsView, { reports: [] }),
@@ -351,3 +406,16 @@ describe('reports feature views', () => {
     expect(markup).toContain('Matched aggregate report 14');
   });
 });
+
+function findElement(node, predicate) {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const match = findElement(child, predicate);
+      if (match !== null) return match;
+    }
+    return null;
+  }
+  if (node === null || typeof node !== 'object') return null;
+  if (predicate(node)) return node;
+  return findElement(node.props?.children, predicate);
+}
