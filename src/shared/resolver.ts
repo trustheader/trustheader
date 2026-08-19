@@ -324,7 +324,7 @@ export class DohResolver implements Resolver {
           signal,
         });
       } else {
-        response = await this.fetcher(endpoint, {
+        response = await this.fetcher(wireEndpoint(endpoint), {
           method: 'POST',
           headers: {
             Accept: 'application/dns-message',
@@ -410,6 +410,18 @@ function endpointFromConfig(value: string): URL {
   } catch {
     throw new ResolverConfigurationError();
   }
+}
+
+function wireEndpoint(endpoint: URL): URL {
+  if (endpoint.hostname !== 'dns.google' || endpoint.pathname !== '/resolve') {
+    return endpoint;
+  }
+  const wire = new URL(endpoint);
+  wire.pathname = '/dns-query';
+  for (const parameter of ['name', 'type', 'do', 'cd']) {
+    wire.searchParams.delete(parameter);
+  }
+  return wire;
 }
 
 function integerConfig(

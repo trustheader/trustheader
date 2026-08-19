@@ -110,6 +110,29 @@ describe('DoH resolver', () => {
     expect(view.getUint32(38)).toBe(0x00008000);
   });
 
+  it("uses Google's RFC 8484 endpoint for wire queries configured with its JSON API", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new Uint8Array([0, 0, 0x81, 0x80])));
+    const resolver = createResolver({
+      ...endpoints,
+      primaryEndpoint:
+        'https://dns.google/resolve?source=assessment&name=stale.invalid&type=A&do=0&cd=0',
+      fetch: fetcher,
+    });
+
+    await resolver.query('example.invalid', 'DNSKEY', {
+      transport: 'wire',
+      dnssec: true,
+    });
+
+    const [url] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBeInstanceOf(URL);
+    expect((url as URL).toString()).toBe(
+      'https://dns.google/dns-query?source=assessment',
+    );
+  });
+
   it.each([
     [47, 'NSEC'],
     [99, 'SPF'],
