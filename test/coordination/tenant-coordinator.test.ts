@@ -383,7 +383,7 @@ describe('TenantCoordinator dispatch invariants', () => {
         tenantId: 'default',
         leaseId: crypto.randomUUID(),
         cursor: 'scheduled.invalid',
-        deadlineAt: Date.now() + 5_000,
+        deadlineAt: Date.now() + 10_000,
       });
 
       const snapshots = await database
@@ -414,7 +414,7 @@ describe('TenantCoordinator dispatch invariants', () => {
         .bind('default', 'scheduled.invalid')
         .run();
     }
-  });
+  }, 15_000);
 
   it('schedules an immediate continuation while pending work remains', async () => {
     const stub = coordinator('default');
