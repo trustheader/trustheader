@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import type { AlertEventRow, AlertRuleRow } from '../../src/shared/types';
 import {
   AlertRuleEngine,
+  AlertEventDispatcher,
   parseAlertRuleConfig,
   type AlertClock,
   type AlertDelivery,
@@ -13,6 +14,183 @@ import {
   type NewAlertEvent,
   type RecentAlertQuery,
 } from '../../src/alerting/engine';
+
+it('skips claiming for a null event key and confirms an immediate event on first channel success', async () => {
+  const operations: string[] = [];
+  const dispatcher = new AlertEventDispatcher({
+    coordinator: {
+      claimEvent: () => Promise.reject(new Error('claim must be skipped')),
+      confirmEvent: () => Promise.reject(new Error('confirm must be skipped')),
+      releaseClaim: () => Promise.reject(new Error('release must be skipped')),
+      scheduleNextRun: () => Promise.resolve(),
+    },
+    store: dispatcherStore(operations),
+    delivery: {
+      deliver(channelId) {
+        operations.push(`deliver:${channelId}`);
+        return Promise.resolve(
+          channelId === 'working'
+            ? { outcome: 'delivered' as const, statusCode: 204, detail: null }
+            : {
+                outcome: 'permanent-failure' as const,
+                statusCode: 400,
+                detail: 'Rejected request.',
+              },
+        );
+      },
+    },
+    now: () => new Date('2026-08-19T07:00:00.000Z'),
+    id: () => `attempt-${String(operations.length)}`,
+  });
+
+  const result = await dispatcher.dispatch({
+    tenantId: 'default',
+    ruleId: 1,
+    ruleType: 'synthetic',
+    eventKey: null,
+    policyDomain: 'example.invalid',
+    eventType: 'synthetic',
+    severity: 'critical',
+    detail: null,
+    delivery: 'immediate',
+    channelIds: ['broken', 'working'],
+    dedupeWindowSeconds: 300,
+  });
+
+  expect(result).toMatchObject({ state: 'delivered', delivered: 1 });
+  expect(operations).toEqual([
+    'create:pending',
+    'deliver:broken',
+    'attempt:broken:permanent-failure',
+    'deliver:working',
+    'attempt:working:delivered',
+    'state:delivered',
+  ]);
+});
+
+it('releases a claimed event when persistence fails before delivery', async () => {
+  const operations: string[] = [];
+  const dispatcher = new AlertEventDispatcher({
+    coordinator: {
+      claimEvent: () =>
+        Promise.resolve({
+          claimed: true,
+          claimToken: 'claim-1',
+          suppressedUntil: null,
+        }),
+      confirmEvent: () => Promise.resolve(true),
+      releaseClaim(key, token) {
+        operations.push(`release:${key}:${token}`);
+        return Promise.resolve(true);
+      },
+      scheduleNextRun: () => Promise.resolve(),
+    },
+    store: {
+      ...dispatcherStore(operations),
+      createEvent: () => Promise.reject(new Error('D1 unavailable')),
+    },
+    delivery: {
+      deliver: () => Promise.reject(new Error('delivery must not run')),
+    },
+    now: () => new Date('2026-08-19T07:00:00.000Z'),
+    id: () => 'attempt-1',
+  });
+
+  await expect(
+    dispatcher.dispatch({
+      tenantId: 'default',
+      ruleId: 1,
+      ruleType: 'synthetic',
+      eventKey: '1:example.invalid:synthetic',
+      policyDomain: 'example.invalid',
+      eventType: 'synthetic',
+      severity: 'critical',
+      detail: null,
+      delivery: 'immediate',
+      channelIds: ['working'],
+      dedupeWindowSeconds: 300,
+    }),
+  ).rejects.toThrow('D1 unavailable');
+  expect(operations).toEqual(['release:1:example.invalid:synthetic:claim-1']);
+});
+
+it('records a thrown channel as retryable and continues to a succeeding channel', async () => {
+  const operations: string[] = [];
+  const scheduled: number[] = [];
+  const dispatcher = new AlertEventDispatcher({
+    coordinator: {
+      claimEvent: () =>
+        Promise.resolve({
+          claimed: true,
+          claimToken: 'claim-1',
+          suppressedUntil: null,
+        }),
+      confirmEvent: () => Promise.resolve(true),
+      releaseClaim: () => Promise.resolve(true),
+      scheduleNextRun(_kind, at) {
+        scheduled.push(at);
+        return Promise.resolve();
+      },
+    },
+    store: dispatcherStore(operations),
+    delivery: {
+      deliver(channelId) {
+        if (channelId === 'broken')
+          return Promise.reject(new Error('network unavailable'));
+        return Promise.resolve({
+          outcome: 'delivered' as const,
+          statusCode: 204,
+          detail: null,
+        });
+      },
+    },
+    now: () => new Date('2026-08-19T07:00:00.000Z'),
+    id: () => `attempt-${String(operations.length)}`,
+  });
+
+  await expect(
+    dispatcher.dispatch({
+      tenantId: 'default',
+      ruleId: 1,
+      ruleType: 'synthetic',
+      eventKey: '1:example.invalid:synthetic',
+      policyDomain: 'example.invalid',
+      eventType: 'synthetic',
+      severity: 'critical',
+      detail: null,
+      delivery: 'immediate',
+      channelIds: ['broken', 'working'],
+      dedupeWindowSeconds: 300,
+    }),
+  ).resolves.toMatchObject({ state: 'delivered', delivered: 1 });
+  expect(operations).toContain('attempt:broken:retryable-failure');
+  expect(operations).toContain('attempt:working:delivered');
+  expect(scheduled).toEqual([Date.parse('2026-08-19T07:00:05.000Z')]);
+});
+
+function dispatcherStore(operations: string[]) {
+  return {
+    createEvent(_tenantId: string, event: { deliveryState: string }) {
+      operations.push(`create:${event.deliveryState}`);
+      return Promise.resolve({ eventId: 41 });
+    },
+    createDigestedEvent(_tenantId: string, event: { deliveryState: string }) {
+      operations.push(`create:${event.deliveryState}`);
+      return Promise.resolve({ eventId: 41 });
+    },
+    appendAttempt(
+      _tenantId: string,
+      attempt: { channelId: string; outcome: string },
+    ) {
+      operations.push(`attempt:${attempt.channelId}:${attempt.outcome}`);
+      return Promise.resolve();
+    },
+    setEventDeliveryState(_tenantId: string, _eventId: number, state: string) {
+      operations.push(`state:${state}`);
+      return Promise.resolve();
+    },
+  };
+}
 
 it('reads frozen version 1 and legacy rule configuration without rewriting rows', () => {
   const parameters: Record<string, string | number | boolean> = {

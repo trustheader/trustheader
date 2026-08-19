@@ -18,6 +18,249 @@ export interface AlertRuleConfigV1 {
   readonly parameters: Readonly<Record<string, string | number | boolean>>;
 }
 
+type AttemptOutcome = 'delivered' | 'retryable-failure' | 'permanent-failure';
+
+export interface AlertDispatchRequest {
+  readonly tenantId: string;
+  readonly ruleId: number;
+  readonly ruleType: string;
+  readonly eventKey: string | null;
+  readonly policyDomain: string;
+  readonly eventType: string;
+  readonly severity: AlertSeverity;
+  readonly detail: string | null;
+  readonly delivery: AlertDeliveryMode;
+  readonly channelIds: readonly string[];
+  readonly dedupeWindowSeconds: number;
+}
+
+export interface AlertDispatchResult {
+  readonly state:
+    'suppressed' | 'delivered' | 'digested' | 'pending' | 'failed';
+  readonly delivered: number;
+}
+
+interface DispatchCoordinator {
+  claimEvent(
+    key: string,
+    withinMs: number,
+  ): Promise<{
+    claimed: boolean;
+    claimToken: string | null;
+    suppressedUntil: number | null;
+  }>;
+  confirmEvent(key: string, claimToken: string): Promise<boolean>;
+  releaseClaim(key: string, claimToken: string): Promise<boolean>;
+  scheduleNextRun(kind: 'alert-evaluation', atEpochMs: number): Promise<void>;
+}
+
+interface DispatchStore {
+  createEvent(
+    tenantId: string,
+    event: {
+      ruleId: number;
+      eventKey: string | null;
+      policyDomain: string;
+      eventType: string;
+      severity: AlertSeverity;
+      detail: string | null;
+      createdAt: string;
+      deliveryState: 'pending' | 'digested';
+    },
+  ): Promise<{ eventId: number }>;
+  createDigestedEvent(
+    tenantId: string,
+    event: {
+      ruleId: number;
+      eventKey: string | null;
+      policyDomain: string;
+      eventType: string;
+      severity: AlertSeverity;
+      detail: string | null;
+      createdAt: string;
+      deliveryState: 'digested';
+    },
+  ): Promise<{ eventId: number }>;
+  appendAttempt(
+    tenantId: string,
+    attempt: {
+      attemptId: string;
+      eventId: number;
+      digestId: null;
+      channelId: string;
+      attemptNumber: number;
+      at: string;
+      outcome: AttemptOutcome;
+      statusCode: number | null;
+      detail: string | null;
+    },
+  ): Promise<unknown>;
+  setEventDeliveryState(
+    tenantId: string,
+    eventId: number,
+    state: 'delivered' | 'failed',
+    at: string,
+  ): Promise<void>;
+}
+
+interface DispatchDelivery {
+  deliver(
+    channelId: string,
+    event: AlertDispatchRequest,
+  ): Promise<{
+    outcome: AttemptOutcome;
+    statusCode: number | null;
+    detail: string | null;
+  }>;
+}
+
+export class AlertEventDispatcher {
+  readonly #coordinator: DispatchCoordinator;
+  readonly #store: DispatchStore;
+  readonly #delivery: DispatchDelivery;
+  readonly #now: () => Date;
+  readonly #id: () => string;
+
+  constructor(options: {
+    coordinator: DispatchCoordinator;
+    store: DispatchStore;
+    delivery: DispatchDelivery;
+    now: () => Date;
+    id: () => string;
+  }) {
+    this.#coordinator = options.coordinator;
+    this.#store = options.store;
+    this.#delivery = options.delivery;
+    this.#now = options.now;
+    this.#id = options.id;
+  }
+
+  async dispatch(request: AlertDispatchRequest): Promise<AlertDispatchResult> {
+    let claimToken: string | null = null;
+    if (request.eventKey !== null) {
+      const claim = await this.#coordinator.claimEvent(
+        request.eventKey,
+        request.dedupeWindowSeconds * 1_000,
+      );
+      if (!claim.claimed) return { state: 'suppressed', delivered: 0 };
+      if (claim.claimToken === null)
+        throw new Error('claimed event has no token');
+      claimToken = claim.claimToken;
+    }
+    const at = this.#now().toISOString();
+    let event: { eventId: number };
+    try {
+      const write = {
+        ruleId: request.ruleId,
+        eventKey: request.eventKey,
+        policyDomain: request.policyDomain,
+        eventType: request.eventType,
+        severity: request.severity,
+        detail: request.detail,
+        createdAt: at,
+        deliveryState:
+          request.delivery === 'digest'
+            ? ('digested' as const)
+            : ('pending' as const),
+      };
+      event =
+        request.delivery === 'digest'
+          ? await this.#store.createDigestedEvent(request.tenantId, {
+              ...write,
+              deliveryState: 'digested',
+            })
+          : await this.#store.createEvent(request.tenantId, {
+              ...write,
+              deliveryState: 'pending',
+            });
+    } catch (error: unknown) {
+      if (request.eventKey !== null && claimToken !== null) {
+        const released = await this.#coordinator.releaseClaim(
+          request.eventKey,
+          claimToken,
+        );
+        if (!released)
+          throw new Error('alert claim cleanup failed', { cause: error });
+      }
+      throw error;
+    }
+    if (request.delivery === 'digest') {
+      await this.#confirm(request.eventKey, claimToken);
+      return { state: 'digested', delivered: 0 };
+    }
+
+    let delivered = 0;
+    let retryable = 0;
+    for (const channelId of request.channelIds) {
+      let result: Awaited<ReturnType<DispatchDelivery['deliver']>>;
+      try {
+        result = await this.#delivery.deliver(channelId, request);
+      } catch (error: unknown) {
+        result = {
+          outcome: 'retryable-failure',
+          statusCode: null,
+          detail: error instanceof Error ? error.message : 'Delivery failed.',
+        };
+      }
+      await this.#store.appendAttempt(request.tenantId, {
+        attemptId: this.#id(),
+        eventId: event.eventId,
+        digestId: null,
+        channelId,
+        attemptNumber: 1,
+        at: this.#now().toISOString(),
+        ...result,
+      });
+      if (result.outcome === 'delivered') delivered += 1;
+      if (result.outcome === 'retryable-failure') retryable += 1;
+    }
+    if (delivered > 0) {
+      await this.#store.setEventDeliveryState(
+        request.tenantId,
+        event.eventId,
+        'delivered',
+        this.#now().toISOString(),
+      );
+      await this.#confirm(request.eventKey, claimToken);
+      if (retryable > 0) {
+        await this.#coordinator.scheduleNextRun(
+          'alert-evaluation',
+          this.#now().getTime() + 5_000,
+        );
+      }
+      return { state: 'delivered', delivered };
+    }
+    if (retryable > 0) {
+      await this.#coordinator.scheduleNextRun(
+        'alert-evaluation',
+        this.#now().getTime() + 5_000,
+      );
+      return { state: 'pending', delivered: 0 };
+    }
+    await this.#store.setEventDeliveryState(
+      request.tenantId,
+      event.eventId,
+      'failed',
+      this.#now().toISOString(),
+    );
+    await this.#confirm(request.eventKey, claimToken);
+    return { state: 'failed', delivered: 0 };
+  }
+
+  async #confirm(
+    eventKey: string | null,
+    claimToken: string | null,
+  ): Promise<void> {
+    if (eventKey !== null && claimToken !== null) {
+      const confirmed = await this.#coordinator.confirmEvent(
+        eventKey,
+        claimToken,
+      );
+      if (!confirmed) throw new Error('alert claim confirmation failed');
+    }
+  }
+}
+
 export interface AlertRuleConfig {
   readonly threshold: number;
   readonly channels: readonly string[];
