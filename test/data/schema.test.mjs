@@ -20,6 +20,11 @@ const snapshotMigrationPath = join(
   'migrations',
   '0005_dns_snapshots.sql',
 );
+const cleanupMigrationPath = join(
+  repositoryRoot,
+  'migrations',
+  '0006_dns_authorization_cleanup.sql',
+);
 const expectedTables = [
   'tenant',
   'monitored_domain',
@@ -364,6 +369,101 @@ describe('initial D1 migration', () => {
       database.close();
     }
   });
+
+  it('keeps durable authorization cleanup candidates after monitored-domain removal', () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      expect(readFileSync(cleanupMigrationPath, 'utf8')).toContain(
+        'dns_authorization_cleanup',
+      );
+      database.exec(`
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('default', 'other.invalid', '2026-08-19T00:00:00Z',
+                'central', 'synthetic-token', 1);
+        INSERT INTO dns_authorization_cleanup
+          (tenant_id, record_name, record_value, policy_domain,
+           reporting_domain, status,
+           attempt_count, next_attempt_at, last_error, created_at, updated_at,
+           completed_at)
+        VALUES ('default',
+                'other.invalid._report._dmarc.reports.example.invalid',
+                'v=DMARC1;', 'other.invalid', 'reports.example.invalid',
+                'pending', 0, '2026-08-19T00:00:00Z', NULL,
+                '2026-08-19T00:00:00Z', '2026-08-19T00:00:00Z', NULL);
+        DELETE FROM monitored_domain
+          WHERE tenant_id = 'default' AND domain = 'other.invalid';
+      `);
+
+      expect(
+        database
+          .prepare(
+            `SELECT status, attempt_count FROM dns_authorization_cleanup
+             WHERE record_name = 'other.invalid._report._dmarc.reports.example.invalid'`,
+          )
+          .all(),
+      ).toEqual([{ status: 'pending', attempt_count: 0 }]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it('resets a re-removed authorization record from retrying to pending', () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      database.exec(`
+        INSERT INTO dns_authorization_cleanup
+          (tenant_id, record_name, record_value, policy_domain,
+           reporting_domain, status,
+           attempt_count, next_attempt_at, last_error, created_at, updated_at,
+           completed_at)
+        VALUES ('default',
+                'other.invalid._report._dmarc.reports.example.invalid',
+                'v=DMARC1;', 'other.invalid', 'reports.example.invalid',
+                'retrying', 4, '2026-08-20T00:00:00Z', 'provider-delete-failed',
+                '2026-08-19T00:00:00Z', '2026-08-19T00:00:00Z', NULL);
+        INSERT INTO dns_authorization_cleanup
+          (tenant_id, record_name, record_value, policy_domain,
+           reporting_domain, status,
+           attempt_count, next_attempt_at, last_error, created_at, updated_at,
+           completed_at)
+        VALUES ('default',
+                'other.invalid._report._dmarc.reports.example.invalid',
+                'v=DMARC1;', 'other.invalid', 'reports.example.invalid',
+                'pending', 0, '2026-08-21T00:00:00Z', NULL,
+                '2026-08-19T00:00:00Z', '2026-08-21T00:00:00Z', NULL)
+        ON CONFLICT (tenant_id, record_name, record_value) DO UPDATE SET
+          policy_domain = excluded.policy_domain,
+          reporting_domain = excluded.reporting_domain,
+          status = 'pending',
+          attempt_count = 0,
+          next_attempt_at = excluded.next_attempt_at,
+          last_error = NULL,
+          updated_at = excluded.updated_at,
+          completed_at = NULL;
+      `);
+
+      expect(
+        database
+          .prepare(
+            `SELECT status, attempt_count, next_attempt_at, last_error
+             FROM dns_authorization_cleanup`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          status: 'pending',
+          attempt_count: 0,
+          next_attempt_at: '2026-08-21T00:00:00Z',
+          last_error: null,
+        },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
 });
 
 describe('tenant-scoped data access', () => {
@@ -448,17 +548,35 @@ describe('tenant-scoped data access', () => {
     const sourceFiles = readdirSync(dataDirectory, { recursive: true })
       .filter((entry) => entry.endsWith('.ts'))
       .map((entry) => join(dataDirectory, entry));
-    const source = sourceFiles
-      .map((path) => readFileSync(path, 'utf8'))
-      .join('\n');
+    const sources = sourceFiles.map((path) => ({
+      path,
+      content: readFileSync(path, 'utf8'),
+    }));
+    const source = sources.map((item) => item.content).join('\n');
     const directPrepareCalls = [...source.matchAll(/\.prepare\(/g)];
-    const queryStrings = [...source.matchAll(/`([\s\S]*?)`/g)]
-      .map((match) => match[1])
-      .filter((query) => /\b(SELECT|INSERT|UPDATE|DELETE)\b/i.test(query));
+    const queryStrings = sources.flatMap(({ path, content }) =>
+      [...content.matchAll(/`([\s\S]*?)`/g)]
+        .map((match) => ({ path, query: match[1] }))
+        .filter(({ query }) =>
+          /\b(SELECT|INSERT|UPDATE|DELETE)\b/i.test(query),
+        ),
+    );
 
-    expect(directPrepareCalls).toHaveLength(1);
+    expect(directPrepareCalls).toHaveLength(2);
     expect(queryStrings).not.toHaveLength(0);
-    for (const query of queryStrings) {
+    const globalCleanupQueries = queryStrings.filter(({ path }) =>
+      path.endsWith('domain-cleanup.ts'),
+    );
+    expect(globalCleanupQueries).not.toHaveLength(0);
+    expect(
+      globalCleanupQueries.some(({ query }) =>
+        /FROM\s+monitored_domain[\s\S]*WHERE\s+domain\s*=\s*\?[\s\S]*ingest_mode\s*=\s*'central'/iu.test(
+          query,
+        ),
+      ),
+    ).toBe(true);
+    for (const { path, query } of queryStrings) {
+      if (path.endsWith('domain-cleanup.ts')) continue;
       expect(() => assertTenantScopedSql(query)).not.toThrow();
     }
   });

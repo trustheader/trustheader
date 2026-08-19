@@ -49,6 +49,7 @@ export interface CaptureDomainDnsSnapshotOptions {
 }
 
 const MAX_DKIM_SELECTORS = 128;
+const MAX_EXTERNAL_AUTHORIZATION_NAMES = 128;
 const SNAPSHOT_LOOKUP_WINDOW = 4;
 
 /**
@@ -63,7 +64,6 @@ export async function captureDomainDnsSnapshot(
   const domain = normalizedDomain(options.domain);
   normalizedDomain(options.reportingDomain);
   const observedAt = options.observedAt ?? new Date().toISOString();
-  const records: DomainDnsSnapshotRecord[] = [];
   const lookups: SnapshotLookup[] = [
     {
       recordKind: 'dmarc',
@@ -92,16 +92,27 @@ export async function captureDomainDnsSnapshot(
     },
   ];
 
-  for (const lookupName of options.externalAuthorizationNames ?? []) {
+  const externalAuthorizationNames = new Set<string>();
+  for (const candidate of options.externalAuthorizationNames ?? []) {
+    const lookupName = normalizedDomain(candidate);
+    if (externalAuthorizationNames.has(lookupName)) continue;
+    externalAuthorizationNames.add(lookupName);
     lookups.push({
       recordKind: 'external-authorization',
-      lookupName: normalizedDomain(lookupName),
+      lookupName,
       recordType: 'TXT',
       selectorKey: '',
     });
+    if (externalAuthorizationNames.size === MAX_EXTERNAL_AUTHORIZATION_NAMES) {
+      break;
+    }
   }
 
-  for (const selector of dkimSelectors(options.dkimSelectors, observedAt)) {
+  for (const selector of dkimSelectors(
+    options.dkimSelectors,
+    observedAt,
+    options.trigger === 'scheduled',
+  )) {
     lookups.push({
       recordKind: 'dkim',
       lookupName: `${selector}._domainkey.${domain}`,
@@ -110,17 +121,7 @@ export async function captureDomainDnsSnapshot(
     });
   }
 
-  for (
-    let offset = 0;
-    offset < lookups.length;
-    offset += SNAPSHOT_LOOKUP_WINDOW
-  ) {
-    const window = lookups.slice(offset, offset + SNAPSHOT_LOOKUP_WINDOW);
-    const captured = await Promise.all(
-      window.map((lookup) => captureLookup(options.resolver, lookup)),
-    );
-    records.push(...captured.flat());
-  }
+  const records = await captureLookups(options.resolver, lookups);
 
   return Object.freeze({
     id: options.id ?? crypto.randomUUID(),
@@ -130,6 +131,33 @@ export async function captureDomainDnsSnapshot(
     trigger: options.trigger,
     records: Object.freeze(records),
   });
+}
+
+async function captureLookups(
+  resolver: Resolver,
+  lookups: readonly SnapshotLookup[],
+): Promise<DomainDnsSnapshotRecord[]> {
+  const captured = Array.from(
+    { length: lookups.length },
+    (): readonly DomainDnsSnapshotRecord[] => [],
+  );
+  let nextIndex = 0;
+  async function worker(): Promise<void> {
+    while (nextIndex < lookups.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const lookup = lookups[index];
+      if (lookup !== undefined) {
+        captured[index] = await captureLookup(resolver, lookup);
+      }
+    }
+  }
+  const workers = Array.from(
+    { length: Math.min(SNAPSHOT_LOOKUP_WINDOW, lookups.length) },
+    () => worker(),
+  );
+  await Promise.all(workers);
+  return captured.flat();
 }
 
 interface SnapshotLookup {
@@ -199,11 +227,14 @@ function unresolved(
 function dkimSelectors(
   observed: readonly string[] | undefined,
   observedAt: string,
+  includeRotations: boolean,
 ): readonly string[] {
-  const candidates = expandDkimSelectorCatalogue(
-    DKIM_SELECTOR_CATALOGUE,
-    Date.parse(observedAt),
-  ).map((candidate) => candidate.selector);
+  const candidates = includeRotations
+    ? expandDkimSelectorCatalogue(
+        DKIM_SELECTOR_CATALOGUE,
+        Date.parse(observedAt),
+      ).map((candidate) => candidate.selector)
+    : DKIM_SELECTOR_CATALOGUE.staticSelectors.map((entry) => entry.selector);
   const selectors = [...(observed ?? []), ...candidates];
   const seen = new Set<string>();
   const bounded: string[] = [];

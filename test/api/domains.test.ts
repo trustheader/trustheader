@@ -4,6 +4,7 @@ import { handleDomainsRequest } from '../../src/api/domains';
 import type { DomainHandlerDependencies } from '../../src/api/domains';
 import type { MonitoredDomainStore } from '../../src/data/domains';
 import type { DomainDnsSnapshotStore } from '../../src/data/domain-snapshots';
+import type { DomainCleanupStore } from '../../src/data/domain-cleanup';
 import type { DomainDnsSnapshot } from '../../src/domains/snapshot';
 import type { Resolver } from '../../src/shared/resolver';
 import type { MonitoredDomainRow } from '../../src/shared/types';
@@ -94,6 +95,20 @@ function snapshots(
   };
 }
 
+function cleanupStore(): DomainCleanupStore & {
+  removeAndEnqueue: Mock;
+  retry: Mock;
+} {
+  return {
+    removeAndEnqueue: vi.fn(() => Promise.resolve(true)),
+    due: vi.fn(() => Promise.resolve([])),
+    hasCentralReference: vi.fn(() => Promise.resolve(false)),
+    complete: vi.fn(() => Promise.resolve()),
+    retain: vi.fn(() => Promise.resolve()),
+    retry: vi.fn(() => Promise.resolve()),
+  };
+}
+
 function verifiedSnapshot(
   trigger: DomainDnsSnapshot['trigger'] = 'scheduled',
 ): DomainDnsSnapshot {
@@ -142,6 +157,7 @@ function dependencies(
     reportingDomain: REPORTING,
     domains: store(),
     snapshots: snapshots(),
+    cleanup: cleanupStore(),
     createVerificationResolver: () => txtResolver({}),
     now: () => new Date('2026-08-18T12:00:00.000Z'),
     createReportToken: () => TOKEN,
@@ -247,6 +263,9 @@ describe('domain management API', () => {
         order.push('publish');
         return Promise.resolve({ status: 'created' as const });
       }),
+      remove: vi.fn(() =>
+        Promise.resolve({ status: 'already-absent' as const }),
+      ),
     };
     await handleDomainsRequest(
       request('/api/v1/domains', 'POST', {
@@ -300,6 +319,9 @@ describe('domain management API', () => {
       publish: vi.fn(() =>
         Promise.resolve({ status: 'failed' as const, detail: 'refused' }),
       ),
+      remove: vi.fn(() =>
+        Promise.resolve({ status: 'already-absent' as const }),
+      ),
     };
     const response = await handleDomainsRequest(
       request('/api/v1/domains', 'POST', {
@@ -330,7 +352,12 @@ describe('domain management API', () => {
   });
 
   it('publishes no record for a domain whose reporting domain is internal', async () => {
-    const publisher = { publish: vi.fn() };
+    const publisher = {
+      publish: vi.fn(),
+      remove: vi.fn(() =>
+        Promise.resolve({ status: 'already-absent' as const }),
+      ),
+    };
     await handleDomainsRequest(
       request('/api/v1/domains', 'POST', {
         domain: 'example.invalid',
@@ -441,6 +468,26 @@ describe('domain management API', () => {
     ]);
   });
 
+  it('treats an undecodable present TXT value as unverifiable, not missing', async () => {
+    const malformed = verifiedSnapshot();
+    const records = malformed.records.map((record) =>
+      record.recordKind === 'dmarc'
+        ? { ...record, value: '"unterminated' }
+        : record,
+    );
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid'),
+      dependencies({
+        domains: store([row()]),
+        snapshots: snapshots({ ...malformed, records }),
+      }),
+    );
+    const data = (await dataOf(response)) as { domain: DetailShape };
+
+    expect(data.domain.verification?.status).toBe('unverifiable');
+    expect(data.domain.verification?.missingRecords).toEqual([]);
+  });
+
   it('names the exact missing record when DNS is incomplete', async () => {
     const response = await handleDomainsRequest(
       request('/api/v1/domains/other.invalid/verify', 'POST'),
@@ -493,6 +540,33 @@ describe('domain management API', () => {
       archiveRetained: true,
       ingestDisposition: 'rejected-as-unknown',
     });
+  });
+
+  it('removes the domain durably before recording provider deletion failure for retry', async () => {
+    const domains = store([row()]);
+    const cleanup = cleanupStore();
+    const publisher = {
+      publish: vi.fn(),
+      remove: vi.fn(() =>
+        Promise.resolve({ status: 'failed' as const, detail: 'refused' }),
+      ),
+    };
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'DELETE'),
+      dependencies({ domains, cleanup, authorizationPublisher: publisher }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(cleanup.removeAndEnqueue.mock.calls[0]).toEqual([
+      'tenant-a',
+      'other.invalid',
+      expect.objectContaining({
+        recordName: `other.invalid._report._dmarc.${REPORTING}`,
+        recordValue: 'v=DMARC1;',
+      }),
+    ]);
+    expect(cleanup.retry.mock.calls).toHaveLength(1);
   });
 
   it('returns not-found for a domain this tenant does not monitor', async () => {

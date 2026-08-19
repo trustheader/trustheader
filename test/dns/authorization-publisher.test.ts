@@ -95,6 +95,68 @@ describe('external authorization publisher', () => {
     });
   });
 
+  it('deletes every exact content match and treats an absent record as idempotent', async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          success: true,
+          result: [
+            { id: 'first', content: `"${VALUE}"` },
+            { id: 'second', content: VALUE },
+            { id: 'other', content: 'v=DMARC1; p=none' },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ success: true }))
+      .mockResolvedValueOnce(jsonResponse({ success: true }));
+    const publisher = createAuthorizationPublisher({
+      apiToken: 'token',
+      zoneId: 'zone',
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
+      status: 'deleted',
+    });
+    expect(doFetch.mock.calls).toHaveLength(3);
+    expect(urlOf(nth(doFetch.mock.calls, 1)[0])).toContain(
+      '/dns_records/first',
+    );
+    expect(urlOf(nth(doFetch.mock.calls, 2)[0])).toContain(
+      '/dns_records/second',
+    );
+
+    const absent = createAuthorizationPublisher({
+      apiToken: 'token',
+      zoneId: 'zone',
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({ success: true, result: [] })),
+    });
+    await expect(absent.remove(NAME, VALUE)).resolves.toEqual({
+      status: 'already-absent',
+    });
+  });
+
+  it('fails safely when an exact matching provider record has no usable identity', async () => {
+    const publisher = createAuthorizationPublisher({
+      apiToken: 'token',
+      zoneId: 'zone',
+      fetch: vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({
+          success: true,
+          result: [{ id: '', content: `"${VALUE}"` }],
+        }),
+      ),
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
+      status: 'failed',
+      detail: 'DNS record deletion could not identify a matching record',
+    });
+  });
+
   it('reports failure without leaking provider detail when creation is refused', async () => {
     const doFetch = vi
       .fn<typeof fetch>()

@@ -106,6 +106,9 @@ function createAssessmentHandler(
             ).map((observation) => observation.selector),
             externalAuthorizationNames,
           });
+          if (deadline.signal.aborted) {
+            throw new Error('Assessment execution was aborted.');
+          }
           await createD1DomainSnapshotStore(env.DB).persist(snapshot);
         }
         const result = await createAssessmentOrchestrator(

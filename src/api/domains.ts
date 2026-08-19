@@ -9,6 +9,7 @@ import {
   normalizeMonitoredDomain,
   reportAddressFor,
   requiredRecordsFor,
+  requiresExternalAuthorization,
   summarizeVerification,
   verifyRecord,
   type DomainVerification,
@@ -21,7 +22,13 @@ import {
 } from '../domains/snapshot';
 import type { MonitoredDomainStore } from '../data/domains';
 import type { DomainDnsSnapshotStore } from '../data/domain-snapshots';
+import {
+  cleanupCandidate,
+  processCleanupCandidate,
+  type DomainCleanupStore,
+} from '../data/domain-cleanup';
 import type { AuthorizationPublisher } from '../dns/authorization-publisher';
+import { createExternalAuthorizationRecord } from '../ingest/addressing';
 import type { Resolver } from '../shared/resolver';
 import type { MonitoredDomainRow } from '../shared/types';
 
@@ -32,6 +39,7 @@ export interface DomainHandlerDependencies {
   readonly reportingDomain?: string;
   readonly domains?: MonitoredDomainStore;
   readonly snapshots?: DomainDnsSnapshotStore;
+  readonly cleanup?: DomainCleanupStore;
   readonly authorizationPublisher?: AuthorizationPublisher;
   readonly createVerificationResolver?: () => Resolver;
   readonly now?: () => Date;
@@ -123,7 +131,7 @@ export async function handleDomainsRequest(
   }
   if (request.method === 'DELETE') {
     if (request.body !== null) return invalidRequest();
-    return removeDomain(dependencies, store, row);
+    return removeDomain(dependencies, store, row, reportingDomain);
   }
   return methodNotAllowed('GET, DELETE');
 }
@@ -275,15 +283,20 @@ function verificationFromSnapshot(
     const rows = snapshot.records.filter(
       (item) => item.recordKind === kind && item.lookupName === record.name,
     );
-    const unresolved =
+    let unresolved =
       rows.length === 0 || rows.some((item) => item.state === 'unresolved');
-    const observed = rows.flatMap((item) => {
-      if (item.state !== 'present' || item.value === null) return [];
+    const observed: string[] = [];
+    for (const item of rows) {
+      if (item.state !== 'present' || item.value === null) continue;
       const decoded = decodeTxtPresentation(item.value, {
         allowUnquoted: true,
       });
-      return decoded === null ? [] : [decoded];
-    });
+      if (decoded === null) {
+        unresolved = true;
+      } else {
+        observed.push(decoded);
+      }
+    }
     results.push(
       verifyRecord(record, {
         name: record.name,
@@ -335,15 +348,63 @@ async function removeDomain(
   dependencies: DomainHandlerDependencies,
   store: MonitoredDomainStore,
   row: MonitoredDomainRow,
+  reportingDomain: string,
 ): Promise<Response> {
   try {
     const retained = await store.retainedCounts(
       dependencies.tenantId,
       row.domain,
     );
-    const removed = await store.remove(dependencies.tenantId, row.domain);
+    const cleanupRequired =
+      row.ingest_mode === 'central' &&
+      requiresExternalAuthorization(row.domain, reportingDomain);
+    const cleanup = dependencies.cleanup;
+    if (cleanupRequired && cleanup === undefined) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    const now = (dependencies.now?.() ?? new Date()).toISOString();
+    const authorization = cleanupRequired
+      ? createExternalAuthorizationRecord(row.domain, reportingDomain)
+      : null;
+    const candidate =
+      authorization === null
+        ? null
+        : cleanupCandidate({
+            recordName: authorization.name,
+            recordValue: authorization.value,
+            policyDomain: row.domain,
+            reportingDomain,
+            now,
+          });
+    const removed =
+      candidate === null
+        ? await store.remove(dependencies.tenantId, row.domain)
+        : await cleanup?.removeAndEnqueue(dependencies.tenantId, row.domain, {
+            recordName: candidate.recordName,
+            recordValue: candidate.recordValue,
+            policyDomain: candidate.policyDomain,
+            reportingDomain: candidate.reportingDomain,
+            now,
+          });
     if (!removed) {
       return apiError(404, 'resource-not-found', 'Monitored domain not found');
+    }
+    const publisher = dependencies.authorizationPublisher;
+    if (
+      candidate !== null &&
+      cleanup !== undefined &&
+      publisher !== undefined
+    ) {
+      try {
+        await processCleanupCandidate(cleanup, publisher, candidate, now);
+      } catch {
+        // The candidate exists durably. Provider or follow-up storage failure
+        // must never reverse an already-successful domain removal.
+      }
     }
     return apiSuccess({
       domain: row.domain,

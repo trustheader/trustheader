@@ -18,8 +18,14 @@ export type PublishOutcome =
   | { readonly status: 'already-present' }
   | { readonly status: 'failed'; readonly detail: string };
 
+export type RemoveOutcome =
+  | { readonly status: 'deleted' }
+  | { readonly status: 'already-absent' }
+  | { readonly status: 'failed'; readonly detail: string };
+
 export interface AuthorizationPublisher {
   publish(name: string, value: string): Promise<PublishOutcome>;
+  remove(name: string, value: string): Promise<RemoveOutcome>;
 }
 
 interface CloudflareDnsRecord {
@@ -105,11 +111,72 @@ export function createAuthorizationPublisher(
         return failed('The DNS provider could not be reached');
       }
     },
+    async remove(name, value) {
+      try {
+        const listUrl = `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records?type=TXT&name=${encodeURIComponent(name)}`;
+        const listResponse = await doFetch(listUrl, {
+          headers,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        if (!listResponse.ok) {
+          return removeFailed(
+            `DNS record lookup returned ${String(listResponse.status)}`,
+          );
+        }
+        const listBody: CloudflareListResponse = await listResponse.json();
+        if (listBody.success !== true || !Array.isArray(listBody.result)) {
+          return removeFailed('DNS record lookup was rejected');
+        }
+        const matches = (listBody.result as CloudflareDnsRecord[]).filter(
+          (record) =>
+            typeof record.content === 'string' &&
+            unquote(record.content) === unquote(value),
+        );
+        if (
+          matches.some(
+            (record) =>
+              typeof record.id !== 'string' || record.id.trim() === '',
+          )
+        ) {
+          return removeFailed(
+            'DNS record deletion could not identify a matching record',
+          );
+        }
+        const matchingIds = matches.map((record) => record.id as string);
+        if (matchingIds.length === 0) return { status: 'already-absent' };
+        for (const id of matchingIds) {
+          const deleteResponse = await doFetch(
+            `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(id)}`,
+            {
+              method: 'DELETE',
+              headers,
+              signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            },
+          );
+          if (!deleteResponse.ok) {
+            return removeFailed(
+              `DNS record deletion returned ${String(deleteResponse.status)}`,
+            );
+          }
+          const deleteBody: { success?: unknown } = await deleteResponse.json();
+          if (deleteBody.success !== true) {
+            return removeFailed('DNS record deletion was rejected');
+          }
+        }
+        return { status: 'deleted' };
+      } catch {
+        return removeFailed('The DNS provider could not be reached');
+      }
+    },
   };
 }
 
 /** Never surfaces provider detail that could carry credential material. */
 function failed(detail: string): PublishOutcome {
+  return { status: 'failed', detail };
+}
+
+function removeFailed(detail: string): RemoveOutcome {
   return { status: 'failed', detail };
 }
 

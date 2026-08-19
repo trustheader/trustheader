@@ -9,7 +9,13 @@ import {
 import { createD1ExportRepository } from '../features/export/d1-repository';
 import { createD1MonitoredDomainStore } from '../data/domains';
 import { createD1DomainSnapshotStore } from '../data/domain-snapshots';
+import {
+  createD1DomainCleanupStore,
+  processCleanupCandidate,
+  type DomainCleanupStore,
+} from '../data/domain-cleanup';
 import { createAuthorizationPublisher } from '../dns/authorization-publisher';
+import type { AuthorizationPublisher } from '../dns/authorization-publisher';
 import { createResolver } from '../shared/resolver';
 import { createD1ReportsFeatureRepository } from '../features/reports';
 import { createD1SourceDatabase } from '../features/sources/repository';
@@ -46,6 +52,47 @@ interface AppEnvironment extends AccessEnvironment {
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
 }
 
+export interface AppScheduledDependencies {
+  readonly cleanup?: DomainCleanupStore;
+  readonly publisher?: AuthorizationPublisher;
+  readonly now?: () => Date;
+}
+
+const CLEANUP_BATCH_SIZE = 25;
+
+export async function handleAppScheduled(
+  env: AppEnvironment,
+  dependencies: AppScheduledDependencies = {},
+): Promise<void> {
+  const cleanup =
+    dependencies.cleanup ??
+    (env.DB === undefined
+      ? undefined
+      : createD1DomainCleanupStore(env.DB as D1Database));
+  const publisher = dependencies.publisher ?? authorizationPublisherFor(env);
+  if (cleanup === undefined || publisher === null) {
+    throw new Error('Authorization cleanup schedule is not configured.');
+  }
+  const now = (dependencies.now?.() ?? new Date()).toISOString();
+  const candidates = await cleanup.due(now, CLEANUP_BATCH_SIZE);
+  for (const candidate of candidates) {
+    try {
+      await processCleanupCandidate(cleanup, publisher, candidate, now);
+    } catch {
+      // Keep the row due and continue. One broken provider/storage operation
+      // must not prevent unrelated authorization records from being cleaned.
+      console.error(
+        JSON.stringify({
+          timestamp: now,
+          level: 'error',
+          event: 'authorization-cleanup-failed',
+          worker: 'app',
+        }),
+      );
+    }
+  }
+}
+
 export async function handleAppRequest(
   request: Request,
   env: AppEnvironment,
@@ -75,17 +122,7 @@ export async function handleAppRequest(
     );
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
-    const apiToken = env.REPORT_AUTH_DNS_TOKEN?.trim();
-    const zoneId = env.REPORT_AUTH_ZONE_ID?.trim();
-    // An empty secret must read as absent; the publisher throws on a blank
-    // credential and that would escape the v1 error envelope.
-    const reportAuth =
-      apiToken === undefined ||
-      apiToken === '' ||
-      zoneId === undefined ||
-      zoneId === ''
-        ? null
-        : { apiToken, zoneId };
+    const publisher = authorizationPublisherFor(env);
     const resolverEndpoints =
       primaryEndpoint === undefined || secondaryEndpoint === undefined
         ? null
@@ -106,6 +143,7 @@ export async function handleAppRequest(
       exports: createD1ExportRepository(env.DB),
       domains: createD1MonitoredDomainStore(env.DB),
       snapshots: createD1DomainSnapshotStore(env.DB as D1Database),
+      cleanup: createD1DomainCleanupStore(env.DB as D1Database),
       ...(env.REPORTING_DOMAIN === undefined
         ? {}
         : { reportingDomain: env.REPORTING_DOMAIN }),
@@ -115,10 +153,10 @@ export async function handleAppRequest(
             createVerificationResolver: (): ReturnType<typeof createResolver> =>
               createResolver(resolverEndpoints),
           }),
-      ...(reportAuth === null
+      ...(publisher === null
         ? {}
         : {
-            authorizationPublisher: createAuthorizationPublisher(reportAuth),
+            authorizationPublisher: publisher,
           }),
       ...(env.TENANT_COORDINATOR === undefined
         ? {}
@@ -189,9 +227,34 @@ export async function handleAppRequest(
   });
 }
 
+function authorizationPublisherFor(
+  env: AppEnvironment,
+): AuthorizationPublisher | null {
+  const apiToken = env.REPORT_AUTH_DNS_TOKEN?.trim();
+  const zoneId = env.REPORT_AUTH_ZONE_ID?.trim();
+  // An empty secret must read as absent; construction would otherwise throw
+  // outside the v1 error envelope.
+  if (
+    apiToken === undefined ||
+    apiToken === '' ||
+    zoneId === undefined ||
+    zoneId === ''
+  ) {
+    return null;
+  }
+  return createAuthorizationPublisher({ apiToken, zoneId });
+}
+
 export default {
   fetch(request, env): Promise<Response> {
     return handleAppRequest(request, {
+      ...env,
+      TENANT_COORDINATOR:
+        env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+    });
+  },
+  scheduled(_controller, env): Promise<void> {
+    return handleAppScheduled({
       ...env,
       TENANT_COORDINATOR:
         env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,

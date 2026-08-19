@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { handleAppRequest } from '../../src/workers/app';
+import { handleAppRequest, handleAppScheduled } from '../../src/workers/app';
+import {
+  cleanupCandidate,
+  type DomainCleanupStore,
+} from '../../src/data/domain-cleanup';
 
 describe('application API integration', () => {
   it('returns the API error envelope before exposing configuration to an unauthenticated caller', async () => {
@@ -85,5 +89,94 @@ describe('application API integration', () => {
     expect(captured.sql).toMatch(/WHERE\s+tenant_id\s*=\s*\?/iu);
     expect(captured.bindings).toEqual(['tenant-a', 'example.invalid', 25]);
     expect(verifyToken).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries due authorization cleanup candidates on the app schedule', async () => {
+    const candidate = cleanupCandidate({
+      recordName: 'example.invalid._report._dmarc.reports.example.invalid',
+      recordValue: 'v=DMARC1;',
+      policyDomain: 'example.invalid',
+      reportingDomain: 'reports.example.invalid',
+      now: '2026-08-19T00:00:00.000Z',
+    });
+    const due = vi.fn(() => Promise.resolve([candidate]));
+    const complete = vi.fn(() => Promise.resolve());
+    const cleanup = {
+      due,
+      hasCentralReference: vi.fn(() => Promise.resolve(false)),
+      complete,
+      retain: vi.fn(() => Promise.resolve()),
+      retry: vi.fn(() => Promise.resolve()),
+    } as unknown as DomainCleanupStore;
+    const publisher = {
+      publish: vi.fn(),
+      remove: vi.fn(() => Promise.resolve({ status: 'deleted' as const })),
+    };
+
+    await handleAppScheduled(
+      {},
+      {
+        cleanup,
+        publisher,
+        now: () => new Date('2026-08-19T01:00:00.000Z'),
+      },
+    );
+
+    expect(due).toHaveBeenCalledWith('2026-08-19T01:00:00.000Z', 25);
+    expect(publisher.remove.mock.calls).toEqual([
+      [candidate.recordName, candidate.recordValue],
+    ]);
+    expect(complete.mock.calls).toEqual([
+      [candidate, '2026-08-19T01:00:00.000Z'],
+    ]);
+  });
+
+  it('continues scheduled cleanup after one candidate throws', async () => {
+    const first = cleanupCandidate({
+      recordName: 'first.invalid._report._dmarc.reports.example.invalid',
+      recordValue: 'v=DMARC1;',
+      policyDomain: 'first.invalid',
+      reportingDomain: 'reports.example.invalid',
+      now: '2026-08-19T00:00:00.000Z',
+    });
+    const second = cleanupCandidate({
+      recordName: 'second.invalid._report._dmarc.reports.example.invalid',
+      recordValue: 'v=DMARC1;',
+      policyDomain: 'second.invalid',
+      reportingDomain: 'reports.example.invalid',
+      now: '2026-08-19T00:00:00.000Z',
+    });
+    const complete = vi.fn(() => Promise.resolve());
+    const cleanup = {
+      due: vi.fn(() => Promise.resolve([first, second])),
+      hasCentralReference: vi.fn(() => Promise.resolve(false)),
+      complete,
+      retain: vi.fn(() => Promise.resolve()),
+      retry: vi.fn(() => Promise.resolve()),
+    } as unknown as DomainCleanupStore;
+    const publisher = {
+      publish: vi.fn(),
+      remove: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('transport exploded'))
+        .mockResolvedValueOnce({ status: 'already-absent' as const }),
+    };
+    const error = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    try {
+      await expect(
+        handleAppScheduled({}, { cleanup, publisher }),
+      ).resolves.toBeUndefined();
+    } finally {
+      error.mockRestore();
+    }
+
+    expect(publisher.remove.mock.calls).toEqual([
+      [first.recordName, first.recordValue],
+      [second.recordName, second.recordValue],
+    ]);
+    expect(complete).toHaveBeenCalledWith(second, expect.any(String));
   });
 });

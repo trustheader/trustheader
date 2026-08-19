@@ -22,6 +22,67 @@ function response(
 }
 
 describe('domain DNS snapshot capture', () => {
+  it('reserves the expanded rotation catalogue for scheduled capture', async () => {
+    const onboardingQuery = vi.fn(() => Promise.resolve(response(0, [])));
+    const scheduledQuery = vi.fn(() => Promise.resolve(response(0, [])));
+    const onboardingResolver = {
+      query: onboardingQuery,
+    } as unknown as Resolver;
+    const scheduledResolver = {
+      query: scheduledQuery,
+    } as unknown as Resolver;
+
+    const common = {
+      tenantId: 'tenant-a',
+      domain: 'example.invalid',
+      observedAt: '2026-08-19T00:00:00.000Z',
+      reportingDomain: 'reports.example.invalid',
+    } as const;
+    const onboarding = await captureDomainDnsSnapshot({
+      ...common,
+      trigger: 'onboarding',
+      resolver: onboardingResolver,
+    });
+    await captureDomainDnsSnapshot({
+      ...common,
+      trigger: 'scheduled',
+      resolver: scheduledResolver,
+    });
+
+    expect(
+      onboarding.records.filter((record) => record.recordKind === 'dkim'),
+    ).not.toHaveLength(0);
+    expect(onboardingQuery).toHaveBeenCalledTimes(onboarding.records.length);
+    expect(scheduledQuery.mock.calls.length).toBeGreaterThan(
+      onboardingQuery.mock.calls.length,
+    );
+  });
+
+  it('normalizes and de-duplicates external authorization lookups', async () => {
+    const resolver = {
+      query: vi.fn(() => Promise.resolve(response(0, []))),
+    } as unknown as Resolver;
+
+    const snapshot = await captureDomainDnsSnapshot({
+      tenantId: 'tenant-a',
+      domain: 'example.invalid',
+      trigger: 'onboarding',
+      observedAt: '2026-08-19T00:00:00.000Z',
+      resolver,
+      reportingDomain: 'reports.example.invalid',
+      externalAuthorizationNames: [
+        'EXAMPLE.INVALID._report._dmarc.reports.example.invalid.',
+        'example.invalid._report._dmarc.reports.example.invalid',
+      ],
+    });
+
+    expect(
+      snapshot.records.filter(
+        (record) => record.recordKind === 'external-authorization',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('uses a small bounded lookup window instead of serialising the full snapshot', async () => {
     let active = 0;
     let maximumActive = 0;

@@ -210,6 +210,9 @@
           "dataset": "dmarc-reporties",
         },
       ],
+      "triggers": {
+        "crons": ["17 3 * * *"],
+      },
       "kv_namespaces": [
         {
           "binding": "CACHE",
