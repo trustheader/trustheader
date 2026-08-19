@@ -46,11 +46,49 @@ discard entirely), a revoked DKIM selector, an MTA-STS policy that disagrees wit
 
 **subject-clean** — everything correct and kept that way.
 
+## Registrable domains versus subdomains
+
+**Two registrations cover all five roles**, and using subdomains for the subjects adds coverage
+rather than saving money at the cost of it.
+
+| Domain | Role |
+|---|---|
+| `<reporter>` — registrable | reporter |
+| `<subjects>` apex — registrable | subject-central |
+| `perzone.<subjects>` | subject-perzone |
+| `broken.<subjects>` | subject-broken |
+| `clean.<subjects>` | subject-clean |
+
+**The reporter must be separately registrable.** Relaxed DMARC alignment matches on the
+organisational domain, so a reporter that is a subdomain of a subject is organisationally aligned
+with it no matter what is published. There would then be no way to produce a genuinely unaligned
+report, which is the whole substance of report-authenticity testing.
+
+**The subjects being subdomains exercises paths a registrable domain never reaches.** DMARC discovery
+walks up to the organisational domain, so a subdomain with no record of its own inherits the parent's
+and applies its subdomain policy — that inheritance is what most real estates look like and nothing
+here tests it today. It also puts the public-suffix organisational-domain derivation under real use
+rather than leaving it exercised only by apex domains. SPF does not inherit, MTA-STS and TLS-RPT
+resolve per label, and per-zone mode only needs its own MX, so nothing else is compromised by the
+choice. The external authorisation requirement still triggers correctly, because the contract
+compares labels and a subject subdomain is still neither equal to nor a subdomain of the reporting
+domain.
+
+**Give every subject subdomain its own explicit DMARC record.** A subdomain without one inherits the
+apex's, so a deliberately broken subject is silently masked by a healthy parent, and the resulting
+investigation blames the product for a fault in the fixture. Leave inheritance unconfigured only when
+testing inheritance is the point, at which stage it becomes an extra scenario rather than a trap.
+
 ## Registration
 
 Any registrar; DNS on the same platform as the rest, so records can be published through the API the
-product already uses rather than by hand. Cheap TLDs are fine — nothing here depends on the TLD, and
-these domains send no mail anyone else receives.
+product already uses rather than by hand. Cheap top-level domains are fine — nothing here depends on
+which one, and these domains send no mail anyone else receives.
+
+**Set both registrations to auto-renew.** An expired test domain stops resolving, and every check
+against it then reports a missing record. That failure is indistinguishable from a genuine product
+defect at first glance, and it arrives without any signal identifying the registration as the
+cause.
 
 ## Send routes
 
