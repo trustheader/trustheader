@@ -98,6 +98,7 @@ export interface AuthenticityView {
 
 export interface ArchiveDownloadView {
   readonly state: 'available' | 'unavailable';
+  readonly objectKey: string | null;
   readonly downloadHref: string | null;
   readonly detail: string;
 }

@@ -231,7 +231,7 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
     sql: `
       SELECT
         tenant_id, id, report_type, reporter_org, policy_domain,
-        period_start, period_end, received_at, record_count
+        period_start, period_end, received_at, record_count, r2_key
       FROM report
       WHERE ${predicates.join(' AND ')}
       ORDER BY received_at DESC, id DESC
@@ -438,6 +438,7 @@ function reportBrowserFromRow(
     },
     archive: {
       state: 'unavailable',
+      objectKey: stringField(row, 'r2_key'),
       downloadHref: null,
       detail: 'No authenticated raw-archive download route is frozen.',
     },

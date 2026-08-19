@@ -242,6 +242,7 @@ describe('reports feature repository', () => {
               period_end: 1_787_097_600,
               received_at: '2026-08-18T00:00:00.000Z',
               record_count: 2,
+              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
             },
           ],
         ],
@@ -257,6 +258,9 @@ describe('reports feature repository', () => {
     expect(report?.warnings.state).toBe('unavailable');
     expect(report?.authenticity.state).toBe('unknown');
     expect(report?.archive.state).toBe('unavailable');
+    expect(report?.archive.objectKey).toBe(
+      'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+    );
   });
 
   it('resolves a raw archive key only through a tenant-scoped report lookup', async () => {

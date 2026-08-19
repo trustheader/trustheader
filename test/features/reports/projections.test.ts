@@ -195,6 +195,7 @@ function report(
     },
     archive: {
       state: 'unavailable',
+      objectKey: null,
       downloadHref: null,
       detail: 'No authenticated download route is mounted.',
     },

@@ -257,7 +257,85 @@ export function AlignmentBreakdownView({ projection }) {
   );
 }
 
-export function ReportBrowserView({ filters, reports, triageItems }) {
+export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
+  const selectFiles = (event) => {
+    onFiles(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+  };
+  const dropFiles = (event) => {
+    event.preventDefault();
+    if (!busy) onFiles(event.dataTransfer.files);
+  };
+
+  return h(
+    'section',
+    { 'aria-labelledby': 'report-import-heading' },
+    h('h2', { id: 'report-import-heading' }, 'Import report files'),
+    h(
+      'p',
+      null,
+      `Files are archived and queued for parsing for ${policyDomain}. Acceptance here does not mean a report has parsed successfully.`,
+    ),
+    h(
+      'label',
+      {
+        onDragOver: (event) => event.preventDefault(),
+        onDrop: dropFiles,
+        style: {
+          display: 'block',
+          border: '2px dashed currentColor',
+          padding: '1.5rem',
+        },
+      },
+      h('strong', null, 'Drop report files here'),
+      h('span', { style: { display: 'block' } }, 'or select them below'),
+      h('input', {
+        type: 'file',
+        multiple: true,
+        disabled: busy,
+        accept:
+          '.eml,.gz,.gzip,.zip,.xml,.json,message/rfc822,application/gzip,application/zip,application/xml,text/xml,application/json',
+        onChange: selectFiles,
+        'aria-label': 'Select report files',
+      }),
+    ),
+    busy
+      ? h('p', { role: 'status', 'aria-live': 'polite' }, 'Uploading files…')
+      : null,
+    outcomes.length === 0
+      ? null
+      : h(
+          'ol',
+          { 'aria-label': 'Report import outcomes' },
+          ...outcomes.map((entry) =>
+            h(
+              'li',
+              { key: entry.id },
+              h('strong', null, entry.fileName),
+              entry.state === 'pending'
+                ? h('p', { role: 'status' }, 'Uploading…')
+                : entry.state === 'rejected'
+                  ? h(
+                      'p',
+                      { role: 'alert' },
+                      h('strong', null, 'Rejected. '),
+                      entry.reason,
+                    )
+                  : importOutcomeView(entry.outcome),
+            ),
+          ),
+        ),
+  );
+}
+
+export function ReportBrowserView({
+  filters,
+  reports,
+  triageItems,
+  onReprocess,
+  reprocessingReportId = null,
+  reprocessResults = {},
+}) {
   return h(
     Fragment,
     null,
@@ -353,6 +431,22 @@ export function ReportBrowserView({ filters, reports, triageItems }) {
                         h('strong', null, 'Original download unavailable. '),
                         report.archive.detail,
                       ),
+                  typeof onReprocess === 'function' &&
+                    typeof report.archive.objectKey === 'string' &&
+                    report.archive.objectKey.length > 0
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          disabled: reprocessingReportId !== null,
+                          onClick: () => onReprocess(report),
+                        },
+                        reprocessingReportId === report.id
+                          ? 'Queueing reprocess…'
+                          : 'Reprocess archived report',
+                      )
+                    : null,
+                  reprocessResultView(reprocessResults[report.id]),
                 ),
               ),
             ),
@@ -383,6 +477,51 @@ export function ReportBrowserView({ filters, reports, triageItems }) {
           ),
     ),
   );
+}
+
+function reprocessResultView(result) {
+  if (result === undefined) return null;
+  return result.state === 'complete'
+    ? importOutcomeView(result.outcome)
+    : h(
+        'p',
+        { role: 'alert' },
+        h('strong', null, 'Reprocess request rejected. '),
+        result.reason,
+      );
+}
+
+function importOutcomeView(outcome) {
+  return h(
+    Fragment,
+    null,
+    outcome.queued
+      ? h(
+          'p',
+          { role: 'status' },
+          h('strong', null, 'Queued for parsing. '),
+          'The parser will process the archived bytes asynchronously.',
+        )
+      : h(
+          'p',
+          { role: 'alert' },
+          h('strong', null, 'Stored, but not queued. '),
+          outcome.rejectedReason,
+        ),
+    h(
+      'dl',
+      null,
+      outcomeField('Source', outcome.source),
+      outcomeField('Archive object', outcome.objectKey),
+      outcomeField('Detected report type', outcome.detectedFormat),
+      outcomeField('Raw size', `${formatNumber(outcome.rawSize)} bytes`),
+      outcomeField('SHA-256', outcome.sha256),
+    ),
+  );
+}
+
+function outcomeField(label, value) {
+  return h('div', null, h('dt', null, label), h('dd', null, value));
 }
 
 export function FailureReportsView({ reports }) {

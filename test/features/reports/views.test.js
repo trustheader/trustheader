@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AlignmentBreakdownView,
   FailureReportsView,
+  ReportImportView,
   ReportBrowserView,
   SourceVolumeView,
 } from '../../../src/features/reports/views.js';
@@ -14,6 +15,79 @@ import {
 } from '../../../src/features/reports/projections.ts';
 
 describe('reports feature views', () => {
+  it('labels accepted uploads as queued for parsing and keeps outcomes per file', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: 'example.invalid',
+        busy: false,
+        outcomes: [
+          {
+            id: 'first',
+            fileName: 'first.xml',
+            state: 'complete',
+            outcome: {
+              source: 'operator-upload',
+              objectKey:
+                'raw/dmarc-aggregate/2026-08-19/01K00000000000000000000000.xml',
+              detectedFormat: 'dmarc-aggregate',
+              rawSize: 123,
+              sha256: 'a'.repeat(64),
+              queued: true,
+              rejectedReason: null,
+            },
+          },
+          {
+            id: 'second',
+            fileName: 'second.zip',
+            state: 'complete',
+            outcome: {
+              source: 'operator-upload',
+              objectKey:
+                'raw/unknown/2026-08-19/01K00000000000000000000001.zip',
+              detectedFormat: 'unknown',
+              rawSize: 456,
+              sha256: 'b'.repeat(64),
+              queued: false,
+              rejectedReason: 'The archived report could not be queued.',
+            },
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(markup).toContain('Select report files');
+    expect(markup).toContain('Drop report files here');
+    expect(markup).toContain('first.xml');
+    expect(markup).toContain('Queued for parsing');
+    expect(markup).not.toContain('Successfully parsed');
+    expect(markup).toContain('second.zip');
+    expect(markup).toContain('Stored, but not queued');
+    expect(markup).toContain('The archived report could not be queued.');
+  });
+
+  it('shows a file-specific rejection without presenting it as an import outcome', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: 'example.invalid',
+        busy: false,
+        outcomes: [
+          {
+            id: 'bad',
+            fileName: 'unsupported.txt',
+            state: 'rejected',
+            reason: 'Choose a supported report file type.',
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(markup).toContain('unsupported.txt');
+    expect(markup).toContain('Rejected');
+    expect(markup).toContain('Choose a supported report file type.');
+  });
+
   it('renders a bounded source ranking with pass/fail segmentation and drilldown links', () => {
     const markup = renderToStaticMarkup(
       createElement(SourceVolumeView, {
@@ -140,6 +214,7 @@ describe('reports feature views', () => {
             },
             archive: {
               state: 'unavailable',
+              objectKey: null,
               downloadHref: null,
               detail: 'No authenticated download route is mounted.',
             },
@@ -166,6 +241,77 @@ describe('reports feature views', () => {
     expect(markup).toContain('Original download unavailable');
     expect(markup).toContain('Unknown and unparsed payloads');
     expect(markup).toContain('unrecognised-format');
+  });
+
+  it('offers reprocess only for a mounted archive key and renders its ImportOutcome', () => {
+    const report = {
+      id: 12,
+      reportType: 'dmarc-aggregate',
+      policyDomain: 'example.invalid',
+      reporterName: 'Example receiver',
+      periodStart: 1_787_011_200,
+      periodEnd: 1_787_097_600,
+      receivedAt: '2026-08-18T00:00:00.000Z',
+      recordCount: 2,
+      warnings: { state: 'none', items: [] },
+      authenticity: {
+        state: 'unknown',
+        label: 'Not recorded',
+        detail: 'No persisted authenticity result is available.',
+      },
+      archive: {
+        state: 'available',
+        objectKey:
+          'raw/dmarc-aggregate/2026-08-18/01K00000000000000000000000.xml',
+        downloadHref: '/api/v1/reports/12/archive',
+        detail: 'Archived bytes are available.',
+      },
+    };
+    const withoutCallback = renderToStaticMarkup(
+      createElement(ReportBrowserView, {
+        filters: {},
+        reports: [report],
+        triageItems: [],
+      }),
+    );
+    const withCallback = renderToStaticMarkup(
+      createElement(ReportBrowserView, {
+        filters: {},
+        reports: [report],
+        triageItems: [],
+        onReprocess: () => {},
+        reprocessResults: {
+          12: {
+            state: 'complete',
+            outcome: {
+              source: 'archive-reprocess',
+              objectKey: report.archive.objectKey,
+              detectedFormat: 'dmarc-aggregate',
+              rawSize: 123,
+              sha256: 'c'.repeat(64),
+              queued: true,
+              rejectedReason: null,
+            },
+          },
+        },
+      }),
+    );
+    const withoutObjectKey = renderToStaticMarkup(
+      createElement(ReportBrowserView, {
+        filters: {},
+        reports: [
+          { ...report, archive: { ...report.archive, objectKey: null } },
+        ],
+        triageItems: [],
+        onReprocess: () => {},
+      }),
+    );
+
+    expect(withoutCallback).not.toContain('Reprocess archived report');
+    expect(withCallback).toContain('Reprocess archived report');
+    expect(withCallback).toContain('Queued for parsing');
+    expect(withCallback).toContain('archive-reprocess');
+    expect(withoutObjectKey).not.toContain('Reprocess archived report');
   });
 
   it('explains low failure-report volume and labels redaction explicitly', () => {
