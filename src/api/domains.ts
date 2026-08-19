@@ -1,5 +1,4 @@
 import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
-import { createLogger, createOperationContext } from '../shared/logging';
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
@@ -15,8 +14,13 @@ import {
   type DomainVerification,
   type RequiredDnsRecord,
 } from '../domains/records';
-import { lookupTxt } from '../assessment/checks/dmarc/dns';
+import { decodeTxtPresentation } from '../assessment/checks/txt';
+import {
+  captureDomainDnsSnapshot,
+  type DomainDnsSnapshot,
+} from '../domains/snapshot';
 import type { MonitoredDomainStore } from '../data/domains';
+import type { DomainDnsSnapshotStore } from '../data/domain-snapshots';
 import type { AuthorizationPublisher } from '../dns/authorization-publisher';
 import type { Resolver } from '../shared/resolver';
 import type { MonitoredDomainRow } from '../shared/types';
@@ -27,13 +31,12 @@ export interface DomainHandlerDependencies {
   readonly tenantId: string;
   readonly reportingDomain?: string;
   readonly domains?: MonitoredDomainStore;
+  readonly snapshots?: DomainDnsSnapshotStore;
   readonly authorizationPublisher?: AuthorizationPublisher;
   readonly createVerificationResolver?: () => Resolver;
   readonly now?: () => Date;
   readonly createReportToken?: () => string;
 }
-
-const logger = createLogger('app');
 
 export const DOMAINS_PATH = '/api/v1/domains';
 const DOMAIN_DETAIL_PREFIX = `${DOMAINS_PATH}/`;
@@ -60,8 +63,9 @@ export async function handleDomainsRequest(
 
   const url = new URL(request.url);
   const store = dependencies.domains;
+  const snapshots = dependencies.snapshots;
   const reportingDomain = dependencies.reportingDomain?.trim().toLowerCase();
-  if (store === undefined || !reportingDomain) {
+  if (store === undefined || snapshots === undefined || !reportingDomain) {
     return apiError(500, 'configuration-error', 'Internal configuration error');
   }
   if ([...url.searchParams.keys()].length > 0) return invalidRequest();
@@ -71,7 +75,13 @@ export async function handleDomainsRequest(
       return listDomains(dependencies, store, reportingDomain);
     }
     if (request.method === 'POST') {
-      return addDomain(request, dependencies, store, reportingDomain);
+      return addDomain(
+        request,
+        dependencies,
+        store,
+        snapshots,
+        reportingDomain,
+      );
     }
     return methodNotAllowed('GET, POST');
   }
@@ -97,12 +107,18 @@ export async function handleDomainsRequest(
 
   if (isVerify) {
     if (request.method !== 'POST') return methodNotAllowed('POST');
-    return verifyDomain(dependencies, row, reportingDomain);
+    return verifyDomain(dependencies, snapshots, row, reportingDomain);
   }
   if (request.method === 'GET') {
     if (request.body !== null) return invalidRequest();
     return apiSuccess({
-      domain: await detailFor(dependencies, store, row, reportingDomain),
+      domain: await detailFor(
+        dependencies,
+        store,
+        snapshots,
+        row,
+        reportingDomain,
+      ),
     });
   }
   if (request.method === 'DELETE') {
@@ -131,6 +147,7 @@ async function addDomain(
   request: Request,
   dependencies: DomainHandlerDependencies,
   store: MonitoredDomainStore,
+  snapshots: DomainDnsSnapshotStore,
   reportingDomain: string,
 ): Promise<Response> {
   let body: unknown;
@@ -193,8 +210,8 @@ async function addDomain(
     is_active: 1,
   };
 
-  // Ordering is fixed: the row exists before any DNS write, so a failed write
-  // leaves a tracked domain whose verification names the absent record.
+  // Section 9.1 fixes the existing ordering: the row exists before the
+  // idempotent platform DNS write, and capture precedes response guidance.
   const records = requiredRecordsFor(
     domain,
     ingestMode,
@@ -202,10 +219,27 @@ async function addDomain(
     reportingDomain,
   );
   await publishPlatformRecords(dependencies, records);
+  try {
+    await captureAndPersist(
+      dependencies,
+      snapshots,
+      row,
+      reportingDomain,
+      'onboarding',
+    );
+  } catch {
+    return apiError(500, 'internal-error', 'Internal server error');
+  }
 
   return apiSuccess(
     {
-      domain: await detailFor(dependencies, store, row, reportingDomain),
+      domain: await detailFor(
+        dependencies,
+        store,
+        snapshots,
+        row,
+        reportingDomain,
+      ),
     },
     201,
   );
@@ -229,52 +263,67 @@ async function publishPlatformRecords(
   }
 }
 
-async function runVerification(
-  dependencies: DomainHandlerDependencies,
+function verificationFromSnapshot(
   required: readonly RequiredDnsRecord[],
-): Promise<DomainVerification | null> {
-  const createResolver = dependencies.createVerificationResolver;
-  if (createResolver === undefined) return null;
-  // Deliberately uncached: a user verifies seconds after publishing, and the
-  // cached resolver's TTL floor would report a live record as missing.
-  const resolver = createResolver();
+  snapshot: DomainDnsSnapshot | null,
+): DomainVerification | null {
+  if (snapshot === null) return null;
   const results = [];
   for (const record of required) {
-    let observed: { records: readonly string[]; unresolved: boolean };
-    try {
-      const lookup = await lookupTxt(resolver, record.name);
-      observed = { records: lookup.records, unresolved: false };
-    } catch (error) {
-      // The response deliberately stays generic, but swallowing the cause
-      // makes an unverifiable result undiagnosable. Log it.
-      logger.error('operation-failed', createOperationContext(), error, {
-        outcome: 'unavailable',
-        dependency: 'dns',
+    const kind =
+      record.kind === 'dmarc-policy' ? 'dmarc' : 'external-authorization';
+    const rows = snapshot.records.filter(
+      (item) => item.recordKind === kind && item.lookupName === record.name,
+    );
+    const unresolved =
+      rows.length === 0 || rows.some((item) => item.state === 'unresolved');
+    const observed = rows.flatMap((item) => {
+      if (item.state !== 'present' || item.value === null) return [];
+      const decoded = decodeTxtPresentation(item.value, {
+        allowUnquoted: true,
       });
-      observed = { records: [], unresolved: true };
-    }
-    results.push(verifyRecord(record, { name: record.name, ...observed }));
+      return decoded === null ? [] : [decoded];
+    });
+    results.push(
+      verifyRecord(record, {
+        name: record.name,
+        records: observed,
+        unresolved,
+      }),
+    );
   }
-  const checkedAt = (dependencies.now?.() ?? new Date()).toISOString();
-  return summarizeVerification(required, results, checkedAt);
+  return summarizeVerification(required, results, snapshot.observedAt);
 }
 
 async function verifyDomain(
   dependencies: DomainHandlerDependencies,
+  snapshots: DomainDnsSnapshotStore,
   row: MonitoredDomainRow,
   reportingDomain: string,
 ): Promise<Response> {
   if (dependencies.createVerificationResolver === undefined) {
     return apiError(500, 'configuration-error', 'Internal configuration error');
   }
-  const verification = await runVerification(
-    dependencies,
+  let snapshot: DomainDnsSnapshot;
+  try {
+    snapshot = await captureAndPersist(
+      dependencies,
+      snapshots,
+      row,
+      reportingDomain,
+      'on-demand',
+    );
+  } catch {
+    return apiError(500, 'internal-error', 'Internal server error');
+  }
+  const verification = verificationFromSnapshot(
     requiredRecordsFor(
       row.domain,
       row.ingest_mode as IngestMode,
       row.report_token,
       reportingDomain,
     ),
+    snapshot,
   );
   if (verification === null) {
     return apiError(500, 'configuration-error', 'Internal configuration error');
@@ -325,6 +374,7 @@ function summaryFor(row: MonitoredDomainRow, reportingDomain: string) {
 async function detailFor(
   dependencies: DomainHandlerDependencies,
   store: MonitoredDomainStore,
+  snapshots: DomainDnsSnapshotStore,
   row: MonitoredDomainRow,
   reportingDomain: string,
 ) {
@@ -338,17 +388,47 @@ async function detailFor(
     row.report_token,
     reportingDomain,
   );
-  // Detail always verifies. Without the observed record there is no way to
-  // know that a policy already exists, and the baseline record carries
-  // p=none, so showing it unverified would invite the operator to publish a
-  // policy downgrade. The merged value only exists once DNS has been read.
-  const verification = await runVerification(dependencies, required);
+  const verification = verificationFromSnapshot(
+    required,
+    await snapshots.latest(dependencies.tenantId, row.domain),
+  );
   return {
     ...summaryFor(row, reportingDomain),
     requiredRecords: withSuggestions(required, verification),
     verification,
     removal: removalOutcome(retained.reports, retained.assessmentRuns),
   };
+}
+
+async function captureAndPersist(
+  dependencies: DomainHandlerDependencies,
+  snapshots: DomainDnsSnapshotStore,
+  row: MonitoredDomainRow,
+  reportingDomain: string,
+  trigger: 'onboarding' | 'on-demand',
+): Promise<DomainDnsSnapshot> {
+  const createResolver = dependencies.createVerificationResolver;
+  if (createResolver === undefined)
+    throw new Error('Snapshot resolver is unavailable.');
+  const required = requiredRecordsFor(
+    row.domain,
+    row.ingest_mode as IngestMode,
+    row.report_token,
+    reportingDomain,
+  );
+  const snapshot = await captureDomainDnsSnapshot({
+    tenantId: dependencies.tenantId,
+    domain: row.domain,
+    trigger,
+    observedAt: (dependencies.now?.() ?? new Date()).toISOString(),
+    resolver: createResolver(),
+    reportingDomain,
+    externalAuthorizationNames: required
+      .filter((record) => record.kind === 'external-authorization')
+      .map((record) => record.name),
+  });
+  await snapshots.persist(snapshot);
+  return snapshot;
 }
 
 /**

@@ -15,6 +15,11 @@ import {
 
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 const migrationPath = join(repositoryRoot, 'migrations', '0001_initial.sql');
+const snapshotMigrationPath = join(
+  repositoryRoot,
+  'migrations',
+  '0005_dns_snapshots.sql',
+);
 const expectedTables = [
   'tenant',
   'monitored_domain',
@@ -52,6 +57,22 @@ function readMigration() {
 function databaseWithMigration() {
   const database = new DatabaseSync(':memory:');
   database.exec(readMigration());
+  expect(database.prepare('PRAGMA foreign_keys').get()).toMatchObject({
+    foreign_keys: 1,
+  });
+  return database;
+}
+
+function databaseWithAllMigrations() {
+  const database = new DatabaseSync(':memory:');
+  const migrations = readdirSync(join(repositoryRoot, 'migrations'))
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  for (const migration of migrations) {
+    database.exec(
+      readFileSync(join(repositoryRoot, 'migrations', migration), 'utf8'),
+    );
+  }
   expect(database.prepare('PRAGMA foreign_keys').get()).toMatchObject({
     foreign_keys: 1,
   });
@@ -283,6 +304,62 @@ describe('initial D1 migration', () => {
           )
           .get(),
       ).toEqual({ count: 1 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('applies the snapshot migration after the baseline and cascades only derived snapshots on domain removal', () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      expect(readFileSync(snapshotMigrationPath, 'utf8')).toContain(
+        'domain_dns_snapshot_record',
+      );
+      database.exec(`
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('default', 'example.invalid', '2026-08-19T00:00:00Z',
+                'central', 'synthetic-token', 1);
+        INSERT INTO domain_dns_snapshot
+          (tenant_id, id, domain, observed_at, trigger)
+        VALUES ('default', 'snapshot-a', 'example.invalid',
+                '2026-08-19T00:00:00Z', 'scheduled');
+        INSERT INTO domain_dns_snapshot_record
+          (tenant_id, snapshot_id, record_kind, lookup_name, record_type,
+           selector_key, answer_index, state, value, preference, error_code)
+        VALUES ('default', 'snapshot-a', 'dmarc', '_dmarc.example.invalid',
+                'TXT', '', 0, 'present', '"v=DMARC1; p=none"', NULL, NULL);
+        INSERT INTO assessment_run
+          (tenant_id, domain, started_at, finished_at, score, grade)
+        VALUES ('default', 'example.invalid', '2026-08-19T00:00:00Z',
+                '2026-08-19T00:01:00Z', 100, 'A');
+      `);
+
+      database.exec(
+        "DELETE FROM monitored_domain WHERE tenant_id = 'default' AND domain = 'example.invalid'",
+      );
+
+      expect(
+        database.prepare('SELECT id FROM domain_dns_snapshot').all(),
+      ).toEqual([]);
+      expect(
+        database
+          .prepare('SELECT snapshot_id FROM domain_dns_snapshot_record')
+          .all(),
+      ).toEqual([]);
+      expect(
+        database
+          .prepare("SELECT tenant_id FROM tenant WHERE tenant_id = 'default'")
+          .all(),
+      ).toEqual([{ tenant_id: 'default' }]);
+      expect(
+        database
+          .prepare(
+            "SELECT domain FROM assessment_run WHERE tenant_id = 'default'",
+          )
+          .all(),
+      ).toEqual([{ domain: 'example.invalid' }]);
     } finally {
       database.close();
     }

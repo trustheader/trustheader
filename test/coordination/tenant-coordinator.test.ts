@@ -359,6 +359,63 @@ describe('TenantCoordinator dispatch invariants', () => {
     }
   });
 
+  it('persists a scheduled snapshot before writing assessment history', async () => {
+    const database = required(env.DB);
+    await database
+      .prepare(
+        `INSERT INTO monitored_domain
+           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+         VALUES ('default', 'scheduled.invalid', '2026-08-19T00:00:00.000Z',
+                 'central', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1)`,
+      )
+      .run();
+    const fetchSpy = mockEmptyDnsResponses();
+
+    try {
+      await createLeaseKindHandlerRegistry({
+        DB: database,
+        CACHE: required(env.CACHE),
+        REFERENCE_DATA: required(env.REFERENCE_DATA),
+        DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
+        DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
+        REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+      }).assessment.runChunk({
+        tenantId: 'default',
+        leaseId: crypto.randomUUID(),
+        cursor: 'scheduled.invalid',
+        deadlineAt: Date.now() + 5_000,
+      });
+
+      const snapshots = await database
+        .prepare(
+          `SELECT trigger, observed_at FROM domain_dns_snapshot
+           WHERE tenant_id = ? AND domain = ?`,
+        )
+        .bind('default', 'scheduled.invalid')
+        .all();
+      const runs = await database
+        .prepare(
+          `SELECT started_at FROM assessment_run
+           WHERE tenant_id = ? AND domain = ?`,
+        )
+        .bind('default', 'scheduled.invalid')
+        .all();
+
+      expect(snapshots.results).toHaveLength(1);
+      expect(snapshots.results[0]).toMatchObject({ trigger: 'scheduled' });
+      expect(runs.results).toHaveLength(1);
+    } finally {
+      fetchSpy.mockRestore();
+      await database
+        .prepare(
+          `DELETE FROM monitored_domain
+           WHERE tenant_id = ? AND domain = ?`,
+        )
+        .bind('default', 'scheduled.invalid')
+        .run();
+    }
+  });
+
   it('schedules an immediate continuation while pending work remains', async () => {
     const stub = coordinator('default');
     await seedAlarm(stub, 'assessment', ['broken domain', 'later.invalid']);

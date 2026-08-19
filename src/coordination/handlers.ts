@@ -6,6 +6,11 @@ import { createAssessmentOrchestrator } from '../assessment/orchestrator';
 import type { CheckRegistry } from '../assessment/registry';
 import { scoreFindings } from '../assessment/scoring';
 import { createResolver } from '../shared/resolver';
+import { createD1MonitoredDomainStore } from '../data/domains';
+import { createD1DomainSnapshotStore } from '../data/domain-snapshots';
+import { requiresExternalAuthorization } from '../domains/records';
+import { captureDomainDnsSnapshot } from '../domains/snapshot';
+import { createExternalAuthorizationRecord } from '../ingest/addressing';
 import type { ChunkResult, LeaseKind, LeaseKindHandler } from '../shared/types';
 import {
   createD1DkimSelectorDatabase,
@@ -73,6 +78,35 @@ function createAssessmentHandler(
           throw new Error('Assessment execution was aborted.', {
             cause: error,
           });
+        }
+        const monitoredDomain = await createD1MonitoredDomainStore(env.DB).find(
+          ctx.tenantId,
+          ctx.cursor,
+        );
+        if (monitoredDomain !== null) {
+          const externalAuthorizationNames =
+            monitoredDomain.ingest_mode === 'central' &&
+            requiresExternalAuthorization(ctx.cursor, env.REPORTING_DOMAIN)
+              ? [
+                  createExternalAuthorizationRecord(
+                    ctx.cursor,
+                    env.REPORTING_DOMAIN,
+                  ).name,
+                ]
+              : [];
+          const snapshot = await captureDomainDnsSnapshot({
+            tenantId: ctx.tenantId,
+            domain: ctx.cursor,
+            trigger: 'scheduled',
+            observedAt: new Date().toISOString(),
+            resolver,
+            reportingDomain: env.REPORTING_DOMAIN,
+            dkimSelectors: (
+              assessmentInputs.dkimSelectorObservations ?? []
+            ).map((observation) => observation.selector),
+            externalAuthorizationNames,
+          });
+          await createD1DomainSnapshotStore(env.DB).persist(snapshot);
         }
         const result = await createAssessmentOrchestrator(
           deadlineBoundRegistry(assessmentRegistry, deadline.signal),

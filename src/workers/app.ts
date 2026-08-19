@@ -8,6 +8,7 @@ import {
 } from '../api/repository';
 import { createD1ExportRepository } from '../features/export/d1-repository';
 import { createD1MonitoredDomainStore } from '../data/domains';
+import { createD1DomainSnapshotStore } from '../data/domain-snapshots';
 import { createAuthorizationPublisher } from '../dns/authorization-publisher';
 import { createResolver } from '../shared/resolver';
 import { createD1ReportsFeatureRepository } from '../features/reports';
@@ -104,6 +105,7 @@ export async function handleAppRequest(
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
       exports: createD1ExportRepository(env.DB),
       domains: createD1MonitoredDomainStore(env.DB),
+      snapshots: createD1DomainSnapshotStore(env.DB as D1Database),
       ...(env.REPORTING_DOMAIN === undefined
         ? {}
         : { reportingDomain: env.REPORTING_DOMAIN }),

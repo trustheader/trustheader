@@ -3,6 +3,8 @@ import { describe, expect, it, vi, type Mock } from 'vitest';
 import { handleDomainsRequest } from '../../src/api/domains';
 import type { DomainHandlerDependencies } from '../../src/api/domains';
 import type { MonitoredDomainStore } from '../../src/data/domains';
+import type { DomainDnsSnapshotStore } from '../../src/data/domain-snapshots';
+import type { DomainDnsSnapshot } from '../../src/domains/snapshot';
 import type { Resolver } from '../../src/shared/resolver';
 import type { MonitoredDomainRow } from '../../src/shared/types';
 
@@ -60,7 +62,7 @@ function store(
 }
 
 function txtResolver(answers: Record<string, string[]>): Resolver {
-  const query = (name: string): Promise<unknown> =>
+  const query = vi.fn((name: string): Promise<unknown> =>
     Promise.resolve({
       transport: 'json' as const,
       message: {
@@ -72,8 +74,60 @@ function txtResolver(answers: Record<string, string[]>): Resolver {
           data: `"${data}"`,
         })),
       },
-    });
+    }),
+  );
   return { query } as unknown as Resolver;
+}
+
+function snapshots(
+  initial: DomainDnsSnapshot | null = null,
+): DomainDnsSnapshotStore & { persist: Mock; latest: Mock } {
+  let current = initial;
+  return {
+    persist: vi.fn<DomainDnsSnapshotStore['persist']>((snapshot) => {
+      current = snapshot;
+      return Promise.resolve();
+    }),
+    latest: vi.fn<DomainDnsSnapshotStore['latest']>(() =>
+      Promise.resolve(current),
+    ),
+  };
+}
+
+function verifiedSnapshot(
+  trigger: DomainDnsSnapshot['trigger'] = 'scheduled',
+): DomainDnsSnapshot {
+  return {
+    id: 'snapshot-1',
+    tenantId: 'tenant-a',
+    domain: 'other.invalid',
+    observedAt: '2026-08-19T00:00:00.000Z',
+    trigger,
+    records: [
+      {
+        recordKind: 'dmarc',
+        lookupName: '_dmarc.other.invalid',
+        recordType: 'TXT',
+        selectorKey: '',
+        answerIndex: 0,
+        state: 'present',
+        value: `"v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}"`,
+        preference: null,
+        errorCode: null,
+      },
+      {
+        recordKind: 'external-authorization',
+        lookupName: `other.invalid._report._dmarc.${REPORTING}`,
+        recordType: 'TXT',
+        selectorKey: '',
+        answerIndex: 0,
+        state: 'present',
+        value: '"v=DMARC1;"',
+        preference: null,
+        errorCode: null,
+      },
+    ],
+  };
 }
 
 function dependencies(
@@ -87,6 +141,8 @@ function dependencies(
     tenantId: 'tenant-a',
     reportingDomain: REPORTING,
     domains: store(),
+    snapshots: snapshots(),
+    createVerificationResolver: () => txtResolver({}),
     now: () => new Date('2026-08-18T12:00:00.000Z'),
     createReportToken: () => TOKEN,
     ...overrides,
@@ -175,12 +231,17 @@ describe('domain management API', () => {
         publishedBy: 'platform',
       }),
     ]);
-    expect(data.domain.verification).toBeNull();
+    expect(data.domain.verification).toMatchObject({ status: 'incomplete' });
   });
 
-  it('inserts the row before publishing the authorization record', async () => {
+  it('inserts and publishes before snapshotting for response guidance', async () => {
     const order: string[] = [];
     const domains = store([], () => order.push('insert'));
+    const snapshotStore = snapshots();
+    snapshotStore.persist.mockImplementationOnce(() => {
+      order.push('snapshot');
+      return Promise.resolve();
+    });
     const publisher = {
       publish: vi.fn(() => {
         order.push('publish');
@@ -192,9 +253,46 @@ describe('domain management API', () => {
         domain: 'other.invalid',
         ingestMode: 'central',
       }),
-      dependencies({ domains, authorizationPublisher: publisher }),
+      dependencies({
+        domains,
+        snapshots: snapshotStore,
+        authorizationPublisher: publisher,
+      }),
     );
-    expect(order).toEqual(['insert', 'publish']);
+    expect(order).toEqual(['insert', 'publish', 'snapshot']);
+  });
+
+  it('captures and persists onboarding DNS before deriving guidance without a second lookup', async () => {
+    const resolver = txtResolver({
+      '_dmarc.other.invalid': [
+        `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
+      ],
+      [`other.invalid._report._dmarc.${REPORTING}`]: ['v=DMARC1;'],
+    });
+    const snapshotStore = snapshots();
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', {
+        domain: 'other.invalid',
+        ingestMode: 'central',
+      }),
+      dependencies({
+        snapshots: snapshotStore,
+        createVerificationResolver: () => resolver,
+      }),
+    );
+
+    const persisted = snapshotStore.persist.mock.calls[0]?.[0] as
+      DomainDnsSnapshot | undefined;
+    expect(response.status).toBe(201);
+    expect(persisted?.trigger).toBe('onboarding');
+    expect((resolver.query as Mock).mock.calls).toHaveLength(
+      new Set(
+        persisted?.records.map(
+          (record) => `${record.lookupName}\u0000${record.recordType}`,
+        ),
+      ).size,
+    );
   });
 
   it('still returns the domain when the authorization DNS write fails', async () => {
@@ -211,6 +309,24 @@ describe('domain management API', () => {
       dependencies({ authorizationPublisher: publisher }),
     );
     expect(response.status).toBe(201);
+  });
+
+  it('keeps the inserted domain repairable when snapshot persistence fails', async () => {
+    const domains = store();
+    const snapshotStore = snapshots();
+    snapshotStore.persist.mockRejectedValueOnce(new Error('D1 unavailable'));
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains', 'POST', {
+        domain: 'other.invalid',
+        ingestMode: 'central',
+      }),
+      dependencies({ domains, snapshots: snapshotStore }),
+    );
+
+    expect(response.status).toBe(500);
+    expect(domains.insert.mock.calls).toHaveLength(1);
+    expect(snapshotStore.persist.mock.calls).toHaveLength(1);
   });
 
   it('publishes no record for a domain whose reporting domain is internal', async () => {
@@ -272,6 +388,57 @@ describe('domain management API', () => {
     };
     expect(data.verification.status).toBe('verified');
     expect(data.verification.missingRecords).toEqual([]);
+  });
+
+  it('persists an on-demand refresh and returns verification from that observation', async () => {
+    const snapshotStore = snapshots();
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid/verify', 'POST'),
+      dependencies({
+        domains: store([row()]),
+        snapshots: snapshotStore,
+        createVerificationResolver: () =>
+          txtResolver({
+            '_dmarc.other.invalid': [
+              `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
+            ],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ['v=DMARC1;'],
+          }),
+      }),
+    );
+    const data = (await dataOf(response)) as {
+      verification: VerificationShape;
+    };
+
+    expect(response.status).toBe(200);
+    expect(data.verification.status).toBe('verified');
+    expect(snapshotStore.persist.mock.calls[0]?.[0]).toMatchObject({
+      trigger: 'on-demand',
+    });
+  });
+
+  it('reads detail verification from the latest snapshot without resolving again', async () => {
+    const createResolver = vi.fn(() => {
+      throw new Error('GET detail must not resolve DNS');
+    });
+    const snapshotStore = snapshots(verifiedSnapshot());
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid'),
+      dependencies({
+        domains: store([row()]),
+        snapshots: snapshotStore,
+        createVerificationResolver: createResolver,
+      }),
+    );
+    const data = (await dataOf(response)) as { domain: DetailShape };
+
+    expect(response.status).toBe(200);
+    expect(data.domain.verification).toMatchObject({ status: 'verified' });
+    expect(createResolver).not.toHaveBeenCalled();
+    expect(snapshotStore.latest.mock.calls).toEqual([
+      ['tenant-a', 'other.invalid'],
+    ]);
   });
 
   it('names the exact missing record when DNS is incomplete', async () => {
