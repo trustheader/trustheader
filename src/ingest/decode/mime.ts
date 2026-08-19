@@ -88,8 +88,8 @@ export function isArfMessage(result: MimeParseResult): boolean {
       return true;
     }
   }
-  return result.attachments.some(
-    (attachment) => isArfReportPart(attachment.mimeType),
+  return result.attachments.some((attachment) =>
+    isArfReportPart(attachment.mimeType),
   );
 }
 

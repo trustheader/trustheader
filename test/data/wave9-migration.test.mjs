@@ -30,10 +30,14 @@ describe('wave 9 migration 0012', () => {
       expect(column(database, 'alert_digest', 'period_end')).toMatchObject({
         notnull: 0,
       });
-      expect(column(database, 'alert_rule_evaluation', 'domain')).toMatchObject({
-        notnull: 0,
-      });
-      expect(column(database, 'alert_rule_evaluation', 'scope_kind')).toMatchObject({
+      expect(column(database, 'alert_rule_evaluation', 'domain')).toMatchObject(
+        {
+          notnull: 0,
+        },
+      );
+      expect(
+        column(database, 'alert_rule_evaluation', 'scope_kind'),
+      ).toMatchObject({
         notnull: 1,
       });
       for (const name of [

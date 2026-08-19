@@ -1,11 +1,7 @@
 import { decodeUtf8, toUint8Array, type ByteSource } from './bytes';
 import { assertNoDoctypeOrEntity } from './hardening';
 import { detectFormat, type PayloadFormat } from './magic';
-import {
-  isArfMessage,
-  isArfReportPart,
-  type MimeParseResult,
-} from './mime';
+import { isArfMessage, isArfReportPart, type MimeParseResult } from './mime';
 import { parseXmlRoot } from './xml';
 
 export type ReportType =
@@ -51,9 +47,7 @@ export function disambiguateReport(
     return result(
       'dmarc-failure',
       format,
-      mimeArf
-        ? 'validated ARF MIME structure'
-        : 'validated ARF fields',
+      mimeArf ? 'validated ARF MIME structure' : 'validated ARF fields',
       diagnostics,
     );
   }
