@@ -307,11 +307,24 @@ function parsePolicyDefinition(
     `${path}/policy-type`,
     true,
   );
-  const policyString = requiredStringArray(
-    policy['policy-string'],
-    state,
-    `${path}/policy-string`,
-  );
+  // RFC 8460 section 4.4 defines exactly three policy types: 'tlsa', 'sts'
+  // and 'no-policy-found'. policy-string encodes the policy that was applied,
+  // so when no policy was found there is nothing for it to encode and
+  // reporters omit it. Requiring it unconditionally rejects the entire report
+  // for every domain that has not deployed MTA-STS or DANE, which is the
+  // population this product most needs to see.
+  const appliedNoPolicy = policyType === 'no-policy-found';
+  const policyString = appliedNoPolicy
+    ? optionalStringArray(
+        policy['policy-string'],
+        state,
+        `${path}/policy-string`,
+      )
+    : requiredStringArray(
+        policy['policy-string'],
+        state,
+        `${path}/policy-string`,
+      );
   const policyDomain = requiredString(
     policy['policy-domain'],
     state,
@@ -517,6 +530,15 @@ function requiredCount(
     return null;
   }
   return value;
+}
+
+function optionalStringArray(
+  value: unknown,
+  state: ParseState,
+  path: string,
+): readonly string[] {
+  if (value === undefined || value === null) return [];
+  return requiredStringArray(value, state, path) ?? [];
 }
 
 function requiredStringArray(

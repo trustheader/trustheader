@@ -222,3 +222,72 @@ describe('TLS-RPT parser', () => {
     });
   });
 });
+
+describe('policy-type no-policy-found', () => {
+  function noPolicyFoundBytes(): Uint8Array {
+    return encoder.encode(
+      JSON.stringify({
+        'organization-name': 'Synthetic Transport Reporter',
+        'date-range': {
+          'start-datetime': '2026-08-17T00:00:00Z',
+          'end-datetime': '2026-08-17T23:59:59Z',
+        },
+        'contact-info': 'reports@reporter.example.invalid',
+        'report-id': 'synthetic-tlsrpt-no-policy',
+        policies: [
+          {
+            policy: {
+              'policy-type': 'no-policy-found',
+              'policy-domain': 'example.invalid',
+            },
+            summary: {
+              'total-successful-session-count': 1,
+              'total-failure-session-count': 0,
+            },
+          },
+        ],
+      }),
+    );
+  }
+
+  it('accepts a report whose policy carries no policy-string', () => {
+    const result = parseTlsRptReport(noPolicyFoundBytes());
+
+    expect(result.error).toBeNull();
+    expect(result.ok).toBe(true);
+    expect(result.data?.policies).toHaveLength(1);
+    expect(result.data?.policies[0]?.policy.policyType).toBe('no-policy-found');
+    expect(result.data?.policies[0]?.policy.policyString).toEqual([]);
+    expect(result.data?.policies[0]?.summary.totalSuccessfulSessionCount).toBe(
+      1,
+    );
+  });
+
+  it('still requires policy-string when a policy was actually applied', () => {
+    const bytes = encoder.encode(
+      JSON.stringify({
+        'organization-name': 'Synthetic Transport Reporter',
+        'date-range': {
+          'start-datetime': '2026-08-17T00:00:00Z',
+          'end-datetime': '2026-08-17T23:59:59Z',
+        },
+        'contact-info': 'reports@reporter.example.invalid',
+        'report-id': 'synthetic-tlsrpt-sts-no-string',
+        policies: [
+          {
+            policy: {
+              'policy-type': 'sts',
+              'policy-domain': 'example.invalid',
+            },
+            summary: {
+              'total-successful-session-count': 1,
+              'total-failure-session-count': 0,
+            },
+          },
+        ],
+      }),
+    );
+
+    expect(parseTlsRptReport(bytes).ok).toBe(false);
+  });
+});
