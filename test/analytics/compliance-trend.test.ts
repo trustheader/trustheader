@@ -51,7 +51,7 @@ describe('compliance trend projection', () => {
     });
   });
 
-  it('renders accessible range, shape, and text cues without a fixed theme palette', () => {
+  it('renders the themed ECharts mount plus an accessible data table', () => {
     const points = buildComplianceTrend(
       [
         row('2026-08-12', 'pass', 'fail', 4, 1),
@@ -74,14 +74,7 @@ describe('compliance trend projection', () => {
     expect(markup).toContain('data-state="gap"');
     expect(markup).toContain('No reports');
     expect(markup).toContain('<table');
-    expect(markup).toContain('currentColor');
     expect(markup).not.toMatch(/#[0-9a-f]{3,8}|rgb\(/i);
-
-    const pathData = Array.from(
-      markup.matchAll(/<path[^>]*\sd="([^"]+)"/g),
-      (match) => match[1],
-    );
-    expect(pathData).toHaveLength(2);
   });
 });
 

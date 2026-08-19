@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import AppShell from '../../src/client/app-shell.jsx';
+import AppShell, { drawerFocusTarget } from '../../src/client/app-shell.jsx';
 import { resolveAppRoute } from '../../src/client/routes.js';
 
 describe('authenticated application shell', () => {
@@ -21,6 +21,8 @@ describe('authenticated application shell', () => {
     );
     expect(resolveAppRoute('/tls')).toBe('/tls');
     expect(resolveAppRoute('/alerts')).toBe('/alerts');
+    expect(resolveAppRoute('/rollout')).toBe('/rollout');
+    expect(resolveAppRoute('/diagnostics')).toBe('/diagnostics');
   });
 
   it('mounts every read surface behind the authenticated SPA shell', () => {
@@ -81,6 +83,27 @@ describe('authenticated application shell', () => {
     expect(markup).toContain('Start by adding a monitored domain');
     expect(markup).toContain('Add a monitored domain');
     expect(markup).toContain('first data may take several days');
+    expect(markup).toContain('Lightkeep');
+    expect(markup).toContain('aria-label="Open navigation"');
+    expect(markup).toContain('Monitoring');
+    expect(markup).toContain('Policy');
+    expect(markup).toContain('Automation');
+    expect(markup).toContain('Platform');
+  });
+
+  it('wraps keyboard focus within the narrow navigation drawer', () => {
+    const first = { focus: () => undefined };
+    const middle = { focus: () => undefined };
+    const last = { focus: () => undefined };
+    const inside = new Set([first, middle, last]);
+    const container = { contains: (element) => inside.has(element) };
+    const focusable = [first, middle, last];
+
+    expect(drawerFocusTarget(last, container, focusable, false)).toBe(first);
+    expect(drawerFocusTarget(first, container, focusable, true)).toBe(last);
+    expect(drawerFocusTarget(middle, container, focusable, false)).toBeNull();
+    expect(drawerFocusTarget({}, container, focusable, false)).toBe(first);
+    expect(drawerFocusTarget({}, container, focusable, true)).toBe(last);
   });
 
   it('mounts a live domain-management surface with a real add control', () => {

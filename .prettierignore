@@ -2,6 +2,7 @@ backlog/
 codex/
 coverage/
 dist/
+docs/design/lightkeep/
 node_modules/
 src/generated/
 worker-configuration.d.ts

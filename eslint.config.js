@@ -8,6 +8,7 @@ export default defineConfig(
       'backlog/**',
       'coverage/**',
       'dist/**',
+      'docs/design/lightkeep/**',
       'node_modules/**',
       '**/.wrangler/**',
       'src/generated/**',

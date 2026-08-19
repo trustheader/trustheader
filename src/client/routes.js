@@ -7,6 +7,8 @@ const knownRoutes = new Set([
   '/sources',
   '/tls',
   '/alerts',
+  '/rollout',
+  '/diagnostics',
 ]);
 
 export function resolveAppRoute(pathname) {
