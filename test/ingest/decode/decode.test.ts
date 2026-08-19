@@ -314,7 +314,10 @@ describe('ingest decode boundary', () => {
     const tls = encoder.encode(
       JSON.stringify({
         'organization-name': 'Example',
-        'date-range': { begin: 1, end: 2 },
+        'date-range': {
+          'start-datetime': '2026-08-17T00:00:00Z',
+          'end-datetime': '2026-08-17T23:59:59Z',
+        },
         'contact-info': 'postmaster@example.invalid',
         'report-id': 'synthetic-tls-001',
         policies: [
@@ -347,6 +350,15 @@ describe('ingest decode boundary', () => {
     expect(
       disambiguateReport({
         bytes: encoder.encode(
+          new TextDecoder()
+            .decode(tls)
+            .replace('2026-08-17T00:00:00Z', '2026-02-30T00:00:00Z'),
+        ),
+      }).reportType,
+    ).toBe('unknown');
+    expect(
+      disambiguateReport({
+        bytes: encoder.encode(
           new TextDecoder().decode(tls).replace('Example', '<!DOCTYPE Example'),
         ),
       }).reportType,
@@ -356,7 +368,10 @@ describe('ingest decode boundary', () => {
         bytes: encoder.encode(
           JSON.stringify({
             'organization-name': 'Example',
-            'date-range': { begin: 1, end: 2 },
+            'date-range': {
+              'start-datetime': '2026-08-17T00:00:00Z',
+              'end-datetime': '2026-08-17T23:59:59Z',
+            },
             'contact-info': 'postmaster@example.invalid',
             policies: [],
           }),
