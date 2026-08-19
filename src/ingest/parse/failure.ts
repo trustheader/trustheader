@@ -20,7 +20,13 @@ const REQUIRED_FIELDS = [
   'user-agent',
   'version',
   'auth-failure',
-  'identity-alignment',
+] as const;
+
+const CONDITIONAL_RFC9991_FIELDS = [
+  'dkim-domain',
+  'dkim-identity',
+  'dkim-selector',
+  'spf-dns',
 ] as const;
 
 const ONCE_FIELDS = new Set([
@@ -381,7 +387,6 @@ function parseFeedbackFields(
       );
     }
   }
-
   const feedbackType = tokenValue(
     state,
     first(values, 'feedback-type'),
@@ -435,6 +440,28 @@ function parseFeedbackFields(
     state,
     first(values, 'identity-alignment'),
   );
+  if (first(values, 'identity-alignment') === null) {
+    preRfc9991Warning(state, 'identity-alignment');
+    for (const fieldName of CONDITIONAL_RFC9991_FIELDS) {
+      if (first(values, fieldName) === null) {
+        preRfc9991Warning(state, fieldName);
+      }
+    }
+  } else {
+    if (identityAlignment.includes('dkim')) {
+      for (const fieldName of CONDITIONAL_RFC9991_FIELDS.slice(0, 3)) {
+        if (first(values, fieldName) === null) {
+          preRfc9991Warning(state, fieldName);
+        }
+      }
+    }
+    if (
+      identityAlignment.includes('spf') &&
+      first(values, 'spf-dns') === null
+    ) {
+      preRfc9991Warning(state, 'spf-dns');
+    }
+  }
   const spfDns = values['spf-dns']?.map((value) => parseSpfDns(state, value));
   const arrivalDate = first(values, 'arrival-date');
   const receivedDate = first(values, 'received-date');
@@ -508,6 +535,16 @@ function parseFeedbackFields(
     fields: fieldsCopy,
     extensionFields,
   };
+}
+
+function preRfc9991Warning(state: FeedbackState, fieldName: string): void {
+  state.warnings.push(
+    warning(
+      'pre-rfc9991-field',
+      'An RFC 9991 feedback field is absent; the pre-RFC-9991 report was retained.',
+      `message/feedback-report/${fieldName}`,
+    ),
+  );
 }
 
 function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {

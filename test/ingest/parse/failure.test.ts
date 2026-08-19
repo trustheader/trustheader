@@ -233,6 +233,110 @@ describe('DMARC failure-report parser', () => {
     );
   });
 
+  it('accepts the pre-RFC-9991 field shape with explicit compatibility warnings', async () => {
+    const report = reportWithParts([
+      humanPart('Legacy failure report.'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Auth-Failure: dmarc',
+        ].join('\r\n'),
+      ),
+      headersPart('From: sender@example.invalid\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+
+    expect(result.ok).toBe(true);
+    expect(result.data).not.toBe(null);
+    expect(result.error).toBe(null);
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'pre-rfc9991-field',
+          path: 'message/feedback-report/identity-alignment',
+        }),
+        expect.objectContaining({
+          code: 'pre-rfc9991-field',
+          path: 'message/feedback-report/dkim-domain',
+        }),
+        expect.objectContaining({
+          code: 'pre-rfc9991-field',
+          path: 'message/feedback-report/dkim-identity',
+        }),
+        expect.objectContaining({
+          code: 'pre-rfc9991-field',
+          path: 'message/feedback-report/dkim-selector',
+        }),
+        expect.objectContaining({
+          code: 'pre-rfc9991-field',
+          path: 'message/feedback-report/spf-dns',
+        }),
+      ]),
+    );
+  });
+
+  it('still rejects a report missing an RFC 6591 required field', async () => {
+    const report = reportWithParts([
+      humanPart('Truncated failure report.'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Identity-Alignment: none',
+        ].join('\r\n'),
+      ),
+      headersPart('From: sender@example.invalid\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe(
+      'The machine-readable feedback part is malformed.',
+    );
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'missing-required-field',
+          path: 'message/feedback-report/auth-failure',
+        }),
+      ]),
+    );
+  });
+
+  it('applies RFC 9991 conditional-field warnings only to failed aligned mechanisms', async () => {
+    const report = reportWithParts([
+      humanPart('Modern failure report.'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Auth-Failure: dmarc',
+          'Identity-Alignment: dkim',
+        ].join('\r\n'),
+      ),
+      headersPart('From: sender@example.invalid\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+    const missingPaths = result.warnings
+      .filter((item) => item.code === 'pre-rfc9991-field')
+      .map((item) => item.path);
+
+    expect(result.ok).toBe(true);
+    expect(missingPaths).toEqual([
+      'message/feedback-report/dkim-domain',
+      'message/feedback-report/dkim-identity',
+      'message/feedback-report/dkim-selector',
+    ]);
+    expect(missingPaths).not.toContain('message/feedback-report/spf-dns');
+  });
+
   it('accepts the historic Received-Date alias when Arrival-Date is absent', async () => {
     const report = reportWithParts([
       humanPart('Human text.'),
