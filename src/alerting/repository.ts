@@ -104,6 +104,11 @@ export interface NewDigestedAlertEventRecord extends NewAlertEventRecord {
   readonly channelIds: readonly string[];
 }
 
+export interface NewImmediateAlertEventRecord extends NewAlertEventRecord {
+  readonly deliveryState: 'pending';
+  readonly channelIds: readonly string[];
+}
+
 export interface AlertRepository {
   listRules(tenantId: string): Promise<readonly AlertRuleRecord[]>;
   listHistory(
@@ -114,6 +119,10 @@ export interface AlertRepository {
     tenantId: string,
     event: NewAlertEventRecord,
   ): Promise<AlertHistoryEntry>;
+  createImmediateEvent(
+    tenantId: string,
+    event: NewImmediateAlertEventRecord,
+  ): Promise<AlertHistoryEntry>;
   createDigestedEvent(
     tenantId: string,
     event: NewDigestedAlertEventRecord,
@@ -121,12 +130,12 @@ export interface AlertRepository {
   lastEvaluatedAt(
     tenantId: string,
     ruleId: number,
-    policyDomain: string,
+    policyDomain: string | null,
   ): Promise<string | null>;
   markEvaluated(
     tenantId: string,
     ruleId: number,
-    policyDomain: string,
+    policyDomain: string | null,
     evaluatedAt: string,
   ): Promise<void>;
   appendAttempt(
@@ -184,7 +193,31 @@ export function createAlertRepository(
             event.tenant_id, event.id, event.alert_rule_id,
             rule.rule_type, event.event_key, event.domain, event.event_type,
             event.severity, event.detail, event.created_at,
-            event.delivered_at, event.delivery_state
+            event.delivered_at,
+            CASE
+              WHEN event.delivery_state = 'digested' THEN 'digested'
+              WHEN EXISTS (
+                SELECT 1 FROM alert_event_channel AS delivered
+                WHERE delivered.tenant_id = event.tenant_id
+                  AND delivered.event_id = event.id
+                  AND delivered.state = 'delivered'
+              ) THEN 'delivered'
+              WHEN EXISTS (
+                SELECT 1 FROM alert_event_channel AS pending
+                WHERE pending.tenant_id = event.tenant_id
+                  AND pending.event_id = event.id
+                  AND pending.state = 'pending'
+              ) THEN 'pending'
+              WHEN EXISTS (
+                SELECT 1 FROM alert_event_channel AS terminal
+                WHERE terminal.tenant_id = event.tenant_id
+                  AND terminal.event_id = event.id
+              ) THEN 'failed'
+              WHEN event.delivery_state IS NULL AND event.delivered_at IS NULL
+                THEN 'pending'
+              WHEN event.delivery_state IS NULL THEN 'delivered'
+              ELSE event.delivery_state
+            END AS delivery_state
           FROM alert_event AS event
           INNER JOIN alert_rule AS rule
             ON rule.tenant_id = event.tenant_id
@@ -282,6 +315,69 @@ export function createAlertRepository(
         attempts: [],
       };
     },
+    async createImmediateEvent(tenantId, event): Promise<AlertHistoryEntry> {
+      const tenant = requiredTenant(tenantId);
+      const input = validNewEvent(event);
+      const channelIds = uniqueChannelIds(event.channelIds);
+      const rule = await database.first({
+        sql: `
+          SELECT tenant_id, rule_type
+          FROM alert_rule
+          WHERE tenant_id = ? AND id = ?
+        `,
+        params: [tenant, input.ruleId],
+      });
+      if (rule === null) throw new Error('alert rule does not exist');
+      if (rule.tenant_id !== tenant || typeof rule.rule_type !== 'string') {
+        throw new Error('alert rule query crossed its tenant boundary');
+      }
+      const eventId = randomEventId();
+      const queries: AlertQuery[] = [
+        {
+          sql: `
+            INSERT INTO alert_event (
+              id, tenant_id, alert_rule_id, domain, event_type, severity,
+              detail, created_at, delivered_at, event_key, delivery_state,
+              claim_token
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'pending', ?)
+          `,
+          params: [
+            eventId,
+            tenant,
+            input.ruleId,
+            input.policyDomain,
+            input.eventType,
+            input.severity,
+            input.detail,
+            input.createdAt,
+            input.eventKey,
+            input.claimToken ?? null,
+          ],
+        },
+        ...channelIds.map((channelId): AlertQuery => ({
+          sql: `
+            INSERT INTO alert_event_channel (
+              tenant_id, event_id, channel_id, state, resolved_at
+            ) VALUES (?, ?, ?, 'pending', NULL)
+          `,
+          params: [tenant, eventId, channelId],
+        })),
+      ];
+      await database.batch(queries);
+      return {
+        eventId,
+        ruleId: input.ruleId,
+        ruleType: rule.rule_type,
+        eventKey: input.eventKey,
+        policyDomain: input.policyDomain,
+        eventType: input.eventType,
+        severity: input.severity,
+        detail: input.detail,
+        createdAt: input.createdAt,
+        deliveryState: 'pending',
+        attempts: [],
+      };
+    },
     async createDigestedEvent(tenantId, event): Promise<AlertHistoryEntry> {
       const tenant = requiredTenant(tenantId);
       const input = validNewEvent(event);
@@ -329,18 +425,16 @@ export function createAlertRepository(
               tenant_id, digest_id, channel_id, period_start, period_end,
               state
             )
-            SELECT ?, ?, ?, ?, ?, 'pending'
+            SELECT ?, ?, ?, ?, NULL, 'open'
             WHERE NOT EXISTS (
               SELECT 1 FROM alert_digest
-              WHERE tenant_id = ? AND channel_id = ? AND state = 'pending'
-                AND period_end = period_start
+              WHERE tenant_id = ? AND channel_id = ? AND state = 'open'
             )
           `,
           params: [
             tenant,
             crypto.randomUUID(),
             channelId,
-            input.createdAt,
             input.createdAt,
             tenant,
             channelId,
@@ -353,8 +447,7 @@ export function createAlertRepository(
             ) VALUES (
               ?,
               (SELECT digest_id FROM alert_digest
-               WHERE tenant_id = ? AND channel_id = ? AND state = 'pending'
-                 AND period_end = period_start
+               WHERE tenant_id = ? AND channel_id = ? AND state = 'open'
                ORDER BY period_start, digest_id LIMIT 1),
               ?, ?
             )
@@ -384,9 +477,15 @@ export function createAlertRepository(
         sql: `
           SELECT tenant_id, last_evaluated_at
           FROM alert_rule_evaluation
-          WHERE tenant_id = ? AND alert_rule_id = ? AND domain = ?
+          WHERE tenant_id = ? AND alert_rule_id = ?
+            AND scope_kind = ? AND domain IS ?
         `,
-        params: [tenant, ruleId, policyDomain],
+        params: [
+          tenant,
+          ruleId,
+          policyDomain === null ? 'tenant' : 'domain',
+          policyDomain,
+        ],
       });
       if (row === null) return null;
       if (
@@ -404,49 +503,85 @@ export function createAlertRepository(
       if (evaluatedAt.trim() === '') {
         throw new Error('alert evaluation timestamp is invalid');
       }
-      const row = await database.first({
+      const scopeKind = policyDomain === null ? 'tenant' : 'domain';
+      const updated = await database.first({
         sql: `
-          INSERT INTO alert_rule_evaluation (
-            tenant_id, alert_rule_id, domain, last_evaluated_at
-          ) VALUES (?, ?, ?, ?)
-          ON CONFLICT (tenant_id, alert_rule_id, domain) DO UPDATE SET
-            last_evaluated_at = excluded.last_evaluated_at
+          UPDATE alert_rule_evaluation
+          SET last_evaluated_at = ?5
+          WHERE tenant_id = ?1 AND alert_rule_id = ?2
+            AND scope_kind = ?3 AND domain IS ?4
           RETURNING tenant_id
         `,
-        params: [tenant, ruleId, policyDomain, evaluatedAt],
+        params: [tenant, ruleId, scopeKind, policyDomain, evaluatedAt],
       });
-      if (row?.tenant_id !== tenant) {
+      if (updated?.tenant_id === tenant) return;
+      const inserted = await database.first({
+        sql: `
+          INSERT INTO alert_rule_evaluation (
+            tenant_id, alert_rule_id, scope_kind, domain, last_evaluated_at
+          ) VALUES (?, ?, ?, ?, ?)
+          RETURNING tenant_id
+        `,
+        params: [tenant, ruleId, scopeKind, policyDomain, evaluatedAt],
+      });
+      if (inserted?.tenant_id !== tenant) {
         throw new Error('alert evaluation write crossed its tenant boundary');
       }
     },
     async appendAttempt(tenantId, attempt): Promise<AlertDeliveryAttempt> {
       const tenant = requiredTenant(tenantId);
       validNewAttempt(attempt);
-      const row = await database.first({
-        sql: `
-          INSERT INTO alert_delivery_attempt (
-            tenant_id, attempt_id, event_id, digest_id, channel_id,
-            attempt_number, at, outcome, status_code, detail
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          RETURNING
-            tenant_id, attempt_id, event_id, digest_id, channel_id,
-            attempt_number, at, outcome, status_code, detail
-        `,
-        params: [
-          tenant,
-          attempt.attemptId,
-          attempt.eventId,
-          attempt.digestId,
-          attempt.channelId,
-          attempt.attemptNumber,
-          attempt.at,
-          attempt.outcome,
-          attempt.statusCode,
-          attempt.detail,
-        ],
-      });
-      if (row === null) throw new Error('alert attempt insert returned no row');
-      return attemptFromRow(row, tenant);
+      const queries: AlertQuery[] = [
+        {
+          sql: `
+            INSERT INTO alert_delivery_attempt (
+              tenant_id, attempt_id, event_id, digest_id, channel_id,
+              attempt_number, at, outcome, status_code, detail
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+          params: [
+            tenant,
+            attempt.attemptId,
+            attempt.eventId,
+            attempt.digestId,
+            attempt.channelId,
+            attempt.attemptNumber,
+            attempt.at,
+            attempt.outcome,
+            attempt.statusCode,
+            attempt.detail,
+          ],
+        },
+      ];
+      if (attempt.eventId !== null) {
+        queries.push({
+          sql: `
+            UPDATE alert_event_channel
+            SET state = CASE
+                  WHEN ?5 = 'delivered' THEN 'delivered'
+                  WHEN ?5 = 'permanent-failure' THEN 'permanently-failed'
+                  WHEN ?4 >= 3 THEN 'exhausted'
+                  ELSE 'pending'
+                END,
+                resolved_at = CASE
+                  WHEN ?5 = 'delivered' OR ?5 = 'permanent-failure' OR ?4 >= 3
+                    THEN ?6
+                  ELSE NULL
+                END
+            WHERE tenant_id = ?1 AND event_id = ?2 AND channel_id = ?3
+          `,
+          params: [
+            tenant,
+            attempt.eventId,
+            attempt.channelId,
+            attempt.attemptNumber,
+            attempt.outcome,
+            attempt.at,
+          ],
+        });
+      }
+      await database.batch(queries);
+      return attempt;
     },
     async setEventDeliveryState(tenantId, eventId, state, at): Promise<void> {
       const tenant = requiredTenant(tenantId);
@@ -461,9 +596,17 @@ export function createAlertRepository(
       const row = await database.first({
         sql: `
           UPDATE alert_event
-          SET
-            delivery_state = ?2,
-            delivered_at = CASE WHEN ?2 = 'delivered' THEN ?3 ELSE NULL END
+          SET delivery_state = CASE
+                WHEN ?2 = 'delivered' THEN 'delivered'
+                WHEN EXISTS (
+                  SELECT 1 FROM alert_event_channel AS obligation
+                  WHERE obligation.tenant_id = alert_event.tenant_id
+                    AND obligation.event_id = alert_event.id
+                    AND obligation.state = 'pending'
+                ) THEN delivery_state
+                ELSE ?2
+              END,
+              delivered_at = CASE WHEN ?2 = 'delivered' THEN ?3 ELSE NULL END
           WHERE tenant_id = ?1 AND id = ?4
           RETURNING id
         `,
@@ -509,11 +652,11 @@ function validNewEvent(event: NewAlertEventRecord): NewAlertEventRecord {
   return event;
 }
 
-function validEvaluationKey(ruleId: number, policyDomain: string): void {
+function validEvaluationKey(ruleId: number, policyDomain: string | null): void {
   if (
     !Number.isSafeInteger(ruleId) ||
     ruleId <= 0 ||
-    !isPolicyDomain(policyDomain)
+    (policyDomain !== null && !isPolicyDomain(policyDomain))
   ) {
     throw new Error('alert evaluation key is invalid');
   }

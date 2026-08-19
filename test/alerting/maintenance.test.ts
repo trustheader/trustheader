@@ -128,6 +128,107 @@ it('reconciles a persisted successful attempt after a parent-state crash', async
   ]);
 });
 
+it('recovers a persisted obligation with no attempts after a dispatch crash', async () => {
+  const operations: string[] = [];
+  const processor = new AlertMaintenanceProcessor({
+    store: eventStore(
+      {
+        ...retryWork(),
+        attemptNumber: 1,
+        lastAttemptAt: null,
+        lastOutcome: null,
+      },
+      operations,
+    ),
+    coordinator: {
+      confirmEvent(key, token) {
+        operations.push(`confirm:${key}:${token}`);
+        return Promise.resolve(true);
+      },
+      scheduleNextRun: () => Promise.resolve(),
+    },
+    eventDelivery: {
+      deliver(channelId) {
+        operations.push(`deliver:${channelId}`);
+        return Promise.resolve({
+          outcome: 'delivered',
+          statusCode: 204,
+          detail: null,
+        });
+      },
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date('2026-08-19T10:00:05.000Z'),
+    id: () => 'attempt-1',
+  });
+
+  await processor.processEventRetries('default');
+
+  expect(operations).toEqual([
+    'deliver:webhook-primary',
+    'attempt:1:delivered',
+    'state:delivered',
+    'confirm:event-key:claim-token',
+  ]);
+});
+
+it('does not let a missing retry timestamp block the remaining obligation', async () => {
+  const operations: string[] = [];
+  const processor = new AlertMaintenanceProcessor({
+    store: eventStore(
+      {
+        ...retryWork(),
+        lastAttemptAt: null,
+        lastOutcome: 'retryable-failure',
+      },
+      operations,
+    ),
+    coordinator: {
+      confirmEvent: () => Promise.resolve(true),
+      scheduleNextRun: () => Promise.resolve(),
+    },
+    eventDelivery: {
+      deliver: () =>
+        Promise.resolve({
+          outcome: 'permanent-failure',
+          statusCode: 400,
+          detail: null,
+        }),
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date('2026-08-19T10:00:05.000Z'),
+    id: () => 'attempt-2',
+  });
+
+  await processor.processEventRetries('default');
+
+  expect(operations).toEqual(['attempt:2:permanent-failure', 'state:failed']);
+});
+
+it('reschedules without starting another obligation when the chunk deadline is reached', async () => {
+  const operations: string[] = [];
+  const now = Date.parse('2026-08-19T10:00:05.000Z');
+  const processor = new AlertMaintenanceProcessor({
+    store: eventStore(retryWork(), operations),
+    coordinator: {
+      confirmEvent: () => Promise.reject(new Error('must not confirm')),
+      scheduleNextRun(_kind, at) {
+        operations.push(`schedule:${String(at)}`);
+        return Promise.resolve();
+      },
+    },
+    eventDelivery: {
+      deliver: () => Promise.reject(new Error('must not deliver')),
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date(now),
+  });
+
+  await processor.processEventRetries('default', { deadlineAt: now + 500 });
+
+  expect(operations).toEqual([`schedule:${String(now)}`]);
+});
+
 it('freezes a digest once, retries it as a whole, then carries its members', async () => {
   let now = Date.parse('2026-08-19T11:00:00.000Z');
   const operations: string[] = [];
@@ -272,6 +373,7 @@ function eventStore(
               ...initial,
               attemptNumber: attempt.attemptNumber + 1,
               lastAttemptAt: attempt.at,
+              lastOutcome: attempt.outcome,
             }
           : null;
       return Promise.resolve();

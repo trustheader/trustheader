@@ -92,11 +92,11 @@ export interface RunState {
 export interface AlertEvent {
   tenantId: string;
   alertRuleId: number;
-  domain: string;
+  domain: string | null;
   eventType: string;
   severity: AlertSeverity;
   detail: string | null;
-  eventKey: string;
+  eventKey: string | null;
   createdAt: string;
 }
 
@@ -291,7 +291,7 @@ export interface AlertRuleRow extends TenantScopedRow {
 export interface AlertEventRow extends TenantScopedRow {
   id: number;
   alert_rule_id: number;
-  domain: string;
+  domain: string | null;
   event_type: string;
   severity: 'critical' | 'warn' | 'info';
   detail: string | null;

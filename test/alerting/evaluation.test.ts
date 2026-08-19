@@ -150,6 +150,39 @@ describe('alert evaluation engine', () => {
     ]);
     expect(dispatch).not.toHaveBeenCalled();
   });
+
+  it('persists tenant-wide cadence independently from domain cadence', async () => {
+    const store = evaluationStore([rule(1, 'tenant-health')]);
+    const evaluate = vi.fn(() => Promise.resolve(null));
+    const engine = new AlertEvaluationEngine({
+      store,
+      dispatcher: { dispatch: vi.fn() },
+      evaluators: [
+        {
+          ruleType: 'tenant-health',
+          scopeKind: 'tenant',
+          evaluate,
+        },
+      ],
+      now: () => now,
+    });
+
+    for (let run = 0; run < 2; run += 1) {
+      await engine.evaluate({
+        tenantId: 'default',
+        policyDomains: [null],
+        deadlineAt: now.getTime() + 60_000,
+      });
+    }
+
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    expect(store.markEvaluated.mock.calls).toContainEqual([
+      'default',
+      1,
+      null,
+      now.toISOString(),
+    ]);
+  });
 });
 
 function rule(
@@ -190,7 +223,7 @@ function evaluationStore(
   const markEvaluated = vi.fn<AlertEvaluationStore['markEvaluated']>(
     (tenantId, ruleId, policyDomain, evaluatedAt) => {
       evaluated.set(
-        `${tenantId}:${String(ruleId)}:${policyDomain}`,
+        `${tenantId}:${String(ruleId)}:${policyDomain ?? 'tenant'}`,
         evaluatedAt,
       );
       return Promise.resolve();
@@ -200,7 +233,9 @@ function evaluationStore(
     listRules: () => Promise.resolve(rules),
     lastEvaluatedAt(tenantId, ruleId, policyDomain) {
       return Promise.resolve(
-        evaluated.get(`${tenantId}:${String(ruleId)}:${policyDomain}`) ?? null,
+        evaluated.get(
+          `${tenantId}:${String(ruleId)}:${policyDomain ?? 'tenant'}`,
+        ) ?? null,
       );
     },
     markEvaluated,

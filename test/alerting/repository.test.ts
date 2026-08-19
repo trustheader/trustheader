@@ -294,14 +294,14 @@ describe('alert repository', () => {
         {
           channel_id: 'email-primary',
           period_start: '2026-08-19T06:00:00.000Z',
-          period_end: '2026-08-19T06:00:00.000Z',
-          state: 'pending',
+          period_end: null,
+          state: 'open',
         },
         {
           channel_id: 'webhook-primary',
           period_start: '2026-08-19T06:00:00.000Z',
-          period_end: '2026-08-19T06:00:00.000Z',
-          state: 'pending',
+          period_end: null,
+          state: 'open',
         },
       ]);
       expect(
@@ -380,7 +380,7 @@ describe('alert repository', () => {
           .prepare(
             `SELECT COUNT(*) AS count FROM alert_digest
              WHERE tenant_id = 'default' AND channel_id = 'email-primary'
-               AND state = 'pending' AND period_end = period_start`,
+               AND state = 'open' AND period_end IS NULL`,
           )
           .get(),
       ).toEqual({ count: 1 });

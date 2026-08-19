@@ -175,6 +175,7 @@ async function enqueueScheduledAssessments(
   for (const row of result.results) {
     await coordinator.enqueueSubject('assessment', row.domain);
   }
+  await coordinator.scheduleNextRun('alert-evaluation', Date.now());
 }
 
 function logReferenceDataRefresh(

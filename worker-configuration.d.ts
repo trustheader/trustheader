@@ -53,6 +53,7 @@ declare namespace Cloudflare {
 		MAX_DECOMPRESSED_BYTES: string;
 		DNS_RESOLVER_PRIMARY: string;
 		DNS_RESOLVER_SECONDARY: string;
+		NOTIFICATION_FROM_ADDRESS?: string;
 		TENANT_COORDINATOR: DurableObjectNamespace /* TenantCoordinator */;
 	}
 	interface AppEnv {

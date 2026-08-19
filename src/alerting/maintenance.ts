@@ -17,8 +17,8 @@ export interface RetryableEventChannel {
   readonly request: AlertDispatchRequest;
   readonly channelId: string;
   readonly attemptNumber: number;
-  readonly lastAttemptAt: string;
-  readonly lastOutcome: AlertAttemptOutcome;
+  readonly lastAttemptAt: string | null;
+  readonly lastOutcome: AlertAttemptOutcome | null;
   readonly anotherChannelDelivered: boolean;
 }
 
@@ -30,6 +30,12 @@ export interface PendingAlertDigest {
   readonly attemptNumber: number;
   readonly lastAttemptAt: string | null;
   readonly lastOutcome: AlertAttemptOutcome | null;
+}
+
+export interface OpenAlertDigest {
+  readonly digestId: string;
+  readonly channelId: string;
+  readonly periodStart: string;
 }
 
 export interface AlertDigestMember {
@@ -50,6 +56,10 @@ export interface AlertMaintenanceStore {
   listEventDeliveryObligations(
     tenantId: string,
   ): Promise<readonly RetryableEventChannel[]>;
+  listOpenDigests?(
+    tenantId: string,
+    frozenSince: string,
+  ): Promise<readonly OpenAlertDigest[]>;
   listPendingDigests(tenantId: string): Promise<readonly PendingAlertDigest[]>;
   freezeDigest(
     tenantId: string,
@@ -131,7 +141,10 @@ export class AlertMaintenanceProcessor {
     this.#id = options.id ?? (() => crypto.randomUUID());
   }
 
-  async processEventRetries(tenantId: string): Promise<void> {
+  async processEventRetries(
+    tenantId: string,
+    options: { readonly deadlineAt?: number } = {},
+  ): Promise<void> {
     const work = await this.#store.listEventDeliveryObligations(tenantId);
     const byEvent = groupByEvent(work);
     let nextRunAt: number | null = null;
@@ -143,16 +156,33 @@ export class AlertMaintenanceProcessor {
       );
       let retryable = false;
       for (const obligation of obligations) {
-        if (obligation.lastOutcome !== 'retryable-failure') continue;
-        if (obligation.attemptNumber > MAX_ATTEMPTS) continue;
-        const readyAt =
-          Date.parse(obligation.lastAttemptAt) +
-          retryDelayMs(obligation.attemptNumber - 1);
-        const now = this.#now();
-        if (now.getTime() < readyAt) {
-          retryable = true;
-          nextRunAt = earliest(nextRunAt, readyAt);
+        if (deadlineReached(this.#now(), options.deadlineAt)) {
+          await this.#coordinator.scheduleNextRun(
+            'alert-evaluation',
+            this.#now().getTime(),
+          );
+          return;
+        }
+        if (
+          obligation.lastOutcome === 'delivered' ||
+          obligation.lastOutcome === 'permanent-failure'
+        ) {
           continue;
+        }
+        if (obligation.attemptNumber > MAX_ATTEMPTS) continue;
+        const now = this.#now();
+        if (obligation.lastOutcome === 'retryable-failure') {
+          const lastAttemptAt = obligation.lastAttemptAt;
+          if (lastAttemptAt !== null) {
+            const readyAt =
+              Date.parse(lastAttemptAt) +
+              retryDelayMs(obligation.attemptNumber - 1);
+            if (Number.isFinite(readyAt) && now.getTime() < readyAt) {
+              retryable = true;
+              nextRunAt = earliest(nextRunAt, readyAt);
+              continue;
+            }
+          }
         }
         const result = await safeDeliver(() =>
           this.#eventDelivery.deliver(obligation.channelId, obligation.request),
@@ -205,10 +235,55 @@ export class AlertMaintenanceProcessor {
     }
   }
 
-  async processDigests(tenantId: string): Promise<void> {
-    const pending = await this.#store.listPendingDigests(tenantId);
+  async processDigests(
+    tenantId: string,
+    options: {
+      readonly freezeOpen?: boolean;
+      readonly deadlineAt?: number;
+    } = {},
+  ): Promise<void> {
+    const pending = [...(await this.#store.listPendingDigests(tenantId))];
+    const alreadyFrozen = new Set<string>();
+    if (options.freezeOpen && this.#store.listOpenDigests !== undefined) {
+      const frozenAt = this.#now().toISOString();
+      const frozenSince = startOfUtcDay(this.#now()).toISOString();
+      for (const open of await this.#store.listOpenDigests(
+        tenantId,
+        frozenSince,
+      )) {
+        if (deadlineReached(this.#now(), options.deadlineAt)) {
+          await this.#coordinator.scheduleNextRun(
+            'alert-evaluation',
+            this.#now().getTime(),
+          );
+          return;
+        }
+        const frozen = await this.#store.freezeDigest(
+          tenantId,
+          open.digestId,
+          frozenAt,
+        );
+        alreadyFrozen.add(frozen.digestId);
+        pending.push({
+          digestId: frozen.digestId,
+          channelId: frozen.channelId,
+          periodStart: frozen.periodStart,
+          periodEnd: frozen.periodEnd,
+          attemptNumber: 0,
+          lastAttemptAt: null,
+          lastOutcome: null,
+        });
+      }
+    }
     let nextRunAt: number | null = null;
     for (const candidate of pending) {
+      if (deadlineReached(this.#now(), options.deadlineAt)) {
+        await this.#coordinator.scheduleNextRun(
+          'alert-evaluation',
+          this.#now().getTime(),
+        );
+        return;
+      }
       const now = this.#now();
       if (candidate.lastOutcome === 'delivered') {
         await this.#store.setDigestDelivered(tenantId, candidate.digestId);
@@ -239,7 +314,8 @@ export class AlertMaintenanceProcessor {
       }
       const digest =
         candidate.periodEnd === candidate.periodStart &&
-        candidate.attemptNumber === 0
+        candidate.attemptNumber === 0 &&
+        !alreadyFrozen.has(candidate.digestId)
           ? await this.#store.freezeDigest(
               tenantId,
               candidate.digestId,
@@ -321,31 +397,28 @@ export function createD1AlertMaintenanceStore(
             END AS delivery_state,
             event.alert_rule_id, event.domain,
             event.event_type, event.severity, event.detail, rule.rule_type,
-            rule.config_json, latest.channel_id, latest.attempt_number,
+            rule.config_json, obligation.channel_id,
+            COALESCE(latest.attempt_number, 0) + 1 AS attempt_number,
             latest.at, latest.outcome,
             EXISTS (
-              SELECT 1 FROM latest AS delivered
-              WHERE delivered.event_id = event.id
-                AND delivered.outcome = 'delivered'
+              SELECT 1 FROM alert_event_channel AS delivered
+              WHERE delivered.tenant_id = event.tenant_id
+                AND delivered.event_id = event.id
+                AND delivered.state = 'delivered'
             ) AS another_channel_delivered
-          FROM alert_event AS event
+          FROM alert_event_channel AS obligation
+          INNER JOIN alert_event AS event
+            ON event.tenant_id = obligation.tenant_id
+           AND event.id = obligation.event_id
           INNER JOIN alert_rule AS rule
             ON rule.tenant_id = event.tenant_id
            AND rule.id = event.alert_rule_id
-          INNER JOIN latest ON latest.event_id = event.id
+          LEFT JOIN latest
+            ON latest.event_id = event.id
+           AND latest.channel_id = obligation.channel_id
           WHERE event.tenant_id = ?
-            AND (
-              event.delivery_state = 'pending'
-              OR (event.delivery_state IS NULL AND event.delivered_at IS NULL)
-              OR (
-                (event.delivery_state = 'delivered'
-                 OR (event.delivery_state IS NULL
-                     AND event.delivered_at IS NOT NULL))
-                AND latest.outcome = 'retryable-failure'
-                AND latest.attempt_number < 3
-              )
-            )
-          ORDER BY event.id, latest.channel_id
+            AND obligation.state = 'pending'
+          ORDER BY event.id, obligation.channel_id
         `,
         params: [tenant, tenant],
       });
@@ -378,37 +451,57 @@ export function createD1AlertMaintenanceStore(
       });
       return rows.map((row) => pendingDigestFromRow(row, tenant));
     },
+    async listOpenDigests(tenantId, frozenSince) {
+      const tenant = requiredTenant(tenantId);
+      const since = validTimestamp(frozenSince, 'digest freeze boundary');
+      const rows = await database.all({
+        sql: `
+          SELECT open.tenant_id, open.digest_id, open.channel_id,
+                 open.period_start
+          FROM alert_digest AS open
+          WHERE open.tenant_id = ? AND open.state = 'open'
+            AND NOT EXISTS (
+              SELECT 1 FROM alert_digest AS frozen
+              WHERE frozen.tenant_id = open.tenant_id
+                AND frozen.channel_id = open.channel_id
+                AND frozen.state != 'open'
+                AND frozen.period_end >= ?
+            )
+          ORDER BY open.period_start, open.channel_id, open.digest_id
+        `,
+        params: [tenant, since],
+      });
+      return rows.map((row) => openDigestFromRow(row, tenant));
+    },
     async freezeDigest(tenantId, digestId, periodEnd) {
       const tenant = requiredTenant(tenantId);
       const id = requiredValue(digestId, 'digest id');
       const at = validTimestamp(periodEnd, 'digest period end');
-      const row = await database.first({
-        sql: `
+      const result = await database.batch([
+        {
+          sql: `
           UPDATE alert_digest
-          SET period_start = COALESCE(
-                (SELECT delivered.period_end
-                 FROM alert_digest AS delivered
-                 WHERE delivered.tenant_id = ?1
-                   AND delivered.channel_id = alert_digest.channel_id
-                   AND delivered.state = 'delivered'
-                 ORDER BY delivered.period_end DESC LIMIT 1),
-                (SELECT MIN(event.created_at)
-                 FROM alert_digest_member AS member
-                 INNER JOIN alert_event AS event
-                   ON event.tenant_id = member.tenant_id
-                  AND event.id = member.event_id
-                 WHERE member.tenant_id = ?1
-                   AND member.digest_id = ?2),
-                period_start
-              ),
-              period_end = ?3
-          WHERE tenant_id = ?1 AND digest_id = ?2 AND state = 'pending'
-            AND period_end = period_start
+          SET state = 'pending', period_end = ?
+          WHERE tenant_id = ? AND digest_id = ? AND state = 'open'
           RETURNING tenant_id, digest_id, channel_id, period_start, period_end
         `,
-        params: [tenant, id, at],
-      });
-      if (row === null) throw new Error('pending open digest not found');
+          params: [at, tenant, id],
+        },
+        {
+          sql: `
+            INSERT INTO alert_digest (
+              tenant_id, digest_id, channel_id, period_start, period_end, state
+            )
+            SELECT tenant_id, ?, channel_id, ?, NULL, 'open'
+            FROM alert_digest
+            WHERE tenant_id = ? AND digest_id = ? AND state = 'pending'
+              AND period_end = ?
+          `,
+          params: [crypto.randomUUID(), at, tenant, id, at],
+        },
+      ]);
+      const row = result[0]?.[0] ?? null;
+      if (row === null) throw new Error('open digest not found');
       return loadFrozenDigest(database, tenant, digestBaseFromRow(row, tenant));
     },
     async loadDigest(tenantId, digestId) {
@@ -427,30 +520,56 @@ export function createD1AlertMaintenanceStore(
     },
     async appendAttempt(tenantId, attempt) {
       const tenant = requiredTenant(tenantId);
-      const row = await database.first({
-        sql: `
-          INSERT INTO alert_delivery_attempt (
-            tenant_id, attempt_id, event_id, digest_id, channel_id,
-            attempt_number, at, outcome, status_code, detail
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          RETURNING tenant_id
-        `,
-        params: [
-          tenant,
-          attempt.attemptId,
-          attempt.eventId,
-          attempt.digestId,
-          attempt.channelId,
-          attempt.attemptNumber,
-          attempt.at,
-          attempt.outcome,
-          attempt.statusCode,
-          attempt.detail,
-        ],
-      });
-      if (row?.tenant_id !== tenant) {
-        throw new Error('alert attempt write crossed its tenant boundary');
+      const queries: AlertQuery[] = [
+        {
+          sql: `
+            INSERT INTO alert_delivery_attempt (
+              tenant_id, attempt_id, event_id, digest_id, channel_id,
+              attempt_number, at, outcome, status_code, detail
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+          params: [
+            tenant,
+            attempt.attemptId,
+            attempt.eventId,
+            attempt.digestId,
+            attempt.channelId,
+            attempt.attemptNumber,
+            attempt.at,
+            attempt.outcome,
+            attempt.statusCode,
+            attempt.detail,
+          ],
+        },
+      ];
+      if (attempt.eventId !== null) {
+        queries.push({
+          sql: `
+            UPDATE alert_event_channel
+            SET state = CASE
+                  WHEN ?5 = 'delivered' THEN 'delivered'
+                  WHEN ?5 = 'permanent-failure' THEN 'permanently-failed'
+                  WHEN ?4 >= 3 THEN 'exhausted'
+                  ELSE 'pending'
+                END,
+                resolved_at = CASE
+                  WHEN ?5 = 'delivered' OR ?5 = 'permanent-failure' OR ?4 >= 3
+                    THEN ?6
+                  ELSE NULL
+                END
+            WHERE tenant_id = ?1 AND event_id = ?2 AND channel_id = ?3
+          `,
+          params: [
+            tenant,
+            attempt.eventId,
+            attempt.channelId,
+            attempt.attemptNumber,
+            attempt.outcome,
+            attempt.at,
+          ],
+        });
       }
+      await database.batch(queries);
     },
     async setEventDeliveryState(tenantId, eventId, state, at) {
       const tenant = requiredTenant(tenantId);
@@ -484,11 +603,10 @@ export function createD1AlertMaintenanceStore(
       if (row?.tenant_id !== tenant)
         throw new Error('pending digest not found');
     },
-    async failDigestAndCarryForward(tenantId, digestId, nextDigestId) {
+    async failDigestAndCarryForward(tenantId, digestId) {
       const tenant = requiredTenant(tenantId);
       const failedId = requiredValue(digestId, 'digest id');
-      const nextId = requiredValue(nextDigestId, 'next digest id');
-      const queries: AlertQuery[] = [
+      const results = await database.batch([
         {
           sql: `
             UPDATE alert_digest SET state = 'failed'
@@ -499,121 +617,24 @@ export function createD1AlertMaintenanceStore(
         },
         {
           sql: `
-            INSERT INTO alert_digest (
-              tenant_id, digest_id, channel_id, period_start, period_end, state
-            )
-            SELECT failed.tenant_id, ?, failed.channel_id,
-                   COALESCE(
-                     (SELECT delivered.period_end
-                      FROM alert_digest AS delivered
-                      WHERE delivered.tenant_id = failed.tenant_id
-                        AND delivered.channel_id = failed.channel_id
-                        AND delivered.state = 'delivered'
-                      ORDER BY delivered.period_end DESC LIMIT 1),
-                     (SELECT MIN(event.created_at)
-                      FROM alert_digest_member AS member
-                      INNER JOIN alert_event AS event
-                        ON event.tenant_id = member.tenant_id
-                       AND event.id = member.event_id
-                      WHERE member.tenant_id = failed.tenant_id
-                        AND member.digest_id = failed.digest_id)
-                   ) AS period_start,
-                   COALESCE(
-                     (SELECT delivered.period_end
-                      FROM alert_digest AS delivered
-                      WHERE delivered.tenant_id = failed.tenant_id
-                        AND delivered.channel_id = failed.channel_id
-                        AND delivered.state = 'delivered'
-                      ORDER BY delivered.period_end DESC LIMIT 1),
-                     (SELECT MIN(event.created_at)
-                      FROM alert_digest_member AS member
-                      INNER JOIN alert_event AS event
-                        ON event.tenant_id = member.tenant_id
-                       AND event.id = member.event_id
-                      WHERE member.tenant_id = failed.tenant_id
-                        AND member.digest_id = failed.digest_id)
-                   ) AS period_end,
-                   'pending'
-            FROM alert_digest AS failed
-            WHERE failed.tenant_id = ? AND failed.digest_id = ?
-              AND failed.state = 'failed'
-              AND NOT EXISTS (
-                SELECT 1 FROM alert_digest AS open
-                WHERE open.tenant_id = failed.tenant_id
-                  AND open.channel_id = failed.channel_id
-                  AND open.state = 'pending'
-                  AND open.period_end = open.period_start
-              )
-          `,
-          params: [nextId, tenant, failedId],
-        },
-        {
-          sql: `
             INSERT INTO alert_digest_member (
               tenant_id, digest_id, event_id, channel_id
             )
-            SELECT member.tenant_id,
-                   COALESCE(
-                     (SELECT open.digest_id
-                      FROM alert_digest AS open
-                      WHERE open.tenant_id = member.tenant_id
-                        AND open.channel_id = member.channel_id
-                        AND open.state = 'pending'
-                        AND open.period_end = open.period_start
-                      ORDER BY open.period_start, open.digest_id LIMIT 1),
-                     ?
-                   ),
+            SELECT member.tenant_id, open.digest_id,
                    member.event_id, member.channel_id
             FROM alert_digest_member AS member
+            INNER JOIN alert_digest AS failed
+              ON failed.tenant_id = member.tenant_id
+             AND failed.digest_id = member.digest_id
+            INNER JOIN alert_digest AS open
+              ON open.tenant_id = failed.tenant_id
+             AND open.channel_id = failed.channel_id
+             AND open.state = 'open'
             WHERE member.tenant_id = ? AND member.digest_id = ?
           `,
-          params: [nextId, tenant, failedId],
+          params: [tenant, failedId],
         },
-        {
-          sql: `
-            UPDATE alert_digest
-            SET period_start = COALESCE(
-                  (SELECT delivered.period_end
-                   FROM alert_digest AS delivered
-                   WHERE delivered.tenant_id = alert_digest.tenant_id
-                     AND delivered.channel_id = alert_digest.channel_id
-                     AND delivered.state = 'delivered'
-                   ORDER BY delivered.period_end DESC LIMIT 1),
-                  (SELECT MIN(event.created_at)
-                   FROM alert_digest_member AS member
-                   INNER JOIN alert_event AS event
-                     ON event.tenant_id = member.tenant_id
-                    AND event.id = member.event_id
-                   WHERE member.tenant_id = alert_digest.tenant_id
-                     AND member.digest_id = alert_digest.digest_id)
-                ),
-                period_end = COALESCE(
-                  (SELECT delivered.period_end
-                   FROM alert_digest AS delivered
-                   WHERE delivered.tenant_id = alert_digest.tenant_id
-                     AND delivered.channel_id = alert_digest.channel_id
-                     AND delivered.state = 'delivered'
-                   ORDER BY delivered.period_end DESC LIMIT 1),
-                  (SELECT MIN(event.created_at)
-                   FROM alert_digest_member AS member
-                   INNER JOIN alert_event AS event
-                     ON event.tenant_id = member.tenant_id
-                    AND event.id = member.event_id
-                   WHERE member.tenant_id = alert_digest.tenant_id
-                     AND member.digest_id = alert_digest.digest_id)
-                )
-            WHERE tenant_id = ?
-              AND state = 'pending'
-              AND period_end = period_start
-              AND channel_id = (
-                SELECT channel_id FROM alert_digest
-                WHERE tenant_id = ? AND digest_id = ?
-              )
-          `,
-          params: [tenant, tenant, failedId],
-        },
-      ];
-      const results = await database.batch(queries);
+      ]);
       if (results[0]?.[0]?.tenant_id !== tenant) {
         throw new Error('pending digest not found');
       }
@@ -666,8 +687,8 @@ function retryableEventFromRow(
     typeof row.config_json !== 'string' ||
     typeof row.channel_id !== 'string' ||
     !positiveInteger(row.attempt_number) ||
-    typeof row.at !== 'string' ||
-    !attemptOutcome(row.outcome) ||
+    !nullableString(row.at) ||
+    !nullableAttemptOutcome(row.outcome) ||
     (row.another_channel_delivered !== 0 && row.another_channel_delivered !== 1)
   ) {
     throw new Error('retryable alert query returned an invalid row');
@@ -699,7 +720,7 @@ function retryableEventFromRow(
       dedupeWindowSeconds,
     },
     channelId: row.channel_id,
-    attemptNumber: row.attempt_number + 1,
+    attemptNumber: row.attempt_number,
     lastAttemptAt: row.at,
     lastOutcome: row.outcome,
     anotherChannelDelivered: row.another_channel_delivered === 1,
@@ -732,6 +753,25 @@ function pendingDigestFromRow(
     attemptNumber: row.attempt_number,
     lastAttemptAt: row.at,
     lastOutcome: row.outcome,
+  };
+}
+
+function openDigestFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): OpenAlertDigest {
+  if (
+    row.tenant_id !== tenantId ||
+    typeof row.digest_id !== 'string' ||
+    typeof row.channel_id !== 'string' ||
+    typeof row.period_start !== 'string'
+  ) {
+    throw new Error('open digest query returned an invalid row');
+  }
+  return {
+    digestId: row.digest_id,
+    channelId: row.channel_id,
+    periodStart: row.period_start,
   };
 }
 
@@ -859,8 +899,14 @@ function nullableAttemptOutcome(
   );
 }
 
-function attemptOutcome(value: unknown): value is AlertAttemptOutcome {
-  return value !== null && nullableAttemptOutcome(value);
+function deadlineReached(now: Date, deadlineAt: number | undefined): boolean {
+  return deadlineAt !== undefined && now.getTime() >= deadlineAt - 1_000;
+}
+
+function startOfUtcDay(now: Date): Date {
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

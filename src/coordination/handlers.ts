@@ -16,6 +16,25 @@ import {
   createD1DkimSelectorDatabase,
   listDkimSelectorObservations,
 } from '../storage/dkim-selectors';
+import {
+  createAlertChannelDelivery,
+  createAlertChannelTargetStore,
+  createD1AlertChannelDatabase,
+} from '../alerting/channels';
+import { AlertEventDispatcher } from '../alerting/engine';
+import {
+  AlertEvaluationEngine,
+  type AlertRuleEvaluatorV1,
+} from '../alerting/evaluation';
+import {
+  AlertMaintenanceProcessor,
+  createD1AlertMaintenanceStore,
+} from '../alerting/maintenance';
+import {
+  createAlertRepository,
+  createD1AlertDatabase,
+} from '../alerting/repository';
+import type { TenantCoordinator } from './tenant-coordinator';
 
 export type LeaseKindHandlerRegistry = Record<LeaseKind, LeaseKindHandler>;
 
@@ -30,15 +49,172 @@ export interface LeaseHandlerEnvironment {
   readonly REPORTING_DOMAIN: string;
 }
 
+interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
+  readonly EMAIL: SendEmail;
+  readonly TENANT_COORDINATOR: Cloudflare.ProcessorEnv['TENANT_COORDINATOR'];
+  readonly NOTIFICATION_FROM_ADDRESS?: string;
+}
+
 export function createLeaseKindHandlerRegistry(
-  env: LeaseHandlerEnvironment,
+  env: AlertingLeaseHandlerEnvironment,
 ): LeaseKindHandlerRegistry {
   return {
     assessment: createAssessmentHandler(env),
-    'alert-evaluation': unavailableHandler('alert-evaluation'),
+    'alert-evaluation': createAlertEvaluationHandler(env),
     'index-refresh': unavailableHandler('index-refresh'),
     backfill: unavailableHandler('backfill'),
   };
+}
+
+export function createAlertEvaluationHandler(
+  env: AlertingLeaseHandlerEnvironment,
+  services: Partial<{
+    readonly evaluators: readonly AlertRuleEvaluatorV1[];
+    readonly listPolicyDomains: (
+      tenantId: string,
+    ) => Promise<readonly string[]>;
+  }> = {},
+): LeaseKindHandler {
+  return {
+    kind: 'alert-evaluation',
+    async runChunk(ctx): Promise<ChunkResult> {
+      const database = createD1AlertDatabase(env.DB);
+      const repository = createAlertRepository(database);
+      const coordinator = env.TENANT_COORDINATOR.getByName(
+        ctx.tenantId,
+      ) as unknown as TenantCoordinator;
+      const delivery = alertDelivery(env);
+      const dispatcher = new AlertEventDispatcher({
+        coordinator,
+        store: repository,
+        delivery,
+        now: () => new Date(),
+        id: () => crypto.randomUUID(),
+      });
+      const evaluation = new AlertEvaluationEngine({
+        store: repository,
+        dispatcher,
+        evaluators: services.evaluators ?? defaultAlertEvaluators(),
+      });
+      const policyDomains =
+        services.listPolicyDomains === undefined
+          ? await listAlertPolicyDomains(env.DB, ctx.tenantId)
+          : await services.listPolicyDomains(ctx.tenantId);
+      const result = await evaluation.evaluate({
+        tenantId: ctx.tenantId,
+        policyDomains: [...policyDomains, null],
+        deadlineAt: ctx.deadlineAt,
+      });
+      const maintenance = new AlertMaintenanceProcessor({
+        store: createD1AlertMaintenanceStore(database),
+        coordinator,
+        eventDelivery: delivery,
+        digestDelivery: {
+          deliver: (digest) =>
+            delivery.deliver(digest.channelId, {
+              tenantId: ctx.tenantId,
+              ruleId: 1,
+              ruleType: 'daily-digest',
+              eventKey: null,
+              policyDomain: null,
+              eventType: 'daily-digest',
+              severity: 'info',
+              detail: `Digest contains ${String(digest.members.length)} alert events.`,
+              delivery: 'digest',
+              channelIds: [digest.channelId],
+              dedupeWindowSeconds: 0,
+            }),
+        },
+      });
+      await maintenance.processEventRetries(ctx.tenantId, {
+        deadlineAt: ctx.deadlineAt,
+      });
+      await maintenance.processDigests(ctx.tenantId, {
+        freezeOpen: isDailyDigestRun(new Date()),
+        deadlineAt: ctx.deadlineAt,
+      });
+      return {
+        outcome: result.errors.length === 0 ? 'complete' : 'partial',
+        cursor: null,
+        errorCode: result.errors.length === 0 ? null : 'rule-evaluation-error',
+      };
+    },
+  };
+}
+
+function defaultAlertEvaluators(): readonly AlertRuleEvaluatorV1[] {
+  return [
+    {
+      ruleType: 'ingest-pipeline-health',
+      scopeKind: 'tenant',
+      evaluate: () => Promise.resolve(null),
+    },
+    ...[
+      'new-sender',
+      'compliance-posture-regression',
+      'dns-drift-policy-downgrade',
+      'failure-spike-delivery-health',
+    ].map((ruleType) => ({
+      ruleType,
+      scopeKind: 'domain' as const,
+      evaluate: () => Promise.resolve(null),
+    })),
+  ];
+}
+
+function alertDelivery(env: AlertingLeaseHandlerEnvironment) {
+  const sender = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
+  if (!isNotificationSender(sender, env.REPORTING_DOMAIN)) {
+    return {
+      deliver: () =>
+        Promise.resolve({
+          outcome: 'permanent-failure' as const,
+          statusCode: null,
+          detail: 'Alert notification sender is not configured safely.',
+        }),
+    };
+  }
+  return createAlertChannelDelivery({
+    channels: createAlertChannelTargetStore(
+      createD1AlertChannelDatabase(env.DB),
+    ),
+    email: env.EMAIL,
+    emailFrom: sender,
+  });
+}
+
+async function listAlertPolicyDomains(
+  database: D1Database,
+  tenantId: string,
+): Promise<readonly string[]> {
+  const result = await database
+    .prepare(
+      `SELECT domain FROM monitored_domain
+       WHERE tenant_id = ? AND is_active = 1 ORDER BY domain`,
+    )
+    .bind(tenantId)
+    .all<{ domain: string }>();
+  return result.results.map((row) => row.domain);
+}
+
+function isNotificationSender(
+  sender: string,
+  reportingDomain: string,
+): boolean {
+  const domain = reportingDomain.trim().toLowerCase();
+  const at = sender.lastIndexOf('@');
+  const localPart = sender.slice(0, at);
+  const safeLocalPart = Array.from(localPart).every((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint > 0x20 && codePoint !== 0x7f && character !== '@';
+  });
+  return (
+    at > 0 && safeLocalPart && sender.slice(at + 1).toLowerCase() === domain
+  );
+}
+
+function isDailyDigestRun(now: Date): boolean {
+  return now.getUTCHours() >= 3;
 }
 
 function createAssessmentHandler(

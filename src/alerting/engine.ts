@@ -53,6 +53,21 @@ interface DispatchCoordinator {
 }
 
 interface DispatchStore {
+  createImmediateEvent(
+    tenantId: string,
+    event: {
+      ruleId: number;
+      eventKey: string | null;
+      claimToken: string | null;
+      policyDomain: string | null;
+      eventType: string;
+      severity: AlertSeverity;
+      detail: string | null;
+      createdAt: string;
+      deliveryState: 'pending';
+      channelIds: readonly string[];
+    },
+  ): Promise<{ eventId: number }>;
   createEvent(
     tenantId: string,
     event: {
@@ -172,9 +187,10 @@ export class AlertEventDispatcher {
               deliveryState: 'digested',
               channelIds: request.channelIds,
             })
-          : await this.#store.createEvent(request.tenantId, {
+          : await this.#store.createImmediateEvent(request.tenantId, {
               ...write,
               deliveryState: 'pending',
+              channelIds: request.channelIds,
             });
     } catch (error: unknown) {
       if (request.eventKey !== null && claimToken !== null) {

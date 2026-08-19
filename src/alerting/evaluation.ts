@@ -12,12 +12,12 @@ export interface AlertEvaluationStore {
   lastEvaluatedAt(
     tenantId: string,
     ruleId: number,
-    policyDomain: string,
+    policyDomain: string | null,
   ): Promise<string | null>;
   markEvaluated(
     tenantId: string,
     ruleId: number,
-    policyDomain: string,
+    policyDomain: string | null,
     evaluatedAt: string,
   ): Promise<void>;
 }
@@ -32,7 +32,7 @@ export interface AlertEvaluationSignal {
 
 export interface AlertRuleEvaluationContext {
   readonly tenantId: string;
-  readonly policyDomain: string;
+  readonly policyDomain: string | null;
   readonly rule: AlertRuleRecord;
   readonly config: AlertRuleConfigV1;
   readonly now: Date;
@@ -40,6 +40,7 @@ export interface AlertRuleEvaluationContext {
 
 export interface AlertRuleEvaluatorV1 {
   readonly ruleType: string;
+  readonly scopeKind?: 'domain' | 'tenant';
   evaluate(
     context: AlertRuleEvaluationContext,
   ): Promise<AlertEvaluationSignal | null>;
@@ -47,7 +48,7 @@ export interface AlertRuleEvaluatorV1 {
 
 export interface AlertEvaluationError {
   readonly ruleId: number;
-  readonly policyDomain: string;
+  readonly policyDomain: string | null;
   readonly stage: 'schedule' | 'evaluate' | 'storage' | 'dispatch';
   readonly message: string;
 }
@@ -90,7 +91,7 @@ export class AlertEvaluationEngine {
 
   async evaluate(request: {
     readonly tenantId: string;
-    readonly policyDomains: readonly string[];
+    readonly policyDomains: readonly (string | null)[];
     readonly deadlineAt: number;
   }): Promise<AlertEvaluationRunResult> {
     const tenantId = request.tenantId.trim();
@@ -121,6 +122,10 @@ export class AlertEvaluationEngine {
         }
         const evaluator = this.#evaluators.get(rule.ruleType);
         if (evaluator === undefined) {
+          skipped += 1;
+          continue;
+        }
+        if ((evaluator.scopeKind ?? 'domain') !== scopeKind(policyDomain)) {
           skipped += 1;
           continue;
         }
@@ -200,7 +205,7 @@ export class AlertEvaluationEngine {
           ruleType: rule.ruleType,
           eventKey:
             signal.eventKey === undefined
-              ? `${String(rule.ruleId)}:${policyDomain}:${signal.eventType}`
+              ? `${String(rule.ruleId)}:${policyDomain ?? 'tenant'}:${signal.eventType}`
               : signal.eventKey,
           policyDomain,
           eventType: signal.eventType,
@@ -233,9 +238,11 @@ export class AlertEvaluationEngine {
 
 function inScope(
   scope: AlertRuleConfigV1['scope'],
-  policyDomain: string,
+  policyDomain: string | null,
 ): boolean {
-  return scope === 'all' || scope.includes(policyDomain);
+  return (
+    policyDomain === null || scope === 'all' || scope.includes(policyDomain)
+  );
 }
 
 function isDue(
@@ -252,7 +259,7 @@ function isDue(
 }
 
 function isSuppressed(
-  policyDomain: string,
+  policyDomain: string | null,
   now: Date,
   config: AlertRuleConfigV1,
 ): boolean {
@@ -260,7 +267,7 @@ function isSuppressed(
   return config.suppressions.some((suppression) => {
     const inDomain =
       suppression.domains === undefined ||
-      suppression.domains.includes(policyDomain);
+      (policyDomain !== null && suppression.domains.includes(policyDomain));
     return (
       inDomain &&
       timestamp >= Date.parse(suppression.startsAt) &&
@@ -273,7 +280,7 @@ async function markEvaluated(
   store: AlertEvaluationStore,
   tenantId: string,
   rule: AlertRuleRecord,
-  policyDomain: string,
+  policyDomain: string | null,
   at: Date,
   errors: AlertEvaluationError[],
 ): Promise<void> {
@@ -291,7 +298,7 @@ async function markEvaluated(
 
 function evaluationError(
   rule: AlertRuleRecord,
-  policyDomain: string,
+  policyDomain: string | null,
   stage: AlertEvaluationError['stage'],
   error: unknown,
 ): AlertEvaluationError {
@@ -304,11 +311,19 @@ function evaluationError(
   };
 }
 
-function uniqueNonempty(values: readonly string[]): readonly string[] {
-  const unique = new Set<string>();
+function uniqueNonempty(
+  values: readonly (string | null)[],
+): readonly (string | null)[] {
+  const unique = new Set<string | null>();
   for (const value of values) {
-    if (value.trim() === '') throw new Error('policy domain is empty');
+    if (value !== null && value.trim() === '') {
+      throw new Error('policy domain is empty');
+    }
     unique.add(value);
   }
   return [...unique];
+}
+
+function scopeKind(policyDomain: string | null): 'domain' | 'tenant' {
+  return policyDomain === null ? 'tenant' : 'domain';
 }

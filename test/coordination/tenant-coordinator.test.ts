@@ -213,6 +213,54 @@ describe('TenantCoordinator claim invariants', () => {
 });
 
 describe('TenantCoordinator dispatch invariants', () => {
+  it('runs eligible alert evaluation through the coordinator alarm with tenant cadence', async () => {
+    const database = required(env.DB);
+    await database
+      .prepare(
+        `INSERT INTO monitored_domain
+           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+         VALUES ('default', 'alert-cadence.invalid', '2026-08-19T00:00:00.000Z',
+                 'central', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 1)`,
+      )
+      .run();
+    const stub = coordinator('default');
+
+    try {
+      await stub.scheduleNextRun('alert-evaluation', Date.now());
+      await runInDurableObject(stub, async (instance) => {
+        if (instance.alarm === undefined) throw new Error('Alarm missing.');
+        await instance.alarm({
+          retryCount: 0,
+          isRetry: false,
+          scheduledTime: Date.now(),
+        });
+      });
+
+      const evaluations = await database
+        .prepare(
+          `SELECT scope_kind, domain FROM alert_rule_evaluation
+           WHERE tenant_id = 'default'
+           ORDER BY scope_kind, domain`,
+        )
+        .all<{ scope_kind: string; domain: string | null }>();
+      expect(evaluations.results).toContainEqual({
+        scope_kind: 'tenant',
+        domain: null,
+      });
+      expect(evaluations.results).toContainEqual({
+        scope_kind: 'domain',
+        domain: 'alert-cadence.invalid',
+      });
+    } finally {
+      await database
+        .prepare(
+          `DELETE FROM monitored_domain
+           WHERE tenant_id = 'default' AND domain = 'alert-cadence.invalid'`,
+        )
+        .run();
+    }
+  });
+
   it('rejects an assessment chunk at its deadline and aborts active I/O', async () => {
     let abortedRequests = 0;
     const fetchSpy = vi
@@ -247,6 +295,8 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        EMAIL: required(env.EMAIL),
+        TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment;
 
       await expect(
@@ -310,6 +360,8 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        EMAIL: required(env.EMAIL),
+        TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment.runChunk({
         tenantId: 'default',
         leaseId: crypto.randomUUID(),
@@ -379,6 +431,8 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        EMAIL: required(env.EMAIL),
+        TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment.runChunk({
         tenantId: 'default',
         leaseId: crypto.randomUUID(),
@@ -488,7 +542,7 @@ describe('TenantCoordinator dispatch invariants', () => {
     expect(findings.results).toEqual([]);
     const alertState = await stub.getRunState('alert-evaluation');
     expect(alertState).toMatchObject({
-      lastOutcome: 'failed',
+      lastOutcome: 'complete',
       status: 'idle',
     });
     expect(typeof alertState.lastStartedAt).toBe('number');
@@ -498,7 +552,7 @@ describe('TenantCoordinator dispatch invariants', () => {
     });
   });
 
-  it('retains a next alarm when a subjectless handler throws', async () => {
+  it('completes a subjectless alert evaluation through the coordinator', async () => {
     const stub = coordinator('default');
     await runInDurableObject(stub, async (_instance, state) => {
       state.storage.sql.exec(
@@ -514,11 +568,10 @@ describe('TenantCoordinator dispatch invariants', () => {
       await expect(
         (instance as TenantCoordinator).getRunState('alert-evaluation'),
       ).resolves.toMatchObject({
-        status: 'scheduled',
-        lastOutcome: 'failed',
-        lastErrorCode: 'handler-threw',
+        status: 'idle',
+        lastOutcome: 'complete',
+        lastErrorCode: null,
       });
-      await expect(state.storage.getAlarm()).resolves.not.toBeNull();
       state.storage.sql.exec('DELETE FROM schedule');
       await state.storage.deleteAlarm();
     });

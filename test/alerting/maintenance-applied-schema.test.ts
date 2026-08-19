@@ -14,12 +14,33 @@ it('loads only retryable event channels with persisted claim context', async () 
   const sqlite = migratedDatabase();
   try {
     const eventId = insertEvent(sqlite, 'pending', 'claim-1');
+    sqlite
+      .prepare(
+        `INSERT INTO alert_event_channel
+           (tenant_id, event_id, channel_id, state, resolved_at)
+         VALUES ('default', ?, ?, 'pending', NULL)`,
+      )
+      .run(eventId, 'retrying');
+    sqlite
+      .prepare(
+        `INSERT INTO alert_event_channel
+           (tenant_id, event_id, channel_id, state, resolved_at)
+         VALUES ('default', ?, ?, 'pending', NULL)`,
+      )
+      .run(eventId, 'working');
     insertAttempt(sqlite, eventId, 'retrying', 1, 'retryable-failure');
     insertAttempt(sqlite, eventId, 'working', 1, 'delivered');
+    sqlite
+      .prepare(
+        `UPDATE alert_event_channel
+         SET state = 'delivered', resolved_at = ?
+         WHERE tenant_id = 'default' AND event_id = ? AND channel_id = 'working'`,
+      )
+      .run('2026-08-19T10:01:00.000Z', eventId);
     const store = createD1AlertMaintenanceStore(sqliteDatabase(sqlite));
 
     const obligations = await store.listEventDeliveryObligations('default');
-    expect(obligations).toHaveLength(2);
+    expect(obligations).toHaveLength(1);
     expect(obligations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -31,13 +52,30 @@ it('loads only retryable event channels with persisted claim context', async () 
           lastOutcome: 'retryable-failure',
           anotherChannelDelivered: true,
         }),
-        expect.objectContaining({
-          eventId,
-          channelId: 'working',
-          lastOutcome: 'delivered',
-        }),
       ]),
     );
+    await store.appendAttempt('default', {
+      attemptId: 'attempt-terminal',
+      eventId,
+      digestId: null,
+      channelId: 'retrying',
+      attemptNumber: 2,
+      at: '2026-08-19T10:02:00.000Z',
+      outcome: 'permanent-failure',
+      statusCode: 400,
+      detail: 'Synthetic terminal response.',
+    });
+    expect(
+      sqlite
+        .prepare(
+          `SELECT state, resolved_at FROM alert_event_channel
+           WHERE tenant_id = 'default' AND event_id = ? AND channel_id = ?`,
+        )
+        .get(eventId, 'retrying'),
+    ).toEqual({
+      state: 'permanently-failed',
+      resolved_at: '2026-08-19T10:02:00.000Z',
+    });
   } finally {
     sqlite.close();
   }
@@ -51,9 +89,9 @@ it('freezes half-open boundaries and carries failed members into one open digest
       .prepare(
         `INSERT INTO alert_digest
            (tenant_id, digest_id, channel_id, period_start, period_end, state)
-         VALUES ('default', 'digest-1', 'primary', ?, ?, 'pending')`,
+         VALUES ('default', 'digest-1', 'primary', ?, NULL, 'open')`,
       )
-      .run('2026-08-19T09:00:00.000Z', '2026-08-19T09:00:00.000Z');
+      .run('2026-08-19T10:00:00.000Z');
     sqlite
       .prepare(
         `INSERT INTO alert_digest_member
@@ -73,27 +111,34 @@ it('freezes half-open boundaries and carries failed members into one open digest
       periodEnd: '2026-08-19T12:00:00.000Z',
       members: [expect.objectContaining({ eventId })],
     });
+    await expect(
+      store.listOpenDigests?.('default', '2026-08-19T00:00:00.000Z'),
+    ).resolves.toEqual([]);
+    await expect(
+      store.listOpenDigests?.('default', '2026-08-20T00:00:00.000Z'),
+    ).resolves.toHaveLength(1);
 
     const newerEventId = insertEvent(
       sqlite,
       'digested',
       null,
-      '2026-08-19T11:00:00.000Z',
+      '2026-08-19T13:00:00.000Z',
     );
-    sqlite.exec(`
-      INSERT INTO alert_digest
-        (tenant_id, digest_id, channel_id, period_start, period_end, state)
-      VALUES
-        ('default', 'digest-2', 'primary',
-         '2026-08-19T11:00:00.000Z', '2026-08-19T11:00:00.000Z', 'pending');
-    `);
+    const openDigestId = sqlite
+      .prepare(
+        `SELECT digest_id FROM alert_digest
+         WHERE tenant_id = 'default' AND channel_id = 'primary' AND state = 'open'`,
+      )
+      .get()?.digest_id;
+    if (typeof openDigestId !== 'string')
+      throw new Error('open digest missing');
     sqlite
       .prepare(
         `INSERT INTO alert_digest_member
            (tenant_id, digest_id, event_id, channel_id)
-         VALUES ('default', 'digest-2', ?, 'primary')`,
+         VALUES ('default', ?, ?, 'primary')`,
       )
-      .run(newerEventId);
+      .run(openDigestId, newerEventId);
 
     await store.failDigestAndCarryForward(
       'default',
@@ -103,35 +148,34 @@ it('freezes half-open boundaries and carries failed members into one open digest
     expect(
       sqlite
         .prepare(
-          `SELECT digest_id, period_start, period_end, state
-           FROM alert_digest WHERE tenant_id = 'default' ORDER BY digest_id`,
+          `SELECT period_start, period_end, state
+           FROM alert_digest WHERE tenant_id = 'default' ORDER BY state DESC`,
         )
         .all(),
     ).toEqual([
       {
-        digest_id: 'digest-1',
+        period_start: '2026-08-19T12:00:00.000Z',
+        period_end: null,
+        state: 'open',
+      },
+      {
         period_start: '2026-08-19T10:00:00.000Z',
         period_end: '2026-08-19T12:00:00.000Z',
         state: 'failed',
-      },
-      {
-        digest_id: 'digest-2',
-        period_start: '2026-08-19T10:00:00.000Z',
-        period_end: '2026-08-19T10:00:00.000Z',
-        state: 'pending',
       },
     ]);
     expect(
       sqlite
         .prepare(
           `SELECT digest_id, event_id FROM alert_digest_member
-           WHERE tenant_id = 'default' ORDER BY digest_id`,
+           WHERE tenant_id = 'default'
+           ORDER BY digest_id = 'digest-1', event_id`,
         )
         .all(),
     ).toEqual([
+      { digest_id: openDigestId, event_id: eventId },
+      { digest_id: openDigestId, event_id: newerEventId },
       { digest_id: 'digest-1', event_id: eventId },
-      { digest_id: 'digest-2', event_id: eventId },
-      { digest_id: 'digest-2', event_id: newerEventId },
     ]);
   } finally {
     sqlite.close();

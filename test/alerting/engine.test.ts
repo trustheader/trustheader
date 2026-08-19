@@ -49,7 +49,7 @@ it('skips claiming for a null event key and confirms an immediate event on first
 
   expect(result).toMatchObject({ state: 'delivered', delivered: 1 });
   expect(operations).toEqual([
-    'create:pending',
+    'create-immediate:broken,working',
     'deliver:broken',
     'attempt:broken:permanent-failure',
     'deliver:working',
@@ -77,7 +77,7 @@ it('releases a claimed event when persistence fails before delivery', async () =
     },
     store: {
       ...dispatcherStore(operations),
-      createEvent: () => Promise.reject(new Error('D1 unavailable')),
+      createImmediateEvent: () => Promise.reject(new Error('D1 unavailable')),
     },
     delivery: {
       deliver: () => Promise.reject(new Error('delivery must not run')),
@@ -162,6 +162,13 @@ function dispatcherStore(operations: string[]) {
   return {
     createEvent(_tenantId: string, event: { deliveryState: string }) {
       operations.push(`create:${event.deliveryState}`);
+      return Promise.resolve({ eventId: 41 });
+    },
+    createImmediateEvent(
+      _tenantId: string,
+      event: { readonly channelIds: readonly string[] },
+    ) {
+      operations.push(`create-immediate:${event.channelIds.join(',')}`);
       return Promise.resolve({ eventId: 41 });
     },
     createDigestedEvent(_tenantId: string, event: { deliveryState: string }) {

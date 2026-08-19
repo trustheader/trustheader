@@ -310,7 +310,7 @@ describe('alert API store', () => {
              (tenant_id, digest_id, channel_id, period_start, period_end, state)
            VALUES
              ('default', 'digest-1', 'primary', '2026-08-18T00:00:00.000Z',
-              '2026-08-19T00:00:00.000Z', 'failed'),
+              NULL, 'open'),
              ('tenant-b', 'digest-1', 'foreign', '2026-08-18T00:00:00.000Z',
               '2026-08-19T00:00:00.000Z', 'pending')`,
         )
@@ -323,6 +323,9 @@ describe('alert API store', () => {
         )
         .run(event.eventId);
       sqlite.exec(`
+        UPDATE alert_digest
+        SET period_end = '2026-08-19T00:00:00.000Z', state = 'failed'
+        WHERE tenant_id = 'default' AND digest_id = 'digest-1';
         INSERT INTO alert_delivery_attempt
           (tenant_id, attempt_id, event_id, digest_id, channel_id,
            attempt_number, at, outcome, status_code, detail)

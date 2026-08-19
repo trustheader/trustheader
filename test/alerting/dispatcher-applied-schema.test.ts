@@ -197,12 +197,12 @@ describe('alert dispatcher against the applied schema', () => {
 
       expect(operations).toEqual([
         'claim:synthetic-rule:example.invalid:condition:300000',
-        'event:1:pending',
+        expect.stringMatching(/^event:\d+:pending$/u),
         'deliver:retrying-channel',
         'attempt:retrying-channel:retryable-failure',
         'deliver:delivered-channel',
         'attempt:delivered-channel:delivered',
-        'state:1:delivered',
+        expect.stringMatching(/^state:\d+:delivered$/u),
         'confirm:synthetic-rule:example.invalid:condition:claim-1',
         `schedule:alert-evaluation:${String(now.getTime() + 5_000)}`,
       ]);
@@ -210,7 +210,7 @@ describe('alert dispatcher against the applied schema', () => {
         repository.listHistory('default', { limit: 10 }),
       ).resolves.toEqual([
         expect.objectContaining({
-          eventId: 1,
+          eventId: expect.any(Number) as unknown as number,
           deliveryState: 'delivered',
           attempts: [
             expect.objectContaining({
@@ -230,7 +230,8 @@ describe('alert dispatcher against the applied schema', () => {
         database
           .prepare(
             `SELECT delivery_state, delivered_at, claim_token FROM alert_event
-             WHERE tenant_id = 'default' AND id = 1`,
+             WHERE tenant_id = 'default'
+               AND event_key = 'synthetic-rule:example.invalid:condition'`,
           )
           .get(),
       ).toEqual({
@@ -238,6 +239,23 @@ describe('alert dispatcher against the applied schema', () => {
         delivered_at: now.toISOString(),
         claim_token: 'claim-1',
       });
+      expect(
+        database
+          .prepare(
+            `SELECT channel_id, state FROM alert_event_channel
+             WHERE tenant_id = 'default'
+               AND event_id = (
+                 SELECT id FROM alert_event
+                 WHERE tenant_id = 'default'
+                   AND event_key = 'synthetic-rule:example.invalid:condition'
+               )
+             ORDER BY channel_id`,
+          )
+          .all(),
+      ).toEqual([
+        { channel_id: 'delivered-channel', state: 'delivered' },
+        { channel_id: 'retrying-channel', state: 'pending' },
+      ]);
     } finally {
       database.close();
     }
@@ -284,19 +302,19 @@ describe('alert dispatcher against the applied schema', () => {
 
       expect(operations).toEqual([
         'claim:synthetic-rule:example.invalid:permanent:300000',
-        'event:1:pending',
+        expect.stringMatching(/^event:\d+:pending$/u),
         'deliver:first-channel',
         'attempt:first-channel:permanent-failure',
         'deliver:second-channel',
         'attempt:second-channel:permanent-failure',
-        'state:1:failed',
+        expect.stringMatching(/^state:\d+:failed$/u),
         'confirm:synthetic-rule:example.invalid:permanent:claim-1',
       ]);
       await expect(
         repository.listHistory('default', { limit: 10 }),
       ).resolves.toEqual([
         expect.objectContaining({
-          eventId: 1,
+          eventId: expect.any(Number) as unknown as number,
           deliveryState: 'failed',
           attempts: [
             expect.objectContaining({
@@ -316,7 +334,8 @@ describe('alert dispatcher against the applied schema', () => {
         database
           .prepare(
             `SELECT delivery_state, delivered_at FROM alert_event
-             WHERE tenant_id = 'default' AND id = 1`,
+             WHERE tenant_id = 'default'
+               AND event_key = 'synthetic-rule:example.invalid:permanent'`,
           )
           .get(),
       ).toEqual({ delivery_state: 'failed', delivered_at: null });
@@ -353,6 +372,16 @@ function coordinator(operations: string[]) {
 
 function repositoryStore(repository: AlertRepository, operations: string[]) {
   return {
+    async createImmediateEvent(
+      tenantId: string,
+      event: Parameters<AlertRepository['createImmediateEvent']>[1],
+    ) {
+      const created = await repository.createImmediateEvent(tenantId, event);
+      operations.push(
+        `event:${String(created.eventId)}:${created.deliveryState}`,
+      );
+      return created;
+    },
     async createEvent(
       tenantId: string,
       event: Parameters<AlertRepository['createEvent']>[1],
