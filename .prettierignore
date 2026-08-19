@@ -2,7 +2,7 @@ backlog/
 codex/
 coverage/
 dist/
-docs/design/lightkeep/
+docs/design/trustheader/
 node_modules/
 src/generated/
 worker-configuration.d.ts

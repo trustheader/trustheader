@@ -81,7 +81,7 @@ describe('authenticated application shell', () => {
     expect(markup).toContain('Skip to main content');
     expect(markup).toContain('aria-label="Primary navigation"');
     expect(markup).toContain('aria-label="Loading overview"');
-    expect(markup).toContain('Lightkeep');
+    expect(markup).toContain('TrustHeader');
     expect(markup).toContain('aria-label="Open navigation"');
     expect(markup).toContain('Monitoring');
     expect(markup).toContain('Policy');

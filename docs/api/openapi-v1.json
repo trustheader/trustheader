@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Lightkeep application API",
+    "title": "TrustHeader application API",
     "version": "v1",
     "description": "Authenticated, tenant-scoped application routes frozen by the v1 domain contract."
   },

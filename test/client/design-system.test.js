@@ -25,7 +25,7 @@ import {
   writeThemePreference,
 } from '../../src/client/theme-preference.js';
 
-describe('Lightkeep design system', () => {
+describe('TrustHeader design system', () => {
   it('renders the component variants used by the product surfaces', () => {
     const markup = renderToStaticMarkup(
       createElement(
@@ -123,7 +123,7 @@ describe('Lightkeep design system', () => {
     expect(readThemePreference(storage)).toBe('system');
     writeThemePreference(storage, 'dark');
     expect(readThemePreference(storage)).toBe('dark');
-    values.set('lightkeep-theme', 'unexpected');
+    values.set('trustheader-theme', 'unexpected');
     expect(readThemePreference(storage)).toBe('system');
   });
 

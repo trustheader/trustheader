@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/colors.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/typography.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/radius.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/elevation.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/motion.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/base.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/styles.css">
+<script src="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/_ds_bundle.js"></script>
+</helmet>
+<div class="{{ shellClass }}" style="display:flex;height:100vh;overflow:hidden;background:var(--color-canvas);font-family:var(--font-sans);color:var(--color-ink)">
+<aside style="width:15rem;flex-shrink:0;display:flex;flex-direction:column;height:100%;color:#fff;background:linear-gradient(180deg,var(--color-sidebar-top) 0%,var(--color-sidebar) 100%)">
+<div style="display:flex;align-items:center;gap:0.625rem;height:3.5rem;padding:0 1.25rem;flex-shrink:0">
+<div style="width:2rem;height:2rem;border-radius:0.5rem;background:var(--color-accent-product-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-check" size="18" color="var(--color-accent-product)" hint-size="18px,18px"></x-import>
+</div>
+<span style="font-size:0.9375rem;font-weight:700;letter-spacing:-0.01em;color:#fff">TrustHeader</span>
+</div>
+<nav style="display:flex;flex-direction:column;gap:1.25rem;padding:0.75rem;flex:1;overflow-y:auto">
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Monitoring</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Overview.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="layout-dashboard" size="18" hint-size="18px,18px"></x-import>Overview</a>
+<a href="Domains.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="18" hint-size="18px,18px"></x-import>Domains</a>
+<a href="Reports.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="file-text" size="18" hint-size="18px,18px"></x-import>Reports</a>
+<a href="Assessments.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="stethoscope" size="18" hint-size="18px,18px"></x-import>Assessments</a>
+<a href="Sources.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="server" size="18" hint-size="18px,18px"></x-import>Sources</a>
+<a href="TLS.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:#fff;background:var(--color-sidebar-active)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-alert" size="18" hint-size="18px,18px"></x-import>TLS delivery</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Policy</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Rollout.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="plane" size="18" hint-size="18px,18px"></x-import>Rollout &amp; enforcement</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Automation</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Alerts.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="triangle-alert" size="18" hint-size="18px,18px"></x-import>Alerts &amp; notifications</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Platform</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Diagnostics.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="activity" size="18" hint-size="18px,18px"></x-import>Diagnostics</a>
+</div>
+</div>
+</nav>
+<div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Rob Knight" size="sm" hint-size="28px,28px"></x-import>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Rob Knight</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">rob@example.com</p>
+</div>
+</div>
+</aside>
+<main style="flex:1;min-width:0;overflow-y:auto">
+<div style="position:sticky;top:0;z-index:30;border-bottom:1px solid var(--color-border);background:color-mix(in oklab, var(--color-surface) 80%, transparent);backdrop-filter:blur(6px)">
+<div style="display:flex;height:3rem;align-items:center;justify-content:space-between;gap:1rem;padding:0 1.5rem;max-width:72rem;margin:0 auto">
+<nav style="display:flex;align-items:center;gap:0.25rem;font-size:0.875rem">
+<a href="Overview.dc.html" style="color:var(--color-muted);text-decoration:none">TrustHeader</a>
+<span style="color:var(--color-muted);display:flex"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="chevron-right" size="14" hint-size="14px,14px"></x-import></span>
+<span style="color:var(--color-ink);font-weight:500">TLS delivery</span>
+</nav>
+<div style="display:flex;align-items:center;gap:0.5rem">
+<button type="button" onClick="{{ toggleTheme }}" aria-label="Toggle color theme" style="display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;cursor:pointer">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="15" hint-size="15px,15px"></x-import>
+</button>
+<button type="button" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:pointer">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
+<span>Search...</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
+</button>
+</div>
+</div>
+</div>
+<div style="max-width:72rem;margin:0 auto;padding:2rem 1.5rem 4rem">
+
+<div style="margin-bottom:1.5rem">
+<p style="margin:0 0 0.375rem;font-size:0.75rem;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--color-muted)">TLS reporting</p>
+<h1 style="font-size:1.5rem;line-height:2rem;font-weight:700;letter-spacing:-0.02em;color:var(--color-ink);margin:0">Reported TLS delivery</h1>
+<p style="font-size:0.875rem;color:var(--color-ink-faint);margin:2px 0 0;max-width:46rem">For acme.example, this summarises what public TLS-RPT submissions claim about inbound delivery. It is not a synthetic probe, and public submissions are not sender-verified.</p>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;margin-bottom:2rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Successful sessions" value="48,206" icon="shield-check" hint-size="100%,104px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Failed sessions" value="312" icon="triangle-alert" hint-size="100%,104px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Reporting senders" value="6" icon="server" hint-size="100%,104px"></x-import>
+</div>
+
+<div style="margin-bottom:2rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block;overflow:hidden" hint-size="100%,240px">
+<div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Submitted sessions over time</div>
+<div style="overflow-x:auto">
+<table style="width:100%;border-collapse:collapse;font-size:0.8125rem">
+<thead>
+<tr>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Reporting period</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Policy MX target</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Successful</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Failed</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Success rate</th>
+</tr>
+</thead>
+<tbody>
+<tr><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">18–19 Aug 2026</td><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light);font-family:var(--font-mono);font-size:0.75rem">mx1.acme.example</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">24,102</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">8</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-success)">99.97%</td></tr>
+<tr><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">18–19 Aug 2026</td><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light);font-family:var(--font-mono);font-size:0.75rem">mx2.acme.example</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">24,088</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ember)">296</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ember)">98.79%</td></tr>
+<tr><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">17–18 Aug 2026</td><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light);font-family:var(--font-mono);font-size:0.75rem">mx1.acme.example</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">23,940</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">4</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-success)">99.98%</td></tr>
+<tr><td style="padding:0.875rem 1.25rem;color:var(--color-ink-light)">17–18 Aug 2026</td><td style="padding:0.875rem 1.25rem;color:var(--color-ink-light);font-family:var(--font-mono);font-size:0.75rem">mx2.acme.example</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink)">23,921</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink)">6</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-success)">99.97%</td></tr>
+</tbody>
+</table>
+</div>
+</x-import>
+</div>
+
+<div style="margin-bottom:2rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block;overflow:hidden" hint-size="100%,180px">
+<div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Failure explanations</div>
+<div style="padding:1.1rem 1.25rem;border-bottom:1px solid var(--color-border);display:flex;flex-wrap:wrap;gap:0.75rem;align-items:baseline">
+<code style="font-family:var(--font-mono);font-size:0.8125rem;font-weight:600;color:var(--color-ink);background:var(--color-canvas-deep);padding:2px 8px;border-radius:6px">certificate-expired</code>
+<span style="font-size:0.8125rem;color:var(--color-ember);font-weight:500">288 failed sessions</span>
+<span style="font-size:0.8125rem;color:var(--color-ink-faint)">The certificate presented by the receiving MX had already passed its expiry date at the time of the connection attempt.</span>
+</div>
+<div style="padding:1.1rem 1.25rem;display:flex;flex-wrap:wrap;gap:0.75rem;align-items:baseline">
+<code style="font-family:var(--font-mono);font-size:0.8125rem;font-weight:600;color:var(--color-ink);background:var(--color-canvas-deep);padding:2px 8px;border-radius:6px">starttls-not-supported</code>
+<span style="font-size:0.8125rem;color:var(--color-warn);font-weight:500">24 failed sessions</span>
+<span style="font-size:0.8125rem;color:var(--color-ink-faint)">The connection did not offer STARTTLS, so the sending server could not negotiate TLS.</span>
+</div>
+</x-import>
+</div>
+
+<div style="margin-bottom:2rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,120px">
+<h2 style="margin:0 0 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink)">Failing MX hosts</h2>
+<ol style="margin:0;padding-left:1.25rem;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.8">
+<li><strong style="color:var(--color-ink)">mx2.acme.example</strong> · 302 failed sessions</li>
+<li><strong style="color:var(--color-ink)">mx1.acme.example</strong> · 10 failed sessions</li>
+</ol>
+</x-import>
+</div>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block;overflow:hidden" hint-size="100%,240px">
+<div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Reporting-sender coverage</div>
+<div style="overflow-x:auto">
+<table style="width:100%;border-collapse:collapse;font-size:0.8125rem">
+<thead>
+<tr>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Reporting sender</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Reports</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Observed period</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Successful</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Failed</th>
+</tr>
+</thead>
+<tbody>
+<tr><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">google.com</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">2</td><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">17–19 Aug 2026</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">24,050</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">4</td></tr>
+<tr><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">outlook.com</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">2</td><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">17–19 Aug 2026</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">18,204</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ember)">296</td></tr>
+<tr><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">yahoo.com</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">1</td><td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">18–19 Aug 2026</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">4,102</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">8</td></tr>
+<tr><td style="padding:0.875rem 1.25rem;font-weight:600;color:var(--color-ink)">amazonses.com</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink-light)">1</td><td style="padding:0.875rem 1.25rem;color:var(--color-ink-light)">17–18 Aug 2026</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink)">1,850</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink)">4</td></tr>
+</tbody>
+</table>
+</div>
+<div style="margin:0;padding:0.875rem 1.25rem;border-top:1px solid var(--color-border);display:flex;align-items:flex-start;gap:0.5rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="info" size="14" color="var(--color-ink-light)" hint-size="14px,14px"></x-import>
+<p style="margin:2px 0 0;font-size:0.75rem;font-weight:500;color:var(--color-ink-light);line-height:1.5">A name appearing here means a submission claimed that reporting sender; it does not verify sender identity. Absence means coverage is unknown, not that no delivery occurred.</p>
+</div>
+</x-import>
+
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { theme: 'light' };
+  renderVals() {
+    const theme = this.state.theme;
+    return {
+      shellClass: theme === 'dark' ? 'dark' : '',
+      themeIcon: theme === 'dark' ? 'sun' : 'moon',
+      toggleTheme: () => this.setState((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
+    };
+  }
+}
+</script>
+</body>
+</html>

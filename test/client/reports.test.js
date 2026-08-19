@@ -14,7 +14,7 @@ const emptyAlignment = {
   details: [],
 };
 
-describe('Lightkeep reports screen', () => {
+describe('TrustHeader reports screen', () => {
   it('uses the shared tab system and keeps import acceptance explicitly queued', () => {
     const markup = renderToStaticMarkup(
       createElement(ReportsPage, {

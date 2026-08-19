@@ -112,7 +112,7 @@ export function createAlertChannelTestDelivery(options: {
         policyDomain: null,
         eventType: 'channel-test',
         severity: 'info',
-        detail: 'Synthetic Lightkeep channel test.',
+        detail: 'Synthetic TrustHeader channel test.',
         delivery: 'immediate',
         channelIds: [channel.channelId],
         dedupeWindowSeconds: 0,
@@ -177,7 +177,7 @@ export function createAlertChannelDelivery(options: {
           await options.email.send({
             from: options.emailFrom,
             to: channel.target,
-            subject: `Lightkeep: ${event.eventType}`,
+            subject: `TrustHeader: ${event.eventType}`,
             text: alertEmailText(event),
           });
           return { outcome: 'delivered', statusCode: null, detail: null };
@@ -230,7 +230,7 @@ export function createAlertChannelDelivery(options: {
 
 function webhookPayload(event: AlertDispatchRequest) {
   return {
-    product: 'Lightkeep',
+    product: 'TrustHeader',
     eventType: event.eventType,
     severity: event.severity,
     policyDomain: event.policyDomain,
@@ -240,7 +240,7 @@ function webhookPayload(event: AlertDispatchRequest) {
 
 function alertEmailText(event: AlertDispatchRequest): string {
   return [
-    'Lightkeep alert',
+    'TrustHeader alert',
     '',
     `Severity: ${event.severity}`,
     `Event: ${event.eventType}`,

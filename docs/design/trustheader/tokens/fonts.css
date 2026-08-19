@@ -1,0 +1,6 @@
+/* Geist + JetBrains Mono — the fonts both m7kni apps ship
+   (@fontsource/geist-sans, @fontsource-variable/jetbrains-mono).
+   Variable TTFs vendored from google/fonts under the SIL Open Font License 1.1;
+   licence text sits alongside the binaries in assets/fonts/. */
+@font-face{font-family:'Geist';src:url('../assets/fonts/Geist-Variable.ttf') format('truetype-variations');font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('../assets/fonts/JetBrainsMono-Variable.ttf') format('truetype-variations');font-weight:100 800;font-style:normal;font-display:swap}

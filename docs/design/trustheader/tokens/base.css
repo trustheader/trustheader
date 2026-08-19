@@ -1,0 +1,16 @@
+/* Minimal base layer: what every m7kni surface assumes. */
+/* Border-box is load-bearing, not a preference. Every control in this system
+   sets `width: 100%` alongside its own padding — SearchInput, TextField,
+   Select. Under the default content-box those add together and the field
+   overflows its container by the width of its padding (76px for SearchInput,
+   which has room for a leading glyph and a clear button). It goes unnoticed
+   inside a flex:1 column and is obvious the moment a field sits in a fixed
+   sidebar. Do not scope this narrower. */
+*,*::before,*::after{box-sizing:border-box}
+body{font-family:var(--font-sans);color:var(--color-ink);background:var(--color-canvas);-webkit-font-smoothing:antialiased}
+a{color:var(--text-link);text-decoration:none}
+a:hover{color:var(--text-link-hover)}
+*:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px;border-radius:var(--radius-sm)}
+button:active:not(:disabled),a:active{transform:scale(var(--press-scale))}
+a,button,input,select,textarea{transition-property:color,background-color,border-color,box-shadow,transform,opacity;transition-duration:var(--duration-fast);transition-timing-function:var(--ease-standard)}
+code,kbd,pre,samp{font-family:var(--font-mono)}

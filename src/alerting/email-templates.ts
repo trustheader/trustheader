@@ -34,7 +34,7 @@ export interface PolicyDowngradeEmail extends IncidentEmailBase {
   readonly currentPolicy: string | null;
   readonly previousRecord: string | null;
   readonly currentRecord: string | null;
-  readonly lightkeepInitiated: boolean | null;
+  readonly trustheaderInitiated: boolean | null;
 }
 
 export interface FailureSpikeEmail extends IncidentEmailBase {
@@ -146,7 +146,7 @@ function complianceBody(input: ComplianceRegressionEmail): EmailBody {
     category: 'Compliance regression',
     tone: 'critical',
     heading: `Aligned authentication declined for ${input.policyDomain}`,
-    introduction: `Lightkeep detected a decline in aligned authentication for ${input.policyDomain}.`,
+    introduction: `TrustHeader detected a decline in aligned authentication for ${input.policyDomain}.`,
     evidenceHtml: statRow([
       ['Previous', previous],
       ['Current', current],
@@ -159,7 +159,7 @@ function complianceBody(input: ComplianceRegressionEmail): EmailBody {
       ...input.responsibleSources.map((source) => `- ${source}`),
     ],
     reassurance:
-      'This is a monitoring alert only. Lightkeep did not change mail flow or block a source.',
+      'This is a monitoring alert only. TrustHeader did not change mail flow or block a source.',
     actionLabel: `Review ${input.policyDomain}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to compliance regression alerts for ${input.policyDomain}.`,
   });
@@ -183,7 +183,7 @@ function newSenderBody(input: NewSenderEmail): EmailBody {
     category: 'New sender',
     tone: 'info',
     heading: `A new sender appeared for ${input.policyDomain}`,
-    introduction: `Lightkeep observed ${input.sourceIp} sending mail using ${input.policyDomain}.`,
+    introduction: `TrustHeader observed ${input.sourceIp} sending mail using ${input.policyDomain}.`,
     evidenceHtml:
       statRow([
         ['Source', input.sourceIp],
@@ -197,7 +197,7 @@ function newSenderBody(input: NewSenderEmail): EmailBody {
       `History: ${history}`,
     ],
     reassurance:
-      'New does not mean malicious. Lightkeep has not classified or blocked this source.',
+      'New does not mean malicious. TrustHeader has not classified or blocked this source.',
     actionLabel: `Review ${input.sourceIp}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to new-sender alerts for ${input.policyDomain}.`,
   });
@@ -207,11 +207,11 @@ function policyDowngradeBody(input: PolicyDowngradeEmail): EmailBody {
   const previousPolicy = valueOrUnavailable(input.previousPolicy);
   const currentPolicy = valueOrUnavailable(input.currentPolicy);
   const initiated =
-    input.lightkeepInitiated === null
-      ? 'Whether Lightkeep initiated this change is unavailable.'
-      : input.lightkeepInitiated
-        ? 'This change matches a Lightkeep-initiated domain mutation.'
-        : 'No Lightkeep-initiated change is recorded for this observation.';
+    input.trustheaderInitiated === null
+      ? 'Whether TrustHeader initiated this change is unavailable.'
+      : input.trustheaderInitiated
+        ? 'This change matches a TrustHeader-initiated domain mutation.'
+        : 'No TrustHeader-initiated change is recorded for this observation.';
   return incidentBody(input, {
     subject: `Policy downgrade detected for ${input.policyDomain}`,
     preheader: `The published DMARC policy weakened for ${input.policyDomain}.`,
@@ -246,7 +246,7 @@ function failureSpikeBody(input: FailureSpikeEmail): EmailBody {
     category: 'Failure spike',
     tone: 'warn',
     heading: `${input.mechanism} failures spiked for ${input.policyDomain}`,
-    introduction: `Lightkeep detected a statistically significant increase against the ${String(input.baselineDays)}-day baseline.`,
+    introduction: `TrustHeader detected a statistically significant increase against the ${String(input.baselineDays)}-day baseline.`,
     evidenceHtml:
       statRow([
         ['Above baseline', multiplier],
@@ -270,7 +270,7 @@ function failureSpikeBody(input: FailureSpikeEmail): EmailBody {
       ),
     ],
     reassurance:
-      'This is a monitoring alert only. Lightkeep has not blocked any source.',
+      'This is a monitoring alert only. TrustHeader has not blocked any source.',
     actionLabel: `Review ${input.policyDomain}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to failure spike alerts for ${input.policyDomain}.`,
   });
@@ -301,7 +301,7 @@ function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
       `Reporting senders: ${reporters}`,
     ],
     reassurance:
-      'This is a monitoring alert only. Lightkeep did not probe or change the receiving mail server.',
+      'This is a monitoring alert only. TrustHeader did not probe or change the receiving mail server.',
     actionLabel: `Review TLS delivery for ${input.policyDomain}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to TLS delivery alerts for ${input.policyDomain}.`,
   });
@@ -332,11 +332,11 @@ function digestBody(input: DailyDigestEmail): EmailBody {
           )
           .join('')}</table>`;
   return {
-    subject: `Your daily Lightkeep digest`,
+    subject: `Your daily TrustHeader digest`,
     preheader: `${String(input.findings.length)} findings across ${String(input.domains.length)} monitored domains.`,
     category: 'Daily digest',
     tone: 'info',
-    heading: `Your daily Lightkeep digest`,
+    heading: `Your daily TrustHeader digest`,
     introduction: `This channel's snapshotted membership contains ${String(input.domains.length)} monitored domains and ${String(input.findings.length)} findings for the half-open period ${period}.`,
     evidenceHtml: `${sectionLabel('Domains')}${domainRows}${sectionLabel('Open findings')}${findingRows}`,
     evidenceText: [
@@ -384,7 +384,7 @@ function htmlDocument(body: EmailBody): string {
 <body style="margin:0;padding:0;background-color:#f9f6f2;"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f9f6f2;">${escape(body.preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f6f2;"><tr><td align="center" style="padding:32px 16px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#ffffff;border:1px solid #e0ded9;border-radius:12px;">
-<tr><td style="padding:28px 40px 20px;border-bottom:1px solid #e0ded9;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:28px;height:28px;background-color:#ece2ff;border-radius:7px;text-align:center;vertical-align:middle;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#7b50b9;">L</td><td style="padding-left:10px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#11161f;">Lightkeep</td></tr></table></td></tr>
+<tr><td style="padding:28px 40px 20px;border-bottom:1px solid #e0ded9;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:28px;height:28px;background-color:#ece2ff;border-radius:7px;text-align:center;vertical-align:middle;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#7b50b9;">L</td><td style="padding-left:10px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#11161f;">TrustHeader</td></tr></table></td></tr>
 <tr><td style="padding:32px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:${tone.background};color:${tone.foreground};border-radius:999px;padding:4px 12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;">${escape(body.category)}</td></tr></table><h1 style="margin:16px 0 12px;font-family:Arial,Helvetica,sans-serif;font-size:21px;line-height:1.35;color:#11161f;">${escape(body.heading)}</h1><p style="margin:0 0 20px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#343b45;">${escape(body.introduction)}</p></td></tr>
 <tr><td style="padding:0 40px 4px;">${body.evidenceHtml}</td></tr>
 <tr><td style="padding:20px 40px 4px;"><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#6c727b;">${escape(body.reassurance)}</p></td></tr>
@@ -395,7 +395,7 @@ function htmlDocument(body: EmailBody): string {
 
 function textDocument(body: EmailBody): string {
   return [
-    'Lightkeep',
+    'TrustHeader',
     body.category,
     '',
     body.heading,

@@ -1,4 +1,4 @@
-export const THEME_STORAGE_KEY = 'lightkeep-theme';
+export const THEME_STORAGE_KEY = 'trustheader-theme';
 
 const supportedThemes = new Set(['system', 'light', 'dark']);
 

@@ -1,0 +1,16 @@
+:root{
+  --ease-standard:cubic-bezier(0.4,0,0.2,1); /* @kind other */
+  --ease-out:ease-out; /* @kind other */
+  --duration-fast:150ms; /* @kind other */
+  --duration-base:200ms; /* @kind other */
+  --duration-slow:300ms; /* @kind other */
+  --duration-progress:500ms; /* @kind other */
+  --press-scale:0.98; /* @kind other */
+}
+@keyframes m7-fade-in-up{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes m7-scale-in{from{opacity:0;transform:scale(0.96)}to{opacity:1;transform:scale(1)}}
+@keyframes m7-slide-down{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+@keyframes m7-slide-in-right{from{opacity:0;transform:translateX(1rem)}to{opacity:1;transform:translateX(0)}}
+@keyframes m7-shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+@keyframes m7-progress-pulse{0%,100%{opacity:1}50%{opacity:0.7}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}}

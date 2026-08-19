@@ -144,8 +144,8 @@ export default function AppShell({ pathname = '/', search = '' }) {
           <span className="brand-mark" aria-hidden="true">
             <ShieldCheck size={18} />
           </span>
-          <a href="/" aria-label="Lightkeep home">
-            Lightkeep
+          <a href="/" aria-label="TrustHeader home">
+            TrustHeader
           </a>
           <button
             className="sidebar-close"
@@ -210,7 +210,7 @@ export default function AppShell({ pathname = '/', search = '' }) {
               <Menu size={18} />
             </button>
             <nav className="breadcrumb" aria-label="Breadcrumb">
-              <a href="/">Lightkeep</a>
+              <a href="/">TrustHeader</a>
               <ChevronRight aria-hidden="true" size={14} />
               <span>{currentLabel}</span>
             </nav>
@@ -321,7 +321,7 @@ function findCurrentLabel(route) {
 function UnavailableSurface({ title }) {
   return (
     <EmptyState title={`${title} is not available yet`}>
-      Its data contract is tracked separately; Lightkeep will not fabricate
+      Its data contract is tracked separately; TrustHeader will not fabricate
       unavailable evidence.
     </EmptyState>
   );

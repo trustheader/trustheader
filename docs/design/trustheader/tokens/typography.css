@@ -1,0 +1,58 @@
+/* Type scale.
+ *
+ * ROOT-SIZE BASIS. Every size below is authored against a 16px root, which is
+ * what the React apps run. Material for MkDocs / Zensical sets
+ * `html { font-size: 125% }` — a 20px root — so the same tokens render 1.25x
+ * their intended size there: --text-xs measures 15px, not 12px, and a caption
+ * lands a hair under the theme's own 16px body copy.
+ *
+ * That is silent. The build is clean and the page looks plausible, just
+ * uniformly heavy. So the correction is a single knob: a consuming stylesheet
+ * on a 20px root sets
+ *
+ *   :root { --m7-root-basis: 0.8; }   (exactly 16/20)
+ *
+ * once, and the whole type scale lands where it was drawn. Nothing else needs
+ * touching, and the default of 1 leaves 16px-root consumers untouched.
+ *
+ * Type only. Do NOT apply the basis to spacing, radius or shadow: those should
+ * scale with the theme's larger root, and correcting them would leave a
+ * correctly-sized page with cramped gutters. Line-heights DO take it — leaving
+ * them uncorrected against corrected sizes is what makes text read loose.
+ */
+:root{
+  --m7-root-basis:1; /* @kind other */
+
+  --font-sans:'Geist','Geist Sans',ui-sans-serif,system-ui,sans-serif;
+  --font-mono:'JetBrains Mono','JetBrains Mono Variable',ui-monospace,monospace;
+
+  --text-xs:calc(0.75rem * var(--m7-root-basis));    --leading-xs:calc(1rem * var(--m7-root-basis));
+  --text-sm:calc(0.875rem * var(--m7-root-basis));   --leading-sm:calc(1.25rem * var(--m7-root-basis));
+  --text-base:calc(1rem * var(--m7-root-basis));     --leading-base:calc(1.5rem * var(--m7-root-basis));
+  --text-lg:calc(1.125rem * var(--m7-root-basis));   --leading-lg:calc(1.75rem * var(--m7-root-basis));
+  --text-xl:calc(1.25rem * var(--m7-root-basis));    --leading-xl:calc(1.75rem * var(--m7-root-basis));
+  --text-2xl:calc(1.5rem * var(--m7-root-basis));    --leading-2xl:calc(2rem * var(--m7-root-basis));
+  --text-3xl:calc(1.875rem * var(--m7-root-basis));  --leading-3xl:calc(2.25rem * var(--m7-root-basis));
+  --text-4xl:calc(2.25rem * var(--m7-root-basis));   --leading-4xl:calc(2.5rem * var(--m7-root-basis));
+  --text-5xl:calc(3rem * var(--m7-root-basis));      --leading-5xl:1.1; /* unitless — no basis */
+
+  --weight-normal:400;
+  --weight-medium:500;
+  --weight-semibold:600;
+  --weight-bold:700;
+
+  --tracking-tight:-0.02em;
+  --tracking-normal:0;
+  --tracking-wide:0.05em;
+  --tracking-wider:0.1em;
+
+  /* Semantic type roles */
+  --type-display:var(--weight-bold) var(--text-5xl)/var(--leading-5xl) var(--font-sans);
+  --type-h1:var(--weight-bold) var(--text-2xl)/var(--leading-2xl) var(--font-sans);
+  --type-h2:var(--weight-semibold) var(--text-lg)/var(--leading-lg) var(--font-sans);
+  --type-body:var(--weight-normal) var(--text-sm)/var(--leading-sm) var(--font-sans);
+  --type-label:var(--weight-medium) var(--text-sm)/var(--leading-sm) var(--font-sans);
+  --type-caption:var(--weight-normal) var(--text-xs)/var(--leading-xs) var(--font-sans);
+  --type-eyebrow:var(--weight-semibold) var(--text-xs)/var(--leading-xs) var(--font-sans);
+  --type-code:var(--weight-medium) var(--text-xs)/var(--leading-xs) var(--font-mono);
+}

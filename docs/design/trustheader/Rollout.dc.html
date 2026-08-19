@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/colors.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/typography.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/radius.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/elevation.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/motion.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/base.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/styles.css">
+<script src="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/_ds_bundle.js"></script>
+</helmet>
+<div class="{{ shellClass }}" style="display:flex;height:100vh;overflow:hidden;background:var(--color-canvas);font-family:var(--font-sans);color:var(--color-ink)">
+<aside style="width:15rem;flex-shrink:0;display:flex;flex-direction:column;height:100%;color:#fff;background:linear-gradient(180deg,var(--color-sidebar-top) 0%,var(--color-sidebar) 100%)">
+<div style="display:flex;align-items:center;gap:0.625rem;height:3.5rem;padding:0 1.25rem;flex-shrink:0">
+<div style="width:2rem;height:2rem;border-radius:0.5rem;background:var(--color-accent-product-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-check" size="18" color="var(--color-accent-product)" hint-size="18px,18px"></x-import>
+</div>
+<span style="font-size:0.9375rem;font-weight:700;letter-spacing:-0.01em;color:#fff">TrustHeader</span>
+</div>
+<nav style="display:flex;flex-direction:column;gap:1.25rem;padding:0.75rem;flex:1;overflow-y:auto">
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Monitoring</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Overview.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="layout-dashboard" size="18" hint-size="18px,18px"></x-import>Overview</a>
+<a href="Domains.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="18" hint-size="18px,18px"></x-import>Domains</a>
+<a href="Reports.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="file-text" size="18" hint-size="18px,18px"></x-import>Reports</a>
+<a href="Assessments.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="stethoscope" size="18" hint-size="18px,18px"></x-import>Assessments</a>
+<a href="Sources.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="server" size="18" hint-size="18px,18px"></x-import>Sources</a>
+<a href="TLS.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-alert" size="18" hint-size="18px,18px"></x-import>TLS delivery</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Policy</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Rollout.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:#fff;background:var(--color-sidebar-active)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="plane" size="18" hint-size="18px,18px"></x-import>Rollout &amp; enforcement</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Automation</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Alerts.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="triangle-alert" size="18" hint-size="18px,18px"></x-import>Alerts &amp; notifications</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Platform</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Diagnostics.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="activity" size="18" hint-size="18px,18px"></x-import>Diagnostics</a>
+</div>
+</div>
+</nav>
+<div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Rob Knight" size="sm" hint-size="28px,28px"></x-import>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Rob Knight</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">rob@example.com</p>
+</div>
+</div>
+</aside>
+<main style="flex:1;min-width:0;overflow-y:auto">
+<div style="position:sticky;top:0;z-index:30;border-bottom:1px solid var(--color-border);background:color-mix(in oklab, var(--color-surface) 80%, transparent);backdrop-filter:blur(6px)">
+<div style="display:flex;height:3rem;align-items:center;justify-content:space-between;gap:1rem;padding:0 1.5rem;max-width:72rem;margin:0 auto">
+<nav style="display:flex;align-items:center;gap:0.25rem;font-size:0.875rem">
+<a href="Overview.dc.html" style="color:var(--color-muted);text-decoration:none">TrustHeader</a>
+<span style="color:var(--color-muted);display:flex"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="chevron-right" size="14" hint-size="14px,14px"></x-import></span>
+<span style="color:var(--color-ink);font-weight:500">Rollout &amp; enforcement</span>
+</nav>
+<div style="display:flex;align-items:center;gap:0.5rem">
+<button type="button" onClick="{{ toggleTheme }}" aria-label="Toggle color theme" style="display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;cursor:pointer">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="15" hint-size="15px,15px"></x-import>
+</button>
+<button type="button" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:pointer">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
+<span>Search...</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
+</button>
+</div>
+</div>
+</div>
+<div style="max-width:72rem;margin:0 auto;padding:2rem 1.5rem 4rem">
+
+<div style="margin-bottom:1.5rem">
+<p style="margin:0 0 0.375rem;font-size:0.75rem;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--color-muted)">Guided policy rollout</p>
+<h1 style="font-size:1.5rem;line-height:2rem;font-weight:700;letter-spacing:-0.02em;color:var(--color-ink);margin:0">Rollout &amp; enforcement</h1>
+<p style="font-size:0.875rem;color:var(--color-ink-faint);margin:2px 0 0;max-width:48rem">Model what moving to stricter enforcement would have done to real mail, before you do it. Recommendations here err conservative: the cost of a wrong yes is lost legitimate mail, the cost of a wrong no is a delayed rollout.</p>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:1.25rem;margin-bottom:2.5rem">
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">acme.example</p>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Likely safe to advance</span>
+</div>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Currently p=quarantine (100%) → evaluating p=reject. No unmodelled senders in the last 30 days would be affected by moving to reject.</p>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" href="#acme-readiness" hint-size="90px,32px">Review</x-import>
+</div>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">fabrikam.example</p>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Not yet · 2 blockers</span>
+</div>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Currently p=none → evaluating p=quarantine. 2 sending sources are not yet authorised. See the assessment below.</p>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" href="#fabrikam-readiness" hint-size="90px,32px">Review</x-import>
+</div>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block;opacity:0.7" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">contoso.example</p>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-canvas-deep);color:var(--color-ink-faint);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Unavailable</span>
+</div>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">DNS verification is still pending. Readiness cannot be assessed until verification succeeds.</p>
+</div>
+</div>
+<span style="font-size:0.8125rem;color:var(--color-muted);flex-shrink:0;white-space:nowrap">Awaiting verification</span>
+</div>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block;opacity:0.7" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">northwind.example</p>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-canvas-deep);color:var(--color-ink-faint);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Unavailable</span>
+</div>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">The published DMARC record does not match the required value. Publish it before readiness can be assessed.</p>
+</div>
+</div>
+<span style="font-size:0.8125rem;color:var(--color-muted);flex-shrink:0;white-space:nowrap">Fix DNS first</span>
+</div>
+</x-import>
+
+</div>
+
+<div style="height:1px;background:var(--color-border);margin:2.5rem 0"></div>
+
+<div style="margin-bottom:1.25rem">
+<p style="margin:0 0 0.375rem;font-size:0.75rem;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--color-muted)">Enforcement readiness assessment</p>
+<h2 id="fabrikam-readiness" style="margin:0;font-size:1.25rem;font-weight:700;letter-spacing:-0.01em;color:var(--color-ink)">fabrikam.example: moving to p=quarantine</h2>
+</div>
+
+<div style="border:1px solid var(--color-ember);background:var(--color-ember-light);border-radius:var(--radius-lg);padding:1.1rem 1.25rem;margin-bottom:1.25rem">
+<p style="margin:0;font-size:0.875rem;color:var(--color-ember);font-weight:600;line-height:1.5">Not recommended yet. Moving fabrikam.example to quarantine today would affect vendor mail that has not been confirmed as authorised.</p>
+</div>
+
+<div style="margin-bottom:1.5rem">
+<p style="margin:0 0 0.25rem;font-size:0.75rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:var(--color-ink-faint)">Observation window</p>
+<p style="margin:0;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.6">30 days of aggregate reports, 20 Jul – 19 Aug 2026. This is the minimum window recommended before assessing enforcement. A sender that mails less than monthly may not have appeared yet.</p>
+</div>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,160px">
+<h3 style="margin:0 0 0.875rem;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">If quarantine had been enforced over this window</h3>
+<div style="display:flex;flex-direction:column;gap:0.75rem;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.6">
+<p style="margin:0"><code style="font-family:var(--font-mono);background:var(--color-canvas-deep);padding:2px 6px;border-radius:4px;font-size:0.75rem">198.51.100.9</code> (mail.fabrikam-vendor.example): <strong style="color:var(--color-ink)">640 messages</strong> would have been quarantined. Not authorised in SPF; signs with an unpublished DKIM selector.</p>
+<p style="margin:0"><code style="font-family:var(--font-mono);background:var(--color-canvas-deep);padding:2px 6px;border-radius:4px;font-size:0.75rem">203.0.113.44</code> (no reverse DNS): <strong style="color:var(--color-ink)">340 messages</strong> would have been quarantined. No sending history before 11 Aug 2026; currently failing SPF.</p>
+<p style="margin:0">All other observed sources: <strong style="color:var(--color-ink)">0 messages affected</strong>. Fully aligned across the window.</p>
+</div>
+</x-import>
+
+<h3 style="margin:2rem 0 0.875rem;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">Blockers</h3>
+<div style="display:flex;flex-direction:column;gap:1rem;margin-bottom:1.5rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.1rem 1.25rem" style="display:block" hint-size="100%,110px">
+<p style="margin:0 0 0.375rem;font-size:0.875rem;font-weight:600;color:var(--color-ink)">198.51.100.9 is not authorised in SPF and signs with an unpublished DKIM selector</p>
+<p style="margin:0;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.5">Confirm this is a legitimate vendor, then add it to the SPF record and publish its DKIM key, or remove it as a sender.</p>
+</x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.1rem 1.25rem" style="display:block" hint-size="100%,110px">
+<p style="margin:0 0 0.375rem;font-size:0.875rem;font-weight:600;color:var(--color-ink)">203.0.113.44 has no reverse DNS and eight days of sending history</p>
+<p style="margin:0;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.5">Investigate before enforcing. Eight days is not enough history to rule out a legitimate new vendor, and not enough to be confident this is abuse either.</p>
+</x-import>
+</div>
+
+<p style="margin:0 0 1.5rem;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.6">This recommendation errs conservative: both sources are treated as potentially legitimate until shown otherwise, so the modelled impact above may overstate what enforcement would actually block.</p>
+
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.625rem;margin-bottom:0.5rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" disabled="{{ true }}" hint-size="180px,40px">Advance to quarantine</x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" icon="refresh-cw" hint-size="160px,40px">Re-run assessment</x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" icon="download" hint-size="170px,40px">Export impact report</x-import>
+</div>
+<p style="margin:0 0 2.5rem;font-size:0.75rem;color:var(--color-muted)">Disabled until both blockers above are resolved or explicitly dismissed.</p>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,150px">
+<div style="display:flex;flex-wrap:wrap;gap:1.25rem;align-items:flex-start;justify-content:space-between">
+<div style="min-width:0;max-width:36rem">
+<p style="margin:0 0 0.375rem;font-size:0.75rem;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--color-muted)">Enforcement readiness assessment</p>
+<h3 id="acme-readiness" style="margin:0 0 0.5rem;font-size:1rem;font-weight:600;color:var(--color-ink)">acme.example is ready to advance</h3>
+<p style="margin:0 0 0.5rem;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.6">0 messages would have been affected by moving to reject over the last 30 days, across 3 sending sources.</p>
+<p style="margin:0;font-size:0.75rem;color:var(--color-muted);line-height:1.5">This changes the published DMARC record. TrustHeader publishes the new record and continues verifying it, the same as any other DNS change.</p>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" hint-size="220px,40px">Advance acme.example to reject</x-import>
+</div>
+</x-import>
+
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { theme: 'light' };
+  renderVals() {
+    const theme = this.state.theme;
+    return {
+      shellClass: theme === 'dark' ? 'dark' : '',
+      themeIcon: theme === 'dark' ? 'sun' : 'moon',
+      toggleTheme: () => this.setState((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -139,7 +139,7 @@ describe('alert channel delivery', () => {
     }
     expect(sentMessage.from).toBe('alerts@example.invalid');
     expect(sentMessage.to).toBe('operator@example.invalid');
-    expect(sentMessage.subject).toContain('Lightkeep');
+    expect(sentMessage.subject).toContain('TrustHeader');
     expect(sentMessage.text).toContain('Synthetic detail.');
   });
 

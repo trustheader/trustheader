@@ -1,6 +1,6 @@
-# Lightkeep
+# TrustHeader
 
-Lightkeep is the product built in this repository; the repository keeps the load-bearing name `dmarc-reporties`.
+TrustHeader is the product built in this repository; the repository keeps the load-bearing name `dmarc-reporties`.
 
 This project is an email-security reporting and posture platform for DMARC
 aggregate reports, DMARC failure reports and SMTP TLS reports. It keeps the

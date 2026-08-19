@@ -622,7 +622,7 @@ body {
     var(--color-canvas-deep) 75%
   );
   background-size: 200% 100%;
-  animation: lightkeep-shimmer 1.5s infinite;
+  animation: trustheader-shimmer 1.5s infinite;
 }
 .skeleton-row {
   height: 3rem;
@@ -729,7 +729,7 @@ body {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-@keyframes lightkeep-shimmer {
+@keyframes trustheader-shimmer {
   from {
     background-position: 200% 0;
   }

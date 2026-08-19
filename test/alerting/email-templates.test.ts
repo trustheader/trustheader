@@ -35,7 +35,7 @@ const inputs: readonly AlertEmailInput[] = [
     currentPolicy: 'p=none',
     previousRecord: 'v=DMARC1; p=reject',
     currentRecord: 'v=DMARC1; p=none',
-    lightkeepInitiated: false,
+    trustheaderInitiated: false,
     ...links,
   },
   {
@@ -82,22 +82,22 @@ const inputs: readonly AlertEmailInput[] = [
   },
 ];
 
-describe('Lightkeep email templates', () => {
+describe('TrustHeader email templates', () => {
   it.each(inputs)(
     'renders $kind as table HTML and equivalent text',
     (input) => {
       const rendered = renderAlertEmail(input);
 
       expect(rendered.subject).toBeTruthy();
-      expect(rendered.html).toContain('Lightkeep');
+      expect(rendered.html).toContain('TrustHeader');
       expect(rendered.html).toContain('role="presentation"');
       expect(rendered.html).toContain('width="600"');
       expect(rendered.html).toContain(links.surfaceHref);
       expect(rendered.html).toContain(links.settingsHref);
-      expect(rendered.text).toContain('Lightkeep');
+      expect(rendered.text).toContain('TrustHeader');
       expect(rendered.text).toContain(links.surfaceHref);
       expect(rendered.text).toContain(links.settingsHref);
-      expect(rendered.html).not.toContain('lightkeep.io');
+      expect(rendered.html).not.toContain('trustheader.io');
     },
   );
 
