@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import type { AlertEventRow, AlertRuleRow } from '../../src/shared/types';
 import {
   AlertRuleEngine,
+  parseAlertRuleConfig,
   type AlertClock,
   type AlertDelivery,
   type AlertEvaluator,
@@ -12,6 +13,66 @@ import {
   type NewAlertEvent,
   type RecentAlertQuery,
 } from '../../src/alerting/engine';
+
+it('reads frozen version 1 and legacy rule configuration without rewriting rows', () => {
+  const parameters: Record<string, string | number | boolean> = {
+    includeForwarders: false,
+  };
+  Object.defineProperty(parameters, '__proto__', {
+    value: 'retained',
+    enumerable: true,
+  });
+  const frozen = parseAlertRuleConfig(
+    JSON.stringify({
+      configVersion: 1,
+      delivery: 'immediate',
+      scope: ['example.invalid'],
+      channelIds: [],
+      threshold: 4,
+      evaluationIntervalSeconds: 60,
+      dedupeWindowSeconds: 300,
+      suppressions: [],
+      parameters,
+    }),
+    'critical',
+  );
+  expect(frozen).toEqual({
+    configVersion: 1,
+    delivery: 'immediate',
+    scope: ['example.invalid'],
+    channelIds: [],
+    threshold: 4,
+    evaluationIntervalSeconds: 60,
+    dedupeWindowSeconds: 300,
+    suppressions: [],
+    parameters,
+  });
+  expect(Object.hasOwn(frozen.parameters, '__proto__')).toBe(true);
+  expect(frozen.parameters.__proto__).toBe('retained');
+
+  expect(
+    parseAlertRuleConfig(
+      JSON.stringify({
+        threshold: 2,
+        channels: ['operations'],
+        evaluationIntervalSeconds: 120,
+        dedupeWindowSeconds: 600,
+        suppressions: [],
+      }),
+      'warn',
+    ),
+  ).toEqual({
+    configVersion: 1,
+    delivery: 'digest',
+    scope: 'all',
+    channelIds: ['operations'],
+    threshold: 2,
+    evaluationIntervalSeconds: 120,
+    dedupeWindowSeconds: 600,
+    suppressions: [],
+    parameters: {},
+  });
+});
 
 it('deduplicates a repeated condition inside the per-rule window', async () => {
   const clock = new FakeClock('2026-08-18T03:00:00.000Z');

@@ -1,4 +1,22 @@
-import type { AlertEventRow, AlertRuleRow } from '../shared/types';
+import type {
+  AlertEventRow,
+  AlertRuleRow,
+  AlertSeverity,
+} from '../shared/types';
+
+export type AlertDeliveryMode = 'immediate' | 'digest';
+
+export interface AlertRuleConfigV1 {
+  readonly configVersion: 1;
+  readonly delivery: AlertDeliveryMode;
+  readonly scope: 'all' | readonly string[];
+  readonly channelIds: readonly string[];
+  readonly threshold: number;
+  readonly evaluationIntervalSeconds: number;
+  readonly dedupeWindowSeconds: number;
+  readonly suppressions: readonly AlertSuppression[];
+  readonly parameters: Readonly<Record<string, string | number | boolean>>;
+}
 
 export interface AlertRuleConfig {
   readonly threshold: number;
@@ -6,6 +24,54 @@ export interface AlertRuleConfig {
   readonly evaluationIntervalSeconds: number;
   readonly dedupeWindowSeconds: number;
   readonly suppressions: readonly AlertSuppression[];
+}
+
+export function parseAlertRuleConfig(
+  source: string,
+  severity: AlertSeverity,
+): AlertRuleConfigV1 {
+  const value: unknown = JSON.parse(source);
+  if (!isRecord(value)) throw new Error('rule config must be an object');
+  if (value.configVersion !== undefined && value.configVersion !== 1) {
+    throw new Error('rule config version is unsupported');
+  }
+  const delivery =
+    value.delivery === undefined
+      ? severity === 'critical'
+        ? 'immediate'
+        : 'digest'
+      : deliveryMode(value.delivery);
+  const scope = parseScope(value.scope);
+  const channelSource =
+    value.channelIds === undefined ? value.channels : value.channelIds;
+  if (!Array.isArray(channelSource)) {
+    throw new Error('channelIds must be an array');
+  }
+  const channelIds = uniqueNonempty(channelSource);
+  if (channelIds.length !== channelSource.length) {
+    throw new Error('channelIds must be unique nonempty strings');
+  }
+  if (!Array.isArray(value.suppressions)) {
+    throw new Error('suppressions must be an array');
+  }
+  const parameters = parseParameters(value.parameters);
+  return {
+    configVersion: 1,
+    delivery,
+    scope,
+    channelIds,
+    threshold: finiteNonnegative(value.threshold, 'threshold'),
+    evaluationIntervalSeconds: nonnegativeInteger(
+      value.evaluationIntervalSeconds,
+      'evaluationIntervalSeconds',
+    ),
+    dedupeWindowSeconds: nonnegativeInteger(
+      value.dedupeWindowSeconds,
+      'dedupeWindowSeconds',
+    ),
+    suppressions: value.suppressions.map(parseSuppression),
+    parameters,
+  };
 }
 
 export interface AlertSuppression {
@@ -403,6 +469,46 @@ function parseSuppression(value: unknown): AlertSuppression {
     endsAt: new Date(endsAt).toISOString(),
     ...(domains === undefined ? {} : { domains }),
   };
+}
+
+function deliveryMode(value: unknown): AlertDeliveryMode {
+  if (value !== 'immediate' && value !== 'digest') {
+    throw new Error('delivery must be immediate or digest');
+  }
+  return value;
+}
+
+function parseScope(value: unknown): 'all' | readonly string[] {
+  if (value === undefined || value === 'all') return 'all';
+  if (!Array.isArray(value)) {
+    throw new Error('scope must be all or an array');
+  }
+  const domains = uniqueNonempty(value);
+  if (domains.length !== value.length) {
+    throw new Error('scope must contain unique nonempty domains');
+  }
+  return domains;
+}
+
+function parseParameters(
+  value: unknown,
+): Readonly<Record<string, string | number | boolean>> {
+  if (value === undefined) return {};
+  if (!isRecord(value)) throw new Error('parameters must be an object');
+  const entries: [string, string | number | boolean][] = [];
+  for (const [key, parameter] of Object.entries(value)) {
+    if (
+      key.length === 0 ||
+      (typeof parameter !== 'string' &&
+        typeof parameter !== 'number' &&
+        typeof parameter !== 'boolean') ||
+      (typeof parameter === 'number' && !Number.isFinite(parameter))
+    ) {
+      throw new Error('parameters must contain finite scalar values');
+    }
+    entries.push([key, parameter]);
+  }
+  return Object.fromEntries(entries);
 }
 
 function isDue(

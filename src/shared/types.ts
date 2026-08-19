@@ -67,7 +67,7 @@ export type LeaseKind =
   'assessment' | 'alert-evaluation' | 'index-refresh' | 'backfill';
 
 export type RunOutcome = 'complete' | 'partial' | 'failed';
-export type AlertSeverity = 'info' | 'warning' | 'critical';
+export type AlertSeverity = 'critical' | 'warn' | 'info';
 
 export interface LeaseResult {
   acquired: boolean;
