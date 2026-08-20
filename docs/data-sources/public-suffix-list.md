@@ -10,3 +10,8 @@ dataset exists only to compare that result with reports whose `discovery_method`
 compiled at runtime into the `public-suffix-list/current.v1.bin` object in the shared reference-data
 R2 bucket, using the same current/previous promotion helper as the IP-to-ASN index. It is not bundled
 with the application.
+
+The derived payload format is `PSLIDX02`. Its header embeds both
+`source:https://publicsuffix.org/list/public_suffix_list.dat` and `licence:MPL-2.0`, so a copied R2
+object retains the source and licence facts without relying on its object name or surrounding
+deployment.

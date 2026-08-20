@@ -1,4 +1,7 @@
-import type { ParsedAggregateReport } from '../ingest/parse';
+import type {
+  ParsedAggregateReport,
+  ParsedFailureReport,
+} from '../ingest/parse';
 import { MalformedInput } from '../shared/errors';
 import type { ParseWarning, SchemaGeneration } from '../shared/types';
 import type { RollupPoint } from './analytics';
@@ -13,6 +16,17 @@ export interface AggregateReportInput {
   readonly envelopeFrom: string;
   readonly warnings: readonly ParseWarning[];
   readonly report: ParsedAggregateReport;
+}
+
+export interface FailureReportInput {
+  readonly tenantId: string;
+  readonly r2Key: string;
+  readonly receivedAt: string;
+  readonly rawSize: number;
+  readonly sha256: string;
+  readonly envelopeFrom: string;
+  readonly warnings: readonly ParseWarning[];
+  readonly report: ParsedFailureReport;
 }
 
 export interface ReportWriterOptions {
@@ -108,6 +122,117 @@ const insertOverrideSql = `
     tenant_id, dmarc_row_id, reason_type, comment
   ) VALUES (?, ?, ?, ?)
 `;
+
+const insertFailureReportSql = `
+  INSERT INTO dmarc_failure_report (
+    tenant_id, report_id, feedback_type, auth_failure, identity_alignment,
+    delivery_result, reported_domain, source_ip, arrival_date,
+    original_envelope_id, original_mail_from_domain,
+    original_rcpt_to_domain, dkim_domain, dkim_selector,
+    dkim_identity_domain, spf_dns, schema_generation
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+export type FailureReportWriteResult =
+  | { readonly status: 'stored'; readonly reportId: number }
+  | { readonly status: 'duplicate'; readonly reportId: number }
+  | { readonly status: 'unmonitored'; readonly policyDomain: string };
+
+export async function writeFailureReport(
+  db: ReportDatabase,
+  input: FailureReportInput,
+  options: ReportWriterOptions = {},
+): Promise<FailureReportWriteResult> {
+  validateFailureInput(input);
+  const fields = requiredFailureFields(input);
+  const monitored = await db.first<{ is_active: number }>({
+    sql: `SELECT is_active FROM monitored_domain
+       WHERE tenant_id = ? AND lower(domain) = lower(?)
+       LIMIT 1`,
+    params: [input.tenantId, fields.policyDomain],
+  });
+  if (monitored?.is_active !== 1) {
+    return { status: 'unmonitored', policyDomain: fields.policyDomain };
+  }
+
+  const duplicate = await findFailureDuplicate(db, input.tenantId, fields);
+  if (duplicate !== null)
+    return { status: 'duplicate', reportId: duplicate.id };
+
+  const reportId = (options.idGenerator ?? generateIntegerId)();
+  const statements: SqlCommand[] = [
+    {
+      sql: `INSERT INTO report (
+        id, tenant_id, report_type, reporter_org, reporter_email,
+        external_report_id, policy_domain, discovery_method, period_start,
+        period_end, r2_key, schema_generation, received_at, record_count,
+        raw_size, sha256, authenticity_envelope_from
+      ) VALUES (?, ?, 'dmarc-failure', NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      params: [
+        reportId,
+        input.tenantId,
+        fields.reporterDomain,
+        fields.externalReportId,
+        fields.policyDomain,
+        fields.period,
+        fields.period,
+        input.r2Key,
+        input.report.schemaGeneration,
+        input.receivedAt,
+        input.rawSize,
+        input.sha256,
+        fields.reporterDomain,
+      ],
+    },
+    {
+      sql: insertFailureReportSql,
+      params: [
+        input.tenantId,
+        reportId,
+        input.report.feedbackType,
+        JSON.stringify(input.report.authFailure),
+        input.report.identityAlignment,
+        input.report.deliveryResult,
+        fields.policyDomain,
+        input.report.sourceIp,
+        input.report.arrivalDate,
+        input.report.originalEnvelopeId,
+        fields.originalMailFromDomain,
+        fields.originalRcptToDomain,
+        fields.dkimDomain,
+        input.report.dkimSelector,
+        fields.dkimIdentityDomain,
+        input.report.spfDns,
+        input.report.schemaGeneration,
+      ],
+    },
+  ];
+  for (const [warningIndex, warningValue] of input.warnings.entries()) {
+    const safe = safeFailureWarning(warningValue);
+    statements.push({
+      sql: insertWarningSql,
+      params: [
+        input.tenantId,
+        reportId,
+        warningIndex,
+        safe.code,
+        safe.path,
+        safe.message,
+      ],
+    });
+  }
+
+  try {
+    await db.batch(statements);
+  } catch (error: unknown) {
+    const concurrent = await findFailureDuplicate(db, input.tenantId, fields);
+    if (concurrent !== null) {
+      return { status: 'duplicate', reportId: concurrent.id };
+    }
+    throw error;
+  }
+  return { status: 'stored', reportId };
+}
 
 export async function writeAggregateReport(
   db: ReportDatabase,
@@ -279,6 +404,135 @@ function validateEvidenceInput(input: AggregateReportInput): void {
   }
 }
 
+function validateFailureInput(input: FailureReportInput): void {
+  if (
+    !Number.isSafeInteger(input.rawSize) ||
+    input.rawSize < 0 ||
+    !/^[0-9a-f]{64}$/u.test(input.sha256) ||
+    input.report.feedbackType.length === 0 ||
+    input.report.authFailure.length === 0 ||
+    input.report.authFailure.some((value) => value.length === 0)
+  ) {
+    invalidFailureReport();
+  }
+}
+
+function requiredFailureFields(input: FailureReportInput) {
+  const policyDomain = requiredDomain(input.report.reportedDomain);
+  if (policyDomain === null) invalidFailureReport();
+  const received = Date.parse(input.receivedAt);
+  if (!Number.isFinite(received)) invalidFailureReport();
+  const arrival =
+    input.report.arrivalDate === null
+      ? Number.NaN
+      : Date.parse(input.report.arrivalDate);
+  return {
+    policyDomain,
+    reporterDomain: addressDomainForStorage(input.envelopeFrom),
+    externalReportId:
+      input.report.originalEnvelopeId ?? `failure-sha256:${input.sha256}`,
+    period: Math.floor((Number.isFinite(arrival) ? arrival : received) / 1000),
+    originalMailFromDomain: optionalFailureDomain(
+      input.report.originalMailFromDomain,
+    ),
+    originalRcptToDomain: optionalFailureDomain(
+      input.report.originalRcptToDomain,
+    ),
+    dkimDomain: optionalFailureDomain(input.report.dkimDomain),
+    dkimIdentityDomain: optionalFailureDomain(input.report.dkimIdentityDomain),
+  };
+}
+
+async function findFailureDuplicate(
+  db: ReportDatabase,
+  tenantId: string,
+  fields: ReturnType<typeof requiredFailureFields>,
+): Promise<{ id: number } | null> {
+  return db.first<{ id: number }>({
+    sql: `SELECT id FROM report
+       WHERE tenant_id = ?
+         AND report_type = 'dmarc-failure'
+         AND reporter_email = ?
+         AND external_report_id = ?
+         AND period_start = ?
+         AND period_end = ?
+       LIMIT 1`,
+    params: [
+      tenantId,
+      fields.reporterDomain,
+      fields.externalReportId,
+      fields.period,
+      fields.period,
+    ],
+  });
+}
+
+function addressDomainForStorage(value: string): string {
+  let address = value.trim();
+  if (address === '' || address === '<>') return 'unknown.invalid';
+  if (address.startsWith('<') && address.endsWith('>')) {
+    address = address.slice(1, -1).trim();
+  }
+  const separator = address.lastIndexOf('@');
+  const domain = requiredDomain(
+    separator >= 0 ? address.slice(separator + 1) : address,
+  );
+  if (domain === null) invalidFailureReport();
+  return domain;
+}
+
+function optionalFailureDomain(value: string | null): string | null {
+  const domain = requiredDomain(value);
+  if (value !== null && domain === null) invalidFailureReport();
+  return domain;
+}
+
+function requiredDomain(value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  if (
+    normalized.length === 0 ||
+    normalized.length > 253 ||
+    /[\s@<>]/u.test(normalized) ||
+    !normalized
+      .split('.')
+      .every(
+        (label) =>
+          label.length > 0 &&
+          label.length <= 63 &&
+          /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label),
+      )
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+function safeFailureWarning(warningValue: ParseWarning): ParseWarning {
+  const code = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(warningValue.code)
+    ? warningValue.code
+    : 'invalid-parser-warning';
+  const path =
+    warningValue.path !== null &&
+    /^message\/feedback-report\/[a-z0-9/-]+$/u.test(warningValue.path)
+      ? warningValue.path
+      : null;
+  const message =
+    code === 'pre-rfc9991-field'
+      ? 'An RFC 9991 feedback field is absent; the pre-RFC-9991 report was retained.'
+      : code === 'missing-required-field'
+        ? 'A required RFC 6591 feedback field is absent.'
+        : 'The failure-report parser recorded a structural or field-level deviation.';
+  return { code, path, message };
+}
+
+function invalidFailureReport(): never {
+  throw new MalformedInput(
+    'parsed failure report is missing a required safe storage field',
+    'invalid-payload',
+  );
+}
+
 async function findDuplicate(
   db: ReportDatabase,
   tenantId: string,
@@ -287,6 +541,7 @@ async function findDuplicate(
   return db.first<{ id: number }>({
     sql: `SELECT id FROM report
        WHERE tenant_id = ?
+         AND report_type = 'dmarc-aggregate'
          AND reporter_email = ?
          AND external_report_id = ?
          AND period_start = ?

@@ -15,11 +15,6 @@ import type {
   VersionedR2ObjectBody,
   VersionedR2PutOptions,
 } from '../../src/reference-data/versioned-r2';
-import type {
-  DnsResponse,
-  DohJsonMessage,
-  Resolver,
-} from '../../src/shared/resolver';
 
 const encoder = new TextEncoder();
 
@@ -115,15 +110,14 @@ describe('iptoasn binary index', () => {
 });
 
 describe('ASN lookup seam', () => {
-  it('cold-loads once, then serves both families warm without DNS', async () => {
+  it('cold-loads once, then serves both families warm', async () => {
     const bucket = new MemoryR2Bucket();
     bucket.seed(
       `${ASN_DATASET_PREFIX}/current.v1.bin`,
       buildAsnIndexFromTsv(representativeTsv),
     );
     const cache = createAsnIndexCache();
-    const query = vi.fn<Resolver['query']>();
-    const config = { bucket, resolver: { query }, cache };
+    const config = { bucket, cache };
 
     await expect(lookupAsn('1.0.0.1', config)).resolves.toMatchObject({
       asn: 64500,
@@ -136,150 +130,22 @@ describe('ASN lookup seam', () => {
     await lookupAsn('1.0.0.2', config);
 
     expect(bucket.getCalls).toEqual([`${ASN_DATASET_PREFIX}/current.v1.bin`]);
-    expect(query).not.toHaveBeenCalled();
   });
 
-  it('rejects an invalid address without sending a DNS query', async () => {
+  it('rejects an invalid address', async () => {
     const { bucket, cache } = seededIndex();
-    const query = vi.fn<Resolver['query']>();
 
     await expect(
-      lookupAsn('not-an-address', {
-        bucket,
-        resolver: { query },
-        cache,
-      }),
-    ).resolves.toBeNull();
-    expect(query).not.toHaveBeenCalled();
-  });
-
-  it('uses the exact IPv4 Cymru origin and AS-description query shapes', async () => {
-    const { bucket, cache } = seededIndex();
-    const query = vi.fn<Resolver['query']>((name) => {
-      if (name === '50.2.0.192.origin.asn.cymru.com') {
-        return Promise.resolve(
-          dnsResponse(
-            message([
-              txt('"64512 | 192.0.2.0/24 | ZZ | registry | 2026-01-01"'),
-            ]),
-          ),
-        );
-      }
-      if (name === 'AS64512.asn.cymru.com') {
-        return Promise.resolve(
-          dnsResponse(
-            message([
-              txt('"64512 | ZZ | registry | 2026-01-01 | Example" " Operator"'),
-            ]),
-          ),
-        );
-      }
-      return Promise.reject(new Error(`unexpected query ${name}`));
-    });
-
-    await expect(
-      lookupAsn('192.0.2.50', { bucket, resolver: { query }, cache }),
-    ).resolves.toEqual({
-      asn: 64512,
-      operator: 'Example Operator',
-      source: 'team-cymru',
-    });
-    expect(query.mock.calls).toEqual([
-      ['50.2.0.192.origin.asn.cymru.com', 'TXT'],
-      ['AS64512.asn.cymru.com', 'TXT'],
-    ]);
-  });
-
-  it('uses the full reversed-nibble IPv6 Cymru query shape', async () => {
-    const { bucket, cache } = seededIndex();
-    const query = vi.fn<Resolver['query']>((name) => {
-      if (name.endsWith('.origin6.asn.cymru.com')) {
-        return Promise.resolve(
-          dnsResponse(
-            message([
-              txt('"64513 | 2001:db8::/32 | ZZ | registry | 2026-01-01"'),
-            ]),
-          ),
-        );
-      }
-      return Promise.resolve(
-        dnsResponse(
-          message([
-            txt('"64513 | ZZ | registry | 2026-01-01 | IPv6 Operator"'),
-          ]),
-        ),
-      );
-    });
-
-    await expect(
-      lookupAsn('2001:db8:ffff::abcd', {
-        bucket,
-        resolver: { query },
-        cache,
-      }),
-    ).resolves.toMatchObject({ asn: 64513, source: 'team-cymru' });
-    expect(query.mock.calls[0]).toEqual([
-      'd.c.b.a.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.f.f.f.f.8.b.d.0.1.0.0.2.origin6.asn.cymru.com',
-      'TXT',
-    ]);
-  });
-
-  it.each([
-    ['NXDOMAIN', dnsResponse({ Status: 3 })],
-    ['malformed TXT', dnsResponse(message([txt('"not an origin answer"')]))],
-    [
-      'wire response',
-      {
-        transport: 'wire' as const,
-        resolver: 'primary' as const,
-        message: new ArrayBuffer(0),
-      },
-    ],
-  ])(
-    'treats a %s Cymru origin response as a miss',
-    async (_label, response) => {
-      const { bucket, cache } = seededIndex();
-      const query = vi.fn<Resolver['query']>(() => Promise.resolve(response));
-
-      await expect(
-        lookupAsn('192.0.2.50', { bucket, resolver: { query }, cache }),
-      ).resolves.toBeNull();
-      expect(query).toHaveBeenCalledOnce();
-    },
-  );
-
-  it('treats a rejected Cymru origin lookup as a miss', async () => {
-    const { bucket, cache } = seededIndex();
-    const query = vi.fn<Resolver['query']>(() =>
-      Promise.reject(new Error('resolver unavailable')),
-    );
-
-    await expect(
-      lookupAsn('192.0.2.50', { bucket, resolver: { query }, cache }),
+      lookupAsn('not-an-address', { bucket, cache }),
     ).resolves.toBeNull();
   });
 
-  it('keeps a valid origin ASN when its description lookup is malformed', async () => {
+  it('leaves an index miss unresolved without querying an external ASN service', async () => {
     const { bucket, cache } = seededIndex();
-    const query = vi.fn<Resolver['query']>((name) =>
-      Promise.resolve(
-        dnsResponse(
-          name.startsWith('AS')
-            ? message([txt('"wrong | answer"')])
-            : message([
-                txt('"64512 | 192.0.2.0/24 | ZZ | registry | 2026-01-01"'),
-              ]),
-        ),
-      ),
-    );
 
     await expect(
-      lookupAsn('192.0.2.50', { bucket, resolver: { query }, cache }),
-    ).resolves.toEqual({
-      asn: 64512,
-      operator: null,
-      source: 'team-cymru',
-    });
+      lookupAsn('192.0.2.50', { bucket, cache }),
+    ).resolves.toBeNull();
   });
 });
 
@@ -331,23 +197,21 @@ describe('ASN index refresh', () => {
     'leaves the prior current serving after %s',
     async (_label, reply, error) => {
       const { bucket, cache } = seededIndex();
-      const query = vi.fn<Resolver['query']>();
-      await lookupAsn('1.0.0.1', { bucket, resolver: { query }, cache });
+      await lookupAsn('1.0.0.1', { bucket, cache });
       const fetcher = vi.fn<typeof fetch>(reply);
 
       await expect(refreshAsnIndex({ bucket, cache, fetcher })).rejects.toThrow(
         error,
       );
       await expect(
-        lookupAsn('1.0.0.1', { bucket, resolver: { query }, cache }),
+        lookupAsn('1.0.0.1', { bucket, cache }),
       ).resolves.toMatchObject({ asn: 64500, source: 'iptoasn' });
     },
   );
 
   it('leaves the prior current and warm cache serving after a promotion conflict', async () => {
     const { bucket, cache } = seededIndex();
-    const query = vi.fn<Resolver['query']>();
-    await lookupAsn('1.0.0.1', { bucket, resolver: { query }, cache });
+    await lookupAsn('1.0.0.1', { bucket, cache });
     bucket.conflictNextConditionalPut = true;
     const changed = representativeTsv.replaceAll('64500', '65000');
 
@@ -361,7 +225,7 @@ describe('ASN index refresh', () => {
       }),
     ).rejects.toThrow('changed during promotion');
     await expect(
-      lookupAsn('1.0.0.1', { bucket, resolver: { query }, cache }),
+      lookupAsn('1.0.0.1', { bucket, cache }),
     ).resolves.toMatchObject({ asn: 64500, source: 'iptoasn' });
   });
 });
@@ -384,32 +248,6 @@ function gzipResponse(tsv: string): Response {
     status: 200,
     headers: { 'Content-Length': String(body.byteLength) },
   });
-}
-
-function dnsResponse(messageValue: DohJsonMessage): DnsResponse {
-  return {
-    transport: 'json',
-    resolver: 'primary',
-    message: messageValue,
-  };
-}
-
-function message(
-  answers: readonly { type: number; data: string }[],
-): DohJsonMessage {
-  return {
-    Status: 0,
-    Answer: answers.map((answer) => ({
-      name: 'example.invalid.',
-      type: answer.type,
-      TTL: 300,
-      data: answer.data,
-    })),
-  };
-}
-
-function txt(data: string): { readonly type: 16; readonly data: string } {
-  return { type: 16, data };
 }
 
 interface StoredObject {

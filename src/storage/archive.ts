@@ -3,8 +3,9 @@ import { monotonicFactory } from 'ulid';
 import type { ReportType } from '../shared/types';
 
 /**
- * Objects under raw/ are permanent system-of-record data: they are never
- * mutated or expired. Retention applies only to derived stores.
+ * Objects under raw/ are immutable system-of-record data. Aggregate, TLS and
+ * unknown objects are permanent; failure-sensitive message objects are the
+ * explicit exception and expire through the raw-first retention path.
  */
 
 export interface ArchiveKeyInput {

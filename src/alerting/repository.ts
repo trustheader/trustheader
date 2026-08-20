@@ -531,13 +531,26 @@ export function createAlertRepository(
     async appendAttempt(tenantId, attempt): Promise<AlertDeliveryAttempt> {
       const tenant = requiredTenant(tenantId);
       validNewAttempt(attempt);
+      const isChannelTest =
+        attempt.eventId === null && attempt.digestId === null;
       const queries: AlertQuery[] = [
         {
           sql: `
             INSERT INTO alert_delivery_attempt (
               tenant_id, attempt_id, event_id, digest_id, channel_id,
               attempt_number, at, outcome, status_code, detail
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            )
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE ? IS NOT NULL
+               OR ? IS NOT NULL
+               OR EXISTS (
+                 SELECT 1
+                 FROM alert_channel
+                 WHERE tenant_id = ? AND channel_id = ?
+               )
+            RETURNING
+              tenant_id, attempt_id, event_id, digest_id, channel_id,
+              attempt_number, at, outcome, status_code, detail
           `,
           params: [
             tenant,
@@ -550,7 +563,30 @@ export function createAlertRepository(
             attempt.outcome,
             attempt.statusCode,
             attempt.detail,
+            attempt.eventId,
+            attempt.digestId,
+            tenant,
+            attempt.channelId,
           ],
+        },
+        {
+          sql: `
+            UPDATE alert_channel
+            SET
+              last_attempt_at = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
+                  THEN ?3
+                ELSE last_attempt_at
+              END,
+              last_outcome = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
+                  THEN ?4
+                ELSE last_outcome
+              END
+            WHERE tenant_id = ?1 AND channel_id = ?2
+            RETURNING tenant_id, channel_id
+          `,
+          params: [tenant, attempt.channelId, attempt.at, attempt.outcome],
         },
       ];
       if (attempt.eventId !== null) {
@@ -580,8 +616,21 @@ export function createAlertRepository(
           ],
         });
       }
-      await database.batch(queries);
-      return attempt;
+      const [attemptRows = [], channelRows = []] =
+        await database.batch(queries);
+      if (attemptRows.length !== 1) {
+        if (isChannelTest) {
+          throw new Error('alert test attempt channel does not exist');
+        }
+        throw new Error('alert attempt insert returned an invalid row');
+      }
+      if (isChannelTest && channelRows.length !== 1) {
+        throw new Error('alert test attempt channel does not exist');
+      }
+      if (channelRows.length === 1 && channelRows[0]?.tenant_id !== tenant) {
+        throw new Error('alert channel update crossed its tenant boundary');
+      }
+      return attemptFromRow(attemptRows[0] ?? {}, tenant);
     },
     async setEventDeliveryState(tenantId, eventId, state, at): Promise<void> {
       const tenant = requiredTenant(tenantId);
@@ -617,7 +666,7 @@ export function createAlertRepository(
   };
 }
 
-function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
+export function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
   if (
     attempt.attemptId.trim() === '' ||
     (attempt.eventId !== null && attempt.digestId !== null) ||
@@ -627,12 +676,20 @@ function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
     !Number.isSafeInteger(attempt.attemptNumber) ||
     attempt.attemptNumber < 1 ||
     attempt.attemptNumber > 3 ||
-    attempt.at.trim() === '' ||
+    !isCanonicalTimestamp(attempt.at) ||
     !isAttemptOutcome(attempt.outcome) ||
     !isNullableStatusCode(attempt.statusCode)
   ) {
     throw new Error('alert attempt is invalid');
   }
+}
+
+export function isCanonicalTimestamp(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value)) {
+    return false;
+  }
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString() === value;
 }
 
 function validNewEvent(event: NewAlertEventRecord): NewAlertEventRecord {

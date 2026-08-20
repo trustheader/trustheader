@@ -14,6 +14,40 @@ import {
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 
 describe('alert repository', () => {
+  it('rejects a non-canonical attempt timestamp before issuing SQL', async () => {
+    let calls = 0;
+    const database: AlertDatabase = {
+      all: () => {
+        calls += 1;
+        return Promise.reject(new Error('database must not be called'));
+      },
+      first: () => {
+        calls += 1;
+        return Promise.reject(new Error('database must not be called'));
+      },
+      batch: () => {
+        calls += 1;
+        return Promise.reject(new Error('database must not be called'));
+      },
+    };
+    const repository = createAlertRepository(database);
+
+    await expect(
+      repository.appendAttempt('default', {
+        attemptId: 'attempt-noncanonical-time',
+        eventId: 1,
+        digestId: null,
+        channelId: 'primary',
+        attemptNumber: 1,
+        at: '2026-08-19T03:01:00Z',
+        outcome: 'delivered',
+        statusCode: 200,
+        detail: null,
+      }),
+    ).rejects.toThrow('alert attempt is invalid');
+    expect(calls).toBe(0);
+  });
+
   it('lists only the requested tenant rules with parsed frozen configuration', async () => {
     const database = migratedDatabase();
     try {
@@ -228,6 +262,16 @@ describe('alert repository', () => {
   it('records a channel test attempt without creating alert history', async () => {
     const database = migratedDatabase();
     try {
+      database.exec(`
+        INSERT INTO alert_channel (
+          tenant_id, channel_id, kind, enabled, target, created_at,
+          last_attempt_at, last_outcome
+        ) VALUES (
+          'default', 'operations', 'teams', 1,
+          'https://teams.example.com/incoming',
+          '2026-08-19T05:00:00.000Z', NULL, NULL
+        );
+      `);
       const repository = createAlertRepository(sqliteAlertDatabase(database));
 
       await expect(
@@ -246,6 +290,90 @@ describe('alert repository', () => {
       expect(
         database.prepare('SELECT COUNT(*) AS count FROM alert_event').get(),
       ).toEqual({ count: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('does not persist a parentless attempt after its channel is deleted', async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+
+      await expect(
+        repository.appendAttempt('default', {
+          attemptId: 'test-attempt-deleted-channel',
+          eventId: null,
+          digestId: null,
+          channelId: 'deleted',
+          attemptNumber: 1,
+          at: '2026-08-19T05:30:00.000Z',
+          outcome: 'permanent-failure',
+          statusCode: null,
+          detail: 'Channel was deleted.',
+        }),
+      ).rejects.toThrow('alert test attempt channel does not exist');
+      expect(
+        database
+          .prepare(
+            `SELECT COUNT(*) AS count FROM alert_delivery_attempt
+             WHERE tenant_id = 'default' AND attempt_id = ?`,
+          )
+          .get('test-attempt-deleted-channel'),
+      ).toEqual({ count: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('keeps the newest channel attempt summary when completions arrive out of order', async () => {
+    const database = migratedDatabase();
+    try {
+      database.exec(`
+        INSERT INTO alert_channel (
+          tenant_id, channel_id, kind, enabled, target, created_at,
+          last_attempt_at, last_outcome
+        ) VALUES (
+          'default', 'primary', 'teams', 1,
+          'https://teams.example.com/incoming',
+          '2026-08-19T05:00:00.000Z', NULL, NULL
+        );
+      `);
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      await repository.appendAttempt('default', {
+        attemptId: 'newer-attempt',
+        eventId: null,
+        digestId: null,
+        channelId: 'primary',
+        attemptNumber: 1,
+        at: '2026-08-19T05:32:00.000Z',
+        outcome: 'delivered',
+        statusCode: 200,
+        detail: null,
+      });
+      await repository.appendAttempt('default', {
+        attemptId: 'older-attempt',
+        eventId: null,
+        digestId: null,
+        channelId: 'primary',
+        attemptNumber: 1,
+        at: '2026-08-19T05:31:00.000Z',
+        outcome: 'retryable-failure',
+        statusCode: 503,
+        detail: null,
+      });
+
+      expect(
+        database
+          .prepare(
+            `SELECT last_attempt_at, last_outcome FROM alert_channel
+             WHERE tenant_id = 'default' AND channel_id = 'primary'`,
+          )
+          .get(),
+      ).toEqual({
+        last_attempt_at: '2026-08-19T05:32:00.000Z',
+        last_outcome: 'delivered',
+      });
     } finally {
       database.close();
     }

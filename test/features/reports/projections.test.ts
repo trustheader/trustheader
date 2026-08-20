@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAlignmentBreakdown,
   filterReportBrowser,
+  projectFailureReport,
   rankSourceVolumes,
 } from '../../../src/features/reports/projections';
 import type {
@@ -10,6 +11,81 @@ import type {
   ReportBrowserItem,
   SourceObservation,
 } from '../../../src/features/reports/models';
+
+describe('failure-report projection', () => {
+  it('shows every discarded category as redacted while retaining domains only', () => {
+    const projection = projectFailureReport({
+      id: 77,
+      receivedAt: '2026-08-18T01:00:00.000Z',
+      feedbackType: 'auth-failure',
+      authFailure: ['dmarc'],
+      identityAlignment: null,
+      deliveryResult: 'reject',
+      reportedDomain: 'example.invalid',
+      sourceIp: '192.0.2.8',
+      arrivalDate: null,
+      originalEnvelopeId: 'synthetic-envelope',
+      originalMailFromDomain: 'sender.example.invalid',
+      originalRcptToDomain: 'recipient.example.invalid',
+      dkimDomain: 'signing.example.invalid',
+      dkimSelector: 'selector',
+      dkimIdentityDomain: 'identity.example.invalid',
+      spfDns: null,
+      schemaGeneration: 'rfc9991',
+      aggregateCorrelation: {
+        state: 'matched',
+        reportId: 41,
+        sourceIp: '192.0.2.8',
+        messageCount: 12,
+      },
+    });
+
+    expect(projection.title).toBe('192.0.2.8');
+    expect(projection.originalMailFrom).toEqual({
+      state: 'redacted',
+      retainedValue: 'sender.example.invalid',
+      reason: 'The local-part was discarded on receipt.',
+    });
+    expect(projection.originalRecipient).toMatchObject({ state: 'redacted' });
+    expect(projection.messageBody).toMatchObject({ state: 'redacted' });
+    expect(projection.subject).toMatchObject({ state: 'redacted' });
+    expect(projection.unnamedHeaders).toMatchObject({ state: 'redacted' });
+    expect(JSON.stringify(projection)).not.toContain('@');
+  });
+
+  it('distinguishes an absent minimized address from a redacted retained domain', () => {
+    const projection = projectFailureReport({
+      id: 78,
+      receivedAt: '2026-08-18T02:00:00.000Z',
+      feedbackType: 'auth-failure',
+      authFailure: ['dmarc'],
+      identityAlignment: null,
+      deliveryResult: null,
+      reportedDomain: 'example.invalid',
+      sourceIp: null,
+      arrivalDate: null,
+      originalEnvelopeId: null,
+      originalMailFromDomain: null,
+      originalRcptToDomain: 'recipient.example.invalid',
+      dkimDomain: null,
+      dkimSelector: null,
+      dkimIdentityDomain: null,
+      spfDns: null,
+      schemaGeneration: 'rfc9991',
+      aggregateCorrelation: {
+        state: 'not-found',
+        detail: 'No aggregate report matched this source and domain.',
+      },
+    });
+
+    expect(projection.originalMailFrom).toEqual({ state: 'not-present' });
+    expect(projection.originalRecipient).toEqual({
+      state: 'redacted',
+      retainedValue: 'recipient.example.invalid',
+      reason: 'The local-part was discarded on receipt.',
+    });
+  });
+});
 
 function source(
   sourceIp: string,

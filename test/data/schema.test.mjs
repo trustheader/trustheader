@@ -318,6 +318,208 @@ describe('initial D1 migration', () => {
     }
   });
 
+  it('applies the failure-report and MTA-STS history migrations with tenant-scoped relationships', () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      database.exec(`
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('default', 'example.invalid', '2026-08-20T00:00:00Z',
+                'central', 'synthetic-token', 1);
+        INSERT INTO report
+          (tenant_id, report_type, reporter_email, external_report_id,
+           policy_domain, period_start, period_end, r2_key,
+           schema_generation, received_at, record_count)
+        VALUES ('default', 'dmarc-failure', 'reporter@example.invalid',
+                'failure-1', 'example.invalid', 1, 2,
+                'raw/dmarc-failure/2026-08-20/synthetic.eml', 'rfc9991',
+                '2026-08-20T00:00:00Z', 1);
+        INSERT INTO dmarc_failure_report
+          (tenant_id, report_id, feedback_type, auth_failure,
+           reported_domain, source_ip, schema_generation)
+        VALUES ('default', 1, 'auth-failure', '["dmarc"]',
+                'example.invalid', '192.0.2.1', 'rfc9991');
+        INSERT INTO mta_sts_policy_version
+          (tenant_id, domain, policy_id, mode, mx_patterns, max_age, body,
+           created_at, published_at)
+        VALUES ('default', 'example.invalid', 'Version1', 'testing',
+                '["mx.example.invalid"]', 1209600,
+                'version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 1209600\r\n',
+                '2026-08-20T00:00:00Z', NULL);
+      `);
+
+      expect(
+        hasTenantScopedForeignKey(
+          database,
+          'dmarc_failure_report',
+          'report',
+          'report_id',
+          'id',
+        ),
+      ).toBe(true);
+      expect(
+        hasTenantScopedForeignKey(
+          database,
+          'mta_sts_policy_version',
+          'monitored_domain',
+          'domain',
+          'domain',
+        ),
+      ).toBe(true);
+      expect(
+        database
+          .prepare('SELECT feedback_type, source_ip FROM dmarc_failure_report')
+          .get(),
+      ).toEqual({ feedback_type: 'auth-failure', source_ip: '192.0.2.1' });
+      expect(() =>
+        database.exec(`
+          INSERT INTO mta_sts_policy_version
+            (tenant_id, domain, policy_id, mode, mx_patterns, max_age, body,
+             created_at, published_at)
+          VALUES ('default', 'example.invalid', 'not-valid!', 'testing',
+                  '[]', 1, 'invalid', '2026-08-20T00:00:01Z', NULL);
+        `),
+      ).toThrow();
+    } finally {
+      database.close();
+    }
+  });
+
+  it('purges failure-report overrides with the parent while keeping other overrides append-only', () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      database.exec(`
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('default', 'example.invalid', '2026-08-20T00:00:00Z',
+                'central', 'synthetic-token', 1);
+        INSERT INTO report
+          (tenant_id, id, report_type, reporter_email, external_report_id,
+           policy_domain, period_start, period_end, r2_key,
+           schema_generation, received_at, record_count)
+        VALUES
+          ('default', 1, 'dmarc-failure', 'reporter@example.invalid',
+           'failure-1', 'example.invalid', 1, 2,
+           'raw/dmarc-failure/2026-08-20/synthetic.eml', 'rfc9991',
+           '2026-08-20T00:00:00Z', 1),
+          ('default', 2, 'dmarc-aggregate', 'reporter@example.invalid',
+           'aggregate-1', 'example.invalid', 1, 2,
+           'raw/dmarc-aggregate/2026-08-20/synthetic.xml', 'rfc9990',
+           '2026-08-20T00:00:00Z', 1);
+        INSERT INTO dmarc_failure_report
+          (tenant_id, report_id, feedback_type, auth_failure,
+           reported_domain, schema_generation)
+        VALUES ('default', 1, 'auth-failure', '["dmarc"]',
+                'example.invalid', 'rfc9991');
+        INSERT INTO report_authenticity_override
+          (tenant_id, report_id, override_id, decision, reason, actor, at)
+        VALUES
+          ('default', 1, 'failure-override', 'exclude', 'Synthetic reason',
+           'operator@example.invalid', '2026-08-20T00:00:00Z'),
+          ('default', 2, 'aggregate-override', 'exclude', 'Synthetic reason',
+           'operator@example.invalid', '2026-08-20T00:00:00Z');
+      `);
+
+      expect(() =>
+        database.exec(`
+          DELETE FROM report_authenticity_override
+          WHERE tenant_id = 'default' AND report_id = 2;
+        `),
+      ).toThrow('report authenticity overrides are append-only');
+      expect(() =>
+        database.exec(`
+          DELETE FROM report_authenticity_override
+          WHERE tenant_id = 'default' AND report_id = 1;
+        `),
+      ).toThrow('report authenticity overrides are append-only');
+
+      database.exec(`
+        DELETE FROM report
+        WHERE tenant_id = 'default' AND id = 1;
+      `);
+
+      expect(
+        database
+          .prepare(
+            'SELECT COUNT(*) AS count FROM report_authenticity_override WHERE report_id = 1',
+          )
+          .get(),
+      ).toEqual({ count: 0 });
+      expect(
+        database
+          .prepare(
+            'SELECT COUNT(*) AS count FROM dmarc_failure_report WHERE report_id = 1',
+          )
+          .get(),
+      ).toEqual({ count: 0 });
+      expect(
+        database
+          .prepare(
+            'SELECT COUNT(*) AS count FROM report_authenticity_override WHERE report_id = 2',
+          )
+          .get(),
+      ).toEqual({ count: 1 });
+      expect(
+        database
+          .prepare(
+            'SELECT COUNT(*) AS count FROM failure_report_purge_authorization',
+          )
+          .get(),
+      ).toEqual({ count: 0 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it('blocks late report and triage writes after a failure-sensitive raw object is purged', () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      database.exec(`
+        INSERT INTO failure_report_purge_tombstone (tenant_id, r2_key)
+        VALUES ('default', 'raw/dmarc-failure/2026-08-20/purged.eml');
+      `);
+
+      expect(() =>
+        database.exec(`
+          INSERT INTO report
+            (tenant_id, report_type, reporter_email, external_report_id,
+             policy_domain, period_start, period_end, r2_key,
+             schema_generation, received_at, record_count)
+          VALUES ('default', 'dmarc-failure', 'reporter@example.invalid',
+                  'late-failure', 'example.invalid', 1, 2,
+                  'raw/dmarc-failure/2026-08-20/purged.eml', 'rfc9991',
+                  '2026-08-20T00:00:00Z', 1);
+        `),
+      ).toThrow('failure-sensitive raw object was purged');
+
+      expect(() =>
+        database.exec(`
+          INSERT INTO ingest_triage (
+            tenant_id, r2_key, kind, report_type_hint, detected_report_type,
+            requested_report_type, attachment_index, attachment_filename,
+            attachment_content_type, envelope_from, envelope_to, message_id,
+            received_at, raw_size, sha256, error_code, error_detail,
+            attempt_count, reprocess_status, first_seen_at, last_seen_at,
+            resolved_at
+          ) VALUES (
+            'default', 'raw/dmarc-failure/2026-08-20/purged.eml', 'malformed',
+            'dmarc-failure', 'dmarc-failure', NULL, 0, NULL, NULL,
+            'sender.example.invalid', 'recipient.example.invalid', NULL,
+            '2026-08-20T00:00:00Z', 1,
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'late-write', 'Synthetic detail', 1, 'pending',
+            '2026-08-20T00:00:00Z', '2026-08-20T00:00:00Z', NULL
+          );
+        `),
+      ).toThrow('failure-sensitive raw object was purged');
+    } finally {
+      database.close();
+    }
+  });
+
   it('applies the snapshot migration after the baseline and cascades only derived snapshots on domain removal', () => {
     const database = databaseWithAllMigrations();
 

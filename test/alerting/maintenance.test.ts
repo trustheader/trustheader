@@ -2,11 +2,47 @@ import { expect, it } from 'vitest';
 
 import {
   AlertMaintenanceProcessor,
+  createD1AlertMaintenanceStore,
   type AlertMaintenanceStore,
   type FrozenAlertDigest,
   type PendingAlertDigest,
   type RetryableEventChannel,
 } from '../../src/alerting/maintenance';
+import type { AlertDatabase } from '../../src/alerting/repository';
+
+it('rejects a non-canonical attempt timestamp before issuing SQL', async () => {
+  let calls = 0;
+  const database: AlertDatabase = {
+    all: () => {
+      calls += 1;
+      return Promise.reject(new Error('database must not be called'));
+    },
+    first: () => {
+      calls += 1;
+      return Promise.reject(new Error('database must not be called'));
+    },
+    batch: () => {
+      calls += 1;
+      return Promise.reject(new Error('database must not be called'));
+    },
+  };
+  const store = createD1AlertMaintenanceStore(database);
+
+  await expect(
+    store.appendAttempt('default', {
+      attemptId: 'attempt-noncanonical-time',
+      eventId: null,
+      digestId: null,
+      channelId: 'primary',
+      attemptNumber: 1,
+      at: '2026-08-19T03:01:00Z',
+      outcome: 'delivered',
+      statusCode: 200,
+      detail: null,
+    }),
+  ).rejects.toThrow('alert attempt time is invalid');
+  expect(calls).toBe(0);
+});
 
 it('retries only the failed event channel through attempts two and three', async () => {
   let now = Date.parse('2026-08-19T10:00:05.000Z');
@@ -26,7 +62,9 @@ it('retries only the failed event channel through attempts two and three', async
       },
     },
     eventDelivery: {
-      deliver(channelId) {
+      deliver(channelId, ...args: unknown[]) {
+        const identity = args[1] as { readonly eventId?: unknown } | undefined;
+        operations.push(`identity:${String(identity?.eventId)}`);
         operations.push(`deliver:${channelId}`);
         return Promise.resolve({
           outcome:
@@ -46,6 +84,7 @@ it('retries only the failed event channel through attempts two and three', async
 
   await processor.processEventRetries('default');
   expect(operations).toEqual([
+    'identity:17',
     'deliver:webhook-primary',
     'attempt:2:retryable-failure',
     `schedule:${String(now + 10_000)}`,
@@ -53,7 +92,8 @@ it('retries only the failed event channel through attempts two and three', async
 
   now += 10_000;
   await processor.processEventRetries('default');
-  expect(operations.slice(3)).toEqual([
+  expect(operations.slice(4)).toEqual([
+    'identity:17',
     'deliver:webhook-primary',
     'attempt:3:permanent-failure',
     'state:failed',

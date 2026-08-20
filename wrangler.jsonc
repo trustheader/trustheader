@@ -146,8 +146,10 @@
       ],
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
+        "FAILURE_REPORT_RETENTION_DAYS": "7",
         "MAX_RAW_REPORT_BYTES": "26214400",
         "MAX_DECOMPRESSED_BYTES": "26214400",
         // Google's JSON API lives at /resolve; /dns-query is RFC 8484
@@ -256,6 +258,7 @@
       },
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
         "MAX_RAW_REPORT_BYTES": "26214400",

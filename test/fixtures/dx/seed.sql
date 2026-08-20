@@ -1,7 +1,7 @@
 PRAGMA foreign_keys = ON;
 
 INSERT INTO tenant (tenant_id, name, created_at)
-VALUES ('demo', 'Synthetic tenant', '2026-08-17T18:00:00Z')
+VALUES ('default', 'Synthetic tenant', '2026-08-17T18:00:00Z')
 ON CONFLICT (tenant_id) DO UPDATE SET
   name = excluded.name,
   created_at = excluded.created_at;
@@ -10,7 +10,7 @@ INSERT INTO monitored_domain (
   tenant_id, domain, added_at, ingest_mode, report_token, is_active
 )
 VALUES (
-  'demo', 'example.invalid', '2026-08-17T18:00:00Z', 'email',
+  'default', 'example.invalid', '2026-08-17T18:00:00Z', 'email',
   'synthetic-report-token', 1
 )
 ON CONFLICT (tenant_id, domain) DO UPDATE SET
@@ -24,7 +24,7 @@ INSERT INTO report (
   schema_generation, received_at, record_count
 )
 VALUES (
-  9001, 'demo', 'dmarc-aggregate', 'Synthetic reporter',
+  9001, 'default', 'dmarc-aggregate', 'Synthetic reporter',
   'reports@reporter.example.invalid', 'synthetic-report-001',
   'example.invalid', 1786982400, 1787068800,
   'raw/dmarc-aggregate/2026-08-17/01J5SYNTHETICREPORT000000000.xml',
@@ -49,30 +49,30 @@ INSERT INTO dmarc_row (
   dkim_evaluated, spf_evaluated, header_from, envelope_from, envelope_to
 )
 SELECT
-  9101, 'demo', 9001, '192.0.2.1', 42, 'none',
+  9101, 'default', 9001, '192.0.2.1', 42, 'none',
   'pass', 'pass', 'example.invalid', 'example.invalid',
   'reports.example.invalid'
 WHERE NOT EXISTS (
-  SELECT 1 FROM dmarc_row WHERE tenant_id = 'demo' AND id = 9101
+  SELECT 1 FROM dmarc_row WHERE tenant_id = 'default' AND id = 9101
 );
 
 INSERT INTO dmarc_auth_dkim (
   tenant_id, dmarc_row_id, domain, selector, result, human_result
 )
-SELECT 'demo', 9101, 'example.invalid', 'synthetic', 'pass', 'pass'
+SELECT 'default', 9101, 'example.invalid', 'synthetic', 'pass', 'pass'
 WHERE NOT EXISTS (
   SELECT 1 FROM dmarc_auth_dkim
-  WHERE tenant_id = 'demo' AND dmarc_row_id = 9101
+  WHERE tenant_id = 'default' AND dmarc_row_id = 9101
     AND domain = 'example.invalid' AND selector = 'synthetic'
 );
 
 INSERT INTO dmarc_auth_spf (
   tenant_id, dmarc_row_id, domain, scope, result
 )
-SELECT 'demo', 9101, 'example.invalid', 'mfrom', 'pass'
+SELECT 'default', 9101, 'example.invalid', 'mfrom', 'pass'
 WHERE NOT EXISTS (
   SELECT 1 FROM dmarc_auth_spf
-  WHERE tenant_id = 'demo' AND dmarc_row_id = 9101
+  WHERE tenant_id = 'default' AND dmarc_row_id = 9101
     AND domain = 'example.invalid' AND scope = 'mfrom'
 );
 
@@ -81,7 +81,7 @@ INSERT INTO source (
   classification, first_seen, last_seen
 )
 VALUES (
-  'demo', '192.0.2.1', 'mail.example.invalid', 1, 64500,
+  'default', '192.0.2.1', 'mail.example.invalid', 1, 64500,
   'Synthetic network', 'synthetic-network', 'transactional',
   '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
 )
@@ -98,11 +98,11 @@ INSERT INTO source_label (
   tenant_id, source_ip, label, note, is_approved, created_at, updated_at
 )
 SELECT
-  'demo', '192.0.2.1', 'synthetic', 'Local development fixture', 1,
+  'default', '192.0.2.1', 'synthetic', 'Local development fixture', 1,
   '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
 WHERE NOT EXISTS (
   SELECT 1 FROM source_label
-  WHERE tenant_id = 'demo' AND source_ip = '192.0.2.1'
+  WHERE tenant_id = 'default' AND source_ip = '192.0.2.1'
     AND label = 'synthetic'
 );
 
@@ -110,7 +110,7 @@ INSERT INTO assessment_run (
   id, tenant_id, domain, started_at, finished_at, score, grade
 )
 VALUES (
-  9201, 'demo', 'example.invalid', '2026-08-17T18:01:00Z',
+  9201, 'default', 'example.invalid', '2026-08-17T18:01:00Z',
   '2026-08-17T18:01:01Z', 0.92, 'A'
 )
 ON CONFLICT (id) DO UPDATE SET
@@ -126,11 +126,11 @@ INSERT INTO assessment_finding (
   observed, expected, detail
 )
 SELECT
-  'demo', 9201, 'dmarc-policy-published', 'pass', 'info',
+  'default', 9201, 'dmarc-policy-published', 'pass', 'info',
   'reject', 'reject or quarantine', 'Synthetic passing finding.'
 WHERE NOT EXISTS (
   SELECT 1 FROM assessment_finding
-  WHERE tenant_id = 'demo' AND assessment_run_id = 9201
+  WHERE tenant_id = 'default' AND assessment_run_id = 9201
     AND check_id = 'dmarc-policy-published'
 );
 
@@ -138,7 +138,7 @@ INSERT INTO mta_sts_policy (
   tenant_id, domain, policy_id, mode, mx_patterns, max_age, published_at
 )
 VALUES (
-  'demo', 'example.invalid', 'synthetic-policy-001', 'testing',
+  'default', 'example.invalid', 'synthetic-policy-001', 'testing',
   '["mx.example.invalid"]', 86400, '2026-08-17T18:00:00Z'
 )
 ON CONFLICT (tenant_id, domain) DO UPDATE SET
@@ -153,7 +153,7 @@ INSERT INTO tlsrpt_policy (
   mx_host, success_count, failure_count
 )
 VALUES (
-  9301, 'demo', 9001, 'sts', 'example.invalid',
+  9301, 'default', 9001, 'sts', 'example.invalid',
   'mx.example.invalid', 8, 1
 )
 ON CONFLICT (id) DO UPDATE SET
@@ -171,12 +171,12 @@ INSERT INTO tlsrpt_failure (
   failed_session_count, additional_information, failure_reason_code
 )
 SELECT
-  'demo', 9301, 'certificate-mismatch', '192.0.2.1',
+  'default', 9301, 'certificate-mismatch', '192.0.2.1',
   'mx.example.invalid', 'helo.example.invalid', '192.0.2.2',
   1, 'Synthetic failure detail.', 'synthetic'
 WHERE NOT EXISTS (
   SELECT 1 FROM tlsrpt_failure
-  WHERE tenant_id = 'demo' AND tlsrpt_policy_id = 9301
+  WHERE tenant_id = 'default' AND tlsrpt_policy_id = 9301
     AND result_type = 'certificate-mismatch'
 );
 
@@ -184,7 +184,7 @@ INSERT INTO alert_rule (
   id, tenant_id, rule_type, config_json, is_enabled, created_at, updated_at
 )
 VALUES (
-  9401, 'demo', 'new-source', '{"threshold":1}', 1,
+  9401, 'default', 'new-source', '{"threshold":1}', 1,
   '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
 )
 ON CONFLICT (id) DO UPDATE SET
@@ -199,7 +199,7 @@ INSERT INTO alert_event (
   detail, created_at, delivered_at
 )
 VALUES (
-  9501, 'demo', 9401, 'example.invalid', 'new-source', 'info',
+  9501, 'default', 9401, 'example.invalid', 'new-source', 'info',
   'Synthetic alert event.', '2026-08-17T18:02:00Z', NULL
 )
 ON CONFLICT (id) DO UPDATE SET

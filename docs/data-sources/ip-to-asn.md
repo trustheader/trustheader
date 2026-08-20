@@ -12,6 +12,11 @@ The live and immediately previous objects are retained as `current.v1.bin` and
 `previous.v1.bin`; a failed refresh leaves the current version serving.
 
 Warm Worker isolates decode the binary index into typed arrays once and use an
-in-memory binary search. A lookup that misses the index may use Team Cymru's DNS
-service through the shared bounded resolver. No source dataset is bundled into
-the Worker or redistributed with the repository.
+in-memory binary search. A lookup that misses the index remains unenriched; it
+does not fall back to an unlicensed service or stale cache entry. No source
+dataset is bundled into the Worker or redistributed with the repository.
+
+Team Cymru was removed because no explicit downstream-redistribution licence was
+established for this use. Reintroducing it requires documented permission that
+covers both service consumption and the product's downstream use before any code
+or cache compatibility is restored.

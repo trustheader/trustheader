@@ -56,10 +56,11 @@ describe('local seed fixture', () => {
       expect(
         database
           .prepare(
-            "SELECT domain FROM monitored_domain WHERE tenant_id = 'demo'",
+            "SELECT domain FROM monitored_domain WHERE tenant_id = 'default'",
           )
           .get().domain,
       ).toBe('example.invalid');
+      expect(seed).not.toMatch(/tenant_id\s*=\s*['"]demo['"]/i);
       expect(seed).not.toMatch(/@(?:gmail|outlook|yahoo)\./i);
       expect(seed).not.toMatch(/\b(?:account|zone|tenant)-[0-9a-f]{8,}\b/i);
     } finally {

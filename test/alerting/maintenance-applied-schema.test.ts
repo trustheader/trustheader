@@ -81,6 +81,59 @@ it('loads only retryable event channels with persisted claim context', async () 
   }
 });
 
+it('does not let an older completion replace a channel attempt summary', async () => {
+  const sqlite = migratedDatabase();
+  try {
+    sqlite.exec(`
+      INSERT INTO alert_channel (
+        tenant_id, channel_id, kind, enabled, target, created_at,
+        last_attempt_at, last_outcome
+      ) VALUES (
+        'default', 'primary', 'slack', 1,
+        'https://hooks.slack.com/services/T000/B000/secret',
+        '2026-08-19T09:00:00.000Z', NULL, NULL
+      );
+    `);
+    const store = createD1AlertMaintenanceStore(sqliteDatabase(sqlite));
+    await store.appendAttempt('default', {
+      attemptId: 'newer-attempt',
+      eventId: null,
+      digestId: null,
+      channelId: 'primary',
+      attemptNumber: 1,
+      at: '2026-08-19T10:02:00.000Z',
+      outcome: 'delivered',
+      statusCode: 200,
+      detail: null,
+    });
+    await store.appendAttempt('default', {
+      attemptId: 'older-attempt',
+      eventId: null,
+      digestId: null,
+      channelId: 'primary',
+      attemptNumber: 1,
+      at: '2026-08-19T10:01:00.000Z',
+      outcome: 'permanent-failure',
+      statusCode: 400,
+      detail: null,
+    });
+
+    expect(
+      sqlite
+        .prepare(
+          `SELECT last_attempt_at, last_outcome FROM alert_channel
+           WHERE tenant_id = 'default' AND channel_id = 'primary'`,
+        )
+        .get(),
+    ).toEqual({
+      last_attempt_at: '2026-08-19T10:02:00.000Z',
+      last_outcome: 'delivered',
+    });
+  } finally {
+    sqlite.close();
+  }
+});
+
 it('freezes half-open boundaries and carries failed members into one open digest', async () => {
   const sqlite = migratedDatabase();
   try {

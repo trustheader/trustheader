@@ -36,6 +36,13 @@ describe('TLS-RPT analytics view', () => {
     expect(markup).toContain('1. mx-a.invalid');
     expect(markup).toContain('Receiver Alpha');
     expect(markup).toContain('Reporting-sender coverage');
+    expect(markup).toContain('Certificate health by MX host');
+    expect(markup).toContain('Inconclusive');
+    expect(markup).toContain('Observed');
+    expect(markup).toContain('does not safely join a certificate result type');
+    expect(markup).toContain('Certificate health limitations');
+    expect(markup).toContain('silence is not evidence of healthy delivery');
+    expect(markup).toContain('cannot be assigned to per-host history');
     expect(markup).toContain('<table');
     expect(markup).toContain('scope="col"');
     expect(markup).toContain('aria-label="Scrollable TLS delivery results"');

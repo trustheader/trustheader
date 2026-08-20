@@ -665,7 +665,9 @@ export function FailureReportsView({ reports }) {
                 h(
                   'h3',
                   { id: `failure-report-${report.id}` },
-                  `${report.title} · ${report.authFailure}`,
+                  report.authFailure.length === 0
+                    ? report.title
+                    : `${report.title} · ${report.authFailure.join(', ')}`,
                 ),
                 h('p', null, `Received ${report.receivedAt}`),
                 h(
@@ -676,7 +678,9 @@ export function FailureReportsView({ reports }) {
                     'Original recipient',
                     report.originalRecipient,
                   ),
-                  minimizedField('Original headers', report.originalHeaders),
+                  minimizedField('Message body', report.messageBody),
+                  minimizedField('Subject', report.subject),
+                  minimizedField('Unnamed headers', report.unnamedHeaders),
                 ),
                 correlationView(report.aggregateCorrelation),
               ),
@@ -721,7 +725,12 @@ function warningView(warnings) {
 function minimizedField(label, field) {
   let value = 'Not present';
   if (field.state === 'retained') value = field.value;
-  if (field.state === 'redacted') value = `Redacted — ${field.reason}`;
+  if (field.state === 'redacted') {
+    value =
+      field.retainedValue === null
+        ? `Redacted — ${field.reason}`
+        : `Redacted — retained domain ${field.retainedValue}. ${field.reason}`;
+  }
   return h('div', null, h('dt', null, label), h('dd', null, value));
 }
 

@@ -158,6 +158,107 @@ describe('report evidence migration compatibility', () => {
   });
 });
 
+describe('failure report applied schema', () => {
+  it('enforces the tenant-inclusive foreign key and supports redacted correlation reads', async () => {
+    sqlite = new DatabaseSync(':memory:');
+    for (const name of [
+      '0001_initial.sql',
+      '0002_ingest_triage.sql',
+      '0003_report_discovery_method.sql',
+      '0004_coordination.sql',
+      '0005_dns_snapshots.sql',
+      '0006_dns_authorization_cleanup.sql',
+      '0008_alerting.sql',
+      '0009_source_decisions.sql',
+      '0010_alerting_state.sql',
+      '0011_report_evidence.sql',
+      '0012_wave9.sql',
+      '0013_failure_reports.sql',
+    ]) {
+      sqlite.exec(migration(name));
+    }
+    sqlite.exec(`
+      INSERT INTO tenant VALUES
+        ('tenant-a', 'Tenant A', CURRENT_TIMESTAMP),
+        ('tenant-b', 'Tenant B', CURRENT_TIMESTAMP);
+      INSERT INTO report (
+        id, tenant_id, report_type, reporter_org, reporter_email,
+        external_report_id, policy_domain, period_start, period_end, r2_key,
+        schema_generation, received_at, record_count
+      ) VALUES
+        (41, 'tenant-a', 'dmarc-aggregate', NULL, 'receiver.example.invalid',
+          'aggregate-1', 'example.invalid', 1, 2,
+          'raw/dmarc-aggregate/2026-08-18/aggregate.xml', 'rfc9990',
+          '2026-08-18T00:00:00.000Z', 1),
+        (42, 'tenant-a', 'dmarc-aggregate', NULL, 'receiver.example.invalid',
+          'aggregate-2', 'EXAMPLE.INVALID', 2, 3,
+          'raw/dmarc-aggregate/2026-08-18/aggregate-2.xml', 'rfc9990',
+          '2026-08-18T00:30:00.000Z', 2),
+        (77, 'tenant-a', 'dmarc-failure', NULL, 'receiver.example.invalid',
+          'failure-1', 'example.invalid', 3, 3,
+          'raw/dmarc-failure/2026-08-18/failure.eml', 'rfc9991',
+          '2026-08-18T01:00:00.000Z', 1);
+      INSERT INTO dmarc_row (
+        id, tenant_id, report_id, source_ip, count, disposition,
+        dkim_evaluated, spf_evaluated, header_from
+      ) VALUES (
+        1, 'tenant-a', 41, '192.0.2.8', 99, 'none', 'pass', 'fail',
+        'example.invalid'
+      ), (
+        2, 'tenant-a', 42, '192.0.2.8', 7, 'none', 'pass', 'fail',
+        'example.invalid'
+      ), (
+        3, 'tenant-a', 42, '192.0.2.8', 5, 'none', 'pass', 'fail',
+        'example.invalid'
+      );
+      INSERT INTO dmarc_failure_report (
+        tenant_id, report_id, feedback_type, auth_failure,
+        reported_domain, source_ip, original_mail_from_domain,
+        original_rcpt_to_domain, schema_generation
+      ) VALUES (
+        'tenant-a', 77, 'auth-failure', '["dmarc"]', 'Example.Invalid',
+        '192.0.2.8', 'sender.example.invalid', 'recipient.example.invalid',
+        'rfc9991'
+      );
+    `);
+
+    const repository = createD1ReportsFeatureRepository(database(sqlite));
+    const reports = await repository.listFailureReports(
+      'tenant-a',
+      'example.invalid',
+      10,
+    );
+    const detail = await repository.findFailureReport('tenant-a', 77);
+
+    expect(reports[0]).toMatchObject({
+      id: 77,
+      aggregateCorrelation: {
+        state: 'matched',
+        reportId: 42,
+        messageCount: 12,
+      },
+      originalMailFrom: { state: 'redacted' },
+    });
+    expect(detail).toMatchObject({
+      id: 77,
+      aggregateCorrelation: {
+        state: 'matched',
+        reportId: 42,
+        messageCount: 12,
+      },
+    });
+    expect(JSON.stringify(reports)).not.toContain('@');
+    expect(() =>
+      sqlite.exec(`
+        INSERT INTO dmarc_failure_report (
+          tenant_id, report_id, feedback_type, auth_failure,
+          schema_generation
+        ) VALUES ('tenant-b', 77, 'auth-failure', '["dmarc"]', 'rfc9991')
+      `),
+    ).toThrow('FOREIGN KEY constraint failed');
+  });
+});
+
 function migration(name) {
   return readFileSync(
     new globalThis.URL(`../../../migrations/${name}`, import.meta.url),

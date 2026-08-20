@@ -103,16 +103,41 @@ describe('authenticated product surface routes', () => {
         throw new Error('not used');
       },
     };
+    const failureReports = {
+      listFailureReports(
+        tenantId: string,
+        policyDomain: string,
+        limit: number,
+      ) {
+        events.push('failure-reports');
+        expect({ tenantId, policyDomain, limit }).toEqual({
+          tenantId: 'tenant-a',
+          policyDomain: 'example.invalid',
+          limit: 25,
+        });
+        return Promise.resolve([]);
+      },
+      findFailureReport() {
+        return Promise.resolve(null);
+      },
+    };
     const response = await handleReportSurface(
       request(
         '/api/v1/report-surface?policyDomain=example.invalid&limit=25&reporter=Receiver&reportType=tlsrpt&periodStart=1787011200&periodEnd=1787097600',
       ),
-      { ...baseDependencies(), reportSurfaces },
+      { ...baseDependencies(), reportSurfaces, failureReports },
     );
 
     expect(response.status).toBe(200);
-    expect(events).toEqual(['volume', 'alignment', 'reports', 'triage']);
-    await expect(response.json()).resolves.toMatchObject({
+    expect(events).toEqual([
+      'volume',
+      'alignment',
+      'reports',
+      'triage',
+      'failure-reports',
+    ]);
+    const body: unknown = await response.json();
+    expect(body).toMatchObject({
       status: 'ok',
       data: {
         sourceVolume: {
@@ -124,8 +149,11 @@ describe('authenticated product surface routes', () => {
           ],
         },
         alignment: { totalMessages: 0 },
+        failureReports: [],
+        failureReportPrivacy: {},
       },
     });
+    expect(JSON.stringify(body)).toContain('local-part');
   });
 
   it('returns explicit empty selector coverage and compliance gaps', async () => {

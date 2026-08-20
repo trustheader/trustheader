@@ -16,7 +16,9 @@ it('skips claiming for a null event key and confirms an immediate event on first
     },
     store: dispatcherStore(operations),
     delivery: {
-      deliver(channelId) {
+      deliver(channelId, ...args: unknown[]) {
+        const identity = args[1] as { readonly eventId?: unknown } | undefined;
+        operations.push(`identity:${String(identity?.eventId)}`);
         operations.push(`deliver:${channelId}`);
         return Promise.resolve(
           channelId === 'working'
@@ -50,8 +52,10 @@ it('skips claiming for a null event key and confirms an immediate event on first
   expect(result).toMatchObject({ state: 'delivered', delivered: 1 });
   expect(operations).toEqual([
     'create-immediate:broken,working',
+    'identity:41',
     'deliver:broken',
     'attempt:broken:permanent-failure',
+    'identity:41',
     'deliver:working',
     'attempt:working:delivered',
     'state:delivered',

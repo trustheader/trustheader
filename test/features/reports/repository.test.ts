@@ -43,6 +43,176 @@ function database(
 }
 
 describe('reports feature repository', () => {
+  it('lists tenant-scoped failure reports with a same-source aggregate correlation', async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: 'tenant-a',
+              report_id: 77,
+              received_at: '2026-08-18T01:00:00.000Z',
+              feedback_type: 'auth-failure',
+              auth_failure: '["dmarc"]',
+              identity_alignment: null,
+              delivery_result: 'reject',
+              reported_domain: 'example.invalid',
+              source_ip: '192.0.2.8',
+              arrival_date: null,
+              original_envelope_id: 'synthetic-envelope',
+              original_mail_from_domain: 'sender.example.invalid',
+              original_rcpt_to_domain: 'recipient.example.invalid',
+              dkim_domain: null,
+              dkim_selector: null,
+              dkim_identity_domain: null,
+              spf_dns: null,
+              schema_generation: 'rfc9991',
+              aggregate_report_id: 41,
+              aggregate_message_count: 12,
+            },
+          ],
+        ],
+        captures,
+      ),
+    );
+
+    const reports = await repository.listFailureReports(
+      'tenant-a',
+      'example.invalid',
+      10,
+    );
+
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({
+      id: 77,
+      authFailure: ['dmarc'],
+      originalMailFromDomain: 'sender.example.invalid',
+      originalMailFrom: { state: 'redacted' },
+      messageBody: { state: 'redacted' },
+      aggregateCorrelation: {
+        state: 'matched',
+        reportId: 41,
+        sourceIp: '192.0.2.8',
+        messageCount: 12,
+      },
+    });
+    expect(captures[0]?.bindings).toEqual([
+      'tenant-a',
+      'tenant-a',
+      'example.invalid',
+      'tenant-a',
+      'example.invalid',
+      10,
+    ]);
+    const capturedSql = captures[0]?.sql ?? '';
+    expect(capturedSql).toContain('dmarc_failure_report');
+    expect(capturedSql).toContain('dmarc_row');
+    expect(
+      capturedSql.slice(
+        0,
+        capturedSql.lastIndexOf('FROM dmarc_failure_report f'),
+      ),
+    ).toContain('AND lower(r.policy_domain) = ?');
+    expect(JSON.stringify(reports)).not.toContain('@');
+  });
+
+  it('returns an explicit not-found correlation when no aggregate source matches', async () => {
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: 'tenant-a',
+              report_id: 78,
+              received_at: '2026-08-18T02:00:00.000Z',
+              feedback_type: 'auth-failure',
+              auth_failure: '[]',
+              identity_alignment: null,
+              delivery_result: null,
+              reported_domain: 'example.invalid',
+              source_ip: null,
+              arrival_date: null,
+              original_envelope_id: null,
+              original_mail_from_domain: null,
+              original_rcpt_to_domain: null,
+              dkim_domain: null,
+              dkim_selector: null,
+              dkim_identity_domain: null,
+              spf_dns: null,
+              schema_generation: 'rfc9991',
+              aggregate_report_id: null,
+              aggregate_message_count: null,
+            },
+          ],
+        ],
+        [],
+      ),
+    );
+
+    await expect(
+      repository.listFailureReports('tenant-a', 'example.invalid', 10),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        authFailure: [],
+        aggregateCorrelation: {
+          state: 'not-found',
+          detail: 'No aggregate report matched this source and domain.',
+        },
+      }),
+    ]);
+  });
+
+  it('loads one redacted failure-report detail through a tenant-first lookup', async () => {
+    const captures: CapturedQuery[] = [];
+    const row = {
+      tenant_id: 'tenant-a',
+      report_id: 79,
+      received_at: '2026-08-18T03:00:00.000Z',
+      feedback_type: 'auth-failure',
+      auth_failure: '["dmarc"]',
+      identity_alignment: 'dkim',
+      delivery_result: null,
+      reported_domain: 'example.invalid',
+      source_ip: '192.0.2.9',
+      arrival_date: null,
+      original_envelope_id: null,
+      original_mail_from_domain: 'sender.example.invalid',
+      original_rcpt_to_domain: null,
+      dkim_domain: null,
+      dkim_selector: null,
+      dkim_identity_domain: null,
+      spf_dns: null,
+      schema_generation: 'rfc9991',
+      aggregate_report_id: null,
+      aggregate_message_count: null,
+    };
+    const repository = createD1ReportsFeatureRepository(
+      database([[row]], captures),
+    );
+
+    await expect(
+      repository.findFailureReport('tenant-a', 79),
+    ).resolves.toMatchObject({
+      id: 79,
+      originalMailFrom: {
+        state: 'redacted',
+        retainedValue: 'sender.example.invalid',
+      },
+      subject: { state: 'redacted' },
+    });
+    expect(captures[0]?.bindings).toEqual([
+      'tenant-a',
+      79,
+      'tenant-a',
+      'tenant-a',
+      'tenant-a',
+      79,
+    ]);
+    expect(captures[0]?.sql).toContain('target_failure AS');
+    expect(captures[0]?.sql).toContain('INNER JOIN target_failure target');
+  });
+
   it('returns a bounded, count-weighted source ranking with a long tail', async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(

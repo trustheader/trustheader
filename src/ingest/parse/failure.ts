@@ -2,6 +2,7 @@ import PostalMime, { type Attachment, type Email } from 'postal-mime';
 
 import { decodeUtf8, toUint8Array, type ByteSource } from '../decode/bytes';
 import { formatIpv6, parseIpv6 } from '../../shared/ip';
+import type { FailureReportRecord } from '../../shared/types';
 import type { ParseWarning } from './types';
 
 /**
@@ -12,6 +13,8 @@ import type { ParseWarning } from './types';
 const MAX_FAILURE_MESSAGE_BYTES = 8 * 1024 * 1024;
 const MAX_FEEDBACK_BODY_BYTES = 1 * 1024 * 1024;
 const MAX_FEEDBACK_FIELD_LENGTH = 256 * 1024;
+const MAX_FEEDBACK_FIELDS = 1024;
+const MAX_PARSE_WARNINGS = 128;
 const MAX_MIME_NESTING_DEPTH = 32;
 const MAX_MIME_HEADERS_SIZE = 256 * 1024;
 
@@ -41,7 +44,6 @@ const ONCE_FIELDS = new Set([
   'source-ip',
   'source-port',
   'incidents',
-  'auth-failure',
   'delivery-result',
   'dkim-domain',
   'dkim-identity',
@@ -82,7 +84,7 @@ export interface ParsedFailureFeedback {
   readonly feedbackType: string | null;
   readonly userAgent: string | null;
   readonly version: string | null;
-  readonly authFailure: string | null;
+  readonly authFailure: readonly string[];
   readonly identityAlignment: readonly string[];
   readonly deliveryResult: string | null;
   readonly originalEnvelopeId: string | null;
@@ -111,18 +113,9 @@ export interface ParsedFailureFeedback {
   readonly extensionFields: Readonly<Record<string, readonly string[]>>;
 }
 
-export interface ParsedFailureOriginal {
-  readonly kind: 'full-message' | 'headers-only';
-  readonly contentType: 'message/rfc822' | 'text/rfc822-headers';
-  readonly bytes: Uint8Array;
-  readonly text: string;
-}
-
-export interface ParsedFailureReport {
-  readonly humanReadable: string;
-  readonly feedback: ParsedFailureFeedback;
-  readonly original: ParsedFailureOriginal;
-}
+export type ParsedFailureReport = Omit<FailureReportRecord, 'reportId'>;
+/** Failure payload content is deliberately unrepresentable after parsing. */
+export type ParsedFailureOriginal = never;
 
 export interface FailureParseResult {
   readonly ok: boolean;
@@ -139,8 +132,30 @@ interface Field {
 }
 
 interface FeedbackState {
-  readonly warnings: ParseWarning[];
+  readonly warnings: CappedWarnings;
   invalid: boolean;
+}
+
+class CappedWarnings extends Array<ParseWarning> {
+  #limitReached = false;
+
+  override push(...items: ParseWarning[]): number {
+    for (const item of items) {
+      if (this.#limitReached) continue;
+      if (this.length < MAX_PARSE_WARNINGS - 1) {
+        super.push(item);
+        continue;
+      }
+      super.push({
+        code: 'warning-limit-exceeded',
+        message:
+          'Additional parser warnings were suppressed after the safety limit was reached.',
+        path: null,
+      });
+      this.#limitReached = true;
+    }
+    return this.length;
+  }
 }
 
 /** Parse one post-hardening RFC 9991 message. */
@@ -175,10 +190,14 @@ export async function parseFailureReport(
       maxRfc822NestingDepth: 0,
     });
   } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
+    void error;
     return malformed(
       'The DMARC failure report MIME structure is malformed.',
-      warning('malformed-mime', detail.slice(0, 240), null),
+      warning(
+        'malformed-mime',
+        'The MIME structure could not be parsed within the configured safety limits.',
+        null,
+      ),
     );
   }
 
@@ -258,28 +277,18 @@ export async function parseFailureReport(
     );
   }
 
-  const feedbackState: FeedbackState = { warnings: [], invalid: false };
+  const feedbackState: FeedbackState = {
+    warnings: new CappedWarnings(),
+    invalid: false,
+  };
   const feedback = parseFeedbackFields(
     decodeUtf8(feedbackBytes),
     feedbackState,
   );
-  const originalBytes = attachmentBytes(structure.original);
-  const originalType = structure.original.mimeType.toLowerCase();
-  const original: ParsedFailureOriginal = {
-    kind: originalType === 'message/rfc822' ? 'full-message' : 'headers-only',
-    contentType:
-      originalType === 'message/rfc822'
-        ? 'message/rfc822'
-        : 'text/rfc822-headers',
-    bytes: originalBytes,
-    text: decodeUtf8(originalBytes),
-  };
   const warnings = feedbackState.warnings;
-  const data: ParsedFailureReport = {
-    humanReadable: email.text.trimEnd(),
-    feedback,
-    original,
-  };
+  const data = feedbackState.invalid
+    ? null
+    : minimizeFeedback(feedback, feedbackState);
   return {
     ok: !feedbackState.invalid,
     schemaGeneration: 'rfc9991',
@@ -289,6 +298,103 @@ export async function parseFailureReport(
       ? 'The machine-readable feedback part is malformed.'
       : null,
   };
+}
+
+function minimizeFeedback(
+  feedback: ParsedFailureFeedback,
+  state: FeedbackState,
+): ParsedFailureReport | null {
+  if (feedback.feedbackType === null || feedback.authFailure.length === 0) {
+    state.invalid = true;
+    return null;
+  }
+  return {
+    feedbackType: feedback.feedbackType,
+    authFailure: feedback.authFailure,
+    identityAlignment:
+      feedback.identityAlignment.length === 0
+        ? null
+        : feedback.identityAlignment.join(','),
+    deliveryResult: feedback.deliveryResult,
+    reportedDomain: normalizedDomain(firstValue(feedback.reportedDomain)),
+    sourceIp: feedback.sourceIp,
+    arrivalDate: feedback.arrivalDate,
+    originalEnvelopeId: feedback.originalEnvelopeId,
+    originalMailFromDomain: addressDomain(
+      feedback.originalMailFrom,
+      'original-mail-from',
+      state,
+    ),
+    originalRcptToDomain: addressDomain(
+      firstValue(feedback.originalRcptTo),
+      'original-rcpt-to',
+      state,
+    ),
+    dkimDomain: normalizedDomain(feedback.dkimDomain),
+    dkimSelector: feedback.dkimSelector,
+    dkimIdentityDomain: addressDomain(
+      feedback.dkimIdentity,
+      'dkim-identity',
+      state,
+    ),
+    spfDns: feedback.spfDns[0]?.raw ?? null,
+    schemaGeneration: 'rfc9991',
+  };
+}
+
+function firstValue(values: readonly string[]): string | null {
+  return values[0] ?? null;
+}
+
+function normalizedDomain(value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  if (
+    normalized.length === 0 ||
+    normalized.length > 253 ||
+    /[\s@<>]/u.test(normalized) ||
+    !isDnsDomain(normalized)
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+function addressDomain(
+  value: string | null,
+  field: string,
+  state: FeedbackState,
+): string | null {
+  if (value === null) return null;
+  let address = value.includes(';')
+    ? (value.split(';').at(-1)?.trim() ?? '')
+    : value.trim();
+  if (address.startsWith('<') && address.endsWith('>')) {
+    address = address.slice(1, -1).trim();
+  }
+  const separator = address.lastIndexOf('@');
+  const domain =
+    separator < 0 ? null : normalizedDomain(address.slice(separator + 1));
+  if (domain !== null) return domain;
+  state.warnings.push(
+    warning(
+      'invalid-domain-field',
+      'An address-bearing feedback field had no retainable domain; its value was discarded.',
+      `message/feedback-report/${field}`,
+    ),
+  );
+  return null;
+}
+
+function isDnsDomain(value: string): boolean {
+  return value
+    .split('.')
+    .every(
+      (label) =>
+        label.length > 0 &&
+        label.length <= 63 &&
+        /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label),
+    );
 }
 
 export const parseFailureReportMessage = parseFailureReport;
@@ -402,19 +508,19 @@ function parseFeedbackFields(
       ),
     );
   }
-  const authFailure = tokenValue(
-    state,
-    first(values, 'auth-failure'),
-    'auth-failure',
-  );
-  if (authFailure !== null && !AUTH_FAILURE_TYPES.has(authFailure)) {
-    state.warnings.push(
-      warning(
-        'unknown-auth-failure',
-        'An unregistered authentication failure value was retained as an open string.',
-        'message/feedback-report/auth-failure',
-      ),
-    );
+  const authFailure = (values['auth-failure'] ?? [])
+    .map((value) => tokenValue(state, value, 'auth-failure'))
+    .filter((value): value is string => value !== null);
+  for (const value of authFailure) {
+    if (!AUTH_FAILURE_TYPES.has(value)) {
+      state.warnings.push(
+        warning(
+          'unknown-auth-failure',
+          'An unregistered authentication failure value was retained as an open string.',
+          'message/feedback-report/auth-failure',
+        ),
+      );
+    }
   }
 
   const fieldsCopy = copyFields(values);
@@ -564,7 +670,9 @@ function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {
       );
     }
     if (line === '') {
-      if (current !== null) fields.push(current);
+      if (current !== null && !storeFeedbackField(fields, current, state)) {
+        return fields;
+      }
       current = null;
       continue;
     }
@@ -588,7 +696,9 @@ function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {
       }
       continue;
     }
-    if (current !== null) fields.push(current);
+    if (current !== null && !storeFeedbackField(fields, current, state)) {
+      return fields;
+    }
     const separator = line.indexOf(':');
     if (separator <= 0) {
       current = null;
@@ -626,8 +736,28 @@ function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {
       line: lineNumber,
     };
   }
-  if (current !== null) fields.push(current);
+  if (current !== null) storeFeedbackField(fields, current, state);
   return fields;
+}
+
+function storeFeedbackField(
+  fields: Field[],
+  field: Field,
+  state: FeedbackState,
+): boolean {
+  if (fields.length >= MAX_FEEDBACK_FIELDS) {
+    state.invalid = true;
+    state.warnings.push(
+      warning(
+        'feedback-field-count-exceeded',
+        'The feedback part contains more fields than the parser safety limit permits.',
+        'message/feedback-report',
+      ),
+    );
+    return false;
+  }
+  fields.push(field);
+  return true;
 }
 
 function appendBounded(

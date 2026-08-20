@@ -4,14 +4,18 @@ import {
   createTlsrptHttpHandler,
   type TlsrptHttpEnvironment,
 } from '../ingest/tlsrpt-http';
+import {
+  MTA_STS_POLICY_PATH,
+  serveMtaStsPolicy,
+  type MtaStsPolicyReadDatabase,
+} from '../mta-sts/serving';
 
 export type { ReportType } from '../shared/types';
 
 const logger = createLogger('public');
 
-const inactivePolicy = 'version: STSv1\r\nmode: none\r\nmax_age: 86400\r\n';
-
 interface PublicEnvironment extends TlsrptHttpEnvironment {
+  readonly DB?: MtaStsPolicyReadDatabase;
   readonly MAX_RAW_REPORT_BYTES: string;
   readonly TLSRPT_RATE_LIMITER: RateLimit;
 }
@@ -47,18 +51,18 @@ export async function handlePublicRequest(
     })(request, env);
   }
 
-  if (url.pathname === '/.well-known/mta-sts.txt') {
+  if (url.pathname === MTA_STS_POLICY_PATH) {
+    const database = env?.DB;
+    if (database === undefined) {
+      return new Response(null, { status: 503 });
+    }
+    const response = await serveMtaStsPolicy(request, database);
     logger.info('request-received', context, {
-      outcome: 'accepted',
-      httpStatus: 200,
+      outcome: response.ok ? 'accepted' : 'rejected',
+      httpStatus: response.status,
     });
-    return new Response(inactivePolicy, {
-      status: 200,
-      headers: {
-        'content-type': 'text/plain; charset=utf-8',
-        'x-correlation-id': context.correlationId,
-      },
-    });
+    response.headers.set('x-correlation-id', context.correlationId);
+    return response;
   }
 
   logger.info('request-rejected', context, {

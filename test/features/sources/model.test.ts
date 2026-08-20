@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assessForwarding,
   availableAsnFilters,
+  classifySource,
   groupSourcesByAsn,
   presentOverrideReason,
   type SourceHistoryPoint,
@@ -97,6 +98,101 @@ describe('source ASN grouping and filtering', () => {
     ]);
     expect(groupSourcesByAsn(sources, 64_501)).toHaveLength(1);
     expect(groupSourcesByAsn(sources, 'unenriched')[0]?.asn).toBeNull();
+  });
+});
+
+describe('source classification', () => {
+  it('keeps low-evidence traffic unknown and records the false-positive boundary', () => {
+    expect(
+      classifySource({
+        forwarding: {
+          label: 'inconclusive',
+          confidence: 'low',
+          signals: ['No reliable forwarding pattern.'],
+          likelyForwardedMessages: 0,
+          likelyUnauthorisedMessages: 2,
+          evaluatedFailureMessages: 2,
+          periodsObserved: 1,
+        },
+        fcrdnsOk: null,
+        knownForwarder: false,
+        operatorOverride: null,
+      }),
+    ).toEqual({
+      classification: 'unknown',
+      confidence: 'low',
+      signals: [
+        'No reliable forwarding pattern.',
+        'Unknown is retained because sparse authentication failures can be forwarding, backscatter, or misconfiguration.',
+      ],
+      inferred: true,
+      falsePositiveRisk:
+        'Do not treat an isolated authentication failure or a missing PTR as evidence of malicious traffic.',
+    });
+  });
+
+  it('makes a persisted operator override win over inference', () => {
+    expect(
+      classifySource({
+        forwarding: {
+          label: 'likely-unauthorised',
+          confidence: 'medium',
+          signals: ['Both aligned mechanisms failed.'],
+          likelyForwardedMessages: 0,
+          likelyUnauthorisedMessages: 90,
+          evaluatedFailureMessages: 100,
+          periodsObserved: 2,
+        },
+        fcrdnsOk: false,
+        knownForwarder: false,
+        operatorOverride: 'forwarder',
+      }),
+    ).toMatchObject({
+      classification: 'forwarder',
+      confidence: 'high',
+      inferred: false,
+    });
+  });
+
+  it('downgrades a known-forwarder classification when current evidence contradicts it', () => {
+    expect(
+      classifySource({
+        forwarding: {
+          label: 'likely-unauthorised',
+          confidence: 'medium',
+          signals: ['Most evaluated traffic failed both aligned mechanisms.'],
+          likelyForwardedMessages: 0,
+          likelyUnauthorisedMessages: 90,
+          evaluatedFailureMessages: 100,
+          periodsObserved: 2,
+        },
+        fcrdnsOk: false,
+        knownForwarder: true,
+        operatorOverride: null,
+      }),
+    ).toMatchObject({
+      classification: 'forwarder',
+      confidence: 'low',
+      signals: [
+        'Known forwarding infrastructure is recorded, but current authentication evidence contradicts that classification.',
+        'Most evaluated traffic failed both aligned mechanisms.',
+      ],
+    });
+  });
+
+  it('does not describe absent failure evidence as sparse failures', () => {
+    expect(
+      classifySource({
+        forwarding: assessForwarding([]),
+        fcrdnsOk: null,
+        knownForwarder: false,
+        operatorOverride: null,
+      }).signals,
+    ).toEqual([
+      'No evaluated authentication failures were present in the retained detail window.',
+      'Aggregate reports do not include message headers, so this classification is a heuristic rather than proof.',
+      'Unknown is retained because no evaluated authentication failures were available to classify this source.',
+    ]);
   });
 });
 

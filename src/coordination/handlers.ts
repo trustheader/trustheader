@@ -75,6 +75,8 @@ interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
   readonly EMAIL: SendEmail;
   readonly TENANT_COORDINATOR: Cloudflare.ProcessorEnv['TENANT_COORDINATOR'];
   readonly NOTIFICATION_FROM_ADDRESS?: string;
+  readonly WEBHOOK_SIGNING_SECRET?: string;
+  readonly APPLICATION_BASE_URL: string;
 }
 
 export function createLeaseKindHandlerRegistry(
@@ -167,23 +169,21 @@ function defaultAlertEvaluators(
 }
 
 function alertDelivery(env: AlertingLeaseHandlerEnvironment) {
-  const sender = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
-  if (!isNotificationSender(sender, env.REPORTING_DOMAIN)) {
-    return {
-      deliver: () =>
-        Promise.resolve({
-          outcome: 'permanent-failure' as const,
-          statusCode: null,
-          detail: 'Alert notification sender is not configured safely.',
-        }),
-    };
-  }
+  const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
+  const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
+    ? candidate
+    : '';
   return createAlertChannelDelivery({
     channels: createAlertChannelTargetStore(
       createD1AlertChannelDatabase(env.DB),
     ),
     email: env.EMAIL,
     emailFrom: sender,
+    alertHref: alertHref(env.APPLICATION_BASE_URL),
+    ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
+    env.WEBHOOK_SIGNING_SECRET === ''
+      ? {}
+      : { webhookSigningSecret: env.WEBHOOK_SIGNING_SECRET }),
   });
 }
 
@@ -191,17 +191,10 @@ function alertDigestDelivery(
   env: AlertingLeaseHandlerEnvironment,
   tenantId: string,
 ) {
-  const sender = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
-  if (!isNotificationSender(sender, env.REPORTING_DOMAIN)) {
-    return {
-      deliver: () =>
-        Promise.resolve({
-          outcome: 'permanent-failure' as const,
-          statusCode: null,
-          detail: 'Alert notification sender is not configured safely.',
-        }),
-    };
-  }
+  const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
+  const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
+    ? candidate
+    : '';
   return createAlertDigestDelivery({
     channels: createAlertChannelTargetStore(
       createD1AlertChannelDatabase(env.DB),
@@ -209,7 +202,27 @@ function alertDigestDelivery(
     email: env.EMAIL,
     emailFrom: sender,
     tenantId,
+    alertHref: alertHref(env.APPLICATION_BASE_URL),
+    ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
+    env.WEBHOOK_SIGNING_SECRET === ''
+      ? {}
+      : { webhookSigningSecret: env.WEBHOOK_SIGNING_SECRET }),
   });
+}
+
+function alertHref(applicationBaseUrl: string): string {
+  const base = new URL(applicationBaseUrl);
+  if (
+    base.protocol !== 'https:' ||
+    base.username !== '' ||
+    base.password !== '' ||
+    base.pathname !== '/' ||
+    base.search !== '' ||
+    base.hash !== ''
+  ) {
+    throw new Error('application base URL is invalid');
+  }
+  return new URL('/alerts', base).toString();
 }
 
 async function listAlertPolicyDomains(

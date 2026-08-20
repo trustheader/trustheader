@@ -81,6 +81,270 @@ it('stores a directly archived aggregate XML report', async () => {
   ]);
 });
 
+it('dispatches and stores a pre-RFC-9991 failure report with compatibility warnings', async () => {
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, 'batch');
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(failureMessage({ includeAuthFailure: true })),
+    reports,
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await processor.process(
+    {
+      ...messageBody('failure-stored'),
+      r2Key: 'raw/dmarc-failure/2026-08-18/failure-stored.eml',
+      reportTypeHint: 'dmarc-failure',
+    },
+    1,
+  );
+
+  expect(batch).toHaveBeenCalledOnce();
+  const commands = batch.mock.calls[0]?.[0] ?? [];
+  expect(commands.some(({ sql }) => sql.includes('dmarc_failure_report'))).toBe(
+    true,
+  );
+  expect(
+    commands.some(
+      ({ sql, params }) =>
+        sql.includes('report_warning') && params.includes('pre-rfc9991-field'),
+    ),
+  ).toBe(true);
+  const persisted = JSON.stringify(commands.map(({ params }) => params));
+  expect(persisted).not.toContain('private-sender');
+  expect(persisted).not.toContain('private-recipient');
+  expect(persisted).not.toContain('private subject');
+  expect(persisted).not.toContain('private body');
+  expect(
+    triageCommands.every(({ params }) => !params.includes('unsupported')),
+  ).toBe(true);
+});
+
+it('records duplicate failure receipts as resolved expiry references', async () => {
+  const reports = duplicateFailureReportDatabase();
+  const batch = vi.spyOn(reports, 'batch');
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(failureMessage({ includeAuthFailure: true })),
+    reports,
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+    now: () => new Date('2026-08-18T03:00:00.000Z'),
+  });
+  const pointer = {
+    ...messageBody('failure-duplicate'),
+    r2Key: 'raw/unknown/2026-08-18/failure-duplicate.eml',
+    reportTypeHint: 'dmarc-failure' as const,
+  };
+
+  await processor.process(pointer, 2);
+
+  expect(batch).not.toHaveBeenCalled();
+  const durableReferences = triageCommands.filter(({ sql }) =>
+    sql.includes('INSERT INTO ingest_triage'),
+  );
+  expect(durableReferences.length).toBeGreaterThan(0);
+  expect(
+    durableReferences.every(({ sql }) =>
+      sql.includes("reprocess_status = 'resolved'"),
+    ),
+  ).toBe(true);
+  expect(
+    durableReferences.every(({ params }) => params.includes('duplicate')),
+  ).toBe(true);
+  const persisted = JSON.stringify(durableReferences);
+  expect(persisted).toContain(pointer.r2Key);
+  expect(persisted).not.toContain('private-sender');
+  expect(persisted).not.toContain('private-recipient');
+});
+
+it.each(['failure-first', 'aggregate-first'] as const)(
+  'treats a mixed %s message as failure-sensitive before writing any report',
+  async (order) => {
+    const reports = storingReportDatabase();
+    const batch = vi.spyOn(reports, 'batch');
+    const processor = createArchivedReportProcessor({
+      archive: archiveWith(mixedFailureMessage(order)),
+      reports,
+      triage: capturingTriageDatabase([]),
+      analytics: { writeDataPoint: () => undefined },
+      rollupBudgetFactory: () => ({ remaining: 250 }),
+      maxDecompressedBytes: 1024 * 1024,
+    });
+
+    await expect(
+      processor.process(
+        {
+          ...messageBody(`mixed-${order}`),
+          reportTypeHint: 'unknown',
+        },
+        1,
+      ),
+    ).rejects.toMatchObject({ code: 'failure-parse-failed' });
+
+    expect(batch).not.toHaveBeenCalled();
+  },
+);
+
+it('triages every attachment when a failure hint has no failure child', async () => {
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, 'batch');
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(hintedFailureWithoutFailureChildMessage()),
+    reports,
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody('hinted-failure-missing-child'),
+        r2Key: 'raw/unknown/2026-08-18/hinted-failure-missing-child.eml',
+        reportTypeHint: 'dmarc-failure',
+      },
+      1,
+    ),
+  ).rejects.toMatchObject({ code: 'failure-child-missing' });
+
+  expect(batch).not.toHaveBeenCalled();
+  const auditRows = triageCommands.filter(({ sql }) =>
+    sql.includes('INSERT INTO ingest_triage'),
+  );
+  expect(auditRows).toHaveLength(2);
+  expect(
+    auditRows.every(({ params }) => params.includes('failure-child-missing')),
+  ).toBe(true);
+  expect(auditRows.every(({ params }) => params[6] === null)).toBe(true);
+  expect(auditRows.every(({ params }) => params[7] === null)).toBe(true);
+  const persisted = JSON.stringify(auditRows);
+  expect(persisted).not.toContain('sender@');
+  expect(persisted).not.toContain('recipient@');
+  expect(persisted).not.toContain('aggregate.xml');
+  expect(persisted).not.toContain('tls.json');
+});
+
+it('stores every report child from a failure-sensitive mixed archive', async () => {
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, 'batch');
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(mixedStoredReportsMessage()),
+    reports,
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+  const pointer = {
+    ...messageBody('mixed-stored-children'),
+    r2Key: 'raw/unknown/2026-08-18/mixed-stored-children.eml',
+    reportTypeHint: 'unknown' as const,
+  };
+
+  await processor.process(pointer, 1);
+
+  const reportInserts = batch.mock.calls.flatMap(([commands]) =>
+    commands.filter(({ sql }) => /INSERT INTO report\s*\(/u.test(sql)),
+  );
+  expect(reportInserts.map(({ sql }) => reportTypeFromInsert(sql))).toEqual([
+    'dmarc-failure',
+    'dmarc-aggregate',
+    'tlsrpt',
+  ]);
+  expect(
+    reportInserts.every(({ params }) => params.includes(pointer.r2Key)),
+  ).toBe(true);
+  expect(
+    JSON.stringify(batch.mock.calls.map(([commands]) => commands)),
+  ).not.toContain('sender@example.invalid');
+  expect(triageCommands).toHaveLength(3);
+  expect(
+    triageCommands.every(({ sql }) =>
+      sql.includes("reprocess_status = 'resolved'"),
+    ),
+  ).toBe(true);
+});
+
+it('triages a malformed failure report with safe warnings and no unsupported outcome', async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(failureMessage({ includeAuthFailure: false })),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody('failure-malformed'),
+        r2Key: 'raw/dmarc-failure/2026-08-18/failure-malformed.eml',
+        reportTypeHint: 'dmarc-failure',
+      },
+      1,
+    ),
+  ).rejects.toMatchObject({ code: 'failure-parse-failed' });
+
+  expect(triageCommands).toHaveLength(2);
+  const serialized = JSON.stringify(triageCommands.map(({ params }) => params));
+  expect(triageCommands[0]?.params).toEqual(
+    expect.arrayContaining(['malformed', 'failure-parse-failed']),
+  );
+  expect(serialized).toContain('missing-required-field');
+  expect(serialized).toContain('failure-sibling-withheld');
+  expect(serialized).not.toContain('unsupported');
+  expect(serialized).not.toContain('sender@');
+  expect(serialized).not.toContain('recipient@');
+  expect(serialized).not.toContain('private-');
+});
+
+it('discards failure-report attachment metadata from triage', async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(
+      failureMessage({
+        includeAuthFailure: false,
+        attachmentFilename: 'private-sender@example.invalid.eml',
+      }),
+    ),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody('failure-hostile-metadata'),
+        r2Key: 'raw/dmarc-failure/2026-08-18/hostile-metadata.eml',
+        reportTypeHint: 'dmarc-failure',
+      },
+      1,
+    ),
+  ).rejects.toMatchObject({ code: 'failure-parse-failed' });
+
+  expect(triageCommands).toHaveLength(2);
+  expect(triageCommands.every(({ params }) => params[6] === null)).toBe(true);
+  expect(triageCommands.every(({ params }) => params[7] === null)).toBe(true);
+  expect(
+    JSON.stringify(triageCommands.map(({ params }) => params)),
+  ).not.toContain('private-sender');
+});
+
 it('retries when the exceptional triage-resolution write fails after storage', async () => {
   const reports = storingReportDatabase();
   const batch = vi.spyOn(reports, 'batch');
@@ -316,12 +580,37 @@ function storingReportDatabase(): ReportDatabase {
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
       const result = command.sql.includes('FROM monitored_domain')
-        ? { is_active: 1 }
+        ? { tenant_id: 'default', is_active: 1 }
         : null;
       return Promise.resolve(result as T | null);
     },
     batch: () => Promise.resolve(),
   };
+}
+
+function duplicateFailureReportDatabase(): ReportDatabase {
+  return {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes('FROM monitored_domain')
+        ? { tenant_id: 'default', is_active: 1 }
+        : command.sql.includes('SELECT id FROM report')
+          ? { id: 77 }
+          : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch: () => Promise.reject(new Error('duplicate must not be rewritten')),
+  };
+}
+
+function reportTypeFromInsert(sql: string): string {
+  for (const reportType of [
+    'dmarc-failure',
+    'dmarc-aggregate',
+    'tlsrpt',
+  ] as const) {
+    if (sql.includes(`'${reportType}'`)) return reportType;
+  }
+  throw new Error('report insert has no recognised report type');
 }
 
 interface StoredReportRow {
@@ -449,4 +738,189 @@ function aggregateXml(options: { includeReporterEmail: boolean }): string {
       <auth_results/>
     </record>
   </feedback>`;
+}
+
+function failureMessage(options: {
+  includeAuthFailure: boolean;
+  attachmentFilename?: string;
+}): string {
+  return [
+    'From: sender@example.invalid',
+    'To: recipient@example.invalid',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/report; report-type=feedback-report; boundary="arf"',
+    '',
+    '--arf',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    'private diagnostic',
+    '--arf',
+    'Content-Type: message/feedback-report',
+    ...(options.attachmentFilename === undefined
+      ? []
+      : [
+          `Content-Disposition: attachment; filename="${options.attachmentFilename}"`,
+        ]),
+    '',
+    'Feedback-Type: auth-failure',
+    'User-Agent: report-generator/1.0',
+    'Version: 1',
+    ...(options.includeAuthFailure ? ['Auth-Failure: dmarc'] : []),
+    'Original-Envelope-Id: synthetic-failure',
+    'Reporting-MTA: dns; receiver.example.invalid',
+    'Original-Mail-From: private-sender@sender.example.invalid',
+    'Original-Rcpt-To: private-recipient@recipient.example.invalid',
+    'Reported-Domain: example.invalid',
+    'Source-IP: 192.0.2.8',
+    '--arf',
+    'Content-Type: message/rfc822',
+    '',
+    'From: private-sender@sender.example.invalid',
+    'To: private-recipient@recipient.example.invalid',
+    'Subject: private subject',
+    '',
+    'private body',
+    '--arf--',
+    '',
+  ].join('\r\n');
+}
+
+function mixedFailureMessage(
+  order: 'failure-first' | 'aggregate-first',
+): string {
+  const failurePart = [
+    'Content-Type: message/feedback-report',
+    '',
+    'Feedback-Type: auth-failure',
+    'User-Agent: report-generator/1.0',
+    'Version: 1',
+    'Auth-Failure: dmarc',
+    'Original-Envelope-Id: mixed-failure',
+    'Original-Mail-From: private-sender@sender.example.invalid',
+    'Original-Rcpt-To: private-recipient@recipient.example.invalid',
+    'Reported-Domain: example.invalid',
+    'Source-IP: 192.0.2.8',
+  ].join('\r\n');
+  const aggregatePart = [
+    'Content-Type: application/xml',
+    'Content-Disposition: attachment; filename="aggregate.xml"',
+    '',
+    aggregateXml({ includeReporterEmail: true }),
+  ].join('\r\n');
+  const originalPart = [
+    'Content-Type: message/rfc822',
+    '',
+    'From: private-sender@sender.example.invalid',
+    'To: private-recipient@recipient.example.invalid',
+    'Subject: private subject',
+    '',
+    'private body',
+  ].join('\r\n');
+  const parts =
+    order === 'failure-first'
+      ? [failurePart, originalPart, aggregatePart]
+      : [aggregatePart, failurePart, originalPart];
+  return [
+    'From: sender@example.invalid',
+    'To: recipient@example.invalid',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/report; report-type=feedback-report; boundary="mixed"',
+    '',
+    ...parts.flatMap((part) => ['--mixed', part]),
+    '--mixed--',
+    '',
+  ].join('\r\n');
+}
+
+function mixedStoredReportsMessage(): string {
+  const tlsReport = JSON.stringify({
+    'organization-name': 'Synthetic Transport Reporter',
+    'date-range': {
+      'start-datetime': '2026-08-17T00:00:00Z',
+      'end-datetime': '2026-08-17T23:59:59Z',
+    },
+    'contact-info': 'reports@reporter.example.invalid',
+    'report-id': 'synthetic-tlsrpt-mixed',
+    policies: [
+      {
+        policy: {
+          'policy-type': 'sts',
+          'policy-string': ['version: STSv1', 'mode: testing'],
+          'policy-domain': 'example.invalid',
+        },
+        summary: {
+          'total-successful-session-count': 1,
+          'total-failure-session-count': 0,
+        },
+      },
+    ],
+  });
+  return [
+    'From: sender@example.invalid',
+    'To: recipient@example.invalid',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="mixed-reports"',
+    '',
+    '--mixed-reports',
+    'Content-Type: message/rfc822',
+    'Content-Disposition: attachment; filename="failure.eml"',
+    '',
+    failureMessage({ includeAuthFailure: true }),
+    '--mixed-reports',
+    'Content-Type: application/xml',
+    'Content-Disposition: attachment; filename="aggregate.xml"',
+    '',
+    aggregateXml({ includeReporterEmail: true }),
+    '--mixed-reports',
+    'Content-Type: application/tlsrpt+json',
+    'Content-Disposition: attachment; filename="tls.json"',
+    '',
+    tlsReport,
+    '--mixed-reports--',
+    '',
+  ].join('\r\n');
+}
+
+function hintedFailureWithoutFailureChildMessage(): string {
+  const tlsReport = JSON.stringify({
+    'organization-name': 'Synthetic Transport Reporter',
+    'date-range': {
+      'start-datetime': '2026-08-17T00:00:00Z',
+      'end-datetime': '2026-08-17T23:59:59Z',
+    },
+    'contact-info': 'reports@reporter.example.invalid',
+    'report-id': 'synthetic-tlsrpt-hinted-failure',
+    policies: [
+      {
+        policy: {
+          'policy-type': 'sts',
+          'policy-string': ['version: STSv1', 'mode: testing'],
+          'policy-domain': 'example.invalid',
+        },
+        summary: {
+          'total-successful-session-count': 1,
+          'total-failure-session-count': 0,
+        },
+      },
+    ],
+  });
+  return [
+    'From: sender@example.invalid',
+    'To: recipient@example.invalid',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="hinted-failure"',
+    '',
+    '--hinted-failure',
+    'Content-Type: application/xml',
+    'Content-Disposition: attachment; filename="aggregate.xml"',
+    '',
+    aggregateXml({ includeReporterEmail: true }),
+    '--hinted-failure',
+    'Content-Type: application/tlsrpt+json',
+    'Content-Disposition: attachment; filename="tls.json"',
+    '',
+    tlsReport,
+    '--hinted-failure--',
+    '',
+  ].join('\r\n');
 }

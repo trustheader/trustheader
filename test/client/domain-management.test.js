@@ -7,7 +7,115 @@ import {
   canApplyDomainChange,
   DomainChangePreviewPanel,
   DomainHealthIndicator,
+  default as DomainManagement,
+  IngestModeDisclosure,
+  MtastsPreview,
 } from '../../src/client/domain-management.jsx';
+
+describe('ingest mode disclosure', () => {
+  it('shows side-by-side address patterns, mail destinations, and the inbound-mail consequence', () => {
+    const markup = renderToStaticMarkup(
+      createElement(IngestModeDisclosure, {
+        domain: 'example.invalid',
+        open: true,
+        onDismiss: () => {},
+      }),
+    );
+
+    expect(markup).toContain('Central routing');
+    expect(markup).toContain('Per-domain routing');
+    expect(markup).toContain('r-example-invalid@reports.trustheader.example');
+    expect(markup).toContain('reports@example.invalid');
+    expect(markup).toContain('Report mail lands at TrustHeader reporting mail');
+    expect(markup).toContain('Report mail lands in your inbound mail');
+    expect(markup).toContain('requires you to operate inbound mail');
+    expect(markup).toContain('does not require you to operate inbound mail');
+    expect(markup).toContain('aria-label="Dismiss ingest mode explanation"');
+    expect(markup).toContain('id="ingest-mode-explanation"');
+  });
+});
+
+describe('domain management handoff structure', () => {
+  it('renders the monitored-domains heading, refresh action, and two-column setup', () => {
+    const markup = renderToStaticMarkup(createElement(DomainManagement));
+
+    expect(markup).toContain('<h1>Monitored domains</h1>');
+    expect(markup).toContain(
+      'Add a domain, publish the records it needs, then verify what',
+    );
+    expect(markup).toContain('aria-label="Refresh monitored domains"');
+    expect(markup).toContain('>Refresh</button>');
+    expect(markup).toContain('class="setup-grid domain-setup-grid"');
+    expect(markup).toContain('class="panel panel-default domain-add-panel"');
+    expect(markup).toContain('class="panel panel-flush domain-list-panel"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain('aria-controls="ingest-mode-explanation"');
+  });
+
+  it('renders radio-style ingest cards without changing their contract values', () => {
+    const markup = renderToStaticMarkup(createElement(DomainManagement));
+
+    expect(markup).toContain(
+      'class="choice ingest-mode-card ingest-mode-card-selected"',
+    );
+    expect(markup).toContain('class="choice ingest-mode-card"');
+    expect(markup).toContain('value="central"');
+    expect(markup).toContain('value="per-zone"');
+    expect(markup).toContain('Central routing');
+    expect(markup).toContain('Per-domain routing');
+  });
+});
+
+describe('MTA-STS preview surface', () => {
+  it('shows the generated body, DNS record, live MX records, and testing mode without publication', () => {
+    const markup = renderToStaticMarkup(
+      createElement(MtastsPreview, {
+        state: {
+          domain: 'example.invalid',
+          status: 'ready',
+          preview: {
+            status: 'preview',
+            requiresPublicationConfirmation: true,
+            domain: 'example.invalid',
+            mode: 'testing',
+            mx: ['mx1.example.invalid'],
+            dnsRecord: 'v=STSv1; id=abc123',
+            body: 'version: STSv1\r\nmode: testing\r\nmx: mx1.example.invalid\r\n',
+          },
+        },
+      }),
+    );
+
+    expect(markup).toContain('MTA-STS policy preview');
+    expect(markup).toContain('testing');
+    expect(markup).toContain('mx1.example.invalid');
+    expect(markup).toContain('v=STSv1; id=abc123');
+    expect(markup).toContain('version: STSv1');
+    expect(markup).toContain('Preview only');
+    expect(markup).not.toContain('type="checkbox"');
+    expect(markup).not.toMatch(/<button[^>]*>[^<]*publish/i);
+  });
+
+  it('fails closed when a ready preview response is malformed', () => {
+    const markup = renderToStaticMarkup(
+      createElement(MtastsPreview, {
+        state: {
+          domain: 'example.invalid',
+          status: 'ready',
+          preview: {
+            mode: 'testing',
+            mx: null,
+            dnsRecord: 'v=STSv1; id=abc123',
+            body: 'version: STSv1\r\n',
+          },
+        },
+      }),
+    );
+
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain('preview response was invalid');
+  });
+});
 
 describe('domain health consumer', () => {
   it('renders status, staleness, and observation time accessibly', () => {

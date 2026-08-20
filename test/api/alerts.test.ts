@@ -171,7 +171,7 @@ describe('alert API', () => {
       channelId: 'primary',
       kind: 'webhook' as const,
       enabled: true,
-      targetPreview: 'https://hooks.example.invalid/••••••••',
+      targetPreview: 'https://hooks.example.com/••••••••',
       createdAt: '2026-08-19T12:00:00.000Z',
       lastAttemptAt: null,
       lastOutcome: null,
@@ -189,7 +189,7 @@ describe('alert API', () => {
     };
     const leakedChannel = {
       ...channel,
-      target: 'https://hooks.example.invalid/private',
+      target: 'https://hooks.example.com/private',
     };
     const createChannel = vi.fn(() => Promise.resolve(leakedChannel));
     const listChannels = vi.fn(() => Promise.resolve([leakedChannel]));
@@ -207,7 +207,7 @@ describe('alert API', () => {
         body: JSON.stringify({
           channelId: 'primary',
           kind: 'webhook',
-          target: 'https://hooks.example.invalid/private',
+          target: 'https://hooks.example.com/private',
         }),
       }),
       deps,
@@ -216,7 +216,7 @@ describe('alert API', () => {
     expect(createChannel).toHaveBeenCalledWith('tenant-a', {
       channelId: 'primary',
       kind: 'webhook',
-      target: 'https://hooks.example.invalid/private',
+      target: 'https://hooks.example.com/private',
     });
     expect(JSON.stringify(await created.json())).not.toContain('/private');
 

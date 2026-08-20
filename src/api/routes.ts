@@ -48,6 +48,12 @@ import {
   OVERVIEW_PATH,
   type OverviewHandlerDependencies,
 } from './overview';
+import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from './mtasts';
+import {
+  handleFailureReportsRequest,
+  isFailureReportsPath,
+  type FailureReportHandlerDependencies,
+} from './failure-reports';
 
 export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/overview' },
@@ -55,6 +61,9 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/reports/:reportId' },
   { method: 'GET', path: '/api/v1/reports/:reportId/raw' },
   { method: 'GET', path: '/api/v1/reports/:reportId/evidence' },
+  { method: 'DELETE', path: '/api/v1/failure-reports' },
+  { method: 'GET', path: '/api/v1/failure-reports/:reportId' },
+  { method: 'DELETE', path: '/api/v1/failure-reports/:reportId' },
   { method: 'POST', path: '/api/v1/reports/import' },
   { method: 'POST', path: '/api/v1/reports/reprocess' },
   { method: 'POST', path: '/api/v1/assessments' },
@@ -70,6 +79,7 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/sources/:sourceIp/history' },
   { method: 'GET', path: '/api/v1/sources/:sourceIp/observations' },
   { method: 'GET', path: '/api/v1/tls' },
+  { method: 'GET', path: '/api/v1/mta-sts/preview' },
   { method: 'GET', path: '/api/v1/domains' },
   { method: 'POST', path: '/api/v1/domains' },
   { method: 'GET', path: '/api/v1/domains/:domain' },
@@ -100,6 +110,10 @@ export interface ApiHandlerDependencies
     Omit<
       DomainHandlerDependencies,
       'accessEnvironment' | 'accessVerification' | 'tenantId'
+    >,
+    Omit<
+      FailureReportHandlerDependencies,
+      'accessEnvironment' | 'accessVerification' | 'tenantId' | 'failureReports'
     > {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
@@ -142,6 +156,12 @@ export async function routeApiV1Request(
   }
   if (pathname === OVERVIEW_PATH) {
     return handleOverviewRequest(request, dependencies);
+  }
+  if (pathname === MTASTS_PREVIEW_PATH) {
+    return handleMtastsPreviewRequest(request, dependencies);
+  }
+  if (isFailureReportsPath(pathname)) {
+    return handleFailureReportsRequest(request, dependencies);
   }
   if (pathname === REPORT_IMPORT_PATH || pathname === REPORT_REPROCESS_PATH) {
     if (dependencies.reportImport === undefined) {

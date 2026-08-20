@@ -23,9 +23,16 @@ import { createAssessmentFeatureRepository } from '../features/assessments';
 import { createD1TlsRptAnalyticsRepository } from '../features/tls/analytics-repository';
 import {
   createAlertApiStore,
+  createAlertChannelTestAttemptStore,
   createD1AlertStoreDatabase,
   type AlertChannelTestDelivery,
 } from '../api/alert-store';
+import {
+  createAlertChannelDelivery,
+  createAlertChannelTargetStore,
+  createAlertChannelTestDelivery,
+  createD1AlertChannelDatabase,
+} from '../alerting/channels';
 import {
   createAlertRepository,
   createD1AlertDatabase,
@@ -51,6 +58,11 @@ import type { TenantCoordinator } from '../coordination/tenant-coordinator';
 import type { ArchiveBucket } from '../storage/archive';
 import type { IngestMessage } from '../shared/types';
 import { createD1OverviewRepository } from '../features/overview';
+import {
+  createD1FailureRetentionDatabase,
+  purgeFailureReport,
+  purgeFailureReportsForDomain,
+} from '../storage/failure-retention';
 
 export type { Finding, ReportType } from '../shared/types';
 
@@ -69,6 +81,10 @@ interface AppEnvironment extends AccessEnvironment {
   ARCHIVE?: ArchiveBucket;
   INGEST_QUEUE?: { send(message: IngestMessage): Promise<unknown> };
   MAX_RAW_REPORT_BYTES?: string;
+  EMAIL?: SendEmail;
+  NOTIFICATION_FROM_ADDRESS?: string;
+  WEBHOOK_SIGNING_SECRET?: string;
+  APPLICATION_BASE_URL?: string;
 }
 
 export interface AppScheduledDependencies {
@@ -78,14 +94,6 @@ export interface AppScheduledDependencies {
 }
 
 const CLEANUP_BATCH_SIZE = 25;
-
-const unavailableAlertChannelTestDelivery: AlertChannelTestDelivery = {
-  test(): Promise<never> {
-    return Promise.reject(
-      new Error('Synthetic alert test-event identity is not configured.'),
-    );
-  },
-};
 
 export async function handleAppScheduled(
   env: AppEnvironment,
@@ -157,31 +165,56 @@ export async function handleAppRequest(
     const publisher = authorizationPublisherFor(env);
     const reportImport = reportImportFor(env);
     const reportSurfaces = createD1ReportsFeatureRepository(env.DB);
+    const archive = env.ARCHIVE;
     const reportingDomain = env.REPORTING_DOMAIN?.trim();
     const resolverEndpoints =
       primaryEndpoint === undefined || secondaryEndpoint === undefined
         ? null
         : { primaryEndpoint, secondaryEndpoint };
-    return routeApiV1Request(request, {
+    const response = await routeApiV1Request(request, {
       accessEnvironment: env,
       accessVerification: verification,
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
       assessments: assessmentRepository,
       reportSurfaces,
+      failureReports: reportSurfaces,
+      ...(archive === undefined
+        ? {}
+        : {
+            purgeReport: (scopeTenantId: string, reportId: number) =>
+              purgeFailureReport({
+                database: createD1FailureRetentionDatabase(
+                  env.DB as D1Database,
+                ),
+                archive,
+                tenantId: scopeTenantId,
+                reportId,
+              }),
+            purgeDomain: (
+              scopeTenantId: string,
+              policyDomain: string,
+              limit: number,
+            ) =>
+              purgeFailureReportsForDomain({
+                database: createD1FailureRetentionDatabase(
+                  env.DB as D1Database,
+                ),
+                archive,
+                tenantId: scopeTenantId,
+                policyDomain,
+                limit,
+              }),
+          }),
       reportEvidence: reportSurfaces,
-      ...(env.ARCHIVE === undefined ? {} : { archive: env.ARCHIVE }),
+      ...(archive === undefined ? {} : { archive }),
       sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
       assessmentSurfaces: createAssessmentFeatureRepository(
         assessmentRepository,
         env.DB,
       ),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
-      alerts: createAlertApiStore(
-        createD1AlertStoreDatabase(env.DB as D1Database),
-        alertRepository,
-        unavailableAlertChannelTestDelivery,
-      ),
+      alerts: alertApiStore(env, alertRepository),
       ...(reportingDomain === undefined || reportingDomain === ''
         ? {}
         : {
@@ -216,6 +249,8 @@ export async function handleAppRequest(
         ? {}
         : { coordinator: env.TENANT_COORDINATOR.getByName(tenantId) }),
     });
+    response.headers.set('x-correlation-id', context.correlationId);
+    return response;
   }
 
   try {
@@ -279,6 +314,89 @@ export async function handleAppRequest(
     status: 404,
     headers: { 'x-correlation-id': context.correlationId },
   });
+}
+
+function alertApiStore(
+  env: AppEnvironment,
+  repository: ReturnType<typeof createAlertRepository>,
+) {
+  const database = createD1AlertStoreDatabase(env.DB as D1Database);
+  const alertHref = canonicalAlertHref(env.APPLICATION_BASE_URL);
+  if (alertHref === null) {
+    const unavailable: AlertChannelTestDelivery = {
+      test: () =>
+        Promise.reject(
+          new Error('Application base URL is not configured safely.'),
+        ),
+    };
+    return createAlertApiStore(database, repository, unavailable);
+  }
+  const delivery = createAlertChannelDelivery({
+    channels: createAlertChannelTargetStore(
+      createD1AlertChannelDatabase(env.DB as D1Database),
+    ),
+    email:
+      env.EMAIL ??
+      ({
+        send: () => Promise.reject(new Error('Email delivery is unavailable.')),
+      } satisfies Pick<SendEmail, 'send'>),
+    emailFrom: notificationSender(
+      env.NOTIFICATION_FROM_ADDRESS,
+      env.REPORTING_DOMAIN,
+    ),
+    alertHref,
+    ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
+    env.WEBHOOK_SIGNING_SECRET === ''
+      ? {}
+      : { webhookSigningSecret: env.WEBHOOK_SIGNING_SECRET }),
+  });
+  return createAlertApiStore(
+    database,
+    repository,
+    createAlertChannelTestDelivery({
+      delivery,
+      attempts: createAlertChannelTestAttemptStore(database),
+    }),
+  );
+}
+
+function notificationSender(
+  value: string | undefined,
+  reportingDomain: string | undefined,
+): string {
+  const sender = value?.trim() ?? '';
+  const domain = reportingDomain?.trim().toLowerCase() ?? '';
+  const at = sender.lastIndexOf('@');
+  const localPart = sender.slice(0, at);
+  const safeLocalPart = Array.from(localPart).every((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint > 0x20 && codePoint !== 0x7f && character !== '@';
+  });
+  return at > 0 &&
+    safeLocalPart &&
+    sender.slice(at + 1).toLowerCase() === domain
+    ? sender
+    : '';
+}
+
+function canonicalAlertHref(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  try {
+    const base = new URL(value);
+    if (
+      base.protocol !== 'https:' ||
+      base.username !== '' ||
+      base.password !== '' ||
+      base.pathname !== '/' ||
+      base.search !== '' ||
+      base.hash !== ''
+    ) {
+      return null;
+    }
+    return new URL('/alerts', base).toString();
+  } catch {
+    return null;
+  }
 }
 
 function authorizationPublisherFor(

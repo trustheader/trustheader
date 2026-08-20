@@ -5,6 +5,7 @@ export type TriageKind =
   | 'malformed'
   | 'unmonitored'
   | 'unsupported'
+  | 'duplicate'
   | 'archive-missing'
   | 'rollup-overflow'
   | 'rollup-failed'
@@ -90,8 +91,23 @@ export async function recordTriage(
   db: TriageDatabase,
   input: RecordTriageInput,
 ): Promise<void> {
+  await db.run(recordTriageCommand(input, 'pending'));
+}
+
+export async function recordResolvedTriage(
+  db: TriageDatabase,
+  input: RecordTriageInput,
+): Promise<void> {
+  await db.run(recordTriageCommand(input, 'resolved'));
+}
+
+function recordTriageCommand(
+  input: RecordTriageInput,
+  status: 'pending' | 'resolved',
+): TriageSqlCommand {
   const { message } = input;
-  await db.run({
+  const resolved = status === 'resolved';
+  return {
     sql: `INSERT INTO ingest_triage (
       tenant_id, r2_key, kind, report_type_hint, detected_report_type,
       requested_report_type, attachment_index, attachment_filename,
@@ -99,7 +115,7 @@ export async function recordTriage(
       received_at, raw_size, sha256, error_code, error_detail, attempt_count,
       reprocess_status, first_seen_at, last_seen_at, resolved_at
     ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-      'pending', ?, ?, NULL)
+      '${status}', ?, ?, ${resolved ? '?' : 'NULL'})
     ON CONFLICT (tenant_id, r2_key, kind, attachment_index) DO UPDATE SET
       detected_report_type = excluded.detected_report_type,
       attachment_filename = excluded.attachment_filename,
@@ -107,9 +123,9 @@ export async function recordTriage(
       error_code = excluded.error_code,
       error_detail = excluded.error_detail,
       attempt_count = MAX(ingest_triage.attempt_count, excluded.attempt_count),
-      reprocess_status = 'pending',
+      reprocess_status = '${status}',
       last_seen_at = excluded.last_seen_at,
-      resolved_at = NULL`,
+      resolved_at = ${resolved ? 'excluded.resolved_at' : 'NULL'}`,
     params: [
       message.tenantId,
       message.r2Key,
@@ -130,8 +146,9 @@ export async function recordTriage(
       input.attempts,
       input.observedAt,
       input.observedAt,
+      ...(resolved ? [input.observedAt] : []),
     ],
-  });
+  };
 }
 
 export function listTriage(

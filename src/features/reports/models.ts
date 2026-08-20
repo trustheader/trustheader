@@ -178,18 +178,31 @@ export interface ReportEvidence {
 
 export type MinimizedField =
   | { readonly state: 'retained'; readonly value: string }
-  | { readonly state: 'redacted'; readonly reason: string }
+  | {
+      readonly state: 'redacted';
+      readonly retainedValue: string | null;
+      readonly reason: string;
+    }
   | { readonly state: 'not-present' };
 
 export interface FailureReportInput {
   readonly id: number;
   readonly receivedAt: string;
+  readonly feedbackType: string;
   readonly sourceIp: string | null;
-  readonly authFailure: string;
-  readonly identityAlignment: readonly string[];
-  readonly originalMailFrom: MinimizedField;
-  readonly originalRecipient: MinimizedField;
-  readonly originalHeaders: MinimizedField;
+  readonly authFailure: readonly string[];
+  readonly identityAlignment: string | null;
+  readonly deliveryResult: string | null;
+  readonly reportedDomain: string | null;
+  readonly arrivalDate: string | null;
+  readonly originalEnvelopeId: string | null;
+  readonly originalMailFromDomain: string | null;
+  readonly originalRcptToDomain: string | null;
+  readonly dkimDomain: string | null;
+  readonly dkimSelector: string | null;
+  readonly dkimIdentityDomain: string | null;
+  readonly spfDns: string | null;
+  readonly schemaGeneration: string;
   readonly aggregateCorrelation:
     | {
         readonly state: 'matched';
@@ -203,6 +216,11 @@ export interface FailureReportInput {
 
 export interface FailureReportProjection extends FailureReportInput {
   readonly title: string;
+  readonly originalMailFrom: MinimizedField;
+  readonly originalRecipient: MinimizedField;
+  readonly messageBody: MinimizedField;
+  readonly subject: MinimizedField;
+  readonly unnamedHeaders: MinimizedField;
 }
 
 export interface ReportsFeatureRepository {
@@ -228,6 +246,18 @@ export interface ReportsFeatureRepository {
     tenantId: string,
     reportId: number,
   ): Promise<ReportArchiveReference | null>;
+}
+
+export interface FailureReportsRepository {
+  listFailureReports(
+    tenantId: string,
+    policyDomain: string,
+    limit: number,
+  ): Promise<readonly FailureReportProjection[]>;
+  findFailureReport(
+    tenantId: string,
+    reportId: number,
+  ): Promise<FailureReportProjection | null>;
 }
 
 export interface ReportEvidenceRepository {

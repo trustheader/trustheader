@@ -59,20 +59,15 @@ describe('Worker route boundaries', () => {
     expect(assetsFetch).toHaveBeenCalledWith(request);
   });
 
-  it('serves the public policy path without credentials', async () => {
+  it('fails the public policy path closed when its policy store is unavailable', async () => {
     const response = await handlePublicRequest(
       new Request(
         'https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt',
       ),
     );
 
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toBe(
-      'text/plain; charset=utf-8',
-    );
-    expect(await response.text()).toBe(
-      'version: STSv1\r\nmode: none\r\nmax_age: 86400\r\n',
-    );
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe('');
   });
 
   it('does not resolve an app route on the public Worker', async () => {

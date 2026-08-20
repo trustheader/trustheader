@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -18,22 +18,47 @@ import {
   X,
 } from 'lucide-react';
 
-import { Avatar, EmptyState, Kbd } from './design-system.jsx';
+import {
+  Avatar,
+  EmptyState,
+  ErrorState,
+  Kbd,
+  RouteLoadingState,
+} from './design-system.jsx';
 import { resolveAppRoute } from './routes';
 import {
   readThemePreference,
   writeThemePreference,
 } from './theme-preference.js';
-import DomainManagement from './domain-management.jsx';
-import AlertsPage from './alerts.jsx';
-import OverviewPage from './overview.jsx';
-import {
-  AssessmentSurfacePage,
-  ReportSurfacePage,
-  SourceDrilldownPage,
-  SourceInventoryPage,
-  TlsSurfacePage,
-} from './product-surfaces.jsx';
+
+const OverviewPage = lazy(() => import('./overview.jsx'));
+const DomainManagement = lazy(() => import('./domain-management.jsx'));
+const AlertsPage = lazy(() => import('./alerts.jsx'));
+const ReportSurfacePage = lazy(() =>
+  import('./product-surfaces.jsx').then((module) => ({
+    default: module.ReportSurfacePage,
+  })),
+);
+const AssessmentSurfacePage = lazy(() =>
+  import('./product-surfaces.jsx').then((module) => ({
+    default: module.AssessmentSurfacePage,
+  })),
+);
+const SourceInventoryPage = lazy(() =>
+  import('./product-surfaces.jsx').then((module) => ({
+    default: module.SourceInventoryPage,
+  })),
+);
+const SourceDrilldownPage = lazy(() =>
+  import('./product-surfaces.jsx').then((module) => ({
+    default: module.SourceDrilldownPage,
+  })),
+);
+const TlsSurfacePage = lazy(() =>
+  import('./product-surfaces.jsx').then((module) => ({
+    default: module.TlsSurfacePage,
+  })),
+);
 
 const navigation = [
   {
@@ -247,32 +272,65 @@ export default function AppShell({ pathname = '/', search = '' }) {
         </header>
 
         <main id="main-content" className="main-content" tabIndex="-1">
-          {route === '/' ? <OverviewPage /> : null}
-          {route === '/domains' ||
-          route === '/domains/new' ||
-          route === '/domains/:domain' ? (
-            <DomainManagement pathname={pathname} />
-          ) : null}
-          {route === '/reports' ? <ReportSurfacePage search={search} /> : null}
-          {route === '/assessments' ? (
-            <AssessmentSurfacePage search={search} />
-          ) : null}
-          {route === '/sources' ? <SourceInventoryPage /> : null}
-          {route === '/sources/:source' ? (
-            <SourceDrilldownPage pathname={pathname} />
-          ) : null}
-          {route === '/tls' ? <TlsSurfacePage search={search} /> : null}
-          {route === '/alerts' ? <AlertsPage /> : null}
-          {route === '/rollout' ? (
-            <UnavailableSurface title="Rollout & enforcement" />
-          ) : null}
-          {route === '/diagnostics' ? (
-            <UnavailableSurface title="Diagnostics" />
-          ) : null}
+          <RouteErrorBoundary key={`${route}:${search}`}>
+            <Suspense fallback={<RouteLoadingState />}>
+              {route === '/' ? <OverviewPage /> : null}
+              {route === '/domains' ||
+              route === '/domains/new' ||
+              route === '/domains/:domain' ? (
+                <DomainManagement pathname={pathname} />
+              ) : null}
+              {route === '/reports' ? (
+                <ReportSurfacePage search={search} />
+              ) : null}
+              {route === '/assessments' ? (
+                <AssessmentSurfacePage search={search} />
+              ) : null}
+              {route === '/sources' ? <SourceInventoryPage /> : null}
+              {route === '/sources/:source' ? (
+                <SourceDrilldownPage pathname={pathname} />
+              ) : null}
+              {route === '/tls' ? <TlsSurfacePage search={search} /> : null}
+              {route === '/alerts' ? <AlertsPage /> : null}
+              {route === '/rollout' ? (
+                <UnavailableSurface title="Rollout & enforcement" />
+              ) : null}
+              {route === '/diagnostics' ? (
+                <UnavailableSurface title="Diagnostics" />
+              ) : null}
+            </Suspense>
+          </RouteErrorBoundary>
         </main>
       </div>
     </div>
   );
+}
+
+export class RouteErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <ErrorState title="Unable to load this view">
+        <p>The view bundle could not be loaded. Reload to try again.</p>
+        <button
+          className="button button-primary"
+          type="button"
+          onClick={() => globalThis.location?.reload()}
+        >
+          Reload view
+        </button>
+      </ErrorState>
+    );
+  }
 }
 
 export function drawerFocusTarget(

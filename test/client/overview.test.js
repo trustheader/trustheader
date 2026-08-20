@@ -85,6 +85,26 @@ describe('overview client', () => {
     expect(html).toContain('19/08/2026, 12:00:00 UTC');
   });
 
+  it('renders the populated TrustHeader overview structure and an honest trend preview', () => {
+    const html = renderToStaticMarkup(createElement(Overview, { overview }));
+
+    expect(html).toContain('aria-label="Overview statistics"');
+    expect(html).toContain('aria-label="Overview activity"');
+    expect(html).toContain(
+      'grid-template-columns:repeat(auto-fit, minmax(320px, 1fr))',
+    );
+    expect(html).toContain('Domains needing attention');
+    expect(html).toContain('Recent activity');
+    expect(html).toContain('Aligned pass rate, all domains');
+    expect(html).toContain('Last 30 days · count-weighted');
+    expect(html).toContain('98.4% current 30-day aggregate');
+    expect(html).toContain(
+      'Historical daily points are not included in the overview response',
+    );
+    expect(html).not.toContain('92%');
+    expect(html).not.toContain('97.8%');
+  });
+
   it('renders an unknown attention state neutrally instead of throwing', () => {
     const html = renderToStaticMarkup(
       createElement(Overview, {
@@ -118,6 +138,12 @@ describe('overview client', () => {
     );
 
     expect(html).toContain('Start by adding a monitored domain');
+    expect(html).toContain('class="stepper"');
+    expect(html).toContain('Add domain');
+    expect(html).toContain('Publish records');
+    expect(html).toContain('Wait for reports');
+    expect(html).toContain('Set up reporting');
+    expect(html).toContain('No reports yet');
     expect(html).toContain('href="/domains/new"');
     expect(html).not.toContain('Domains monitored');
   });

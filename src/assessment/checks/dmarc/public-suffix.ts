@@ -12,7 +12,9 @@ export const PUBLIC_SUFFIX_LIST_URL =
   'https://publicsuffix.org/list/public_suffix_list.dat';
 export const PUBLIC_SUFFIX_DATASET_PREFIX = 'public-suffix-list';
 
-const FORMAT_HEADER = 'PSLIDX01';
+const FORMAT_HEADER = 'PSLIDX02';
+const FORMAT_LICENCE = 'licence:MPL-2.0';
+const FORMAT_SOURCE = `source:${PUBLIC_SUFFIX_LIST_URL}`;
 const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 const moduleCache = new VersionedDatasetCache<PublicSuffixIndex>();
 const encoder = new TextEncoder();
@@ -104,7 +106,7 @@ export function buildPublicSuffixIndex(source: string): Uint8Array {
 
   const sorted = [...rules].sort();
   return encoder.encode(
-    `${FORMAT_HEADER}\n${String(sorted.length)}\n${sorted.join('\n')}\n`,
+    `${FORMAT_HEADER}\n${FORMAT_SOURCE}\n${FORMAT_LICENCE}\n${String(sorted.length)}\n${sorted.join('\n')}\n`,
   );
 }
 
@@ -115,9 +117,13 @@ export function decodePublicSuffixIndex(bytes: Uint8Array): PublicSuffixIndex {
   }
   lines.pop();
   const header = lines.shift();
+  const source = lines.shift();
+  const licence = lines.shift();
   const countText = lines.shift();
   if (
     header !== FORMAT_HEADER ||
+    source !== FORMAT_SOURCE ||
+    licence !== FORMAT_LICENCE ||
     countText === undefined ||
     !/^\d+$/u.test(countText)
   ) {

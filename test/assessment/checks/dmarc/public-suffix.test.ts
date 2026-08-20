@@ -17,6 +17,15 @@ import {
 const SAMPLE = `// Mozilla Public License 2.0\ncom\nuk\nco.uk\n*.ck\n!www.ck\n`;
 
 describe('legacy public-suffix comparison index', () => {
+  it('retains source provenance and licence in the derived index', () => {
+    const encoded = new TextDecoder().decode(buildPublicSuffixIndex(SAMPLE));
+
+    expect(encoded).toContain('MPL-2.0');
+    expect(encoded).toContain(
+      'https://publicsuffix.org/list/public_suffix_list.dat',
+    );
+  });
+
   it('implements exact, wildcard, exception, and default PSL rules', () => {
     const index = decodePublicSuffixIndex(buildPublicSuffixIndex(SAMPLE));
 

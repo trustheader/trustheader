@@ -925,6 +925,89 @@
         }
       }
     },
+    "/api/v1/failure-reports": {
+      "delete": {
+        "operationId": "purgeFailureReportsForDomain",
+        "description": "Purges a bounded set of tenant-scoped failure reports for one policy domain.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16,
+              "default": 16
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bounded purge result."
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/failure-reports/{reportId}": {
+      "get": {
+        "operationId": "getFailureReport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ReportId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One tenant-scoped, receive-side-redacted failure report."
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "purgeFailureReport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ReportId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The single-report purge result."
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/mta-sts/preview": {
+      "get": {
+        "operationId": "previewMtaStsPolicy",
+        "description": "Generates a publication-free MTA-STS preview from the monitored domain's live MX state.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PolicyDomain"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The generated MTA-STS policy preview."
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/report-surface": {
       "get": {
         "operationId": "getReportSurface",

@@ -11,6 +11,11 @@ import {
   processQueueBatch,
 } from '../storage/queue-consumer';
 import { createD1ReportDatabase } from '../storage/report-writer';
+import {
+  createD1FailureRetentionDatabase,
+  drainExpiredFailureReports,
+  MAX_FAILURE_PURGE_TARGETS_PER_PAGE,
+} from '../storage/failure-retention';
 import { createRollupBudget } from '../storage/report-rollup';
 import {
   createD1ObservedSourceDatabase,
@@ -47,6 +52,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: 'error',
             event: 'assessment-scheduling-failed',
+            worker: 'processor',
+            cron: controller.cron,
+          }),
+        );
+      }
+      try {
+        await expireScheduledFailureReports(env, new Date());
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: 'error',
+            event: 'failure-report-retention-failed',
             worker: 'processor',
             cron: controller.cron,
           }),
@@ -145,7 +164,6 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               lookupAsn: (address) =>
                 lookupAsn(address, {
                   bucket: env.REFERENCE_DATA,
-                  resolver,
                 }),
               cache: env.CACHE,
               sink: enrichmentSink,
@@ -157,6 +175,80 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       );
     },
   };
+}
+
+export interface FailureRetentionScheduleDependencies {
+  readonly drain?: typeof drainExpiredFailureReports;
+}
+
+export function failureRetentionDays(value: string | undefined): number {
+  if (value === undefined || !/^[0-9]+$/u.test(value)) return 7;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 365
+    ? parsed
+    : 7;
+}
+
+export async function expireScheduledFailureReports(
+  env: Cloudflare.ProcessorEnv,
+  now: Date,
+  dependencies: FailureRetentionScheduleDependencies = {},
+): Promise<void> {
+  const configuredRetentionDays = (env as Partial<Cloudflare.ProcessorEnv>)
+    .FAILURE_REPORT_RETENTION_DAYS;
+  const retentionDays = failureRetentionDays(configuredRetentionDays);
+  if (
+    configuredRetentionDays !== undefined &&
+    String(retentionDays) !== configuredRetentionDays
+  ) {
+    console.error(
+      JSON.stringify({
+        timestamp: now.toISOString(),
+        level: 'error',
+        event: 'failure-report-retention-configuration-invalid',
+        worker: 'processor',
+        fallbackRetentionDays: retentionDays,
+      }),
+    );
+  }
+  const drain = dependencies.drain ?? drainExpiredFailureReports;
+  const tenants = await env.DB.prepare(
+    'SELECT tenant_id FROM tenant ORDER BY tenant_id',
+  ).all<{ tenant_id: string }>();
+  const database = createD1FailureRetentionDatabase(env.DB);
+  const exhausted: string[] = [];
+  for (const row of tenants.results) {
+    const result = await drain({
+      database,
+      archive: env.ARCHIVE,
+      tenantId: row.tenant_id,
+      now,
+      retentionDays,
+      limit: MAX_FAILURE_PURGE_TARGETS_PER_PAGE,
+      maxBatches: 1,
+    });
+    console.log(
+      JSON.stringify({
+        timestamp: now.toISOString(),
+        level: 'info',
+        event: 'failure-report-retention-completed',
+        worker: 'processor',
+        tenantId: row.tenant_id,
+        purgedReports: result.purgedReportCount,
+        purgedTriageArchives: result.purgedTriageArchiveCount,
+        batches: result.batches,
+        hasMore: result.hasMore,
+      }),
+    );
+    if (result.hasMore) {
+      exhausted.push(row.tenant_id);
+    }
+  }
+  if (exhausted.length > 0) {
+    throw new Error(
+      `Failure-report retention work budget was exhausted for ${String(exhausted.length)} tenant(s).`,
+    );
+  }
 }
 
 async function enqueueScheduledAssessments(

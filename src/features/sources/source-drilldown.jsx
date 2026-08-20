@@ -56,6 +56,21 @@ export default function SourceDrilldown({
               typeof onTag !== 'function' ||
               decision === null
             }
+            onClick={() =>
+              onTag?.(source.ip, {
+                mutedUntil: thirtyDaysFromNow(),
+              })
+            }
+          >
+            Mute 30d
+          </Button>{' '}
+          <Button
+            intent="secondary"
+            disabled={
+              !actionsAvailable ||
+              typeof onTag !== 'function' ||
+              decision === null
+            }
             aria-expanded={contextEditorOpen}
             aria-controls="source-context-editor"
             onClick={() => {
@@ -78,6 +93,9 @@ export default function SourceDrilldown({
             Mark third-party
           </Button>
         </div>
+        {decision === null ? null : (
+          <p className="muted">Decision: {decisionLabel(decision.decision)}</p>
+        )}
       </div>
 
       <Panel aria-labelledby="enrichment-heading">
@@ -267,6 +285,10 @@ export default function SourceDrilldown({
       </section>
     </article>
   );
+}
+
+function thirtyDaysFromNow() {
+  return new Date(Date.now() + 30 * 24 * 60 * 60 * 1_000).toISOString();
 }
 
 export function normalizeSourceContext(tagsText, noteText, mutedUntilText) {

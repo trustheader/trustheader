@@ -116,6 +116,25 @@ export interface ForwardingAssessment {
   readonly periodsObserved: number;
 }
 
+export type SourceClassification =
+  'authorised-sender' | 'forwarder' | 'misconfigured' | 'unknown';
+
+export interface SourceClassificationInput {
+  readonly forwarding: ForwardingAssessment;
+  readonly fcrdnsOk: boolean | null;
+  readonly knownForwarder: boolean;
+  /** A durable operator decision supplied by the persistence/API boundary. */
+  readonly operatorOverride: SourceClassification | null;
+}
+
+export interface SourceClassificationAssessment {
+  readonly classification: SourceClassification;
+  readonly confidence: ForwardingConfidence;
+  readonly signals: readonly string[];
+  readonly inferred: boolean;
+  readonly falsePositiveRisk: string;
+}
+
 export interface SourceInventoryItem extends SourceEnrichment {
   readonly messageCount: number;
 }
@@ -297,6 +316,85 @@ export function assessForwarding(
     likelyUnauthorisedMessages,
     evaluatedFailureMessages,
     periodsObserved,
+  });
+}
+
+/**
+ * A deliberately conservative source classifier. Aggregate reports cannot
+ * prove origin, so unknown is a successful and often safest outcome.
+ */
+export function classifySource(
+  input: SourceClassificationInput,
+): SourceClassificationAssessment {
+  if (input.operatorOverride !== null) {
+    return Object.freeze({
+      classification: input.operatorOverride,
+      confidence: 'high',
+      signals: Object.freeze([
+        `Operator override classified this source as ${input.operatorOverride}.`,
+      ]),
+      inferred: false,
+      falsePositiveRisk:
+        'The displayed classification is an operator decision, not an automated claim.',
+    });
+  }
+
+  if (input.knownForwarder || input.forwarding.label === 'likely-forwarded') {
+    const contradictoryEvidence =
+      input.knownForwarder && input.forwarding.label === 'likely-unauthorised';
+    return Object.freeze({
+      classification: 'forwarder',
+      confidence: contradictoryEvidence
+        ? 'low'
+        : input.knownForwarder || input.forwarding.confidence === 'high'
+          ? 'high'
+          : input.forwarding.confidence,
+      signals: Object.freeze([
+        ...(input.knownForwarder
+          ? [
+              contradictoryEvidence
+                ? 'Known forwarding infrastructure is recorded, but current authentication evidence contradicts that classification.'
+                : 'Known forwarding infrastructure corroborates this classification.',
+            ]
+          : []),
+        ...input.forwarding.signals,
+      ]),
+      inferred: true,
+      falsePositiveRisk:
+        'Forwarding is an inference from aggregate-report evidence and can be wrong without message headers.',
+    });
+  }
+
+  if (
+    input.forwarding.label === 'likely-unauthorised' &&
+    input.forwarding.confidence !== 'low' &&
+    input.fcrdnsOk === false
+  ) {
+    return Object.freeze({
+      classification: 'misconfigured',
+      confidence: 'low',
+      signals: Object.freeze([
+        ...input.forwarding.signals,
+        'Forward-confirmed reverse DNS is absent; this corroborates a delivery configuration problem but does not prove it.',
+      ]),
+      inferred: true,
+      falsePositiveRisk:
+        'Both authentication mechanisms failing can still be forwarding, backscatter, or an incomplete report window.',
+    });
+  }
+
+  return Object.freeze({
+    classification: 'unknown',
+    confidence: 'low',
+    signals: Object.freeze([
+      ...input.forwarding.signals,
+      input.forwarding.evaluatedFailureMessages === 0
+        ? 'Unknown is retained because no evaluated authentication failures were available to classify this source.'
+        : 'Unknown is retained because sparse authentication failures can be forwarding, backscatter, or misconfiguration.',
+    ]),
+    inferred: true,
+    falsePositiveRisk:
+      'Do not treat an isolated authentication failure or a missing PTR as evidence of malicious traffic.',
   });
 }
 

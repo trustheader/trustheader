@@ -4,6 +4,7 @@ import {
   EmptyState,
   Panel,
   Select,
+  StatusPill,
 } from '../../client/design-system.jsx';
 
 export default function SourceInventory({
@@ -96,59 +97,44 @@ export default function SourceInventory({
                 messages
               </p>
               <div
-                className="table-scroll"
-                tabIndex="0"
-                aria-label={`Scrollable sources for ${group.asn === null ? 'unenriched addresses' : `AS${group.asn}`}`}
+                role="list"
+                aria-label={`Sources in ${group.asn === null ? 'the unenriched group' : `AS${group.asn}`}`}
               >
-                <table>
-                  <caption>
-                    Sources in{' '}
-                    {group.asn === null
-                      ? 'the unenriched group'
-                      : `AS${group.asn}`}
-                  </caption>
-                  <thead>
-                    <tr>
-                      {onSelectionChange === undefined ? null : (
-                        <th scope="col">Select</th>
-                      )}
-                      <th scope="col">Source</th>
-                      <th scope="col">PTR</th>
-                      <th scope="col">Messages</th>
-                      <th scope="col">Last seen</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {group.sources.map((source) => (
-                      <tr key={source.ip}>
+                {group.sources.map((source) => {
+                  const status = sourceStatus(source);
+                  return (
+                    <Panel as="article" key={source.ip} role="listitem">
+                      <div>
                         {onSelectionChange === undefined ? null : (
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`Select ${source.ip}`}
-                              checked={selectedSourceIps.includes(source.ip)}
-                              disabled={busy}
-                              onChange={(event) =>
-                                onSelectionChange(
-                                  source.ip,
-                                  event.currentTarget.checked,
-                                )
-                              }
-                            />
-                          </td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${source.ip}`}
+                            checked={selectedSourceIps.includes(source.ip)}
+                            disabled={busy}
+                            onChange={(event) =>
+                              onSelectionChange(
+                                source.ip,
+                                event.currentTarget.checked,
+                              )
+                            }
+                          />
                         )}
-                        <th scope="row">
-                          <a href={`/sources/${encodeURIComponent(source.ip)}`}>
-                            {source.ip}
-                          </a>
-                        </th>
-                        <td>{source.ptr ?? 'Not available'}</td>
-                        <td>{source.messageCount}</td>
-                        <td>{source.lastSeen}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        <a href={`/sources/${encodeURIComponent(source.ip)}`}>
+                          <code>{source.ip}</code>
+                        </a>
+                        <span>{source.ptr ?? 'No PTR record'}</span>
+                        <span>
+                          {formatMessageCount(source.messageCount)} messages ·
+                          {' last seen '}
+                          {formatDate(source.lastSeen)}
+                        </span>
+                        <StatusPill tone={status.tone}>
+                          {status.label}
+                        </StatusPill>
+                      </div>
+                    </Panel>
+                  );
+                })}
               </div>
             </section>
           ))}
@@ -168,4 +154,24 @@ function filterLabel(filter, sources) {
   if (filter === 'unenriched') return 'ASN unavailable';
   const source = sources.find((candidate) => candidate.asn === filter);
   return `AS${filter}${source?.networkOperator ? ` · ${source.networkOperator}` : ''}`;
+}
+
+function sourceStatus(source) {
+  return source.automaticClassification === 'authorised-sender'
+    ? { label: 'Aligned', tone: 'success' }
+    : { label: 'Needs review', tone: 'ember' };
+}
+
+function formatMessageCount(value) {
+  return Number(value).toLocaleString('en-GB');
+}
+
+function formatDate(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf())
+    ? 'date unavailable'
+    : new Intl.DateTimeFormat('en-GB', {
+        dateStyle: 'medium',
+        timeZone: 'UTC',
+      }).format(date);
 }

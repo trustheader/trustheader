@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, URL } from 'node:url';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import { handleAppRequest, handleAppScheduled } from '../../src/workers/app';
@@ -6,7 +9,23 @@ import {
   type DomainCleanupStore,
 } from '../../src/data/domain-cleanup';
 
+const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+
 describe('application API integration', () => {
+  it('configures one canonical application base URL on the app Worker', () => {
+    const config = readFileSync(`${repositoryRoot}/wrangler.jsonc`, 'utf8');
+    const appStart = config.indexOf('"app": {');
+    const publicStart = config.indexOf('"public": {', appStart);
+    expect(appStart).toBeGreaterThanOrEqual(0);
+    expect(publicStart).toBeGreaterThan(appStart);
+
+    const appConfig = config.slice(appStart, publicStart);
+    const matches = appConfig.match(
+      /"APPLICATION_BASE_URL"\s*:\s*"https:\/\/[^"/]+"/gu,
+    );
+    expect(matches).toHaveLength(1);
+  });
+
   it('returns the API error envelope before exposing configuration to an unauthenticated caller', async () => {
     const response = await handleAppRequest(
       new Request(
@@ -81,6 +100,9 @@ describe('application API integration', () => {
     );
 
     expect(response.status).toBe(200);
+    expect(response.headers.get('x-correlation-id')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
+    );
     await expect(response.json()).resolves.toEqual({
       apiVersion: 'v1',
       status: 'ok',
@@ -125,6 +147,8 @@ describe('application API integration', () => {
             return statement;
           },
         },
+        APPLICATION_BASE_URL: 'https://app.example.invalid',
+        WEBHOOK_SIGNING_SECRET: '',
       },
       {
         verifyToken: () =>
@@ -144,6 +168,44 @@ describe('application API integration', () => {
     });
     expect(captured.sql).toMatch(/FROM alert_rule/iu);
     expect(captured.bindings).toEqual(['tenant-a']);
+  });
+
+  it('rejects an application base URL path prefix through the existing API error envelope', async () => {
+    const issuer = 'https://example-team.cloudflareaccess.com';
+    const audience = 'a'.repeat(32);
+    const response = await handleAppRequest(
+      new Request(
+        'https://dashboard.example.invalid/api/v1/alerts/channels/primary/test',
+        {
+          method: 'POST',
+          headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+        },
+      ),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        DEFAULT_TENANT_ID: 'tenant-a',
+        DB: alertChannelTestDatabase(),
+        APPLICATION_BASE_URL: 'https://app.example.invalid/prefix',
+        EMAIL: { send: () => Promise.resolve({ messageId: 'sent' }) },
+        NOTIFICATION_FROM_ADDRESS: 'alerts@example.invalid',
+        REPORTING_DOMAIN: 'example.invalid',
+      },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: audience,
+            iss: issuer,
+            exp: Math.floor(Date.now() / 1000) + 60,
+          }),
+      },
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'internal-error', message: 'Internal server error' },
+    });
   });
 
   it('returns the stable configuration envelope for a malformed import ceiling', async () => {
@@ -312,3 +374,62 @@ describe('application API integration', () => {
     expect(complete).toHaveBeenCalledWith(second, expect.any(String));
   });
 });
+
+function alertChannelTestDatabase() {
+  interface Statement {
+    readonly sql: string;
+    bindings: unknown[];
+    bind(...values: unknown[]): Statement;
+    first(): Promise<Record<string, unknown> | null>;
+    all(): Promise<{ results: Record<string, unknown>[] }>;
+    run(): Promise<Record<string, unknown>>;
+  }
+  const prepare = (sql: string): Statement => {
+    const statement: Statement = {
+      sql,
+      bindings: [],
+      bind(...values) {
+        statement.bindings = values;
+        return statement;
+      },
+      first() {
+        const fullDeliveryRow = /kind, enabled, target/iu.test(sql);
+        return Promise.resolve({
+          tenant_id: 'tenant-a',
+          channel_id: 'primary',
+          kind: 'email',
+          target: 'operator@example.invalid',
+          ...(fullDeliveryRow ? { enabled: 1 } : {}),
+        });
+      },
+      all: () => Promise.resolve({ results: [] }),
+      run: () => Promise.resolve({}),
+    };
+    return statement;
+  };
+  return {
+    prepare,
+    batch(statements: readonly Statement[]) {
+      const attempt = statements[0]?.bindings ?? [];
+      return Promise.resolve([
+        {
+          results: [
+            {
+              tenant_id: attempt[0],
+              attempt_id: attempt[1],
+              event_id: attempt[2],
+              digest_id: attempt[3],
+              channel_id: attempt[4],
+              attempt_number: attempt[5],
+              at: attempt[6],
+              outcome: attempt[7],
+              status_code: attempt[8],
+              detail: attempt[9],
+            },
+          ],
+        },
+        { results: [{ tenant_id: 'tenant-a', channel_id: 'primary' }] },
+      ]);
+    },
+  } as unknown as D1Database;
+}

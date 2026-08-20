@@ -3,13 +3,30 @@ import type { AlertChannelKind } from '../api/alerts';
 import type { AlertDispatchRequest } from './engine';
 import type { AlertAttemptOutcome } from './repository';
 import type { AlertDeliveryAttempt } from './repository';
-import { isValidAlertChannelTarget } from './channel-target';
+import { isValidAlertChannelTarget } from './channels/target';
+import {
+  createChannelRateLimiter,
+  type ChannelRateLimit,
+} from './channels/rate-limit';
+import { signWebhookPayload, stableJson } from './channels/signature';
+import {
+  renderSlackAlert,
+  renderSlackDigest,
+  type SlackWebhookPayload,
+} from './channels/slack';
+import {
+  renderTeamsAlert,
+  renderTeamsDigest,
+  type TeamsWorkflowPayload,
+} from './channels/teams';
 import {
   renderAlertDispatchEmail,
   renderDailyDigestEmail,
 } from './email-templates';
 import type { EmailLinks } from './email-templates';
 import type { FrozenAlertDigest } from './maintenance';
+
+export { isValidAlertChannelTarget } from './channels/target';
 
 export interface AlertChannelTarget {
   readonly channelId: string;
@@ -90,6 +107,49 @@ export interface AlertChannelDeliveryResult {
   readonly detail: string | null;
 }
 
+/** Versioned JSON shape sent to a generic webhook before HMAC signing. */
+export interface AlertWebhookEventPayload {
+  readonly schemaVersion: 1;
+  readonly product: 'TrustHeader';
+  readonly destination: 'webhook';
+  /** Stable identity for idempotency across retries of one persisted event. */
+  readonly notificationId: string;
+  /** Null only for a parentless channel test; notificationId remains unique. */
+  readonly eventId: number | null;
+  readonly ruleType: string;
+  readonly eventType: string;
+  readonly severity: AlertDispatchRequest['severity'];
+  readonly policyDomain: string | null;
+  readonly detail: string | null;
+  readonly alertUrl: string;
+}
+
+export interface AlertWebhookDigestPayload {
+  readonly schemaVersion: 1;
+  readonly product: 'TrustHeader';
+  readonly destination: 'webhook';
+  readonly notificationType: 'daily-digest';
+  /** Stable identity for idempotency across retries of one frozen digest. */
+  readonly notificationId: string;
+  readonly digestId: string;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+  readonly alertUrl: string;
+  readonly members: readonly {
+    readonly eventId: number;
+    readonly ruleType: string;
+    readonly policyDomain: string | null;
+    readonly eventType: string;
+    readonly severity: AlertDispatchRequest['severity'];
+    readonly detail: string | null;
+    readonly createdAt: string;
+  }[];
+}
+
+export type AlertNotificationIdentity =
+  | { readonly eventId: number }
+  | { readonly eventId: null; readonly notificationId: string };
+
 export interface AlertChannelTestAttemptStore {
   appendAttempt(
     tenantId: string,
@@ -123,9 +183,13 @@ export function createAlertChannelTestDelivery(options: {
         channelIds: [channel.channelId],
         dedupeWindowSeconds: 0,
       };
+      const attemptId = id();
       let result: AlertChannelDeliveryResult;
       try {
-        result = await options.delivery.deliver(channel.channelId, synthetic);
+        result = await options.delivery.deliver(channel.channelId, synthetic, {
+          eventId: null,
+          notificationId: `channel-test:${attemptId}`,
+        });
       } catch {
         result = {
           outcome: 'retryable-failure',
@@ -134,7 +198,7 @@ export function createAlertChannelTestDelivery(options: {
         };
       }
       return options.attempts.appendAttempt(tenantId, {
-        attemptId: id(),
+        attemptId,
         eventId: null,
         digestId: null,
         channelId: channel.channelId,
@@ -160,19 +224,30 @@ export function createAlertChannelDelivery(options: {
   readonly emailLinks?: EmailLinks;
   readonly request?: typeof fetch;
   readonly timeoutMs?: number;
+  /** The configured key used for generic webhook HMAC signatures. */
+  readonly webhookSigningSecret?: string;
+  /** Application URL; chat actions require absolute HTTPS and otherwise omit it. */
+  readonly alertHref?: string;
+  readonly now?: () => Date;
+  readonly rateLimit?: ChannelRateLimit;
 }) {
   const request = options.request ?? defaultFetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
     throw new Error('alert channel timeout is invalid');
   }
-  if (options.emailFrom.trim() === '') {
-    throw new Error('alert email sender is required');
-  }
+  const alertHref = normalizedAlertHref(options.alertHref);
+  const chatAlertHref = absoluteHttpsAlertHref(options.alertHref);
+  const webhookSigningSecret = normalizedWebhookSigningSecret(
+    options.webhookSigningSecret,
+  );
+  const now = options.now ?? (() => new Date());
+  const chatRateLimiter = createChannelRateLimiter(options.rateLimit);
   return {
     async deliver(
       channelId: string,
       event: AlertDispatchRequest,
+      identity: AlertNotificationIdentity,
     ): Promise<AlertChannelDeliveryResult> {
       const channel = await options.channels.find(event.tenantId, channelId);
       if (channel === null) {
@@ -185,6 +260,11 @@ export function createAlertChannelDelivery(options: {
         return permanent(`Alert channel ${channelId} has an unsafe target.`);
       }
       if (channel.kind === 'email') {
+        if (options.emailFrom.trim() === '') {
+          return permanent(
+            'Alert notification sender is not configured safely.',
+          );
+        }
         const rendered = renderAlertDispatchEmail(
           event,
           options.emailLinks ?? alertEmailLinks,
@@ -203,40 +283,45 @@ export function createAlertChannelDelivery(options: {
         }
       }
       if (channel.kind === 'slack' || channel.kind === 'teams') {
-        return permanent(
-          `Alert channel kind ${channel.kind} is not supported yet.`,
-        );
-      }
-      try {
-        const response = await request(channel.target, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(webhookPayload(event)),
-          redirect: 'manual',
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (response.ok) {
+        if (
+          !chatRateLimiter.allow(
+            `${event.tenantId}:${channel.channelId}`,
+            now().getTime(),
+          )
+        ) {
           return {
-            outcome: 'delivered',
-            statusCode: response.status,
-            detail: null,
+            outcome: 'retryable-failure',
+            statusCode: null,
+            detail: `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`,
           };
         }
-        const detail = `Channel returned HTTP ${String(response.status)}.`;
-        return {
-          outcome: retryableStatus(response.status)
-            ? 'retryable-failure'
-            : 'permanent-failure',
-          statusCode: response.status,
-          detail,
-        };
-      } catch {
-        return {
-          outcome: 'retryable-failure',
-          statusCode: null,
-          detail: 'Channel request failed.',
-        };
+        const payload =
+          channel.kind === 'slack'
+            ? withOptionalSlackLink(
+                (href) => renderSlackAlert(event, href),
+                chatAlertHref,
+              )
+            : withOptionalTeamsLink(
+                (href) => renderTeamsAlert(event, href),
+                chatAlertHref,
+              );
+        return postJson({
+          request,
+          target: channel.target,
+          body: stableJson(payload),
+          timeoutMs,
+          signingSecret: undefined,
+          sign: false,
+        });
       }
+      return postJson({
+        request,
+        target: channel.target,
+        body: stableJson(createAlertWebhookPayload(event, alertHref, identity)),
+        timeoutMs,
+        signingSecret: webhookSigningSecret,
+        sign: true,
+      });
     },
   };
 }
@@ -247,10 +332,25 @@ export function createAlertDigestDelivery(options: {
   readonly emailFrom: string;
   readonly emailLinks?: EmailLinks;
   readonly tenantId: string;
+  readonly request?: typeof fetch;
+  readonly timeoutMs?: number;
+  readonly webhookSigningSecret?: string;
+  readonly alertHref?: string;
+  readonly now?: () => Date;
+  readonly rateLimit?: ChannelRateLimit;
 }) {
-  if (options.emailFrom.trim() === '') {
-    throw new Error('alert email sender is required');
+  const request = options.request ?? defaultFetch;
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
+    throw new Error('alert channel timeout is invalid');
   }
+  const alertHref = normalizedAlertHref(options.alertHref);
+  const chatAlertHref = absoluteHttpsAlertHref(options.alertHref);
+  const webhookSigningSecret = normalizedWebhookSigningSecret(
+    options.webhookSigningSecret,
+  );
+  const now = options.now ?? (() => new Date());
+  const chatRateLimiter = createChannelRateLimiter(options.rateLimit);
   return {
     async deliver(
       digest: FrozenAlertDigest,
@@ -265,46 +365,289 @@ export function createAlertDigestDelivery(options: {
       if (!channel.enabled) {
         return permanent(`Alert channel ${digest.channelId} is disabled.`);
       }
-      if (
-        channel.kind !== 'email' ||
-        !isValidAlertChannelTarget(channel.kind, channel.target)
-      ) {
+      if (!isValidAlertChannelTarget(channel.kind, channel.target)) {
         return permanent(
-          `Alert channel ${digest.channelId} cannot receive an email digest.`,
+          `Alert channel ${digest.channelId} has an unsafe target.`,
         );
       }
-      const rendered = renderDailyDigestEmail(
-        digest,
-        options.emailLinks ?? alertEmailLinks,
-      );
-      try {
-        await options.email.send({
-          from: options.emailFrom,
-          to: channel.target,
-          subject: rendered.subject,
-          html: rendered.html,
-          text: rendered.text,
-        });
-        return { outcome: 'delivered', statusCode: null, detail: null };
-      } catch (error: unknown) {
-        return emailFailure(error);
+      if (channel.kind === 'email') {
+        if (options.emailFrom.trim() === '') {
+          return permanent(
+            'Alert notification sender is not configured safely.',
+          );
+        }
+        const rendered = renderDailyDigestEmail(
+          digest,
+          options.emailLinks ?? alertEmailLinks,
+        );
+        try {
+          await options.email.send({
+            from: options.emailFrom,
+            to: channel.target,
+            subject: rendered.subject,
+            html: rendered.html,
+            text: rendered.text,
+          });
+          return { outcome: 'delivered', statusCode: null, detail: null };
+        } catch (error: unknown) {
+          return emailFailure(error);
+        }
       }
+      if (channel.kind === 'slack' || channel.kind === 'teams') {
+        if (
+          !chatRateLimiter.allow(
+            `${options.tenantId}:${channel.channelId}`,
+            now().getTime(),
+          )
+        ) {
+          return {
+            outcome: 'retryable-failure',
+            statusCode: null,
+            detail: `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`,
+          };
+        }
+        const payload =
+          channel.kind === 'slack'
+            ? withOptionalSlackLink(
+                (href) => renderSlackDigest(digest, href),
+                chatAlertHref,
+              )
+            : withOptionalTeamsLink(
+                (href) => renderTeamsDigest(digest, href),
+                chatAlertHref,
+              );
+        return postJson({
+          request,
+          target: channel.target,
+          body: stableJson(payload),
+          timeoutMs,
+          signingSecret: undefined,
+          sign: false,
+        });
+      }
+      return postJson({
+        request,
+        target: channel.target,
+        body: stableJson(createAlertWebhookDigestPayload(digest, alertHref)),
+        timeoutMs,
+        signingSecret: webhookSigningSecret,
+        sign: true,
+      });
     },
   };
 }
 
-function webhookPayload(event: AlertDispatchRequest) {
+export function createAlertWebhookPayload(
+  event: AlertDispatchRequest,
+  alertHref: string,
+  identity: AlertNotificationIdentity,
+): AlertWebhookEventPayload {
+  const eventId = validEventIdentity(identity);
   return {
+    schemaVersion: 1,
     product: 'TrustHeader',
+    destination: 'webhook',
+    notificationId:
+      identity.eventId === null
+        ? identity.notificationId
+        : `event:${String(identity.eventId)}`,
+    eventId,
+    ruleType: event.ruleType,
     eventType: event.eventType,
     severity: event.severity,
     policyDomain: event.policyDomain,
     detail: event.detail,
+    alertUrl: alertHref,
   };
+}
+
+export function createAlertWebhookDigestPayload(
+  digest: FrozenAlertDigest,
+  alertHref: string,
+): AlertWebhookDigestPayload {
+  return {
+    schemaVersion: 1,
+    product: 'TrustHeader',
+    destination: 'webhook',
+    notificationType: 'daily-digest',
+    notificationId: `digest:${digest.digestId}`,
+    digestId: digest.digestId,
+    periodStart: digest.periodStart,
+    periodEnd: digest.periodEnd,
+    alertUrl: alertHref,
+    members: digest.members.map((member) => ({
+      eventId: member.eventId,
+      ruleType: member.ruleType,
+      policyDomain: member.policyDomain,
+      eventType: member.eventType,
+      severity: member.severity,
+      detail: member.detail,
+      createdAt: member.createdAt,
+    })),
+  };
+}
+
+function validEventIdentity(
+  identity: AlertNotificationIdentity,
+): number | null {
+  if (identity.eventId === null) {
+    if (identity.notificationId.trim() === '') {
+      throw new Error('alert notification identity is invalid');
+    }
+    return null;
+  }
+  if (!Number.isSafeInteger(identity.eventId) || identity.eventId <= 0) {
+    throw new Error('alert notification identity is invalid');
+  }
+  return identity.eventId;
+}
+
+async function postJson(options: {
+  readonly request: typeof fetch;
+  readonly target: string;
+  readonly body: string;
+  readonly timeoutMs: number;
+  readonly signingSecret: string | undefined;
+  readonly sign: boolean;
+}): Promise<AlertChannelDeliveryResult> {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+  };
+  if (options.sign) {
+    if (options.signingSecret === undefined) {
+      return permanent('Webhook signing is not configured.');
+    }
+    try {
+      headers['x-trustheader-signature'] = await signWebhookPayload(
+        options.body,
+        options.signingSecret,
+      );
+    } catch {
+      return {
+        outcome: 'retryable-failure',
+        statusCode: null,
+        detail: 'Webhook signing failed.',
+      };
+    }
+  }
+  try {
+    const response = await options.request(options.target, {
+      method: 'POST',
+      headers,
+      body: options.body,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(options.timeoutMs),
+    });
+    if (response.ok) {
+      return {
+        outcome: 'delivered',
+        statusCode: response.status,
+        detail: null,
+      };
+    }
+    const detail = `Channel returned HTTP ${String(response.status)}.`;
+    return {
+      outcome: retryableStatus(response.status)
+        ? 'retryable-failure'
+        : 'permanent-failure',
+      statusCode: response.status,
+      detail,
+    };
+  } catch (error: unknown) {
+    if (isCloudflareError1024(error)) {
+      return {
+        outcome: 'permanent-failure',
+        statusCode: null,
+        detail:
+          'Cloudflare error 1024: destination is not reachable from this runtime.',
+      };
+    }
+    return {
+      outcome: 'retryable-failure',
+      statusCode: null,
+      detail: 'Channel request failed.',
+    };
+  }
 }
 
 function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
+}
+
+function isCloudflareError1024(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as {
+    readonly code?: unknown;
+    readonly message?: unknown;
+  };
+  if (candidate.code === 1024 || candidate.code === '1024') return true;
+  return (
+    typeof candidate.message === 'string' &&
+    /\b1024\b/u.test(candidate.message) &&
+    /cloudflare|subrequest|destination/u.test(candidate.message)
+  );
+}
+
+function channelName(kind: 'slack' | 'teams'): 'Slack' | 'Microsoft Teams' {
+  return kind === 'slack' ? 'Slack' : 'Microsoft Teams';
+}
+
+function normalizedAlertHref(value: string | undefined): string {
+  const normalized = value?.trim();
+  return normalized === undefined || normalized === '' ? '/alerts' : normalized;
+}
+
+function normalizedWebhookSigningSecret(
+  value: string | undefined,
+): string | undefined {
+  return value === undefined || value.trim() === '' ? undefined : value;
+}
+
+function absoluteHttpsAlertHref(value: string | undefined): string | null {
+  const normalized = value?.trim();
+  if (normalized === undefined || normalized === '') return null;
+  try {
+    const parsed = new URL(normalized);
+    return parsed.protocol === 'https:' &&
+      parsed.username === '' &&
+      parsed.password === ''
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function withOptionalSlackLink(
+  render: (alertHref: string) => SlackWebhookPayload,
+  alertHref: string | null,
+): SlackWebhookPayload {
+  const payload = render(alertHref ?? '');
+  if (alertHref !== null) return payload;
+  return {
+    ...payload,
+    text: payload.text.replace(/ Open in TrustHeader:.*$/u, ''),
+    blocks: payload.blocks.filter(
+      (block) =>
+        block.type !== 'actions' &&
+        block.text?.text.includes('|Open in TrustHeader alerts>') !== true,
+    ),
+  };
+}
+
+function withOptionalTeamsLink(
+  render: (alertHref: string) => TeamsWorkflowPayload,
+  alertHref: string | null,
+): TeamsWorkflowPayload {
+  const payload = render(alertHref ?? '');
+  if (alertHref !== null) return payload;
+  return {
+    ...payload,
+    attachments: payload.attachments.map((attachment) => ({
+      ...attachment,
+      content: { ...attachment.content, actions: [] },
+    })),
+  };
 }
 
 function permanent(detail: string): AlertChannelDeliveryResult {

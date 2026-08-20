@@ -199,7 +199,7 @@ function parseCachedAsn(
     parsed.expiresAt <= now ||
     !isAsn(parsed.asn) ||
     (parsed.operator !== null && typeof parsed.operator !== 'string') ||
-    (parsed.source !== 'iptoasn' && parsed.source !== 'team-cymru')
+    parsed.source !== 'iptoasn'
   ) {
     return null;
   }

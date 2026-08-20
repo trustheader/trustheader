@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Network, Plus, RefreshCw } from 'lucide-react';
+
+import { Button, Panel } from './design-system.jsx';
 
 const modeDetails = {
   central: {
@@ -31,6 +34,13 @@ const healthGlyph = {
   incomplete: '!',
   unverifiable: '?',
   unchecked: '◇',
+};
+
+const healthTone = {
+  verified: 'success',
+  incomplete: 'ember',
+  unverifiable: 'warn',
+  unchecked: 'neutral',
 };
 
 const healthCountCopy = (count, singular, plural = `${singular}s`) =>
@@ -84,11 +94,80 @@ export function canApplyDomainChange(
   );
 }
 
+export function IngestModeDisclosure({ domain, open, onDismiss }) {
+  const label = normalizedExampleDomain(domain);
+  const centralAddress = `r-${label.replaceAll('.', '-')}@reports.trustheader.example`;
+  const perDomainAddress = `reports@${label}`;
+
+  if (!open) return null;
+  return (
+    <section
+      id="ingest-mode-explanation"
+      className="ingest-mode-disclosure"
+      aria-labelledby="ingest-mode-explanation-heading"
+    >
+      <div className="panel-heading-row">
+        <div>
+          <h3 id="ingest-mode-explanation-heading">Where report mail lands</h3>
+          <p className="muted">
+            These are address patterns for the entered domain, not DNS changes
+            or an address reserved before you add it.
+          </p>
+        </div>
+        <Button
+          intent="ghost"
+          aria-label="Dismiss ingest mode explanation"
+          onClick={onDismiss}
+        >
+          Close
+        </Button>
+      </div>
+      <div className="ingest-mode-comparison">
+        <section>
+          <h4>Central routing</h4>
+          <code>{centralAddress}</code>
+          <p>Report mail lands at TrustHeader reporting mail.</p>
+          <p>Central routing does not require you to operate inbound mail.</p>
+          <div
+            className="ingest-mode-diagram"
+            aria-label="Receiver to TrustHeader reporting mail"
+          >
+            <span>Receiver</span>
+            <span aria-hidden="true">→</span>
+            <span>TrustHeader mail</span>
+          </div>
+        </section>
+        <section>
+          <h4>Per-domain routing</h4>
+          <code>{perDomainAddress}</code>
+          <p>Report mail lands in your inbound mail at {label}.</p>
+          <p>
+            Per-domain routing requires you to operate inbound mail for {label}.
+          </p>
+          <div
+            className="ingest-mode-diagram"
+            aria-label="Receiver to your domain inbound mail"
+          >
+            <span>Receiver</span>
+            <span aria-hidden="true">→</span>
+            <span>{label} mail</span>
+          </div>
+        </section>
+      </div>
+    </section>
+  );
+}
+
+function normalizedExampleDomain(value) {
+  const trimmed = value.trim().toLowerCase();
+  return trimmed === '' ? 'your-domain.example' : trimmed;
+}
+
 export function DomainHealthIndicator({ health }) {
   if (health === null) {
     return (
       <span
-        className="domain-health domain-health-unchecked"
+        className="domain-health domain-health-unchecked status-pill status-pill-neutral"
         aria-label="Health: Not yet checked"
       >
         <span className="health-glyph" aria-hidden="true">
@@ -104,7 +183,7 @@ export function DomainHealthIndicator({ health }) {
   const observedAt = formatObservationTime(health.observedAt);
   return (
     <span
-      className={`domain-health domain-health-${health.status}`}
+      className={`domain-health domain-health-${health.status} status-pill status-pill-${healthTone[health.status] ?? 'neutral'}`}
       aria-label={`Health: ${status}; ${freshness}; observed ${observedAt}`}
     >
       <span className="health-glyph" aria-hidden="true">
@@ -131,6 +210,137 @@ export function DomainHealthIndicator({ health }) {
         )}
       </span>
     </span>
+  );
+}
+
+function VerificationStatusPill({ verification }) {
+  const status = verificationCopy[verification.status] ?? 'Unknown';
+  const tone = healthTone[verification.status] ?? 'neutral';
+  const checkedAt = formatObservationTime(verification.checkedAt);
+  return (
+    <span
+      className={`status-pill status-pill-${tone} domain-verification-pill`}
+      aria-label={`Health: ${status}; checked ${checkedAt}`}
+    >
+      <span className="status-pill-glyph" aria-hidden="true">
+        {healthGlyph[verification.status] ?? '?'}
+      </span>
+      <span>{status}</span>
+      <span className="health-observation">checked {checkedAt}</span>
+    </span>
+  );
+}
+
+export function MtastsPreview({ state }) {
+  if (state === null || state.status === 'loading') {
+    return (
+      <section
+        className="mtasts-preview"
+        aria-labelledby="mtasts-preview-heading"
+        aria-busy="true"
+      >
+        <h3 id="mtasts-preview-heading">MTA-STS policy preview</h3>
+        <p className="muted">
+          Loading the policy preview from live MX records…
+        </p>
+      </section>
+    );
+  }
+
+  if (state.status === 'error') {
+    return (
+      <section
+        className="mtasts-preview mtasts-preview-error"
+        aria-labelledby="mtasts-preview-heading"
+      >
+        <h3 id="mtasts-preview-heading">MTA-STS policy preview</h3>
+        <p className="notice notice-error" role="alert">
+          {state.error}
+        </p>
+      </section>
+    );
+  }
+
+  if (state.status !== 'ready' || !isMtastsPreview(state.preview)) {
+    return (
+      <section
+        className="mtasts-preview mtasts-preview-error"
+        aria-labelledby="mtasts-preview-heading"
+      >
+        <h3 id="mtasts-preview-heading">MTA-STS policy preview</h3>
+        <p className="notice notice-error" role="alert">
+          The MTA-STS preview response was invalid.
+        </p>
+      </section>
+    );
+  }
+
+  const preview = state.preview;
+  return (
+    <section
+      className="mtasts-preview"
+      aria-labelledby="mtasts-preview-heading"
+    >
+      <div className="mtasts-preview-heading">
+        <div>
+          <h3 id="mtasts-preview-heading">MTA-STS policy preview</h3>
+          <p className="muted">
+            Review the policy generated from this domain&apos;s live MX records.
+            This preview has no publication side effect.
+          </p>
+        </div>
+        <span className="status-pill status-pill-neutral">
+          <span className="status-pill-glyph" aria-hidden="true">
+            i
+          </span>
+          Preview only
+        </span>
+      </div>
+
+      <dl className="mtasts-preview-fields">
+        <div>
+          <dt>Mode</dt>
+          <dd>
+            <code>{preview.mode}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>MX records</dt>
+          <dd>
+            <ul className="mtasts-mx-list">
+              {preview.mx.map((record) => (
+                <li key={record}>
+                  <code>{record}</code>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </div>
+        <div>
+          <dt>DNS record</dt>
+          <dd>
+            <code>{preview.dnsRecord}</code>
+          </dd>
+        </div>
+      </dl>
+
+      <h4>Policy body</h4>
+      <pre className="mtasts-policy-body">
+        <code>{preview.body}</code>
+      </pre>
+    </section>
+  );
+}
+
+function isMtastsPreview(preview) {
+  return (
+    preview !== null &&
+    typeof preview === 'object' &&
+    typeof preview.mode === 'string' &&
+    Array.isArray(preview.mx) &&
+    preview.mx.every((record) => typeof record === 'string') &&
+    typeof preview.dnsRecord === 'string' &&
+    typeof preview.body === 'string'
   );
 }
 
@@ -166,7 +376,9 @@ export default function DomainManagement({ pathname = '/domains' }) {
   const [busy, setBusy] = useState(false);
   const [draftDomain, setDraftDomain] = useState('');
   const [ingestMode, setIngestMode] = useState('central');
+  const [ingestModeHelpOpen, setIngestModeHelpOpen] = useState(false);
   const [changeDraft, setChangeDraft] = useState(null);
+  const [mtastsPreview, setMtastsPreview] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -204,6 +416,39 @@ export default function DomainManagement({ pathname = '/domains' }) {
       setError(cause.message);
     });
   }, [pathname, openDomain]);
+
+  useEffect(() => {
+    const domain = detail?.domain ?? null;
+    if (domain === null) {
+      setMtastsPreview(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setMtastsPreview({ domain, status: 'loading' });
+    void apiRequest(
+      `/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`,
+    )
+      .then((data) => {
+        if (cancelled) return;
+        if (!isMtastsPreview(data?.preview)) {
+          throw new Error('The MTA-STS preview was not returned.');
+        }
+        setMtastsPreview({ domain, status: 'ready', preview: data.preview });
+      })
+      .catch((cause) => {
+        if (cancelled) return;
+        setMtastsPreview({
+          domain,
+          status: 'error',
+          error: cause instanceof Error ? cause.message : 'The preview failed.',
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.domain]);
 
   async function run(action) {
     setBusy(true);
@@ -373,14 +618,24 @@ export default function DomainManagement({ pathname = '/domains' }) {
 
   return (
     <>
-      <div className="page-heading">
-        <p className="eyebrow">Domain management</p>
-        <h1>Configure monitored domains</h1>
-        <p>
-          Add a domain, publish the records it needs, then verify what is
-          actually in DNS.
-        </p>
-      </div>
+      <header className="page-heading page-heading-with-action">
+        <div>
+          <h1>Monitored domains</h1>
+          <p>
+            Add a domain, publish the records it needs, then verify what's
+            actually in DNS.
+          </p>
+        </div>
+        <Button
+          intent="ghost"
+          aria-label="Refresh monitored domains"
+          onClick={() => void run(refresh)}
+          disabled={busy}
+        >
+          <RefreshCw aria-hidden="true" size={14} />
+          Refresh
+        </Button>
+      </header>
 
       {error ? (
         <p className="notice notice-error" role="alert">
@@ -393,45 +648,81 @@ export default function DomainManagement({ pathname = '/domains' }) {
         </p>
       ) : null}
 
-      <section className="setup-grid" aria-label="Domain setup">
-        <form className="panel" onSubmit={addDomain}>
+      <section
+        className="setup-grid domain-setup-grid"
+        aria-label="Domain setup"
+      >
+        <Panel as="form" className="domain-add-panel" onSubmit={addDomain}>
           <h2>Add a domain</h2>
-          <label htmlFor="monitored-domain">Monitored domain</label>
-          <input
-            id="monitored-domain"
-            name="monitored-domain"
-            autoComplete="off"
-            placeholder="your-domain.example"
-            value={draftDomain}
-            onChange={(event) => setDraftDomain(event.target.value)}
-            required
-          />
+          <label className="field" htmlFor="monitored-domain">
+            <span>Monitored domain</span>
+            <input
+              id="monitored-domain"
+              name="monitored-domain"
+              autoComplete="off"
+              placeholder="your-domain.example"
+              value={draftDomain}
+              onChange={(event) => setDraftDomain(event.target.value)}
+              required
+            />
+          </label>
 
-          <fieldset>
+          <fieldset className="ingest-mode-options">
             <legend>Ingest mode</legend>
             {Object.entries(modeDetails).map(([value, option]) => (
-              <label className="choice" key={value}>
+              <label
+                className={`choice ingest-mode-card${ingestMode === value ? ' ingest-mode-card-selected' : ''}`}
+                key={value}
+              >
                 <input
                   type="radio"
+                  className="ingest-mode-input"
                   name="ingest-mode"
                   value={value}
                   checked={ingestMode === value}
                   onChange={() => setIngestMode(value)}
                 />
-                <span>
+                <span className="ingest-mode-radio" aria-hidden="true" />
+                <span className="ingest-mode-card-copy">
                   <strong>{option.name}</strong>
                   <small>{option.detail}</small>
                 </span>
               </label>
             ))}
           </fieldset>
-          <button type="submit" disabled={busy}>
+          <Button
+            intent="ghost"
+            aria-expanded={ingestModeHelpOpen}
+            aria-controls="ingest-mode-explanation"
+            onClick={() => setIngestModeHelpOpen((open) => !open)}
+          >
+            Compare where report mail lands
+          </Button>
+          <IngestModeDisclosure
+            domain={draftDomain}
+            open={ingestModeHelpOpen}
+            onDismiss={() => setIngestModeHelpOpen(false)}
+          />
+          <Button
+            type="submit"
+            intent="primary"
+            className="button-full"
+            style={{ width: '100%' }}
+            disabled={busy}
+          >
+            <Plus aria-hidden="true" size={16} />
             Add domain
-          </button>
-        </form>
+          </Button>
+        </Panel>
 
-        <section className="panel" aria-labelledby="monitored-heading">
-          <h2 id="monitored-heading">Monitored domains</h2>
+        <Panel
+          variant="flush"
+          className="domain-list-panel"
+          aria-labelledby="monitored-heading"
+        >
+          <div className="panel-heading-row domain-list-heading">
+            <h2 id="monitored-heading">Monitored domains</h2>
+          </div>
           {domains === null ? (
             <p className="muted">Loading…</p>
           ) : domains.length === 0 ? (
@@ -442,36 +733,59 @@ export default function DomainManagement({ pathname = '/domains' }) {
           ) : (
             <ul className="domain-list">
               {domains.map((domain) => (
-                <li key={domain.domain}>
-                  <div className="domain-list-summary">
-                    <strong>{domain.domain}</strong>
-                    <small>{modeDetails[domain.ingestMode]?.name}</small>
-                    <small>{domain.isActive ? 'Active' : 'Inactive'}</small>
-                  </div>
+                <li
+                  className={`domain-list-row${detail?.domain === domain.domain ? ' domain-list-row-selected' : ''}`}
+                  key={domain.domain}
+                >
+                  <button
+                    type="button"
+                    className="domain-list-row-main"
+                    aria-label={`Open ${domain.domain}`}
+                    onClick={() => void run(() => openDomain(domain.domain))}
+                    disabled={busy}
+                  >
+                    <span className="domain-list-icon" aria-hidden="true">
+                      <Network size={16} />
+                    </span>
+                    <span className="domain-list-summary">
+                      <strong>{domain.domain}</strong>
+                      <small>
+                        {modeDetails[domain.ingestMode]?.name}
+                        {detail?.domain === domain.domain
+                          ? ' · viewing below'
+                          : ''}
+                      </small>
+                      <small className="domain-list-active-state">
+                        {domain.isActive ? 'Active' : 'Inactive'}
+                      </small>
+                    </span>
+                  </button>
                   <div className="domain-list-health">
                     <DomainHealthIndicator health={domain.health} />
                   </div>
-                  <div className="domain-actions">
-                    <button
+                  <div className="domain-actions domain-list-actions">
+                    <Button
+                      intent="ghost"
                       type="button"
                       onClick={() => void run(() => openDomain(domain.domain))}
                       disabled={busy}
                     >
                       Records
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      intent="ghost"
                       type="button"
                       onClick={() => verifyDomain(domain.domain)}
                       disabled={busy}
                     >
                       Verify
-                    </button>
+                    </Button>
                   </div>
                 </li>
               ))}
             </ul>
           )}
-        </section>
+        </Panel>
       </section>
 
       {detail === null ? null : (
@@ -487,6 +801,9 @@ export default function DomainManagement({ pathname = '/domains' }) {
           onEditChange={updateEditDraft}
           onPreviewChange={() => previewDomainChange(detail.domain, editDraft)}
           onApplyChange={() => applyDomainChange(detail.domain, editDraft)}
+          mtastsPreview={
+            mtastsPreview?.domain === detail.domain ? mtastsPreview : null
+          }
           onAcknowledge={(acknowledged) =>
             updateEditDraft('acknowledged', acknowledged)
           }
@@ -506,6 +823,7 @@ function DomainDetail({
   onEditChange,
   onPreviewChange,
   onApplyChange,
+  mtastsPreview,
   onAcknowledge,
 }) {
   const byName = new Map(
@@ -522,11 +840,23 @@ function DomainDetail({
 
   return (
     <>
-      <section className="panel" aria-labelledby="records-heading">
-        <h2 id="records-heading">DNS records for {detail.domain}</h2>
-        <p>
-          Reports are sent to <code>{detail.reportAddress}</code>.
-        </p>
+      <section
+        className="panel domain-detail-panel"
+        aria-labelledby="records-heading"
+      >
+        <div className="domain-detail-heading">
+          <div>
+            <h2 id="records-heading">DNS records for {detail.domain}</h2>
+            <p>
+              Reports are sent to <code>{detail.reportAddress}</code>.
+            </p>
+          </div>
+          {verification === null ? (
+            <DomainHealthIndicator health={detail.health ?? null} />
+          ) : (
+            <VerificationStatusPill verification={verification} />
+          )}
+        </div>
 
         <section
           className="domain-editor"
@@ -567,14 +897,14 @@ function DomainDetail({
               </small>
             </span>
           </label>
-          <button
+          <Button
             type="button"
-            className="button-secondary"
+            intent="secondary"
             onClick={onPreviewChange}
             disabled={busy || !hasChanges}
           >
             Preview changes
-          </button>
+          </Button>
 
           {editDraft.preview ? (
             <DomainChangePreviewPanel
@@ -588,6 +918,8 @@ function DomainDetail({
             />
           ) : null}
         </section>
+
+        <MtastsPreview key={detail.domain} state={mtastsPreview} />
 
         {verification === null ? null : (
           <p
@@ -676,17 +1008,19 @@ function DomainDetail({
         ) : null}
 
         <div className="domain-actions">
-          <button type="button" onClick={onVerify} disabled={busy}>
+          <Button type="button" onClick={onVerify} disabled={busy}>
+            <RefreshCw aria-hidden="true" size={16} />
             Verify DNS now
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="button-danger"
+            intent="destructive"
             onClick={onRemove}
             disabled={busy}
           >
+            <span aria-hidden="true">×</span>
             Remove domain
-          </button>
+          </Button>
         </div>
         <p className="muted">{detail.removal.summary}</p>
       </section>

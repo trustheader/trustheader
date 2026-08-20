@@ -214,47 +214,62 @@ function parseDualCidr(suffix: string):
       readonly cidr6?: number;
     }
   | undefined {
-  const match = /^(?::([^/]+))?(?:\/(\d{1,2}))?(?:\/\/(\d{1,3}))?$/.exec(
-    suffix,
-  );
-  if (match === null) return undefined;
+  let remaining = suffix;
+  let cidr6Text: string | undefined;
+  let cidr4Text: string | undefined;
+  const cidr6Match = /\/\/(\d{1,3})$/.exec(remaining);
+  if (cidr6Match !== null) {
+    cidr6Text = cidr6Match[1];
+    remaining = remaining.slice(0, cidr6Match.index);
+  }
+  const cidr4Match = /\/(\d{1,2})$/.exec(remaining);
+  if (cidr4Match !== null) {
+    cidr4Text = cidr4Match[1];
+    remaining = remaining.slice(0, cidr4Match.index);
+  }
+  if (remaining !== '' && !remaining.startsWith(':')) return undefined;
+  const domainSpec = remaining === '' ? undefined : remaining.slice(1);
+  if (domainSpec === '') return undefined;
   const cidr4 =
-    match[2] === undefined ? undefined : decimalInRange(match[2], 0, 32);
+    cidr4Text === undefined ? undefined : decimalInRange(cidr4Text, 0, 32);
   const cidr6 =
-    match[3] === undefined ? undefined : decimalInRange(match[3], 0, 128);
+    cidr6Text === undefined ? undefined : decimalInRange(cidr6Text, 0, 128);
   if (
-    (match[2] !== undefined && cidr4 === undefined) ||
-    (match[3] !== undefined && cidr6 === undefined)
+    (cidr4Text !== undefined && cidr4 === undefined) ||
+    (cidr6Text !== undefined && cidr6 === undefined)
   ) {
     return undefined;
   }
   return {
-    ...(match[1] === undefined ? {} : { domainSpec: match[1] }),
+    ...(domainSpec === undefined ? {} : { domainSpec }),
     ...(cidr4 === undefined ? {} : { cidr4 }),
     ...(cidr6 === undefined ? {} : { cidr6 }),
   };
 }
 
 function validDomainSpec(value: string): boolean {
-  if (value === '' || !validMacroString(value)) return false;
+  if (value === '' || !validMacroString(value, false)) return false;
   if (hasMacro(value)) return true;
   const normalized = value.endsWith('.') ? value.slice(0, -1) : value;
   if (normalized.length > 253 || !normalized.includes('.')) return false;
   const labels = normalized.split('.');
   const lastLabel = labels.at(-1);
+  const isPlainDomainName = /^[A-Za-z0-9_.-]+$/.test(normalized);
   return (
     lastLabel !== undefined &&
-    labels.every(
-      (label) =>
-        label.length > 0 &&
-        label.length <= 63 &&
-        /^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$/.test(label),
-    ) &&
-    /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(lastLabel)
+    (!isPlainDomainName ||
+      labels.every(
+        (label) =>
+          label.length > 0 &&
+          label.length <= 63 &&
+          /^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$/.test(label),
+      )) &&
+    /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(lastLabel) &&
+    /[A-Za-z]/.test(lastLabel)
   );
 }
 
-function validMacroString(value: string): boolean {
+function validMacroString(value: string, explanation = true): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const character = value.charAt(index);
     if (character !== '%') {
@@ -268,7 +283,10 @@ function validMacroString(value: string): boolean {
     }
     if (next !== '{') return false;
     const end = value.indexOf('}', index + 2);
-    if (end === -1 || !validMacroExpansion(value.slice(index + 2, end))) {
+    if (
+      end === -1 ||
+      !validMacroExpansion(value.slice(index + 2, end), explanation)
+    ) {
       return false;
     }
     index = end;
@@ -276,8 +294,9 @@ function validMacroString(value: string): boolean {
   return true;
 }
 
-function validMacroExpansion(value: string): boolean {
+function validMacroExpansion(value: string, explanation: boolean): boolean {
   if (value === '' || !macroLetterPattern.test(value.charAt(0))) return false;
+  if (!explanation && /^[crt]$/i.test(value.charAt(0))) return false;
   let index = 1;
   while (index < value.length && /\d/.test(value.charAt(index))) index += 1;
   if (value[index]?.toLowerCase() === 'r') index += 1;

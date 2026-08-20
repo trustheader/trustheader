@@ -214,6 +214,19 @@ describe('DMARC policy check plugin', () => {
     expect(testing.detail).toContain('test mode reduces');
   });
 
+  it('does not penalise omission of failure reporting', async () => {
+    const finding = await recordCheck.check.run({
+      domain: 'mail.example',
+      resolver: resolverWith([
+        '"v=DMARC1; p=reject; sp=reject; rua=mailto:aggregate@reports.example"',
+      ]),
+    });
+
+    expect(finding.status).toBe('pass');
+    expect(finding.detail).not.toContain('ruf');
+    expect(finding.detail).not.toContain('failure report');
+  });
+
   it('returns skipped for missing runtime inputs and error for inconclusive DNS', async () => {
     const skipped = await recordCheck.check.run(null);
     const errored = await recordCheck.check.run({

@@ -202,6 +202,15 @@ export function LoadingState({
   );
 }
 
+export function RouteLoadingState({ label = 'Loading this view' }) {
+  return (
+    <section className="route-loading-state" aria-live="polite">
+      <LoadingState shape="panel" count={1} label={label} />
+      <p>The authenticated view is loading.</p>
+    </section>
+  );
+}
+
 export function TextField({ label, id, name, hint = null, ...props }) {
   const controlId = id ?? name;
   return (

@@ -5,7 +5,126 @@ import {
   type ReportDatabase,
   type SqlCommand,
   writeAggregateReport,
+  writeFailureReport,
 } from '../../src/storage/report-writer';
+
+it('stores a minimized failure report and warnings in one batch without local-parts or content', async () => {
+  const batch = vi.fn((commands: readonly SqlCommand[]) => {
+    void commands;
+    return Promise.resolve();
+  });
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes('FROM monitored_domain')
+        ? { is_active: 1 }
+        : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch,
+  };
+
+  const result = await writeFailureReport(
+    db,
+    {
+      tenantId: 'default',
+      r2Key: 'raw/dmarc-failure/2026-08-18/synthetic.eml',
+      receivedAt: '2026-08-18T01:00:00.000Z',
+      rawSize: 900,
+      sha256: 'b'.repeat(64),
+      envelopeFrom: 'private-reporter@receiver.example.invalid',
+      warnings: [
+        {
+          code: 'pre-rfc9991-field',
+          path: 'message/feedback-report/identity-alignment',
+          message: 'private warning payload must not be persisted',
+        },
+      ],
+      report: {
+        feedbackType: 'auth-failure',
+        authFailure: ['dmarc'],
+        identityAlignment: null,
+        deliveryResult: 'reject',
+        reportedDomain: 'example.invalid',
+        sourceIp: '192.0.2.8',
+        arrivalDate: 'Thu, 18 Aug 2026 01:00:00 +0000',
+        originalEnvelopeId: 'synthetic-envelope-id',
+        originalMailFromDomain: 'sender.example.invalid',
+        originalRcptToDomain: 'recipient.example.invalid',
+        dkimDomain: 'signing.example.invalid',
+        dkimSelector: 'selector',
+        dkimIdentityDomain: 'identity.example.invalid',
+        spfDns: 'txt: example.invalid: "v=spf1 -all"',
+        schemaGeneration: 'rfc9991',
+      },
+    },
+    { idGenerator: () => 300 },
+  );
+
+  expect(result).toEqual({ status: 'stored', reportId: 300 });
+  expect(batch).toHaveBeenCalledOnce();
+  const commands = batch.mock.calls[0]?.[0] ?? [];
+  expect(commands.map(({ sql }) => sql)).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('INSERT INTO report'),
+      expect.stringContaining('INSERT INTO dmarc_failure_report'),
+      expect.stringContaining('INSERT INTO report_warning'),
+    ]),
+  );
+  const persisted = JSON.stringify(commands.map(({ params }) => params));
+  expect(persisted).not.toContain('private-reporter');
+  expect(persisted).not.toContain('private warning payload');
+  expect(persisted).toContain('receiver.example.invalid');
+  expect(persisted).toContain('sender.example.invalid');
+  expect(persisted).toContain('recipient.example.invalid');
+});
+
+it('does not treat an aggregate identity as a duplicate failure report', async () => {
+  const batch = vi.fn(() => Promise.resolve());
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes('FROM monitored_domain')
+        ? { is_active: 1 }
+        : command.sql.includes("report_type = 'dmarc-failure'")
+          ? null
+          : { id: 41 };
+      return Promise.resolve(result as T | null);
+    },
+    batch,
+  };
+
+  await expect(
+    writeFailureReport(db, failureInput(), { idGenerator: () => 301 }),
+  ).resolves.toEqual({ status: 'stored', reportId: 301 });
+  expect(batch).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['policy domain', { reportedDomain: 'bad_domain.invalid' }],
+  ['mail-from domain', { originalMailFromDomain: '-bad.example.invalid' }],
+  ['recipient domain', { originalRcptToDomain: 'bad-.example.invalid' }],
+  ['DKIM domain', { dkimDomain: `${'a'.repeat(64)}.example.invalid` }],
+  ['DKIM identity domain', { dkimIdentityDomain: 'bad..example.invalid' }],
+])(
+  'rejects an invalid DNS label in the failure %s before D1 work',
+  async (_name, patch) => {
+    const first = vi.fn(() =>
+      Promise.reject(new Error('D1 must not be queried')),
+    );
+    const batch = vi.fn(() =>
+      Promise.reject(new Error('D1 must not be written')),
+    );
+    const input = failureInput();
+
+    await expect(
+      writeFailureReport(
+        { first, batch },
+        { ...input, report: { ...input.report, ...patch } },
+      ),
+    ).rejects.toMatchObject({ code: 'invalid-payload' });
+    expect(first).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  },
+);
 
 it('submits the report and every child row in one transactional batch', async () => {
   const batch = vi.fn((commands: readonly SqlCommand[]) => {
@@ -45,6 +164,28 @@ it('submits the report and every child row in one transactional batch', async ()
     ]),
   );
   expect(batched[0]?.params).toContain('treewalk');
+});
+
+it('does not treat a failure identity as a duplicate aggregate report', async () => {
+  const batch = vi.fn(() => Promise.resolve());
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes('FROM monitored_domain')
+        ? { is_active: 1 }
+        : command.sql.includes("report_type = 'dmarc-aggregate'")
+          ? null
+          : { id: 42 };
+      return Promise.resolve(result as T | null);
+    },
+    batch,
+  };
+
+  await expect(
+    writeAggregateReport(db, aggregateInput(), {
+      idGenerator: sequentialIds(201),
+    }),
+  ).resolves.toMatchObject({ status: 'stored', reportId: 201 });
+  expect(batch).toHaveBeenCalledOnce();
 });
 
 it('normalises an omitted RFC 9990 SPF scope to the only valid mfrom value', async () => {
@@ -245,6 +386,35 @@ it('returns one rollup whose count reconciles with each stored detail row', asyn
 function sequentialIds(start: number): () => number {
   let next = start;
   return () => next++;
+}
+
+function failureInput() {
+  return {
+    tenantId: 'default',
+    r2Key: 'raw/dmarc-failure/2026-08-18/synthetic.eml',
+    receivedAt: '2026-08-18T01:00:00.000Z',
+    rawSize: 900,
+    sha256: 'b'.repeat(64),
+    envelopeFrom: 'reporter@receiver.example.invalid',
+    warnings: [],
+    report: {
+      feedbackType: 'auth-failure',
+      authFailure: ['dmarc'],
+      identityAlignment: null,
+      deliveryResult: 'reject',
+      reportedDomain: 'example.invalid',
+      sourceIp: '192.0.2.8',
+      arrivalDate: 'Thu, 18 Aug 2026 01:00:00 +0000',
+      originalEnvelopeId: 'synthetic-envelope-id',
+      originalMailFromDomain: 'sender.example.invalid',
+      originalRcptToDomain: 'recipient.example.invalid',
+      dkimDomain: 'signing.example.invalid',
+      dkimSelector: 'selector',
+      dkimIdentityDomain: 'identity.example.invalid',
+      spfDns: null,
+      schemaGeneration: 'rfc9991',
+    },
+  };
 }
 
 function aggregateInput() {

@@ -22,6 +22,7 @@ const event: AlertDispatchRequest = {
   channelIds: ['primary'],
   dedupeWindowSeconds: 300,
 };
+const eventIdentity = { eventId: 41 } as const;
 
 describe('alert channel delivery', () => {
   it('loads a channel with the tenant bound first and rejects a foreign row', async () => {
@@ -31,7 +32,7 @@ describe('alert channel delivery', () => {
         channel_id: 'primary',
         kind: 'webhook',
         enabled: 1,
-        target: 'https://hooks.example.invalid/private',
+        target: 'https://hooks.example.com/private',
       }),
     );
     const store = createAlertChannelTargetStore({ first });
@@ -60,27 +61,32 @@ describe('alert channel delivery', () => {
         channelId: 'primary',
         kind: 'webhook',
         enabled: true,
-        target: 'https://hooks.example.invalid/private',
+        target: 'https://hooks.example.com/private',
       }),
       request,
       email: rejectingEmail(),
       emailFrom: 'alerts@example.invalid',
+      webhookSigningSecret: 'test-signing-secret',
     });
 
-    await expect(delivery.deliver('primary', event)).resolves.toEqual({
+    await expect(
+      delivery.deliver('primary', event, eventIdentity),
+    ).resolves.toEqual({
       outcome: 'delivered',
       statusCode: 204,
       detail: null,
     });
     expect(request.mock.calls[0]?.[0]).toBe(
-      'https://hooks.example.invalid/private',
+      'https://hooks.example.com/private',
     );
     expect(requestedInit?.method).toBe('POST');
     expect(requestedInit?.redirect).toBe('manual');
     expect(requestedInit?.signal).toBeInstanceOf(AbortSignal);
-    expect(requestedInit?.headers).toEqual({
-      'content-type': 'application/json',
-    });
+    const headers = new Headers(requestedInit?.headers);
+    expect(headers.get('content-type')).toBe('application/json');
+    expect(headers.get('x-trustheader-signature')).toMatch(
+      /^sha256=[0-9a-f]{64}$/u,
+    );
   });
 
   it.each([
@@ -93,14 +99,17 @@ describe('alert channel delivery', () => {
         channelId: 'primary',
         kind: 'webhook',
         enabled: true,
-        target: 'https://hooks.example.invalid/private',
+        target: 'https://hooks.example.com/private',
       }),
       request: () => Promise.resolve(new Response(null, { status })),
       email: rejectingEmail(),
       emailFrom: 'alerts@example.invalid',
+      webhookSigningSecret: 'test-signing-secret',
     });
 
-    await expect(delivery.deliver('primary', event)).resolves.toEqual({
+    await expect(
+      delivery.deliver('primary', event, eventIdentity),
+    ).resolves.toEqual({
       outcome,
       statusCode: status,
       detail: `Channel returned HTTP ${String(status)}.`,
@@ -128,7 +137,9 @@ describe('alert channel delivery', () => {
       emailFrom: 'alerts@example.invalid',
     });
 
-    await expect(delivery.deliver('primary', event)).resolves.toEqual({
+    await expect(
+      delivery.deliver('primary', event, eventIdentity),
+    ).resolves.toEqual({
       outcome: 'delivered',
       statusCode: null,
       detail: null,
@@ -161,7 +172,9 @@ describe('alert channel delivery', () => {
       emailFrom: 'alerts@example.invalid',
     });
 
-    await expect(delivery.deliver('primary', event)).resolves.toEqual({
+    await expect(
+      delivery.deliver('primary', event, eventIdentity),
+    ).resolves.toEqual({
       outcome: 'permanent-failure',
       statusCode: null,
       detail: 'Email recipient is not permitted by the send binding.',
@@ -188,7 +201,9 @@ describe('alert channel delivery', () => {
       emailFrom: 'alerts@example.invalid',
     });
 
-    await expect(delivery.deliver('primary', event)).resolves.toMatchObject({
+    await expect(
+      delivery.deliver('primary', event, eventIdentity),
+    ).resolves.toMatchObject({
       outcome,
       statusCode: null,
     });
@@ -256,7 +271,9 @@ describe('alert channel delivery', () => {
       emailFrom: 'alerts@example.invalid',
     });
 
-    await expect(delivery.deliver('missing', event)).resolves.toEqual({
+    await expect(
+      delivery.deliver('missing', event, eventIdentity),
+    ).resolves.toEqual({
       outcome: 'permanent-failure',
       statusCode: null,
       detail: 'Alert channel missing does not exist.',
@@ -264,27 +281,31 @@ describe('alert channel delivery', () => {
   });
 
   it.each(['slack', 'teams'] as const)(
-    'fails %s delivery visibly until its provider payload is frozen',
+    'delivers a %s notification through its incoming webhook',
     async (kind) => {
-      const request = vi.fn();
+      const request = vi.fn(() =>
+        Promise.resolve(new Response(null, { status: 204 })),
+      );
       const delivery = createAlertChannelDelivery({
         channels: channelStore({
           channelId: 'primary',
           kind,
           enabled: true,
-          target: 'https://hooks.example.invalid/private',
+          target: 'https://hooks.example.com/private',
         }),
         request,
         email: rejectingEmail(),
         emailFrom: 'alerts@example.invalid',
       });
 
-      await expect(delivery.deliver('primary', event)).resolves.toEqual({
-        outcome: 'permanent-failure',
-        statusCode: null,
-        detail: `Alert channel kind ${kind} is not supported yet.`,
+      await expect(
+        delivery.deliver('primary', event, eventIdentity),
+      ).resolves.toEqual({
+        outcome: 'delivered',
+        statusCode: 204,
+        detail: null,
       });
-      expect(request).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -311,7 +332,9 @@ describe('alert channel delivery', () => {
         emailFrom: 'alerts@example.invalid',
       });
 
-      await expect(delivery.deliver('primary', event)).resolves.toEqual({
+      await expect(
+        delivery.deliver('primary', event, eventIdentity),
+      ).resolves.toEqual({
         outcome: 'permanent-failure',
         statusCode: null,
         detail: 'Alert channel primary has an unsafe target.',
@@ -329,30 +352,38 @@ describe('alert channel delivery', () => {
         channelId: 'primary',
         kind: 'webhook',
         enabled: true,
-        target: 'https://fc.example.invalid/private',
+        target: 'https://fc.example.com/private',
       }),
       request,
       email: rejectingEmail(),
       emailFrom: 'alerts@example.invalid',
+      webhookSigningSecret: 'test-signing-secret',
     });
 
-    await expect(delivery.deliver('primary', event)).resolves.toMatchObject({
+    await expect(
+      delivery.deliver('primary', event, eventIdentity),
+    ).resolves.toMatchObject({
       outcome: 'delivered',
     });
   });
 
   it('tests the real adapter and appends only a parentless attempt', async () => {
     const attempts: unknown[] = [];
+    let body = '';
     const delivery = createAlertChannelDelivery({
       channels: channelStore({
         channelId: 'primary',
         kind: 'webhook',
         enabled: true,
-        target: 'https://hooks.example.invalid/private',
+        target: 'https://hooks.example.com/private',
       }),
-      request: () => Promise.resolve(new Response(null, { status: 204 })),
+      request: (_input, init) => {
+        if (typeof init?.body === 'string') body = init.body;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      },
       email: rejectingEmail(),
       emailFrom: 'alerts@example.invalid',
+      webhookSigningSecret: 'test-signing-secret',
     });
     const testDelivery = createAlertChannelTestDelivery({
       delivery,
@@ -377,6 +408,10 @@ describe('alert channel delivery', () => {
       outcome: 'delivered',
     });
     expect(attempts).toHaveLength(1);
+    expect(JSON.parse(body)).toMatchObject({
+      eventId: null,
+      notificationId: 'channel-test:test-attempt-1',
+    });
   });
 });
 

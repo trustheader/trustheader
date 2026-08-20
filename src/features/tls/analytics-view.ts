@@ -210,6 +210,50 @@ export function TlsRptAnalyticsView({
     h(
       Panel,
       {
+        className: 'state-section',
+        'aria-labelledby': 'tls-certificate-health-heading',
+      },
+      h(
+        'h2',
+        { id: 'tls-certificate-health-heading' },
+        'Certificate health by MX host',
+      ),
+      analytics.failingMxHosts.length === 0
+        ? h(
+            'p',
+            { className: 'muted' },
+            'No MX-host certificate evidence is available in this reporting range.',
+          )
+        : h(
+            'ul',
+            { className: 'certificate-health-list' },
+            analytics.failingMxHosts.map((host) =>
+              h(
+                'li',
+                { key: host.mxHost },
+                h('code', null, host.mxHost),
+                h(
+                  'span',
+                  { className: 'status-pill status-pill-neutral' },
+                  'Inconclusive',
+                ),
+                h(
+                  'span',
+                  { className: 'status-pill status-pill-info' },
+                  'Observed',
+                ),
+                h(
+                  'span',
+                  null,
+                  ' TLS-RPT failure detail identifies this MX host, but the available aggregate does not safely join a certificate result type to it.',
+                ),
+              ),
+            ),
+          ),
+    ),
+    h(
+      Panel,
+      {
         variant: 'flush',
         className: 'state-section',
         'aria-labelledby': 'tls-reporters-heading',
@@ -256,6 +300,42 @@ export function TlsRptAnalyticsView({
               ),
             ),
           ),
+        ),
+      ),
+    ),
+    h(
+      Panel,
+      {
+        className: 'state-section',
+        'aria-labelledby': 'tls-certificate-limits-heading',
+      },
+      h(
+        'h2',
+        { id: 'tls-certificate-limits-heading' },
+        'Certificate health limitations',
+      ),
+      h(
+        'ul',
+        null,
+        h(
+          'li',
+          null,
+          'Certificate health is based on passive TLS-RPT observations unless an external SMTP probe is configured.',
+        ),
+        h(
+          'li',
+          null,
+          'TLS-RPT reporting is best-effort, so silence is not evidence of healthy delivery.',
+        ),
+        h(
+          'li',
+          null,
+          'A probe is point-in-time evidence and cannot prove trust across every sender’s trust store.',
+        ),
+        h(
+          'li',
+          null,
+          'Some TLS reports omit the MX hostname, so those observations cannot be assigned to per-host history.',
         ),
       ),
     ),

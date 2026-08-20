@@ -12,6 +12,7 @@ import {
 } from '../../src/alerting/repository';
 import {
   createAlertApiStore,
+  createAlertChannelTestAttemptStore,
   type AlertChannelTestDelivery,
   type AlertStoreDatabase,
 } from '../../src/api/alert-store';
@@ -20,6 +21,33 @@ const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 const now = '2026-08-19T14:00:00.000Z';
 
 describe('alert API store', () => {
+  it('rejects an invalid channel-test attempt before issuing SQL', async () => {
+    let batchCalls = 0;
+    const attempts = createAlertChannelTestAttemptStore({
+      all: () => Promise.reject(new Error('database must not be called')),
+      first: () => Promise.reject(new Error('database must not be called')),
+      batch: () => {
+        batchCalls += 1;
+        return Promise.reject(new Error('database must not be called'));
+      },
+    });
+
+    await expect(
+      attempts.appendAttempt('default', {
+        attemptId: 'invalid-time',
+        eventId: null,
+        digestId: null,
+        channelId: 'primary',
+        attemptNumber: 1,
+        at: '2026-08-19T14:00:00Z',
+        outcome: 'delivered',
+        statusCode: 204,
+        detail: null,
+      }),
+    ).rejects.toThrow('alert attempt is invalid');
+    expect(batchCalls).toBe(0);
+  });
+
   it('merges mutable rule fields while preserving frozen schedule state', async () => {
     const sqlite = migratedDatabase();
     try {
@@ -89,7 +117,7 @@ describe('alert API store', () => {
       const created = await store.createChannel('default', {
         channelId: 'primary',
         kind: 'webhook',
-        target: 'https://hooks.example.invalid/private/path?token=secret',
+        target: 'https://hooks.example.com/private/path?token=secret',
       });
       await store.createChannel('tenant-b', {
         channelId: 'primary',
@@ -101,7 +129,7 @@ describe('alert API store', () => {
         channelId: 'primary',
         kind: 'webhook',
         enabled: true,
-        targetPreview: 'https://hooks.example.invalid/••••••••',
+        targetPreview: 'https://hooks.example.com/••••••••',
         createdAt: now,
         lastAttemptAt: null,
         lastOutcome: null,
@@ -116,7 +144,7 @@ describe('alert API store', () => {
           )
           .get(),
       ).toEqual({
-        target: 'https://hooks.example.invalid/private/path?token=secret',
+        target: 'https://hooks.example.com/private/path?token=secret',
       });
     } finally {
       sqlite.close();
@@ -389,12 +417,12 @@ describe('alert API store', () => {
       await store.createChannel('default', {
         channelId: 'primary',
         kind: 'webhook',
-        target: 'https://hooks.example.invalid/private',
+        target: 'https://hooks.example.com/private',
       });
       await store.createChannel('tenant-b', {
         channelId: 'primary',
         kind: 'webhook',
-        target: 'https://foreign.example.invalid/private',
+        target: 'https://foreign.example.com/private',
       });
 
       await expect(
@@ -405,10 +433,132 @@ describe('alert API store', () => {
       expect(test).toHaveBeenCalledWith('default', {
         channelId: 'primary',
         kind: 'webhook',
-        target: 'https://hooks.example.invalid/private',
+        target: 'https://hooks.example.com/private',
       });
       await expect(store.testChannel('default', 'missing')).resolves.toBeNull();
       expect(test).toHaveBeenCalledTimes(1);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('persists a channel test attempt and refreshes the channel summary atomically', async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const store = apiStore(sqlite);
+      await store.createChannel('default', {
+        channelId: 'primary',
+        kind: 'teams',
+        target: 'https://teams.example.com/incoming',
+      });
+      const attempts = createAlertChannelTestAttemptStore(
+        sqliteStoreDatabase(sqlite),
+      );
+
+      await expect(
+        attempts.appendAttempt('default', {
+          attemptId: 'test-attempt-persisted',
+          eventId: null,
+          digestId: null,
+          channelId: 'primary',
+          attemptNumber: 1,
+          at: now,
+          outcome: 'delivered',
+          statusCode: 204,
+          detail: null,
+        }),
+      ).resolves.toMatchObject({ attemptId: 'test-attempt-persisted' });
+      await expect(
+        attempts.appendAttempt('default', {
+          attemptId: 'test-attempt-older',
+          eventId: null,
+          digestId: null,
+          channelId: 'primary',
+          attemptNumber: 1,
+          at: '2026-08-19T13:00:00.000Z',
+          outcome: 'permanent-failure',
+          statusCode: 400,
+          detail: 'Older completion arrived after the newer attempt.',
+        }),
+      ).resolves.toMatchObject({ attemptId: 'test-attempt-older' });
+
+      await expect(store.listChannels('default')).resolves.toEqual([
+        expect.objectContaining({
+          channelId: 'primary',
+          lastAttemptAt: now,
+          lastOutcome: 'delivered',
+        }),
+      ]);
+      expect(
+        sqlite
+          .prepare(
+            `SELECT attempt_id FROM alert_delivery_attempt
+             WHERE tenant_id = 'default' AND channel_id = 'primary'
+             ORDER BY at`,
+          )
+          .all(),
+      ).toEqual([
+        { attempt_id: 'test-attempt-older' },
+        { attempt_id: 'test-attempt-persisted' },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('does not persist a channel-test attempt after its channel is deleted', async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const attempts = createAlertChannelTestAttemptStore(
+        sqliteStoreDatabase(sqlite),
+      );
+
+      await expect(
+        attempts.appendAttempt('default', {
+          attemptId: 'test-attempt-missing-channel',
+          eventId: null,
+          digestId: null,
+          channelId: 'deleted',
+          attemptNumber: 1,
+          at: now,
+          outcome: 'permanent-failure',
+          statusCode: null,
+          detail: 'Channel was deleted.',
+        }),
+      ).rejects.toThrow('could not update its channel');
+      expect(
+        sqlite
+          .prepare(
+            `SELECT COUNT(*) AS count FROM alert_delivery_attempt
+             WHERE tenant_id = 'default' AND attempt_id = ?`,
+          )
+          .get('test-attempt-missing-channel'),
+      ).toEqual({ count: 0 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('rejects a non-canonical channel summary timestamp', async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const store = apiStore(sqlite);
+      await store.createChannel('default', {
+        channelId: 'primary',
+        kind: 'teams',
+        target: 'https://teams.example.com/incoming',
+      });
+      sqlite
+        .prepare(
+          `UPDATE alert_channel
+           SET last_attempt_at = ?, last_outcome = 'delivered'
+           WHERE tenant_id = 'default' AND channel_id = 'primary'`,
+        )
+        .run('2026-08-19T14:00:00Z');
+
+      await expect(store.listChannels('default')).rejects.toThrow(
+        'alert channel query returned an invalid row',
+      );
     } finally {
       sqlite.close();
     }

@@ -2,6 +2,9 @@ import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
 import type { ReportType } from '../../shared/types';
 import type {
   AlignmentObservation,
+  FailureReportInput,
+  FailureReportProjection,
+  FailureReportsRepository,
   RawDkimResult,
   RawSpfResult,
   ReportArchiveReference,
@@ -13,6 +16,7 @@ import type {
   SourceVolumeProjection,
   TriageBrowserItem,
 } from './models';
+import { projectFailureReport } from './projections';
 
 const sourceVolumeSql = `
   WITH source_totals AS (
@@ -100,9 +104,67 @@ const reportEvidenceSql = `
   WHERE tenant_id = ? AND id = ?
 `;
 
+function failureReportSelect(options: {
+  readonly targetCteSql?: string;
+  readonly aggregateJoinSql?: string;
+  readonly aggregateScopeSql?: string;
+}): string {
+  return `
+  WITH ${options.targetCteSql ?? ''}aggregate_report_sources AS (
+    SELECT
+      d.tenant_id,
+      lower(r.policy_domain) AS policy_domain,
+      d.source_ip,
+      r.id AS aggregate_report_id,
+      r.received_at,
+      SUM(d.count) AS aggregate_message_count
+    FROM dmarc_row d
+    INNER JOIN report r
+      ON r.tenant_id = d.tenant_id AND r.id = d.report_id
+    ${options.aggregateJoinSql ?? ''}
+    WHERE d.tenant_id = ? AND r.tenant_id = ?
+      AND r.report_type = 'dmarc-aggregate'
+      ${options.aggregateScopeSql ?? ''}
+    GROUP BY
+      d.tenant_id, lower(r.policy_domain), d.source_ip, r.id, r.received_at
+  ), aggregate_sources AS (
+    SELECT
+      tenant_id, policy_domain, source_ip,
+      aggregate_report_id, aggregate_message_count
+    FROM (
+      SELECT
+        aggregate_report_sources.*,
+        ROW_NUMBER() OVER (
+          PARTITION BY tenant_id, policy_domain, source_ip
+          ORDER BY received_at DESC, aggregate_report_id DESC
+        ) AS report_rank
+      FROM aggregate_report_sources
+    ) ranked_aggregate_sources
+    WHERE report_rank = 1
+  )
+  SELECT
+    f.tenant_id, f.report_id, r.received_at, f.feedback_type,
+    f.auth_failure, f.identity_alignment, f.delivery_result,
+    f.reported_domain, f.source_ip, f.arrival_date,
+    f.original_envelope_id, f.original_mail_from_domain,
+    f.original_rcpt_to_domain, f.dkim_domain, f.dkim_selector,
+    f.dkim_identity_domain, f.spf_dns, f.schema_generation,
+    a.aggregate_report_id, a.aggregate_message_count
+  FROM dmarc_failure_report f
+  INNER JOIN report r
+    ON r.tenant_id = f.tenant_id AND r.id = f.report_id
+  LEFT JOIN aggregate_sources a
+    ON a.tenant_id = f.tenant_id
+    AND a.policy_domain = lower(COALESCE(f.reported_domain, r.policy_domain))
+    AND a.source_ip = f.source_ip
+`;
+}
+
 export function createD1ReportsFeatureRepository(
   database: TenantDatabase,
-): ReportsFeatureRepository & ReportEvidenceRepository {
+): ReportsFeatureRepository &
+  ReportEvidenceRepository &
+  FailureReportsRepository {
   return {
     async getSourceVolume(tenantId, policyDomain, maxRows) {
       const tenant = requiredTenantId(tenantId);
@@ -227,7 +289,77 @@ export function createD1ReportsFeatureRepository(
       const warnings = await listWarnings(database, tenant, [reportId]);
       return { ...evidence, warnings: warnings.get(reportId) ?? [] };
     },
+
+    async listFailureReports(tenantId, policyDomain, limit) {
+      const tenant = requiredTenantId(tenantId);
+      const domain = requiredPolicyDomain(policyDomain);
+      const sql = `${failureReportSelect({
+        aggregateScopeSql: 'AND lower(r.policy_domain) = ?',
+      })}
+         WHERE f.tenant_id = ?
+           AND lower(COALESCE(f.reported_domain, r.policy_domain)) = ?
+         ORDER BY r.received_at DESC, f.report_id DESC
+         LIMIT ?`;
+      assertFailureReportOuterTenantScoped(sql);
+      const result = await query(
+        database,
+        tenant,
+        sql,
+        tenant,
+        domain,
+        tenant,
+        domain,
+        requiredLimit(limit),
+      );
+      return result.results.map((row) => failureReportFromRow(row, tenant));
+    },
+
+    async findFailureReport(tenantId, reportId) {
+      const tenant = requiredTenantId(tenantId);
+      const id = requiredReportId(reportId);
+      const sql = `${failureReportSelect({
+        targetCteSql: `target_failure AS (
+          SELECT
+            f.tenant_id,
+            lower(COALESCE(f.reported_domain, r.policy_domain)) AS policy_domain,
+            f.source_ip
+          FROM dmarc_failure_report f
+          INNER JOIN report r
+            ON r.tenant_id = f.tenant_id AND r.id = f.report_id
+          WHERE f.tenant_id = ? AND f.report_id = ?
+        ), `,
+        aggregateJoinSql: `INNER JOIN target_failure target
+          ON target.tenant_id = d.tenant_id
+          AND target.policy_domain = lower(r.policy_domain)
+          AND target.source_ip = d.source_ip`,
+      })}
+         WHERE f.tenant_id = ? AND f.report_id = ?
+         LIMIT 1`;
+      assertFailureReportOuterTenantScoped(sql);
+      const result = await query(
+        database,
+        tenant,
+        sql,
+        id,
+        tenant,
+        tenant,
+        tenant,
+        id,
+      );
+      const row = result.results[0];
+      return row === undefined ? null : failureReportFromRow(row, tenant);
+    },
   };
+}
+
+function assertFailureReportOuterTenantScoped(sql: string): void {
+  const outerFrom = sql
+    .toLowerCase()
+    .lastIndexOf('from dmarc_failure_report f');
+  if (outerFrom < 0) {
+    throw new Error('Failure report query is missing its outer report source');
+  }
+  assertTenantScopedSql(sql.slice(outerFrom));
 }
 
 function buildReportBrowserQuery(filters: ReportBrowserQuery): {
@@ -287,6 +419,98 @@ function optionalEpoch(value: number | undefined, field: string) {
   if (value === undefined) return undefined;
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(`${field} must be a non-negative safe integer`);
+  }
+  return value;
+}
+
+function failureReportFromRow(
+  value: unknown,
+  tenantId: string,
+): FailureReportProjection {
+  const row = tenantRow(value, tenantId, 'Failure report');
+  const sourceIp = nullableStringField(row, 'source_ip');
+  const aggregateReportId = nullablePositiveInteger(row, 'aggregate_report_id');
+  const aggregateMessageCount = nullableNonNegativeInteger(
+    row,
+    'aggregate_message_count',
+  );
+  if ((aggregateReportId === null) !== (aggregateMessageCount === null)) {
+    throw new Error('Failure report correlation was partially populated');
+  }
+  if (aggregateReportId !== null && sourceIp === null) {
+    throw new Error('Failure report correlation has no source address');
+  }
+  const input: FailureReportInput = {
+    id: positiveInteger(row, 'report_id'),
+    receivedAt: stringField(row, 'received_at'),
+    feedbackType: stringField(row, 'feedback_type'),
+    authFailure: jsonStringArray(row, 'auth_failure'),
+    identityAlignment: nullableStringField(row, 'identity_alignment'),
+    deliveryResult: nullableStringField(row, 'delivery_result'),
+    reportedDomain: safeNullableDomain(row, 'reported_domain'),
+    sourceIp,
+    arrivalDate: nullableStringField(row, 'arrival_date'),
+    originalEnvelopeId: nullableStringField(row, 'original_envelope_id'),
+    originalMailFromDomain: safeNullableDomain(
+      row,
+      'original_mail_from_domain',
+    ),
+    originalRcptToDomain: safeNullableDomain(row, 'original_rcpt_to_domain'),
+    dkimDomain: safeNullableDomain(row, 'dkim_domain'),
+    dkimSelector: nullableStringField(row, 'dkim_selector'),
+    dkimIdentityDomain: safeNullableDomain(row, 'dkim_identity_domain'),
+    spfDns: nullableStringField(row, 'spf_dns'),
+    schemaGeneration: stringField(row, 'schema_generation'),
+    aggregateCorrelation:
+      aggregateReportId === null || aggregateMessageCount === null
+        ? {
+            state: 'not-found',
+            detail: 'No aggregate report matched this source and domain.',
+          }
+        : {
+            state: 'matched',
+            reportId: aggregateReportId,
+            sourceIp: sourceIp ?? '',
+            messageCount: aggregateMessageCount,
+          },
+  };
+  return projectFailureReport(input);
+}
+
+function jsonStringArray(
+  row: Record<string, unknown>,
+  field: string,
+): readonly string[] {
+  const encoded = stringField(row, field);
+  let value: unknown;
+  try {
+    value = JSON.parse(encoded) as unknown;
+  } catch {
+    throw new Error(`Invalid ${field}`);
+  }
+  if (!isStringArray(value)) {
+    throw new Error(`Invalid ${field}`);
+  }
+  return value;
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item: unknown): item is string =>
+        typeof item === 'string' && item.length > 0,
+    )
+  );
+}
+
+function safeNullableDomain(
+  row: Record<string, unknown>,
+  field: string,
+): string | null {
+  const value = nullableStringField(row, field);
+  if (value !== null && /[\s@<>]/u.test(value)) {
+    throw new Error(`Invalid ${field}`);
   }
   return value;
 }
@@ -711,6 +935,13 @@ function positiveInteger(row: Record<string, unknown>, field: string): number {
   const value = nonNegativeInteger(row, field);
   if (value < 1) throw new Error(`Invalid ${field}`);
   return value;
+}
+
+function nullablePositiveInteger(
+  row: Record<string, unknown>,
+  field: string,
+): number | null {
+  return row[field] === null ? null : positiveInteger(row, field);
 }
 
 function requiredReportId(value: number): number {

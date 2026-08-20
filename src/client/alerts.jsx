@@ -222,6 +222,13 @@ export function AlertsDashboard({
       </TabPanel>
 
       <TabPanel id="channels" activeId={activeTab}>
+        <div className="page-section-heading">
+          <h2>Delivery channels</h2>
+          <p>
+            Channels are added, tested, or removed; they are never edited in
+            place.
+          </p>
+        </div>
         <AddChannelForm onAdd={onAddChannel} />
         {channels.length === 0 ? (
           <EmptyState title="No delivery channels configured">
@@ -270,40 +277,96 @@ export function AlertsDashboard({
             <p>Alert events and their delivery attempts will appear here.</p>
           </EmptyState>
         ) : null}
-        {events.map((event) => (
-          <Panel as="article" key={event.eventId}>
-            <h3>
-              {event.ruleType} — {event.policyDomain ?? 'All domains'}
-            </h3>
-            <p>
-              <StatusPill tone={severityTone(event.severity)}>
-                {event.severity}
-              </StatusPill>{' '}
-              <StatusPill tone={deliveryStateTone(event.deliveryState)}>
-                {event.deliveryState}
-              </StatusPill>{' '}
-              {event.createdAt}
-            </p>
-            {event.detail ? <p>{event.detail}</p> : null}
-            <AttemptList attempts={event.attempts} />
+        {events.length === 0 ? null : (
+          <Panel variant="flush" className="state-section">
+            <div className="table-scroll" tabIndex="0">
+              <table>
+                <caption>Alert events and their delivery state</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Alert</th>
+                    <th scope="col">Domain</th>
+                    <th scope="col">Detail</th>
+                    <th scope="col">Delivery state</th>
+                    <th scope="col">Attempts</th>
+                    <th scope="col">Fired</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {events.map((event) => (
+                    <tr key={event.eventId}>
+                      <td>
+                        <StatusPill tone={severityTone(event.severity)}>
+                          {event.severity}
+                        </StatusPill>
+                      </td>
+                      <td>{ruleTitle(event.ruleType)}</td>
+                      <td>{event.policyDomain ?? 'All monitored domains'}</td>
+                      <td>{event.detail ?? 'No additional detail.'}</td>
+                      <td>
+                        <StatusPill
+                          tone={deliveryStateTone(event.deliveryState)}
+                        >
+                          {event.deliveryState}
+                        </StatusPill>
+                      </td>
+                      <td>
+                        <AttemptList attempts={event.attempts} />
+                      </td>
+                      <td>{event.createdAt}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Panel>
-        ))}
+        )}
 
         <h2 id="alert-digests-heading">Digests</h2>
         {digests.length === 0 ? <p>No digests recorded.</p> : null}
-        {digests.map((digest) => (
-          <Panel as="article" key={digest.digestId}>
-            <h3>{digest.channelId ?? digest.digestId}</h3>
-            <p>
-              <StatusPill tone={deliveryStateTone(digest.state)}>
-                {digest.state}
-              </StatusPill>{' '}
-              {digest.periodStart} to {digest.periodEnd}
-            </p>
-            <p>Events: {digest.eventIds.join(', ') || 'none'}</p>
-            <AttemptList attempts={digest.attempts} />
+        {digests.length === 0 ? null : (
+          <Panel variant="flush" className="state-section">
+            <div className="table-scroll" tabIndex="0">
+              <table>
+                <caption>Per-channel daily digest deliveries</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Channel</th>
+                    <th scope="col">UTC period</th>
+                    <th scope="col">Event count</th>
+                    <th scope="col">Delivery state</th>
+                    <th scope="col">Attempts</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {digests.map((digest) => (
+                    <tr key={digest.digestId}>
+                      <td>{digest.channelId ?? digest.digestId}</td>
+                      <td>
+                        {digest.periodStart} to {digest.periodEnd}
+                      </td>
+                      <td>
+                        {digest.eventIds.length}
+                        <small style={{ display: 'block' }}>
+                          Events: {digest.eventIds.join(', ') || 'none'}
+                        </small>
+                      </td>
+                      <td>
+                        <StatusPill tone={deliveryStateTone(digest.state)}>
+                          {digest.state}
+                        </StatusPill>
+                      </td>
+                      <td>
+                        <AttemptList attempts={digest.attempts} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Panel>
-        ))}
+        )}
       </TabPanel>
     </>
   );

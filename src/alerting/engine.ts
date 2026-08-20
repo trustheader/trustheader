@@ -123,6 +123,7 @@ interface DispatchDelivery {
   deliver(
     channelId: string,
     event: AlertDispatchRequest,
+    identity: { readonly eventId: number },
   ): Promise<{
     outcome: AttemptOutcome;
     statusCode: number | null;
@@ -213,7 +214,9 @@ export class AlertEventDispatcher {
     for (const channelId of request.channelIds) {
       let result: Awaited<ReturnType<DispatchDelivery['deliver']>>;
       try {
-        result = await this.#delivery.deliver(channelId, request);
+        result = await this.#delivery.deliver(channelId, request, {
+          eventId: event.eventId,
+        });
       } catch (error: unknown) {
         result = {
           outcome: 'retryable-failure',

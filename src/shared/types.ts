@@ -13,7 +13,7 @@ export interface IngestMessage {
   sha256: string;
 }
 
-export type SchemaGeneration = 'rfc7489' | 'rfc9990' | 'rfc8460';
+export type SchemaGeneration = 'rfc7489' | 'rfc9990' | 'rfc9991' | 'rfc8460';
 
 export interface ParseWarning {
   code: string;
@@ -61,6 +61,58 @@ export interface Finding {
   observed: string | null;
   expected: string | null;
   detail: string | null;
+}
+
+export type SelectorKeyType = 'rsa' | 'ed25519' | 'unknown';
+
+export type SelectorState = 'present' | 'absent' | 'unresolved' | 'ambiguous';
+
+export type SelectorDiscoverySource =
+  'catalogue' | 'observed-in-report' | 'operator';
+
+export interface SelectorEvidence {
+  selector: string;
+  state: SelectorState;
+  answerCount: number;
+  observedAt: string;
+  keyType: SelectorKeyType;
+  keyBits: number | null;
+  isRevoked: boolean;
+  isTestMode: boolean;
+  flags: readonly string[];
+  firstObservedAt: string | null;
+  lastChangedAt: string | null;
+  discoveredBy: SelectorDiscoverySource;
+}
+
+export interface FailureReportRecord {
+  reportId: number;
+  feedbackType: string;
+  authFailure: readonly string[];
+  identityAlignment: string | null;
+  deliveryResult: string | null;
+  reportedDomain: string | null;
+  sourceIp: string | null;
+  arrivalDate: string | null;
+  originalEnvelopeId: string | null;
+  originalMailFromDomain: string | null;
+  originalRcptToDomain: string | null;
+  dkimDomain: string | null;
+  dkimSelector: string | null;
+  dkimIdentityDomain: string | null;
+  spfDns: string | null;
+  schemaGeneration: string;
+}
+
+export type MtaStsPolicyMode = 'none' | 'testing' | 'enforce';
+
+export interface MtaStsPolicyDocument {
+  domain: string;
+  policyId: string;
+  mode: MtaStsPolicyMode;
+  mxPatterns: readonly string[];
+  maxAge: number;
+  body: string;
 }
 
 export type LeaseKind =
@@ -227,6 +279,25 @@ export interface TlsrptFailureRow extends TenantScopedRow {
   failure_reason_code: string | null;
 }
 
+export interface DmarcFailureReportRow extends TenantScopedRow {
+  report_id: number;
+  feedback_type: string;
+  auth_failure: string;
+  identity_alignment: string | null;
+  delivery_result: string | null;
+  reported_domain: string | null;
+  source_ip: string | null;
+  arrival_date: string | null;
+  original_envelope_id: string | null;
+  original_mail_from_domain: string | null;
+  original_rcpt_to_domain: string | null;
+  dkim_domain: string | null;
+  dkim_selector: string | null;
+  dkim_identity_domain: string | null;
+  spf_dns: string | null;
+  schema_generation: string;
+}
+
 export interface SourceRow extends TenantScopedRow {
   ip: string;
   ptr: string | null;
@@ -264,10 +335,22 @@ export interface AssessmentFindingRow extends TenantScopedRow {
 export interface MtaStsPolicyRow extends TenantScopedRow {
   domain: string;
   policy_id: string;
-  mode: string;
+  mode: MtaStsPolicyMode;
   mx_patterns: string;
   max_age: number;
   published_at: string;
+}
+
+export interface MtaStsPolicyVersionRow extends TenantScopedRow {
+  id: number;
+  domain: string;
+  policy_id: string;
+  mode: MtaStsPolicyMode;
+  mx_patterns: string;
+  max_age: number;
+  body: string;
+  created_at: string;
+  published_at: string | null;
 }
 
 export interface SourceLabelRow extends TenantScopedRow {

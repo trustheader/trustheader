@@ -203,9 +203,29 @@ export function filterReportBrowser(
 export function projectFailureReport(
   report: FailureReportInput,
 ): FailureReportProjection {
+  const discarded = (reason: string) => ({
+    state: 'redacted' as const,
+    retainedValue: null,
+    reason,
+  });
+  const minimizedAddressDomain = (domain: string | null) =>
+    domain === null
+      ? ({ state: 'not-present' } as const)
+      : ({
+          state: 'redacted' as const,
+          retainedValue: domain,
+          reason: 'The local-part was discarded on receipt.',
+        } as const);
   return {
     ...report,
     title: report.sourceIp ?? 'Unknown source',
+    originalMailFrom: minimizedAddressDomain(report.originalMailFromDomain),
+    originalRecipient: minimizedAddressDomain(report.originalRcptToDomain),
+    messageBody: discarded('Message content was discarded on receipt.'),
+    subject: discarded('The subject was discarded on receipt.'),
+    unnamedHeaders: discarded(
+      'Headers outside the authentication analysis set were discarded on receipt.',
+    ),
   };
 }
 

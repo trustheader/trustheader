@@ -27,6 +27,7 @@ describe('source availability surface', () => {
     await expect(response.text()).resolves.toBe(
       `${SOURCE_AVAILABILITY_NOTICE}\n`,
     );
+    expect(SOURCE_AVAILABILITY_NOTICE).toContain('docs/data-sources/README.md');
   });
 
   it('serves the notice from the authenticated application Worker', async () => {

@@ -119,5 +119,169 @@ describe('assessment product surface', () => {
       'DNS record missing — mail using this selector fails DKIM',
     );
     expect(markup).toContain('aria-label="Compliance trend chart"');
+    expect(markup).toContain(
+      'grid-template-columns:repeat(auto-fit, minmax(200px, 1fr))',
+    );
+  });
+
+  it('renders the TrustHeader score, trend, and four live posture tiles', () => {
+    const policyDomain = 'example.invalid';
+    const detail = {
+      runId: 22,
+      policyDomain,
+      startedAt: '2026-08-19T09:12:00Z',
+      finishedAt: '2026-08-19T09:12:01Z',
+      outcome: 'completed',
+      errorCode: null,
+      score: {
+        recordedScore: 78.4,
+        derivedScore: 78.4,
+        grade: 'C',
+        earnedWeight: 58.8,
+        availableWeight: 75,
+        skippedCount: 1,
+        components: [],
+      },
+      groups: [
+        {
+          category: 'spf',
+          findings: [
+            {
+              checkId: 'spf-record',
+              category: 'spf',
+              title: 'SPF record',
+              status: 'fail',
+              severity: 'critical',
+              observed: 'v=spf1 -all',
+              expected: 'v=spf1 include:sender.example -all',
+              detail: null,
+              skipReason: null,
+              remediation: 'Publish the required SPF mechanism.',
+              catalogueAnchor: 'check-catalogue-spf-record',
+            },
+          ],
+        },
+        {
+          category: 'dkim',
+          findings: [
+            {
+              checkId: 'dkim-record',
+              category: 'dkim',
+              title: 'DKIM record',
+              status: 'pass',
+              severity: 'critical',
+              observed: 'A valid key was observed.',
+              expected: null,
+              detail: null,
+              skipReason: null,
+              remediation: 'Keep a valid DKIM key published.',
+              catalogueAnchor: 'check-catalogue-dkim-record',
+            },
+          ],
+        },
+        {
+          category: 'dmarc',
+          findings: [
+            {
+              checkId: 'dmarc-record',
+              category: 'dmarc',
+              title: 'DMARC record',
+              status: 'warn',
+              severity: 'warn',
+              observed: 'p=none',
+              expected: 'p=quarantine or p=reject',
+              detail: null,
+              skipReason: null,
+              remediation: 'Move the policy to an enforcement mode.',
+              catalogueAnchor: 'check-catalogue-dmarc-record',
+            },
+          ],
+        },
+        {
+          category: 'tls',
+          findings: [
+            {
+              checkId: 'tls-mta-sts',
+              category: 'tls',
+              title: 'MTA-STS policy',
+              status: 'skipped',
+              severity: 'info',
+              observed: null,
+              expected: null,
+              detail: 'No policy file was found.',
+              skipReason: 'No policy file was found.',
+              remediation: 'Publish an MTA-STS policy before assessing it.',
+              catalogueAnchor: 'check-catalogue-tls-mta-sts',
+            },
+          ],
+        },
+      ],
+      catalogue: [],
+    };
+    const complianceTrend = projectComplianceTrend(
+      policyDomain,
+      [
+        {
+          bucketDate: '2026-08-19',
+          policyEvaluatedDkim: 'pass',
+          policyEvaluatedSpf: 'pass',
+          messageCount: 10,
+          sampleInterval: 1,
+        },
+      ],
+      { rangeDays: 7, endDate: '2026-08-19' },
+    );
+
+    const markup = renderToStaticMarkup(
+      createElement(AssessmentSurface, {
+        history: [
+          {
+            runId: 22,
+            policyDomain,
+            startedAt: '2026-08-19T09:12:00Z',
+            finishedAt: '2026-08-19T09:12:01Z',
+            score: 78.4,
+            grade: 'C',
+            outcome: 'completed',
+            errorCode: null,
+            scoreChange: -12.8,
+          },
+        ],
+        detail,
+        selectorHealth: {
+          policyDomain,
+          catalogueCoverage: {
+            bestEffort: true,
+            complete: false,
+            limitation: 'Selector coverage is best-effort.',
+          },
+          selectors: [],
+        },
+        complianceTrend,
+        onRangeChange: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain('assessment-eyebrow');
+    expect(markup).toContain('Domain posture');
+    expect(markup).toContain('assessment-score-panel');
+    expect(markup).toContain('78.40');
+    expect(markup).toContain('Grade C');
+    expect(markup).toContain('58.80 earned weight');
+    expect(markup).toContain('75.00 available weight');
+    expect(markup).toContain(
+      '1 check was skipped and excluded from both the numerator and the denominator.',
+    );
+    expect(markup).toContain('assessment-trend-panel');
+    expect(markup).toMatch(/data-category="spf"[^>]*data-status="fail"/);
+    expect(markup).toMatch(/data-category="dkim"[^>]*data-status="pass"/);
+    expect(markup).toMatch(/data-category="dmarc"[^>]*data-status="warn"/);
+    expect(markup).toMatch(/data-category="mta-sts"[^>]*data-status="skipped"/);
+    expect(markup).not.toMatch(
+      /data-category="mta-sts"[^>]*data-status="pass"/,
+    );
+    expect(markup).toContain('Skipped — not a pass.');
+    expect(markup).toContain('Assessment history');
+    expect(markup).toContain('DKIM selector health');
   });
 });

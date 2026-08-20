@@ -63,6 +63,36 @@ describe('source inventory component', () => {
     expect(markup).toMatch(/aria-label="Select 192\.0\.2\.1"[^>]*disabled=""/);
     expect(markup).toMatch(/disabled=""[^>]*>Approve selected<\/button>/);
   });
+
+  it('renders network panels with source metadata and honest status pills', () => {
+    const markup = renderToStaticMarkup(
+      createElement(SourceInventory, {
+        sources: [
+          {
+            ...source('192.0.2.1', 64_500, 'Example Network', 120),
+            ptr: 'mail.example.invalid',
+            automaticClassification: 'authorised-sender',
+          },
+          source('192.0.2.2', 64_500, 'Example Network', 4),
+        ],
+        selectedSourceIps: ['192.0.2.2'],
+        onSelectionChange: vi.fn(),
+      }),
+    );
+
+    expect(markup).not.toContain('<table');
+    expect(markup).toContain('role="list"');
+    expect(markup).toContain('<article class="panel panel-default"');
+    expect(markup).toContain('<code>192.0.2.1</code>');
+    expect(markup).toContain('mail.example.invalid');
+    expect(markup).toContain('120 messages · last seen 18 Aug 2026');
+    expect(markup).toContain('status-pill-success');
+    expect(markup).toContain('Aligned');
+    expect(markup).toContain('status-pill-ember');
+    expect(markup).toContain('Needs review');
+    expect(markup).toContain('No PTR record');
+    expect(markup).toContain('Select 192.0.2.2');
+  });
 });
 
 describe('source drilldown component', () => {
@@ -207,6 +237,8 @@ describe('source drilldown component', () => {
     expect(markup).toContain('Confirm classification');
     expect(markup).toContain('Reject classification');
     expect(markup).toContain('Approve source');
+    expect(markup).toContain('Mute 30d');
+    expect(markup).toContain('Decision: Unreviewed');
     expect(markup).toContain('Mark third-party');
     expect(markup).toContain('aria-controls="source-context-editor"');
     expect(markup).toMatch(/id="source-context-editor"[^>]*hidden=""/);
@@ -234,6 +266,7 @@ describe('source drilldown component', () => {
 
     for (const label of [
       'Approve source',
+      'Mute 30d',
       'Add tag or note',
       'Mark third-party',
       'Confirm classification',

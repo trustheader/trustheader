@@ -150,10 +150,18 @@ describe('alerts dashboard', () => {
     expect(markup).toContain('Test');
     expect(markup).toContain('Remove');
     expect(markup).toContain('id="alert-history-heading"');
+    expect(markup).toContain('Alert events and their delivery state');
+    expect(markup).toContain('Per-channel daily digest deliveries');
+    expect(markup).toContain('Event count');
     expect(markup).toContain('Score declined.');
     expect(markup).toContain('permanent-failure');
     expect(markup).toContain('400');
     expect(markup).toContain('Events: 12');
     expect(markup).toContain('failed');
+    expect(markup.match(/Score declined\./gu)).toHaveLength(1);
+    expect(
+      markup.match(/2026-08-18T00:00:00\.000Z to 2026-08-19T00:00:00\.000Z/gu),
+    ).toHaveLength(1);
+    expect(markup).not.toContain('<article');
   });
 });

@@ -1,4 +1,8 @@
-import { Chart } from './chart.jsx';
+import { lazy, Suspense } from 'react';
+
+const Chart = lazy(() =>
+  import('./chart.jsx').then((module) => ({ default: module.Chart })),
+);
 
 const RANGE_OPTIONS = [7, 30, 90];
 
@@ -41,11 +45,24 @@ export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
         </label>
       </div>
 
-      <Chart
-        className="compliance-trend-chart"
-        label="Compliance trend chart"
-        option={buildComplianceTrendOption(points)}
-      />
+      <Suspense
+        fallback={
+          <div
+            className="chart compliance-trend-chart chart-loading"
+            role="img"
+            aria-label="Compliance trend chart"
+            aria-busy="true"
+          >
+            Loading compliance trend chart…
+          </div>
+        }
+      >
+        <Chart
+          className="compliance-trend-chart"
+          label="Compliance trend chart"
+          option={buildComplianceTrendOption(points)}
+        />
+      </Suspense>
 
       <div
         className="table-scroll"

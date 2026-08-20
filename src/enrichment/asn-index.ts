@@ -6,7 +6,6 @@ import {
   VersionedR2Dataset,
   type VersionedR2Bucket,
 } from '../reference-data/versioned-r2';
-import type { DohJsonMessage, Resolver } from '../shared/resolver';
 
 export const IPTOASN_COMBINED_URL =
   'https://iptoasn.com/data/ip2asn-combined.tsv.gz';
@@ -29,7 +28,7 @@ const textDecoder = new TextDecoder('utf-8', {
 export interface AsnLookup {
   readonly asn: number;
   readonly operator: string | null;
-  readonly source: 'iptoasn' | 'team-cymru';
+  readonly source: 'iptoasn';
 }
 
 export interface AsnIndex {
@@ -43,9 +42,7 @@ export interface AsnIndexOptions {
   readonly cache?: VersionedDatasetCache<AsnIndex>;
 }
 
-export interface AsnLookupOptions extends AsnIndexOptions {
-  readonly resolver: Resolver;
-}
+export type AsnLookupOptions = AsnIndexOptions;
 
 export interface AsnRefreshOptions extends AsnIndexOptions {
   readonly fetcher?: typeof fetch;
@@ -518,10 +515,9 @@ export async function lookupAsn(
       .load()
       .then((index) => index.lookup(address));
   } catch {
-    // An unavailable/corrupt index is a miss; the bounded Resolver owns fallback I/O.
+    // An unavailable or corrupt index is an unresolved lookup.
   }
-  if (indexResult !== null) return indexResult;
-  return lookupTeamCymru(address, options.resolver);
+  return indexResult;
 }
 
 export async function refreshAsnIndex(
@@ -702,92 +698,6 @@ function compareIpv6(left: Ipv6Value, right: Ipv6Value): number {
   if (left.low < right.low) return -1;
   if (left.low > right.low) return 1;
   return 0;
-}
-
-async function lookupTeamCymru(
-  address: string,
-  resolver: Resolver,
-): Promise<AsnLookup | null> {
-  let originName: string;
-  try {
-    originName = address.includes(':')
-      ? `${ipv6NibbleReverse(address)}.origin6.asn.cymru.com`
-      : `${ipv4Reverse(address)}.origin.asn.cymru.com`;
-  } catch {
-    return null;
-  }
-  try {
-    const origin = await resolver.query(originName, 'TXT');
-    const originText = firstTxt(
-      origin.transport === 'json' ? origin.message : null,
-    );
-    if (originText === null) return null;
-    const firstField = originText.split('|', 1)[0]?.trim() ?? '';
-    const asnText = firstField.split(/\s+/u)[0] ?? '';
-    if (!/^\d+$/u.test(asnText)) return null;
-    const asn = Number(asnText);
-    if (!Number.isSafeInteger(asn) || asn < 0 || asn > 0xffff_ffff) return null;
-    let operator: string | null = null;
-    try {
-      const description = await resolver.query(
-        `AS${String(asn)}.asn.cymru.com`,
-        'TXT',
-      );
-      const descriptionText = firstTxt(
-        description.transport === 'json' ? description.message : null,
-      );
-      const fields = descriptionText?.split('|').map((field) => field.trim());
-      operator =
-        fields !== undefined && fields.length >= 5 && fields[4] !== ''
-          ? fields.slice(4).join(' | ')
-          : null;
-    } catch {
-      operator = null;
-    }
-    return { asn, operator, source: 'team-cymru' };
-  } catch {
-    return null;
-  }
-}
-
-function firstTxt(message: DohJsonMessage | null): string | null {
-  if (message?.Status !== 0) return null;
-  for (const answer of message.Answer ?? []) {
-    if (answer.type !== 16) continue;
-    const decoded = decodeTxt(answer.data);
-    if (decoded !== null) return decoded;
-  }
-  return null;
-}
-
-function decodeTxt(value: string): string | null {
-  const chunks = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/gu)];
-  if (chunks.length === 0) return null;
-  return chunks
-    .map((chunk) =>
-      (chunk[1] ?? '').replace(/\\"/gu, '"').replace(/\\\\/gu, '\\'),
-    )
-    .join('');
-}
-
-function ipv6NibbleReverse(address: string): string {
-  const value = parseIpv6(address);
-  const full = `${value.high.toString(16).padStart(16, '0')}${value.low.toString(16).padStart(16, '0')}`;
-  let reversed = '';
-  for (let index = full.length - 1; index >= 0; index -= 1) {
-    reversed += `${full[index] ?? ''}${index === 0 ? '' : '.'}`;
-  }
-  return reversed;
-}
-
-function ipv4Reverse(address: string): string {
-  const value = parseIpv4(address);
-  return [
-    value & 0xff,
-    (value >>> 8) & 0xff,
-    (value >>> 16) & 0xff,
-    value >>> 24,
-  ].join('.');
 }
 
 function gzipError(error: unknown): Error {

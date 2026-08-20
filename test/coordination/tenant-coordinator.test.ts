@@ -295,6 +295,7 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        APPLICATION_BASE_URL: 'https://app.example.invalid',
         EMAIL: required(env.EMAIL),
         TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment;
@@ -360,6 +361,7 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        APPLICATION_BASE_URL: 'https://app.example.invalid',
         EMAIL: required(env.EMAIL),
         TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment.runChunk({
@@ -431,6 +433,7 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        APPLICATION_BASE_URL: 'https://app.example.invalid',
         EMAIL: required(env.EMAIL),
         TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment.runChunk({

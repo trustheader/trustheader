@@ -77,11 +77,18 @@ describe('observed source enrichment', () => {
     ]);
   });
 
-  it('reuses a fresh seven-day ASN cache entry while resolving DNS through CachedResolver', async () => {
+  it('ignores a fresh cache entry from a removed ASN source', async () => {
     const resolver = mappedResolver({
       '45.2.0.192.in-addr.arpa|PTR': message([]),
     });
-    const lookupAsn = vi.fn<(address: string) => Promise<AsnLookup | null>>();
+    const lookupAsn = vi.fn<(address: string) => Promise<AsnLookup | null>>(
+      () =>
+        Promise.resolve({
+          asn: 64_502,
+          operator: 'Licensed Network',
+          source: 'iptoasn',
+        }),
+    );
     const cache = new MemoryCache();
     cache.values.set(
       'source-enrichment/asn/v1/192.0.2.45',
@@ -108,22 +115,22 @@ describe('observed source enrichment', () => {
       ptr: null,
       fcrdns_ok: null,
       reverse_dns_state: 'missing-ptr',
-      asn: 64_501,
-      operator: 'Cached Network',
-      asn_source: 'team-cymru',
-      asn_cache: 'hit',
+      asn: 64_502,
+      operator: 'Licensed Network',
+      asn_source: 'iptoasn',
+      asn_cache: 'miss',
     });
     expect(resolver.query.mock.calls).toContainEqual([
       '45.2.0.192.in-addr.arpa',
       'PTR',
     ]);
     expect(resolver.queryFresh.mock.calls).toHaveLength(0);
-    expect(lookupAsn).not.toHaveBeenCalled();
-    expect(cache.writes).toEqual([]);
+    expect(lookupAsn).toHaveBeenCalledWith('192.0.2.45');
+    expect(cache.writes).toHaveLength(1);
     expect(sink.writes[0]).toMatchObject({
       tenantId: 'tenant-b',
-      asn: 64_501,
-      operator: 'Cached Network',
+      asn: 64_502,
+      operator: 'Licensed Network',
     });
   });
 

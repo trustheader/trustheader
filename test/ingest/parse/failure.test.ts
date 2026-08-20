@@ -122,77 +122,152 @@ function nestedMultipart(depth: number): string {
 }
 
 describe('DMARC failure-report parser', () => {
+  it('discards message content, unnamed headers, and every local-part at parse time', async () => {
+    const report = reportWithParts([
+      humanPart('private diagnostic content must disappear'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Auth-Failure: dmarc',
+          'Identity-Alignment: dkim',
+          'Original-Mail-From: private-sender@example.invalid',
+          'Original-Rcpt-To: private-recipient@example.net',
+          'Reported-Domain: example.invalid',
+          'DKIM-Identity: private-identity@signing.example.invalid',
+          'X-Unnamed-Header: private extension content',
+        ].join('\r\n'),
+      ),
+      headersPart(
+        [
+          'From: private-sender@example.invalid',
+          'To: private-recipient@example.net',
+          'Subject: private subject content',
+          'X-Private: private header content',
+          '',
+          'private message body content',
+        ].join('\r\n'),
+        'message/rfc822',
+      ),
+    ]);
+
+    const result = await parseFailureReport(report);
+    const serialized = JSON.stringify(result);
+
+    expect(result.ok).toBe(true);
+    expect(result.data).toMatchObject({
+      originalMailFromDomain: 'example.invalid',
+      originalRcptToDomain: 'example.net',
+      dkimIdentityDomain: 'signing.example.invalid',
+    });
+    expect(serialized).not.toContain('private-sender');
+    expect(serialized).not.toContain('private-recipient');
+    expect(serialized).not.toContain('private-identity');
+    expect(serialized).not.toContain('private subject content');
+    expect(serialized).not.toContain('private header content');
+    expect(serialized).not.toContain('private message body content');
+    expect(serialized).not.toContain('private diagnostic content');
+    expect(serialized).not.toContain('private extension content');
+  });
+
+  it('rejects address-bearing tokens without an at-sign instead of treating them as domains', async () => {
+    const report = reportWithParts([
+      humanPart('Failure report.'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Auth-Failure: dmarc',
+          'Identity-Alignment: dkim',
+          'Reported-Domain: example.invalid',
+          'Original-Mail-From: not-a-mailbox.invalid',
+          'Original-Rcpt-To: also-not-a-mailbox.invalid',
+          'DKIM-Identity: not-a-dkim-identity.invalid',
+        ].join('\r\n'),
+      ),
+      headersPart('From: sender@example.invalid\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+
+    expect(result.ok).toBe(true);
+    expect(result.data).toMatchObject({
+      originalMailFromDomain: null,
+      originalRcptToDomain: null,
+      dkimIdentityDomain: null,
+    });
+    expect(
+      result.warnings
+        .filter(({ code }) => code === 'invalid-domain-field')
+        .map(({ path }) => path),
+    ).toEqual([
+      'message/feedback-report/original-mail-from',
+      'message/feedback-report/original-rcpt-to',
+      'message/feedback-report/dkim-identity',
+    ]);
+  });
+
+  it('does not return partially parsed sensitive data when validation fails', async () => {
+    const report = reportWithParts([
+      humanPart('private diagnostic content'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Original-Mail-From: private-sender@example.invalid',
+          'Original-Rcpt-To: private-recipient@example.invalid',
+        ].join('\r\n'),
+      ),
+      headersPart('Subject: private subject content\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+
+    expect(result.ok).toBe(false);
+    expect(result.data).toBeNull();
+    expect(JSON.stringify(result.warnings)).not.toContain('private-');
+  });
+
   it('parses the three required ARF report parts', async () => {
     const result = await parseFailureReport(MINIMAL_REPORT);
 
     expect(result.ok).toBe(true);
     expect(result.schemaGeneration).toBe('rfc9991');
     expect(result.data).toMatchObject({
-      humanReadable: 'A synthetic failure report.',
-      feedback: {
-        feedbackType: 'auth-failure',
-        authFailure: 'dmarc',
-        identityAlignment: ['dkim'],
-      },
-      original: {
-        kind: 'headers-only',
-        contentType: 'text/rfc822-headers',
-      },
+      feedbackType: 'auth-failure',
+      authFailure: ['dmarc'],
+      identityAlignment: 'dkim',
+      schemaGeneration: 'rfc9991',
     });
-    expect(result.data?.original.text).toContain('Subject: synthetic message');
+    expect(JSON.stringify(result.data)).not.toContain('synthetic message');
   });
 
-  it('normalizes and retains every registered RFC 9991 feedback field', async () => {
+  it('normalizes and retains only the permitted RFC 9991 analysis fields', async () => {
     const result = await parseFailureReport(FULL_REPORT);
 
     expect(result.ok).toBe(true);
-    expect(result.data?.feedback).toMatchObject({
+    expect(result.data).toEqual({
       feedbackType: 'auth-failure',
-      userAgent: 'report-generator/2.4',
-      version: '1',
-      authFailure: 'dmarc',
-      identityAlignment: ['spf', 'dkim'],
+      authFailure: ['dmarc'],
+      identityAlignment: 'spf,dkim',
       deliveryResult: 'reject',
       originalEnvelopeId: 'envelope-001',
-      originalMailFrom: 'sender@example.invalid',
+      originalMailFromDomain: 'example.invalid',
+      originalRcptToDomain: 'example.invalid',
       arrivalDate: 'Tue, 19 Jul 2022 00:57:48 +0000',
-      reportingMta: 'dns; mx.example.invalid',
       sourceIp: '2001:db8::1',
-      sourcePort: 44321,
-      incidents: 3,
-      authenticationResults: [
-        'mx.example.invalid; dkim=fail header.d=example.invalid',
-        'mx.example.invalid; spf=fail smtp.mailfrom=example.invalid',
-      ],
-      originalRcptTo: ['first@example.invalid', 'second@example.invalid'],
-      reportedDomain: ['example.invalid'],
-      reportedUri: ['https://example.invalid/diagnostic'],
+      reportedDomain: 'example.invalid',
       dkimDomain: 'example.invalid',
-      dkimIdentity: '@example.invalid',
+      dkimIdentityDomain: 'example.invalid',
       dkimSelector: 'selector-1',
-      dkimCanonicalizedHeader: 'SGVhZGVy',
-      dkimCanonicalizedBody: 'Qm9keQ==',
-      dkimAdspDns: 'dkim=all',
-      dkimSelectorDns: 'v=DKIM1; p=key',
-      spfDns: [
-        {
-          rrType: 'txt',
-          domain: 'example.invalid',
-          record: 'v=spf1 -all',
-        },
-      ],
-      extensionFields: {
-        'x-reporter-extension': ['retained folded-extension-value'],
-      },
+      spfDns: 'txt: example.invalid: "v=spf1 -all"',
+      schemaGeneration: 'rfc9991',
     });
-    expect(result.data?.feedback.fields['identity-alignment']).toEqual([
-      'SPF, DKIM',
-    ]);
-    expect(result.data?.original).toMatchObject({
-      kind: 'full-message',
-      contentType: 'message/rfc822',
-    });
-    expect(result.data?.original.text).toContain('Original body.');
+    expect(JSON.stringify(result.data)).not.toContain('Original body.');
+    expect(JSON.stringify(result.data)).not.toContain('retained folded');
   });
 
   it('accepts a redacted report with optional fields omitted entirely', async () => {
@@ -213,24 +288,15 @@ describe('DMARC failure-report parser', () => {
     const result = await parseFailureReport(report);
 
     expect(result.ok).toBe(true);
-    expect(result.data?.feedback).toMatchObject({
-      identityAlignment: ['none'],
+    expect(result.data).toMatchObject({
+      identityAlignment: 'none',
       originalEnvelopeId: null,
-      originalMailFrom: null,
+      originalMailFromDomain: null,
       sourceIp: null,
-      sourcePort: null,
-      incidents: null,
-      authenticationResults: [],
-      originalRcptTo: [],
-      reportedDomain: [],
-      reportedUri: [],
-      dkimCanonicalizedHeader: null,
-      dkimCanonicalizedBody: null,
-      spfDns: [],
+      originalRcptToDomain: null,
+      reportedDomain: null,
+      spfDns: null,
     });
-    expect(result.data?.feedback.fields).not.toHaveProperty(
-      'original-mail-from',
-    );
   });
 
   it('accepts the pre-RFC-9991 field shape with explicit compatibility warnings', async () => {
@@ -308,6 +374,32 @@ describe('DMARC failure-report parser', () => {
     );
   });
 
+  it('retains repeatable authentication-failure mechanisms as safe tokens', async () => {
+    const report = reportWithParts([
+      humanPart('Failure report.'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Auth-Failure: dmarc',
+          'Auth-Failure: spf',
+          'Identity-Alignment: none',
+          'Reported-Domain: example.invalid',
+        ].join('\r\n'),
+      ),
+      headersPart('From: sender@example.invalid\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.authFailure).toEqual(['dmarc', 'spf']);
+    expect(result.warnings.map(({ code }) => code)).not.toContain(
+      'duplicate-field',
+    );
+  });
+
   it('applies RFC 9991 conditional-field warnings only to failed aligned mechanisms', async () => {
     const report = reportWithParts([
       humanPart('Modern failure report.'),
@@ -356,9 +448,7 @@ describe('DMARC failure-report parser', () => {
     const result = await parseFailureReport(report);
 
     expect(result.ok).toBe(true);
-    expect(result.data?.feedback.arrivalDate).toBe(
-      'Tue, 19 Jul 2022 00:57:48 +0000',
-    );
+    expect(result.data?.arrivalDate).toBe('Tue, 19 Jul 2022 00:57:48 +0000');
     expect(result.warnings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ code: 'received-date-alias' }),
@@ -430,7 +520,7 @@ describe('DMARC failure-report parser', () => {
     const result = await parseFailureReport(report);
 
     expect(result.ok).toBe(false);
-    expect(result.data?.feedback.incidents).toBe(null);
+    expect(result.data).toBeNull();
     expect(result.warnings.map(({ code }) => code)).toEqual(
       expect.arrayContaining(['duplicate-field', 'invalid-integer']),
     );
@@ -478,12 +568,65 @@ describe('DMARC failure-report parser', () => {
     const result = await parseFailureReport(report);
 
     expect(result.ok).toBe(false);
-    expect(result.data?.feedback.fields['x-large']?.[0]).toHaveLength(
-      256 * 1024,
-    );
+    expect(result.data).toBeNull();
     expect(result.warnings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ code: 'feedback-line-too-long' }),
+      ]),
+    );
+  });
+
+  it('caps hostile warning amplification with an explicit terminal warning', async () => {
+    const report = reportWithParts([
+      humanPart('Failure report.'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Auth-Failure: dmarc',
+          'Identity-Alignment: none',
+          ...Array.from({ length: 20_000 }, () => 'bad'),
+        ].join('\r\n'),
+      ),
+      headersPart('From: sender@example.invalid\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+
+    expect(result.ok).toBe(false);
+    expect(result.warnings.length).toBeLessThanOrEqual(128);
+    expect(result.warnings.at(-1)).toMatchObject({
+      code: 'warning-limit-exceeded',
+    });
+  });
+
+  it('caps the number of feedback fields parsed from hostile input', async () => {
+    const report = reportWithParts([
+      humanPart('Failure report.'),
+      feedbackPart(
+        [
+          'Feedback-Type: auth-failure',
+          'User-Agent: report-generator/1.0',
+          'Version: 1',
+          'Auth-Failure: dmarc',
+          'Identity-Alignment: none',
+          ...Array.from(
+            { length: 2_000 },
+            (_, index) => `X-Field-${String(index)}: value`,
+          ),
+        ].join('\r\n'),
+      ),
+      headersPart('From: sender@example.invalid\r\n'),
+    ]);
+
+    const result = await parseFailureReport(report);
+
+    expect(result.ok).toBe(false);
+    expect(result.data).toBeNull();
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'feedback-field-count-exceeded' }),
       ]),
     );
   });

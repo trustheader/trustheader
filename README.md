@@ -30,8 +30,13 @@ that offer.
 
 - Receives DMARC aggregate and failure reports through the email ingest path,
   and SMTP TLS reports through both email and the anonymous HTTPS endpoint.
-- Archives every accepted raw payload immutably, including unknown or malformed
-  content, so the derived stores can be rebuilt and failures can be triaged.
+- Archives accepted raw payloads immutably, including non-failure-sensitive
+  unknown or malformed content, so derived stores can be rebuilt and failures
+  can be triaged. Failure-sensitive raw messages are the privacy exception and
+  expire with the applicable derived failure and triage rows after the
+  configured bounded window. Valid aggregate or TLS children from a mixed
+  message remain as derived rows after their shared raw object expires and can
+  no longer be rebuilt from that raw evidence.
 - Detects formats by content, unwraps nested compression within bounded limits,
   rejects XML entity-expansion constructs, and records non-fatal parser
   deviations instead of silently discarding them.
@@ -114,15 +119,15 @@ boundary structural rather than dependent on a route check.
 
 ### Storage and delivery split
 
-| Resource                                       | Role                                                                                                                                                        | Retention and authority                                                                         |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| R2 `ARCHIVE`                                   | Permanent raw archive under `raw/{report_type}/{received_date}/{ulid}.{ext}`. Object metadata carries envelope, message, size, timestamp and digest fields. | System of record. Objects are never mutated or deleted by derived-store retention.              |
-| D1 `DB`                                        | Tenant-scoped relational detail: reports, parsed rows, authentication results, sources and triage. The schema also reserves assessment and alert history.   | Rolling detail window. Uniqueness constraints provide durable deduplication.                    |
-| Analytics Engine `ANALYTICS`                   | Sampled report rollups for trend and volume views.                                                                                                          | Derived data. Queries weight `_sample_interval`; a bare row count is not exact.                 |
-| R2 `REFERENCE_DATA`                            | Versioned public-suffix and IP-to-ASN reference data used by the processor.                                                                                 | Mutable, refreshable reference data; separate from raw report evidence.                         |
-| KV `CACHE`                                     | Bounded DNS and enrichment cache.                                                                                                                           | Non-authoritative. It is never used for counters, locks or deduplication.                       |
-| Queue `INGEST_QUEUE` and its dead-letter queue | Carries small pointers to archived objects and retry metadata.                                                                                              | At-least-once delivery; processing is idempotent and repeated failures are retained for triage. |
-| `EMAIL`                                        | Reserved outbound binding for the planned alert and digest delivery surface.                                                                                | Delivery is not wired yet; report evidence remains in the archive and database.                 |
+| Resource                                       | Role                                                                                                                                                        | Retention and authority                                                                                                                                                                                                    |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R2 `ARCHIVE`                                   | Immutable raw archive under `raw/{report_type}/{received_date}/{ulid}.{ext}`. Object metadata carries envelope, message, size, timestamp and digest fields. | System of record. Only non-failure-sensitive aggregate, TLS and unknown objects are permanent. A shared raw object with any failure-sensitive child expires raw-first; its failure-derived rows are cleaned up afterwards. |
+| D1 `DB`                                        | Tenant-scoped relational detail: reports, parsed rows, authentication results, sources and triage. The schema also reserves assessment and alert history.   | Rolling detail window. Uniqueness constraints provide durable deduplication.                                                                                                                                               |
+| Analytics Engine `ANALYTICS`                   | Sampled report rollups for trend and volume views.                                                                                                          | Derived data. Queries weight `_sample_interval`; a bare row count is not exact.                                                                                                                                            |
+| R2 `REFERENCE_DATA`                            | Versioned public-suffix and IP-to-ASN reference data used by the processor.                                                                                 | Mutable, refreshable reference data; separate from raw report evidence.                                                                                                                                                    |
+| KV `CACHE`                                     | Bounded DNS and enrichment cache.                                                                                                                           | Non-authoritative. It is never used for counters, locks or deduplication.                                                                                                                                                  |
+| Queue `INGEST_QUEUE` and its dead-letter queue | Carries small pointers to archived objects and retry metadata.                                                                                              | At-least-once delivery; processing is idempotent and repeated failures are retained for triage.                                                                                                                            |
+| `EMAIL`                                        | Reserved outbound binding for the planned alert and digest delivery surface.                                                                                | Delivery is not wired yet; report evidence remains in the archive and database.                                                                                                                                            |
 
 Every D1 table is tenant-scoped, including single-tenant deployments. The
 single-tenant default is a value of `default`, not an excuse to remove the
@@ -275,8 +280,8 @@ or alert surfaces complete.
 
 ## Bundled data and licensing
 
-This repository currently bundles no third-party dataset. Any future dataset
-must record its licence, permitted redistribution terms, attribution
-requirements and any self-hosted key requirement before it is added. Prefer
-fetching refreshable reference data at runtime and retaining the previous good
-version when a refresh fails.
+This repository bundles small project-authored factual catalogues and fetches
+the larger third-party reference datasets at runtime. The complete inventory,
+licences, provenance, redistribution verdicts and contribution process are in
+[docs/data-sources/README.md](docs/data-sources/README.md). Refreshable reference
+data retains the previous good version when a refresh fails.

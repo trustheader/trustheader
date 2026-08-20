@@ -1,4 +1,21 @@
 import ComplianceTrend from '../../client/compliance-trend.jsx';
+import { Panel, StatusPill } from '../../client/design-system.jsx';
+
+const POSTURE_TILES = [
+  { id: 'spf', label: 'SPF' },
+  { id: 'dkim', label: 'DKIM' },
+  { id: 'dmarc', label: 'DMARC' },
+  { id: 'mta-sts', label: 'MTA-STS' },
+];
+
+const STATUS_PRIORITY = {
+  fail: 0,
+  error: 1,
+  warn: 2,
+  skipped: 3,
+  info: 4,
+  pass: 5,
+};
 
 export default function AssessmentSurface({
   history,
@@ -7,16 +24,37 @@ export default function AssessmentSurface({
   complianceTrend,
   onRangeChange,
 }) {
+  const policyDomain = detail?.policyDomain ?? selectorHealth.policyDomain;
   return (
-    <div data-feature="assessment-surface">
-      <div className="page-heading">
-        <p className="eyebrow">Domain posture</p>
-        <h1>{detail?.policyDomain ?? selectorHealth.policyDomain}</h1>
-        <p>
-          Current remediation, assessment history, report-observed selector
-          health, and count-weighted aligned authentication.
+    <div className="assessment-surface" data-feature="assessment-surface">
+      <header className="page-heading">
+        <p
+          className="eyebrow assessment-eyebrow"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            marginBottom: '0.625rem',
+            padding: '0.25rem 0.625rem',
+            borderRadius: '999px',
+            color: 'var(--color-accent-product)',
+            background: 'var(--color-accent-product-light)',
+          }}
+        >
+          Domain posture
         </p>
-      </div>
+        <h1>{policyDomain}</h1>
+        <p>
+          Current findings, assessment history, report-observed DKIM selector
+          health, and count-weighted aligned authentication over time.
+        </p>
+      </header>
+
+      {detail === null ? null : (
+        <>
+          <AssessmentScorePanel detail={detail} history={history} />
+          <AssessmentPostureTiles detail={detail} />
+        </>
+      )}
 
       <AssessmentHistory history={history} />
       {detail === null ? (
@@ -28,25 +66,146 @@ export default function AssessmentSurface({
           </p>
         </section>
       ) : (
-        <AssessmentResults detail={detail} />
+        <AssessmentDetails detail={detail} />
       )}
       <SelectorHealth response={selectorHealth} />
-      <section aria-labelledby="trend-heading">
-        <h2 id="trend-heading">Aligned authentication over time</h2>
-        <p role="note">{complianceTrend.coverage.limitation}</p>
-        <ComplianceTrend
-          points={complianceTrend.points}
-          rangeDays={complianceTrend.rangeDays}
-          onRangeChange={onRangeChange}
-        />
-      </section>
+      <AssessmentTrend
+        complianceTrend={complianceTrend}
+        onRangeChange={onRangeChange}
+      />
+    </div>
+  );
+}
+
+export function AssessmentScorePanel({ detail, history }) {
+  const comparison = history.find((run) => run.runId === detail.runId);
+  const score = detail.score.derivedScore;
+  return (
+    <Panel
+      className="assessment-score-panel"
+      aria-label="Assessment score"
+      style={{ marginTop: '1.75rem' }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '1.5rem',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <div
+          style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem' }}
+        >
+          <span
+            className="assessment-score-value"
+            style={{
+              font: '700 2.25rem/1 var(--font-mono)',
+              letterSpacing: '-0.02em',
+            }}
+          >
+            {score === null ? 'Not available' : score.toFixed(2)}
+          </span>
+          {score === null ? null : (
+            <span>
+              / 100
+              {detail.score.grade === null
+                ? ''
+                : ` · Grade ${detail.score.grade}`}
+            </span>
+          )}
+        </div>
+        {comparison?.scoreChange === null || comparison === undefined ? (
+          <StatusPill tone="neutral">No previous run</StatusPill>
+        ) : (
+          <StatusPill tone={comparison.scoreChange < 0 ? 'ember' : 'success'}>
+            {formatChange(comparison.scoreChange)} vs previous run ·{' '}
+            {comparison.startedAt}
+          </StatusPill>
+        )}
+      </div>
+      <p className="assessment-score-weight" style={{ marginBottom: 0 }}>
+        {formatWeight(detail.score.earnedWeight)} earned weight ÷{' '}
+        {formatWeight(detail.score.availableWeight)} available weight.{' '}
+        {skippedWording(detail.score.skippedCount)}
+      </p>
+    </Panel>
+  );
+}
+
+export function AssessmentPostureTiles({ detail }) {
+  return (
+    <div
+      className="assessment-posture-grid"
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+        gap: '1rem',
+        margin: '2rem 0',
+      }}
+    >
+      {POSTURE_TILES.map((tile) => {
+        const findings = postureFindings(detail.groups, tile.id);
+        const status = summarizeStatus(findings);
+        return (
+          <section
+            className="panel assessment-posture-tile"
+            key={tile.id}
+            data-category={tile.id}
+            data-status={status}
+            aria-labelledby={`finding-category-${tile.id}`}
+            style={{
+              minWidth: 0,
+              padding: '1.1rem 1.25rem',
+              borderStyle: status === 'skipped' ? 'dashed' : undefined,
+            }}
+          >
+            <div
+              className="assessment-posture-tile-heading"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.625rem',
+                paddingBottom: '0.5rem',
+                borderBottom: '1px solid var(--color-border)',
+              }}
+            >
+              <h2
+                id={`finding-category-${tile.id}`}
+                style={{ margin: 0, fontSize: '0.9375rem' }}
+              >
+                {tile.label}
+              </h2>
+              <StatusPill tone={statusTone(status)}>
+                {statusLabel(status)}
+              </StatusPill>
+            </div>
+            {findings.length === 0 ? (
+              <p role="note">
+                No {tile.label} finding was recorded for this run.
+              </p>
+            ) : (
+              <div className="assessment-posture-findings">
+                {findings.map((finding) => (
+                  <AssessmentFinding key={finding.checkId} finding={finding} />
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }
 
 export function AssessmentHistory({ history }) {
   return (
-    <section aria-labelledby="assessment-history-heading">
+    <section
+      className="panel panel-flush assessment-history"
+      aria-labelledby="assessment-history-heading"
+    >
       <h2 id="assessment-history-heading">Assessment history</h2>
       {history.length === 0 ? (
         <p>No assessment runs are available for this domain.</p>
@@ -91,35 +250,18 @@ export function AssessmentHistory({ history }) {
   );
 }
 
-export function AssessmentResults({ detail }) {
+export function AssessmentDetails({ detail }) {
+  const additionalGroups = detail.groups
+    .map((group) => ({
+      ...group,
+      findings: group.findings.filter((finding) => !isPostureFinding(finding)),
+    }))
+    .filter((group) => group.findings.length > 0);
+
   return (
     <section aria-labelledby="assessment-results-heading">
       <h2 id="assessment-results-heading">Assessment results</h2>
-      <div
-        aria-label="Score derivation"
-        style={{
-          border: '1px solid currentColor',
-          borderRadius: '0.5rem',
-          padding: '1rem',
-          marginBottom: '1rem',
-        }}
-      >
-        <strong>
-          {detail.score.derivedScore === null
-            ? 'No score available'
-            : `${detail.score.derivedScore.toFixed(2)} / 100`}
-          {detail.score.grade === null ? '' : ` · Grade ${detail.score.grade}`}
-        </strong>
-        <p>
-          {detail.score.earnedWeight} earned weight ÷{' '}
-          {detail.score.availableWeight} available weight.{' '}
-          {detail.score.skippedCount} skipped{' '}
-          {detail.score.skippedCount === 1 ? 'check was' : 'checks were'}{' '}
-          excluded from both numerator and denominator.
-        </p>
-      </div>
-
-      {detail.groups.map((group) => (
+      {additionalGroups.map((group) => (
         <section
           key={group.category}
           aria-labelledby={`finding-category-${group.category}`}
@@ -128,52 +270,7 @@ export function AssessmentResults({ detail }) {
             {group.category.toUpperCase()}
           </h3>
           {group.findings.map((finding) => (
-            <article
-              key={finding.checkId}
-              data-status={finding.status}
-              data-severity={finding.severity}
-              style={{
-                border:
-                  finding.status === 'skipped'
-                    ? '2px dashed currentColor'
-                    : '1px solid currentColor',
-                borderRadius: '0.5rem',
-                padding: '1rem',
-                marginBottom: '0.75rem',
-              }}
-            >
-              <p>
-                <strong>{finding.severity.toUpperCase()}</strong> ·{' '}
-                <span>{statusLabel(finding.status)}</span>
-              </p>
-              <h4>{finding.title}</h4>
-              {finding.status === 'skipped' ? (
-                <p role="note">
-                  <strong>Skipped — not a pass.</strong> {finding.skipReason}
-                </p>
-              ) : null}
-              <div>
-                <strong>Remediation</strong>
-                <p>{finding.remediation}</p>
-                {finding.expected === null ? null : (
-                  <p>
-                    Target or record to publish: <code>{finding.expected}</code>
-                  </p>
-                )}
-              </div>
-              {finding.observed === null ? null : (
-                <p>
-                  <strong>Observed:</strong> {finding.observed}
-                </p>
-              )}
-              {finding.detail === null ||
-              finding.status === 'skipped' ? null : (
-                <p>{finding.detail}</p>
-              )}
-              <a href={`#${finding.catalogueAnchor}`}>
-                Read this check in the catalogue
-              </a>
-            </article>
+            <AssessmentFinding key={finding.checkId} finding={finding} />
           ))}
         </section>
       ))}
@@ -198,6 +295,67 @@ export function AssessmentResults({ detail }) {
         ))}
       </section>
     </section>
+  );
+}
+
+// Kept as a compatibility export for callers that render the result block on
+// its own. AssessmentSurface uses the TrustHeader sections above directly.
+export function AssessmentResults({ detail, history = [] }) {
+  return (
+    <>
+      <AssessmentScorePanel detail={detail} history={history} />
+      <AssessmentPostureTiles detail={detail} />
+      <AssessmentDetails detail={detail} />
+    </>
+  );
+}
+
+function AssessmentFinding({ finding }) {
+  return (
+    <article
+      className="assessment-finding"
+      data-status={finding.status}
+      data-severity={finding.severity}
+      style={{
+        border:
+          finding.status === 'skipped'
+            ? '2px dashed currentColor'
+            : '1px solid currentColor',
+        borderRadius: '0.5rem',
+        padding: '1rem',
+        marginTop: '0.75rem',
+      }}
+    >
+      <StatusPill tone={statusTone(finding.status)}>
+        {finding.severity.toUpperCase()} · {statusLabel(finding.status)}
+      </StatusPill>
+      <h3>{finding.title}</h3>
+      {finding.status === 'skipped' ? (
+        <p role="note">
+          <strong>Skipped — not a pass.</strong> {finding.skipReason}
+        </p>
+      ) : null}
+      <div>
+        <strong>Remediation</strong>
+        <p>{finding.remediation}</p>
+        {finding.expected === null ? null : (
+          <p>
+            Target or record to publish: <code>{finding.expected}</code>
+          </p>
+        )}
+      </div>
+      {finding.observed === null ? null : (
+        <p>
+          <strong>Observed:</strong> {finding.observed}
+        </p>
+      )}
+      {finding.detail === null || finding.status === 'skipped' ? null : (
+        <p>{finding.detail}</p>
+      )}
+      <a href={`#${finding.catalogueAnchor}`}>
+        Read this check in the catalogue
+      </a>
+    </article>
   );
 }
 
@@ -308,6 +466,56 @@ export function SelectorHealth({ response }) {
   );
 }
 
+export function AssessmentTrend({ complianceTrend, onRangeChange }) {
+  return (
+    <section
+      className="panel assessment-trend-panel"
+      aria-labelledby="trend-heading"
+      style={{ marginTop: '2rem' }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: '1rem',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div>
+          <h2 id="trend-heading">
+            Aligned authentication, {complianceTrend.policyDomain}
+          </h2>
+          <p className="muted">
+            Last {complianceTrend.rangeDays} days · count-weighted
+          </p>
+        </div>
+        <p role="note">{complianceTrend.coverage.limitation}</p>
+      </div>
+      <ComplianceTrend
+        points={complianceTrend.points}
+        rangeDays={complianceTrend.rangeDays}
+        onRangeChange={onRangeChange}
+      />
+      <div
+        className="assessment-trend-legend"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+          marginTop: '0.75rem',
+          paddingTop: '0.75rem',
+          borderTop: '1px solid var(--color-border)',
+        }}
+      >
+        <span>Aligned pass rate</span>
+        <span>{trendEndpoints(complianceTrend.points)}</span>
+      </div>
+    </section>
+  );
+}
+
 function statusLabel(status) {
   switch (status) {
     case 'pass':
@@ -322,9 +530,68 @@ function statusLabel(status) {
       return 'Skipped';
     case 'error':
       return 'Error';
+    case 'not-assessed':
+      return 'Not assessed';
     default:
       return status;
   }
+}
+
+function statusTone(status) {
+  switch (status) {
+    case 'pass':
+      return 'success';
+    case 'warn':
+      return 'warn';
+    case 'info':
+      return 'info';
+    case 'fail':
+    case 'error':
+      return 'ember';
+    case 'skipped':
+    case 'not-assessed':
+    default:
+      return 'neutral';
+  }
+}
+
+function postureFindings(groups, tileId) {
+  return groups.flatMap((group) =>
+    group.findings.filter((finding) =>
+      tileId === 'mta-sts'
+        ? finding.checkId === 'tls-mta-sts'
+        : finding.category === tileId,
+    ),
+  );
+}
+
+function isPostureFinding(finding) {
+  return (
+    finding.category === 'spf' ||
+    finding.category === 'dkim' ||
+    finding.category === 'dmarc' ||
+    finding.checkId === 'tls-mta-sts'
+  );
+}
+
+function summarizeStatus(findings) {
+  if (findings.length === 0) return 'not-assessed';
+  return findings.reduce(
+    (current, finding) =>
+      STATUS_PRIORITY[finding.status] < STATUS_PRIORITY[current]
+        ? finding.status
+        : current,
+    findings[0].status,
+  );
+}
+
+function skippedWording(count) {
+  if (count === 0) return 'No checks were skipped.';
+  return `${count} ${count === 1 ? 'check was' : 'checks were'} skipped and excluded from both the numerator and the denominator.`;
+}
+
+function formatWeight(weight) {
+  return weight.toFixed(2);
 }
 
 function discoverySource(source, catalogueOperator) {
@@ -351,6 +618,20 @@ function formatEpoch(epoch) {
 
 function formatRate(rate) {
   return rate === null ? 'Not observed' : `${rate.toFixed(2)}%`;
+}
+
+function trendEndpoints(points) {
+  const reported = points.filter(
+    (point) => !point.gap && point.alignedPassRate !== null,
+  );
+  if (reported.length === 0) return 'No reported values';
+  const first = reported[0].alignedPassRate;
+  const last = reported[reported.length - 1].alignedPassRate;
+  return `${formatTrendRate(first)} → ${formatTrendRate(last)}`;
+}
+
+function formatTrendRate(rate) {
+  return rate === null ? 'Not available' : `${rate.toFixed(1)}%`;
 }
 
 function rotationLabel(stale) {

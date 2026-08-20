@@ -384,18 +384,21 @@ describe('reports feature views', () => {
     const report = projectFailureReport({
       id: 3,
       receivedAt: '2026-08-18T02:00:00.000Z',
+      feedbackType: 'auth-failure',
       sourceIp: '192.0.2.3',
-      authFailure: 'dmarc',
-      identityAlignment: ['dkim'],
-      originalMailFrom: {
-        state: 'redacted',
-        reason: 'Address minimised on ingest.',
-      },
-      originalRecipient: {
-        state: 'redacted',
-        reason: 'Recipient minimised on ingest.',
-      },
-      originalHeaders: { state: 'not-present' },
+      authFailure: ['dmarc'],
+      identityAlignment: 'dkim',
+      deliveryResult: 'delivered',
+      reportedDomain: 'example.invalid',
+      arrivalDate: '2026-08-18T01:59:00.000Z',
+      originalEnvelopeId: null,
+      originalMailFromDomain: 'sender.example.invalid',
+      originalRcptToDomain: 'recipient.example.invalid',
+      dkimDomain: 'example.invalid',
+      dkimSelector: 'selector-a',
+      dkimIdentityDomain: 'example.invalid',
+      spfDns: 'pass',
+      schemaGeneration: 'rfc9991',
       aggregateCorrelation: {
         state: 'matched',
         reportId: 14,
@@ -408,8 +411,42 @@ describe('reports feature views', () => {
     );
 
     expect(markup).toContain('Redacted');
-    expect(markup).toContain('Recipient minimised on ingest');
+    expect(markup).toContain('retained domain recipient.example.invalid');
+    expect(markup).toContain('Message content was discarded on receipt');
     expect(markup).toContain('Matched aggregate report 14');
+  });
+
+  it('omits the failure-reason separator when a legacy report has no reasons', () => {
+    const report = projectFailureReport({
+      id: 4,
+      receivedAt: '2026-08-18T02:00:00.000Z',
+      feedbackType: 'auth-failure',
+      sourceIp: '192.0.2.4',
+      authFailure: [],
+      identityAlignment: null,
+      deliveryResult: null,
+      reportedDomain: 'example.invalid',
+      arrivalDate: null,
+      originalEnvelopeId: null,
+      originalMailFromDomain: null,
+      originalRcptToDomain: null,
+      dkimDomain: null,
+      dkimSelector: null,
+      dkimIdentityDomain: null,
+      spfDns: null,
+      schemaGeneration: 'rfc9991',
+      aggregateCorrelation: {
+        state: 'not-found',
+        detail: 'No aggregate report matched this source and domain.',
+      },
+    });
+
+    const markup = renderToStaticMarkup(
+      createElement(FailureReportsView, { reports: [report] }),
+    );
+
+    expect(markup).toContain('<h3 id="failure-report-4">192.0.2.4</h3>');
+    expect(markup).not.toContain('192.0.2.4 ·');
   });
 });
 

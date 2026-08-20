@@ -1,10 +1,12 @@
 import { parseAlertRuleConfig } from '../alerting/engine';
 import { isValidAlertChannelTarget } from '../alerting/channel-target';
-import type {
-  AlertDeliveryAttempt,
-  AlertHistoryEntry,
-  AlertRepository,
-  AlertRuleRecord,
+import {
+  isCanonicalTimestamp,
+  validNewAttempt,
+  type AlertDeliveryAttempt,
+  type AlertHistoryEntry,
+  type AlertRepository,
+  type AlertRuleRecord,
 } from '../alerting/repository';
 import type { AlertSeverity } from '../shared/types';
 import type {
@@ -56,6 +58,86 @@ export function createD1AlertStoreDatabase(
         ),
       );
       return results.map((result) => result.results);
+    },
+  };
+}
+
+export function createAlertChannelTestAttemptStore(
+  database: AlertStoreDatabase,
+): {
+  appendAttempt(
+    tenantId: string,
+    attempt: AlertDeliveryAttempt,
+  ): Promise<AlertDeliveryAttempt>;
+} {
+  return {
+    async appendAttempt(tenantId, attempt) {
+      const tenant = requiredTenant(tenantId);
+      validNewAttempt(attempt);
+      if (attempt.eventId !== null || attempt.digestId !== null) {
+        throw new Error('alert test attempt is invalid');
+      }
+      const [attemptRows = [], channelRows = []] = await database.batch([
+        {
+          sql: `
+            INSERT INTO alert_delivery_attempt (
+              tenant_id, attempt_id, event_id, digest_id, channel_id,
+              attempt_number, at, outcome, status_code, detail
+            )
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (
+              SELECT 1
+              FROM alert_channel
+              WHERE tenant_id = ? AND channel_id = ?
+            )
+            RETURNING
+              tenant_id, attempt_id, event_id, digest_id, channel_id,
+              attempt_number, at, outcome, status_code, detail
+          `,
+          params: [
+            tenant,
+            attempt.attemptId,
+            attempt.eventId,
+            attempt.digestId,
+            attempt.channelId,
+            attempt.attemptNumber,
+            attempt.at,
+            attempt.outcome,
+            attempt.statusCode,
+            attempt.detail,
+            tenant,
+            attempt.channelId,
+          ],
+        },
+        {
+          sql: `
+            UPDATE alert_channel
+            SET
+              last_attempt_at = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
+                  THEN ?3
+                ELSE last_attempt_at
+              END,
+              last_outcome = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
+                  THEN ?4
+                ELSE last_outcome
+              END
+            WHERE tenant_id = ?1 AND channel_id = ?2
+            RETURNING tenant_id, channel_id
+          `,
+          params: [tenant, attempt.channelId, attempt.at, attempt.outcome],
+        },
+      ]);
+      if (attemptRows.length !== 1 || channelRows.length !== 1) {
+        throw new Error('alert test attempt could not update its channel');
+      }
+      assertTenantRow(
+        channelRows[0] ?? {},
+        tenant,
+        'alert channel test update',
+      );
+      return attemptFromRow(attemptRows[0] ?? {}, tenant);
     },
   };
 }
@@ -426,7 +508,7 @@ function publicChannelFromRow(
   if (
     (row.enabled !== 0 && row.enabled !== 1) ||
     typeof row.created_at !== 'string' ||
-    !nullableString(row.last_attempt_at) ||
+    !nullableCanonicalTimestamp(row.last_attempt_at) ||
     !nullableOutcome(row.last_outcome)
   ) {
     throw new Error('alert channel query returned an invalid row');
@@ -630,6 +712,12 @@ function nullablePositiveInteger(value: unknown): value is number | null {
 
 function nullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
+}
+
+function nullableCanonicalTimestamp(value: unknown): value is string | null {
+  return (
+    value === null || (typeof value === 'string' && isCanonicalTimestamp(value))
+  );
 }
 
 function nullableOutcome(value: unknown): value is AlertAttemptOutcome | null {

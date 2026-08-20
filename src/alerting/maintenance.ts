@@ -104,6 +104,7 @@ export interface AlertEventChannelDelivery {
   deliver(
     channelId: string,
     event: AlertDispatchRequest,
+    identity: { readonly eventId: number },
   ): Promise<AlertDeliveryResult>;
 }
 
@@ -185,7 +186,13 @@ export class AlertMaintenanceProcessor {
           }
         }
         const result = await safeDeliver(() =>
-          this.#eventDelivery.deliver(obligation.channelId, obligation.request),
+          this.#eventDelivery.deliver(
+            obligation.channelId,
+            obligation.request,
+            {
+              eventId: obligation.eventId,
+            },
+          ),
         );
         await this.#store.appendAttempt(tenantId, {
           attemptId: this.#id(),
@@ -520,6 +527,7 @@ export function createD1AlertMaintenanceStore(
     },
     async appendAttempt(tenantId, attempt) {
       const tenant = requiredTenant(tenantId);
+      const at = validTimestamp(attempt.at, 'alert attempt time');
       const queries: AlertQuery[] = [
         {
           sql: `
@@ -535,11 +543,29 @@ export function createD1AlertMaintenanceStore(
             attempt.digestId,
             attempt.channelId,
             attempt.attemptNumber,
-            attempt.at,
+            at,
             attempt.outcome,
             attempt.statusCode,
             attempt.detail,
           ],
+        },
+        {
+          sql: `
+            UPDATE alert_channel
+            SET
+              last_attempt_at = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
+                  THEN ?3
+                ELSE last_attempt_at
+              END,
+              last_outcome = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
+                  THEN ?4
+                ELSE last_outcome
+              END
+            WHERE tenant_id = ?1 AND channel_id = ?2
+          `,
+          params: [tenant, attempt.channelId, at, attempt.outcome],
         },
       ];
       if (attempt.eventId !== null) {
@@ -565,7 +591,7 @@ export function createD1AlertMaintenanceStore(
             attempt.channelId,
             attempt.attemptNumber,
             attempt.outcome,
-            attempt.at,
+            at,
           ],
         });
       }
@@ -871,7 +897,11 @@ function requiredValue(value: string, name: string): string {
 }
 
 function validTimestamp(value: string, name: string): string {
-  if (!Number.isFinite(Date.parse(value)))
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(value) ||
+    !Number.isFinite(Date.parse(value)) ||
+    new Date(value).toISOString() !== value
+  )
     throw new Error(`${name} is invalid`);
   return value;
 }

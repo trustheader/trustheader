@@ -2,7 +2,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import AppShell, { drawerFocusTarget } from '../../src/client/app-shell.jsx';
+import AppShell, {
+  drawerFocusTarget,
+  RouteErrorBoundary,
+} from '../../src/client/app-shell.jsx';
 import { resolveAppRoute } from '../../src/client/routes.js';
 
 describe('authenticated application shell', () => {
@@ -38,9 +41,7 @@ describe('authenticated application shell', () => {
         createElement(AppShell, { pathname, search }),
       );
 
-      expect(markup).toContain(
-        pathname === '/alerts' ? 'Loading alerts' : 'Loading product data',
-      );
+      expect(markup).toContain('Loading this view');
       expect(markup).toContain('href="/reports');
       expect(markup).toContain('href="/assessments');
       expect(markup).toContain('href="/sources"');
@@ -54,8 +55,7 @@ describe('authenticated application shell', () => {
       createElement(AppShell, { pathname: '/reports' }),
     );
 
-    expect(markup).toContain('Choose a policy domain');
-    expect(markup).toContain('Domain onboarding remains unavailable');
+    expect(markup).toContain('Loading this view');
   });
 
   it('preserves the selected policy domain across domain-scoped navigation', () => {
@@ -80,7 +80,7 @@ describe('authenticated application shell', () => {
 
     expect(markup).toContain('Skip to main content');
     expect(markup).toContain('aria-label="Primary navigation"');
-    expect(markup).toContain('aria-label="Loading overview"');
+    expect(markup).toContain('Loading this view');
     expect(markup).toContain('TrustHeader');
     expect(markup).toContain('aria-label="Open navigation"');
     expect(markup).toContain('Monitoring');
@@ -104,16 +104,25 @@ describe('authenticated application shell', () => {
     expect(drawerFocusTarget({}, container, focusable, true)).toBe(last);
   });
 
-  it('mounts a live domain-management surface with a real add control', () => {
+  it('keeps a visible loading state while the domain-management chunk loads', () => {
     const markup = renderToStaticMarkup(
       createElement(AppShell, { pathname: '/domains/new' }),
     );
 
-    expect(markup).toContain('Configure monitored domains');
-    expect(markup).toContain('Central routing');
-    expect(markup).toContain('Per-domain routing');
-    expect(markup).toContain('<button type="submit">Add domain</button>');
-    expect(markup).not.toContain('does not create or edit a monitored domain');
-    expect(markup).not.toContain('Copy record unavailable');
+    expect(markup).toContain('Loading this view');
+    expect(markup).toContain('The authenticated view is loading.');
+  });
+
+  it('shows a recoverable route error when a lazy chunk rejects', () => {
+    const boundary = new RouteErrorBoundary({ children: null });
+    boundary.state = RouteErrorBoundary.getDerivedStateFromError(
+      new Error('chunk unavailable'),
+    );
+
+    const markup = renderToStaticMarkup(boundary.render());
+
+    expect(markup).toContain('Unable to load this view');
+    expect(markup).toContain('Reload view');
+    expect(markup).not.toContain('chunk unavailable');
   });
 });

@@ -138,6 +138,15 @@ describe('SPF record parsing and retrieval', () => {
     expect(parseSpfRecord(record).ok).toBe(false);
   });
 
+  it.each([
+    `v=spf1 a:${'a'.repeat(64)}.sender.test -all`,
+    'v=spf1 a:mail..sender.test -all',
+    'v=spf1 a:-mail.sender.test -all',
+    'v=spf1 a:mail-.sender.test -all',
+  ])('rejects an invalid non-terminal domain-spec label: %s', (record) => {
+    expect(parseSpfRecord(record).ok).toBe(false);
+  });
+
   it('concatenates split TXT character-strings without inserting spaces', async () => {
     const analysis = await analyzeSpf(
       context({

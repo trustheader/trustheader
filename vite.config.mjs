@@ -3,6 +3,21 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 export default defineConfig(({ mode }) => ({
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'echarts',
+              test: /node_modules[\\/]echarts[\\/]/,
+              maxSize: 250 * 1024,
+            },
+          ],
+        },
+      },
+    },
+  },
   plugins:
     mode === 'test'
       ? []

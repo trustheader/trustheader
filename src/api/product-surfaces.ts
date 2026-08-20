@@ -1,10 +1,12 @@
 import { createCheckCatalogue } from '../assessment/catalogue';
 import { assessmentRegistry } from '../assessment/index';
 import type {
+  FailureReportsRepository,
   ReportBrowserQuery,
   ReportEvidenceRepository,
   ReportsFeatureRepository,
 } from '../features/reports/models';
+import { FAILURE_REPORT_PRIVACY_NOTICE } from '../storage/failure-retention';
 import { buildAlignmentBreakdown } from '../features/reports/projections';
 import type {
   AssessmentFeatureRepository,
@@ -44,6 +46,7 @@ export interface ProductSurfaceDependencies {
   readonly accessVerification: AccessVerificationOptions;
   readonly tenantId: string;
   readonly reportSurfaces?: ReportsFeatureRepository;
+  readonly failureReports?: FailureReportsRepository;
   readonly reportEvidence?: ReportEvidenceRepository;
   readonly assessmentSurfaces?: AssessmentFeatureRepository;
   readonly sourceSurfaces?: SourceDatabase;
@@ -62,8 +65,13 @@ export async function handleReportSurface(
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
   if (request.method !== 'GET') return methodNotAllowed();
-  if (request.body !== null || dependencies.reportSurfaces === undefined) {
-    return dependencies.reportSurfaces === undefined
+  if (
+    request.body !== null ||
+    dependencies.reportSurfaces === undefined ||
+    dependencies.failureReports === undefined
+  ) {
+    return dependencies.reportSurfaces === undefined ||
+      dependencies.failureReports === undefined
       ? configurationError()
       : invalidRequest();
   }
@@ -91,6 +99,11 @@ export async function handleReportSurface(
         requiredTenantId(dependencies.tenantId),
         query.limit,
       );
+    const failureReports = await dependencies.failureReports.listFailureReports(
+      requiredTenantId(dependencies.tenantId),
+      query.policyDomain,
+      query.limit,
+    );
     return apiSuccess({
       policyDomain: query.policyDomain,
       sourceVolume: {
@@ -103,6 +116,8 @@ export async function handleReportSurface(
       alignment: buildAlignmentBreakdown(alignmentRows),
       reports,
       triageItems,
+      failureReports,
+      failureReportPrivacy: FAILURE_REPORT_PRIVACY_NOTICE,
     });
   } catch {
     return internalError();
