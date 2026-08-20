@@ -11,7 +11,30 @@ export interface IngestMessage {
   receivedAt: string;
   rawSize: number;
   sha256: string;
+  recipientIdentity?: IngestRecipientIdentity;
 }
+
+export type IngestRecipientIdentity =
+  | {
+      kind: 'central-token';
+      reportToken: string;
+      recipientDomain: string;
+    }
+  | {
+      kind: 'per-zone-domain';
+      reportToken: null;
+      recipientDomain: string;
+    };
+
+export type IngestAddressDirectoryResult =
+  | {
+      status: 'resolved';
+      tenantId: string;
+      policyDomain: string;
+      ingestMode: 'central' | 'per-zone';
+    }
+  | { status: 'unknown' | 'inactive' | 'removed' | 'ambiguous' }
+  | { status: 'unavailable'; detail: string };
 
 export type SchemaGeneration = 'rfc7489' | 'rfc9990' | 'rfc9991' | 'rfc8460';
 
@@ -28,6 +51,8 @@ export interface ParseResult<T> {
   warnings: ParseWarning[];
   error: string | null;
 }
+
+export type ParsedWarning = ParseWarning;
 
 export type AssessmentContext = unknown;
 
@@ -85,6 +110,69 @@ export interface SelectorEvidence {
   discoveredBy: SelectorDiscoverySource;
 }
 
+export type ReportEvidence = RecordedReportEvidence | UnrecordedReportEvidence;
+
+export interface RecordedReportEvidence {
+  evidenceRecorded: true;
+  reportId: number;
+  objectKey: string;
+  receivedAt: string;
+  rawSize: number;
+  sha256: string;
+  detectedFormat: ReportType;
+  schemaGeneration: string;
+  warnings: readonly ParsedWarning[];
+  authenticity: ReportAuthenticity;
+}
+
+export interface UnrecordedReportEvidence {
+  evidenceRecorded: false;
+  reportId: number;
+  objectKey: string;
+  receivedAt: string;
+  detectedFormat: ReportType;
+  schemaGeneration: string;
+  reason: 'predates-evidence-capture';
+  rawSize: null;
+  sha256: null;
+  warnings: null;
+  authenticity: null;
+}
+
+export interface ReportAuthenticity {
+  envelopeFrom: string;
+  spfAligned: boolean | null;
+  dkimAligned: boolean | null;
+  assessedAt: string | null;
+  detail: string | null;
+  provenance: ReportAuthenticationProvenance | null;
+  confidenceScore: number | null;
+  flagged: boolean | null;
+  excludedFromAnalyticsByDefault: boolean | null;
+  reasons: readonly ReportAuthenticityReason[] | null;
+  override: ReportAuthenticityOverride | null;
+}
+
+export interface ReportAuthenticationProvenance {
+  source: 'email-routing-activity' | 'operator-upload';
+  sourceEventId: string | null;
+  observedAt: string;
+}
+
+export interface ReportAuthenticityReason {
+  code: string;
+  signal: 'supporting' | 'concerning' | 'unknown';
+  detail: string;
+}
+
+export interface ReportAuthenticityOverride {
+  decision: 'include' | 'exclude';
+  reason: string;
+  actor: string;
+  at: string;
+  replayState: 'not-required' | 'pending' | 'completed' | 'failed';
+}
+
 export interface FailureReportRecord {
   reportId: number;
   feedbackType: string;
@@ -120,6 +208,93 @@ export type LeaseKind =
 
 export type RunOutcome = 'complete' | 'partial' | 'failed';
 export type AlertSeverity = 'critical' | 'warn' | 'info';
+export type AlertDeliveryMode = 'immediate' | 'digest';
+export type AlertChannelKind = 'webhook' | 'email' | 'slack' | 'teams';
+export type AlertAttemptOutcome =
+  'delivered' | 'retryable-failure' | 'permanent-failure';
+export type AlertEventDeliveryState =
+  'pending' | 'delivered' | 'digested' | 'failed';
+export type AlertChannelObligationState =
+  'pending' | 'delivered' | 'permanently-failed' | 'exhausted';
+export type AlertDigestState =
+  'open' | 'pending' | 'delivered' | 'failed';
+
+export interface AlertSuppression {
+  startsAt: string;
+  endsAt: string;
+  domains?: readonly string[];
+}
+
+export interface AlertRuleConfigV1 {
+  configVersion: 1;
+  delivery: AlertDeliveryMode;
+  scope: 'all' | readonly string[];
+  channelIds: readonly string[];
+  threshold: number;
+  evaluationIntervalSeconds: number;
+  dedupeWindowSeconds: number;
+  baselineWindowDays: number | null;
+  comparisonWindowDays: number | null;
+  suppressions: readonly AlertSuppression[];
+  parameters: Readonly<Record<string, string | number | boolean>>;
+}
+
+export interface AlertChannelRecord {
+  channelId: string;
+  kind: AlertChannelKind;
+  enabled: boolean;
+  target: string;
+  targetPreview: string;
+  createdAt: string;
+  lastAttemptAt: string | null;
+  lastOutcome: AlertAttemptOutcome | null;
+}
+
+export interface AlertDeliveryAttempt {
+  attemptId: string;
+  eventId: number | null;
+  digestId: string | null;
+  channelId: string;
+  attemptNumber: number;
+  at: string;
+  outcome: AlertAttemptOutcome;
+  statusCode: number | null;
+  detail: string | null;
+}
+
+export interface AlertChannelObligation {
+  eventId: number;
+  channelId: string;
+  state: AlertChannelObligationState;
+  attemptCount: number;
+  resolvedAt: string | null;
+}
+
+export interface AlertHistoryEntry {
+  eventId: number;
+  ruleId: number;
+  ruleType: string;
+  eventKey: string | null;
+  policyDomain: string | null;
+  eventType: string;
+  severity: AlertSeverity;
+  detail: string | null;
+  createdAt: string;
+  deliveryState: AlertEventDeliveryState;
+  obligations: readonly AlertChannelObligation[];
+  attempts: readonly AlertDeliveryAttempt[];
+}
+
+export interface AlertDigestRecord {
+  digestId: string;
+  channelId: string;
+  periodStart: string;
+  periodEnd: string | null;
+  eventIds: readonly number[];
+  state: AlertDigestState;
+  attemptCount: number;
+  attempts: readonly AlertDeliveryAttempt[];
+}
 
 export interface LeaseResult {
   acquired: boolean;
