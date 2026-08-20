@@ -3,11 +3,10 @@ import {
   INGEST_METRICS,
   INGEST_SPANS,
   OBSERVABILITY_STACK,
-  TELEMETRY_SERVICE_NAME,
+  WORKER_SCRIPT_NAMES,
 } from './telemetry';
 import {
   groupedMetricCountQuery,
-  LOKI_STREAM_SELECTOR,
   metricCountQuery,
   metricNamesLogPipeline,
 } from './queries';
@@ -39,7 +38,16 @@ export interface DiagnosticsDashboardDefinition {
   readonly panels: readonly DiagnosticsPanel[];
 }
 
-const pipelineMetricQuery = `sum by (metric_name) (count_over_time(${LOKI_STREAM_SELECTOR} | json | service_name=${JSON.stringify(TELEMETRY_SERVICE_NAME)} | event=${JSON.stringify(INGEST_METRIC_EVENT)} [$__interval]))`;
+const telemetryScripts = `${WORKER_SCRIPT_NAMES.ingest}|${WORKER_SCRIPT_NAMES.processor}`;
+
+function pipelineMetricQuery(
+  range: '$__interval' | '$__range',
+  subject?: 'reporter_key' | 'domain_key',
+): string {
+  const groups =
+    subject === undefined ? 'metric_name' : `metric_name, ${subject}`;
+  return `sum by (${groups}) (count_over_time({service_name=~${JSON.stringify(telemetryScripts)}} | json | event=${JSON.stringify(INGEST_METRIC_EVENT)} [${range}]))`;
+}
 
 export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
   stack: OBSERVABILITY_STACK,
@@ -102,7 +110,7 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: 'Pipeline throughput',
       type: 'timeseries',
       datasource: 'logs',
-      query: pipelineMetricQuery,
+      query: pipelineMetricQuery('$__interval'),
       unit: '{report}',
       description: 'The five bounded ingest counters over time.',
     },
@@ -124,40 +132,30 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: 'Throughput by reporter key',
       type: 'table',
       datasource: 'logs',
-      query: groupedMetricCountQuery(
-        INGEST_METRICS.received.name,
-        'reporter_key',
-        '$__range',
-        { stage: 'email' },
-      ),
+      query: pipelineMetricQuery('$__range', 'reporter_key'),
       unit: '{report}',
       description:
-        'Opaque reporter keys only; source addresses are never emitted.',
+        'All five counters by a stable pseudonymous envelope-sender key; source addresses are never emitted.',
     },
     {
       id: 9,
       title: 'Throughput by domain key',
       type: 'table',
       datasource: 'logs',
-      query: groupedMetricCountQuery(
-        INGEST_METRICS.received.name,
-        'domain_key',
-        '$__range',
-        { stage: 'email' },
-      ),
+      query: pipelineMetricQuery('$__range', 'domain_key'),
       unit: '{report}',
       description:
-        'Opaque monitored-domain keys only; real domains are never emitted.',
+        'All five counters by the report-recipient key that maps to one monitored-domain ingest identity.',
     },
     {
       id: 10,
       title: 'Receipt-to-storage traces',
       type: 'table',
       datasource: 'traces',
-      query: `{ span.ingest.correlation_id != nil && (name = ${JSON.stringify(INGEST_SPANS.emailReceipt)} || name = ${JSON.stringify(INGEST_SPANS.queuePublish)} || name = ${JSON.stringify(INGEST_SPANS.queueProcess)} || name = ${JSON.stringify(INGEST_SPANS.storage)}) }`,
+      query: `{ (resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)} || resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}) && span.ingest.correlation_id != nil && (name = ${JSON.stringify(INGEST_SPANS.emailReceipt)} || name = ${JSON.stringify(INGEST_SPANS.queuePublish)} || name = ${JSON.stringify(INGEST_SPANS.queueProcess)}) }`,
       unit: 'none',
       description:
-        'TraceQL lookup for the same opaque correlation ID across email, queue and storage spans.',
+        'TraceQL lookup for the same opaque correlation ID across email receipt, queue publish and queue-consumer spans.',
     },
     {
       id: 11,

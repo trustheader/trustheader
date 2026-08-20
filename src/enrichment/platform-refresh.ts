@@ -34,6 +34,7 @@ export interface PlatformSpfDatasetEntry {
   readonly name: string;
   readonly category: PlatformCategory;
   readonly spfInclude: string | null;
+  readonly guidanceUrl: string | null;
   readonly verifiedAtRuntime: true;
   readonly expansion: PlatformSpfExpansion;
 }
@@ -272,6 +273,7 @@ async function buildCandidateAsync(
       name: seed.name,
       category: seed.category,
       spfInclude: seed.spfInclude,
+      guidanceUrl: seed.guidanceUrl,
       verifiedAtRuntime: true,
       expansion,
     });
@@ -333,6 +335,9 @@ function parseEntry(value: unknown): PlatformSpfDatasetEntry {
     typeof value.name !== 'string' ||
     !isCategory(value.category) ||
     (value.spfInclude !== null && typeof value.spfInclude !== 'string') ||
+    (value.guidanceUrl !== undefined &&
+      value.guidanceUrl !== null &&
+      typeof value.guidanceUrl !== 'string') ||
     value.verifiedAtRuntime !== true
   ) {
     throw new Error('A platform SPF dataset entry has invalid metadata.');
@@ -343,6 +348,8 @@ function parseEntry(value: unknown): PlatformSpfDatasetEntry {
     name: value.name,
     category: value.category,
     spfInclude: value.spfInclude,
+    // Additive compatibility for already-promoted v1 snapshots.
+    guidanceUrl: value.guidanceUrl ?? null,
     verifiedAtRuntime: true,
     expansion,
   };
@@ -421,6 +428,7 @@ function validateEntry(entry: PlatformSpfDatasetEntry): void {
     entry.name.trim() === '' ||
     !isCategory(entry.category) ||
     (entry.spfInclude !== null && !isDomain(entry.spfInclude)) ||
+    (entry.guidanceUrl !== null && !isCanonicalHttpsUrl(entry.guidanceUrl)) ||
     entry.expansion.platformKey !== entry.key ||
     !isTimestamp(entry.expansion.refreshedAt) ||
     entry.expansion.truncated.length > 0 ||
@@ -471,12 +479,29 @@ function isValidSeed(seed: PlatformSeed): boolean {
     seed.name.trim() !== '' &&
     isCategory(seed.category) &&
     (seed.spfInclude === null || isDomain(seed.spfInclude)) &&
+    (seed.guidanceUrl === null || isCanonicalHttpsUrl(seed.guidanceUrl)) &&
     infrastructureRanges === 'excluded' &&
     (publishedRangeScope === 'none' ||
       publishedRangeScope === 'email-egress') &&
     seed.sourceMetadata.licence.trim() !== '' &&
     seed.sourceMetadata.licenceCompatible
   );
+}
+
+function isCanonicalHttpsUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.hash === '' &&
+      parsed.hostname !== '' &&
+      parsed.toString() === value
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isCategory(value: unknown): value is PlatformCategory {

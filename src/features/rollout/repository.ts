@@ -288,9 +288,7 @@ export function buildRolloutRemediationEvidence(
                 : Object.freeze({
                     platformKey: platform.key,
                     platformName: platform.name,
-                    // The promoted dataset has no official-guidance field.
-                    // Keep the distinction explicit instead of inventing a URL.
-                    guidanceUrl: null,
+                    guidanceUrl: platform.guidanceUrl,
                     spfInclude: platform.spfInclude,
                     snapshotRefreshedAt: platformDataset.refreshedAt,
                     verifiedAtRuntime: platform.verifiedAtRuntime,

@@ -382,6 +382,11 @@ export interface MonitoredDomainRow extends TenantScopedRow {
   ingest_mode: string;
   report_token: string;
   is_active: 0 | 1;
+  /**
+   * Operator assertion introduced by migration 0019. Missing and null both
+   * mean that sending intent has not been established.
+   */
+  intentionally_non_sending?: 0 | 1 | null;
 }
 
 export interface ReportRow extends TenantScopedRow {

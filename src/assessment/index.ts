@@ -8,6 +8,7 @@ import dmarcPolicy from './checks/dmarc/record';
 import dnssecAlgorithm from './checks/dnssec/algorithm';
 import dnssecChainBroken from './checks/dnssec/chain-broken';
 import dnssecRecords from './checks/dnssec/records';
+import hygieneBlocklist from './checks/blocklist/assessment';
 import hygieneBulkSender from './checks/hygiene/bulk-sender';
 import mxHygiene from './checks/mx/hygiene';
 import mxNull from './checks/mx/null';
@@ -21,6 +22,7 @@ import tlsReporting from './checks/tlsrpt/record';
 import { createCheckRegistry } from './registry';
 
 export const assessmentRegistry = createCheckRegistry({
+  './checks/blocklist/assessment': { default: hygieneBlocklist },
   './checks/bimi/certificate': { default: bimiCertificate },
   './checks/bimi/record': { default: bimiRecordLogo },
   './checks/dmarc/discovery': { default: dmarcOrganisationalDomain },

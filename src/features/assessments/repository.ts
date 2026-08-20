@@ -6,6 +6,10 @@ import type {
 } from '../../api/repository';
 import type { ComplianceTrendRow } from '../../analytics/compliance-trend';
 import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
+import type {
+  SelectorDiscoveryClaim,
+  SelectorSnapshotInput,
+} from './selector-health';
 
 export interface SelectorPassRateBucketRow {
   readonly tenantId: string;
@@ -37,6 +41,14 @@ export interface AssessmentFeatureRepository {
     tenantId: string,
     query: AssessmentFeatureRangeQuery,
   ): Promise<readonly SelectorPassRateBucketRow[]>;
+  readonly listSelectorSnapshotHistory?: (
+    tenantId: string,
+    policyDomain: string,
+  ) => Promise<readonly SelectorSnapshotInput[]>;
+  readonly listSelectorDiscoveryClaims?: (
+    tenantId: string,
+    policyDomain: string,
+  ) => Promise<readonly SelectorDiscoveryClaim[]>;
   listComplianceTrendRows(
     tenantId: string,
     query: AssessmentFeatureRangeQuery,
@@ -126,6 +138,62 @@ const complianceTrendSql = `
   ORDER BY bucket_date, evaluated.aligned_outcome
 `;
 
+const SELECTOR_SNAPSHOT_HISTORY_LIMIT = 12;
+
+const selectorSnapshotHistorySql = `
+  WITH selected_snapshots AS (
+    SELECT
+      snapshot.tenant_id,
+      snapshot.id AS snapshot_id,
+      snapshot.observed_at,
+      lower(record.selector_key) AS selector_key,
+      ROW_NUMBER() OVER (
+        PARTITION BY lower(record.selector_key)
+        ORDER BY snapshot.observed_at DESC, snapshot.id DESC
+      ) AS history_rank
+    FROM domain_dns_snapshot AS snapshot
+    INNER JOIN domain_dns_snapshot_record AS record
+      ON record.tenant_id = snapshot.tenant_id
+     AND record.snapshot_id = snapshot.id
+    WHERE snapshot.tenant_id = ?
+      AND snapshot.domain = ?
+      AND record.record_kind = 'dkim'
+      AND record.record_type = 'TXT'
+      AND trim(record.selector_key) <> ''
+    GROUP BY
+      snapshot.tenant_id, snapshot.id, snapshot.observed_at,
+      lower(record.selector_key)
+  )
+  SELECT
+    snapshot.tenant_id,
+    snapshot.id AS snapshot_id,
+    snapshot.observed_at,
+    record.selector_key,
+    record.state,
+    record.answer_index,
+    record.value
+  FROM selected_snapshots AS selected
+  INNER JOIN domain_dns_snapshot AS snapshot
+    ON snapshot.tenant_id = selected.tenant_id
+   AND snapshot.id = selected.snapshot_id
+  INNER JOIN domain_dns_snapshot_record AS record
+    ON record.tenant_id = snapshot.tenant_id
+   AND record.snapshot_id = snapshot.id
+  WHERE selected.history_rank <= ?
+    AND record.record_kind = 'dkim'
+    AND record.record_type = 'TXT'
+    AND lower(record.selector_key) = selected.selector_key
+  ORDER BY lower(record.selector_key), snapshot.observed_at, snapshot.id,
+           record.answer_index
+`;
+
+const selectorDiscoveryClaimsSql = `
+  SELECT tenant_id, selector, discovered_by
+  FROM dkim_selector_provenance
+  WHERE tenant_id = ? AND policy_domain = ?
+  ORDER BY lower(selector)
+`;
+
 export function createAssessmentFeatureRepository(
   assessments: ApiAssessmentRepository,
   database: TenantDatabase,
@@ -150,6 +218,31 @@ export function createAssessmentFeatureRepository(
       ).all();
       return Object.freeze(
         result.results.map((row) => selectorBucketFromRow(row, scopedTenantId)),
+      );
+    },
+    async listSelectorSnapshotHistory(tenantId, policyDomain) {
+      const scopedTenantId = requiredTenantId(tenantId);
+      const domain = requiredPolicyDomain(policyDomain);
+      const result = await prepareTenantQuery(
+        database,
+        scopedTenantId,
+        selectorSnapshotHistorySql,
+        domain,
+        SELECTOR_SNAPSHOT_HISTORY_LIMIT,
+      ).all();
+      return snapshotHistoryFromRows(result.results, scopedTenantId);
+    },
+    async listSelectorDiscoveryClaims(tenantId, policyDomain) {
+      const scopedTenantId = requiredTenantId(tenantId);
+      const domain = requiredPolicyDomain(policyDomain);
+      const result = await prepareTenantQuery(
+        database,
+        scopedTenantId,
+        selectorDiscoveryClaimsSql,
+        domain,
+      ).all();
+      return Object.freeze(
+        result.results.map((row) => discoveryClaimFromRow(row, scopedTenantId)),
       );
     },
     async listComplianceTrendRows(tenantId, query) {
@@ -202,6 +295,95 @@ function validRangeQuery(
     throw new Error('Assessment feature range query is invalid');
   }
   return { ...query, policyDomain };
+}
+
+function requiredPolicyDomain(value: string): string {
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  if (normalized === '') throw new Error('policyDomain is required');
+  return normalized;
+}
+
+function snapshotHistoryFromRows(
+  rows: readonly unknown[],
+  tenantId: string,
+): readonly SelectorSnapshotInput[] {
+  const snapshots = new Map<
+    string,
+    {
+      selector: string;
+      observedAt: string;
+      state: 'present' | 'absent' | 'unresolved';
+      answers: string[];
+      answerIndexes: number[];
+    }
+  >();
+  for (const value of rows) {
+    const row = tenantRecord(value, tenantId, 'Selector snapshot');
+    const snapshotId = nonEmptyString(row, 'snapshot_id');
+    const selector = nonEmptyString(row, 'selector_key').trim().toLowerCase();
+    const observedAt = nonEmptyString(row, 'observed_at');
+    if (Number.isNaN(Date.parse(observedAt))) {
+      throw new Error('Selector snapshot timestamp is invalid');
+    }
+    const state = stringState(row, 'state');
+    const answerIndex = nonNegativeIntegerField(row, 'answer_index');
+    const key = `${selector}\u0000${observedAt}\u0000${snapshotId}`;
+    const current = snapshots.get(key) ?? {
+      selector,
+      observedAt,
+      state,
+      answers: [],
+      answerIndexes: [],
+    };
+    if (current.state !== state) {
+      throw new Error('Selector snapshot contains incompatible states');
+    }
+    if (current.answerIndexes.includes(answerIndex)) {
+      throw new Error('Selector snapshot contains duplicate answer indexes');
+    }
+    current.answerIndexes.push(answerIndex);
+    if (state === 'present') {
+      current.answers.push(nonEmptyString(row, 'value'));
+    } else if (nullableStringField(row, 'value') !== null) {
+      throw new Error('Non-present selector snapshot contains an answer');
+    }
+    snapshots.set(key, current);
+  }
+  return Object.freeze(
+    [...snapshots.values()]
+      .sort(
+        (left, right) =>
+          left.selector.localeCompare(right.selector) ||
+          left.observedAt.localeCompare(right.observedAt),
+      )
+      .map((snapshot) =>
+        Object.freeze({
+          selector: snapshot.selector,
+          observedAt: snapshot.observedAt,
+          state: snapshot.state,
+          answers: Object.freeze(snapshot.answers),
+        }),
+      ),
+  );
+}
+
+function discoveryClaimFromRow(
+  value: unknown,
+  tenantId: string,
+): SelectorDiscoveryClaim {
+  const row = tenantRecord(value, tenantId, 'Selector provenance');
+  const discoveredBy = nonEmptyString(row, 'discovered_by');
+  if (
+    discoveredBy !== 'catalogue' &&
+    discoveredBy !== 'operator' &&
+    discoveredBy !== 'observed-in-report'
+  ) {
+    throw new Error('Selector discovery provenance is invalid');
+  }
+  return Object.freeze({
+    selector: nonEmptyString(row, 'selector').trim().toLowerCase(),
+    discoveredBy,
+  });
 }
 
 function selectorBucketFromRow(
@@ -257,6 +439,53 @@ function trendRowFromRow(value: unknown, tenantId: string): ComplianceTrendRow {
     messageCount: value.message_count,
     sampleInterval: 1,
   });
+}
+
+function tenantRecord(
+  value: unknown,
+  tenantId: string,
+  context: string,
+): Record<string, unknown> {
+  if (!isRecord(value) || value.tenant_id !== tenantId) {
+    throw new Error(`${context} query crossed its tenant boundary`);
+  }
+  return value;
+}
+
+function nonEmptyString(row: Record<string, unknown>, field: string): string {
+  const value = row[field];
+  if (!isNonEmptyString(value)) throw new Error(`${field} is invalid`);
+  return value;
+}
+
+function nullableStringField(
+  row: Record<string, unknown>,
+  field: string,
+): string | null {
+  const value = row[field];
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new Error(`${field} is invalid`);
+  return value;
+}
+
+function nonNegativeIntegerField(
+  row: Record<string, unknown>,
+  field: string,
+): number {
+  const value = row[field];
+  if (!isNonNegativeInteger(value)) throw new Error(`${field} is invalid`);
+  return value;
+}
+
+function stringState(
+  row: Record<string, unknown>,
+  field: string,
+): 'present' | 'absent' | 'unresolved' {
+  const value = nonEmptyString(row, field);
+  if (value !== 'present' && value !== 'absent' && value !== 'unresolved') {
+    throw new Error(`${field} is invalid`);
+  }
+  return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -142,6 +142,68 @@ describe('selector health projection', () => {
       keyStrength: { keyType: 'future', bits: 256, label: 'FUTURE 256-bit' },
     });
   });
+
+  it('keeps an assessment posture over a present snapshot and falls back to its complete key data', () => {
+    const response = projectSelectorHealth(
+      'example.invalid',
+      [],
+      [
+        {
+          ...missingSelectorAssessment(),
+          key: { status: 'valid', keyType: 'rsa', bits: 2048 },
+        },
+      ],
+      [],
+      [
+        {
+          selector: 'active',
+          state: 'present',
+          answerCount: 1,
+          observedAt: '2026-08-18T00:00:00.000Z',
+          keyType: null,
+          keyBits: null,
+          isRevoked: false,
+          isTestMode: false,
+          flags: [],
+          firstObservedAt: '2026-08-18T00:00:00.000Z',
+          lastChangedAt: null,
+          discoveredBy: 'observed-in-report',
+        },
+      ],
+    );
+
+    expect(response.selectors[0]).toMatchObject({
+      dnsState: 'missing',
+      keyStrength: { keyType: 'rsa', bits: 2048, label: 'RSA 2048-bit' },
+    });
+  });
+
+  it('does not invent a catalogue probe for snapshot evidence with no provenance', () => {
+    const response = projectSelectorHealth(
+      'example.invalid',
+      [],
+      [],
+      [],
+      [
+        {
+          selector: 'unattributed',
+          state: 'absent',
+          answerCount: 0,
+          observedAt: '2026-08-18T00:00:00.000Z',
+          keyType: null,
+          keyBits: null,
+          isRevoked: false,
+          isTestMode: false,
+          flags: [],
+          firstObservedAt: null,
+          lastChangedAt: null,
+          discoveredBy: undefined as never,
+        },
+      ],
+    );
+
+    expect(response.selectors[0]?.discoverySources).toEqual([]);
+  });
 });
 
 describe('compliance trend projection', () => {

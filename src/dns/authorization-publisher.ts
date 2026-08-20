@@ -104,9 +104,35 @@ export function createAuthorizationPublisher(
           );
         }
         const createBody: { success?: unknown } = await createResponse.json();
-        return createBody.success === true
+        if (createBody.success !== true) {
+          return failed('DNS record creation was rejected');
+        }
+
+        const readBackResponse = await doFetch(listUrl, {
+          headers,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        if (!readBackResponse.ok) {
+          return failed(
+            `DNS record read-back returned ${String(readBackResponse.status)}`,
+          );
+        }
+        const readBackBody: CloudflareListResponse =
+          await readBackResponse.json();
+        if (
+          readBackBody.success !== true ||
+          !Array.isArray(readBackBody.result)
+        ) {
+          return failed('DNS record read-back was rejected');
+        }
+        const verified = (readBackBody.result as CloudflareDnsRecord[]).some(
+          (record) =>
+            typeof record.content === 'string' &&
+            unquote(record.content) === unquote(value),
+        );
+        return verified
           ? { status: 'created' }
-          : failed('DNS record creation was rejected');
+          : failed('DNS record creation could not be verified');
       } catch {
         return failed('The DNS provider could not be reached');
       }

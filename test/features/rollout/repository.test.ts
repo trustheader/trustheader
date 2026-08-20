@@ -238,6 +238,8 @@ describe('rollout repository', () => {
               name: 'Fictional Mail',
               category: 'originating-platform',
               spfInclude: '_spf.example.invalid',
+              guidanceUrl:
+                'https://docs.example.invalid/authentication-guidance',
               verifiedAtRuntime: true,
               expansion: {
                 platformKey: 'fictional-mail',
@@ -259,7 +261,7 @@ describe('rollout repository', () => {
         platform: {
           platformKey: 'fictional-mail',
           platformName: 'Fictional Mail',
-          guidanceUrl: null,
+          guidanceUrl: 'https://docs.example.invalid/authentication-guidance',
           spfInclude: '_spf.example.invalid',
           snapshotRefreshedAt: '2026-08-19T00:00:00.000Z',
           verifiedAtRuntime: true,

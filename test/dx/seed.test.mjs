@@ -1,6 +1,6 @@
 /* global URL */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,10 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migration = readFileSync(
-  join(repositoryRoot, 'migrations', '0001_initial.sql'),
-  'utf8',
-);
+const migrationsDirectory = join(repositoryRoot, 'migrations');
 const seed = readFileSync(
   join(repositoryRoot, 'test', 'fixtures', 'dx', 'seed.sql'),
   'utf8',
@@ -22,6 +19,7 @@ function counts(database) {
     [
       'tenant',
       'monitored_domain',
+      'ingest_address',
       'report',
       'dmarc_row',
       'dmarc_auth_dkim',
@@ -47,7 +45,13 @@ describe('local seed fixture', () => {
     const database = new DatabaseSync(':memory:');
 
     try {
-      database.exec(migration);
+      for (const migration of readdirSync(migrationsDirectory)
+        .filter((name) => name.endsWith('.sql'))
+        .sort()) {
+        database.exec(
+          readFileSync(join(migrationsDirectory, migration), 'utf8'),
+        );
+      }
       database.exec(seed);
       const firstCounts = counts(database);
       database.exec(seed);
@@ -60,6 +64,27 @@ describe('local seed fixture', () => {
           )
           .get().domain,
       ).toBe('example.invalid');
+      expect(
+        database
+          .prepare(
+            `SELECT ingest_mode, address_kind, state
+             FROM ingest_address
+             WHERE tenant_id = 'default' AND policy_domain = 'example.invalid'`,
+          )
+          .get(),
+      ).toEqual({
+        ingest_mode: 'central',
+        address_kind: 'central-token',
+        state: 'active',
+      });
+      expect(
+        database
+          .prepare(
+            `SELECT outcome FROM assessment_run
+             WHERE tenant_id = 'default' AND id = 9201`,
+          )
+          .get(),
+      ).toEqual({ outcome: 'complete' });
       expect(seed).not.toMatch(/tenant_id\s*=\s*['"]demo['"]/i);
       expect(seed).not.toMatch(/@(?:gmail|outlook|yahoo)\./i);
       expect(seed).not.toMatch(/\b(?:account|zone|tenant)-[0-9a-f]{8,}\b/i);

@@ -21,8 +21,12 @@ describe('local Worker configuration', () => {
   it('declares common local resources plus processor-only reference data', () => {
     const configs = workerNames.map(readJsonc);
 
-    for (const config of configs) {
-      expect(config.main).toMatch(/^\.\.\/\.\.\/\.\.\/src\/workers\//);
+    for (const [index, config] of configs.entries()) {
+      if (index === 0) {
+        expect(config.main).toBe('../local-app.ts');
+      } else {
+        expect(config.main).toMatch(/^\.\.\/\.\.\/\.\.\/src\/workers\//);
+      }
       expect(config.d1_databases).toEqual([
         expect.objectContaining({
           binding: 'DB',

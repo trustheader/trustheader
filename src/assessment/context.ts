@@ -21,6 +21,9 @@ export interface AssessmentExecutionContext {
   readonly knownDkimSelectors?: readonly string[];
   readonly dkimSelectorObservations?: readonly DkimSelectorObservation[];
   readonly observedSourceIps?: readonly string[];
+  /** Deployment-owned opt-in blocklist configuration. */
+  readonly blocklistEnabled?: boolean;
+  readonly blocklistKey?: string;
   readonly reportingDomain?: string;
   readonly publicSuffixIndex?: PublicSuffixIndex;
 }
@@ -51,6 +54,8 @@ export function narrowAssessmentContext(
     knownDkimSelectors,
     dkimSelectorObservations,
     observedSourceIps,
+    blocklistEnabled,
+    blocklistKey,
     reportingDomain,
     publicSuffixIndex,
   } = value;
@@ -76,6 +81,8 @@ export function narrowAssessmentContext(
     (observedSourceIps !== undefined &&
       (!Array.isArray(observedSourceIps) ||
         !observedSourceIps.every(isIpAddress))) ||
+    (blocklistEnabled !== undefined && typeof blocklistEnabled !== 'boolean') ||
+    (blocklistKey !== undefined && typeof blocklistKey !== 'string') ||
     (reportingDomain !== undefined && !isDomain(reportingDomain)) ||
     (publicSuffixIndex !== undefined && !isPublicSuffixIndex(publicSuffixIndex))
   ) {
@@ -122,6 +129,8 @@ export function narrowAssessmentContext(
     ...(observedSourceIps === undefined
       ? {}
       : { observedSourceIps: Object.freeze([...observedSourceIps]) }),
+    ...(blocklistEnabled === undefined ? {} : { blocklistEnabled }),
+    ...(blocklistKey === undefined ? {} : { blocklistKey }),
     ...(reportingDomain === undefined ? {} : { reportingDomain }),
     ...(publicSuffixIndex === undefined ? {} : { publicSuffixIndex }),
   });

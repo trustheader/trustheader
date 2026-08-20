@@ -9,7 +9,7 @@ export {
   OBSERVABILITY_STACK,
   opaqueSubjectKey,
   TELEMETRY_SCHEMA,
-  TELEMETRY_SERVICE_NAME,
+  WORKER_SCRIPT_NAMES,
   type IngestMetricInput,
   type IngestMetricKey,
   type IngestMetricName,
@@ -24,6 +24,7 @@ export {
   type TelemetrySink,
   type WorkerSpan,
   type WorkerTracing,
+  type WorkerScriptName,
 } from './telemetry';
 export {
   GRAFANA_DATASOURCE_REFS,
@@ -47,10 +48,11 @@ export {
 export {
   allIngestMetricNames,
   groupedMetricCountQuery,
-  LOKI_STREAM_SELECTOR,
+  LOKI_STREAM_SELECTORS,
   metricCountQuery,
   metricLogPipeline,
   metricNamesLogPipeline,
+  TEMPO_WORKER_QUERIES,
   type MetricQueryFilters,
   type QueryRange,
 } from './queries';

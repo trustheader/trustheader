@@ -1,7 +1,7 @@
 {
   "$schema": "../../../node_modules/wrangler/config-schema.json",
   "name": "dmarc-reporties-app-local",
-  "main": "../../../src/workers/app.ts",
+  "main": "../local-app.ts",
   "compatibility_date": "2026-08-17",
   "workers_dev": false,
   "assets": {
@@ -39,8 +39,10 @@
   },
   "vars": {
     "ACCESS_TEAM_DOMAIN": "https://local.cloudflareaccess.com",
-    "ACCESS_POLICY_AUD": "0000000000000000000000000000000000000000000000000000000000000000",
+    "ACCESS_POLICY_AUD": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "DEFAULT_TENANT_ID": "default",
+    "LOCAL_ACCESS_ASSERTION": "synthetic-local-assertion",
+    "REPORTING_DOMAIN": "reports.example.invalid",
     "DETAIL_RETENTION_DAYS": "730",
     "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
     "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",

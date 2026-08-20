@@ -491,7 +491,7 @@ function unavailableAuthenticationEvidence(): TrustedAuthenticationEvidence {
     senderAuthentication: 'unknown',
     spfAligned: null,
     dkimAligned: null,
-    reasonCode: 'email-routing-activity-unavailable',
+    reasonCode: 'email-routing-receipt-unavailable',
   };
 }
 
@@ -501,10 +501,7 @@ function assessmentWithProvenanceReason(
   >['assessment'],
   evidence: TrustedAuthenticationEvidence,
 ): ReturnType<typeof assessReportAuthenticityFromHistory>['assessment'] {
-  if (
-    evidence.senderAuthentication !== 'unknown' ||
-    evidence.reasonCode === 'email-routing-activity-matched'
-  ) {
+  if (evidence.senderAuthentication !== 'unknown') {
     return assessment;
   }
   const [senderReason, ...remainingReasons] = assessment.reasons;
@@ -526,16 +523,14 @@ function provenanceReasonDetail(
   code: TrustedAuthenticationEvidence['reasonCode'],
 ): string {
   switch (code) {
-    case 'email-routing-activity-absent':
-      return 'No exact platform activity match was available for the received envelope.';
-    case 'email-routing-activity-ambiguous':
-      return 'More than one platform activity record matched the received envelope.';
-    case 'email-routing-activity-unavailable':
-      return 'The trusted platform activity source remained unavailable after retry exhaustion.';
+    case 'email-routing-receipt':
+      return 'Email Routing supplied the trusted receipt envelope, but no per-mechanism authentication result.';
+    case 'email-routing-receipt-unavailable':
+      return 'Trusted receipt provenance was unavailable, so sender authentication remains unknown.';
     case 'operator-upload':
       return 'The report was uploaded by an operator, so message authentication is unavailable.';
     case 'email-routing-activity-matched':
-      return 'The trusted platform activity record did not contain a mechanism result.';
+      return 'A trusted platform activity record supplied the sender-authentication result.';
   }
 }
 

@@ -13,13 +13,15 @@ export const PLATFORM_SEEDS: readonly PlatformSeed[] = Object.freeze([
     name: 'Google Workspace',
     category: 'originating-platform',
     spfInclude: '_spf.google.com',
+    guidanceUrl:
+      'https://knowledge.workspace.google.com/admin/security/set-up-dkim',
     confidence: 'candidate',
     publishedRangeSource: null,
     generalInfrastructureRanges: 'excluded',
     sourceMetadata: Object.freeze({
       licence: 'AGPL-3.0-only',
       licenceCompatible: true,
-      note: 'Project-authored factual seed; runtime DNS expansion is the verification source.',
+      note: 'Project-authored factual seed; runtime DNS expansion verifies SPF. Official authentication guidance verified at https://knowledge.workspace.google.com/admin/security/set-up-dkim.',
     }),
   }),
   Object.freeze({
@@ -27,13 +29,15 @@ export const PLATFORM_SEEDS: readonly PlatformSeed[] = Object.freeze([
     name: 'Microsoft 365',
     category: 'originating-platform',
     spfInclude: 'spf.protection.outlook.com',
+    guidanceUrl:
+      'https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure',
     confidence: 'candidate',
     publishedRangeSource: null,
     generalInfrastructureRanges: 'excluded',
     sourceMetadata: Object.freeze({
       licence: 'AGPL-3.0-only',
       licenceCompatible: true,
-      note: 'Project-authored factual seed; runtime DNS expansion is the verification source.',
+      note: 'Project-authored factual seed; runtime DNS expansion verifies SPF. Official authentication guidance verified at https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure.',
     }),
   }),
   Object.freeze({
@@ -41,6 +45,7 @@ export const PLATFORM_SEEDS: readonly PlatformSeed[] = Object.freeze([
     name: 'Postmark',
     category: 'originating-platform',
     spfInclude: null,
+    guidanceUrl: null,
     confidence: 'candidate',
     publishedRangeSource: null,
     generalInfrastructureRanges: 'excluded',
@@ -55,6 +60,7 @@ export const PLATFORM_SEEDS: readonly PlatformSeed[] = Object.freeze([
     name: 'Mimecast',
     category: 'security-gateway',
     spfInclude: '_netblocks.mimecast.com',
+    guidanceUrl: null,
     confidence: 'candidate',
     publishedRangeSource: null,
     generalInfrastructureRanges: 'excluded',

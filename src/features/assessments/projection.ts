@@ -15,6 +15,7 @@ import {
 import { scoreFindings } from '../../assessment/scoring';
 import type { Finding } from '../../shared/types';
 import type { SelectorPassRateBucketRow } from './repository';
+import type { SelectorSnapshotEvidence } from './selector-health';
 import type {
   AssessmentCatalogueView,
   AssessmentDetailView,
@@ -151,6 +152,7 @@ export function projectSelectorHealth(
   rows: readonly SelectorPassRateBucketRow[],
   assessments: readonly SelectorAssessmentInput[] = [],
   catalogueHits: readonly DkimSelectorSweepHit[] = [],
+  snapshotEvidence: readonly SelectorSnapshotEvidence[] = [],
 ): SelectorHealthResponse {
   const domain = requiredDomain(policyDomain);
   const bySelector = new Map<string, MutableSelector>();
@@ -196,6 +198,21 @@ export function projectSelectorHealth(
     selectorState(bySelector, selector).discoverySources.add('catalogue-probe');
   }
 
+  const evidenceBySelector = new Map<string, SelectorSnapshotEvidence>();
+  for (const evidence of snapshotEvidence) {
+    const selector = requiredSelector(evidence.selector);
+    evidenceBySelector.set(selector, evidence);
+    const state = selectorState(bySelector, selector);
+    const discoveredBy: unknown = evidence.discoveredBy;
+    if (discoveredBy === 'observed-in-report') {
+      state.discoverySources.add('report-observed');
+    } else if (discoveredBy === 'operator') {
+      state.discoverySources.add('operator');
+    } else if (discoveredBy === 'catalogue') {
+      state.discoverySources.add('catalogue-probe');
+    }
+  }
+
   const selectors = [...bySelector.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([selector, state]) =>
@@ -205,6 +222,7 @@ export function projectSelectorHealth(
         state,
         assessmentsBySelector.get(selector),
         catalogueHitsBySelector.get(selector),
+        evidenceBySelector.get(selector),
       ),
     );
 
@@ -355,6 +373,7 @@ function selectorHealthItem(
   state: MutableSelector,
   assessment: SelectorAssessmentInput | undefined,
   catalogueHit: DkimSelectorSweepHit | undefined,
+  evidence: SelectorSnapshotEvidence | undefined,
 ): SelectorHealthItem {
   const passRateHistory = Object.freeze(
     [...state.history.entries()]
@@ -368,7 +387,11 @@ function selectorHealthItem(
         } satisfies SelectorPassRatePoint),
       ),
   );
+  const snapshotState = selectorDnsState(evidence);
   const dnsState: SelectorDnsState =
+    (snapshotState !== null && snapshotState !== 'present'
+      ? snapshotState
+      : null) ??
     assessment?.posture ??
     (catalogueHit === undefined ? 'not-assessed' : 'present');
   return Object.freeze({
@@ -384,8 +407,9 @@ function selectorHealthItem(
     passRate: rate(state),
     passRateHistory,
     dnsState,
-    dnsRecordMissing: dnsState === 'missing',
-    keyStrength: keyStrength(assessment),
+    dnsRecordMissing: dnsState === 'missing' || dnsState === 'absent',
+    snapshotEvidence: evidence ?? null,
+    keyStrength: keyStrength(assessment, evidence),
     rotationStale: assessment?.stale ?? null,
     detail:
       assessment?.detail ??
@@ -396,21 +420,50 @@ function selectorHealthItem(
   });
 }
 
+function selectorDnsState(
+  evidence: SelectorSnapshotEvidence | undefined,
+): SelectorDnsState | null {
+  if (evidence === undefined) return null;
+  if (evidence.state === 'absent') return 'absent';
+  if (evidence.state === 'unresolved') return 'unresolved';
+  if (evidence.state === 'ambiguous') return 'ambiguous';
+  return evidence.isRevoked === true ? 'revoked' : 'present';
+}
+
 function keyStrength(
   assessment: SelectorAssessmentInput | undefined,
+  evidence: SelectorSnapshotEvidence | undefined,
 ): SelectorKeyStrength {
-  const key = assessment?.key;
-  if (key?.status !== 'valid' || key.bits === null) {
+  if (
+    evidence?.keyType !== null &&
+    evidence?.keyType !== undefined &&
+    evidence.keyBits !== null
+  ) {
     return Object.freeze({
-      keyType: key?.keyType ?? null,
-      bits: null,
+      keyType: evidence.keyType,
+      bits: evidence.keyBits,
+      label: `${keyTypeLabel(evidence.keyType)} ${String(evidence.keyBits)}-bit`,
+    });
+  }
+  const key = assessment?.key;
+  if (key?.status === 'valid' && key.bits !== null) {
+    return Object.freeze({
+      keyType: key.keyType,
+      bits: key.bits,
+      label: `${keyTypeLabel(key.keyType)} ${String(key.bits)}-bit`,
+    });
+  }
+  if (evidence !== undefined) {
+    return Object.freeze({
+      keyType: evidence.keyType,
+      bits: evidence.keyBits,
       label: 'Not available',
     });
   }
   return Object.freeze({
-    keyType: key.keyType,
-    bits: key.bits,
-    label: `${keyTypeLabel(key.keyType)} ${String(key.bits)}-bit`,
+    keyType: key?.keyType ?? null,
+    bits: null,
+    label: 'Not available',
   });
 }
 

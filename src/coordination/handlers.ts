@@ -70,6 +70,8 @@ export interface LeaseHandlerEnvironment {
   readonly DNS_RESOLVER_PRIMARY: string;
   readonly DNS_RESOLVER_SECONDARY: string;
   readonly REPORTING_DOMAIN: string;
+  readonly BLOCKLIST_ENABLED?: string;
+  readonly BLOCKLIST_DQS_KEY?: string;
 }
 
 interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
@@ -270,6 +272,10 @@ function isDailyDigestRun(now: Date): boolean {
   return now.getUTCHours() >= 3;
 }
 
+function isEnabledConfig(value: string | undefined): boolean {
+  return value?.trim().toLowerCase() === 'true';
+}
+
 function createAssessmentHandler(
   env: LeaseHandlerEnvironment,
 ): LeaseKindHandler {
@@ -347,6 +353,10 @@ function createAssessmentHandler(
           resolver,
           fetcher,
           reportingDomain: env.REPORTING_DOMAIN,
+          blocklistEnabled: isEnabledConfig(env.BLOCKLIST_ENABLED),
+          ...(env.BLOCKLIST_DQS_KEY === undefined
+            ? {}
+            : { blocklistKey: env.BLOCKLIST_DQS_KEY }),
           ...assessmentInputs,
         });
         if (deadline.signal.aborted) {

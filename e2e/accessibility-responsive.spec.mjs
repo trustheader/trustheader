@@ -43,6 +43,16 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
         screen: 'alerts',
         heading: 'Alerts & notifications',
       },
+      {
+        path: '/rollout',
+        screen: 'rollout',
+        heading: 'Rollout & enforcement',
+      },
+      {
+        path: '/diagnostics',
+        screen: 'diagnostics',
+        heading: 'Diagnostics',
+      },
     ];
 
     for (const surface of surfaces) {

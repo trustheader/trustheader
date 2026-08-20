@@ -6,9 +6,103 @@ import recordCheck, {
   normalizeDomain,
   parseDmarcRecord,
   policyStrength,
+  writeDmarcRecord,
 } from '../../../../src/assessment/checks/dmarc/record';
 
 describe('DMARC record parsing', () => {
+  it('writes and reads every RFC 9989 tag without adding failure reporting by default', () => {
+    expect(writeDmarcRecord({ p: 'none' })).toBe('v=DMARC1; p=none');
+
+    const value = writeDmarcRecord({
+      p: 'reject',
+      t: 'n',
+      psd: 'u',
+      np: 'reject',
+      sp: 'quarantine',
+      adkim: 's',
+      aspf: 'r',
+      rua: ['mailto:aggregate@reports.example'],
+      ruf: ['mailto:failure@reports.example'],
+      fo: ['1', 'd', 's'],
+      unknownTags: [{ name: 'future', value: 'opaque value' }],
+    });
+    const parsed = parseDmarcRecord(value);
+
+    expect(parsed.valid).toBe(true);
+    expect(parsed.tags).toMatchObject({
+      p: 'reject',
+      t: 'n',
+      psd: 'u',
+      np: 'reject',
+      sp: 'quarantine',
+      adkim: 's',
+      aspf: 'r',
+      fo: ['1', 'd', 's'],
+    });
+    expect(parsed.tags.rua?.map(({ uri }) => uri)).toEqual([
+      'mailto:aggregate@reports.example',
+    ]);
+    expect(parsed.tags.ruf?.map(({ uri }) => uri)).toEqual([
+      'mailto:failure@reports.example',
+    ]);
+    expect(parsed.unknownTags).toEqual({ future: 'opaque value' });
+  });
+
+  it.each([
+    { fo: ['0'] },
+    { fo: ['1'] },
+    { fo: ['d'] },
+    { fo: ['s'] },
+    { fo: ['0', 'd'] },
+    { fo: ['d', '0', 's'] },
+    { fo: ['1', 's', 'd'] },
+  ] as const)('writes configurable RFC 9989 fo values: $fo', ({ fo }) => {
+    const value = writeDmarcRecord({
+      p: 'reject',
+      ruf: ['mailto:failure@reports.example'],
+      fo,
+    });
+
+    expect(parseDmarcRecord(value).tags.fo).toEqual(fo);
+  });
+
+  it('rejects conflicting failure options and does not invent a ruf destination', () => {
+    expect(() => writeDmarcRecord({ p: 'reject', fo: ['0', '1'] })).toThrow(
+      /failure options/u,
+    );
+    expect(writeDmarcRecord({ p: 'reject', fo: ['d'] })).not.toContain('ruf=');
+  });
+
+  it('treats omitted p as the RFC 9989 default even without rua', () => {
+    const parsed = parseDmarcRecord('v=DMARC1; adkim=s');
+
+    expect(parsed.valid).toBe(true);
+    expect(parsed.effectivePolicy).toBe('none');
+  });
+
+  it('accepts a case-insensitive v tag name but keeps the DMARC1 value case-sensitive', () => {
+    expect(parseDmarcRecord('V=DMARC1; p=reject').valid).toBe(true);
+    expect(parseDmarcRecord('v=dmarc1; p=reject').valid).toBe(false);
+    expect(assessDmarcRecords(['V=DMARC1; p=reject']).status).toBe('valid');
+  });
+
+  it('normalizes RFC 9989 literal values whose ABNF is case-insensitive', () => {
+    const parsed = parseDmarcRecord(
+      'V=DMARC1; P=REJECT; SP=QUARANTINE; NP=NONE; PSD=U; ADKIM=S; ASPF=R; T=N; RUF=mailto:failure@reports.example; FO=D:1',
+    );
+
+    expect(parsed.valid).toBe(true);
+    expect(parsed.tags).toMatchObject({
+      p: 'reject',
+      sp: 'quarantine',
+      np: 'none',
+      psd: 'u',
+      adkim: 's',
+      aspf: 'r',
+      t: 'n',
+      fo: ['d', '1'],
+    });
+  });
   it('parses every current-generation tag and the obsolete URI size syntax', () => {
     const parsed = parseDmarcRecord(
       'v=DMARC1; p=reject; sp=quarantine; np=none; psd=n; adkim=s; aspf=r; t=n; fo=1:d:s; rua=mailto:aggregate@reports.example!10m; ruf=mailto:failure@reports.example',
@@ -87,7 +181,7 @@ describe('DMARC record parsing', () => {
     );
   });
 
-  it('distinguishes common records and applies current p=none fallback only with rua', () => {
+  it('distinguishes common records and applies the current p=none fallback with or without rua', () => {
     const withRua = parseDmarcRecord(
       'v=DMARC1; rua=mailto:aggregate@reports.example',
     );
@@ -96,8 +190,8 @@ describe('DMARC record parsing', () => {
     expect(withRua.generation).toBe('common');
     expect(withRua.valid).toBe(true);
     expect(withRua.effectivePolicy).toBe('none');
-    expect(withoutRua.valid).toBe(false);
-    expect(withoutRua.effectivePolicy).toBeNull();
+    expect(withoutRua.valid).toBe(true);
+    expect(withoutRua.effectivePolicy).toBe('none');
   });
 
   it('calculates both existing and non-existent subdomain fallback chains', () => {

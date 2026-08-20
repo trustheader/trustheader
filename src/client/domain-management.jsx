@@ -68,6 +68,11 @@ export function buildDomainMutationBody(
   if (requested.isActive !== currentDomain.isActive) {
     body.isActive = requested.isActive;
   }
+  if (
+    requested.intentionallyNonSending !== currentDomain.intentionallyNonSending
+  ) {
+    body.intentionallyNonSending = requested.intentionallyNonSending;
+  }
   if (preview) body.preview = true;
   if (acknowledgeAddressChange) body.acknowledgeAddressChange = true;
   return body;
@@ -76,7 +81,8 @@ export function buildDomainMutationBody(
 export function hasDomainChanges(currentDomain, requested) {
   return (
     requested.ingestMode !== currentDomain.ingestMode ||
-    requested.isActive !== currentDomain.isActive
+    requested.isActive !== currentDomain.isActive ||
+    requested.intentionallyNonSending !== currentDomain.intentionallyNonSending
   );
 }
 
@@ -93,6 +99,14 @@ export function canApplyDomainChange(
     preview !== undefined &&
     (!modeChanged || acknowledged)
   );
+}
+
+export function copyValueForRecord(record, verification) {
+  if (record.kind !== 'dmarc-policy') return record.value;
+  if (verification?.status === 'missing') return record.value;
+  return typeof verification?.suggestedValue === 'string'
+    ? verification.suggestedValue
+    : null;
 }
 
 export function IngestModeDisclosure({ domain, open, onDismiss }) {
@@ -527,6 +541,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
             domain: detail.domain,
             ingestMode: detail.ingestMode,
             isActive: detail.isActive,
+            intentionallyNonSending: detail.intentionallyNonSending,
             preview: null,
             acknowledged: false,
           };
@@ -541,6 +556,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
               domain: detail.domain,
               ingestMode: detail.ingestMode,
               isActive: detail.isActive,
+              intentionallyNonSending: detail.intentionallyNonSending,
               preview: null,
               acknowledged: false,
             };
@@ -569,6 +585,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
         domain,
         ingestMode: requested.ingestMode,
         isActive: requested.isActive,
+        intentionallyNonSending: requested.intentionallyNonSending,
         preview: data.change,
         acknowledged: false,
       });
@@ -898,6 +915,34 @@ function DomainDetail({
               </small>
             </span>
           </label>
+          <label htmlFor="edit-sending-intent">Sending intent</label>
+          <select
+            id="edit-sending-intent"
+            value={
+              editDraft.intentionallyNonSending === null
+                ? 'unknown'
+                : editDraft.intentionallyNonSending
+                  ? 'non-sending'
+                  : 'sending'
+            }
+            onChange={(event) =>
+              onEditChange(
+                'intentionallyNonSending',
+                event.target.value === 'unknown'
+                  ? null
+                  : event.target.value === 'non-sending',
+              )
+            }
+            disabled={busy}
+          >
+            <option value="unknown">Intent unknown</option>
+            <option value="sending">Intended to send mail</option>
+            <option value="non-sending">Intentionally non-sending</option>
+          </select>
+          <p className="muted">
+            This is an operator assertion. Unknown never means that the domain
+            sends mail.
+          </p>
           <Button
             type="button"
             intent="secondary"
@@ -920,6 +965,8 @@ function DomainDetail({
           ) : null}
         </section>
 
+        <DomainRecommendation recommendation={detail.recommendation} />
+
         <MtastsPreview key={detail.domain} state={mtastsPreview} />
 
         {verification === null ? null : (
@@ -935,6 +982,7 @@ function DomainDetail({
         <ol className="record-list">
           {detail.requiredRecords.map((record) => {
             const result = byName.get(record.name);
+            const copyValue = copyValueForRecord(record, result);
             return (
               <li key={record.name}>
                 <div className="record-heading">
@@ -972,7 +1020,14 @@ function DomainDetail({
                     </dd>
                   </div>
                 </dl>
-                <CopyButton value={record.value} name={record.name} />
+                {copyValue === null ? (
+                  <p className="muted">
+                    Correct or consolidate the published DMARC record before
+                    copying a merged value.
+                  </p>
+                ) : (
+                  <CopyButton value={copyValue} name={record.name} />
+                )}
                 {result?.detail ? (
                   <p className={`record-detail record-detail-${result.status}`}>
                     {result.detail}
@@ -999,11 +1054,29 @@ function DomainDetail({
           <section className="state-card state-problem">
             <h3>Still to publish</h3>
             <ul>
-              {verification.missingRecords.map((record) => (
-                <li key={record.name}>
-                  <code>{record.name}</code> — <code>{record.value}</code>
-                </li>
-              ))}
+              {verification.missingRecords.map((record) => {
+                const recordVerification = byName.get(record.name);
+                const copyValue = copyValueForRecord(
+                  record,
+                  recordVerification,
+                );
+                return (
+                  <li key={record.name}>
+                    <code>{record.name}</code> — <code>{record.value}</code>
+                    {recordVerification?.detail ? (
+                      <p>{recordVerification.detail}</p>
+                    ) : null}
+                    {copyValue === null ? (
+                      <p className="muted">
+                        Correct or consolidate the published DMARC record before
+                        copying a merged value.
+                      </p>
+                    ) : (
+                      <CopyButton value={copyValue} name={record.name} />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ) : null}
@@ -1026,6 +1099,49 @@ function DomainDetail({
         <p className="muted">{detail.removal.summary}</p>
       </section>
     </>
+  );
+}
+
+export function DomainRecommendation({ recommendation }) {
+  if (recommendation === null || recommendation === undefined) return null;
+  return (
+    <section
+      className="domain-recommendation"
+      aria-labelledby="domain-recommendation-heading"
+    >
+      <h3 id="domain-recommendation-heading">Policy recommendation</h3>
+      <h4>{recommendation.group.title}</h4>
+      <p>{recommendation.group.reason}</p>
+      <p
+        className={`notice notice-${recommendation.complete ? 'info' : 'warning'}`}
+      >
+        {recommendation.complete
+          ? 'The evidence needed for this recommendation is complete.'
+          : 'Recommendation evidence is incomplete. Review the unavailable evidence before publishing anything.'}
+      </p>
+      <ul className="record-list">
+        {recommendation.group.records.map((record) => (
+          <li key={record.id}>
+            <strong>
+              {record.type} {record.name}
+            </strong>
+            <p>{record.reason}</p>
+            <p className="muted">{record.risk.detail}</p>
+            {record.recommendedValue === null ? null : (
+              <>
+                <code>{record.recommendedValue}</code>
+                {recommendation.complete ? (
+                  <CopyButton
+                    value={record.recommendedValue}
+                    name={record.name}
+                  />
+                ) : null}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -4,6 +4,7 @@ import type {
   FindingStatus,
   RunOutcome,
 } from '../../shared/types';
+import type { SelectorSnapshotEvidence } from './selector-health';
 
 export type AssessmentFindingCategory = CheckCategory | 'unknown';
 export type AssessmentFindingSeverity = 'critical' | 'warn' | 'info';
@@ -81,7 +82,8 @@ export interface AssessmentDetailView {
   readonly catalogue: readonly AssessmentCatalogueView[];
 }
 
-export type SelectorDiscoverySource = 'report-observed' | 'catalogue-probe';
+export type SelectorDiscoverySource =
+  'report-observed' | 'catalogue-probe' | 'operator';
 
 export type SelectorDnsState =
   | 'pass'
@@ -93,6 +95,9 @@ export type SelectorDnsState =
   | 'invalid'
   | 'error'
   | 'present'
+  | 'absent'
+  | 'unresolved'
+  | 'ambiguous'
   | 'not-assessed';
 
 export interface SelectorAssessmentInput {
@@ -139,6 +144,7 @@ export interface SelectorHealthItem {
   readonly passRateHistory: readonly SelectorPassRatePoint[];
   readonly dnsState: SelectorDnsState;
   readonly dnsRecordMissing: boolean;
+  readonly snapshotEvidence: SelectorSnapshotEvidence | null;
   readonly keyStrength: SelectorKeyStrength;
   readonly rotationStale: boolean | null;
   readonly detail: string;

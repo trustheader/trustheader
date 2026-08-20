@@ -14,10 +14,8 @@ import {
   parseTlsRptReport,
 } from '../ingest/parse';
 import {
+  createEmailRoutingReceiptAuthenticationEvidence,
   createOperatorUploadAuthenticationEvidence,
-  resolveTrustedAuthenticationEvidence,
-  type EmailRoutingActivityLookup,
-  type InboundReportEnvelope,
   type TrustedAuthenticationEvidence,
 } from '../ingest/authenticity-provenance';
 import type { ObservedSource } from '../enrichment/observed-source';
@@ -75,13 +73,6 @@ export interface ArchivedReportProcessorOptions {
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
   readonly telemetry?: ArchivedReportProcessorTelemetry;
-  readonly emailRoutingActivity?: EmailRoutingActivitySource;
-  readonly maxProvenanceAttempts?: number;
-  readonly provenanceMatchWindowMs?: number;
-}
-
-export interface EmailRoutingActivitySource {
-  lookup(envelope: InboundReportEnvelope): Promise<EmailRoutingActivityLookup>;
 }
 
 export interface ArchivedReportProcessorTelemetry {
@@ -114,11 +105,8 @@ export function createArchivedReportProcessor(
         null;
       const resolveAuthenticationEvidence =
         (): Promise<TrustedAuthenticationEvidence> => {
-          authenticationEvidence ??= resolveMessageAuthenticationEvidence(
-            options,
-            message,
-            attempts,
-          );
+          authenticationEvidence ??=
+            resolveMessageAuthenticationEvidence(message);
           return authenticationEvidence;
         };
       const archived = await options.archive.get(message.r2Key);
@@ -660,40 +648,21 @@ export function createArchivedReportProcessor(
   };
 }
 
-async function resolveMessageAuthenticationEvidence(
-  options: ArchivedReportProcessorOptions,
+function resolveMessageAuthenticationEvidence(
   message: IngestMessage,
-  attempts: number,
 ): Promise<TrustedAuthenticationEvidence> {
   if (message.ingestOrigin === 'operator-upload') {
-    return createOperatorUploadAuthenticationEvidence(message.receivedAt);
+    return Promise.resolve(
+      createOperatorUploadAuthenticationEvidence(message.receivedAt),
+    );
   }
-  const lookup =
-    options.emailRoutingActivity === undefined
-      ? ({ status: 'unavailable' } as const)
-      : await options.emailRoutingActivity.lookup({
-          envelopeFrom: message.envelopeFrom,
-          envelopeTo: message.envelopeTo,
-          messageId: message.messageId,
-          receivedAt: message.receivedAt,
-        });
-  const maxAttempts = options.maxProvenanceAttempts ?? 5;
-  if (
-    options.emailRoutingActivity !== undefined &&
-    lookup.status === 'unavailable' &&
-    attempts < maxAttempts
-  ) {
-    throw new Error('trusted Email Routing activity is unavailable');
-  }
-  return resolveTrustedAuthenticationEvidence(
-    {
+  return Promise.resolve(
+    createEmailRoutingReceiptAuthenticationEvidence({
       envelopeFrom: message.envelopeFrom,
       envelopeTo: message.envelopeTo,
       messageId: message.messageId,
       receivedAt: message.receivedAt,
-    },
-    lookup,
-    options.provenanceMatchWindowMs ?? 60_000,
+    }),
   );
 }
 

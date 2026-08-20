@@ -246,6 +246,24 @@ describe('sending-platform SPF expansion', () => {
     expect(
       PLATFORM_SEEDS.find((seed) => seed.key === 'mimecast')?.spfInclude,
     ).toBe('_netblocks.mimecast.com');
+    expect(
+      PLATFORM_SEEDS.find((seed) => seed.key === 'google-workspace')
+        ?.guidanceUrl,
+    ).toBe('https://knowledge.workspace.google.com/admin/security/set-up-dkim');
+    expect(
+      PLATFORM_SEEDS.find((seed) => seed.key === 'microsoft-365')?.guidanceUrl,
+    ).toBe(
+      'https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure',
+    );
+    expect(
+      PLATFORM_SEEDS.find((seed) => seed.key === 'postmark')?.guidanceUrl,
+    ).toBeNull();
+    for (const seed of PLATFORM_SEEDS) {
+      if (seed.guidanceUrl !== null) {
+        expect(seed.sourceMetadata.note).toContain(seed.guidanceUrl);
+        expect(seed.sourceMetadata.licenceCompatible).toBe(true);
+      }
+    }
   });
 
   it('retains the last global snapshot when a daily refresh is truncated', async () => {
@@ -344,6 +362,7 @@ function seed(spfInclude: string | null): PlatformSeed {
     name: 'Test platform',
     category: 'originating-platform',
     spfInclude,
+    guidanceUrl: null,
     confidence: 'verified-at-runtime',
     publishedRangeSource: null,
     generalInfrastructureRanges: 'excluded',

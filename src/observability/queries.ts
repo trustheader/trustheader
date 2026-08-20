@@ -1,16 +1,26 @@
 import {
   INGEST_METRIC_EVENT,
   INGEST_METRICS,
-  TELEMETRY_SERVICE_NAME,
+  WORKER_SCRIPT_NAMES,
   type IngestMetricName,
   type IngestOutcome,
   type IngestStage,
 } from './telemetry';
 
-/** Loki requires at least one positive stream-label matcher. */
-export const LOKI_STREAM_SELECTOR = `{service_name=${JSON.stringify(
-  TELEMETRY_SERVICE_NAME,
-)}}` as const;
+/** Exact deployed script names; a project-wide selector is not a valid query. */
+export const LOKI_STREAM_SELECTORS = Object.freeze({
+  ingest: `{service_name=${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)}}`,
+  processor: `{service_name=${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}}`,
+  app: `{service_name=${JSON.stringify(WORKER_SCRIPT_NAMES.app)}}`,
+  public: `{service_name=${JSON.stringify(WORKER_SCRIPT_NAMES.public)}}`,
+} as const);
+
+export const TEMPO_WORKER_QUERIES = Object.freeze({
+  ingest: `{ resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)} }`,
+  processor: `{ resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.processor)} }`,
+  app: `{ resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.app)} }`,
+  public: `{ resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.public)} }`,
+} as const);
 
 export type QueryRange =
   | '$__interval'
@@ -26,6 +36,7 @@ export interface MetricQueryFilters {
   readonly outcome?: IngestOutcome;
   readonly domainKey?: string;
   readonly reporterKey?: string;
+  readonly worker?: 'ingest' | 'processor';
 }
 
 function quoted(value: string): string {
@@ -51,14 +62,18 @@ export function metricLogPipeline(
   metricName: IngestMetricName,
   filters: MetricQueryFilters = {},
 ): string {
+  const worker =
+    filters.worker ??
+    (metricName === INGEST_METRICS.received.name ? 'ingest' : 'processor');
   const filtersText = filterParts(filters)
     .map((filter) => ` | ${filter}`)
     .join('');
-  return `${LOKI_STREAM_SELECTOR} | json | service_name=${quoted(TELEMETRY_SERVICE_NAME)} | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=${quoted(metricName)}${filtersText}`;
+  return `${LOKI_STREAM_SELECTORS[worker]} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=${quoted(metricName)}${filtersText}`;
 }
 
 export function metricNamesLogPipeline(
   metricNames: readonly IngestMetricName[],
+  worker: 'ingest' | 'processor' = 'processor',
 ): string {
   if (metricNames.length === 0) {
     throw new Error('metric log pipeline requires at least one metric name');
@@ -67,7 +82,7 @@ export function metricNamesLogPipeline(
   const pattern = names
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
     .join('|');
-  return `${LOKI_STREAM_SELECTOR} | json | service_name=${quoted(TELEMETRY_SERVICE_NAME)} | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=~${quoted(`^(?:${pattern})$`)}`;
+  return `${LOKI_STREAM_SELECTORS[worker]} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=~${quoted(`^(?:${pattern})$`)}`;
 }
 
 export function metricCountQuery(

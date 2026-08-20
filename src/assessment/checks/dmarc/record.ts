@@ -5,6 +5,7 @@ import { lookupTxt } from './dns';
 
 export type DmarcPolicy = 'none' | 'quarantine' | 'reject';
 export type DmarcGeneration = 'current' | 'legacy' | 'common' | 'mixed';
+export type DmarcFailureOption = '0' | '1' | 'd' | 's';
 
 export interface DmarcReportingUri {
   readonly raw: string;
@@ -23,7 +24,7 @@ export interface DmarcTags {
   readonly aspf: 'r' | 's' | null;
   readonly pct: number | null;
   readonly t: 'y' | 'n' | null;
-  readonly fo: readonly string[] | null;
+  readonly fo: readonly DmarcFailureOption[] | null;
   readonly rua: readonly DmarcReportingUri[] | null;
   readonly ruf: readonly DmarcReportingUri[] | null;
   readonly rf: readonly string[] | null;
@@ -33,6 +34,22 @@ export interface DmarcTags {
 export interface DmarcTagEntry {
   readonly name: string;
   readonly value: string;
+  /** Original trimmed tag text, retained for merge-safe reconstruction. */
+  readonly raw?: string;
+}
+
+export interface WritableDmarcRecord {
+  readonly p?: DmarcPolicy;
+  readonly t?: 'y' | 'n';
+  readonly psd?: 'y' | 'n' | 'u';
+  readonly np?: DmarcPolicy;
+  readonly sp?: DmarcPolicy;
+  readonly adkim?: 'r' | 's';
+  readonly aspf?: 'r' | 's';
+  readonly rua?: readonly string[];
+  readonly ruf?: readonly string[];
+  readonly fo?: readonly DmarcFailureOption[];
+  readonly unknownTags?: readonly DmarcTagEntry[];
 }
 
 export interface ParsedDmarcRecord {
@@ -92,7 +109,8 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
   const segments = raw.split(';');
 
   for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index]?.trim() ?? '';
+    const rawSegment = segments[index] ?? '';
+    const segment = rawSegment.trim();
     if (segment === '') {
       if (index !== segments.length - 1) {
         errors.push('The record contains an empty tag.');
@@ -113,14 +131,17 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
       continue;
     }
     values.set(name, value);
-    orderedTags.push({ name, value });
+    // The merge-safe writer owns delimiter spacing, so discard only the
+    // segment's leading separator whitespace. Preserve spelling and trailing
+    // whitespace before the next semicolon verbatim.
+    orderedTags.push({ name, value, raw: rawSegment.trimStart() });
     if (!KNOWN_TAGS.has(name)) {
       unknownTags[name] = value;
     }
   }
 
   const firstTag = firstNonEmptySegment(segments);
-  if (firstTag === null || !/^v\s*=\s*DMARC1$/.test(firstTag)) {
+  if (firstTag === null || !/^[vV]\s*=\s*DMARC1$/u.test(firstTag)) {
     errors.push('The first tag must be v=DMARC1 with a case-sensitive value.');
   }
 
@@ -163,10 +184,6 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
   if (p === null) {
     if (generation === 'legacy') {
       errors.push('Legacy DMARC records require a valid p tag.');
-    } else if (rua === null || rua.length === 0) {
-      errors.push(
-        'A current record without a valid p tag requires a valid rua URI.',
-      );
     } else {
       warnings.push('The missing p tag defaults to none under RFC 9989.');
     }
@@ -195,7 +212,8 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
     );
   }
 
-  const effectivePolicy = p ?? (rua !== null && rua.length > 0 ? 'none' : null);
+  const effectivePolicy =
+    p ?? (!values.has('p') && generation !== 'legacy' ? 'none' : null);
   return Object.freeze({
     raw,
     tags: Object.freeze({
@@ -226,12 +244,72 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
   });
 }
 
+/**
+ * Writes the complete current RFC 9989 policy shape. Failure reporting is
+ * opt-in: neither ruf nor fo is added unless the caller supplies it.
+ */
+export function writeDmarcRecord(input: WritableDmarcRecord): string {
+  if (input.fo !== undefined && !validFailureOptions(input.fo)) {
+    throw new Error('DMARC failure options are invalid or conflicting.');
+  }
+  const entries: DmarcTagEntry[] = [];
+  append(entries, 'p', input.p);
+  append(entries, 't', input.t);
+  append(entries, 'psd', input.psd);
+  append(entries, 'np', input.np);
+  append(entries, 'sp', input.sp);
+  append(entries, 'adkim', input.adkim);
+  append(entries, 'aspf', input.aspf);
+  append(entries, 'rua', input.rua?.join(','));
+  append(entries, 'ruf', input.ruf?.join(','));
+  append(entries, 'fo', input.fo?.join(':'));
+
+  const names = new Set(entries.map(({ name }) => name));
+  for (const tag of input.unknownTags ?? []) {
+    const name = tag.name.toLowerCase();
+    if (
+      !/^[a-z]+$/u.test(name) ||
+      KNOWN_TAGS.has(name) ||
+      names.has(name) ||
+      !validTagValue(tag.value)
+    ) {
+      throw new Error('A DMARC future tag is invalid or duplicated.');
+    }
+    names.add(name);
+    entries.push({ name, value: tag.value });
+  }
+
+  const value = [
+    'v=DMARC1',
+    ...entries.map(({ name, value: tagValue }) => `${name}=${tagValue}`),
+  ].join('; ');
+  const parsed = parseDmarcRecord(value);
+  if (!parsed.valid) {
+    throw new Error(
+      `DMARC record configuration is invalid: ${parsed.errors.join(' ')}`,
+    );
+  }
+  return value;
+}
+
+function append(
+  entries: DmarcTagEntry[],
+  name: string,
+  value: string | undefined,
+): void {
+  if (value !== undefined) entries.push({ name, value });
+}
+
+function validTagValue(value: string): boolean {
+  return value.length > 0 && /^[\x20-\x3A\x3C-\x7E]+$/u.test(value);
+}
+
 export function assessDmarcRecords(
   rawRecords: readonly string[],
 ): DmarcRecordAssessment {
   const candidates = rawRecords
     .map((record) => record.trim())
-    .filter((record) => /^v\s*=\s*DMARC1(?:\s*;|$)/.test(record));
+    .filter((record) => /^[vV]\s*=\s*DMARC1(?:\s*;|$)/u.test(record));
 
   if (candidates.length === 0) {
     return Object.freeze({
@@ -292,7 +370,7 @@ export function policyStrength(policy: DmarcPolicy | null): number {
 export function isBasicDmarcRecord(raw: string): boolean {
   const segments = raw.split(';');
   const first = firstNonEmptySegment(segments);
-  if (first === null || !/^v\s*=\s*DMARC1$/.test(first)) return false;
+  if (first === null || !/^[vV]\s*=\s*DMARC1$/u.test(first)) return false;
   return segments.every((segment, index) => {
     const trimmed = segment.trim();
     return (
@@ -317,11 +395,12 @@ function parsePolicy(
 ): DmarcPolicy | null {
   const value = values.get(tag);
   if (value === undefined) return null;
-  if (!POLICY_VALUES.has(value as DmarcPolicy)) {
+  const normalized = value.toLowerCase();
+  if (!POLICY_VALUES.has(normalized as DmarcPolicy)) {
     errors.push(`Tag ${tag} has invalid policy value ${value}.`);
     return null;
   }
-  return value as DmarcPolicy;
+  return normalized as DmarcPolicy;
 }
 
 function parseEnum<const T extends string>(
@@ -332,11 +411,12 @@ function parseEnum<const T extends string>(
 ): T | null {
   const value = values.get(tag);
   if (value === undefined) return null;
-  if (!allowed.includes(value as T)) {
+  const normalized = value.toLowerCase();
+  if (!allowed.includes(normalized as T)) {
     errors.push(`Tag ${tag} has invalid value ${value}.`);
     return null;
   }
-  return value as T;
+  return normalized as T;
 }
 
 function parseInteger(
@@ -365,19 +445,26 @@ function parseInteger(
 function parseFailureOptions(
   value: string | undefined,
   errors: string[],
-): readonly string[] | null {
+): readonly DmarcFailureOption[] | null {
   if (value === undefined) return null;
-  const options = value.split(':');
-  const allowed = new Set(['0', '1', 'd', 's']);
-  if (
-    options.some((option) => !allowed.has(option)) ||
-    new Set(options).size !== options.length ||
-    (options.includes('0') && options.includes('1'))
-  ) {
+  const options = value.toLowerCase().split(':');
+  if (!validFailureOptions(options)) {
     errors.push('Tag fo contains invalid, duplicate, or conflicting options.');
     return null;
   }
   return Object.freeze(options);
+}
+
+function validFailureOptions(
+  options: readonly string[],
+): options is readonly DmarcFailureOption[] {
+  const allowed = new Set<DmarcFailureOption>(['0', '1', 'd', 's']);
+  return (
+    options.length > 0 &&
+    options.every((option) => allowed.has(option as DmarcFailureOption)) &&
+    new Set(options).size === options.length &&
+    !(options.includes('0') && options.includes('1'))
+  );
 }
 
 function parseLegacyFormats(

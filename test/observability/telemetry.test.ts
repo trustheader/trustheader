@@ -8,7 +8,7 @@ import {
   INGEST_METRIC_UNIT,
   opaqueSubjectKey,
   TELEMETRY_SCHEMA,
-  TELEMETRY_SERVICE_NAME,
+  WORKER_SCRIPT_NAMES,
   type IngestMetricRecord,
   type WorkerSpan,
 } from '../../src/observability';
@@ -108,7 +108,10 @@ describe('ingest telemetry metrics', () => {
     for (const record of records) {
       expect(record).toMatchObject({
         schema: TELEMETRY_SCHEMA,
-        service_name: TELEMETRY_SERVICE_NAME,
+        service_name:
+          record.worker === 'ingest'
+            ? WORKER_SCRIPT_NAMES.ingest
+            : WORKER_SCRIPT_NAMES.processor,
         event: INGEST_METRIC_EVENT,
         timestamp: NOW.toISOString(),
         metric_type: 'counter',
@@ -125,7 +128,7 @@ describe('ingest telemetry metrics', () => {
     }
   });
 
-  it('uses stable opaque keys without exposing source values', async () => {
+  it('uses stable opaque keys with a deployment secret', async () => {
     const domainKey = await opaqueSubjectKey(
       'domain',
       'domain.example.invalid',
@@ -155,7 +158,7 @@ describe('ingest telemetry metrics', () => {
     ).resolves.not.toBe(domainKey);
   });
 
-  it('omits subject dimensions when no deployment secret is configured', async () => {
+  it('omits subject dimensions without a deployment secret', async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({ sink: sinkFor(records) });
 

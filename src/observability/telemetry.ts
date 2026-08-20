@@ -7,7 +7,14 @@ import type { ReportType } from '../shared/types';
  * for the other stack by accident.
  */
 export const OBSERVABILITY_STACK = 'm7kni' as const;
-export const TELEMETRY_SERVICE_NAME = 'dmarc-reporties' as const;
+export const WORKER_SCRIPT_NAMES = {
+  ingest: 'dmarc-reporties-ingest',
+  processor: 'dmarc-reporties-processor',
+  app: 'dmarc-reporties-app',
+  public: 'dmarc-reporties-public',
+} as const;
+export type WorkerScriptName =
+  (typeof WORKER_SCRIPT_NAMES)[keyof typeof WORKER_SCRIPT_NAMES];
 export const TELEMETRY_SCHEMA = 'dmarc-reporties.ingest.telemetry.v1' as const;
 export const INGEST_METRIC_EVENT = 'ingest.metric' as const;
 export const INGEST_METRIC_UNIT = '{report}' as const;
@@ -123,7 +130,7 @@ export interface IngestSpanInput extends IngestTelemetryContext {
 
 export interface IngestMetricRecord {
   readonly schema: typeof TELEMETRY_SCHEMA;
-  readonly service_name: typeof TELEMETRY_SERVICE_NAME;
+  readonly service_name: WorkerScriptName;
   readonly event: typeof INGEST_METRIC_EVENT;
   readonly timestamp: string;
   readonly metric_name: IngestMetricName;
@@ -260,7 +267,7 @@ function bytesToHex(bytes: ArrayBuffer): string {
 
 /**
  * Produce a stable, bounded, keyed dimension for a reporter or domain.
- * The source value never appears in a log or span attribute.  The namespace
+ * The source value never appears in a log or span attribute. The namespace
  * and version prevent accidental reuse if another feature hashes a different
  * kind of identifier later. The deployment secret prevents dictionary
  * reversal of low-cardinality domains and reporter addresses.
@@ -329,7 +336,6 @@ function spanAttributes(
 ): Record<string, string> {
   const stage = safeStage(input.stage);
   const attributes: Record<string, string> = {
-    'service.name': TELEMETRY_SERVICE_NAME,
     'ingest.correlation_id': safeCorrelationId(input.correlationId),
     'ingest.stage': stage,
     'ingest.outcome': safeOutcome(input.outcome ?? 'success'),
@@ -362,7 +368,7 @@ export function createIngestTelemetry(
     const keys = await safeSubjectKeys(input, options.subjectKeySecret);
     const record: IngestMetricRecord = Object.freeze({
       schema: TELEMETRY_SCHEMA,
-      service_name: TELEMETRY_SERVICE_NAME,
+      service_name: WORKER_SCRIPT_NAMES[safeWorker(input.worker, stage)],
       event: INGEST_METRIC_EVENT,
       timestamp: now().toISOString(),
       metric_name: metricName,

@@ -38,6 +38,7 @@ function row(overrides: Partial<MonitoredDomainRow> = {}): MonitoredDomainRow {
     ingest_mode: 'central',
     report_token: TOKEN,
     is_active: 1,
+    intentionally_non_sending: null,
     ...overrides,
   };
 }
@@ -60,6 +61,9 @@ function store(
     retainedCounts: vi.fn<MonitoredDomainStore['retainedCounts']>(() =>
       Promise.resolve({ reports: 3, assessmentRuns: 2 }),
     ),
+    observedMessageCount: vi.fn<
+      NonNullable<MonitoredDomainStore['observedMessageCount']>
+    >(() => Promise.resolve(0)),
   };
 }
 
@@ -188,6 +192,11 @@ interface DetailShape {
   health: Record<string, unknown> | null;
   requiredRecords: RecordShape[];
   verification: VerificationShape | null;
+  intentionallyNonSending: boolean | null;
+  recommendation: {
+    complete: boolean;
+    group: { kind: string; records: unknown[] };
+  };
 }
 
 async function dataOf(response: Response): Promise<unknown> {
@@ -221,9 +230,91 @@ describe('domain management API', () => {
         reportAddress: `${TOKEN}@${REPORTING}`,
         addedAt: '2026-08-18T00:00:00.000Z',
         isActive: true,
+        intentionallyNonSending: null,
         health: null,
       },
     ]);
+  });
+
+  it('keeps missing intent unknown and exposes a non-publishable recommendation', async () => {
+    const legacyRow = row();
+    delete legacyRow.intentionally_non_sending;
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid'),
+      dependencies({ domains: store([legacyRow]) }),
+    );
+    const data = (await dataOf(response)) as { domain: DetailShape };
+
+    expect(data.domain.intentionallyNonSending).toBeNull();
+    expect(data.domain.recommendation).toMatchObject({
+      complete: false,
+      group: { kind: 'evidence-unavailable' },
+    });
+  });
+
+  it('persists an explicit non-sending assertion and returns the grouped hardening set', async () => {
+    const domains = store([row()]);
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', {
+        intentionallyNonSending: true,
+      }),
+      dependencies({ domains }),
+    );
+    const data = (await dataOf(response)) as { domain: DetailShape };
+
+    expect(response.status).toBe(200);
+    expect(domains.update.mock.calls[0]).toEqual([
+      'tenant-a',
+      'other.invalid',
+      'central',
+      1,
+      1,
+    ]);
+    expect(data.domain.intentionallyNonSending).toBe(true);
+    expect(data.domain.recommendation).toMatchObject({
+      complete: true,
+      group: { kind: 'non-sending-hardening' },
+    });
+    expect(data.domain.recommendation.group.records).toHaveLength(3);
+  });
+
+  it('allows intent to be cleared back to unknown without treating it as sending', async () => {
+    const domains = store([row({ intentionally_non_sending: 1 })]);
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', {
+        intentionallyNonSending: null,
+      }),
+      dependencies({ domains }),
+    );
+    const data = (await dataOf(response)) as { domain: DetailShape };
+
+    expect(response.status).toBe(200);
+    expect(domains.update.mock.calls[0]?.[4]).toBeNull();
+    expect(data.domain.intentionallyNonSending).toBeNull();
+    expect(data.domain.recommendation.complete).toBe(false);
+  });
+
+  it('persists an explicit sending assertion without generating no-mail records', async () => {
+    const domains = store([row()]);
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid', 'PATCH', {
+        intentionallyNonSending: false,
+      }),
+      dependencies({ domains }),
+    );
+    const data = (await dataOf(response)) as {
+      domain: DetailShape;
+      change: { consequence: string };
+    };
+
+    expect(response.status).toBe(200);
+    expect(domains.update.mock.calls[0]?.[4]).toBe(0);
+    expect(data.domain.intentionallyNonSending).toBe(false);
+    expect(data.domain.recommendation).toMatchObject({
+      complete: false,
+      group: { kind: 'evidence-unavailable' },
+    });
+    expect(data.change.consequence).toContain('marks the domain as sending');
   });
 
   it('projects stored health without resolving DNS and marks only results older than 36 hours stale', async () => {
@@ -403,6 +494,7 @@ describe('domain management API', () => {
       'other.invalid',
       'per-zone',
       1,
+      null,
     ]);
     expect(data.domain).toMatchObject({
       ingestMode: 'per-zone',
@@ -430,6 +522,7 @@ describe('domain management API', () => {
       'other.invalid',
       'central',
       0,
+      null,
     ]);
     expect(data.domain).toMatchObject({
       isActive: false,
@@ -694,6 +787,20 @@ describe('domain management API', () => {
     expect(snapshotStore.latest.mock.calls).toEqual([
       ['tenant-a', 'other.invalid'],
     ]);
+  });
+
+  it('keeps a detail read available when the stored snapshot domain is invalid', async () => {
+    const snapshot = verifiedSnapshot();
+
+    await expect(
+      handleDomainsRequest(
+        request('/api/v1/domains/other.invalid'),
+        dependencies({
+          domains: store([row()]),
+          snapshots: snapshots({ ...snapshot, domain: 'not a domain' }),
+        }),
+      ),
+    ).resolves.toMatchObject({ status: 200 });
   });
 
   it('treats an undecodable present TXT value as unverifiable, not missing', async () => {

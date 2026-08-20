@@ -7,6 +7,8 @@ import {
   canApplyDomainChange,
   DomainChangePreviewPanel,
   DomainHealthIndicator,
+  DomainRecommendation,
+  copyValueForRecord,
   default as DomainManagement,
   IngestModeDisclosure,
   MtastsPreview,
@@ -156,10 +158,12 @@ describe('domain mutation consumer contract', () => {
   const current = {
     ingestMode: 'central',
     isActive: true,
+    intentionallyNonSending: null,
   };
   const modeChange = {
     ingestMode: 'per-zone',
     isActive: true,
+    intentionallyNonSending: null,
   };
 
   it('uses only changed PATCH fields and previews before applying a mode change', () => {
@@ -181,6 +185,23 @@ describe('domain mutation consumer contract', () => {
       ingestMode: 'per-zone',
       acknowledgeAddressChange: true,
     });
+  });
+
+  it('sends an explicit non-sending intent without changing routing', () => {
+    const requested = { ...current, intentionallyNonSending: true };
+
+    expect(buildDomainMutationBody(current, requested)).toEqual({
+      intentionallyNonSending: true,
+    });
+    expect(canApplyDomainChange(current, requested, null, false)).toBe(false);
+    expect(
+      canApplyDomainChange(
+        current,
+        requested,
+        { consequence: 'intent' },
+        false,
+      ),
+    ).toBe(true);
   });
 
   it('renders the full preview consequence and DNS record changes', () => {
@@ -228,5 +249,67 @@ describe('domain mutation consumer contract', () => {
     expect(markup).toContain('update');
     expect(markup).toContain('v=DMARC1; rua=mailto:old.example.invalid');
     expect(markup).toContain('requires the DNS changes shown above');
+  });
+});
+
+describe('domain recommendation consumer', () => {
+  it('does not expose copy actions while recommendation evidence is incomplete', () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainRecommendation, {
+        recommendation: {
+          complete: false,
+          group: {
+            title: 'Policy recommendation evidence unavailable',
+            reason: 'Intent cannot be determined.',
+            records: [
+              {
+                id: 'spf',
+                name: 'example.invalid',
+                type: 'TXT',
+                reason: 'Sending evidence is unavailable.',
+                recommendedValue: 'v=spf1 -all',
+                risk: {
+                  level: 'critical',
+                  detail: 'Review before publishing.',
+                },
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(markup).toContain('Recommendation evidence is incomplete');
+    expect(markup).toContain('v=spf1 -all');
+    expect(markup).not.toContain('<button');
+  });
+});
+
+describe('DNS record copy safety', () => {
+  it('requires an explicit merged value before making a DMARC value copyable', () => {
+    const record = {
+      kind: 'dmarc-policy',
+      name: '_dmarc.example.invalid',
+      value: 'v=DMARC1; p=none',
+    };
+
+    expect(
+      copyValueForRecord(record, {
+        status: 'missing',
+        suggestedValue: null,
+      }),
+    ).toBe('v=DMARC1; p=none');
+    expect(
+      copyValueForRecord(record, {
+        status: 'mismatch',
+        suggestedValue: null,
+      }),
+    ).toBeNull();
+    expect(
+      copyValueForRecord(record, {
+        suggestedValue:
+          'v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid',
+      }),
+    ).toBe('v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid');
   });
 });

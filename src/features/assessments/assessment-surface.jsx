@@ -448,6 +448,16 @@ export function SelectorHealth({ response }) {
                       <strong>
                         DNS record missing — mail using this selector fails DKIM
                       </strong>
+                    ) : selector.dnsState === 'ambiguous' ? (
+                      <strong>
+                        DNS answers are ambiguous
+                        {selector.snapshotEvidence === null ||
+                        selector.snapshotEvidence === undefined
+                          ? ''
+                          : ` (${String(selector.snapshotEvidence.answerCount)} TXT records)`}
+                      </strong>
+                    ) : selector.dnsState === 'unresolved' ? (
+                      <strong>DNS lookup was unresolved</strong>
                     ) : (
                       <span>{selector.dnsState}</span>
                     )}
@@ -595,9 +605,9 @@ function formatWeight(weight) {
 }
 
 function discoverySource(source, catalogueOperator) {
-  return source === 'report-observed'
-    ? 'Report observed'
-    : `Catalogue probe${catalogueOperator === null ? '' : ` (${catalogueOperator})`}`;
+  if (source === 'report-observed') return 'Report observed';
+  if (source === 'operator') return 'Operator added';
+  return `Catalogue probe${catalogueOperator === null ? '' : ` (${catalogueOperator})`}`;
 }
 
 function formatScore(score, grade) {

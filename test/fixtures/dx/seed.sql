@@ -10,13 +10,28 @@ INSERT INTO monitored_domain (
   tenant_id, domain, added_at, ingest_mode, report_token, is_active
 )
 VALUES (
-  'default', 'example.invalid', '2026-08-17T18:00:00Z', 'email',
-  'synthetic-report-token', 1
+  'default', 'example.invalid', '2026-08-17T18:00:00Z', 'central',
+  '0123456789abcdef0123456789abcdef0123456789abcdef', 1
 )
 ON CONFLICT (tenant_id, domain) DO UPDATE SET
   ingest_mode = excluded.ingest_mode,
   report_token = excluded.report_token,
   is_active = excluded.is_active;
+
+INSERT INTO ingest_address (
+  tenant_id, policy_domain, ingest_mode, address_kind, address_key,
+  state, created_at, updated_at
+)
+VALUES (
+  'default', 'example.invalid', 'central', 'central-token',
+  '0123456789abcdef0123456789abcdef0123456789abcdef', 'active',
+  '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
+)
+ON CONFLICT (tenant_id, policy_domain, address_kind, address_key)
+DO UPDATE SET
+  ingest_mode = excluded.ingest_mode,
+  state = excluded.state,
+  updated_at = excluded.updated_at;
 
 INSERT INTO report (
   id, tenant_id, report_type, reporter_org, reporter_email,
@@ -107,11 +122,11 @@ WHERE NOT EXISTS (
 );
 
 INSERT INTO assessment_run (
-  id, tenant_id, domain, started_at, finished_at, score, grade
+  id, tenant_id, domain, started_at, finished_at, score, grade, outcome
 )
 VALUES (
   9201, 'default', 'example.invalid', '2026-08-17T18:01:00Z',
-  '2026-08-17T18:01:01Z', 0.92, 'A'
+  '2026-08-17T18:01:01Z', 0.92, 'A', 'complete'
 )
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = excluded.tenant_id,
@@ -119,7 +134,8 @@ ON CONFLICT (id) DO UPDATE SET
   started_at = excluded.started_at,
   finished_at = excluded.finished_at,
   score = excluded.score,
-  grade = excluded.grade;
+  grade = excluded.grade,
+  outcome = excluded.outcome;
 
 INSERT INTO assessment_finding (
   tenant_id, assessment_run_id, check_id, status, severity,

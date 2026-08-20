@@ -28,9 +28,14 @@ export interface MonitoredDomainStore {
     domain: string,
     ingestMode: IngestMode,
     isActive: 0 | 1,
+    intentionallyNonSending: 0 | 1 | null,
   ): Promise<boolean>;
   remove(tenantId: string, domain: string): Promise<boolean>;
   retainedCounts(tenantId: string, domain: string): Promise<RetainedCounts>;
+  observedMessageCount?(
+    tenantId: string,
+    domain: string,
+  ): Promise<number | null>;
 }
 
 export function createD1MonitoredDomainStore(
@@ -42,7 +47,8 @@ export function createD1MonitoredDomainStore(
         database,
         tenantId,
         `
-          SELECT tenant_id, domain, added_at, ingest_mode, report_token, is_active
+          SELECT tenant_id, domain, added_at, ingest_mode, report_token, is_active,
+                 intentionally_non_sending
           FROM monitored_domain
           WHERE tenant_id = ?
           ORDER BY is_active DESC, added_at DESC
@@ -60,7 +66,8 @@ export function createD1MonitoredDomainStore(
         database,
         tenantId,
         `
-          SELECT tenant_id, domain, added_at, ingest_mode, report_token, is_active
+          SELECT tenant_id, domain, added_at, ingest_mode, report_token, is_active,
+                 intentionally_non_sending
           FROM monitored_domain
           WHERE tenant_id = ? AND domain = ?
         `,
@@ -97,7 +104,13 @@ export function createD1MonitoredDomainStore(
       await atomicBatch(database, statements);
     },
 
-    async update(tenantId, domain, ingestMode, isActive) {
+    async update(
+      tenantId,
+      domain,
+      ingestMode,
+      isActive,
+      intentionallyNonSending,
+    ) {
       const updatedAt = new Date().toISOString();
       const statements = [
         prepareTenantScoped(
@@ -114,10 +127,11 @@ export function createD1MonitoredDomainStore(
           tenantId,
           `
             UPDATE monitored_domain
-            SET ingest_mode = ?2, is_active = ?3
-            WHERE tenant_id = ?1 AND domain = ?4
+            SET ingest_mode = ?2, is_active = ?3,
+                intentionally_non_sending = ?4
+            WHERE tenant_id = ?1 AND domain = ?5
           `,
-          [ingestMode, isActive, domain],
+          [ingestMode, isActive, intentionallyNonSending, domain],
         ),
         prepareTenantScoped(
           database,
@@ -194,6 +208,24 @@ export function createD1MonitoredDomainStore(
         reports: row?.reports ?? 0,
         assessmentRuns: row?.assessment_runs ?? 0,
       };
+    },
+
+    async observedMessageCount(tenantId, domain) {
+      const row = (await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
+         FROM report
+         LEFT JOIN dmarc_row
+           ON dmarc_row.tenant_id = report.tenant_id
+          AND dmarc_row.report_id = report.id
+         WHERE report.tenant_id = ? AND report.policy_domain = ?`,
+        [domain],
+      ).first()) as { message_count?: number | null } | null;
+      const count = row?.message_count;
+      return typeof count === 'number' && Number.isSafeInteger(count)
+        ? count
+        : null;
     },
   };
 }

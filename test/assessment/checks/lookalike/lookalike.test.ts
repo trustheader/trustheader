@@ -1,0 +1,526 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  CERT_SPOTTER_ISSUANCES_URL,
+  createPrimaryCtClient,
+  deduplicateLookalikeFindings,
+  dismissalKey,
+  generateLookalikePermutations,
+  KvLookalikeDismissalStore,
+  queryCtCandidates,
+  refreshCommunitySupplement,
+  runLookalikeCron,
+  type DismissalKvNamespace,
+  type CtIssuance,
+  type LookalikeDismissalStore,
+} from '../../../../src/assessment/checks/lookalike';
+import {
+  buildPublicSuffixIndex,
+  decodePublicSuffixIndex,
+} from '../../../../src/assessment/checks/dmarc/public-suffix';
+
+const NOW = Date.parse('2026-08-20T12:00:00.000Z');
+
+function urlFromFetchInput(input: RequestInfo | URL): URL {
+  if (input instanceof URL) return input;
+  if (typeof input === 'string') return new URL(input);
+  return new URL(input.url);
+}
+
+describe('lookalike permutation generation', () => {
+  it('covers every documented class, including true Unicode confusables', () => {
+    const permutations = generateLookalikePermutations('example.invalid');
+    const techniques = new Set(
+      permutations.flatMap(({ techniques }) => techniques),
+    );
+
+    expect(techniques).toEqual(
+      new Set([
+        'homoglyph',
+        'bitsquatting',
+        'transposition',
+        'omission',
+        'insertion',
+        'repetition',
+        'keyboard-adjacent',
+        'hyphenation',
+        'subdomain-insertion',
+        'vowel-swap',
+        'pluralisation',
+        'tld-swap',
+      ]),
+    );
+    expect(permutations.some(({ candidate }) => candidate.includes('е'))).toBe(
+      true,
+    );
+    expect(permutations.some(({ candidate }) => candidate.includes('а'))).toBe(
+      true,
+    );
+    expect(
+      permutations.some(
+        ({ candidate }) => candidate === 'login.example.invalid',
+      ),
+    ).toBe(true);
+    expect(
+      permutations.some(({ candidate }) => candidate === 'example.net'),
+    ).toBe(true);
+    expect(
+      permutations.some(({ candidate }) => candidate === 'exam-ple.invalid'),
+    ).toBe(true);
+    expect(
+      permutations.some(({ candidate }) => candidate === 'examples.invalid'),
+    ).toBe(true);
+    expect(permutations).not.toContainEqual(
+      expect.objectContaining({ candidate: 'example.invalid' }),
+    );
+    expect(permutations.length).toBeGreaterThan(100);
+    expect(permutations.length).toBeLessThan(400);
+  });
+
+  it('is deterministic and deduplicates technique collisions', () => {
+    const first = generateLookalikePermutations('example.invalid');
+    const second = generateLookalikePermutations('example.invalid');
+
+    expect(second).toEqual(first);
+    expect(new Set(first.map(({ candidate }) => candidate)).size).toBe(
+      first.length,
+    );
+    expect(first.every(({ candidate }) => !candidate.includes('..'))).toBe(
+      true,
+    );
+  });
+
+  it('uses the supplied public-suffix index for multi-label suffixes', () => {
+    const publicSuffixIndex = decodePublicSuffixIndex(
+      buildPublicSuffixIndex('com\nuk\nco.uk\n'),
+    );
+    const permutations = generateLookalikePermutations('mail.example.co.uk', {
+      publicSuffixIndex,
+    });
+
+    expect(permutations).toContainEqual(
+      expect.objectContaining({ candidate: 'examples.co.uk' }),
+    );
+    expect(permutations).not.toContainEqual(
+      expect.objectContaining({ candidate: 'examples.uk' }),
+    );
+  });
+});
+
+describe('keyless primary CT client', () => {
+  it('uses one single-hostname CT query and never contacts a candidate domain', async () => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              id: 'issuance-1',
+              tbs_sha256: 'tbs-1',
+              cert_sha256: 'cert-1',
+              dns_names: ['examp1e.invalid'],
+              not_before: '2026-08-20T11:00:00Z',
+              not_after: '2026-09-20T11:00:00Z',
+            },
+          ]),
+          { headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+    const client = createPrimaryCtClient({
+      fetcher,
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+      minIntervalMs: 0,
+    });
+
+    const result = await client.query('examp1e.invalid');
+    const request = fetcher.mock.calls[0]?.[0];
+    if (request === undefined) throw new Error('The CT request was not made.');
+    const url = urlFromFetchInput(request);
+
+    expect(url.origin + url.pathname).toBe(CERT_SPOTTER_ISSUANCES_URL);
+    expect(url.searchParams.get('domain')).toBe('examp1e.invalid');
+    expect(url.searchParams.get('include_subdomains')).toBe('false');
+    expect(url.searchParams.get('match_wildcards')).toBe('false');
+    expect(url.searchParams.getAll('expand')).toEqual(['dns_names']);
+    expect(url.hostname).not.toBe('examp1e.invalid');
+    expect(result.status).toBe('complete');
+    expect(result.issuances[0]?.id).toBe('issuance-1');
+  });
+
+  it('honours Retry-After and retries transient provider responses at most twice', async () => {
+    const events: string[] = [];
+    const sleep = vi.fn((milliseconds: number) => {
+      events.push(`sleep:${String(milliseconds)}`);
+      return Promise.resolve();
+    });
+    const responses = [
+      new Response(JSON.stringify({ code: 'rate_limited' }), {
+        status: 429,
+        headers: { 'retry-after': '2' },
+      }),
+      new Response(JSON.stringify({ code: 'service_outage' }), {
+        status: 503,
+      }),
+      new Response('[]'),
+    ];
+    const fetcher = vi.fn<typeof fetch>(() => {
+      const response = responses.shift();
+      if (response === undefined) throw new Error('Unexpected CT request.');
+      events.push(`fetch:${String(response.status)}`);
+      return Promise.resolve(response);
+    });
+    const client = createPrimaryCtClient({
+      fetcher,
+      now: () => NOW,
+      sleep,
+      minIntervalMs: 0,
+      maxRetries: 2,
+    });
+
+    await expect(client.query('examp1e.invalid')).resolves.toMatchObject({
+      status: 'complete',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(events).toEqual([
+      'fetch:429',
+      'sleep:2000',
+      'fetch:503',
+      'sleep:2000',
+      'fetch:200',
+    ]);
+  });
+
+  it('reserves concurrent rate-limit slots before waiting', async () => {
+    const sleep = vi.fn(() => Promise.resolve());
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response('[]')),
+    );
+    const client = createPrimaryCtClient({
+      fetcher,
+      now: () => 0,
+      sleep,
+      minIntervalMs: 100,
+    });
+
+    await queryCtCandidates(client, ['a.invalid', 'b.invalid', 'c.invalid'], {
+      concurrency: 3,
+    });
+
+    expect(sleep.mock.calls).toEqual([[100], [200]]);
+  });
+
+  it('rejects stale or malformed issuance timestamps instead of presenting them as fresh evidence', async () => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              id: 'expired',
+              not_before: '2025-01-01T00:00:00Z',
+              not_after: '2026-01-01T00:00:00Z',
+              dns_names: ['old.invalid'],
+            },
+            {
+              id: 'malformed',
+              not_before: 'not-a-date',
+              not_after: '2026-09-01T00:00:00Z',
+              dns_names: ['bad.invalid'],
+            },
+          ]),
+        ),
+      ),
+    );
+    const client = createPrimaryCtClient({
+      fetcher,
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+      minIntervalMs: 0,
+    });
+
+    const result = await client.query('old.invalid');
+
+    expect(result).toMatchObject({ status: 'complete', issuances: [] });
+    expect(result.rejectedIssuances).toBe(2);
+  });
+
+  it('rejects an oversized chunked response before buffering the full body', async () => {
+    const body = trackedOversizedResponse(1_048_577, '[]');
+    const client = createPrimaryCtClient({
+      fetcher: () => Promise.resolve(body.response),
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+      minIntervalMs: 0,
+      maxRetries: 0,
+    });
+
+    await expect(client.query('large.invalid')).resolves.toMatchObject({
+      status: 'unavailable',
+      reason: 'provider-error',
+    });
+    expect(body.pulls()).toBe(1);
+  });
+});
+
+describe('bounded CT candidate queries', () => {
+  it('limits concurrent CT requests and returns a cursor for cron continuation', async () => {
+    let active = 0;
+    let maximum = 0;
+    const client = {
+      query: vi.fn((candidate: string) => {
+        active += 1;
+        maximum = Math.max(maximum, active);
+        return Promise.resolve({
+          status: 'complete' as const,
+          candidate,
+          issuances: [],
+          rejectedIssuances: 0,
+          retryAfterMs: null,
+          reason: null,
+        }).then((result) => {
+          active -= 1;
+          return result;
+        });
+      }),
+    };
+
+    const result = await queryCtCandidates(
+      client,
+      ['a.invalid', 'b.invalid', 'c.invalid'],
+      {
+        concurrency: 2,
+        maxQueries: 2,
+        startAt: 0,
+      },
+    );
+
+    expect(maximum).toBeLessThanOrEqual(2);
+    expect(client.query).toHaveBeenCalledTimes(2);
+    expect(result.nextStartAt).toBe(2);
+  });
+});
+
+describe('community CT supplement', () => {
+  it('is cron-only and caches fresh structured results', async () => {
+    const cache = {
+      get: vi.fn(() => Promise.resolve(null)),
+      put: vi.fn(() => Promise.resolve()),
+    };
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              id: 7,
+              name_value: 'examp1e.invalid',
+              entry_timestamp: '2026-08-20T11:59:00Z',
+              not_before: '2026-08-20T11:00:00Z',
+              not_after: '2026-09-20T11:00:00Z',
+              serial_number: 'serial-7',
+            },
+          ]),
+        ),
+      ),
+    );
+
+    const result = await refreshCommunitySupplement({
+      trigger: 'cron',
+      search: 'example.invalid',
+      endpoint: 'https://community.invalid/search',
+      cache,
+      fetcher,
+      now: () => NOW,
+      maxAgeMs: 60 * 60 * 1000,
+    });
+
+    expect(result.status).toBe('fresh');
+    expect(result.issuances).toHaveLength(1);
+    expect(result.issuances[0]?.certSha256).toBeNull();
+    expect(cache.put).toHaveBeenCalledOnce();
+
+    await expect(
+      refreshCommunitySupplement({
+        trigger: 'request',
+        search: 'example.invalid',
+        endpoint: 'https://community.invalid/search',
+        cache,
+        fetcher,
+        now: () => NOW,
+      }),
+    ).rejects.toThrow('cron');
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('rejects an oversized chunked supplement before buffering the full body', async () => {
+    const cache = {
+      get: vi.fn(() => Promise.resolve(null)),
+      put: vi.fn(() => Promise.resolve()),
+    };
+
+    const body = trackedOversizedResponse(1_048_577, '[]');
+    const result = await refreshCommunitySupplement({
+      trigger: 'cron',
+      search: 'example.invalid',
+      endpoint: 'https://community.invalid/search',
+      cache,
+      fetcher: () => Promise.resolve(body.response),
+      now: () => NOW,
+    });
+
+    expect(result).toMatchObject({
+      status: 'unavailable',
+      reason: 'provider-error',
+    });
+    expect(cache.put).not.toHaveBeenCalled();
+    expect(body.pulls()).toBe(1);
+  });
+});
+
+function trackedOversizedResponse(
+  firstChunkBytes: number,
+  suffix: string,
+): { readonly response: Response; readonly pulls: () => number } {
+  let pulls = 0;
+  const encoder = new TextEncoder();
+  return {
+    response: new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pulls += 1;
+            if (pulls === 1) {
+              controller.enqueue(encoder.encode(' '.repeat(firstChunkBytes)));
+            } else {
+              controller.enqueue(encoder.encode(suffix));
+              controller.close();
+            }
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    ),
+    pulls: () => pulls,
+  };
+}
+
+describe('dedupe, dismissal, and cron-only orchestration', () => {
+  it('normalizes candidate case when reading durable dismissal keys', async () => {
+    let stored: unknown = null;
+    const kv: DismissalKvNamespace = {
+      get<T>(): Promise<T | null> {
+        return Promise.resolve(stored as T | null);
+      },
+      put(_key: string, value: string): Promise<void> {
+        stored = JSON.parse(value) as unknown;
+        return Promise.resolve();
+      },
+    };
+    const store = new KvLookalikeDismissalStore(kv);
+    const dismissal = {
+      tenantId: 'tenant-a',
+      candidate: 'Example.INVALID',
+      issuanceId: 'issuance-1',
+      reason: 'reviewed',
+      dismissedAt: '2026-08-20T12:00:00.000Z',
+    };
+
+    await store.dismiss(dismissal);
+
+    await expect(
+      store.isDismissed({
+        tenantId: 'tenant-a',
+        candidate: 'example.invalid',
+        issuanceId: 'issuance-1',
+      }),
+    ).resolves.toBe(true);
+    expect(dismissalKey(dismissal)).toBe(
+      dismissalKey({ ...dismissal, candidate: 'example.invalid' }),
+    );
+  });
+
+  it('deduplicates one certificate returned for several candidates', () => {
+    const issuance: CtIssuance = {
+      id: 'issuance-1',
+      tbsSha256: 'same-certificate',
+      certSha256: null,
+      dnsNames: ['a.invalid'],
+      notBefore: '2026-08-20T11:00:00.000Z',
+      notAfter: '2026-09-20T11:00:00.000Z',
+      observedAt: '2026-08-20T12:00:00.000Z',
+    };
+    const findings = deduplicateLookalikeFindings([
+      {
+        candidate: 'a.invalid',
+        techniques: ['omission'],
+        issuance,
+        source: 'primary',
+      },
+      {
+        candidate: 'b.invalid',
+        techniques: ['insertion'],
+        issuance,
+        source: 'primary',
+      },
+    ]);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.candidates).toEqual(['a.invalid', 'b.invalid']);
+    expect(findings[0]?.techniques).toEqual(['insertion', 'omission']);
+  });
+
+  it('filters durable dismissals and performs no candidate-domain probe', async () => {
+    const dismissed = new Set(['a.invalid|issuance-1']);
+    const store: LookalikeDismissalStore = {
+      isDismissed: vi.fn(
+        ({
+          candidate,
+          issuanceId,
+        }: {
+          candidate: string;
+          issuanceId: string;
+        }) => Promise.resolve(dismissed.has(`${candidate}|${issuanceId}`)),
+      ),
+      dismiss: vi.fn(() => Promise.resolve()),
+    };
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = urlFromFetchInput(input);
+      expect(url.hostname).toBe('api.certspotter.com');
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              id: 'issuance-1',
+              tbs_sha256: 'tbs-1',
+              dns_names: [url.searchParams.get('domain') ?? ''],
+              not_before: '2026-08-20T11:00:00Z',
+              not_after: '2026-09-20T11:00:00Z',
+            },
+          ]),
+        ),
+      );
+    });
+
+    const result = await runLookalikeCron({
+      domain: 'example.invalid',
+      trigger: 'cron',
+      primary: createPrimaryCtClient({
+        fetcher,
+        now: () => NOW,
+        sleep: () => Promise.resolve(),
+        minIntervalMs: 0,
+      }),
+      candidates: ['a.invalid', 'b.invalid'],
+      dismissalStore: store,
+      maxQueries: 2,
+      concurrency: 2,
+    });
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.candidates).toEqual(['b.invalid']);
+    expect(
+      fetcher.mock.calls.every(
+        ([input]) => urlFromFetchInput(input).hostname !== 'a.invalid',
+      ),
+    ).toBe(true);
+  });
+});

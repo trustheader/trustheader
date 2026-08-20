@@ -31,6 +31,8 @@ export interface PlatformSeed {
   readonly name: string;
   readonly category: PlatformCategory;
   readonly spfInclude: string | null;
+  /** Verified official authentication guidance, or null when none is known. */
+  readonly guidanceUrl: string | null;
   readonly confidence: PlatformConfidence;
   readonly publishedRangeSource: PublishedRangeSource | null;
   /** General infrastructure lists are never evidence of mail egress. */

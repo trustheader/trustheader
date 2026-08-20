@@ -33,6 +33,7 @@ import type { AuthorizationPublisher } from '../dns/authorization-publisher';
 import { createExternalAuthorizationRecord } from '../ingest/addressing';
 import type { Resolver } from '../shared/resolver';
 import type { MonitoredDomainRow } from '../shared/types';
+import { buildDomainPolicyRecommendation } from '../features/recommendations';
 
 export interface DomainHandlerDependencies {
   readonly accessEnvironment: AccessEnvironment;
@@ -154,6 +155,7 @@ interface DomainMutationRequest {
   readonly isActive?: boolean;
   readonly preview?: boolean;
   readonly acknowledgeAddressChange?: boolean;
+  readonly intentionallyNonSending?: boolean | null;
 }
 
 async function mutateDomain(
@@ -176,6 +178,13 @@ async function mutateDomain(
   const requestedIngestMode = body.ingestMode ?? currentIngestMode;
   const currentIsActive = row.is_active === 1;
   const requestedIsActive = body.isActive ?? currentIsActive;
+  const currentIntentionallyNonSending = intentionallyNonSendingFor(row);
+  const requestedIntentionallyNonSending = Object.hasOwn(
+    body,
+    'intentionallyNonSending',
+  )
+    ? (body.intentionallyNonSending ?? null)
+    : currentIntentionallyNonSending;
   const currentRecords = requiredRecordsFor(
     row.domain,
     currentIngestMode,
@@ -206,6 +215,8 @@ async function mutateDomain(
     requestedIngestMode,
     currentIsActive,
     requestedIsActive,
+    currentIntentionallyNonSending,
+    requestedIntentionallyNonSending,
     currentReportAddress,
     resultingReportAddress,
     effect: modeChanged
@@ -222,6 +233,8 @@ async function mutateDomain(
       resultingReportAddress,
       currentIsActive,
       requestedIsActive,
+      currentIntentionallyNonSending,
+      requestedIntentionallyNonSending,
     }),
   };
 
@@ -250,6 +263,11 @@ async function mutateDomain(
       row.domain,
       requestedIngestMode,
       requestedIsActive ? 1 : 0,
+      requestedIntentionallyNonSending === null
+        ? null
+        : requestedIntentionallyNonSending
+          ? 1
+          : 0,
     );
     if (!updated) {
       return apiError(404, 'resource-not-found', 'Monitored domain not found');
@@ -269,6 +287,12 @@ async function mutateDomain(
     ...row,
     ingest_mode: requestedIngestMode,
     is_active: requestedIsActive ? 1 : 0,
+    intentionally_non_sending:
+      requestedIntentionallyNonSending === null
+        ? null
+        : requestedIntentionallyNonSending
+          ? 1
+          : 0,
   };
   try {
     await captureAndPersist(
@@ -312,10 +336,13 @@ async function parseMutationBody(
     'isActive',
     'preview',
     'acknowledgeAddressChange',
+    'intentionallyNonSending',
   ]);
   if (
     Object.keys(record).some((key) => !allowed.has(key)) ||
-    (!Object.hasOwn(record, 'ingestMode') && !Object.hasOwn(record, 'isActive'))
+    (!Object.hasOwn(record, 'ingestMode') &&
+      !Object.hasOwn(record, 'isActive') &&
+      !Object.hasOwn(record, 'intentionallyNonSending'))
   ) {
     return null;
   }
@@ -324,6 +351,9 @@ async function parseMutationBody(
       (typeof record.ingestMode !== 'string' ||
         !INGEST_MODES.has(record.ingestMode as IngestMode))) ||
     (record.isActive !== undefined && typeof record.isActive !== 'boolean') ||
+    (record.intentionallyNonSending !== undefined &&
+      record.intentionallyNonSending !== null &&
+      typeof record.intentionallyNonSending !== 'boolean') ||
     (record.preview !== undefined && typeof record.preview !== 'boolean') ||
     (record.acknowledgeAddressChange !== undefined &&
       typeof record.acknowledgeAddressChange !== 'boolean')
@@ -416,6 +446,8 @@ function mutationConsequence(input: {
   readonly resultingReportAddress: string;
   readonly currentIsActive: boolean;
   readonly requestedIsActive: boolean;
+  readonly currentIntentionallyNonSending: boolean | null;
+  readonly requestedIntentionallyNonSending: boolean | null;
 }): string {
   if (input.modeChanged) {
     return `The report address changes from ${input.currentReportAddress} to ${input.resultingReportAddress}. Receivers keep sending to the published address until its DNS record is updated, so reports sent to the old address will no longer be attributed after that change.`;
@@ -425,6 +457,18 @@ function mutationConsequence(input: {
   }
   if (!input.currentIsActive && input.requestedIsActive) {
     return 'Reactivation changes no DNS and restores attribution for reports arriving from this point onward. Reports received while inactive remain archived as unknown.';
+  }
+  if (
+    input.currentIntentionallyNonSending !==
+    input.requestedIntentionallyNonSending
+  ) {
+    if (input.requestedIntentionallyNonSending === true) {
+      return 'This marks the domain as intentionally non-sending. It changes no DNS by itself; the recommendation remains withheld if stored reports show observed mail.';
+    }
+    if (input.requestedIntentionallyNonSending === false) {
+      return 'This marks the domain as sending. It changes no DNS by itself; publishable recommendations still require assessment and sender evidence.';
+    }
+    return 'This clears the operator assertion about sending intent. It changes no DNS by itself, and recommendations are withheld until intent is established again.';
   }
   return 'The requested values already match this domain, so its report address, attribution and DNS records stay unchanged.';
 }
@@ -533,6 +577,7 @@ async function addDomain(
     ingest_mode: ingestMode,
     report_token: reportToken,
     is_active: 1,
+    intentionally_non_sending: null,
   };
 
   // Section 9.1 fixes the existing ordering: the row exists before the
@@ -713,6 +758,7 @@ function summaryFor(
     ),
     addedAt: row.added_at,
     isActive: row.is_active === 1,
+    intentionallyNonSending: intentionallyNonSendingFor(row),
     health,
   };
 }
@@ -736,6 +782,32 @@ async function detailFor(
   );
   const snapshot = await snapshots.latest(dependencies.tenantId, row.domain);
   const verification = verificationFromSnapshot(required, snapshot);
+  const observedMessageCount =
+    (await store.observedMessageCount?.(dependencies.tenantId, row.domain)) ??
+    null;
+  const recommendation = buildDomainPolicyRecommendation({
+    policyDomain: row.domain,
+    intentionallyNonSending: intentionallyNonSendingFor(row),
+    observedMessageCount,
+    currentSnapshot:
+      snapshot === null
+        ? null
+        : { domain: row.domain, records: snapshot.records },
+    dmarc: {
+      state: 'unavailable',
+      policy: null,
+      existingSubdomainPolicy: null,
+      nonExistentSubdomainPolicy: null,
+      detail:
+        'Assessment-backed DMARC policy evidence is not available on this domain detail read.',
+    },
+    spf: {
+      state: 'unavailable',
+      recommendedRecord: null,
+      detail:
+        'Stored sending-platform evidence does not determine an exact SPF record on this domain detail read.',
+    },
+  });
   return {
     ...summaryFor(
       row,
@@ -748,8 +820,15 @@ async function detailFor(
     ),
     requiredRecords: withSuggestions(required, verification),
     verification,
+    recommendation,
     removal: removalOutcome(retained.reports, retained.assessmentRuns),
   };
+}
+
+function intentionallyNonSendingFor(row: MonitoredDomainRow): boolean | null {
+  if (row.intentionally_non_sending === 1) return true;
+  if (row.intentionally_non_sending === 0) return false;
+  return null;
 }
 
 async function captureAndPersist(

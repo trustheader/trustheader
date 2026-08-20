@@ -152,6 +152,15 @@
         "FAILURE_REPORT_RETENTION_DAYS": "7",
         "MAX_RAW_REPORT_BYTES": "26214400",
         "MAX_DECOMPRESSED_BYTES": "26214400",
+        // Blocklist checking is deliberately disabled until a deployment
+        // supplies its own provider key as a deployment secret.
+        "BLOCKLIST_ENABLED": "false",
+        // CT observation is cron-only. The budget stays below the provider's
+        // free hourly allowance when several domains share one invocation.
+        "LOOKALIKE_ENABLED": "true",
+        "LOOKALIKE_MAX_DOMAINS": "6",
+        "LOOKALIKE_CT_QUERY_BUDGET": "16",
+        "LOOKALIKE_COMMUNITY_ENDPOINT": "https://crt.sh/",
         // Google's JSON API lives at /resolve; /dns-query is RFC 8484
         // wireformat and would not answer these JSON queries. A Worker cannot
         // subrequest a Cloudflare-owned IP (error 1024), so cloudflare-dns.com

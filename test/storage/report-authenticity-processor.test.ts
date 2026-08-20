@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  createArchivedReportProcessor,
-  type EmailRoutingActivitySource,
-} from '../../src/storage/report-processor';
+import { createArchivedReportProcessor } from '../../src/storage/report-processor';
 import type {
   ReportDatabase,
   SqlCommand,
@@ -32,15 +29,12 @@ describe('report authenticity processor integration', () => {
       const reportInsert = commands.find((command) =>
         command.sql.includes('INSERT INTO report'),
       );
-      expect(reportInsert?.params.slice(-7)).toEqual([
+      expect(reportInsert?.params.slice(-7, -4)).toEqual([
+        'email-routing-activity',
+        '2026-08-20T00:00:00.000Z',
         null,
-        null,
-        null,
-        50,
-        1,
-        0,
-        'include',
       ]);
+      expect(reportInsert?.params.at(-1)).toBe('include');
     },
   );
 
@@ -74,58 +68,9 @@ describe('report authenticity processor integration', () => {
     ]);
   });
 
-  it('does not enrich sources retained from a report excluded by sender authentication', async () => {
-    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
-      () => Promise.resolve(),
-    );
-    const enrichSource = vi.fn(() => Promise.resolve());
-    const writeDataPoint = vi.fn();
-    const processor = createArchivedReportProcessor({
-      archive: archiveWith(aggregateXml()),
-      reports: reportDatabase(batch),
-      triage: triageDatabase(),
-      analytics: { writeDataPoint },
-      rollupBudgetFactory: () => ({ remaining: 250 }),
-      maxDecompressedBytes: 1024 * 1024,
-      emailRoutingActivity: {
-        lookup: () =>
-          Promise.resolve({
-            status: 'available' as const,
-            records: [
-              {
-                eventId: 'activity-failed-auth',
-                envelopeFrom: 'bounce@receiver.example.invalid',
-                envelopeTo: 'token@reports.example.invalid',
-                messageId: '<report@receiver.example.invalid>',
-                observedAt: '2026-08-20T00:00:30.000Z',
-                senderAuthentication: 'fail' as const,
-                spfAligned: false,
-                dkimAligned: false,
-              },
-            ],
-          }),
-      },
-      enrichSource,
-      now: () => new Date('2026-08-20T00:01:00.000Z'),
-    });
-
-    await processor.process(message(), 1);
-
-    expect(writeDataPoint).not.toHaveBeenCalled();
-    expect(enrichSource).not.toHaveBeenCalled();
-    const reportInsert = batch.mock.calls[0]?.[0].find((command) =>
-      command.sql.includes('INSERT INTO report'),
-    );
-    expect(reportInsert?.params.at(-1)).toBe('exclude');
-  });
-
   it('atomically claims a pending include before concurrent deliveries can write it', async () => {
     const replay = replayReportDatabase([replayPoint('192.0.2.1', 100)]);
     const analyticsPoints: unknown[] = [];
-    const lookup = vi.fn(() =>
-      Promise.resolve({ status: 'unavailable' as const }),
-    );
-    const activity = { lookup };
     const processor = createArchivedReportProcessor({
       archive: archiveWith(aggregateXml()),
       reports: replay.database,
@@ -137,7 +82,6 @@ describe('report authenticity processor integration', () => {
       },
       rollupBudgetFactory: () => ({ remaining: 250 }),
       maxDecompressedBytes: 1024 * 1024,
-      emailRoutingActivity: activity,
       now: () => new Date('2026-08-20T00:01:00.000Z'),
     });
 
@@ -146,7 +90,6 @@ describe('report authenticity processor integration', () => {
       processor.process(message(), 2),
     ]);
 
-    expect(lookup).not.toHaveBeenCalled();
     expect(analyticsPoints).toHaveLength(1);
     expect(analyticsPoints[0]).toMatchObject({
       blobs: [
@@ -316,126 +259,56 @@ describe('report authenticity processor integration', () => {
     );
   });
 
-  it('retries an unavailable trusted activity source before exhaustion', async () => {
+  it('stores trusted receipt provenance without an activity API lookup', async () => {
     const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
       () => Promise.resolve(),
     );
-    const lookup = vi.fn(() =>
-      Promise.resolve({ status: 'unavailable' as const }),
-    );
-    const activity = { lookup };
-    const processor = processorWith(activity, batch);
+    const processor = processorWithoutActivity(batch);
 
-    await expect(processor.process(message(), 1)).rejects.toThrow(
-      'trusted Email Routing activity is unavailable',
-    );
-    expect(lookup).toHaveBeenCalledOnce();
-    expect(batch).not.toHaveBeenCalled();
-  });
-
-  it('stores unknown provenance after the activity retry budget is exhausted', async () => {
-    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
-      () => Promise.resolve(),
-    );
-    const processor = processorWith(unavailableActivity(), batch);
-
-    await processor.process(message(), 5);
+    await processor.process(message(), 1);
 
     const commands = batch.mock.calls[0]?.[0] ?? [];
     const reportInsert = commands.find((command) =>
       command.sql.includes('INSERT INTO report'),
     );
-    expect(reportInsert?.params.slice(-7)).toEqual([
+    expect(reportInsert?.params.slice(-7, -4)).toEqual([
+      'email-routing-activity',
+      '2026-08-20T00:00:00.000Z',
       null,
-      null,
-      null,
-      50,
-      1,
-      0,
-      'include',
     ]);
+    expect(reportInsert?.params.at(-1)).toBe('include');
   });
 
-  it('does not invent a mechanism pass from platform admission with an unknown result', async () => {
+  it('does not invent a mechanism pass from platform admission', async () => {
     const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
       () => Promise.resolve(),
     );
-    const activity: EmailRoutingActivitySource = {
-      lookup: vi.fn(() =>
-        Promise.resolve({
-          status: 'available' as const,
-          records: [
-            {
-              eventId: 'activity-1',
-              envelopeFrom: 'bounce@receiver.example.invalid',
-              envelopeTo: 'token@reports.example.invalid',
-              messageId: '<report@receiver.example.invalid>',
-              observedAt: '2026-08-20T00:00:30.000Z',
-              senderAuthentication: 'unknown' as const,
-              spfAligned: null,
-              dkimAligned: null,
-            },
-          ],
-        }),
-      ),
-    };
-    const processor = processorWith(activity, batch);
+    const processor = processorWithoutActivity(batch);
 
     await processor.process(message(), 1);
 
-    const serialized = JSON.stringify(batch.mock.calls);
-    expect(serialized).toContain('activity-1');
-    expect(serialized).not.toContain('sender-authentication-passed');
-  });
+    const commands = batch.mock.calls[0]?.[0] ?? [];
+    const reportInsert = commands.find((command) =>
+      command.sql.includes('INSERT INTO report ('),
+    );
+    expect(reportInsert?.params[16]).toBeNull();
+    expect(reportInsert?.params[17]).toBeNull();
+    expect(reportInsert?.params.slice(20, 23)).toEqual([
+      'email-routing-activity',
+      '2026-08-20T00:00:00.000Z',
+      null,
+    ]);
 
-  it('never persists raw activity responses or platform account identifiers', async () => {
-    const marker = 'private-platform-response-marker';
-    const batch = vi.fn(() => Promise.resolve());
-    const activity = {
-      lookup: vi.fn(() =>
-        Promise.resolve({
-          status: 'available' as const,
-          accountId: marker,
-          rawResponse: marker,
-          records: [
-            {
-              eventId: 'activity-safe-id',
-              envelopeFrom: 'bounce@receiver.example.invalid',
-              envelopeTo: 'token@reports.example.invalid',
-              messageId: '<report@receiver.example.invalid>',
-              observedAt: '2026-08-20T00:00:30.000Z',
-              senderAuthentication: 'pass' as const,
-              spfAligned: true,
-              dkimAligned: null,
-            },
-          ],
-        }),
-      ),
-    };
-    const processor = processorWith(activity, batch);
-
-    await processor.process(message(), 1);
-
-    expect(JSON.stringify(batch.mock.calls)).not.toContain(marker);
+    const receiptReason = commands.find((command) =>
+      command.sql.includes('INSERT INTO report_authenticity_reason'),
+    );
+    expect(receiptReason?.params.slice(2, 5)).toEqual([
+      0,
+      'email-routing-receipt',
+      'unknown',
+    ]);
   });
 });
-
-function processorWith(
-  activity: EmailRoutingActivitySource,
-  batch: (commands: readonly SqlCommand[]) => Promise<void>,
-) {
-  return createArchivedReportProcessor({
-    archive: archiveWith(aggregateXml()),
-    reports: reportDatabase(batch),
-    triage: triageDatabase(),
-    analytics: { writeDataPoint: () => undefined },
-    rollupBudgetFactory: () => ({ remaining: 250 }),
-    maxDecompressedBytes: 1024 * 1024,
-    emailRoutingActivity: activity,
-    maxProvenanceAttempts: 5,
-    now: () => new Date('2026-08-20T00:01:00.000Z'),
-  });
-}
 
 function processorWithoutActivity(
   batch: (commands: readonly SqlCommand[]) => Promise<void>,
@@ -449,12 +322,6 @@ function processorWithoutActivity(
     maxDecompressedBytes: 1024 * 1024,
     now: () => new Date('2026-08-20T00:01:00.000Z'),
   });
-}
-
-function unavailableActivity(): EmailRoutingActivitySource {
-  return {
-    lookup: vi.fn(() => Promise.resolve({ status: 'unavailable' as const })),
-  };
 }
 
 function reportDatabase(

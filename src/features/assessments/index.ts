@@ -10,6 +10,14 @@ export {
   projectComplianceTrend,
   projectSelectorHealth,
 } from './projection';
+export {
+  projectSelectorSnapshotEvidence,
+  type SelectorDiscoveryClaim,
+  type SelectorEvidenceProvenance,
+  type SelectorEvidenceState,
+  type SelectorSnapshotEvidence,
+  type SelectorSnapshotInput,
+} from './selector-health';
 export type {
   AssessmentDetailView,
   AssessmentHistoryItem,

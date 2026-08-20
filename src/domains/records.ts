@@ -155,7 +155,7 @@ export function verifyRecord(
   }
 
   const candidates = observed.records.filter((record) =>
-    /^\s*v\s*=\s*dmarc1\s*;?/iu.test(record),
+    /^\s*[vV]\s*=\s*DMARC1\s*;?/u.test(record),
   );
 
   if (candidates.length === 0) {
@@ -186,18 +186,26 @@ export function verifyRecord(
 
   if (matched === undefined) {
     const firstCandidate = candidates[0];
+    const parsedCandidate =
+      candidates.length === 1 && firstCandidate !== undefined
+        ? parseDmarcRecord(firstCandidate)
+        : null;
     return Object.freeze({
       ...base,
       status: 'mismatch' as const,
       detail:
         candidates.length > 1
           ? `More than one DMARC record is published at ${required.name}. RFC 9989 section 4.10 requires receivers to discard all of them, so this domain currently has no DMARC policy in effect and no reports are being sent anywhere. Consolidate them into a single record before adding this address.`
-          : `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? 'the expected address'}. Add that address to the existing rua rather than replacing the record.`,
+          : parsedCandidate?.valid === false
+            ? `The DMARC record at ${required.name} is invalid and cannot be merged safely. Correct it to one valid RFC 9989 record, then add ${expectedRua[0] ?? 'the expected address'} to its rua list.`
+            : `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? 'the expected address'}. Add that address to the existing rua rather than replacing the record.`,
       // Merging into one of several records would produce a record the
       // operator publishes while the conflicting one remains, leaving the
       // domain with no policy at all. Consolidation has to come first.
       suggestedValue:
-        candidates.length !== 1 || firstCandidate === undefined
+        candidates.length !== 1 ||
+        firstCandidate === undefined ||
+        parsedCandidate?.valid !== true
           ? null
           : mergeDmarcRecord(required.value, firstCandidate),
     });
@@ -228,10 +236,10 @@ function mergeDmarcRecord(requiredValue: string, observedRaw: string): string {
 
   const observed = parseDmarcRecord(observedRaw);
   const withoutV = observed.orderedTags.filter((tag) => tag.name !== 'v');
-  const entries = withoutV.map((tag) => ({ ...tag }));
+  const entries = withoutV.map((tag) => ({ ...tag, changed: false }));
 
   if (!entries.some((tag) => tag.name === 'p')) {
-    entries.push({ name: 'p', value: 'none' });
+    entries.push({ name: 'p', value: 'none', changed: true });
   }
 
   const alreadyPresent = (observed.tags.rua ?? []).some(
@@ -239,20 +247,26 @@ function mergeDmarcRecord(requiredValue: string, observedRaw: string): string {
   );
   const ruaIndex = entries.findIndex((tag) => tag.name === 'rua');
   if (ruaIndex === -1) {
-    entries.push({ name: 'rua', value: ourUri });
+    entries.push({ name: 'rua', value: ourUri, changed: true });
   } else if (!alreadyPresent) {
     const existing = entries[ruaIndex];
     if (existing !== undefined) {
       entries[ruaIndex] = {
         name: 'rua',
         value: `${existing.value},${ourUri}`,
+        changed: true,
       };
     }
   }
 
-  return ['v=DMARC1', ...entries.map((tag) => `${tag.name}=${tag.value}`)].join(
-    '; ',
-  );
+  return [
+    'v=DMARC1',
+    ...entries.map((tag) =>
+      tag.changed
+        ? `${tag.name}=${tag.value}`
+        : (tag.raw ?? `${tag.name}=${tag.value}`),
+    ),
+  ].join('; ');
 }
 
 export function summarizeVerification(

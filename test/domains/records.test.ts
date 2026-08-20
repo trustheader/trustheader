@@ -288,6 +288,36 @@ describe('record verification', () => {
       expect(result.suggestedValue).toContain('zzz=custom-value');
     });
 
+    it('preserves unknown future tag spelling, value and spacing verbatim', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [
+          `v=DMARC1; p=reject; FuTuRe = opaque value  ; rua=mailto:existing@reports.invalid`,
+        ],
+        unresolved: false,
+      });
+
+      expect(result.suggestedValue).toContain('FuTuRe = opaque value  ;');
+    });
+
+    it.each(['fo=0', 'fo=1', 'fo=d', 'fo=s', 'fo=d:0:s', 'fo=1:s:d'])(
+      'preserves configured failure reporting option %s',
+      (fo) => {
+        const result = verifyRecord(policy, {
+          name: policy.name,
+          records: [
+            `v=DMARC1; p=reject; rua=mailto:existing@reports.invalid; ruf=mailto:failure@reports.invalid; ${fo}`,
+          ],
+          unresolved: false,
+        });
+
+        expect(result.suggestedValue).toContain(fo);
+        expect(result.suggestedValue).not.toContain(
+          `ruf=mailto:${TOKEN}@${REPORTING}`,
+        );
+      },
+    );
+
     it('appends our address to the existing rua list rather than replacing it', () => {
       const result = verifyRecord(policy, {
         name: policy.name,
@@ -335,6 +365,18 @@ describe('record verification', () => {
       });
       expect(result.status).toBe('missing');
       expect(result.suggestedValue).toBeNull();
+    });
+
+    it('does not merge a syntactically invalid record into a publishable suggestion', () => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: ['v=DMARC1; p=sideways; rua=mailto:existing@reports.invalid'],
+        unresolved: false,
+      });
+
+      expect(result.status).toBe('mismatch');
+      expect(result.suggestedValue).toBeNull();
+      expect(result.detail).toContain('cannot be merged safely');
     });
   });
 });

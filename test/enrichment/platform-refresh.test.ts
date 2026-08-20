@@ -26,6 +26,12 @@ describe('global platform source-intelligence refresh', () => {
     },
   );
 
+  it('decodes an older v1 snapshot with no guidance field as null', () => {
+    const decoded = decodePlatformSpfDataset(datasetBytes('192.0.2.0/24'));
+
+    expect(decoded.entries[0]?.guidanceUrl).toBeNull();
+  });
+
   it.each([':2001:db8:0:0:0:0:0:1/128', '2001:db8:0:0:0:0:0:1:/128'])(
     'rejects a single leading or trailing IPv6 colon: %s',
     (cidr) => {
@@ -59,6 +65,10 @@ describe('global platform source-intelligence refresh', () => {
       candidateRejected: false,
     });
     expect(result.snapshot?.entries).toHaveLength(PLATFORM_SEEDS.length);
+    expect(
+      result.snapshot?.entries.find((entry) => entry.key === 'google-workspace')
+        ?.guidanceUrl,
+    ).toBe('https://knowledge.workspace.google.com/admin/security/set-up-dkim');
     expect(
       result.snapshot?.entries.every(
         (entry) => entry.expansion.truncated.length === 0,
@@ -325,6 +335,7 @@ function seed(key: string, spfInclude: string | null): PlatformSeed {
     name: 'Test platform',
     category: 'originating-platform',
     spfInclude,
+    guidanceUrl: null,
     confidence: 'candidate',
     publishedRangeSource: null,
     generalInfrastructureRanges: 'excluded',

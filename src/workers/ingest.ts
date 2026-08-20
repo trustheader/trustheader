@@ -10,7 +10,11 @@ import {
   isValidEnvelopeAddress,
   parseIngestRecipientIdentity,
 } from '../ingest/addressing';
-import { createLogger, createOperationContext } from '../shared/logging';
+import {
+  correlationFromR2Key,
+  createLogger,
+  createOperationContext,
+} from '../shared/logging';
 import type { IngestMessage } from '../shared/types';
 import {
   createIngestTelemetry,
@@ -64,7 +68,7 @@ export function createIngestHandler({
       env: IngestEnvironment,
       executionContext?: { readonly tracing?: WorkerTracing },
     ): Promise<void> {
-      const context = createOperationContext();
+      const edgeContext = createOperationContext();
       const telemetry = createIngestTelemetry({
         ...(executionContext?.tracing === undefined
           ? {}
@@ -76,7 +80,7 @@ export function createIngestHandler({
         const error = new Error(
           'REPORTING_DOMAIN is required for email ingest',
         );
-        logger.error('operation-failed', context, error, {
+        logger.error('operation-failed', edgeContext, error, {
           reportType: 'unknown',
           outcome: 'unavailable',
         });
@@ -88,12 +92,12 @@ export function createIngestHandler({
           const disposition = resolveOutOfScopeDisposition(
             env.OUT_OF_SCOPE_MAIL_DISPOSITION,
           );
-          logger.info('request-received', context, {
+          logger.info('request-received', edgeContext, {
             reportType: 'unknown',
             outcome: 'rejected',
             itemCount: 1,
           });
-          logger.warn('request-rejected', context, {
+          logger.warn('request-rejected', edgeContext, {
             reportType: 'unknown',
             outcome: 'rejected',
             itemCount: 1,
@@ -124,7 +128,7 @@ export function createIngestHandler({
           await message.forward(fallback);
           return;
         } catch (error) {
-          logger.error('operation-failed', context, error, {
+          logger.error('operation-failed', edgeContext, error, {
             reportType: 'unknown',
             outcome: 'unavailable',
           });
@@ -132,6 +136,12 @@ export function createIngestHandler({
         }
       }
 
+      const plannedR2Key = resolvedKeyGenerator({
+        reportType: 'unknown',
+        receivedAt,
+        extension: 'eml',
+      });
+      const context = correlationFromR2Key(plannedR2Key);
       logger.info('request-received', context, {
         reportType: 'unknown',
         outcome: 'accepted',
@@ -141,6 +151,8 @@ export function createIngestHandler({
         await telemetry.received({
           correlationId: context.correlationId,
           reportType: 'unknown',
+          reporter: message.from,
+          domain: message.to,
           worker: 'ingest',
         });
       } catch {
@@ -167,7 +179,7 @@ export function createIngestHandler({
               envelopeTo: message.to,
               messageId: message.headers.get('message-id'),
               rawSize: message.rawSize,
-              keyGenerator: resolvedKeyGenerator,
+              keyGenerator: () => plannedR2Key,
               ...(fixedLengthStreamFactory === undefined
                 ? {}
                 : { fixedLengthStreamFactory }),
@@ -196,7 +208,18 @@ export function createIngestHandler({
               ...(recipientIdentity === null ? {} : { recipientIdentity }),
             };
 
-            await env.INGEST_QUEUE.send(ingestMessage);
+            await telemetry.withSpan(
+              INGEST_SPANS.queuePublish,
+              {
+                correlationId: context.correlationId,
+                reportType: 'unknown',
+                stage: 'queue',
+                reporter: message.from,
+                domain: message.to,
+                worker: 'ingest',
+              },
+              () => env.INGEST_QUEUE.send(ingestMessage),
+            );
             logger.info('queue-enqueued', context, {
               reportType: 'unknown',
               outcome: 'accepted',

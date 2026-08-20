@@ -57,12 +57,28 @@ product surfaces representative before any live report arrives once the local
 tenant and authentication seams below are satisfied. Do not replace the seed
 with data from `report-inbox/`.
 
-The current local demo has one deliberate limit: the app rejects API requests
-without a valid Access JWT. There
-is no local authentication bypass, so loading the app URL proves that the
-client shell runs but does not prove an authenticated data-bearing screen.
+The local app entry point is deliberately separate from the production Worker.
+It accepts only the checked-in synthetic assertion and injects the normal
+in-code verification seam; the production app continues to require a valid
+Cloudflare Access JWT. To prove the seeded overview in a local browser after
+starting and seeding the Workers, run:
 
-Inspect the seeded rows directly while that gap remains:
+```sh
+E2E_BASE_URL=http://127.0.0.1:8787 \
+CF_ACCESS_CLIENT_ID=synthetic-local-client \
+CF_ACCESS_CLIENT_SECRET=synthetic-local-secret \
+E2E_LOCAL_ACCESS_ASSERTION=synthetic-local-assertion \
+npx playwright test \
+  --config e2e/playwright.config.mjs \
+  seeded-quick-start.spec.mjs
+```
+
+The assertion is public fixture data, not a credential. The harness permits
+plain HTTP only for a loopback address and never sends the synthetic assertion
+to a non-loopback target. The proof expects exactly one monitored domain, 42
+messages, one sending source and a 100% aligned pass rate.
+
+You can also inspect the seeded rows directly:
 
 ```sh
 npx wrangler d1 execute DB \
@@ -106,8 +122,10 @@ The four checked-in files are the working local example:
 They use separate Worker names and ports but share one local D1 database, R2
 archive, KV namespace and ingest Queue. All resource names are synthetic; all
 bindings are local; both resolver URLs are intentionally non-routable; and the
-Access values deliberately fail closed. These are safe defaults for
-development, not values to deploy.
+app's synthetic local assertion is accepted only by
+`scripts/dev/local-app.ts`. These are safe defaults for development, not values
+to deploy. The root production configuration continues to use
+`src/workers/app.ts` directly.
 
 The configuration shape is:
 
@@ -175,6 +193,7 @@ deploy can overwrite the secret with the committed value.
 | `DNS_RESOLVER_SECONDARY`        | Processor, app            | Keep the tracked production endpoint                | Must be a distinct HTTPS fallback compatible with the resolver's wire-format requests.                                                        |
 | `ACCESS_TEAM_DOMAIN`            | App secret                | No default                                          | Complete `https://<team-name>.cloudflareaccess.com` origin, without a path. Placeholder values fail closed.                                   |
 | `ACCESS_POLICY_AUD`             | App secret                | No default                                          | Exact Access application AUD tag. Placeholder and all-zero values fail closed.                                                                |
+| `LOCAL_ACCESS_ASSERTION`        | Local app only            | `synthetic-local-assertion`                         | Public fixture value accepted only by `scripts/dev/local-app.ts`; never add it to production configuration.                                   |
 | `REPORT_AUTH_DNS_TOKEN`         | App secret                | No default                                          | Zone-scoped token with DNS Read and DNS Edit on the reporting zone only.                                                                      |
 | `REPORT_AUTH_ZONE_ID`           | App secret                | No default                                          | Identifier for the same reporting zone; never a monitored customer's zone.                                                                    |
 | `WEBHOOK_SIGNING_SECRET`        | App secret, optional      | Unset                                               | High-entropy HMAC key. Leave webhook channels disabled until this secret is configured.                                                       |

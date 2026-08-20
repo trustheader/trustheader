@@ -323,7 +323,11 @@ function sendingDmarcValue(
 }
 
 function mergeDmarcRecord(
-  current: readonly { readonly name: string; readonly value: string }[],
+  current: readonly {
+    readonly name: string;
+    readonly value: string;
+    readonly raw?: string;
+  }[],
   evidence: DmarcRecommendationEvidence,
 ): string {
   const preserved = current.filter(
@@ -335,7 +339,7 @@ function mergeDmarcRecord(
     `sp=${evidence.existingSubdomainPolicy ?? 'none'}`,
     `np=${evidence.nonExistentSubdomainPolicy ?? 'none'}`,
     't=n',
-    ...preserved.map(({ name, value }) => `${name}=${value}`),
+    ...preserved.map(({ name, value, raw }) => raw ?? `${name}=${value}`),
   ].join('; ');
 }
 

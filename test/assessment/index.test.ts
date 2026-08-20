@@ -13,6 +13,7 @@ const EXPECTED_PREREQUISITES = {
   'dnssec-algorithm': ['dnssec-records'],
   'dnssec-chain-broken': ['dnssec-records'],
   'dnssec-records': [],
+  'hygiene-blocklist': [],
   'hygiene-bulk-sender': ['spf-record', 'dmarc-policy'],
   'mx-hygiene': [],
   'mx-null': ['mx-hygiene'],

@@ -7,11 +7,13 @@ import {
   INGEST_ALERT_DEFINITIONS,
   INGEST_DIAGNOSTICS_DASHBOARD,
   INGEST_METRICS,
-  LOKI_STREAM_SELECTOR,
+  LOKI_STREAM_SELECTORS,
   NO_REPORT_ALERT_TEMPLATE,
   OBSERVABILITY_STACK,
   opaqueSubjectKey,
   UNKNOWN_SPIKE_ALERT,
+  TEMPO_WORKER_QUERIES,
+  WORKER_SCRIPT_NAMES,
 } from '../../src/observability';
 
 const TEST_SUBJECT_KEY_SECRET = 'fictional-test-only-subject-key-secret';
@@ -26,12 +28,36 @@ describe('m7kni diagnostics dashboard source', () => {
       traces: 'grafanacloud-traces',
     });
     const dashboardText = JSON.stringify(INGEST_DIAGNOSTICS_DASHBOARD);
-    expect(LOKI_STREAM_SELECTOR).toBe('{service_name="dmarc-reporties"}');
+    expect(LOKI_STREAM_SELECTORS).toEqual({
+      ingest: '{service_name="dmarc-reporties-ingest"}',
+      processor: '{service_name="dmarc-reporties-processor"}',
+      app: '{service_name="dmarc-reporties-app"}',
+      public: '{service_name="dmarc-reporties-public"}',
+    });
+    expect(TEMPO_WORKER_QUERIES).toEqual({
+      ingest: '{ resource.service.name = "dmarc-reporties-ingest" }',
+      processor: '{ resource.service.name = "dmarc-reporties-processor" }',
+      app: '{ resource.service.name = "dmarc-reporties-app" }',
+      public: '{ resource.service.name = "dmarc-reporties-public" }',
+    });
+    expect(dashboardText).not.toContain('{service_name="dmarc-reporties"}');
     expect(dashboardText).not.toContain('count_over_time({}');
     for (const definition of Object.values(INGEST_METRICS)) {
       expect(dashboardText).toContain(definition.name);
     }
     expect(dashboardText).toContain('ingest.correlation_id');
+    const tracePanel = INGEST_DIAGNOSTICS_DASHBOARD.panels.find(
+      (panel) => panel.datasource === 'traces',
+    );
+    expect(tracePanel?.query).toContain(
+      `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)}`,
+    );
+    expect(tracePanel?.query).toContain(
+      `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}`,
+    );
+    expect(tracePanel?.description).toBe(
+      'TraceQL lookup for the same opaque correlation ID across email receipt, queue publish and queue-consumer spans.',
+    );
     expect(dashboardText).toContain('reporter_key');
     expect(dashboardText).toContain('domain_key');
   });

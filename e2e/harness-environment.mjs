@@ -31,7 +31,14 @@ export function readHarnessEnvironment(environment = process.env) {
       'Browser harness requires E2E_BASE_URL to be an absolute HTTP(S) URL.',
     );
   }
-  if (baseURL.protocol !== 'https:') {
+  const isLoopback =
+    baseURL.hostname === '127.0.0.1' ||
+    baseURL.hostname === 'localhost' ||
+    baseURL.hostname === '[::1]';
+  if (
+    baseURL.protocol !== 'https:' &&
+    !(baseURL.protocol === 'http:' && isLoopback)
+  ) {
     throw new Error('Browser harness requires E2E_BASE_URL to use HTTPS.');
   }
 
@@ -40,6 +47,12 @@ export function readHarnessEnvironment(environment = process.env) {
     accessHeaders: {
       'CF-Access-Client-Id': clientId,
       'CF-Access-Client-Secret': clientSecret,
+      ...(isLoopback && environment.E2E_LOCAL_ACCESS_ASSERTION?.trim()
+        ? {
+            'cf-access-jwt-assertion':
+              environment.E2E_LOCAL_ACCESS_ASSERTION.trim(),
+          }
+        : {}),
     },
   };
 }

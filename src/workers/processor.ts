@@ -37,6 +37,7 @@ import {
   type WorkerTracing,
 } from '../observability';
 import { correlationFromR2Key } from '../shared/logging';
+import { runScheduledLookalikeMonitoring } from '../coordination/lookalike';
 
 export type { IngestMessage, ReportType } from '../shared/types';
 export class TenantCoordinator extends TenantCoordinatorBase {}
@@ -66,6 +67,32 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: 'error',
             event: 'assessment-scheduling-failed',
+            worker: 'processor',
+            cron: controller.cron,
+          }),
+        );
+      }
+      try {
+        const result = await runScheduledLookalikeMonitoring(env);
+        if (result.enabled) {
+          console.log(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: 'info',
+              event: 'lookalike-monitoring-scheduled',
+              worker: 'processor',
+              cron: controller.cron,
+              ...result,
+            }),
+          );
+        }
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: 'error',
+            event: 'lookalike-monitoring-failed',
             worker: 'processor',
             cron: controller.cron,
           }),
@@ -179,6 +206,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
                   correlationId: correlationFromR2Key(message.body.r2Key)
                     .correlationId,
                   reportType: message.body.reportTypeHint,
+                  reporter: message.body.envelopeFrom,
+                  domain: message.body.envelopeTo,
                   worker: 'processor',
                 });
               } catch {
@@ -252,6 +281,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             await telemetry.parsed({
               correlationId: correlationIdFor(message),
               reportType,
+              reporter: message.envelopeFrom,
+              domain: message.envelopeTo,
               worker: 'processor',
             });
           },
@@ -259,6 +290,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             await telemetry.deduped({
               correlationId: correlationIdFor(message),
               reportType,
+              reporter: message.envelopeFrom,
+              domain: message.envelopeTo,
               worker: 'processor',
             });
           },
@@ -266,6 +299,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             await telemetry.unknown({
               correlationId: correlationIdFor(message),
               reportType: message.reportTypeHint,
+              reporter: message.envelopeFrom,
+              domain: message.envelopeTo,
               stage: 'parse',
               worker: 'processor',
             });
@@ -274,6 +309,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             await telemetry.failed({
               correlationId: correlationIdFor(message),
               reportType: message.reportTypeHint,
+              reporter: message.envelopeFrom,
+              domain: message.envelopeTo,
               stage,
               worker: 'processor',
             });
@@ -290,6 +327,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             {
               correlationId: correlationIdFor(message),
               reportType: message.reportTypeHint,
+              reporter: message.envelopeFrom,
+              domain: message.envelopeTo,
               stage: 'queue',
               worker: 'processor',
             },

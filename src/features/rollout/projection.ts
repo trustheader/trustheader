@@ -821,11 +821,12 @@ function targetRecord(
   targetPolicy: DmarcPolicy,
   targetTesting: 'n',
 ): string {
-  const entries = parsed.orderedTags
-    .filter((entry) => entry.name !== 'pct' && entry.name !== 't')
-    .map((entry) =>
-      entry.name === 'p' ? { name: 'p', value: targetPolicy } : entry,
-    );
+  const entries: { name: string; value: string; raw?: string }[] =
+    parsed.orderedTags
+      .filter((entry) => entry.name !== 'pct' && entry.name !== 't')
+      .map((entry) =>
+        entry.name === 'p' ? { name: 'p', value: targetPolicy } : entry,
+      );
   if (!entries.some((entry) => entry.name === 'p')) {
     entries.push({ name: 'p', value: targetPolicy });
   }
@@ -834,7 +835,7 @@ function targetRecord(
     'v=DMARC1',
     ...entries
       .filter((entry) => entry.name !== 'v')
-      .map((entry) => `${entry.name}=${entry.value}`),
+      .map((entry) => entry.raw ?? `${entry.name}=${entry.value}`),
   ].join('; ');
 }
 

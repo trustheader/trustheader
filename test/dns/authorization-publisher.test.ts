@@ -35,11 +35,14 @@ describe('external authorization publisher', () => {
     ).toThrow();
   });
 
-  it('creates the record when it is absent', async () => {
+  it('creates and reads the record back when it is absent', async () => {
     const doFetch = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse({ success: true, result: [] }))
-      .mockResolvedValueOnce(jsonResponse({ success: true, result: {} }));
+      .mockResolvedValueOnce(jsonResponse({ success: true, result: {} }))
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, result: [{ content: VALUE }] }),
+      );
     const publisher = createAuthorizationPublisher({
       apiToken: 'token',
       zoneId: 'zone',
@@ -49,7 +52,7 @@ describe('external authorization publisher', () => {
     await expect(publisher.publish(NAME, VALUE)).resolves.toEqual({
       status: 'created',
     });
-    expect(doFetch).toHaveBeenCalledTimes(2);
+    expect(doFetch).toHaveBeenCalledTimes(3);
     const body: unknown = JSON.parse(bodyOf(nth(doFetch.mock.calls, 1)[1]));
     // Quoted so the provider's zone editor does not flag the semicolon as
     // ambiguous. The wire representation is identical either way.
@@ -58,6 +61,9 @@ describe('external authorization publisher', () => {
       name: NAME,
       content: `"${VALUE}"`,
     });
+    expect(urlOf(nth(doFetch.mock.calls, 2)[0])).toContain(
+      `/zones/zone/dns_records?type=TXT&name=${encodeURIComponent(NAME)}`,
+    );
   });
 
   it('is idempotent when the record already exists', async () => {

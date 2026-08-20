@@ -270,6 +270,51 @@ describe('ingest email edge', () => {
     ]);
   });
 
+  it('uses the archive correlation id across receipt and queue-publish spans', async () => {
+    const raw = new TextEncoder().encode('report email');
+    const archive = memoryArchive();
+    const spans: {
+      name: string;
+      attributes: Record<string, string>;
+    }[] = [];
+    const handler = handlerFor('01K2EDGE00000000000000000A');
+
+    await handler.email(
+      email(raw),
+      environment(archive.bucket, () => Promise.resolve()),
+      {
+        tracing: {
+          enterSpan<T>(
+            name: string,
+            callback: (span: {
+              setAttribute(key: string, value: string | number | boolean): void;
+              end(): void;
+            }) => T,
+          ): T {
+            const attributes: Record<string, string> = {};
+            spans.push({ name, attributes });
+            return callback({
+              setAttribute(key, value): void {
+                attributes[key] = String(value);
+              },
+              end(): void {
+                return undefined;
+              },
+            });
+          },
+        },
+      },
+    );
+
+    expect(spans.map((span) => span.name)).toEqual([
+      'receive email',
+      'publish ingest queue',
+    ]);
+    expect(
+      new Set(spans.map((span) => span.attributes['ingest.correlation_id'])),
+    ).toEqual(new Set(['01K2EDGE00000000000000000A']));
+  });
+
   it('retains the immutable archive when enqueueing its pointer fails', async () => {
     const raw = new TextEncoder().encode('raw report');
     const archive = memoryArchive();

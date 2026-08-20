@@ -75,7 +75,7 @@ describe('production report authenticity persistence', () => {
           senderAuthentication: 'unknown',
           spfAligned: null,
           dkimAligned: null,
-          reasonCode: 'email-routing-activity-unavailable',
+          reasonCode: 'email-routing-receipt-unavailable',
         },
       }),
       { idGenerator: sequentialIds(1900) },
@@ -97,7 +97,7 @@ describe('production report authenticity persistence', () => {
       commands,
       'INSERT INTO report_authenticity_reason',
     );
-    expect(firstReason.params[3]).toBe('email-routing-activity-unavailable');
+    expect(firstReason.params[3]).toBe('email-routing-receipt-unavailable');
   });
 
   it('reads at most the frozen 30-report and 90-day baseline before the insert', async () => {

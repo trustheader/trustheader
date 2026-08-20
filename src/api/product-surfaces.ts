@@ -18,6 +18,7 @@ import {
   projectAssessmentHistory,
   projectComplianceTrend,
   projectSelectorHealth,
+  projectSelectorSnapshotEvidence,
 } from '../features/assessments/index';
 import type {
   SourceDrilldownResult,
@@ -273,6 +274,21 @@ export async function handleAssessmentSurface(
         tenantId,
         range,
       );
+    const [selectorSnapshotHistory, selectorDiscoveryClaims] =
+      await Promise.all([
+        dependencies.assessmentSurfaces.listSelectorSnapshotHistory?.(
+          tenantId,
+          query.policyDomain,
+        ) ?? Promise.resolve([]),
+        dependencies.assessmentSurfaces.listSelectorDiscoveryClaims?.(
+          tenantId,
+          query.policyDomain,
+        ) ?? Promise.resolve([]),
+      ]);
+    const selectorSnapshotEvidence = projectSelectorSnapshotEvidence(
+      selectorSnapshotHistory,
+      selectorDiscoveryClaims,
+    );
     const trendRows =
       await dependencies.assessmentSurfaces.listComplianceTrendRows(
         tenantId,
@@ -281,6 +297,9 @@ export async function handleAssessmentSurface(
     const selectorHealth: SelectorHealthResponse = projectSelectorHealth(
       query.policyDomain,
       selectorRows,
+      [],
+      [],
+      selectorSnapshotEvidence,
     );
     const complianceTrend: ComplianceTrendResponse = projectComplianceTrend(
       query.policyDomain,
