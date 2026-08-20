@@ -9,6 +9,61 @@ const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
 const migrationsDirectory = join(repositoryRoot, 'migrations');
 
 describe('MTA-STS policy history migration', () => {
+  it('materializes the pre-existing inactive policy for active domains only', () => {
+    const database = databaseThrough('0014_mta_sts_versions.sql');
+    try {
+      database.exec(`
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES
+          ('default', 'active.example.invalid', '2026-08-20T00:00:00.000Z',
+           'central', 'active-token', 1),
+          ('default', 'inactive.example.invalid', '2026-08-20T00:00:00.000Z',
+           'central', 'inactive-token', 0);
+      `);
+
+      database.exec(
+        readFileSync(
+          join(migrationsDirectory, '0015_mta_sts_legacy_none.sql'),
+          'utf8',
+        ),
+      );
+
+      expect(
+        database
+          .prepare(
+            `SELECT domain, policy_id, mode, mx_patterns, max_age
+             FROM mta_sts_policy ORDER BY domain`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          domain: 'active.example.invalid',
+          policy_id: 'Wave10LegacyNone',
+          mode: 'none',
+          mx_patterns: '[]',
+          max_age: 86400,
+        },
+      ]);
+      expect(
+        database
+          .prepare(
+            `SELECT domain, policy_id, body
+             FROM mta_sts_policy_version ORDER BY domain`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          domain: 'active.example.invalid',
+          policy_id: 'Wave10LegacyNone',
+          body: 'version: STSv1\r\nmode: none\r\nmax_age: 86400\r\n',
+        },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it('retains exact pending bodies under a tenant-scoped policy-id history', () => {
     const database = databaseThrough('0014_mta_sts_versions.sql');
     try {
