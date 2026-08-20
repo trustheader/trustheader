@@ -12,7 +12,12 @@ import {
   type AccessVerificationOptions,
 } from '../security/access';
 import type { AlertSeverity } from '../shared/types';
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+import {
+  apiAccessErrorResponse,
+  apiError,
+  apiSuccess,
+  hasRequestBody,
+} from './http';
 
 export const ALERTS_PATH = '/api/v1/alerts';
 const RULES_PATH = `${ALERTS_PATH}/rules`;
@@ -176,14 +181,14 @@ export async function handleAlertsRequest(
       }
       if (isTest) {
         if (request.method !== 'POST') return methodNotAllowed('POST');
-        if (request.body !== null) return invalidRequest();
+        if (hasRequestBody(request)) return invalidRequest();
         const attempt = await alerts.testChannel(tenantId, channelId);
         return attempt === null
           ? resourceNotFound('Alert channel not found')
           : apiSuccess({ attempt });
       }
       if (request.method !== 'DELETE') return methodNotAllowed('DELETE');
-      if (request.body !== null) return invalidRequest();
+      if (hasRequestBody(request)) return invalidRequest();
       const deleted = await alerts.deleteChannel(tenantId, channelId);
       return deleted === null
         ? resourceNotFound('Alert channel not found')
@@ -194,14 +199,14 @@ export async function handleAlertsRequest(
     }
     if (url.pathname === HISTORY_PATH) {
       if (request.method !== 'GET') return methodNotAllowed('GET');
-      if (request.body !== null) return invalidRequest();
+      if (hasRequestBody(request)) return invalidRequest();
       const query = historyQuery(url);
       if (query === null) return invalidRequest();
       return apiSuccess({ events: await alerts.listHistory(tenantId, query) });
     }
     if (url.pathname === DIGESTS_PATH) {
       if (request.method !== 'GET') return methodNotAllowed('GET');
-      if (request.body !== null) return invalidRequest();
+      if (hasRequestBody(request)) return invalidRequest();
       const limit = limitQuery(url);
       if (limit === null) return invalidRequest();
       return apiSuccess({ digests: await alerts.listDigests(tenantId, limit) });
@@ -443,7 +448,7 @@ function hasExactKeys(
 }
 
 function hasInput(request: Request, url: URL): boolean {
-  return request.body !== null || [...url.searchParams].length !== 0;
+  return hasRequestBody(request) || [...url.searchParams].length !== 0;
 }
 
 function methodNotAllowed(allow: string): Response {

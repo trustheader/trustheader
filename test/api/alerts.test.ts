@@ -166,6 +166,45 @@ describe('alert API', () => {
     expect(updateRule).not.toHaveBeenCalled();
   });
 
+  it('accepts a bodyless POST and DELETE that the runtime presents as an empty stream', async () => {
+    // The Workers runtime hands a handler a NON-NULL body stream for a POST or
+    // DELETE sent without a body, while Node's Request gives null. A guard
+    // written as `request.body !== null` therefore passes every unit test and
+    // rejects every real request, which is how the channel test and delete
+    // endpoints reached production unreachable.
+    const emptyStream = () =>
+      new ReadableStream({
+        start(controller) {
+          controller.close();
+        },
+      });
+    const attempt = {
+      attemptId: 'attempt-probe',
+      eventId: null,
+      digestId: null,
+      channelId: 'primary',
+      attemptNumber: 1,
+      at: '2026-08-20T00:00:00.000Z',
+      outcome: 'delivered' as const,
+      statusCode: 204,
+      detail: null,
+    };
+    const testChannel = vi.fn(() => Promise.resolve(attempt));
+    const deps = dependencies(store({ testChannel }));
+
+    const tested = await handleAlertsRequest(
+      request('/api/v1/alerts/channels/primary/test', {
+        method: 'POST',
+        body: emptyStream(),
+        // @ts-expect-error undici requires duplex for a stream body
+        duplex: 'half',
+      }),
+      deps,
+    );
+    expect(tested.status).not.toBe(400);
+    expect(testChannel).toHaveBeenCalledWith('tenant-a', 'primary');
+  });
+
   it('creates, lists, tests, and deletes redacted channel records', async () => {
     const channel = {
       channelId: 'primary',

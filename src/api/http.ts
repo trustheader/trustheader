@@ -81,3 +81,19 @@ export function apiAccessErrorResponse(error: unknown): Response {
   }
   return apiError(403, 'access-denied', 'Access denied');
 }
+
+/**
+ * True only when the request actually carries a body.
+ *
+ * `request.body !== null` is not that test on this runtime. The Workers runtime
+ * presents a non-null, immediately-closed body stream for a POST or DELETE sent
+ * without a body, so that comparison rejects every bodyless real request while
+ * Node's Request returns null and lets every unit test pass. Decide from what
+ * the sender actually framed instead.
+ */
+export function hasRequestBody(request: Request): boolean {
+  if (request.body === null) return false;
+  const declaredLength = request.headers.get('content-length');
+  if (declaredLength !== null) return Number(declaredLength) > 0;
+  return request.headers.get('transfer-encoding') !== null;
+}
