@@ -59,10 +59,10 @@
 </div>
 </nav>
 <div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Rob Knight" size="sm" hint-size="28px,28px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Operator" size="sm" hint-size="28px,28px"></x-import>
 <div style="min-width:0">
-<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Rob Knight</p>
-<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">rob@example.com</p>
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Operator</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">Signed in via Access</p>
 </div>
 </div>
 </aside>
@@ -75,10 +75,16 @@
 <span style="color:var(--color-ink);font-weight:500">Overview</span>
 </nav>
 <div style="display:flex;align-items:center;gap:0.5rem">
-<button type="button" onClick="{{ toggleTheme }}" aria-label="Toggle color theme" style="display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;cursor:pointer">
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="15" hint-size="15px,15px"></x-import>
-</button>
-<button type="button" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:pointer">
+<label style="display:inline-flex;align-items:center;gap:0.375rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;padding:0 0.5rem;height:2rem;cursor:pointer">
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Theme</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="14" hint-size="14px,14px"></x-import>
+<select onChange="{{ setTheme }}" value="{{ theme }}" style="border:none;background:transparent;color:inherit;font-family:var(--font-sans);font-size:0.8125rem;cursor:pointer;outline:none">
+<option value="system">System</option>
+<option value="light">Light</option>
+<option value="dark">Dark</option>
+</select>
+</label>
+<button type="button" disabled aria-label="Search is not available yet" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:not-allowed;opacity:0.5">
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
 <span>Search...</span>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
@@ -126,8 +132,8 @@
 </div>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;margin-bottom:1.75rem">
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Domains monitored" value="4" icon="network" hint-size="100%,104px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Messages observed (30d)" value="182,400" icon="log-out" hint-size="100%,104px"></x-import>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Aligned pass rate (30d)" value="97.8%" icon="shield-check" trend="up" trend-label="+1.2 pts vs prior 30 days" hint-size="100%,104px"></x-import>
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Open alerts" value="2" icon="triangle-alert" trend="down" trend-label="Down from 5 last week" hint-size="100%,104px"></x-import>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Sending sources (30d)" value="128" icon="server" hint-size="100%,104px"></x-import>
 </div>
 <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:1.5rem;margin-bottom:1.75rem;align-items:start">
@@ -139,9 +145,9 @@
 </div>
 <div style="min-width:0;flex:1">
 <p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">northwind.example</p>
-<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">DMARC record does not match published value</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">1 record needs action &middot; DMARC does not match published value</p>
 </div>
-<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Mismatch</span>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Action needed</span>
 </div>
 <div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)">
 <div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
@@ -149,9 +155,9 @@
 </div>
 <div style="min-width:0;flex:1">
 <p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">fabrikam.example</p>
-<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">New sending source above volume floor</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">1 record could not be checked &middot; DNS lookup was inconclusive</p>
 </div>
-<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-warn-light);color:var(--color-warn);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Review</span>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-warn-light);color:var(--color-warn);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Could not check</span>
 </div>
 <div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem">
 <div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
@@ -159,14 +165,14 @@
 </div>
 <div style="min-width:0;flex:1">
 <p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">contoso.example</p>
-<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Verification pending: record not yet visible in DNS</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">No stored DNS snapshot yet</p>
 </div>
-<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-canvas-deep);color:var(--color-ink-faint);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Pending</span>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-canvas-deep);color:var(--color-ink-faint);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Not checked</span>
 </div>
 </x-import>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block" hint-size="100%,260px">
 <div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Recent activity</div>
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.ListRow" icon="circle-check-big" title="Weekly digest sent" subtitle="4 domains · 3 open findings" meta="1h ago" hint-size="100%,64px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.ListRow" icon="activity" title="Compliance regression" subtitle="fabrikam.example · aligned pass rate dropped 14.2 points" meta="1h ago" hint-size="100%,64px"></x-import>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.ListRow" icon="shield-check" title="Assessment completed" subtitle="acme.example scored 92/100 · Grade A" meta="3h ago" hint-size="100%,64px"></x-import>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.ListRow" icon="triangle-alert" title="New sender alert fired" subtitle="203.0.113.44 · fabrikam.example" meta="2h ago" last="{{ true }}" hint-size="100%,64px"></x-import>
 </x-import>
@@ -190,8 +196,9 @@ class Component extends DCLogic {
     const theme = this.state.theme;
     return {
       shellClass: theme === 'dark' ? 'dark' : '',
-      themeIcon: theme === 'dark' ? 'sun' : 'moon',
-      toggleTheme: () => this.setState((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
+      theme,
+      themeIcon: theme === 'dark' ? 'moon' : 'sun',
+      setTheme: (e) => this.setState({ theme: e.target.value }),
       onboardingSteps: [{ label: 'Add domain' }, { label: 'Publish records' }, { label: 'Wait for reports' }],
       trendData: [92, 93, 91, 94, 95, 94, 96, 95, 97, 96, 97, 98, 97, 97.8],
     };

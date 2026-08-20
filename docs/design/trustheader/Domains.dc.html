@@ -59,10 +59,10 @@
 </div>
 </nav>
 <div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Rob Knight" size="sm" hint-size="28px,28px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Operator" size="sm" hint-size="28px,28px"></x-import>
 <div style="min-width:0">
-<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Rob Knight</p>
-<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">rob@example.com</p>
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Operator</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">Signed in via Access</p>
 </div>
 </div>
 </aside>
@@ -75,10 +75,16 @@
 <span style="color:var(--color-ink);font-weight:500">Domains</span>
 </nav>
 <div style="display:flex;align-items:center;gap:0.5rem">
-<button type="button" onClick="{{ toggleTheme }}" aria-label="Toggle color theme" style="display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;cursor:pointer">
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="15" hint-size="15px,15px"></x-import>
-</button>
-<button type="button" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:pointer">
+<label style="display:inline-flex;align-items:center;gap:0.375rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;padding:0 0.5rem;height:2rem;cursor:pointer">
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Theme</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="14" hint-size="14px,14px"></x-import>
+<select onChange="{{ setTheme }}" value="{{ theme }}" style="border:none;background:transparent;color:inherit;font-family:var(--font-sans);font-size:0.8125rem;cursor:pointer;outline:none">
+<option value="system">System</option>
+<option value="light">Light</option>
+<option value="dark">Dark</option>
+</select>
+</label>
+<button type="button" disabled aria-label="Search is not available yet" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:not-allowed;opacity:0.5">
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
 <span>Search...</span>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
@@ -175,6 +181,43 @@
 <span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:4px 12px;font-size:0.8125rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Action needed · checked 8 minutes ago</span>
 </div>
 
+<div style="border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:1.1rem 1.25rem;margin-bottom:1.5rem;background:var(--color-canvas)">
+<h3 style="margin:0 0 0.375rem;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">Edit monitored domain</h3>
+<p style="margin:0 0 1rem;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Change how reports are routed or pause attribution without removing the domain and its history.</p>
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:end;margin-bottom:1rem">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Ingest mode
+<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.5rem 0.625rem;font-family:var(--font-sans);font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);min-width:11rem">
+<option>Per-domain routing</option>
+<option selected="{{ true }}">Central routing</option>
+</select>
+</label>
+<label style="display:flex;align-items:center;gap:0.5rem;font-size:0.8125rem;color:var(--color-ink);padding-bottom:0.5rem">
+<input type="checkbox" checked="{{ true }}" style="width:16px;height:16px">
+Active
+</label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" hint-size="140px,32px">Preview changes</x-import>
+</div>
+<div style="border-top:1px solid var(--color-border);padding-top:1rem">
+<h4 style="margin:0 0 0.625rem;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">Review before applying</h4>
+<p style="margin:0 0 0.75rem;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.5">Switching to per-domain routing changes the report address. The DMARC record below must be republished with the new address.</p>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.75rem;font-size:0.8125rem;margin-bottom:1rem">
+<div><p style="margin:0;color:var(--color-muted);font-size:0.75rem">Current report address</p><code style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink)">r-9f4k2p@reports.trustheader.example</code></div>
+<div><p style="margin:0;color:var(--color-muted);font-size:0.75rem">Resulting report address</p><code style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink)">dmarc@northwind.example</code></div>
+<div><p style="margin:0;color:var(--color-muted);font-size:0.75rem">Report token</p><span style="color:var(--color-ink)">Preserved</span></div>
+</div>
+<p style="margin:0 0 0.5rem;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">Required DNS record changes</p>
+<div style="border:1px solid var(--color-border);border-radius:var(--radius-md);padding:0.75rem 0.875rem;margin-bottom:1rem">
+<p style="margin:0 0 3px;font-size:0.8125rem;color:var(--color-ink)"><strong>Update</strong> <code style="font-family:var(--font-mono);font-size:0.75rem">_dmarc.northwind.example</code></p>
+<p style="margin:0;font-size:0.75rem;color:var(--color-ink-faint);font-family:var(--font-mono);overflow-wrap:anywhere">v=DMARC1; p=quarantine; rua=mailto:dmarc@northwind.example</p>
+</div>
+<label style="display:flex;align-items:flex-start;gap:0.5rem;font-size:0.8125rem;color:var(--color-ink-light);margin-bottom:1rem;line-height:1.5">
+<input type="checkbox" style="width:16px;height:16px;margin-top:2px">
+I understand that changing ingest mode changes the report address and requires the DNS changes shown above.
+</label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" size="sm" hint-size="120px,32px">Apply changes</x-import>
+</div>
+</div>
+
 <div style="border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:1.1rem;margin-bottom:1.5rem">
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.75rem;align-items:baseline;margin-bottom:0.5rem">
 <h3 style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink);font-family:var(--font-mono)">_dmarc.northwind.example</h3>
@@ -226,8 +269,9 @@ class Component extends DCLogic {
     const theme = this.state.theme;
     return {
       shellClass: theme === 'dark' ? 'dark' : '',
-      themeIcon: theme === 'dark' ? 'sun' : 'moon',
-      toggleTheme: () => this.setState((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
+      theme,
+      themeIcon: theme === 'dark' ? 'moon' : 'sun',
+      setTheme: (e) => this.setState({ theme: e.target.value }),
     };
   }
 }

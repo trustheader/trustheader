@@ -59,10 +59,10 @@
 </div>
 </nav>
 <div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Rob Knight" size="sm" hint-size="28px,28px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Operator" size="sm" hint-size="28px,28px"></x-import>
 <div style="min-width:0">
-<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Rob Knight</p>
-<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">rob@example.com</p>
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Operator</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">Signed in via Access</p>
 </div>
 </div>
 </aside>
@@ -75,10 +75,16 @@
 <span style="color:var(--color-ink);font-weight:500">Diagnostics</span>
 </nav>
 <div style="display:flex;align-items:center;gap:0.5rem">
-<button type="button" onClick="{{ toggleTheme }}" aria-label="Toggle color theme" style="display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;cursor:pointer">
-<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="15" hint-size="15px,15px"></x-import>
-</button>
-<button type="button" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:pointer">
+<label style="display:inline-flex;align-items:center;gap:0.375rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;padding:0 0.5rem;height:2rem;cursor:pointer">
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Theme</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="14" hint-size="14px,14px"></x-import>
+<select onChange="{{ setTheme }}" value="{{ theme }}" style="border:none;background:transparent;color:inherit;font-family:var(--font-sans);font-size:0.8125rem;cursor:pointer;outline:none">
+<option value="system">System</option>
+<option value="light">Light</option>
+<option value="dark">Dark</option>
+</select>
+</label>
+<button type="button" disabled aria-label="Search is not available yet" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:not-allowed;opacity:0.5">
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
 <span>Search...</span>
 <x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
@@ -289,8 +295,9 @@ class Component extends DCLogic {
     const tab = this.state.tab;
     return {
       shellClass: theme === 'dark' ? 'dark' : '',
-      themeIcon: theme === 'dark' ? 'sun' : 'moon',
-      toggleTheme: () => this.setState((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
+      theme,
+      themeIcon: theme === 'dark' ? 'moon' : 'sun',
+      setTheme: (e) => this.setState({ theme: e.target.value }),
       tabs: [
         { id: 'reporter', label: 'By reporter' },
         { id: 'domain', label: 'By domain' },
