@@ -151,6 +151,7 @@ describe('historical report backfill', () => {
     let stored = false;
     let batches = 0;
     const reports: ReportDatabase = {
+      all: () => Promise.resolve([]),
       first<T>(command: SqlCommand): Promise<T | null> {
         const result = command.sql.includes('FROM monitored_domain')
           ? { is_active: 1 }

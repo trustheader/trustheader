@@ -61,6 +61,50 @@ describe('rollout repository', () => {
     ]);
   });
 
+  it('loads report observations in one grouped operation for all domains', async () => {
+    const loadReportObservations = vi.fn(() => Promise.resolve([]));
+    const loadReportObservationsForDomains = vi.fn(() =>
+      Promise.resolve(
+        new Map([
+          [
+            'example.invalid',
+            [
+              {
+                sourceIp: '192.0.2.1',
+                messageCount: 10,
+                dkimEvaluated: 'pass',
+                spfEvaluated: 'fail',
+                periodStart: 1_785_561_600,
+                periodEnd: 1_785_648_000,
+              },
+            ],
+          ],
+        ]),
+      ),
+    );
+    const repository = createRolloutRepository({
+      domains: domainsStore(),
+      snapshots: snapshotStore(),
+      loadInventory: () =>
+        Promise.resolve({
+          domain: 'example.invalid',
+          observedSince: '2026-07-01T00:00:00.000Z',
+          observedUntil: '2026-08-10T00:00:00.000Z',
+          sources: [],
+        }),
+      loadReportObservations,
+      loadReportObservationsForDomains,
+      now: () => new Date('2026-08-20T00:00:00.000Z'),
+    });
+
+    await repository.load('tenant-a');
+
+    expect(loadReportObservationsForDomains).toHaveBeenCalledWith('tenant-a', [
+      'example.invalid',
+    ]);
+    expect(loadReportObservations).not.toHaveBeenCalled();
+  });
+
   it('passes durable remediation evidence into the rollout projection', async () => {
     const repository = createRolloutRepository({
       domains: domainsStore(),

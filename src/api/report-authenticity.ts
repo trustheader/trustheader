@@ -90,8 +90,9 @@ export async function handleReportAuthenticityRequest(
 
   const decision = await decisionFromRequest(request);
   if (decision === null) return invalidRequest();
-  const at = (dependencies.now?.() ?? new Date()).toISOString();
-  if (!Number.isFinite(Date.parse(at))) return internalError();
+  const now = dependencies.now?.() ?? new Date();
+  if (!Number.isFinite(now.getTime())) return internalError();
+  const at = now.toISOString();
   let result: ReportAuthenticityOverrideMutationResult;
   try {
     result = await dependencies.overrides.apply({

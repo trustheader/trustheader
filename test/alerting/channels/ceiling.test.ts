@@ -133,6 +133,45 @@ describe('durable chat channel ceiling', () => {
     expect(reserve).toHaveBeenCalledWith('primary', 60_000);
   });
 
+  it('does not consume another durable reservation after local damping rejects', async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(new Response(null, { status: 204 })),
+    );
+    const reserve = vi.fn(() => Promise.resolve(true));
+    const delivery = createAlertChannelDelivery({
+      channels: {
+        find: () =>
+          Promise.resolve({
+            channelId: 'primary',
+            kind: 'slack' as const,
+            enabled: true,
+            target: 'https://hooks.example.com/incoming',
+          }),
+      },
+      email: { send: () => Promise.reject(new Error('must not send email')) },
+      emailFrom: 'alerts@example.invalid',
+      request,
+      chatCeiling: { reserve },
+      rateLimit: { maxPerWindow: 1, windowMs: 60_000 },
+      now: () => new Date('2026-08-20T12:00:00.000Z'),
+    });
+
+    await expect(
+      delivery.deliver('primary', event, { eventId: 8 }),
+    ).resolves.toMatchObject({ outcome: 'delivered' });
+    await expect(
+      delivery.deliver('primary', event, { eventId: 8 }),
+    ).resolves.toEqual({
+      outcome: 'retryable-failure',
+      statusCode: null,
+      detail:
+        'Slack notifications are rate limited; retry will be coordinated.',
+    });
+
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it('fails chat delivery permanently when the durable ceiling is not configured', async () => {
     const request = vi.fn(() =>
       Promise.resolve(new Response(null, { status: 204 })),

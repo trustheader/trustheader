@@ -36,6 +36,10 @@ export interface RolloutRepositoryDependencies {
     tenantId: string,
     policyDomain: string,
   ) => Promise<readonly RolloutReportObservation[]>;
+  readonly loadReportObservationsForDomains?: (
+    tenantId: string,
+    policyDomains: readonly string[],
+  ) => Promise<ReadonlyMap<string, readonly RolloutReportObservation[]>>;
   readonly loadRemediationEvidence?: (
     tenantId: string,
     policyDomain: string,
@@ -55,6 +59,7 @@ export interface RolloutRemediationSourceRow {
 
 interface RolloutReportRow {
   readonly tenant_id: string;
+  readonly policy_domain: string;
   readonly source_ip: string;
   readonly provider_key: string | null;
   readonly as_org: string | null;
@@ -78,6 +83,8 @@ export function createD1RolloutRepository(
       loadSenderInventoryForRollout(sourceDatabase, tenantId, policyDomain),
     loadReportObservations: (tenantId, policyDomain) =>
       loadD1ReportObservations(database, tenantId, policyDomain),
+    loadReportObservationsForDomains: (tenantId, policyDomains) =>
+      loadD1ReportObservationsForDomains(database, tenantId, policyDomains),
     loadRemediationEvidence: (tenantId, policyDomain, snapshot) =>
       loadD1RolloutRemediationEvidence(
         database,
@@ -96,6 +103,13 @@ export function createRolloutRepository(
   return {
     async load(tenantId) {
       const domains = await dependencies.domains.list(tenantId);
+      const reportObservationsByDomain =
+        dependencies.loadReportObservationsForDomains === undefined
+          ? null
+          : await dependencies.loadReportObservationsForDomains(
+              tenantId,
+              domains.map(({ domain }) => domain),
+            );
       const assessments: RolloutAssessment[] = [];
       for (const domain of domains) {
         const inventory = await dependencies.loadInventory(
@@ -114,10 +128,10 @@ export function createRolloutRepository(
               record.state === 'present' &&
               record.value !== null,
           ) ?? [];
-        const reportObservations = await dependencies.loadReportObservations(
-          tenantId,
-          domain.domain,
-        );
+        const reportObservations =
+          reportObservationsByDomain === null
+            ? await dependencies.loadReportObservations(tenantId, domain.domain)
+            : (reportObservationsByDomain.get(domain.domain) ?? []);
         const remediationEvidence =
           (await dependencies.loadRemediationEvidence?.(
             tenantId,
@@ -336,11 +350,49 @@ async function loadD1ReportObservations(
   tenantId: string,
   policyDomain: string,
 ): Promise<readonly RolloutReportObservation[]> {
+  const rows = await loadD1ReportObservationRows(
+    database,
+    tenantId,
+    policyDomain,
+  );
+  return Object.freeze(rows.map(rolloutReportObservation));
+}
+
+async function loadD1ReportObservationsForDomains(
+  database: D1Database,
+  tenantId: string,
+  policyDomains: readonly string[],
+): Promise<ReadonlyMap<string, readonly RolloutReportObservation[]>> {
+  const requested = new Set(policyDomains);
+  const grouped = new Map<string, RolloutReportObservation[]>();
+  for (const policyDomain of requested) grouped.set(policyDomain, []);
+  if (requested.size === 0) return grouped;
+  const rows = await loadD1ReportObservationRows(database, tenantId);
+  for (const row of rows) {
+    if (!requested.has(row.policy_domain)) continue;
+    grouped.get(row.policy_domain)?.push(rolloutReportObservation(row));
+  }
+  return new Map(
+    [...grouped].map(([policyDomain, observations]) => [
+      policyDomain,
+      Object.freeze(observations),
+    ]),
+  );
+}
+
+async function loadD1ReportObservationRows(
+  database: D1Database,
+  tenantId: string,
+  policyDomain?: string,
+): Promise<readonly RolloutReportRow[]> {
+  const policyFilter =
+    policyDomain === undefined ? '' : 'AND report.policy_domain = ?';
   const result = await prepareTenantScoped(
     database,
     tenantId,
     `SELECT
-       row.tenant_id, row.source_ip, source.provider_key, source.as_org,
+       row.tenant_id, report.policy_domain, row.source_ip,
+       source.provider_key, source.as_org,
        SUM(row.count) AS message_count,
        row.dkim_evaluated, row.spf_evaluated,
        report.period_start, report.period_end
@@ -352,32 +404,35 @@ async function loadD1ReportObservations(
        ON source.tenant_id = row.tenant_id
       AND source.ip = row.source_ip
      WHERE row.tenant_id = ?
-       AND report.policy_domain = ?
+       ${policyFilter}
        AND report.report_type = 'dmarc-aggregate'
        AND (report.authenticity_effective_disposition IS NULL
          OR report.authenticity_effective_disposition = 'include')
      GROUP BY
-       row.tenant_id, row.source_ip, source.provider_key, source.as_org,
+       row.tenant_id, report.policy_domain, row.source_ip,
+       source.provider_key, source.as_org,
        row.dkim_evaluated, row.spf_evaluated,
        report.period_start, report.period_end
      ORDER BY report.period_end, row.source_ip`,
-    [policyDomain],
+    policyDomain === undefined ? [] : [policyDomain],
   ).all();
   const rows = result.results as RolloutReportRow[];
   if (rows.some((row) => row.tenant_id !== tenantId)) {
     throw new Error('rollout report read returned a foreign tenant row');
   }
-  return Object.freeze(
-    rows.map((row) =>
-      Object.freeze({
-        sourceIp: row.source_ip,
-        providerName: row.provider_key ?? row.as_org,
-        messageCount: row.message_count,
-        dkimEvaluated: row.dkim_evaluated,
-        spfEvaluated: row.spf_evaluated,
-        periodStart: row.period_start,
-        periodEnd: row.period_end,
-      }),
-    ),
-  );
+  return rows;
+}
+
+function rolloutReportObservation(
+  row: RolloutReportRow,
+): RolloutReportObservation {
+  return Object.freeze({
+    sourceIp: row.source_ip,
+    providerName: row.provider_key ?? row.as_org,
+    messageCount: row.message_count,
+    dkimEvaluated: row.dkim_evaluated,
+    spfEvaluated: row.spf_evaluated,
+    periodStart: row.period_start,
+    periodEnd: row.period_end,
+  });
 }

@@ -178,9 +178,11 @@ export async function claimPendingAuthenticityReplay(
   readonly claimToken: string;
   readonly points: readonly RollupPoint[];
 } | null> {
-  if (database.all === undefined) return null;
-  const all = <T>(command: AuthenticitySqlCommand) =>
-    database.all?.<T>(command) ?? Promise.resolve([]);
+  if (database.all === undefined) {
+    throw new Error('Atomic authenticity replay claiming is required.');
+  }
+  const databaseAll = database.all.bind(database);
+  const all = <T>(command: AuthenticitySqlCommand) => databaseAll<T>(command);
   const claimTimestamp = claimedAt.trim();
   if (claimTimestamp === '') {
     throw new Error('An authenticity replay claim requires a timestamp.');

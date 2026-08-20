@@ -363,6 +363,20 @@ describe('D1 report authenticity overrides', () => {
     expect(released).toBe(true);
   });
 
+  it('requires an atomic database capability before claiming replay work', async () => {
+    await expect(
+      claimPendingAuthenticityReplay(
+        {
+          first: () => Promise.resolve(null),
+          batch: () => Promise.resolve(),
+        },
+        'default',
+        41,
+        '2026-08-20T00:03:00.000Z',
+      ),
+    ).rejects.toThrow('Atomic authenticity replay claiming is required');
+  });
+
   it('returns not-found without writing for a foreign tenant', async () => {
     const fixture = databaseFixture();
     try {

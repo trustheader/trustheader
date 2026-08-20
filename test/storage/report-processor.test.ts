@@ -634,6 +634,7 @@ interface StoredReportRow {
 
 function replayAwareReportDatabase(rows: StoredReportRow[]): ReportDatabase {
   return {
+    all: () => Promise.resolve([]),
     first<T>(command: SqlCommand): Promise<T | null> {
       let result: Record<string, unknown> | null = null;
       if (command.sql.includes('FROM monitored_domain')) {

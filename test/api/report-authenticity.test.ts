@@ -68,6 +68,20 @@ describe('report authenticity override API', () => {
     });
   });
 
+  it('returns an internal error for an invalid injected current time', async () => {
+    const store = overrideStore();
+    const response = await handleReportAuthenticityRequest(
+      request('PUT', { decision: 'include', reason: 'Reviewed evidence.' }),
+      {
+        ...dependencies(store),
+        now: () => new Date(Number.NaN),
+      },
+    );
+
+    expect(response.status).toBe(500);
+    expect(store.apply).not.toHaveBeenCalled();
+  });
+
   it('returns durable pending replay state when enqueue fails after the atomic write', async () => {
     const replayReference = {
       tenantId: 'tenant-a',

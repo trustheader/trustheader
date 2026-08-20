@@ -625,12 +625,18 @@ async function reserveChatSlot(options: {
   readonly nowMs: number;
 }): Promise<'allowed' | 'suppressed' | 'unavailable' | 'unconfigured'> {
   if (options.ceiling === undefined) return 'unconfigured';
+  if (!options.local.canAllow(options.localKey, options.nowMs)) {
+    return 'suppressed';
+  }
   try {
     const reserved = await options.ceiling.reserve(
       options.channelId,
       options.local.windowMs,
     );
     if (!reserved) return 'suppressed';
+    // The durable coordinator is authoritative across isolates. This local
+    // commit is a best-effort hot-isolate damper and occurs only after a
+    // successful durable reservation.
     return options.local.allow(options.localKey, options.nowMs)
       ? 'allowed'
       : 'suppressed';
