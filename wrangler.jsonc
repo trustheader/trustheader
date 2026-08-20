@@ -45,6 +45,7 @@
       },
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "OUT_OF_SCOPE_MAIL_DISPOSITION": "forward",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
@@ -141,11 +142,17 @@
       ],
       "send_email": [
         {
+          // Scoped to an allowlist so a bug cannot mail arbitrary addresses.
+          // Every entry must also be a verified destination address on the
+          // account, which additionally keeps these sends free and off the
+          // monthly quota.
           "name": "EMAIL",
+          "allowed_destination_addresses": ["operator@example.invalid"],
         },
       ],
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
@@ -250,7 +257,12 @@
       ],
       "send_email": [
         {
+          // Scoped to an allowlist so a bug cannot mail arbitrary addresses.
+          // Every entry must also be a verified destination address on the
+          // account, which additionally keeps these sends free and off the
+          // monthly quota.
           "name": "EMAIL",
+          "allowed_destination_addresses": ["operator@example.invalid"],
         },
       ],
       // ACCESS_TEAM_DOMAIN and ACCESS_POLICY_AUD are bound as SECRETS, not vars.
@@ -271,6 +283,7 @@
       },
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
@@ -341,6 +354,7 @@
       ],
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
         "MAX_RAW_REPORT_BYTES": "26214400",
