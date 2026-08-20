@@ -11,6 +11,8 @@ export interface IngestMessage {
   receivedAt: string;
   rawSize: number;
   sha256: string;
+  /** Trusted queue producer channel. Missing legacy values are treated as SMTP. */
+  ingestOrigin?: 'smtp' | 'operator-upload';
   recipientIdentity?: IngestRecipientIdentity;
 }
 
@@ -216,8 +218,7 @@ export type AlertEventDeliveryState =
   'pending' | 'delivered' | 'digested' | 'failed';
 export type AlertChannelObligationState =
   'pending' | 'delivered' | 'permanently-failed' | 'exhausted';
-export type AlertDigestState =
-  'open' | 'pending' | 'delivered' | 'failed';
+export type AlertDigestState = 'open' | 'pending' | 'delivered' | 'failed';
 
 export interface AlertSuppression {
   startsAt: string;

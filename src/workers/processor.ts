@@ -1,9 +1,16 @@
 import { createCachedResolver } from '../assessment/cache';
 import { lookupAsn, refreshAsnIndex } from '../enrichment/asn-index';
 import { enrichObservedSource } from '../enrichment/observed-source';
+import { refreshPlatformSourceIntelligence } from '../enrichment/platform-refresh';
 import { refreshPublicSuffixIndex } from '../assessment/checks/dmarc/public-suffix';
+import { createD1IngestAddressDirectory } from '../ingest/addressing';
 import { createResolver } from '../shared/resolver';
 import { createArchivedReportProcessor } from '../storage/report-processor';
+import {
+  drainPendingAuthenticityReplays,
+  type PendingAuthenticityReplayReference,
+} from '../storage/report-authenticity';
+import { createArchivedReplayEnqueuer } from '../api/report-authenticity';
 import {
   type DeadLetterEnvelope,
   type DeadLetterSink,
@@ -22,7 +29,14 @@ import {
   createObservedSourceEnrichmentSink,
 } from '../storage/observed-source';
 import { createD1TriageDatabase, recordTriage } from '../storage/triage';
+import { createRecipientResolvingProcessor } from '../storage/recipient-resolver';
 import { TenantCoordinator as TenantCoordinatorBase } from '../coordination/tenant-coordinator';
+import {
+  createIngestTelemetry,
+  INGEST_SPANS,
+  type WorkerTracing,
+} from '../observability';
+import { correlationFromR2Key } from '../shared/logging';
 
 export type { IngestMessage, ReportType } from '../shared/types';
 export class TenantCoordinator extends TenantCoordinatorBase {}
@@ -52,6 +66,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: 'error',
             event: 'assessment-scheduling-failed',
+            worker: 'processor',
+            cron: controller.cron,
+          }),
+        );
+      }
+      try {
+        await drainScheduledAuthenticityReplays(env);
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: 'error',
+            event: 'authenticity-replay-drain-failed',
             worker: 'processor',
             cron: controller.cron,
           }),
@@ -99,6 +127,30 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           { status: 'unavailable' },
         );
       }
+      try {
+        const result = await refreshPlatformSourceIntelligence({
+          bucket: env.REFERENCE_DATA,
+          resolver: createResolver({
+            primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+            secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+            concurrency: 6,
+          }),
+        });
+        logReferenceDataRefresh(
+          'info',
+          'sending-platform-spf',
+          controller.cron,
+          result,
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        logReferenceDataRefresh(
+          'error',
+          'sending-platform-spf',
+          controller.cron,
+          { status: 'unavailable' },
+        );
+      }
       if (firstFailure !== undefined) {
         throw firstFailure instanceof Error
           ? firstFailure
@@ -108,13 +160,31 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
     async queue(
       batch: MessageBatch,
       env: Cloudflare.ProcessorEnv,
+      executionContext?: { readonly tracing?: WorkerTracing },
     ): Promise<void> {
+      const telemetry = createIngestTelemetry({
+        ...(executionContext?.tracing === undefined
+          ? {}
+          : { tracing: executionContext.tracing }),
+      });
       const triage = createD1TriageDatabase(env.DB);
       if (batch.queue.endsWith('-dlq')) {
         await processDeadLetterBatch(
           batch,
           {
-            record: (message) => recordDeadLetter(triage, message),
+            record: async (message) => {
+              await recordDeadLetter(triage, message);
+              try {
+                await telemetry.deadLetter({
+                  correlationId: correlationFromR2Key(message.body.r2Key)
+                    .correlationId,
+                  reportType: message.body.reportTypeHint,
+                  worker: 'processor',
+                });
+              } catch {
+                // DLQ recording remains authoritative if telemetry is down.
+              }
+            },
           },
           { maxRetries: 5 },
         );
@@ -142,33 +212,100 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       const enrichmentSink = createObservedSourceEnrichmentSink(
         createD1ObservedSourceDatabase(env.DB),
       );
-      await processQueueBatch(
-        batch,
-        createArchivedReportProcessor({
-          archive: env.ARCHIVE,
-          reports,
-          triage,
-          analytics: env.ANALYTICS,
-          rollupBudgetFactory: createRollupBudget,
-          maxRawBytes: requiredPositiveInteger(
-            env.MAX_RAW_REPORT_BYTES,
-            'MAX_RAW_REPORT_BYTES',
-          ),
-          maxDecompressedBytes: requiredPositiveInteger(
-            env.MAX_DECOMPRESSED_BYTES,
-            'MAX_DECOMPRESSED_BYTES',
-          ),
-          async enrichSource(source): Promise<void> {
-            await enrichObservedSource(source, {
-              resolver,
-              lookupAsn: (address) =>
-                lookupAsn(address, {
-                  bucket: env.REFERENCE_DATA,
-                }),
-              cache: env.CACHE,
-              sink: enrichmentSink,
+      const correlationIds = new WeakMap<object, string>();
+      const correlationIdFor = (message: {
+        readonly r2Key: string;
+      }): string => {
+        const cached = correlationIds.get(message);
+        if (cached !== undefined) return cached;
+        const created = correlationFromR2Key(message.r2Key).correlationId;
+        correlationIds.set(message, created);
+        return created;
+      };
+      const archivedProcessor = createArchivedReportProcessor({
+        archive: env.ARCHIVE,
+        reports,
+        triage,
+        analytics: env.ANALYTICS,
+        rollupBudgetFactory: createRollupBudget,
+        maxRawBytes: requiredPositiveInteger(
+          env.MAX_RAW_REPORT_BYTES,
+          'MAX_RAW_REPORT_BYTES',
+        ),
+        maxDecompressedBytes: requiredPositiveInteger(
+          env.MAX_DECOMPRESSED_BYTES,
+          'MAX_DECOMPRESSED_BYTES',
+        ),
+        async enrichSource(source): Promise<void> {
+          await enrichObservedSource(source, {
+            resolver,
+            lookupAsn: (address) =>
+              lookupAsn(address, {
+                bucket: env.REFERENCE_DATA,
+              }),
+            cache: env.CACHE,
+            sink: enrichmentSink,
+          });
+        },
+        telemetry: {
+          parsed: async (message, reportType) => {
+            await telemetry.parsed({
+              correlationId: correlationIdFor(message),
+              reportType,
+              worker: 'processor',
             });
           },
+          deduped: async (message, reportType) => {
+            await telemetry.deduped({
+              correlationId: correlationIdFor(message),
+              reportType,
+              worker: 'processor',
+            });
+          },
+          unknown: async (message) => {
+            await telemetry.unknown({
+              correlationId: correlationIdFor(message),
+              reportType: message.reportTypeHint,
+              stage: 'parse',
+              worker: 'processor',
+            });
+          },
+          failed: async (message, stage) => {
+            await telemetry.failed({
+              correlationId: correlationIdFor(message),
+              reportType: message.reportTypeHint,
+              stage,
+              worker: 'processor',
+            });
+          },
+        },
+      });
+      const tracedProcessor = {
+        process(
+          message: import('../shared/types').IngestMessage,
+          attempts: number,
+        ) {
+          return telemetry.withSpan(
+            INGEST_SPANS.queueProcess,
+            {
+              correlationId: correlationIdFor(message),
+              reportType: message.reportTypeHint,
+              stage: 'queue',
+              worker: 'processor',
+            },
+            () =>
+              archivedProcessor.process(message, attempts, {
+                correlationId: correlationIdFor(message),
+              }),
+          );
+        },
+      };
+      await processQueueBatch(
+        batch,
+        createRecipientResolvingProcessor({
+          processor: tracedProcessor,
+          directory: createD1IngestAddressDirectory(env.DB),
+          reportingDomain: env.REPORTING_DOMAIN,
         }),
         deadLetter,
         { retryDelaySeconds: 30 },
@@ -179,6 +316,34 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
 
 export interface FailureRetentionScheduleDependencies {
   readonly drain?: typeof drainExpiredFailureReports;
+}
+
+export interface AuthenticityReplayScheduleDependencies {
+  readonly drain?: (
+    database: ReturnType<typeof createD1ReportDatabase>,
+    enqueue: (
+      reference: PendingAuthenticityReplayReference,
+    ) => Promise<unknown>,
+    limit: number,
+  ) => Promise<void>;
+  readonly enqueue?: (
+    reference: PendingAuthenticityReplayReference,
+  ) => Promise<unknown>;
+}
+
+export async function drainScheduledAuthenticityReplays(
+  env: Cloudflare.ProcessorEnv,
+  dependencies: AuthenticityReplayScheduleDependencies = {},
+): Promise<void> {
+  const reports = createD1ReportDatabase(env.DB);
+  const drain = dependencies.drain ?? drainPendingAuthenticityReplays;
+  const enqueue =
+    dependencies.enqueue ??
+    createArchivedReplayEnqueuer({
+      archive: env.ARCHIVE,
+      queue: env.INGEST_QUEUE,
+    });
+  await drain(reports, enqueue, 32);
 }
 
 export function failureRetentionDays(value: string | undefined): number {
@@ -272,7 +437,7 @@ async function enqueueScheduledAssessments(
 
 function logReferenceDataRefresh(
   level: 'info' | 'error',
-  dataset: 'iptoasn' | 'public-suffix-list',
+  dataset: 'iptoasn' | 'public-suffix-list' | 'sending-platform-spf',
   cron: string,
   result: object,
 ): void {

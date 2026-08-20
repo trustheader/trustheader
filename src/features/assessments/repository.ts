@@ -76,6 +76,10 @@ const selectorPassRateSql = `
   WHERE report.policy_domain = ?
     AND report.period_end >= ?
     AND report.period_start <= ?
+    AND (
+      report.authenticity_effective_disposition IS NULL
+      OR report.authenticity_effective_disposition = 'include'
+    )
   GROUP BY
     auth.tenant_id, auth.selector, row.source_ip, bucket_date
   ORDER BY selector, bucket_date, row.source_ip
@@ -104,6 +108,10 @@ const complianceTrendSql = `
       AND report.policy_domain = ?
       AND report.period_end >= ?
       AND report.period_start <= ?
+      AND (
+        report.authenticity_effective_disposition IS NULL
+        OR report.authenticity_effective_disposition = 'include'
+      )
   )
   SELECT
     evaluated.tenant_id,

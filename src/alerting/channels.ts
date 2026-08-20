@@ -24,6 +24,7 @@ import {
   renderDailyDigestEmail,
 } from './email-templates';
 import type { EmailLinks } from './email-templates';
+import type { ChatChannelCeiling } from './channels/channel-ceiling';
 import type { FrozenAlertDigest } from './maintenance';
 
 export { isValidAlertChannelTarget } from './channels/target';
@@ -230,6 +231,8 @@ export function createAlertChannelDelivery(options: {
   readonly alertHref?: string;
   readonly now?: () => Date;
   readonly rateLimit?: ChannelRateLimit;
+  /** Durable per-tenant chat ceiling; local damping remains an optimization. */
+  readonly chatCeiling?: ChatChannelCeiling;
 }) {
   const request = options.request ?? defaultFetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
@@ -283,16 +286,26 @@ export function createAlertChannelDelivery(options: {
         }
       }
       if (channel.kind === 'slack' || channel.kind === 'teams') {
-        if (
-          !chatRateLimiter.allow(
-            `${event.tenantId}:${channel.channelId}`,
-            now().getTime(),
-          )
-        ) {
+        const ceiling = await reserveChatSlot({
+          channelId: channel.channelId,
+          localKey: `${event.tenantId}:${channel.channelId}`,
+          local: chatRateLimiter,
+          ceiling: options.chatCeiling,
+          nowMs: now().getTime(),
+        });
+        if (ceiling !== 'allowed') {
+          if (ceiling === 'unconfigured') {
+            return permanent(
+              `${channelName(channel.kind)} notifications are disabled because the durable rate ceiling is not configured.`,
+            );
+          }
           return {
             outcome: 'retryable-failure',
             statusCode: null,
-            detail: `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`,
+            detail:
+              ceiling === 'suppressed'
+                ? `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`
+                : `${channelName(channel.kind)} notifications are deferred because the durable rate ceiling is unavailable; retry will be coordinated.`,
           };
         }
         const payload =
@@ -338,6 +351,8 @@ export function createAlertDigestDelivery(options: {
   readonly alertHref?: string;
   readonly now?: () => Date;
   readonly rateLimit?: ChannelRateLimit;
+  /** Durable per-tenant chat ceiling; local damping remains an optimization. */
+  readonly chatCeiling?: ChatChannelCeiling;
 }) {
   const request = options.request ?? defaultFetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
@@ -394,16 +409,26 @@ export function createAlertDigestDelivery(options: {
         }
       }
       if (channel.kind === 'slack' || channel.kind === 'teams') {
-        if (
-          !chatRateLimiter.allow(
-            `${options.tenantId}:${channel.channelId}`,
-            now().getTime(),
-          )
-        ) {
+        const ceiling = await reserveChatSlot({
+          channelId: channel.channelId,
+          localKey: `${options.tenantId}:${channel.channelId}`,
+          local: chatRateLimiter,
+          ceiling: options.chatCeiling,
+          nowMs: now().getTime(),
+        });
+        if (ceiling !== 'allowed') {
+          if (ceiling === 'unconfigured') {
+            return permanent(
+              `${channelName(channel.kind)} notifications are disabled because the durable rate ceiling is not configured.`,
+            );
+          }
           return {
             outcome: 'retryable-failure',
             statusCode: null,
-            detail: `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`,
+            detail:
+              ceiling === 'suppressed'
+                ? `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`
+                : `${channelName(channel.kind)} notifications are deferred because the durable rate ceiling is unavailable; retry will be coordinated.`,
           };
         }
         const payload =
@@ -590,6 +615,28 @@ function isCloudflareError1024(error: unknown): boolean {
 
 function channelName(kind: 'slack' | 'teams'): 'Slack' | 'Microsoft Teams' {
   return kind === 'slack' ? 'Slack' : 'Microsoft Teams';
+}
+
+async function reserveChatSlot(options: {
+  readonly channelId: string;
+  readonly localKey: string;
+  readonly local: ReturnType<typeof createChannelRateLimiter>;
+  readonly ceiling: ChatChannelCeiling | undefined;
+  readonly nowMs: number;
+}): Promise<'allowed' | 'suppressed' | 'unavailable' | 'unconfigured'> {
+  if (options.ceiling === undefined) return 'unconfigured';
+  try {
+    const reserved = await options.ceiling.reserve(
+      options.channelId,
+      options.local.windowMs,
+    );
+    if (!reserved) return 'suppressed';
+    return options.local.allow(options.localKey, options.nowMs)
+      ? 'allowed'
+      : 'suppressed';
+  } catch {
+    return 'unavailable';
+  }
 }
 
 function normalizedAlertHref(value: string | undefined): string {

@@ -203,6 +203,10 @@
           "binding": "ARCHIVE",
           "bucket_name": "dmarc-reporties-archive",
         },
+        {
+          "binding": "REFERENCE_DATA",
+          "bucket_name": "dmarc-reporties-reference-data",
+        },
       ],
       "queues": {
         "producers": [

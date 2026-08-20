@@ -67,6 +67,10 @@ export async function listDkimSelectorObservations(
         AND lower(auth.domain) = ?
         AND auth.selector IS NOT NULL
         AND trim(auth.selector) <> ''
+        AND (
+          report.authenticity_effective_disposition IS NULL
+          OR report.authenticity_effective_disposition = 'include'
+        )
       GROUP BY
         lower(auth.domain), lower(trim(auth.selector)), row.source_ip
       ORDER BY last_seen DESC, selector, row.source_ip

@@ -22,6 +22,7 @@ import {
   createAlertChannelTargetStore,
   createD1AlertChannelDatabase,
 } from '../alerting/channels';
+import { createDurableChatChannelCeiling } from '../alerting/channels/channel-ceiling';
 import {
   createD1IngestHealthVolumeProvider,
   createIngestHealthEvaluator,
@@ -107,8 +108,12 @@ export function createAlertEvaluationHandler(
       const coordinator = env.TENANT_COORDINATOR.getByName(
         ctx.tenantId,
       ) as unknown as TenantCoordinator;
-      const delivery = alertDelivery(env);
-      const digestDelivery = alertDigestDelivery(env, ctx.tenantId);
+      const delivery = alertDelivery(env, coordinator);
+      const digestDelivery = alertDigestDelivery(
+        env,
+        ctx.tenantId,
+        coordinator,
+      );
       const dispatcher = new AlertEventDispatcher({
         coordinator,
         store: repository,
@@ -168,7 +173,10 @@ function defaultAlertEvaluators(
   ];
 }
 
-function alertDelivery(env: AlertingLeaseHandlerEnvironment) {
+function alertDelivery(
+  env: AlertingLeaseHandlerEnvironment,
+  coordinator: TenantCoordinator,
+) {
   const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
   const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
     ? candidate
@@ -180,6 +188,7 @@ function alertDelivery(env: AlertingLeaseHandlerEnvironment) {
     email: env.EMAIL,
     emailFrom: sender,
     alertHref: alertHref(env.APPLICATION_BASE_URL),
+    chatCeiling: createDurableChatChannelCeiling(coordinator),
     ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
     env.WEBHOOK_SIGNING_SECRET === ''
       ? {}
@@ -190,6 +199,7 @@ function alertDelivery(env: AlertingLeaseHandlerEnvironment) {
 function alertDigestDelivery(
   env: AlertingLeaseHandlerEnvironment,
   tenantId: string,
+  coordinator: TenantCoordinator,
 ) {
   const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
   const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
@@ -203,6 +213,7 @@ function alertDigestDelivery(
     emailFrom: sender,
     tenantId,
     alertHref: alertHref(env.APPLICATION_BASE_URL),
+    chatCeiling: createDurableChatChannelCeiling(coordinator),
     ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
     env.WEBHOOK_SIGNING_SECRET === ''
       ? {}

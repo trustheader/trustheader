@@ -15,10 +15,33 @@ export interface SenderOnboardingEntry {
   readonly enrichment: {
     readonly platformKey: string | null;
     readonly platformName: string | null;
+    readonly ptr?: string | null;
+    readonly fcrdnsOk?: boolean | null;
+    readonly asn?: number | null;
+    readonly networkOperator?: string | null;
   };
   readonly resolution?: SenderResolution;
   readonly classification?: SourceClassification;
   readonly dnsChange?: SenderDnsChange;
+}
+
+export type SenderAuthenticationStatus = 'pass' | 'fail' | 'unknown';
+
+export interface SenderOnboardingDomainEvidence {
+  readonly domain: string;
+  readonly firstSeen: string;
+  readonly lastSeen: string;
+  readonly messageCount: number;
+  readonly periodsObserved: number;
+  readonly authentication: SenderAuthenticationStatus;
+}
+
+/** The persisted queue projection returned by the repository boundary. */
+export interface DurableSenderOnboardingEntry extends SenderOnboardingEntry {
+  readonly queueAgeDays: number;
+  readonly stateChangedAt: string;
+  readonly policyDomains: readonly SenderOnboardingDomainEvidence[];
+  readonly classification: SourceClassification;
 }
 
 export interface SenderDnsChange {

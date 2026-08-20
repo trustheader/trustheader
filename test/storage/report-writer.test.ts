@@ -152,11 +152,12 @@ it('submits the report and every child row in one transactional batch', async ()
   });
   expect(batch).toHaveBeenCalledOnce();
   const batched = batch.mock.calls[0]?.[0] ?? [];
-  expect(batched).toHaveLength(6);
+  expect(batched).toHaveLength(11);
   expect(batched.map((statement) => statement.sql)).toEqual(
     expect.arrayContaining([
       expect.stringContaining('INSERT INTO report'),
       expect.stringContaining('INSERT INTO report_warning'),
+      expect.stringContaining('INSERT INTO report_authenticity_reason'),
       expect.stringContaining('INSERT INTO dmarc_row'),
       expect.stringContaining('INSERT INTO dmarc_auth_dkim'),
       expect.stringContaining('INSERT INTO dmarc_auth_spf'),

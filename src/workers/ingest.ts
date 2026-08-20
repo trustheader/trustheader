@@ -8,9 +8,15 @@ import {
 import {
   isRecipientWithinReportingDomain,
   isValidEnvelopeAddress,
+  parseIngestRecipientIdentity,
 } from '../ingest/addressing';
 import { createLogger, createOperationContext } from '../shared/logging';
 import type { IngestMessage } from '../shared/types';
+import {
+  createIngestTelemetry,
+  INGEST_SPANS,
+  type WorkerTracing,
+} from '../observability';
 
 export type { IngestMessage, ReportType } from '../shared/types';
 
@@ -53,8 +59,17 @@ export function createIngestHandler({
   const resolvedKeyGenerator = keyGenerator ?? createArchiveKeyGenerator();
 
   return {
-    async email(message: IngestEmail, env: IngestEnvironment): Promise<void> {
+    async email(
+      message: IngestEmail,
+      env: IngestEnvironment,
+      executionContext?: { readonly tracing?: WorkerTracing },
+    ): Promise<void> {
       const context = createOperationContext();
+      const telemetry = createIngestTelemetry({
+        ...(executionContext?.tracing === undefined
+          ? {}
+          : { tracing: executionContext.tracing }),
+      });
       const receivedAt = now().toISOString();
       const reportingDomain = env.REPORTING_DOMAIN;
       if (reportingDomain === undefined || reportingDomain.trim() === '') {
@@ -122,47 +137,73 @@ export function createIngestHandler({
         outcome: 'accepted',
         itemCount: 1,
       });
+      try {
+        await telemetry.received({
+          correlationId: context.correlationId,
+          reportType: 'unknown',
+          worker: 'ingest',
+        });
+      } catch {
+        // Receipt and queueing remain available when telemetry is unavailable.
+      }
 
       try {
-        const archived = await archiveRaw({
-          bucket: env.ARCHIVE,
-          raw: message.raw,
-          reportType: 'unknown',
-          receivedAt,
-          extension: 'eml',
-          envelopeFrom: message.from,
-          envelopeTo: message.to,
-          messageId: message.headers.get('message-id'),
-          rawSize: message.rawSize,
-          keyGenerator: resolvedKeyGenerator,
-          ...(fixedLengthStreamFactory === undefined
-            ? {}
-            : { fixedLengthStreamFactory }),
-        });
-        logger.info('archive-written', context, {
-          reportType: 'unknown',
-          outcome: 'accepted',
-          itemCount: 1,
-        });
+        await telemetry.withSpan(
+          INGEST_SPANS.emailReceipt,
+          {
+            correlationId: context.correlationId,
+            reportType: 'unknown',
+            stage: 'email',
+            worker: 'ingest',
+          },
+          async () => {
+            const archived = await archiveRaw({
+              bucket: env.ARCHIVE,
+              raw: message.raw,
+              reportType: 'unknown',
+              receivedAt,
+              extension: 'eml',
+              envelopeFrom: message.from,
+              envelopeTo: message.to,
+              messageId: message.headers.get('message-id'),
+              rawSize: message.rawSize,
+              keyGenerator: resolvedKeyGenerator,
+              ...(fixedLengthStreamFactory === undefined
+                ? {}
+                : { fixedLengthStreamFactory }),
+            });
+            logger.info('archive-written', context, {
+              reportType: 'unknown',
+              outcome: 'accepted',
+              itemCount: 1,
+            });
 
-        const ingestMessage: IngestMessage = {
-          tenantId: env.DEFAULT_TENANT_ID,
-          r2Key: archived.r2Key,
-          reportTypeHint: 'unknown',
-          envelopeFrom: message.from,
-          envelopeTo: message.to,
-          messageId: message.headers.get('message-id'),
-          receivedAt,
-          rawSize: message.rawSize,
-          sha256: archived.sha256,
-        };
+            const recipientIdentity = parseIngestRecipientIdentity(
+              message.to,
+              reportingDomain,
+            );
+            const ingestMessage: IngestMessage = {
+              tenantId: env.DEFAULT_TENANT_ID,
+              r2Key: archived.r2Key,
+              reportTypeHint: 'unknown',
+              envelopeFrom: message.from,
+              envelopeTo: message.to,
+              messageId: message.headers.get('message-id'),
+              receivedAt,
+              rawSize: message.rawSize,
+              sha256: archived.sha256,
+              ingestOrigin: 'smtp',
+              ...(recipientIdentity === null ? {} : { recipientIdentity }),
+            };
 
-        await env.INGEST_QUEUE.send(ingestMessage);
-        logger.info('queue-enqueued', context, {
-          reportType: 'unknown',
-          outcome: 'accepted',
-          itemCount: 1,
-        });
+            await env.INGEST_QUEUE.send(ingestMessage);
+            logger.info('queue-enqueued', context, {
+              reportType: 'unknown',
+              outcome: 'accepted',
+              itemCount: 1,
+            });
+          },
+        );
       } catch (error) {
         logger.error('operation-failed', context, error, {
           reportType: 'unknown',

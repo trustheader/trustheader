@@ -75,6 +75,14 @@ describe('API v1 routing and authentication', () => {
       { method: 'GET', path: '/api/v1/reports/:reportId' },
       { method: 'GET', path: '/api/v1/reports/:reportId/raw' },
       { method: 'GET', path: '/api/v1/reports/:reportId/evidence' },
+      {
+        method: 'PUT',
+        path: '/api/v1/reports/:reportId/authenticity-override',
+      },
+      {
+        method: 'DELETE',
+        path: '/api/v1/reports/:reportId/authenticity-override',
+      },
       { method: 'DELETE', path: '/api/v1/failure-reports' },
       { method: 'GET', path: '/api/v1/failure-reports/:reportId' },
       { method: 'DELETE', path: '/api/v1/failure-reports/:reportId' },
@@ -87,6 +95,8 @@ describe('API v1 routing and authentication', () => {
       { method: 'GET', path: '/api/v1/report-surface' },
       { method: 'GET', path: '/api/v1/assessment-surface' },
       { method: 'GET', path: '/api/v1/sources' },
+      { method: 'GET', path: '/api/v1/sources/onboarding' },
+      { method: 'PATCH', path: '/api/v1/sources/:sourceIp/onboarding' },
       { method: 'GET', path: '/api/v1/sources/:sourceIp' },
       { method: 'PATCH', path: '/api/v1/sources/:sourceIp' },
       { method: 'POST', path: '/api/v1/sources/decisions' },
@@ -108,7 +118,113 @@ describe('API v1 routing and authentication', () => {
       { method: 'POST', path: '/api/v1/alerts/channels/:channelId/test' },
       { method: 'GET', path: '/api/v1/alerts/history' },
       { method: 'GET', path: '/api/v1/alerts/digests' },
+      { method: 'GET', path: '/api/v1/rollout' },
+      { method: 'GET', path: '/api/v1/diagnostics' },
     ]);
+  });
+
+  it('routes authenticity overrides through the authenticated tenant-scoped store', async () => {
+    const apply = vi.fn(() =>
+      Promise.resolve({ status: 'applied' as const, replayReference: null }),
+    );
+    const findReportEvidence = vi.fn(() =>
+      Promise.resolve({
+        evidenceRecorded: false as const,
+        reportId: 12,
+        objectKey: 'raw/dmarc-aggregate/2026-08-20/report.xml',
+        receivedAt: '2026-08-20T00:00:00.000Z',
+        detectedFormat: 'dmarc-aggregate' as const,
+        schemaGeneration: 'rfc9990',
+        reason: 'predates-evidence-capture' as const,
+        rawSize: null,
+        sha256: null,
+        warnings: null,
+        authenticity: null,
+      }),
+    );
+    const queue = { send: vi.fn(() => Promise.resolve()) };
+    const deps = {
+      ...dependencies(),
+      reportSurfaces: { apply },
+      reportEvidence: { findReportEvidence },
+      archive: {
+        put: vi.fn(() => Promise.resolve()),
+        get: vi.fn(() => Promise.resolve(null)),
+        delete: vi.fn(() => Promise.resolve()),
+      },
+      reportImport: {
+        reportingDomain: 'reports.example.invalid',
+        domains: {} as never,
+        archive: {} as never,
+        queue,
+        maxRawBytes: 1024,
+      },
+    } as unknown as ApiHandlerDependencies;
+
+    const response = await routeApiV1Request(
+      authenticatedRequest('/api/v1/reports/12/authenticity-override', 'PUT', {
+        decision: 'exclude',
+        reason: 'Reviewed stored evidence.',
+      }),
+      deps,
+    );
+
+    expect(response.status).toBe(200);
+    expect(apply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: 'tenant-a',
+        reportId: 12,
+        actor: 'user-1',
+        decision: 'exclude',
+      }),
+    );
+    expect(findReportEvidence).toHaveBeenCalledWith('tenant-a', 12);
+    expect(queue.send).not.toHaveBeenCalled();
+  });
+
+  it('returns unknown diagnostics values when no live telemetry reader is configured', async () => {
+    const response = await routeApiV1Request(
+      authenticatedRequest('/api/v1/diagnostics'),
+      dependencies(),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(body(response)).resolves.toMatchObject({
+      status: 'ok',
+      data: {
+        diagnostics: {
+          totals: {
+            received: null,
+            parsed: null,
+            parsedRate: null,
+            deduped: null,
+            failed: null,
+            previousFailed: null,
+            unknown: null,
+          },
+          alerts: [],
+          failureCategories: {
+            malformed: null,
+            internal: null,
+            externalDependency: null,
+          },
+          throughput: { byReporter: [], byDomain: [] },
+        },
+      },
+    });
+  });
+
+  it('fails closed when rollout storage is not configured', async () => {
+    const response = await routeApiV1Request(
+      authenticatedRequest('/api/v1/rollout'),
+      dependencies(),
+    );
+
+    expect(response.status).toBe(500);
+    await expect(body(response)).resolves.toMatchObject({
+      status: 'error',
+      error: { code: 'configuration-error' },
+    });
   });
 
   it.each([

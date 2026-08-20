@@ -25,6 +25,9 @@ describe('source projections against the applied schema', () => {
           'utf8',
         ),
       );
+      sqlite.exec(
+        'ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT',
+      );
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
 
@@ -122,6 +125,36 @@ describe('source projections against the applied schema', () => {
             tagsAdded: ['transactional'],
           },
         ],
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('keeps sources observed only in excluded reports with zero analytics volume', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(
+        readFileSync(
+          join(repositoryRoot, 'migrations/0001_initial.sql'),
+          'utf8',
+        ),
+      );
+      sqlite.exec(
+        'ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT',
+      );
+      seedSourceHistory(sqlite);
+      sqlite.exec(`
+        UPDATE report
+        SET authenticity_effective_disposition = 'exclude'
+        WHERE tenant_id = 'default' AND id = 7
+      `);
+
+      await expect(
+        loadSourceInventory(sqliteSourceDatabase(sqlite), 'default'),
+      ).resolves.toMatchObject({
+        sources: [{ ip: '192.0.2.45', messageCount: 0 }],
+        truncated: false,
       });
     } finally {
       sqlite.close();

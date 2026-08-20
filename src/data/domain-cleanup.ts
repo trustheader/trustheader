@@ -117,6 +117,15 @@ export function createD1DomainCleanupStore(
 ): DomainCleanupStore {
   return {
     async removeAndEnqueue(tenantId, domain, input) {
+      const retireAddress = prepareTenantScoped(
+        database,
+        tenantId,
+        `UPDATE ingest_address
+         SET state = 'removed', updated_at = ?2
+         WHERE tenant_id = ?1 AND policy_domain = ?3
+           AND state IN ('active', 'inactive')`,
+        [input.now, domain],
+      ) as D1PreparedStatement;
       const removal = prepareTenantScoped(
         database,
         tenantId,
@@ -152,8 +161,8 @@ export function createD1DomainCleanupStore(
           input.now,
         ],
       ) as D1PreparedStatement;
-      const results = await database.batch([removal, enqueue]);
-      return (results[0]?.meta.changes ?? 0) > 0;
+      const results = await database.batch([retireAddress, removal, enqueue]);
+      return (results[1]?.meta.changes ?? 0) > 0;
     },
 
     async due(now, limit) {

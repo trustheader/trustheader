@@ -4,6 +4,7 @@ import {
   archiveRaw,
   createArchiveKeyGenerator,
   createArchiveMetadata,
+  decodeArchiveMetadata,
 } from '../../src/storage/archive';
 
 describe('archive keys', () => {
@@ -29,7 +30,7 @@ describe('archive keys', () => {
 });
 
 describe('archive metadata', () => {
-  it('writes the six frozen metadata fields', () => {
+  it('writes trusted SMTP origin with the archived message metadata', () => {
     expect(
       createArchiveMetadata({
         envelopeFrom: 'sender@example.invalid',
@@ -42,11 +43,35 @@ describe('archive metadata', () => {
     ).toEqual({
       'envelope-from': 'sender@example.invalid',
       'envelope-to': 'recipient@example.invalid',
+      'ingest-origin': 'smtp',
       'message-id': '<message@example.invalid>',
       'received-at': '2026-08-17T12:34:56.000Z',
       'raw-size': '42',
       sha256: 'a'.repeat(64),
     });
+  });
+
+  it('preserves operator origin and defaults legacy or invalid origin to SMTP', () => {
+    const metadata = createArchiveMetadata({
+      envelopeFrom: 'operator-upload@invalid',
+      envelopeTo: 'recipient@example.invalid',
+      messageId: null,
+      receivedAt: '2026-08-17T12:34:56.000Z',
+      rawSize: 42,
+      sha256: 'a'.repeat(64),
+      ingestOrigin: 'operator-upload',
+    });
+
+    expect(decodeArchiveMetadata(metadata)?.ingestOrigin).toBe(
+      'operator-upload',
+    );
+    expect(
+      decodeArchiveMetadata({ ...metadata, 'ingest-origin': 'forged' })
+        ?.ingestOrigin,
+    ).toBe('smtp');
+    const { ['ingest-origin']: ignored, ...legacy } = metadata;
+    void ignored;
+    expect(decodeArchiveMetadata(legacy)?.ingestOrigin).toBe('smtp');
   });
 });
 
@@ -159,6 +184,7 @@ describe('raw archival', () => {
         customMetadata: {
           'envelope-from': 'sender@example.invalid',
           'envelope-to': 'recipient@example.invalid',
+          'ingest-origin': 'smtp',
           'message-id': '',
           'received-at': '2026-08-17T12:34:56.000Z',
           'raw-size': '3',

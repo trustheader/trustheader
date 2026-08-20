@@ -134,6 +134,8 @@ export function createD1ComplianceRegressionProvider(
              AND report.report_type = 'dmarc-aggregate'
              AND report.period_end >= ?
              AND report.period_end < ?
+             AND (report.authenticity_effective_disposition IS NULL
+               OR report.authenticity_effective_disposition = 'include')
          )
          SELECT
            tenant_id,
@@ -174,6 +176,8 @@ export function createD1ComplianceRegressionProvider(
            AND report.report_type = 'dmarc-aggregate'
            AND report.period_end >= ?
            AND report.period_end < ?
+           AND (report.authenticity_effective_disposition IS NULL
+             OR report.authenticity_effective_disposition = 'include')
            AND lower(row.dkim_evaluated) = 'fail'
            AND lower(row.spf_evaluated) = 'fail'
          GROUP BY report.tenant_id, row.source_ip

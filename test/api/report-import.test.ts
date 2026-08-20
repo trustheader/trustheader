@@ -150,6 +150,7 @@ describe('operator report import API', () => {
       envelopeTo: `${TOKEN}@reports.example.invalid`,
       messageId: null,
       rawSize: AGGREGATE_XML.length,
+      ingestOrigin: 'operator-upload',
     });
     expect(send).toHaveBeenCalledWith({
       tenantId: 'tenant-a',
@@ -161,6 +162,7 @@ describe('operator report import API', () => {
       receivedAt: RECEIVED_AT,
       rawSize: AGGREGATE_XML.length,
       sha256: SHA256,
+      ingestOrigin: 'operator-upload',
     });
     expect(await dataOf(response)).toEqual({
       import: {
@@ -236,6 +238,7 @@ describe('archive reprocess API', () => {
       customMetadata: {
         'envelope-from': 'operator-upload@invalid',
         'envelope-to': `${TOKEN}@reports.example.invalid`,
+        'ingest-origin': 'operator-upload',
         'message-id': '',
         'received-at': RECEIVED_AT,
         'raw-size': '11',
@@ -272,6 +275,7 @@ describe('archive reprocess API', () => {
       receivedAt: RECEIVED_AT,
       rawSize: 11,
       sha256: SHA256,
+      ingestOrigin: 'operator-upload',
     });
   });
 
@@ -352,6 +356,7 @@ describe('raw report retrieval and evidence API', () => {
         ),
         findReportEvidence: vi.fn(() =>
           Promise.resolve({
+            evidenceRecorded: true as const,
             reportId: 12,
             objectKey: OBJECT_KEY,
             receivedAt: RECEIVED_AT,
@@ -366,6 +371,12 @@ describe('raw report retrieval and evidence API', () => {
               dkimAligned: null,
               assessedAt: null,
               detail: null,
+              provenance: null,
+              confidenceScore: null,
+              flagged: null,
+              excludedFromAnalyticsByDefault: null,
+              reasons: null,
+              override: null,
             },
           }),
         ),

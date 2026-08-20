@@ -54,5 +54,8 @@ describe('stored DKIM selector observations', () => {
     ]);
     expect(issuedQueries[0]?.params).toEqual(['default', 'example.invalid']);
     expect(issuedQueries[0]?.sql).toContain('auth.selector IS NOT NULL');
+    expect(issuedQueries[0]?.sql).toContain(
+      "report.authenticity_effective_disposition = 'include'",
+    );
   });
 });

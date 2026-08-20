@@ -6,6 +6,11 @@ import {
   type SourceDatabase,
   type SourceDecisionPatch,
 } from '../features/sources/repository';
+import {
+  applySenderOnboardingResolution,
+  loadSenderOnboardingQueue,
+} from '../features/sources/onboarding-repository';
+import type { SenderOnboardingResolution } from '../features/sources/onboarding';
 import type {
   ForwardingVerdict,
   SourceDecision,
@@ -27,6 +32,8 @@ export interface SourceDecisionDependencies {
 }
 
 const collectionPath = '/api/v1/sources/decisions';
+const onboardingPath = '/api/v1/sources/onboarding';
+const onboardingSuffix = '/onboarding';
 const sourcePrefix = '/api/v1/sources/';
 const decisions = new Set([
   'unreviewed',
@@ -50,6 +57,7 @@ export function isSourceDecisionPath(
 ): boolean {
   return (
     pathname === collectionPath ||
+    pathname === onboardingPath ||
     (pathname.startsWith(sourcePrefix) && pathname.endsWith('/history')) ||
     (method === 'PATCH' &&
       pathname.startsWith(sourcePrefix) &&
@@ -78,6 +86,12 @@ export async function handleSourceDecisionRequest(
     sourceSurfaces: dependencies.sourceSurfaces,
   };
   const url = new URL(request.url);
+  if (url.pathname === onboardingPath) {
+    return handleOnboardingQueue(request, readyDependencies, url);
+  }
+  if (url.pathname.endsWith(onboardingSuffix)) {
+    return handleOnboardingResolution(request, readyDependencies, payload, url);
+  }
   if (url.pathname === collectionPath) {
     return handleBulk(request, readyDependencies, payload, url);
   }
@@ -85,6 +99,68 @@ export async function handleSourceDecisionRequest(
     return handleHistory(request, readyDependencies, url);
   }
   return handlePatch(request, readyDependencies, payload, url);
+}
+
+async function handleOnboardingResolution(
+  request: Request,
+  dependencies: SourceDecisionDependencies & {
+    readonly sourceSurfaces: SourceDatabase;
+  },
+  identityPayload: JWTPayload,
+  url: URL,
+): Promise<Response> {
+  if (request.method !== 'PATCH') return methodNotAllowed('PATCH');
+  if ([...url.searchParams].length !== 0 || !isJson(request)) {
+    return invalidRequest();
+  }
+  const sourceIp = sourceIpFromPath(
+    url.pathname.slice(0, -onboardingSuffix.length),
+  );
+  const resolution = onboardingResolution(await readObject(request));
+  const identity = accessIdentity(identityPayload);
+  if (sourceIp === null || resolution === null || identity === null) {
+    return invalidRequest();
+  }
+  try {
+    const source = await applySenderOnboardingResolution(
+      dependencies.sourceSurfaces,
+      {
+        tenantId: requiredTenantId(dependencies.tenantId),
+        sourceIp,
+        resolution,
+        decidedAt: (dependencies.now ?? (() => new Date()))().toISOString(),
+        decidedBy: identity,
+      },
+    );
+    return source === null
+      ? apiError(404, 'resource-not-found', 'Source not found')
+      : apiSuccess({ source });
+  } catch {
+    return internalError();
+  }
+}
+
+async function handleOnboardingQueue(
+  request: Request,
+  dependencies: SourceDecisionDependencies & {
+    readonly sourceSurfaces: SourceDatabase;
+  },
+  url: URL,
+): Promise<Response> {
+  if (request.method !== 'GET') return methodNotAllowed('GET');
+  if (request.body !== null || [...url.searchParams].length !== 0) {
+    return invalidRequest();
+  }
+  try {
+    const onboarding = await loadSenderOnboardingQueue(
+      dependencies.sourceSurfaces,
+      requiredTenantId(dependencies.tenantId),
+      (dependencies.now ?? (() => new Date()))().toISOString(),
+    );
+    return apiSuccess({ onboarding });
+  } catch {
+    return internalError();
+  }
 }
 
 async function handlePatch(
@@ -290,6 +366,40 @@ function validTags(value: unknown): value is string[] {
         tag === tag.toLowerCase(),
     ) &&
     new Set(value).size === value.length
+  );
+}
+
+function onboardingResolution(
+  body: Record<string, unknown> | null,
+): SenderOnboardingResolution | null {
+  if (body === null) return null;
+  const keys = Object.keys(body);
+  if (body.kind === 'authorise') {
+    if (
+      keys.some((key) => key !== 'kind' && key !== 'spfInclude') ||
+      !Object.hasOwn(body, 'spfInclude') ||
+      !validSpfInclude(body.spfInclude)
+    ) {
+      return null;
+    }
+    return { kind: 'authorise', spfInclude: body.spfInclude };
+  }
+  if (
+    keys.length === 1 &&
+    (body.kind === 'reject' ||
+      body.kind === 'mark-forwarder' ||
+      body.kind === 'needs-investigation')
+  ) {
+    return { kind: body.kind };
+  }
+  return null;
+}
+
+function validSpfInclude(value: unknown): value is string | null {
+  if (value === null) return true;
+  if (typeof value !== 'string' || value !== value.trim()) return false;
+  return /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u.test(
+    value.toLowerCase(),
   );
 }
 

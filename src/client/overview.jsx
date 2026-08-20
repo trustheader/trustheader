@@ -37,19 +37,29 @@ export default function OverviewPage() {
   }, []);
   useEffect(() => void refresh(), [refresh]);
   if (state.status === 'loading') {
-    return <LoadingState count={4} label="Loading overview" />;
+    return (
+      <div data-screen="overview">
+        <LoadingState count={4} label="Loading overview" />
+      </div>
+    );
   }
   if (state.status === 'error') {
     return (
-      <ErrorState
-        title="Overview could not load"
-        action={<Button onClick={() => void refresh()}>Try again</Button>}
-      >
-        {state.message}
-      </ErrorState>
+      <div data-screen="overview">
+        <ErrorState
+          title="Overview could not load"
+          action={<Button onClick={() => void refresh()}>Try again</Button>}
+        >
+          {state.message}
+        </ErrorState>
+      </div>
     );
   }
-  return <Overview overview={state.overview} />;
+  return (
+    <div data-screen="overview">
+      <Overview overview={state.overview} />
+    </div>
+  );
 }
 
 function isOverview(value) {

@@ -66,6 +66,47 @@ describe('alerts dashboard', () => {
     });
   });
 
+  it('keeps tenant-wide scope focusable and explains why it cannot change', () => {
+    const markup = renderToStaticMarkup(
+      createElement(AlertsDashboard, {
+        rules: [
+          {
+            ruleId: 9,
+            ruleType: 'ingest-pipeline-health',
+            enabled: true,
+            severity: 'critical',
+            config: {
+              configVersion: 1,
+              delivery: 'immediate',
+              scope: 'all',
+              channelIds: [],
+              threshold: 1,
+              evaluationIntervalSeconds: 300,
+              dedupeWindowSeconds: 300,
+              suppressions: [],
+              parameters: {},
+            },
+          },
+        ],
+        channels: [],
+        events: [],
+        digests: [],
+        onSaveRule: () => {},
+        onAddChannel: () => {},
+        onTestChannel: () => {},
+        onRemoveChannel: () => {},
+      }),
+    );
+
+    expect(markup).toMatch(
+      /<input(?=[^>]*value="all \(tenant-wide\)")(?=[^>]*readOnly="")(?=[^>]*aria-describedby="rule-scope-9-description")[^>]*>/u,
+    );
+    expect(markup).toContain('id="rule-scope-9-description"');
+    expect(markup).toContain(
+      'Ingest pipeline health always covers every monitored domain.',
+    );
+  });
+
   it('shows rules, redacted channels, attempts, terminal failures, and digests', () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {

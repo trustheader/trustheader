@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Download, Upload } from 'lucide-react';
+import { defaultFetch } from '../shared/fetcher.ts';
 
 import {
   AlignmentBreakdownView,
@@ -38,8 +39,59 @@ export default function ReportsPage({
   onReprocess,
   reprocessingReportId = null,
   reprocessResults = {},
+  request = defaultFetch,
 }) {
   const [activeTab, setActiveTab] = useState('reports');
+  const [authenticityOverrideResults, setAuthenticityOverrideResults] =
+    useState({});
+  const [authenticityViews, setAuthenticityViews] = useState({});
+  const displayedReports = reports.map((report) => ({
+    ...report,
+    authenticity: authenticityViews[report.id] ?? report.authenticity,
+  }));
+  const applyAuthenticityOverride = async (report, decision, reason) => {
+    setAuthenticityOverrideResults((current) => ({
+      ...current,
+      [report.id]: { state: 'pending', detail: 'Saving override…' },
+    }));
+    try {
+      const evidence = await submitReportAuthenticityOverride(
+        report.id,
+        decision,
+        reason,
+        request,
+      );
+      const authenticity = projectAuthenticityViewFromEvidence(
+        authenticityViews[report.id] ?? report.authenticity,
+        evidence,
+      );
+      setAuthenticityViews((current) => ({
+        ...current,
+        [report.id]: authenticity,
+      }));
+      setAuthenticityOverrideResults((current) => ({
+        ...current,
+        [report.id]: {
+          state: 'complete',
+          detail:
+            authenticity.override?.replayState === 'pending'
+              ? 'Override saved; analytics replay is pending.'
+              : 'Override saved.',
+        },
+      }));
+    } catch (error) {
+      setAuthenticityOverrideResults((current) => ({
+        ...current,
+        [report.id]: {
+          state: 'failed',
+          detail:
+            error instanceof Error
+              ? error.message
+              : 'The authenticity override could not be saved.',
+        },
+      }));
+    }
+  };
   const stats = deriveReportStats(reports, triageItems, failureReports);
   return (
     <div data-feature="reports-page" data-screen="reports">
@@ -108,11 +160,13 @@ export default function ReportsPage({
             <ReportBrowserView
               section="reports"
               filters={filters}
-              reports={reports}
+              reports={displayedReports}
               triageItems={triageItems}
               onReprocess={onReprocess}
               reprocessingReportId={reprocessingReportId}
               reprocessResults={reprocessResults}
+              onAuthenticityOverride={applyAuthenticityOverride}
+              authenticityOverrideResults={authenticityOverrideResults}
             />
             {reports.length === 0 ? (
               <EmptyState title="No reports yet for the selected filters">
@@ -156,7 +210,7 @@ export default function ReportsPage({
               <ReportBrowserView
                 section="triage"
                 filters={filters}
-                reports={reports}
+                reports={displayedReports}
                 triageItems={triageItems}
                 onReprocess={onReprocess}
                 reprocessingReportId={reprocessingReportId}
@@ -175,6 +229,87 @@ export default function ReportsPage({
       </TabPanel>
     </div>
   );
+}
+
+export async function submitReportAuthenticityOverride(
+  reportId,
+  decision,
+  reason,
+  request = defaultFetch,
+) {
+  if (!Number.isSafeInteger(reportId) || reportId < 1) {
+    throw new Error('A valid report ID is required.');
+  }
+  const path = `/api/v1/reports/${String(reportId)}/authenticity-override`;
+  const response = await request(
+    path,
+    decision === 'clear'
+      ? { method: 'DELETE' }
+      : {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ decision, reason }),
+        },
+  );
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error(
+      `The authenticity override response was invalid (${String(response.status)}).`,
+    );
+  }
+  if (
+    !response.ok ||
+    body?.status !== 'ok' ||
+    body.data?.evidence === undefined ||
+    body.data.evidence === null
+  ) {
+    throw new Error(
+      body?.error?.message ??
+        `The authenticity override request failed with ${String(response.status)}.`,
+    );
+  }
+  return body.data.evidence;
+}
+
+export function projectAuthenticityViewFromEvidence(current, evidence) {
+  const authenticity =
+    evidence?.evidenceRecorded === true ? evidence.authenticity : null;
+  if (authenticity === null || typeof authenticity !== 'object') return current;
+  const confidenceScore = authenticity.confidenceScore;
+  const override = authenticity.override ?? null;
+  const excludedByDefault = authenticity.excludedFromAnalyticsByDefault;
+  return {
+    ...current,
+    state:
+      confidenceScore === null
+        ? 'unknown'
+        : confidenceScore >= 80
+          ? 'high'
+          : confidenceScore >= 60
+            ? 'medium'
+            : 'low',
+    label:
+      confidenceScore === null
+        ? authenticity.assessedAt === null
+          ? 'Not evaluated at receipt'
+          : 'Observed at receipt'
+        : `${String(confidenceScore)} of 100`,
+    detail: authenticity.detail ?? current.detail,
+    evidenceRecorded: true,
+    provenanceAvailable: authenticity.provenance !== null,
+    reasons: authenticity.reasons ?? [],
+    override,
+    excludedFromAnalyticsByDefault: excludedByDefault,
+    effectiveDisposition:
+      override?.decision ??
+      (excludedByDefault === null
+        ? null
+        : excludedByDefault
+          ? 'exclude'
+          : 'include'),
+  };
 }
 
 export function RawDownloadLink({ reportId }) {

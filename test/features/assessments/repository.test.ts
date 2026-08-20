@@ -194,6 +194,66 @@ describe('assessment feature repository', () => {
       sqlite.close();
     }
   });
+
+  it('excludes reports with an effective exclude disposition from analytics', async () => {
+    const sqlite = migratedDatabase();
+    try {
+      seedAssessmentRows(sqlite);
+      sqlite.exec(`
+        INSERT INTO report (
+          id, tenant_id, report_type, reporter_org, reporter_email,
+          external_report_id, policy_domain, period_start, period_end,
+          r2_key, schema_generation, received_at, record_count,
+          authenticity_effective_disposition
+        ) VALUES (
+          8, 'default', 'dmarc-aggregate', 'Untrusted Receiver',
+          'reports@untrusted.example.invalid', 'report-8', 'example.invalid',
+          1787011200, 1787097600, 'raw/excluded.xml', 'v1',
+          '2026-08-18T00:00:00.000Z', 1, 'exclude'
+        );
+        INSERT INTO dmarc_row (
+          id, tenant_id, report_id, source_ip, count, disposition,
+          dkim_evaluated, spf_evaluated, header_from, envelope_from, envelope_to
+        ) VALUES (
+          16, 'default', 8, '192.0.2.99', 100, 'reject', 'fail', 'fail',
+          'example.invalid', 'bounce.invalid', NULL
+        );
+        INSERT INTO dmarc_auth_dkim (
+          tenant_id, dmarc_row_id, domain, selector, result, human_result
+        ) VALUES
+          ('default', 11, 'example.invalid', 'selector-a', 'pass', NULL),
+          ('default', 16, 'example.invalid', 'selector-excluded', 'fail', NULL);
+      `);
+      const repository = createAssessmentFeatureRepository(
+        assessmentRepository([]),
+        sqliteTenantDatabase(sqlite),
+      );
+      const range = {
+        policyDomain: 'example.invalid',
+        startEpoch: 1_787_000_000,
+        endEpoch: 1_787_200_000,
+      };
+
+      await expect(
+        repository.listSelectorPassRateBuckets('default', range),
+      ).resolves.toMatchObject([
+        { selector: 'selector-a', passMessages: 40, totalMessages: 40 },
+      ]);
+      await expect(
+        repository.listComplianceTrendRows('default', range),
+      ).resolves.toEqual([
+        {
+          bucketDate: '2026-08-19',
+          policyEvaluatedDkim: 'pass',
+          policyEvaluatedSpf: 'pass',
+          messageCount: 40,
+          sampleInterval: 1,
+        },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });
 
 function assessmentRepository(calls: unknown[][]): ApiAssessmentRepository {
@@ -238,6 +298,9 @@ function migratedDatabase(): DatabaseSync {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(
     readFileSync(join(repositoryRoot, 'migrations/0001_initial.sql'), 'utf8'),
+  );
+  sqlite.exec(
+    'ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT',
   );
   return sqlite;
 }

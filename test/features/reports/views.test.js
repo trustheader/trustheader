@@ -249,6 +249,76 @@ describe('reports feature views', () => {
     expect(markup).toContain('Unknown format');
   });
 
+  it('shows ordered authenticity reasons, override controls, replay states, and the append-only limitation', () => {
+    const reports = ['pending', 'completed', 'failed'].map(
+      (replayState, index) => ({
+        id: 30 + index,
+        reportType: 'dmarc-aggregate',
+        policyDomain: 'example.invalid',
+        reporterName: 'Example receiver',
+        periodStart: 1_787_011_200,
+        periodEnd: 1_787_097_600,
+        receivedAt: '2026-08-18T00:00:00.000Z',
+        recordCount: 2,
+        warnings: { state: 'none', items: [] },
+        authenticity: {
+          state: 'low',
+          label: '20 of 100',
+          detail: 'Confidence is limited, not proof of forgery.',
+          evidenceRecorded: true,
+          provenanceAvailable: false,
+          excludedFromAnalyticsByDefault: true,
+          effectiveDisposition: 'include',
+          reasons: [
+            {
+              code: 'sender-authentication-failed',
+              signal: 'concerning',
+              detail: 'Trusted sender authentication failed.',
+            },
+            {
+              code: 'reporter-domain-matched',
+              signal: 'supporting',
+              detail: 'The reporter domain matched.',
+            },
+          ],
+          override: {
+            decision: 'include',
+            reason: 'Reviewed by an operator.',
+            actor: 'operator@example.invalid',
+            at: '2026-08-20T00:00:00.000Z',
+            replayState,
+          },
+        },
+        archive: {
+          state: 'available',
+          objectKey: `raw/${String(index)}.xml`,
+          downloadHref: `/api/v1/reports/${String(30 + index)}/raw`,
+          detail: 'Available.',
+        },
+      }),
+    );
+    const markup = renderToStaticMarkup(
+      createElement(ReportBrowserView, {
+        filters: {},
+        reports,
+        triageItems: [],
+        onAuthenticityOverride: () => {},
+      }),
+    );
+
+    expect(
+      markup.indexOf('Trusted sender authentication failed.'),
+    ).toBeLessThan(markup.indexOf('The reporter domain matched.'));
+    expect(markup).toContain('Trusted receipt provenance unavailable');
+    expect(markup).toContain('Replay pending');
+    expect(markup).toContain('Replay completed');
+    expect(markup).toContain('Replay failed');
+    expect(markup).toContain('Include in future analytics');
+    expect(markup).toContain('Exclude from future analytics');
+    expect(markup).toContain('Clear override');
+    expect(markup).toContain('Analytics Engine is append-only');
+  });
+
   it('offers reprocess only for a mounted archive key and renders its ImportOutcome', () => {
     const report = {
       id: 12,

@@ -2,7 +2,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import ReportsPage, { RawDownloadLink } from '../../src/client/reports.jsx';
+import ReportsPage, {
+  projectAuthenticityViewFromEvidence,
+  RawDownloadLink,
+  submitReportAuthenticityOverride,
+} from '../../src/client/reports.jsx';
 
 const emptyAlignment = {
   totalMessages: 0,
@@ -23,6 +27,146 @@ const failureReportPrivacy = {
 afterEach(() => vi.useRealTimers());
 
 describe('TrustHeader reports screen', () => {
+  it('projects include, exclude, and clear responses into the visible authenticity state', () => {
+    const current = reportForStats('dmarc-aggregate', 2, 12).authenticity;
+    const baseEvidence = {
+      evidenceRecorded: true,
+      authenticity: {
+        envelopeFrom: 'receiver.example.invalid',
+        spfAligned: false,
+        dkimAligned: false,
+        assessedAt: '2026-08-20T00:00:00.000Z',
+        detail: 'Trusted sender authentication failed.',
+        provenance: null,
+        confidenceScore: 20,
+        flagged: true,
+        excludedFromAnalyticsByDefault: true,
+        reasons: [
+          {
+            code: 'sender-authentication-failed',
+            signal: 'concerning',
+            detail: 'Trusted sender authentication failed.',
+          },
+        ],
+      },
+    };
+
+    const included = projectAuthenticityViewFromEvidence(current, {
+      ...baseEvidence,
+      authenticity: {
+        ...baseEvidence.authenticity,
+        override: override('include', 'pending'),
+      },
+    });
+    expect(included).toMatchObject({
+      label: '20 of 100',
+      provenanceAvailable: false,
+      effectiveDisposition: 'include',
+      override: { decision: 'include', replayState: 'pending' },
+    });
+
+    const excluded = projectAuthenticityViewFromEvidence(included, {
+      ...baseEvidence,
+      authenticity: {
+        ...baseEvidence.authenticity,
+        override: override('exclude', 'not-required'),
+      },
+    });
+    expect(excluded).toMatchObject({
+      effectiveDisposition: 'exclude',
+      override: { decision: 'exclude', replayState: 'not-required' },
+    });
+
+    const cleared = projectAuthenticityViewFromEvidence(excluded, {
+      ...baseEvidence,
+      authenticity: { ...baseEvidence.authenticity, override: null },
+    });
+    expect(cleared).toMatchObject({
+      effectiveDisposition: 'exclude',
+      override: null,
+    });
+  });
+
+  it('submits authenticated override decisions with an exact request shape', async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        new globalThis.Response(
+          JSON.stringify({
+            status: 'ok',
+            data: { evidence: { reportId: 12 } },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+
+    await expect(
+      submitReportAuthenticityOverride(
+        12,
+        'include',
+        'Reviewed stored evidence.',
+        request,
+      ),
+    ).resolves.toEqual({ reportId: 12 });
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/reports/12/authenticity-override',
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          decision: 'include',
+          reason: 'Reviewed stored evidence.',
+        }),
+      },
+    );
+
+    await submitReportAuthenticityOverride(12, 'clear', '', request);
+    expect(request).toHaveBeenLastCalledWith(
+      '/api/v1/reports/12/authenticity-override',
+      { method: 'DELETE' },
+    );
+  });
+
+  it('reports malformed override response JSON without exposing parser details', async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        new globalThis.Response('{not-json', {
+          status: 502,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+
+    await expect(
+      submitReportAuthenticityOverride(
+        12,
+        'exclude',
+        'Reviewed stored evidence.',
+        request,
+      ),
+    ).rejects.toThrow('The authenticity override response was invalid (502).');
+  });
+
+  it('rejects a successful override envelope with null evidence', async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        new globalThis.Response(
+          JSON.stringify({ status: 'ok', data: { evidence: null } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+
+    await expect(
+      submitReportAuthenticityOverride(
+        12,
+        'include',
+        'Reviewed stored evidence.',
+        request,
+      ),
+    ).rejects.toThrow('authenticity override request failed with 200');
+  });
+
   it('renders the TrustHeader header, live stats, named tabs, and queued import acceptance', () => {
     const markup = renderToStaticMarkup(
       createElement(ReportsPage, {
@@ -201,5 +345,15 @@ function failureReportForStats(receivedAt = '2026-08-19T12:00:00.000Z') {
       state: 'not-found',
       detail: 'No aggregate correlation was found.',
     },
+  };
+}
+
+function override(decision, replayState) {
+  return {
+    decision,
+    reason: 'Reviewed stored evidence.',
+    actor: 'operator@example.invalid',
+    at: '2026-08-20T00:01:00.000Z',
+    replayState,
   };
 }

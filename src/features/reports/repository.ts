@@ -1,5 +1,10 @@
 import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
-import type { ReportType } from '../../shared/types';
+import type {
+  ReportAuthenticationProvenance,
+  ReportAuthenticityOverride,
+  ReportAuthenticityReason,
+  ReportType,
+} from '../../shared/types';
 import type {
   AlignmentObservation,
   FailureReportInput,
@@ -17,6 +22,8 @@ import type {
   TriageBrowserItem,
 } from './models';
 import { projectFailureReport } from './projections';
+import { createD1ReportAuthenticityOverrideStore } from '../../storage/report-authenticity';
+import type { ReportAuthenticityOverrideStore } from '../../api/report-authenticity';
 
 const sourceVolumeSql = `
   WITH source_totals AS (
@@ -47,6 +54,8 @@ const sourceVolumeSql = `
     LEFT JOIN source s
       ON s.tenant_id = d.tenant_id AND s.ip = d.source_ip
     WHERE d.tenant_id = ? AND r.tenant_id = ? AND r.policy_domain = ?
+      AND (r.authenticity_effective_disposition IS NULL
+        OR r.authenticity_effective_disposition = 'include')
     GROUP BY d.tenant_id, d.source_ip
   ), ranked AS (
     SELECT
@@ -74,6 +83,8 @@ const alignmentRowsSql = `
   INNER JOIN report r
     ON r.tenant_id = d.tenant_id AND r.id = d.report_id
   WHERE d.tenant_id = ? AND r.tenant_id = ? AND r.policy_domain = ?
+    AND (r.authenticity_effective_disposition IS NULL
+      OR r.authenticity_effective_disposition = 'include')
   ORDER BY r.period_end DESC, d.count DESC, d.id DESC
   LIMIT ?
 `;
@@ -99,7 +110,11 @@ const reportEvidenceSql = `
     tenant_id, id, report_type, r2_key, received_at, schema_generation,
     raw_size, sha256, authenticity_envelope_from,
     authenticity_spf_aligned, authenticity_dkim_aligned,
-    authenticity_assessed_at, authenticity_detail
+    authenticity_assessed_at, authenticity_detail,
+    authenticity_provenance_source, authenticity_provenance_observed_at,
+    authenticity_source_event_id, authenticity_confidence_score,
+    authenticity_flagged, authenticity_excluded_by_default,
+    authenticity_effective_disposition
   FROM report
   WHERE tenant_id = ? AND id = ?
 `;
@@ -124,6 +139,8 @@ function failureReportSelect(options: {
     ${options.aggregateJoinSql ?? ''}
     WHERE d.tenant_id = ? AND r.tenant_id = ?
       AND r.report_type = 'dmarc-aggregate'
+      AND (r.authenticity_effective_disposition IS NULL
+        OR r.authenticity_effective_disposition = 'include')
       ${options.aggregateScopeSql ?? ''}
     GROUP BY
       d.tenant_id, lower(r.policy_domain), d.source_ip, r.id, r.received_at
@@ -164,8 +181,12 @@ export function createD1ReportsFeatureRepository(
   database: TenantDatabase,
 ): ReportsFeatureRepository &
   ReportEvidenceRepository &
-  FailureReportsRepository {
+  FailureReportsRepository &
+  ReportAuthenticityOverrideStore {
+  const authenticityOverrides =
+    createD1ReportAuthenticityOverrideStore(database);
   return {
+    ...authenticityOverrides,
     async getSourceVolume(tenantId, policyDomain, maxRows) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
@@ -245,9 +266,19 @@ export function createD1ReportsFeatureRepository(
         tenant,
         baseRows.map(({ item }) => item.id),
       );
-      return baseRows.map(({ item, evidenceRecorded }) => ({
+      const authenticity = await listAuthenticityDetails(
+        database,
+        tenant,
+        baseRows.map(({ item }) => item.id),
+      );
+      return baseRows.map(({ item, evidenceRecorded, sourceRow }) => ({
         ...item,
         warnings: warningState(warnings.get(item.id) ?? [], evidenceRecorded),
+        authenticity: authenticityViewFromRow(
+          sourceRow,
+          evidenceRecorded,
+          authenticity.get(item.id) ?? emptyAuthenticityDetails(),
+        ),
       }));
     },
 
@@ -284,10 +315,16 @@ export function createD1ReportsFeatureRepository(
         .bind(tenant, reportId)
         .first();
       if (row === null) return null;
-      const evidence = evidenceFromRow(row, tenant);
-      if (evidence === null) return null;
       const warnings = await listWarnings(database, tenant, [reportId]);
-      return { ...evidence, warnings: warnings.get(reportId) ?? [] };
+      const authenticity = await listAuthenticityDetails(database, tenant, [
+        reportId,
+      ]);
+      return evidenceFromRow(
+        row,
+        tenant,
+        warnings.get(reportId) ?? [],
+        authenticity.get(reportId) ?? emptyAuthenticityDetails(),
+      );
     },
 
     async listFailureReports(tenantId, policyDomain, limit) {
@@ -405,7 +442,11 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
         period_start, period_end, received_at, record_count, r2_key,
         schema_generation, raw_size, sha256, authenticity_envelope_from,
         authenticity_spf_aligned, authenticity_dkim_aligned,
-        authenticity_assessed_at, authenticity_detail
+        authenticity_assessed_at, authenticity_detail,
+        authenticity_provenance_source, authenticity_provenance_observed_at,
+        authenticity_source_event_id, authenticity_confidence_score,
+        authenticity_flagged, authenticity_excluded_by_default,
+        authenticity_effective_disposition
       FROM report
       WHERE ${predicates.join(' AND ')}
       ORDER BY received_at DESC, id DESC
@@ -680,7 +721,11 @@ function collectSpf(
 function reportBrowserBaseFromRow(
   value: unknown,
   tenantId: string,
-): { readonly item: ReportBrowserItem; readonly evidenceRecorded: boolean } {
+): {
+  readonly item: ReportBrowserItem;
+  readonly evidenceRecorded: boolean;
+  readonly sourceRow: Record<string, unknown>;
+} {
   const row = tenantRow(value, tenantId, 'Report browser');
   const reportType = reportTypeField(row, 'report_type');
   const id = positiveInteger(row, 'id');
@@ -708,6 +753,7 @@ function reportBrowserBaseFromRow(
       },
     },
     evidenceRecorded,
+    sourceRow: row,
   };
 }
 
@@ -754,6 +800,119 @@ async function listWarnings(
   return byReport;
 }
 
+interface StoredAuthenticityDetails {
+  readonly reasons: readonly ReportAuthenticityReason[];
+  readonly override: ReportAuthenticityOverride | null;
+}
+
+function emptyAuthenticityDetails(): StoredAuthenticityDetails {
+  return { reasons: [], override: null };
+}
+
+async function listAuthenticityDetails(
+  database: TenantDatabase,
+  tenantId: string,
+  reportIds: readonly number[],
+): Promise<ReadonlyMap<number, StoredAuthenticityDetails>> {
+  if (reportIds.length === 0) return new Map();
+  const placeholders = reportIds.map(() => '?').join(', ');
+  const reasonsResult = await query(
+    database,
+    tenantId,
+    `SELECT tenant_id, report_id, reason_index, code, signal, detail
+     FROM report_authenticity_reason
+     WHERE tenant_id = ? AND report_id IN (${placeholders})
+     ORDER BY report_id, reason_index`,
+    ...reportIds,
+  );
+  const overrideResult = await query(
+    database,
+    tenantId,
+    `SELECT
+       override.tenant_id, override.report_id, override.override_id,
+       override.decision, override.reason, override.actor, override.at,
+       override.commit_order,
+       replay.state AS replay_state
+     FROM report_authenticity_override AS override
+     LEFT JOIN report_authenticity_replay AS replay
+       ON replay.tenant_id = override.tenant_id
+      AND replay.report_id = override.report_id
+     WHERE override.tenant_id = ?
+       AND override.report_id IN (${placeholders})
+     ORDER BY override.report_id, override.commit_order DESC`,
+    ...reportIds,
+  );
+  const reasons = new Map<number, ReportAuthenticityReason[]>();
+  for (const value of reasonsResult.results) {
+    const row = tenantRow(value, tenantId, 'Report authenticity reason');
+    const reportId = positiveInteger(row, 'report_id');
+    if (!reportIds.includes(reportId)) {
+      throw new Error('Report authenticity reason crossed its parent boundary');
+    }
+    nonNegativeInteger(row, 'reason_index');
+    const signal = stringField(row, 'signal');
+    if (
+      signal !== 'supporting' &&
+      signal !== 'concerning' &&
+      signal !== 'unknown'
+    ) {
+      throw new Error('Report authenticity reason signal is invalid');
+    }
+    const current = reasons.get(reportId) ?? [];
+    current.push({
+      code: stringField(row, 'code'),
+      signal,
+      detail: stringField(row, 'detail'),
+    });
+    reasons.set(reportId, current);
+  }
+  const overrides = new Map<number, ReportAuthenticityOverride | null>();
+  for (const value of overrideResult.results) {
+    const row = tenantRow(value, tenantId, 'Report authenticity override');
+    const reportId = positiveInteger(row, 'report_id');
+    if (!reportIds.includes(reportId) || overrides.has(reportId)) continue;
+    const decision = stringField(row, 'decision');
+    if (decision === 'clear') {
+      overrides.set(reportId, null);
+      continue;
+    }
+    if (decision !== 'include' && decision !== 'exclude') {
+      throw new Error('Report authenticity override decision is invalid');
+    }
+    const replayStateValue = nullableStringField(row, 'replay_state');
+    const storedReplayState =
+      decision === 'exclude' || replayStateValue === null
+        ? 'not-required'
+        : replayStateValue;
+    const replayState =
+      storedReplayState === 'in-flight' ? 'pending' : storedReplayState;
+    if (
+      replayState !== 'not-required' &&
+      replayState !== 'pending' &&
+      replayState !== 'completed' &&
+      replayState !== 'failed'
+    ) {
+      throw new Error('Report authenticity replay state is invalid');
+    }
+    overrides.set(reportId, {
+      decision,
+      reason: stringField(row, 'reason'),
+      actor: stringField(row, 'actor'),
+      at: stringField(row, 'at'),
+      replayState,
+    });
+  }
+  return new Map(
+    reportIds.map((reportId) => [
+      reportId,
+      {
+        reasons: reasons.get(reportId) ?? [],
+        override: overrides.get(reportId) ?? null,
+      },
+    ]),
+  );
+}
+
 function warningState(
   warnings: readonly { code: string; path: string | null; message: string }[],
   evidenceRecorded: boolean,
@@ -774,18 +933,47 @@ function warningState(
 function authenticityViewFromRow(
   row: Record<string, unknown>,
   evidenceRecorded: boolean,
+  details: StoredAuthenticityDetails = emptyAuthenticityDetails(),
 ): ReportBrowserItem['authenticity'] {
   if (!evidenceRecorded) {
     return {
       state: 'unknown',
       label: 'Not recorded',
       detail: 'This report predates stored receipt-time authenticity evidence.',
+      evidenceRecorded: false,
+      provenanceAvailable: false,
+      reasons: [],
+      override: null,
+      excludedFromAnalyticsByDefault: null,
+      effectiveDisposition: null,
     };
   }
   const spfAligned = nullableBooleanInteger(row, 'authenticity_spf_aligned');
   const dkimAligned = nullableBooleanInteger(row, 'authenticity_dkim_aligned');
   const assessedAt = nullableStringField(row, 'authenticity_assessed_at');
   const detail = nullableStringField(row, 'authenticity_detail');
+  const confidenceScore = optionalNullableNonNegativeInteger(
+    row,
+    'authenticity_confidence_score',
+  );
+  if (confidenceScore !== null && confidenceScore > 100) {
+    throw new Error('Authenticity confidence score is invalid');
+  }
+  const excludedFromAnalyticsByDefault = optionalNullableBooleanInteger(
+    row,
+    'authenticity_excluded_by_default',
+  );
+  const provenanceAvailable =
+    optionalNullableStringField(row, 'authenticity_provenance_source') !== null;
+  const effectiveDispositionValue = optionalNullableStringField(
+    row,
+    'authenticity_effective_disposition',
+  );
+  const effectiveDisposition =
+    effectiveDispositionValue === 'include' ||
+    effectiveDispositionValue === 'exclude'
+      ? effectiveDispositionValue
+      : null;
   if (spfAligned === null && dkimAligned === null && assessedAt === null) {
     return {
       state: 'unknown',
@@ -793,43 +981,139 @@ function authenticityViewFromRow(
       detail:
         detail ??
         'SPF and DKIM alignment were not evaluated when this report arrived.',
+      evidenceRecorded: true,
+      provenanceAvailable,
+      reasons: confidenceScore === null ? [] : details.reasons,
+      override: details.override,
+      excludedFromAnalyticsByDefault,
+      effectiveDisposition,
     };
   }
   return {
-    state: 'unknown',
-    label: 'Observed at receipt',
+    state:
+      confidenceScore === null
+        ? 'unknown'
+        : confidenceScore >= 80
+          ? 'high'
+          : confidenceScore >= 60
+            ? 'medium'
+            : 'low',
+    label:
+      confidenceScore === null
+        ? 'Observed at receipt'
+        : `${String(confidenceScore)} of 100`,
     detail:
       detail ??
       `Receipt-time alignment: SPF ${alignmentWord(spfAligned)}, DKIM ${alignmentWord(dkimAligned)}.`,
+    evidenceRecorded: true,
+    provenanceAvailable,
+    reasons: confidenceScore === null ? [] : details.reasons,
+    override: details.override,
+    excludedFromAnalyticsByDefault,
+    effectiveDisposition,
   };
 }
 
 function evidenceFromRow(
   value: unknown,
   tenantId: string,
-): Omit<ReportEvidence, 'warnings'> | null {
+  warnings: readonly { code: string; path: string | null; message: string }[],
+  details: StoredAuthenticityDetails,
+): ReportEvidence {
   const row = tenantRow(value, tenantId, 'Report evidence');
   const rawSize = nullableNonNegativeInteger(row, 'raw_size');
   const sha256 = nullableStringField(row, 'sha256');
   const envelopeFrom = nullableStringField(row, 'authenticity_envelope_from');
-  if (rawSize === null || sha256 === null || envelopeFrom === null) return null;
+  const reportId = positiveInteger(row, 'id');
+  const objectKey = stringField(row, 'r2_key');
+  const receivedAt = stringField(row, 'received_at');
+  const detectedFormat = reportTypeField(row, 'report_type');
+  const schemaGeneration = stringField(row, 'schema_generation');
+  if (rawSize === null) {
+    if (sha256 !== null || envelopeFrom !== null) {
+      throw new Error('Report evidence is partially populated');
+    }
+    return {
+      evidenceRecorded: false,
+      reportId,
+      objectKey,
+      receivedAt,
+      detectedFormat,
+      schemaGeneration,
+      reason: 'predates-evidence-capture',
+      rawSize: null,
+      sha256: null,
+      warnings: null,
+      authenticity: null,
+    };
+  }
+  if (sha256 === null || envelopeFrom === null) {
+    throw new Error('Report evidence is partially populated');
+  }
   if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new Error('Invalid sha256');
+  const provenance = provenanceFromRow(row);
+  const confidenceScore = optionalNullableNonNegativeInteger(
+    row,
+    'authenticity_confidence_score',
+  );
+  if (confidenceScore !== null && confidenceScore > 100) {
+    throw new Error('Authenticity confidence score is invalid');
+  }
   return {
-    reportId: positiveInteger(row, 'id'),
-    objectKey: stringField(row, 'r2_key'),
-    receivedAt: stringField(row, 'received_at'),
+    evidenceRecorded: true,
+    reportId,
+    objectKey,
+    receivedAt,
     rawSize,
     sha256,
-    detectedFormat: reportTypeField(row, 'report_type'),
-    schemaGeneration: stringField(row, 'schema_generation'),
+    detectedFormat,
+    schemaGeneration,
+    warnings,
     authenticity: {
       envelopeFrom,
       spfAligned: nullableBooleanInteger(row, 'authenticity_spf_aligned'),
       dkimAligned: nullableBooleanInteger(row, 'authenticity_dkim_aligned'),
       assessedAt: nullableStringField(row, 'authenticity_assessed_at'),
       detail: nullableStringField(row, 'authenticity_detail'),
+      provenance,
+      confidenceScore,
+      flagged: optionalNullableBooleanInteger(row, 'authenticity_flagged'),
+      excludedFromAnalyticsByDefault: optionalNullableBooleanInteger(
+        row,
+        'authenticity_excluded_by_default',
+      ),
+      reasons: confidenceScore === null ? null : details.reasons,
+      override: details.override,
     },
   };
+}
+
+function provenanceFromRow(
+  row: Record<string, unknown>,
+): ReportAuthenticationProvenance | null {
+  const source = optionalNullableStringField(
+    row,
+    'authenticity_provenance_source',
+  );
+  const observedAt = optionalNullableStringField(
+    row,
+    'authenticity_provenance_observed_at',
+  );
+  const sourceEventId = optionalNullableStringField(
+    row,
+    'authenticity_source_event_id',
+  );
+  if (source === null && observedAt === null && sourceEventId === null)
+    return null;
+  if (
+    observedAt === null ||
+    (source !== 'email-routing-activity' && source !== 'operator-upload') ||
+    (source === 'email-routing-activity' && sourceEventId === null) ||
+    (source === 'operator-upload' && sourceEventId !== null)
+  ) {
+    throw new Error('Report authenticity provenance is partially populated');
+  }
+  return { source, observedAt, sourceEventId };
 }
 
 function alignmentWord(value: boolean | null): string {
@@ -956,6 +1240,29 @@ function nullableNonNegativeInteger(
   field: string,
 ): number | null {
   return row[field] === null ? null : nonNegativeInteger(row, field);
+}
+
+function optionalNullableStringField(
+  row: Record<string, unknown>,
+  field: string,
+): string | null {
+  return row[field] === undefined ? null : nullableStringField(row, field);
+}
+
+function optionalNullableNonNegativeInteger(
+  row: Record<string, unknown>,
+  field: string,
+): number | null {
+  return row[field] === undefined
+    ? null
+    : nullableNonNegativeInteger(row, field);
+}
+
+function optionalNullableBooleanInteger(
+  row: Record<string, unknown>,
+  field: string,
+): boolean | null {
+  return row[field] === undefined ? null : nullableBooleanInteger(row, field);
 }
 
 function nullableBooleanInteger(

@@ -153,4 +153,22 @@ describe('Workers policy check', () => {
       'Domain contract §2.2: migrations/0001_initial.sql table example omits tenant_id TEXT NOT NULL.',
     );
   });
+
+  it('ignores transient migration tables without relaxing application-table scoping', () => {
+    const output = runPolicy(
+      createFixture({
+        migration: `
+          CREATE TABLE migration_0016_count_guard (
+            difference INTEGER NOT NULL CHECK (difference = 0)
+          );
+          CREATE TABLE example (id INTEGER PRIMARY KEY);
+        `,
+      }),
+    );
+
+    expect(output).not.toContain('table migration_0016_count_guard omits');
+    expect(output).toContain(
+      'Domain contract §2.2: migrations/0001_initial.sql table example omits tenant_id TEXT NOT NULL.',
+    );
+  });
 });

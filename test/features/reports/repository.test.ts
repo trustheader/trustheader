@@ -559,6 +559,20 @@ describe('reports feature repository', () => {
             },
           ],
           [],
+          [],
+          [
+            {
+              tenant_id: 'tenant-a',
+              report_id: 12,
+              override_id: 'override-active',
+              decision: 'include',
+              reason: 'Reviewed stored evidence.',
+              actor: 'operator@example.invalid',
+              at: '2026-08-20T00:00:00.000Z',
+              commit_order: 2,
+              replay_state: 'in-flight',
+            },
+          ],
         ],
         captures,
       ),
@@ -567,6 +581,7 @@ describe('reports feature repository', () => {
     await expect(
       repository.findReportEvidence('tenant-a', 12),
     ).resolves.toEqual({
+      evidenceRecorded: true,
       reportId: 12,
       objectKey: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
       receivedAt: '2026-08-18T00:00:00.000Z',
@@ -581,10 +596,25 @@ describe('reports feature repository', () => {
         dkimAligned: null,
         assessedAt: null,
         detail: null,
+        provenance: null,
+        confidenceScore: null,
+        flagged: null,
+        excludedFromAnalyticsByDefault: null,
+        reasons: null,
+        override: {
+          decision: 'include',
+          reason: 'Reviewed stored evidence.',
+          actor: 'operator@example.invalid',
+          at: '2026-08-20T00:00:00.000Z',
+          replayState: 'pending',
+        },
       },
     });
     expect(captures[0]?.bindings).toEqual(['tenant-a', 12]);
     expect(captures[1]?.bindings).toEqual(['tenant-a', 12]);
+    expect(captures[3]?.sql).toContain(
+      'ORDER BY override.report_id, override.commit_order DESC',
+    );
   });
 
   it('does not fabricate evidence for a pre-migration report', async () => {
@@ -615,7 +645,15 @@ describe('reports feature repository', () => {
 
     await expect(
       repository.findReportEvidence('tenant-a', 12),
-    ).resolves.toBeNull();
+    ).resolves.toMatchObject({
+      evidenceRecorded: false,
+      reportId: 12,
+      reason: 'predates-evidence-capture',
+      rawSize: null,
+      sha256: null,
+      warnings: null,
+      authenticity: null,
+    });
   });
 
   it('exposes the retained archive key on tenant-scoped triage items', async () => {

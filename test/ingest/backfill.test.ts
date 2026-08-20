@@ -102,6 +102,7 @@ describe('historical report backfill', () => {
         processor: {
           process(message, attempts): Promise<void> {
             expect(attempts).toBe(1);
+            expect(message.ingestOrigin).toBe('operator-upload');
             calls += 1;
             if (calls === 1) return Promise.reject(new Error('bad report'));
             processed.push(message.r2Key);

@@ -53,6 +53,50 @@
         }
       }
     },
+    "/api/v1/diagnostics": {
+      "get": {
+        "operationId": "getDiagnostics",
+        "description": "Returns a tenant-scoped 30-day ingest diagnostics window without fabricating unavailable telemetry.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Pipeline totals, alerts, failure categories, and throughput grouped by reporter and domain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/rollout": {
+      "get": {
+        "operationId": "getRolloutAssessments",
+        "description": "Returns conservative enforcement-readiness projections from persisted DNS, source-inventory, and aggregate-report evidence.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "One rollout assessment per monitored domain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/reports": {
       "get": {
         "operationId": "listReports",
@@ -171,6 +215,61 @@
         "responses": {
           "200": {
             "description": "Persisted parser and receipt-time evidence for one tenant-scoped report.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/reports/{reportId}/authenticity-override": {
+      "put": {
+        "operationId": "putReportAuthenticityOverride",
+        "parameters": [{ "$ref": "#/components/parameters/ReportId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["decision", "reason"],
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": ["include", "exclude"]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated tenant-scoped report evidence and effective override state.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      },
+      "delete": {
+        "operationId": "clearReportAuthenticityOverride",
+        "parameters": [{ "$ref": "#/components/parameters/ReportId" }],
+        "responses": {
+          "200": {
+            "description": "The tenant-scoped report evidence after an append-only clear decision restores the stored default.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/SuccessEnvelope" }
@@ -1284,6 +1383,103 @@
             }
           },
           "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/sources/onboarding": {
+      "get": {
+        "operationId": "listSourceOnboardingQueue",
+        "description": "Returns the complete tenant-scoped sender onboarding queue with durable state and evidence.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Detected, investigation, and resolved sender onboarding entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/sources/{sourceIp}/onboarding": {
+      "patch": {
+        "operationId": "resolveSourceOnboarding",
+        "description": "Persists one tenant-scoped onboarding resolution and returns the updated entry.",
+        "parameters": [
+          {
+            "name": "sourceIp",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 45
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["kind", "spfInclude"],
+                    "properties": {
+                      "kind": { "const": "authorise" },
+                      "spfInclude": { "type": ["string", "null"] }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind"],
+                    "properties": { "kind": { "const": "reject" } },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind"],
+                    "properties": {
+                      "kind": { "const": "mark-forwarder" }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind"],
+                    "properties": {
+                      "kind": { "const": "needs-investigation" }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated sender onboarding entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
         }
       }
     },

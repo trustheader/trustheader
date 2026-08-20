@@ -33,6 +33,7 @@ import {
   createAlertChannelTestDelivery,
   createD1AlertChannelDatabase,
 } from '../alerting/channels';
+import { createDurableChatChannelCeiling } from '../alerting/channels/channel-ceiling';
 import {
   createAlertRepository,
   createD1AlertDatabase,
@@ -57,7 +58,9 @@ import {
 import type { TenantCoordinator } from '../coordination/tenant-coordinator';
 import type { ArchiveBucket } from '../storage/archive';
 import type { IngestMessage } from '../shared/types';
+import type { VersionedR2Bucket } from '../reference-data/versioned-r2';
 import { createD1OverviewRepository } from '../features/overview';
+import { createD1RolloutRepository } from '../features/rollout';
 import {
   createD1FailureRetentionDatabase,
   purgeFailureReport,
@@ -79,6 +82,7 @@ interface AppEnvironment extends AccessEnvironment {
   REPORT_AUTH_ZONE_ID?: string;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
   ARCHIVE?: ArchiveBucket;
+  REFERENCE_DATA?: VersionedR2Bucket;
   INGEST_QUEUE?: { send(message: IngestMessage): Promise<unknown> };
   MAX_RAW_REPORT_BYTES?: string;
   EMAIL?: SendEmail;
@@ -152,6 +156,8 @@ export async function handleAppRequest(
       );
     }
     const tenantId = resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
+    const coordinator =
+      env.TENANT_COORDINATOR?.getByName(tenantId) ?? undefined;
     const assessmentRepository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(env.DB),
     );
@@ -214,7 +220,11 @@ export async function handleAppRequest(
         env.DB,
       ),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
-      alerts: alertApiStore(env, alertRepository),
+      rollout: createD1RolloutRepository(
+        env.DB as D1Database,
+        env.REFERENCE_DATA,
+      ),
+      alerts: alertApiStore(env, alertRepository, coordinator),
       ...(reportingDomain === undefined || reportingDomain === ''
         ? {}
         : {
@@ -245,9 +255,7 @@ export async function handleAppRequest(
         : {
             authorizationPublisher: publisher,
           }),
-      ...(env.TENANT_COORDINATOR === undefined
-        ? {}
-        : { coordinator: env.TENANT_COORDINATOR.getByName(tenantId) }),
+      ...(coordinator === undefined ? {} : { coordinator }),
     });
     response.headers.set('x-correlation-id', context.correlationId);
     return response;
@@ -319,6 +327,7 @@ export async function handleAppRequest(
 function alertApiStore(
   env: AppEnvironment,
   repository: ReturnType<typeof createAlertRepository>,
+  coordinator: DurableObjectStub<TenantCoordinator> | undefined,
 ) {
   const database = createD1AlertStoreDatabase(env.DB as D1Database);
   const alertHref = canonicalAlertHref(env.APPLICATION_BASE_URL);
@@ -345,6 +354,9 @@ function alertApiStore(
       env.REPORTING_DOMAIN,
     ),
     alertHref,
+    ...(coordinator === undefined
+      ? {}
+      : { chatCeiling: createDurableChatChannelCeiling(coordinator) }),
     ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
     env.WEBHOOK_SIGNING_SECRET === ''
       ? {}

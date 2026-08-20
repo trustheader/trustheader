@@ -1,4 +1,11 @@
-import type { ParseWarning, ReportType } from '../../shared/types';
+import type {
+  ParseWarning,
+  ReportAuthenticity as StoredReportAuthenticity,
+  ReportAuthenticityOverride,
+  ReportAuthenticityReason,
+  ReportEvidence as StoredReportEvidence,
+  ReportType,
+} from '../../shared/types';
 
 export interface SourceObservation {
   readonly sourceIp: string;
@@ -94,6 +101,12 @@ export interface AuthenticityView {
   readonly state: 'high' | 'medium' | 'low' | 'unknown';
   readonly label: string;
   readonly detail: string;
+  readonly evidenceRecorded?: boolean;
+  readonly provenanceAvailable?: boolean;
+  readonly reasons?: readonly ReportAuthenticityReason[];
+  readonly override?: ReportAuthenticityOverride | null;
+  readonly excludedFromAnalyticsByDefault?: boolean | null;
+  readonly effectiveDisposition?: 'include' | 'exclude' | null;
 }
 
 export interface ArchiveDownloadView {
@@ -156,25 +169,8 @@ export interface ReportArchiveReference {
   readonly r2Key: string;
 }
 
-export interface ReportAuthenticity {
-  readonly envelopeFrom: string;
-  readonly spfAligned: boolean | null;
-  readonly dkimAligned: boolean | null;
-  readonly assessedAt: string | null;
-  readonly detail: string | null;
-}
-
-export interface ReportEvidence {
-  readonly reportId: number;
-  readonly objectKey: string;
-  readonly receivedAt: string;
-  readonly rawSize: number;
-  readonly sha256: string;
-  readonly detectedFormat: ReportType;
-  readonly schemaGeneration: string;
-  readonly warnings: readonly ParseWarning[];
-  readonly authenticity: ReportAuthenticity;
-}
+export type ReportAuthenticity = StoredReportAuthenticity;
+export type ReportEvidence = StoredReportEvidence;
 
 export type MinimizedField =
   | { readonly state: 'retained'; readonly value: string }

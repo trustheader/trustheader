@@ -159,6 +159,7 @@ export async function runBackfill(
         envelopeTo: options.defaultEnvelopeTo,
         messageId: null,
         rawSize: item.bytes.byteLength,
+        ingestOrigin: 'operator-upload',
         keyGenerator,
         ...(options.fixedLengthStreamFactory === undefined
           ? {}
@@ -174,6 +175,7 @@ export async function runBackfill(
         receivedAt,
         rawSize: item.bytes.byteLength,
         sha256: archived.sha256,
+        ingestOrigin: 'operator-upload',
       };
       await options.processor.process(message, 1);
       processed += 1;

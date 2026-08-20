@@ -414,12 +414,13 @@ describe('initial D1 migration', () => {
         VALUES ('default', 1, 'auth-failure', '["dmarc"]',
                 'example.invalid', 'rfc9991');
         INSERT INTO report_authenticity_override
-          (tenant_id, report_id, override_id, decision, reason, actor, at)
+          (tenant_id, report_id, override_id, decision, reason, actor, at,
+           commit_order)
         VALUES
           ('default', 1, 'failure-override', 'exclude', 'Synthetic reason',
-           'operator@example.invalid', '2026-08-20T00:00:00Z'),
+           'operator@example.invalid', '2026-08-20T00:00:00Z', 1),
           ('default', 2, 'aggregate-override', 'exclude', 'Synthetic reason',
-           'operator@example.invalid', '2026-08-20T00:00:00Z');
+           'operator@example.invalid', '2026-08-20T00:00:00Z', 1);
       `);
 
       expect(() =>

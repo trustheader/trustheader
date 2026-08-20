@@ -1,6 +1,7 @@
 import {
   archiveRaw,
   createArchiveKeyGenerator,
+  decodeArchiveMetadata,
   type ArchiveBucket,
   type ArchiveKeyInput,
   type ArchiveRawInput,
@@ -251,6 +252,7 @@ async function importReport(
       envelopeTo,
       messageId: null,
       rawSize: bytes.byteLength,
+      ingestOrigin: 'operator-upload',
       keyGenerator: dependencies.keyGenerator ?? createArchiveKeyGenerator(),
       ...(dependencies.fixedLengthStreamFactory === undefined
         ? {}
@@ -269,6 +271,7 @@ async function importReport(
     receivedAt,
     rawSize: bytes.byteLength,
     sha256: archived.sha256,
+    ingestOrigin: 'operator-upload',
   };
   let queued = true;
   let rejectedReason: string | null = null;
@@ -369,34 +372,13 @@ function ingestMessageFromMetadata(
   reportTypeHint: ReportType,
   metadata: Record<string, string> | undefined,
 ): IngestMessage | null {
-  const rawSize = Number(metadata?.['raw-size']);
-  const receivedAt = metadata?.['received-at'];
-  const sha256 = metadata?.sha256;
-  const envelopeFrom = metadata?.['envelope-from'];
-  const envelopeTo = metadata?.['envelope-to'];
-  if (
-    !Number.isSafeInteger(rawSize) ||
-    rawSize < 0 ||
-    receivedAt === undefined ||
-    !Number.isFinite(Date.parse(receivedAt)) ||
-    sha256 === undefined ||
-    !/^[a-f0-9]{64}$/u.test(sha256) ||
-    envelopeFrom === undefined ||
-    envelopeTo === undefined
-  ) {
-    return null;
-  }
-  const messageId = metadata?.['message-id'];
+  const archived = decodeArchiveMetadata(metadata);
+  if (archived === null) return null;
   return {
     tenantId,
     r2Key,
     reportTypeHint,
-    envelopeFrom,
-    envelopeTo,
-    messageId: messageId === undefined || messageId === '' ? null : messageId,
-    receivedAt,
-    rawSize,
-    sha256,
+    ...archived,
   };
 }
 

@@ -274,6 +274,7 @@ describe('notification channel behaviour list', () => {
       request,
       email: rejectingEmail(),
       emailFrom: 'alerts@example.invalid',
+      chatCeiling: allowingChatCeiling(),
       alertHref: 'https://app.example.com/alerts',
     });
 
@@ -315,6 +316,7 @@ describe('notification channel behaviour list', () => {
       request,
       email: rejectingEmail(),
       emailFrom: '',
+      chatCeiling: allowingChatCeiling(),
       alertHref: 'https://app.example.com/alerts',
     });
 
@@ -370,6 +372,7 @@ describe('notification channel behaviour list', () => {
         },
         email: rejectingEmail(),
         emailFrom: 'alerts@example.invalid',
+        chatCeiling: allowingChatCeiling(),
         ...(alertHref === undefined ? {} : { alertHref }),
       });
 
@@ -398,6 +401,7 @@ describe('notification channel behaviour list', () => {
       request,
       email: rejectingEmail(),
       emailFrom: 'alerts@example.invalid',
+      chatCeiling: allowingChatCeiling(),
       now: () => new Date(nowMs),
       rateLimit: { maxPerWindow: 1, windowMs: 1_000 },
     });
@@ -443,6 +447,7 @@ describe('notification channel behaviour list', () => {
       email: rejectingEmail(),
       emailFrom: 'alerts@example.invalid',
       tenantId: 'default',
+      chatCeiling: allowingChatCeiling(),
       alertHref: 'https://app.example.com/alerts',
     });
 
@@ -491,6 +496,7 @@ describe('notification channel behaviour list', () => {
       email: rejectingEmail(),
       emailFrom: '',
       tenantId: 'default',
+      chatCeiling: allowingChatCeiling(),
       alertHref: 'https://app.example.com/alerts',
     });
     const longDomain = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(57)}`;
@@ -586,6 +592,10 @@ function channelStore(channel: {
 
 function rejectingEmail() {
   return { send: () => Promise.reject(new Error('email must not run')) };
+}
+
+function allowingChatCeiling() {
+  return { reserve: () => Promise.resolve(true) };
 }
 
 function requestBody(init: RequestInit | undefined): string {

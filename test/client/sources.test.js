@@ -1,10 +1,17 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
   fetchSourceDecisionHistory,
+  updateSenderOnboarding,
   updateSourceDecision,
   updateSourceDecisions,
 } from '../../src/client/sources.jsx';
+import {
+  SenderOnboardingQueue,
+  SourceMutationFeedback,
+} from '../../src/client/product-surfaces.jsx';
 
 describe('source decision client', () => {
   it('patches one encoded source without detaching the request function', async () => {
@@ -57,7 +64,102 @@ describe('source decision client', () => {
       headers: { accept: 'application/json' },
     });
   });
+
+  it('persists an explicit onboarding resolution', async () => {
+    const request = vi.fn().mockResolvedValue(response({ source: decision() }));
+
+    await expect(
+      updateSenderOnboarding('2001:db8::1', { kind: 'reject' }, request),
+    ).resolves.toEqual(decision());
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/sources/2001%3Adb8%3A%3A1/onboarding',
+      {
+        method: 'PATCH',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ kind: 'reject' }),
+      },
+    );
+  });
+
+  it('renders lifecycle age, authentication, enrichment and domain evidence', () => {
+    const markup = renderToStaticMarkup(
+      createElement(SenderOnboardingQueue, {
+        entries: [onboardingEntry('192.0.2.1')],
+      }),
+    );
+
+    expect(markup).toContain('Needs investigation');
+    expect(markup).toContain('19 days in queue');
+    expect(markup).toContain('DKIM pass · SPF fail');
+    expect(markup).toContain('mail.example.invalid');
+    expect(markup).toContain('example.invalid: fail');
+  });
+
+  it('disables every onboarding action while one resolution is in flight', () => {
+    const markup = renderToStaticMarkup(
+      createElement(SenderOnboardingQueue, {
+        entries: [onboardingEntry('192.0.2.1'), onboardingEntry('192.0.2.2')],
+        busy: true,
+        onResolve: () => {},
+      }),
+    );
+
+    expect(markup.match(/disabled=""/gu)).toHaveLength(8);
+    expect(markup).toContain('aria-busy="true"');
+  });
+
+  it('announces successful and failed source mutations with distinct semantics', () => {
+    const success = renderToStaticMarkup(
+      createElement(SourceMutationFeedback, {
+        outcome: 'success',
+        message: '2 applied; 0 rejected.',
+      }),
+    );
+    const failure = renderToStaticMarkup(
+      createElement(SourceMutationFeedback, {
+        outcome: 'failure',
+        message: 'The source decisions could not be stored.',
+      }),
+    );
+
+    expect(success).toContain('role="status"');
+    expect(success).toContain('2 applied; 0 rejected.');
+    expect(failure).toContain('role="alert"');
+    expect(failure).toContain('The source decisions could not be stored.');
+  });
 });
+
+function onboardingEntry(sourceIp) {
+  return {
+    sourceIp,
+    state: 'needs-investigation',
+    firstSeen: '2026-08-01T00:00:00.000Z',
+    lastSeen: '2026-08-19T00:00:00.000Z',
+    messageCount: 12,
+    authentication: { dkim: 'pass', spf: 'fail' },
+    enrichment: {
+      platformKey: null,
+      platformName: null,
+      ptr: 'mail.example.invalid',
+    },
+    queueAgeDays: 19,
+    stateChangedAt: '2026-08-18T00:00:00.000Z',
+    policyDomains: [
+      {
+        domain: 'example.invalid',
+        firstSeen: '2026-08-01T00:00:00.000Z',
+        lastSeen: '2026-08-19T00:00:00.000Z',
+        messageCount: 12,
+        periodsObserved: 2,
+        authentication: 'fail',
+      },
+    ],
+    classification: 'unknown',
+  };
+}
 
 function response(data) {
   return {

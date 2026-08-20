@@ -3,7 +3,7 @@ import type { MonitoredDomainRow, ReportRow, SourceRow } from '../shared/types';
 export const DEFAULT_TENANT_ID = 'default';
 const MAX_PAGE_SIZE = 100;
 
-interface TenantStatement {
+export interface TenantStatement {
   bind(...values: unknown[]): TenantStatement;
   first(): Promise<unknown>;
   all(): Promise<{ results: unknown[] }>;
@@ -12,6 +12,7 @@ interface TenantStatement {
 
 export interface TenantDatabase {
   prepare(query: string): TenantStatement;
+  batch?(statements: readonly TenantStatement[]): Promise<readonly unknown[]>;
 }
 
 export interface TenantDataAccess {

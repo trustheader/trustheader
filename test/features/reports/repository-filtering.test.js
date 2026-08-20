@@ -31,7 +31,14 @@ describe('report browser D1 filtering', () => {
         authenticity_spf_aligned INTEGER,
         authenticity_dkim_aligned INTEGER,
         authenticity_assessed_at TEXT,
-        authenticity_detail TEXT
+        authenticity_detail TEXT,
+        authenticity_provenance_source TEXT,
+        authenticity_provenance_observed_at TEXT,
+        authenticity_source_event_id TEXT,
+        authenticity_confidence_score INTEGER,
+        authenticity_flagged INTEGER,
+        authenticity_excluded_by_default INTEGER,
+        authenticity_effective_disposition TEXT
       );
       CREATE TABLE report_warning (
         tenant_id TEXT NOT NULL,
@@ -40,6 +47,29 @@ describe('report browser D1 filtering', () => {
         code TEXT NOT NULL,
         path TEXT,
         message TEXT NOT NULL
+      );
+      CREATE TABLE report_authenticity_reason (
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        reason_index INTEGER NOT NULL,
+        code TEXT NOT NULL,
+        signal TEXT NOT NULL,
+        detail TEXT NOT NULL
+      );
+      CREATE TABLE report_authenticity_override (
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        override_id TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        at TEXT NOT NULL,
+        commit_order INTEGER NOT NULL
+      );
+      CREATE TABLE report_authenticity_replay (
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        state TEXT NOT NULL
       );
       INSERT INTO report (
         id, tenant_id, report_type, reporter_org, policy_domain,
@@ -76,7 +106,8 @@ describe('source volume D1 classification', () => {
         id INTEGER PRIMARY KEY,
         tenant_id TEXT NOT NULL,
         policy_domain TEXT NOT NULL,
-        period_end INTEGER NOT NULL
+        period_end INTEGER NOT NULL,
+        authenticity_effective_disposition TEXT
       );
       CREATE TABLE dmarc_row (
         id INTEGER PRIMARY KEY,
@@ -93,10 +124,13 @@ describe('source volume D1 classification', () => {
         as_org TEXT,
         provider_key TEXT
       );
-      INSERT INTO report VALUES (1, 'tenant-a', 'example.invalid', 200);
+      INSERT INTO report VALUES
+        (1, 'tenant-a', 'example.invalid', 200, NULL),
+        (2, 'tenant-a', 'example.invalid', 300, 'exclude');
       INSERT INTO dmarc_row VALUES
         (1, 'tenant-a', 1, '192.0.2.30', 6, 'temperror', 'fail'),
-        (2, 'tenant-a', 1, '192.0.2.30', 4, 'pass', 'unknown');
+        (2, 'tenant-a', 1, '192.0.2.30', 4, 'pass', 'unknown'),
+        (3, 'tenant-a', 2, '192.0.2.30', 90, 'fail', 'fail');
     `);
     const repository = createD1ReportsFeatureRepository(database(sqlite));
 
@@ -119,8 +153,19 @@ describe('source volume D1 classification', () => {
 describe('report evidence migration compatibility', () => {
   it('keeps legacy reports readable and rejects cross-tenant warning rows', async () => {
     sqlite = new DatabaseSync(':memory:');
-    sqlite.exec(migration('0001_initial.sql'));
-    sqlite.exec(migration('0003_report_discovery_method.sql'));
+    for (const name of [
+      '0001_initial.sql',
+      '0002_ingest_triage.sql',
+      '0003_report_discovery_method.sql',
+      '0004_coordination.sql',
+      '0005_dns_snapshots.sql',
+      '0006_dns_authorization_cleanup.sql',
+      '0008_alerting.sql',
+      '0009_source_decisions.sql',
+      '0010_alerting_state.sql',
+    ]) {
+      sqlite.exec(migration(name));
+    }
     sqlite.exec(`
       INSERT INTO report (
         id, tenant_id, report_type, reporter_org, reporter_email,
@@ -134,6 +179,16 @@ describe('report evidence migration compatibility', () => {
       );
     `);
     sqlite.exec(migration('0011_report_evidence.sql'));
+    for (const name of [
+      '0012_wave9.sql',
+      '0013_failure_reports.sql',
+      '0014_mta_sts_versions.sql',
+      '0015_mta_sts_legacy_none.sql',
+      '0016_report_identity.sql',
+      '0018_report_authenticity_shape.sql',
+    ]) {
+      sqlite.exec(migration(name));
+    }
     const repository = createD1ReportsFeatureRepository(database(sqlite));
 
     const [legacy] = await repository.listReportBrowserItems('default', {

@@ -20,7 +20,6 @@ import {
 
 import {
   Avatar,
-  EmptyState,
   ErrorState,
   Kbd,
   RouteLoadingState,
@@ -34,6 +33,8 @@ import {
 const OverviewPage = lazy(() => import('./overview.jsx'));
 const DomainManagement = lazy(() => import('./domain-management.jsx'));
 const AlertsPage = lazy(() => import('./alerts.jsx'));
+const RolloutPage = lazy(() => import('./rollout.jsx'));
+const DiagnosticsPage = lazy(() => import('./diagnostics.jsx'));
 const ReportSurfacePage = lazy(() =>
   import('./product-surfaces.jsx').then((module) => ({
     default: module.ReportSurfacePage,
@@ -292,12 +293,8 @@ export default function AppShell({ pathname = '/', search = '' }) {
               ) : null}
               {route === '/tls' ? <TlsSurfacePage search={search} /> : null}
               {route === '/alerts' ? <AlertsPage /> : null}
-              {route === '/rollout' ? (
-                <UnavailableSurface title="Rollout & enforcement" />
-              ) : null}
-              {route === '/diagnostics' ? (
-                <UnavailableSurface title="Diagnostics" />
-              ) : null}
+              {route === '/rollout' ? <RolloutPage /> : null}
+              {route === '/diagnostics' ? <DiagnosticsPage /> : null}
             </Suspense>
           </RouteErrorBoundary>
         </main>
@@ -374,13 +371,4 @@ function findCurrentLabel(route) {
     if (item !== undefined) return item.label;
   }
   return 'Overview';
-}
-
-function UnavailableSurface({ title }) {
-  return (
-    <EmptyState title={`${title} is not available yet`}>
-      Its data contract is tracked separately; TrustHeader will not fabricate
-      unavailable evidence.
-    </EmptyState>
-  );
 }

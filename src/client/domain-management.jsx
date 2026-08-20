@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Network, Plus, RefreshCw } from 'lucide-react';
 
-import { Button, Panel } from './design-system.jsx';
+import { defaultFetch } from '../shared/fetcher.ts';
+import { Button, EmptyState, Panel } from './design-system.jsx';
 
 const modeDetails = {
   central: {
@@ -345,7 +346,7 @@ function isMtastsPreview(preview) {
 }
 
 async function apiRequest(path, options = {}) {
-  const response = await globalThis.fetch(path, {
+  const response = await defaultFetch(path, {
     headers: {
       accept: 'application/json',
       ...(options.body === undefined
@@ -617,7 +618,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
     });
 
   return (
-    <>
+    <div data-screen="domains">
       <header className="page-heading page-heading-with-action">
         <div>
           <h1>Monitored domains</h1>
@@ -724,12 +725,12 @@ export default function DomainManagement({ pathname = '/domains' }) {
             <h2 id="monitored-heading">Monitored domains</h2>
           </div>
           {domains === null ? (
-            <p className="muted">Loading…</p>
+            <p className="muted domain-list-loading">Loading…</p>
           ) : domains.length === 0 ? (
-            <p className="muted">
-              No domains yet. Adding one is the first step; nothing is collected
-              until its records are published.
-            </p>
+            <EmptyState title="No monitored domains yet">
+              Adding one is the first step. Nothing is collected until its
+              records are published.
+            </EmptyState>
           ) : (
             <ul className="domain-list">
               {domains.map((domain) => (
@@ -809,7 +810,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
           }
         />
       )}
-    </>
+    </div>
   );
 }
 

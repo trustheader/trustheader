@@ -1,4 +1,8 @@
-import { prepareTenantScoped, type TenantDatabase } from './tenant';
+import {
+  prepareTenantScoped,
+  type TenantDatabase,
+  type TenantStatement,
+} from './tenant';
 import type { IngestMode } from '../ingest/addressing';
 import type { MonitoredDomainRow } from '../shared/types';
 
@@ -69,45 +73,110 @@ export function createD1MonitoredDomainStore(
     },
 
     async insert(tenantId, domain, ingestMode, reportToken, addedAt) {
-      await prepareTenantScoped(
-        database,
-        tenantId,
-        `
-          INSERT INTO monitored_domain
-            (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
-          VALUES (?, ?, ?, ?, ?, 1)
-        `,
-        [domain, addedAt, ingestMode, reportToken],
-      ).run();
+      const statements = [
+        prepareTenantScoped(
+          database,
+          tenantId,
+          `
+            INSERT INTO monitored_domain
+              (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+            VALUES (?, ?, ?, ?, ?, 1)
+          `,
+          [domain, addedAt, ingestMode, reportToken],
+        ),
+        ingestAddressUpsert(
+          database,
+          tenantId,
+          domain,
+          ingestMode,
+          reportToken,
+          'active',
+          addedAt,
+        ),
+      ];
+      await atomicBatch(database, statements);
     },
 
     async update(tenantId, domain, ingestMode, isActive) {
-      const result = (await prepareTenantScoped(
-        database,
-        tenantId,
-        `
-          UPDATE monitored_domain
-          SET ingest_mode = ?2, is_active = ?3
-          WHERE tenant_id = ?1 AND domain = ?4
-        `,
-        [ingestMode, isActive, domain],
-      ).run()) as { meta?: { changes?: number } };
-      return (result.meta?.changes ?? 0) > 0;
+      const updatedAt = new Date().toISOString();
+      const statements = [
+        prepareTenantScoped(
+          database,
+          tenantId,
+          `UPDATE ingest_address
+           SET state = 'removed', updated_at = ?2
+           WHERE tenant_id = ?1 AND policy_domain = ?3
+             AND state IN ('active', 'inactive')`,
+          [updatedAt, domain],
+        ),
+        prepareTenantScoped(
+          database,
+          tenantId,
+          `
+            UPDATE monitored_domain
+            SET ingest_mode = ?2, is_active = ?3
+            WHERE tenant_id = ?1 AND domain = ?4
+          `,
+          [ingestMode, isActive, domain],
+        ),
+        prepareTenantScoped(
+          database,
+          tenantId,
+          `INSERT INTO ingest_address (
+             tenant_id, policy_domain, ingest_mode, address_kind, address_key,
+             state, created_at, updated_at
+           )
+           SELECT tenant_id, domain, ingest_mode,
+                  CASE ingest_mode WHEN 'central' THEN 'central-token'
+                                   ELSE 'per-zone-domain' END,
+                  CASE ingest_mode WHEN 'central' THEN report_token
+                                   ELSE domain END,
+                  CASE is_active WHEN 1 THEN 'active' ELSE 'inactive' END,
+                  ?2, ?2
+           FROM monitored_domain
+           WHERE tenant_id = ?1 AND domain = ?3
+           ON CONFLICT (tenant_id, policy_domain, address_kind, address_key)
+           DO UPDATE SET ingest_mode = excluded.ingest_mode,
+                         state = excluded.state,
+                         updated_at = excluded.updated_at`,
+          [updatedAt, domain],
+        ),
+      ];
+      const results = await atomicBatch(database, statements);
+      return batchChanges(results[1]) > 0;
     },
 
     async remove(tenantId, domain) {
-      const result = (await prepareTenantScoped(
-        database,
-        tenantId,
-        `
-          DELETE FROM monitored_domain
-          WHERE tenant_id = ? AND domain = ?
-        `,
-        [domain],
-      ).run()) as { meta?: { changes?: number } };
-      return (result.meta?.changes ?? 0) > 0;
+      const updatedAt = new Date().toISOString();
+      const statements = [
+        prepareTenantScoped(
+          database,
+          tenantId,
+          `UPDATE ingest_address
+           SET state = 'removed', updated_at = ?2
+           WHERE tenant_id = ?1 AND policy_domain = ?3
+             AND state IN ('active', 'inactive')`,
+          [updatedAt, domain],
+        ),
+        prepareTenantScoped(
+          database,
+          tenantId,
+          `
+            DELETE FROM monitored_domain
+            WHERE tenant_id = ? AND domain = ?
+          `,
+          [domain],
+        ),
+      ];
+      const results = await atomicBatch(database, statements);
+      return batchChanges(results[1]) > 0;
     },
 
+    /*
+     * The remaining methods are read-only. Address-directory lifecycle writes
+     * above share one D1 batch with the monitored-domain mutation so the
+     * processor can never observe a half-applied mode or active-state change.
+     */
     async retainedCounts(tenantId, domain) {
       const row = (await prepareTenantScoped(
         database,
@@ -127,4 +196,79 @@ export function createD1MonitoredDomainStore(
       };
     },
   };
+}
+
+type IngestAddressState = 'active' | 'inactive' | 'removed';
+
+function ingestAddressIdentity(
+  domain: string,
+  ingestMode: IngestMode,
+  reportToken: string,
+): {
+  readonly kind: 'central-token' | 'per-zone-domain';
+  readonly key: string;
+} {
+  return ingestMode === 'central'
+    ? { kind: 'central-token', key: reportToken }
+    : { kind: 'per-zone-domain', key: domain };
+}
+
+function ingestAddressUpsert(
+  database: TenantDatabase,
+  tenantId: string,
+  domain: string,
+  ingestMode: IngestMode,
+  reportToken: string,
+  state: IngestAddressState,
+  updatedAt: string,
+): TenantStatement {
+  const address = ingestAddressIdentity(domain, ingestMode, reportToken);
+  return prepareTenantScoped(
+    database,
+    tenantId,
+    `INSERT INTO ingest_address (
+       tenant_id, policy_domain, ingest_mode, address_kind, address_key,
+       state, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (tenant_id, policy_domain, address_kind, address_key)
+     DO UPDATE SET ingest_mode = excluded.ingest_mode,
+                   state = excluded.state,
+                   updated_at = excluded.updated_at`,
+    [
+      domain,
+      ingestMode,
+      address.kind,
+      address.key,
+      state,
+      updatedAt,
+      updatedAt,
+    ],
+  );
+}
+
+function atomicBatch(
+  database: TenantDatabase,
+  statements: readonly TenantStatement[],
+): Promise<readonly unknown[]> {
+  if (database.batch === undefined) {
+    throw new Error(
+      'Monitored-domain mutation requires atomic D1 batch support.',
+    );
+  }
+  return database.batch(statements);
+}
+
+function batchChanges(result: unknown): number {
+  if (
+    typeof result !== 'object' ||
+    result === null ||
+    !('meta' in result) ||
+    typeof result.meta !== 'object' ||
+    result.meta === null ||
+    !('changes' in result.meta) ||
+    typeof result.meta.changes !== 'number'
+  ) {
+    return 0;
+  }
+  return result.meta.changes;
 }

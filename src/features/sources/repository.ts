@@ -374,11 +374,21 @@ export async function loadSourceInventory(
         source.tenant_id, source.ip, source.ptr, source.fcrdns_ok,
         source.asn, source.as_org, source.provider_key,
         source.classification, source.first_seen, source.last_seen,
-        COALESCE(SUM(row.count), 0) AS message_count
+        COALESCE(
+          SUM(CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END),
+          0
+        ) AS message_count
       FROM source
       LEFT JOIN dmarc_row AS row
         ON row.tenant_id = source.tenant_id
        AND row.source_ip = source.ip
+      LEFT JOIN report
+        ON report.tenant_id = row.tenant_id
+       AND report.id = row.report_id
+       AND (
+         report.authenticity_effective_disposition IS NULL
+         OR report.authenticity_effective_disposition = 'include'
+       )
       WHERE source.tenant_id = ?
       GROUP BY
         source.tenant_id, source.ip, source.ptr, source.fcrdns_ok,
@@ -438,6 +448,8 @@ export async function loadSourceDrilldown(
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
       WHERE row.tenant_id = ? AND row.source_ip = ?
+        AND (report.authenticity_effective_disposition IS NULL
+          OR report.authenticity_effective_disposition = 'include')
       ORDER BY report.period_end DESC, row.id DESC
       LIMIT 101
     `,
@@ -457,6 +469,8 @@ export async function loadSourceDrilldown(
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
       WHERE auth.tenant_id = ? AND row.source_ip = ?
+        AND (report.authenticity_effective_disposition IS NULL
+          OR report.authenticity_effective_disposition = 'include')
       ORDER BY report.period_end DESC, auth.domain, auth.selector
       LIMIT 101
     `,
@@ -602,6 +616,8 @@ export async function loadSourceObservationPage(
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
       WHERE row.tenant_id = ? AND row.source_ip = ?
+        AND (report.authenticity_effective_disposition IS NULL
+          OR report.authenticity_effective_disposition = 'include')
         ${
           after === undefined
             ? ''
@@ -651,6 +667,8 @@ export async function loadSourceObservationPage(
             ON report.tenant_id = row.tenant_id AND report.id = row.report_id
           WHERE auth.tenant_id = ? AND row.source_ip = ?
             AND row.id IN (${placeholders})
+            AND (report.authenticity_effective_disposition IS NULL
+              OR report.authenticity_effective_disposition = 'include')
           ORDER BY report.period_end DESC, row.id DESC,
                    auth.domain, auth.selector
         `,

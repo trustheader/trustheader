@@ -150,6 +150,8 @@ const NEW_SENDER_QUERY = `
       AND report.policy_domain = ?2
       AND report.received_at >= ?3
       AND report.received_at < ?4
+      AND (report.authenticity_effective_disposition IS NULL
+        OR report.authenticity_effective_disposition = 'include')
     GROUP BY row.tenant_id, report.policy_domain, row.source_ip
   )
   SELECT
@@ -185,6 +187,8 @@ const NEW_SENDER_QUERY = `
         AND prior_report.policy_domain = candidate.policy_domain
         AND prior_row.source_ip = candidate.source_ip
         AND prior_report.received_at < ?3
+        AND (prior_report.authenticity_effective_disposition IS NULL
+          OR prior_report.authenticity_effective_disposition = 'include')
     )
     AND NOT EXISTS (
       SELECT 1

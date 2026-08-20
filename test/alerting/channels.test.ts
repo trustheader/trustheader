@@ -296,6 +296,7 @@ describe('alert channel delivery', () => {
         request,
         email: rejectingEmail(),
         emailFrom: 'alerts@example.invalid',
+        chatCeiling: allowingChatCeiling(),
       });
 
       await expect(
@@ -426,4 +427,8 @@ function channelStore(channel: AlertChannelTarget) {
 
 function rejectingEmail() {
   return { send: () => Promise.reject(new Error('email must not run')) };
+}
+
+function allowingChatCeiling() {
+  return { reserve: () => Promise.resolve(true) };
 }

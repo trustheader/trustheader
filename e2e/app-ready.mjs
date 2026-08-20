@@ -27,9 +27,19 @@ export async function navigateToAppReadyState(page, path = '/') {
   const response = await page.goto(path, { waitUntil: 'domcontentloaded' });
 
   await expect(page.locator('#root')).toBeVisible();
-  await expect(
-    page.getByRole('navigation', { name: 'Primary navigation' }),
-  ).toBeVisible();
+  const navigation = page.getByRole('navigation', {
+    name: 'Primary navigation',
+  });
+  const navigationTrigger = page.getByRole('button', {
+    name: 'Open navigation',
+  });
+  await expect
+    .poll(async () => {
+      if (await navigationTrigger.isVisible()) return 'trigger';
+      if (await navigation.isVisible()) return 'navigation';
+      return 'pending';
+    })
+    .not.toBe('pending');
   await expect(page.locator('main#main-content')).toBeVisible();
 
   return response;

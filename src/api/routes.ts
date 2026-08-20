@@ -34,6 +34,7 @@ import {
   type ReportImportDependencies,
 } from './report-import';
 import type { ArchiveBucket } from '../storage/archive';
+import type { ReportsFeatureRepository } from '../features/reports/models';
 import {
   handleAlertsRequest,
   isAlertsPath,
@@ -54,6 +55,22 @@ import {
   isFailureReportsPath,
   type FailureReportHandlerDependencies,
 } from './failure-reports';
+import {
+  DIAGNOSTICS_PATH,
+  handleDiagnosticsRequest,
+  type DiagnosticsHandlerDependencies,
+} from './diagnostics';
+import {
+  handleRolloutRequest,
+  ROLLOUT_PATH,
+  type RolloutHandlerDependencies,
+} from './rollout';
+import {
+  createArchivedReplayEnqueuer,
+  handleReportAuthenticityRequest,
+  REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN,
+  type ReportAuthenticityOverrideStore,
+} from './report-authenticity';
 
 export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/overview' },
@@ -61,6 +78,8 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/reports/:reportId' },
   { method: 'GET', path: '/api/v1/reports/:reportId/raw' },
   { method: 'GET', path: '/api/v1/reports/:reportId/evidence' },
+  { method: 'PUT', path: '/api/v1/reports/:reportId/authenticity-override' },
+  { method: 'DELETE', path: '/api/v1/reports/:reportId/authenticity-override' },
   { method: 'DELETE', path: '/api/v1/failure-reports' },
   { method: 'GET', path: '/api/v1/failure-reports/:reportId' },
   { method: 'DELETE', path: '/api/v1/failure-reports/:reportId' },
@@ -73,6 +92,8 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/report-surface' },
   { method: 'GET', path: '/api/v1/assessment-surface' },
   { method: 'GET', path: '/api/v1/sources' },
+  { method: 'GET', path: '/api/v1/sources/onboarding' },
+  { method: 'PATCH', path: '/api/v1/sources/:sourceIp/onboarding' },
   { method: 'GET', path: '/api/v1/sources/:sourceIp' },
   { method: 'PATCH', path: '/api/v1/sources/:sourceIp' },
   { method: 'POST', path: '/api/v1/sources/decisions' },
@@ -94,6 +115,8 @@ export const API_V1_ROUTES = [
   { method: 'POST', path: '/api/v1/alerts/channels/:channelId/test' },
   { method: 'GET', path: '/api/v1/alerts/history' },
   { method: 'GET', path: '/api/v1/alerts/digests' },
+  { method: 'GET', path: '/api/v1/rollout' },
+  { method: 'GET', path: '/api/v1/diagnostics' },
 ] as const;
 
 export interface ApiAssessmentCoordinator {
@@ -102,7 +125,7 @@ export interface ApiAssessmentCoordinator {
 
 export interface ApiHandlerDependencies
   extends
-    ProductSurfaceDependencies,
+    Omit<ProductSurfaceDependencies, 'reportSurfaces'>,
     Omit<
       OverviewHandlerDependencies,
       'accessEnvironment' | 'accessVerification' | 'tenantId'
@@ -114,6 +137,14 @@ export interface ApiHandlerDependencies
     Omit<
       FailureReportHandlerDependencies,
       'accessEnvironment' | 'accessVerification' | 'tenantId' | 'failureReports'
+    >,
+    Omit<
+      DiagnosticsHandlerDependencies,
+      'accessEnvironment' | 'accessVerification'
+    >,
+    Omit<
+      RolloutHandlerDependencies,
+      'accessEnvironment' | 'accessVerification' | 'tenantId'
     > {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
@@ -128,6 +159,8 @@ export interface ApiHandlerDependencies
   >;
   readonly alerts?: AlertApiStore;
   readonly archive?: ArchiveBucket;
+  readonly reportSurfaces?: ReportsFeatureRepository &
+    ReportAuthenticityOverrideStore;
 }
 
 const reportsPath = '/api/v1/reports';
@@ -163,6 +196,12 @@ export async function routeApiV1Request(
   if (isFailureReportsPath(pathname)) {
     return handleFailureReportsRequest(request, dependencies);
   }
+  if (pathname === DIAGNOSTICS_PATH) {
+    return handleDiagnosticsRequest(request, dependencies);
+  }
+  if (pathname === ROLLOUT_PATH) {
+    return handleRolloutRequest(request, dependencies);
+  }
   if (pathname === REPORT_IMPORT_PATH || pathname === REPORT_REPROCESS_PATH) {
     if (dependencies.reportImport === undefined) {
       return apiError(
@@ -176,6 +215,32 @@ export async function routeApiV1Request(
       accessVerification: dependencies.accessVerification,
       tenantId: dependencies.tenantId,
       ...dependencies.reportImport,
+    });
+  }
+  if (REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN.test(pathname)) {
+    const queue = dependencies.reportImport?.queue;
+    if (
+      dependencies.reportSurfaces === undefined ||
+      dependencies.reportEvidence === undefined ||
+      dependencies.archive === undefined ||
+      queue === undefined
+    ) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    return handleReportAuthenticityRequest(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      tenantId: dependencies.tenantId,
+      overrides: dependencies.reportSurfaces,
+      evidence: dependencies.reportEvidence,
+      enqueueReplay: createArchivedReplayEnqueuer({
+        archive: dependencies.archive,
+        queue,
+      }),
     });
   }
   if (/^\/api\/v1\/reports\/[^/]+\/(?:raw|evidence)$/u.test(pathname)) {

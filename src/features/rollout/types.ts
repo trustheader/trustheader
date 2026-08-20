@@ -1,0 +1,267 @@
+import type {
+  DmarcPolicy,
+  ParsedDmarcRecord,
+} from '../../assessment/checks/dmarc/record';
+import type {
+  SenderInventory,
+  SenderInventoryInput,
+} from '../sources/onboarding';
+import type { SourceDecision } from '../sources/model';
+
+/** The minimum observation window used by the enforcement recommendation. */
+export const ENFORCEMENT_OBSERVATION_DAYS = 30;
+
+/** A stage that has not moved for this long is surfaced as stalled. */
+export const DEFAULT_STALLED_STAGE_DAYS = 30;
+
+export type RolloutInventory = SenderInventory | SenderInventoryInput;
+
+export type RolloutPolicyRecord = string | ParsedDmarcRecord;
+
+export interface RolloutPolicyObservation {
+  readonly record: RolloutPolicyRecord;
+  readonly observedAt: string;
+  /** Optional durable stage boundary supplied by a policy history store. */
+  readonly stageSince?: string;
+}
+
+export interface RolloutObservationWindowInput {
+  readonly observedSince: string;
+  readonly observedUntil: string;
+}
+
+/**
+ * One real aggregate-report row (or a row projected from the retained detail
+ * window). No sample or synthetic rows are accepted by the projection.
+ */
+export interface RolloutReportObservation {
+  readonly sourceIp: string;
+  readonly sender?: string | null;
+  readonly providerName?: string | null;
+  readonly messageCount?: number;
+  /** `count` is accepted as the source-report spelling of messageCount. */
+  readonly count?: number;
+  readonly dkimEvaluated: string;
+  readonly spfEvaluated: string;
+  readonly periodStart: number | string;
+  readonly periodEnd: number | string;
+  readonly disposition?: string | null;
+}
+
+export interface RolloutDelegation {
+  /** True only when the existing delegated-policy seam is configured. */
+  readonly configured: boolean;
+  readonly recordName?: string;
+}
+
+export type RolloutStageKind =
+  | 'monitoring'
+  | 'legacy-sampling'
+  | 'testing'
+  | 'quarantine'
+  | 'reject'
+  | 'unavailable';
+
+export type RolloutStageMechanism = 'none' | 'legacy-pct' | 'current-t';
+
+export interface RolloutStage {
+  readonly kind: RolloutStageKind;
+  readonly label: string;
+  readonly policy: DmarcPolicy | null;
+  /** The policy a receiver applies to a failing message, when binary. */
+  readonly effectivePolicy: DmarcPolicy | null;
+  readonly mechanism: RolloutStageMechanism;
+  readonly pct: number | null;
+  readonly testing: 'y' | 'n' | null;
+  readonly observedAt: string;
+  readonly enteredAt: string | null;
+  readonly daysInStage: number | null;
+  readonly isStalled: boolean;
+}
+
+export type RolloutStepKind =
+  'advance-policy' | 'exit-testing' | 'replace-legacy-sampling';
+
+export interface RolloutPolicyStep {
+  readonly kind: RolloutStepKind;
+  readonly fromPolicy: DmarcPolicy | null;
+  readonly targetPolicy: DmarcPolicy;
+  readonly targetTesting: 'n';
+  readonly recordName: string;
+  readonly recordValue: string;
+  readonly reason: string;
+  readonly prerequisites: readonly string[];
+}
+
+export type RolloutNextAction =
+  | {
+      readonly kind: 'apply-delegated-policy';
+      readonly mode: 'delegated';
+      readonly recordName: string;
+      readonly recordType: 'TXT';
+      readonly recordValue: string;
+      readonly targetPolicy: DmarcPolicy;
+      readonly blocked: boolean;
+      readonly blockedBy: readonly string[];
+    }
+  | {
+      readonly kind: 'publish-dns-record';
+      readonly mode: 'dns';
+      readonly recordName: string;
+      readonly recordType: 'TXT';
+      readonly recordValue: string;
+      readonly targetPolicy: DmarcPolicy;
+      readonly blocked: boolean;
+      readonly blockedBy: readonly string[];
+    };
+
+export type RolloutBlockerKind =
+  | 'empty-inventory'
+  | 'observation-window'
+  | 'unidentified-sender'
+  | 'unauthenticated-sender'
+  | 'low-frequency-sender'
+  | 'inventory-incomplete'
+  | 'report-evidence-unavailable'
+  | 'unevaluated-report-data'
+  | 'invalid-policy'
+  | 'stalled-stage';
+
+export interface RolloutBlocker {
+  readonly id: string;
+  readonly kind: RolloutBlockerKind;
+  readonly severity: 'warn' | 'critical';
+  readonly sourceIp: string | null;
+  readonly sender: string | null;
+  readonly messageCount: number | null;
+  readonly detail: string;
+  readonly remediation: string;
+}
+
+export interface RolloutImpactSender {
+  readonly sourceIp: string;
+  readonly sender: string;
+  readonly messageCount: number;
+  readonly reason: string;
+}
+
+export interface RolloutPolicyImpact {
+  readonly targetPolicy: 'quarantine' | 'reject';
+  readonly evidenceState: 'available' | 'unavailable';
+  readonly observedMessages: number;
+  readonly evaluatedMessages: number;
+  readonly failedMessages: number;
+  readonly unknownMessages: number;
+  /** Null means no real report evidence was available, not zero impact. */
+  readonly affectedMessages: number | null;
+  readonly affectedSenders: readonly RolloutImpactSender[];
+  readonly detail: string;
+}
+
+export interface RolloutObservationWindow {
+  readonly observedSince: string | null;
+  readonly observedUntil: string | null;
+  readonly observedDays: number;
+  readonly minimumDays: 30;
+  readonly adequate: boolean;
+  readonly detail: string;
+}
+
+export interface RolloutReadiness {
+  readonly suitableForEnforcement: boolean;
+  readonly conservative: true;
+  readonly hasObservedSources: boolean;
+  readonly basis: string;
+  readonly blockers: readonly RolloutBlocker[];
+}
+
+export interface RolloutPlatformRemediationEvidence {
+  readonly platformKey: string;
+  readonly platformName: string;
+  readonly guidanceUrl: string | null;
+  readonly spfInclude: string | null;
+  readonly snapshotRefreshedAt: string;
+  readonly verifiedAtRuntime: boolean;
+}
+
+export interface RolloutDkimRemediationEvidence {
+  readonly recordName: string;
+  readonly recordValue: string;
+  readonly observedAt: string;
+}
+
+export interface RolloutSenderRemediationEvidence {
+  readonly sourceIp: string;
+  readonly decision: SourceDecision;
+  readonly platform: RolloutPlatformRemediationEvidence | null;
+  readonly dkimRecords: readonly RolloutDkimRemediationEvidence[];
+}
+
+export type RolloutSenderRemediationProgress =
+  'needs-review' | 'in-progress' | 'resolved' | 'dismissed-illegitimate';
+
+export type RolloutSenderRemediationAvailability =
+  'exact' | 'guidance-only' | 'unavailable';
+
+export interface RolloutRemediationRecord {
+  readonly kind: 'spf-include' | 'dkim-record';
+  readonly recordName: string;
+  readonly recordType: 'TXT';
+  readonly value: string;
+  readonly instruction: string;
+  readonly provenance: 'versioned-platform-spf' | 'stored-dkim-snapshot';
+  readonly observedAt: string;
+}
+
+export interface RolloutRemediationPlatform {
+  readonly platformKey: string;
+  readonly platformName: string;
+  readonly guidanceUrl: string | null;
+}
+
+export interface RolloutSenderRemediation {
+  /** Active blockers are volume-ranked; resolved/dismissed rows have no rank. */
+  readonly rank: number | null;
+  readonly blocking: boolean;
+  readonly sourceIp: string;
+  readonly sender: string | null;
+  readonly messageCount: number;
+  readonly blockerKinds: readonly RolloutBlockerKind[];
+  readonly decision: SourceDecision;
+  readonly progress: RolloutSenderRemediationProgress;
+  readonly availability: RolloutSenderRemediationAvailability;
+  readonly platform: RolloutRemediationPlatform | null;
+  readonly exactRecords: readonly RolloutRemediationRecord[];
+  readonly detail: string;
+}
+
+export type RolloutRecommendation =
+  'advance' | 'hold' | 'complete' | 'unavailable';
+
+export interface RolloutProjectionInput {
+  readonly policyDomain: string;
+  readonly inventory: RolloutInventory;
+  readonly reportObservations: readonly RolloutReportObservation[];
+  readonly currentPolicy: RolloutPolicyObservation;
+  readonly policyHistory?: readonly RolloutPolicyObservation[];
+  readonly observationWindow?: RolloutObservationWindowInput;
+  readonly now?: string;
+  readonly stalledAfterDays?: number;
+  readonly delegation?: RolloutDelegation;
+  readonly remediationEvidence?: readonly RolloutSenderRemediationEvidence[];
+}
+
+export interface RolloutAssessment {
+  readonly policyDomain: string;
+  readonly observationWindow: RolloutObservationWindow;
+  readonly currentStage: RolloutStage;
+  readonly nextStep: RolloutPolicyStep | null;
+  readonly nextAction: RolloutNextAction | null;
+  readonly recommendation: RolloutRecommendation;
+  readonly recommendationDetail: string;
+  readonly readiness: RolloutReadiness;
+  readonly blockers: readonly RolloutBlocker[];
+  readonly senderRemediations: readonly RolloutSenderRemediation[];
+  readonly impacts: readonly RolloutPolicyImpact[];
+  readonly warnings: readonly string[];
+}

@@ -29,6 +29,19 @@ export async function updateSourceDecisions(
   );
 }
 
+export async function updateSenderOnboarding(
+  sourceIp,
+  resolution,
+  request = defaultFetch,
+) {
+  return sourceDecisionRequest(
+    `/api/v1/sources/${encodeURIComponent(sourceIp)}/onboarding`,
+    { method: 'PATCH', body: JSON.stringify(resolution) },
+    request,
+    'source',
+  );
+}
+
 export async function fetchSourceDecisionHistory(
   sourceIp,
   limit = 100,

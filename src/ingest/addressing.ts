@@ -1,4 +1,37 @@
+import {
+  isDnsName,
+  normalizeDomain,
+  parseEnvelopeAddress,
+} from './recipient-identity';
+
 export type FillRandom = (bytes: Uint8Array) => Uint8Array;
+
+export {
+  isDnsName,
+  isIngestRecipientIdentity,
+  normalizeDomain,
+  normalizeIngestRecipientIdentity,
+  parseEnvelopeAddress as parseRecipientEnvelopeAddress,
+  parseIngestRecipientIdentity,
+  resolveIngestMessageRecipient,
+  resolveIngestRecipient,
+  sameIngestRecipientIdentity,
+} from './recipient-identity';
+export type {
+  IngestRecipientResolutionMessage,
+  ParsedEnvelopeAddress,
+} from './recipient-identity';
+export {
+  createD1IngestAddressDirectory,
+  createIngestAddressDirectory,
+  resolveIngestAddressDirectory,
+} from './address-directory';
+export type {
+  IngestAddressDirectory,
+  IngestAddressDirectoryDatabase,
+  IngestAddressDirectoryQuery,
+  IngestAddressDirectoryRow,
+} from './address-directory';
 
 const REPORT_TOKEN_PATTERN = /^[a-f0-9]{48}$/;
 
@@ -127,53 +160,6 @@ export function resolveIngestAddress(
     domain: normalizeDomain(route.domain),
     ingestMode: route.ingestMode,
   };
-}
-
-function parseEnvelopeAddress(
-  value: string,
-): { localPart: string; domain: string } | null {
-  const normalized = value.trim().toLowerCase();
-  const separator = normalized.lastIndexOf('@');
-  if (
-    separator <= 0 ||
-    separator !== normalized.indexOf('@') ||
-    separator === normalized.length - 1 ||
-    separator > 64 ||
-    normalized.length > 254
-  ) {
-    return null;
-  }
-  const localPart = normalized.slice(0, separator);
-  const domain = normalizeDomain(normalized.slice(separator + 1));
-  if (
-    !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(localPart) ||
-    !isDnsName(domain)
-  ) {
-    return null;
-  }
-  return {
-    localPart,
-    domain,
-  };
-}
-
-function normalizeDomain(value: string): string {
-  return value.trim().toLowerCase().replace(/\.$/, '');
-}
-
-function isDnsName(value: string): boolean {
-  return (
-    value.length > 0 &&
-    value.length <= 253 &&
-    value
-      .split('.')
-      .every(
-        (label) =>
-          label.length > 0 &&
-          label.length <= 63 &&
-          /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label),
-      )
-  );
 }
 
 function toAsciiDnsName(value: string): string | null {

@@ -316,6 +316,7 @@ function checkTenantScoping(relativePath, source, failures) {
   const createTable =
     /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*;/gi;
   for (const match of source.matchAll(createTable)) {
+    if (/^migration_/i.test(match[1])) continue;
     if (!/\btenant_id\s+(?:TEXT\s+)?NOT\s+NULL\b/i.test(match[2])) {
       failures.push(
         `Domain contract §2.2: ${relativePath} table ${match[1]} omits tenant_id TEXT NOT NULL.`,

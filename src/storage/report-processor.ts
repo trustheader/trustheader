@@ -13,12 +13,30 @@ import {
   parseFailureReport,
   parseTlsRptReport,
 } from '../ingest/parse';
+import {
+  createOperatorUploadAuthenticationEvidence,
+  resolveTrustedAuthenticationEvidence,
+  type EmailRoutingActivityLookup,
+  type InboundReportEnvelope,
+  type TrustedAuthenticationEvidence,
+} from '../ingest/authenticity-provenance';
 import type { ObservedSource } from '../enrichment/observed-source';
 import { writeTlsRptReport } from '../features/tls/report-writer';
 import { MalformedInput } from '../shared/errors';
-import { correlationFromR2Key, createLogger } from '../shared/logging';
+import {
+  correlationFromR2Key,
+  createLogger,
+  type OperationContext,
+} from '../shared/logging';
 import type { IngestMessage, ParseWarning } from '../shared/types';
+import type { ReportType } from '../shared/types';
 import type { AnalyticsWriter } from './analytics';
+import {
+  claimPendingAuthenticityReplay,
+  finishAuthenticityReplay,
+  isAuthenticityReplayClaimActive,
+  releaseAuthenticityReplayClaim,
+} from './report-authenticity';
 import { PermanentQueueFailure } from './queue-consumer';
 import {
   type ReportDatabase,
@@ -29,6 +47,7 @@ import {
   type RollupBudget,
   type RollupWriteResult,
   writeReportRollups,
+  writeRollup,
 } from './report-rollup';
 import {
   type TriageDatabase,
@@ -55,6 +74,24 @@ export interface ArchivedReportProcessorOptions {
   readonly enrichSource?: (source: ObservedSource) => Promise<void>;
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
+  readonly telemetry?: ArchivedReportProcessorTelemetry;
+  readonly emailRoutingActivity?: EmailRoutingActivitySource;
+  readonly maxProvenanceAttempts?: number;
+  readonly provenanceMatchWindowMs?: number;
+}
+
+export interface EmailRoutingActivitySource {
+  lookup(envelope: InboundReportEnvelope): Promise<EmailRoutingActivityLookup>;
+}
+
+export interface ArchivedReportProcessorTelemetry {
+  parsed(message: IngestMessage, reportType: ReportType): Promise<void>;
+  deduped(message: IngestMessage, reportType: ReportType): Promise<void>;
+  unknown(message: IngestMessage): Promise<void>;
+  failed(
+    message: IngestMessage,
+    stage: 'decode' | 'parse' | 'storage',
+  ): Promise<void>;
 }
 
 const MAX_ENRICHED_SOURCES_PER_MESSAGE = 100;
@@ -65,9 +102,25 @@ export function createArchivedReportProcessor(
   const now = options.now ?? (() => new Date());
   const logger = options.logger ?? createLogger('processor');
   return {
-    async process(message: IngestMessage, attempts: number): Promise<void> {
+    async process(
+      message: IngestMessage,
+      attempts: number,
+      context?: OperationContext,
+    ): Promise<void> {
+      const correlation = context ?? correlationFromR2Key(message.r2Key);
       const rollupBudget = options.rollupBudgetFactory();
       const sourceIps = new Set<string>();
+      let authenticationEvidence: Promise<TrustedAuthenticationEvidence> | null =
+        null;
+      const resolveAuthenticationEvidence =
+        (): Promise<TrustedAuthenticationEvidence> => {
+          authenticationEvidence ??= resolveMessageAuthenticationEvidence(
+            options,
+            message,
+            attempts,
+          );
+          return authenticationEvidence;
+        };
       const archived = await options.archive.get(message.r2Key);
       if (archived === null) {
         throw new PermanentQueueFailure(
@@ -87,6 +140,9 @@ export function createArchivedReportProcessor(
           );
         } catch (error: unknown) {
           if (!(error instanceof DecodeError)) throw error;
+          await safeTelemetry(() =>
+            options.telemetry?.failed(message, 'decode'),
+          );
           await recordTriage(options.triage, {
             message:
               message.reportTypeHint === 'dmarc-failure'
@@ -152,6 +208,7 @@ export function createArchivedReportProcessor(
               failureChildMissingDetail,
             )
           : null;
+      let permanentFailureStage: 'parse' | 'storage' = 'parse';
       let failureRejected = false;
       let failureReceiptDuplicate = false;
       for (const [attachmentIndex, decodedReport] of reportsToProcess) {
@@ -214,6 +271,7 @@ export function createArchivedReportProcessor(
           (attachment?.mimeType.toLowerCase() === 'message/rfc822' ||
             attachment?.mimeType.toLowerCase() === 'text/rfc822-headers')
         ) {
+          await safeTelemetry(() => options.telemetry?.unknown(message));
           await recordDuplicateReference();
           await resolveClassifiedTriage(options.triage, {
             tenantId: message.tenantId,
@@ -284,6 +342,9 @@ export function createArchivedReportProcessor(
             failureRejected = true;
             continue;
           }
+          await safeTelemetry(() =>
+            options.telemetry?.parsed(message, 'dmarc-failure'),
+          );
 
           let result: Awaited<ReturnType<typeof writeFailureReport>>;
           try {
@@ -300,10 +361,13 @@ export function createArchivedReportProcessor(
           } catch (error: unknown) {
             if (!(error instanceof MalformedInput)) throw error;
             await triage('malformed', error.code, error.message);
-            permanentFailure ??= new PermanentQueueFailure(
-              error.code,
-              error.message,
-            );
+            if (permanentFailure === null) {
+              permanentFailure = new PermanentQueueFailure(
+                error.code,
+                error.message,
+              );
+              permanentFailureStage = 'storage';
+            }
             failureRejected = true;
             continue;
           }
@@ -316,18 +380,17 @@ export function createArchivedReportProcessor(
             continue;
           }
           if (result.status === 'duplicate') {
+            await safeTelemetry(() =>
+              options.telemetry?.deduped(message, 'dmarc-failure'),
+            );
             await recordDuplicateReference();
             failureReceiptDuplicate = true;
           }
-          logger.info(
-            'storage-write-complete',
-            correlationFromR2Key(message.r2Key),
-            {
-              reportType: 'dmarc-failure',
-              outcome: result.status,
-              itemCount: 1,
-            },
-          );
+          logger.info('storage-write-complete', correlation, {
+            reportType: 'dmarc-failure',
+            outcome: result.status,
+            itemCount: 1,
+          });
           await resolveClassifiedTriage(options.triage, {
             tenantId: message.tenantId,
             r2Key: message.r2Key,
@@ -354,6 +417,9 @@ export function createArchivedReportProcessor(
             );
             continue;
           }
+          await safeTelemetry(() =>
+            options.telemetry?.parsed(message, 'tlsrpt'),
+          );
 
           let result: Awaited<ReturnType<typeof writeTlsRptReport>>;
           try {
@@ -370,10 +436,13 @@ export function createArchivedReportProcessor(
           } catch (error: unknown) {
             if (!(error instanceof MalformedInput)) throw error;
             await triage('malformed', error.code, error.message);
-            permanentFailure ??= new PermanentQueueFailure(
-              error.code,
-              error.message,
-            );
+            if (permanentFailure === null) {
+              permanentFailure = new PermanentQueueFailure(
+                error.code,
+                error.message,
+              );
+              permanentFailureStage = 'storage';
+            }
             continue;
           }
           if (result.status === 'unmonitored') {
@@ -384,15 +453,16 @@ export function createArchivedReportProcessor(
             );
             continue;
           }
-          logger.info(
-            'storage-write-complete',
-            correlationFromR2Key(message.r2Key),
-            {
-              reportType: 'tlsrpt',
-              outcome: result.status,
-              itemCount: result.failureDetailCount,
-            },
-          );
+          if (result.status === 'duplicate') {
+            await safeTelemetry(() =>
+              options.telemetry?.deduped(message, 'tlsrpt'),
+            );
+          }
+          logger.info('storage-write-complete', correlation, {
+            reportType: 'tlsrpt',
+            outcome: result.status,
+            itemCount: result.failureDetailCount,
+          });
           await resolveClassifiedTriage(options.triage, {
             tenantId: message.tenantId,
             r2Key: message.r2Key,
@@ -428,6 +498,9 @@ export function createArchivedReportProcessor(
           );
           continue;
         }
+        await safeTelemetry(() =>
+          options.telemetry?.parsed(message, 'dmarc-aggregate'),
+        );
 
         let result: Awaited<ReturnType<typeof writeAggregateReport>>;
         try {
@@ -439,16 +512,21 @@ export function createArchivedReportProcessor(
             rawSize: message.rawSize,
             sha256: message.sha256,
             envelopeFrom: privacyScopedMessage.envelopeFrom,
+            resolveAuthenticationEvidence,
+            authenticityAssessedAt: now().toISOString(),
             warnings: parsed.warnings,
             report: parsed.data,
           });
         } catch (error: unknown) {
           if (!(error instanceof MalformedInput)) throw error;
           await triage('malformed', error.code, error.message);
-          permanentFailure ??= new PermanentQueueFailure(
-            error.code,
-            error.message,
-          );
+          if (permanentFailure === null) {
+            permanentFailure = new PermanentQueueFailure(
+              error.code,
+              error.message,
+            );
+            permanentFailureStage = 'storage';
+          }
           continue;
         }
         if (result.status === 'unmonitored') {
@@ -459,15 +537,69 @@ export function createArchivedReportProcessor(
           );
           continue;
         }
-        logger.info(
-          'storage-write-complete',
-          correlationFromR2Key(message.r2Key),
-          {
-            reportType: 'dmarc-aggregate',
-            outcome: result.status,
-            itemCount: result.detailRowCount,
-          },
-        );
+        if (result.status === 'duplicate') {
+          await safeTelemetry(() =>
+            options.telemetry?.deduped(message, 'dmarc-aggregate'),
+          );
+          const replayClaim = await claimPendingAuthenticityReplay(
+            options.reports,
+            message.tenantId,
+            result.reportId,
+            now().toISOString(),
+          );
+          if (replayClaim !== null) {
+            let analyticsWriteAttempted = false;
+            try {
+              const replayResult = await writeAuthenticityReplayRollups(
+                options,
+                message.tenantId,
+                result.reportId,
+                replayClaim,
+                rollupBudget,
+                () => {
+                  analyticsWriteAttempted = true;
+                },
+              );
+              const updatedAt = now().toISOString();
+              await finishAuthenticityReplay(
+                options.reports,
+                message.tenantId,
+                result.reportId,
+                replayResult.failed === 0 && replayResult.overflow === 0
+                  ? {
+                      state: 'completed',
+                      claimToken: replayClaim.claimToken,
+                      updatedAt,
+                    }
+                  : {
+                      state: 'failed',
+                      claimToken: replayClaim.claimToken,
+                      failureDetail: authenticityReplayFailure(replayResult),
+                      updatedAt,
+                    },
+              );
+              for (const issue of rollupTriageIssues(replayResult)) {
+                await triage(issue.kind, issue.errorCode, issue.errorDetail);
+              }
+            } catch (error: unknown) {
+              await settleUnexpectedAuthenticityReplay(
+                options.reports,
+                message.tenantId,
+                result.reportId,
+                replayClaim.claimToken,
+                analyticsWriteAttempted,
+                error,
+                now().toISOString(),
+              );
+              throw error;
+            }
+          }
+        }
+        logger.info('storage-write-complete', correlation, {
+          reportType: 'dmarc-aggregate',
+          outcome: result.status,
+          itemCount: result.detailRowCount,
+        });
         await resolveClassifiedTriage(options.triage, {
           tenantId: message.tenantId,
           r2Key: message.r2Key,
@@ -484,8 +616,10 @@ export function createArchivedReportProcessor(
             await triage(issue.kind, issue.errorCode, issue.errorDetail);
           }
         }
-        for (const { row } of parsed.data.records) {
-          if (row.sourceIp !== null) sourceIps.add(row.sourceIp);
+        if (result.status === 'stored' && result.rollups.length > 0) {
+          for (const { row } of parsed.data.records) {
+            if (row.sourceIp !== null) sourceIps.add(row.sourceIp);
+          }
         }
       }
       if (options.enrichSource !== undefined) {
@@ -501,29 +635,76 @@ export function createArchivedReportProcessor(
               observedAt: message.receivedAt,
             });
           } catch (error: unknown) {
-            logger.error(
-              'operation-failed',
-              correlationFromR2Key(message.r2Key),
-              error,
-              {
-                reportType: 'dmarc-aggregate',
-                outcome: 'unavailable',
-                dependency: 'd1',
-              },
-            );
+            logger.error('operation-failed', correlation, error, {
+              reportType: 'dmarc-aggregate',
+              outcome: 'unavailable',
+              dependency: 'd1',
+            });
           }
         }
         if (sourceIps.size > selectedSources.length) {
-          logger.warn('operation-failed', correlationFromR2Key(message.r2Key), {
+          logger.warn('operation-failed', correlation, {
             reportType: 'dmarc-aggregate',
             outcome: 'unavailable',
             itemCount: sourceIps.size - selectedSources.length,
           });
         }
       }
-      if (permanentFailure !== null) throw permanentFailure;
+      if (permanentFailure !== null) {
+        await safeTelemetry(() =>
+          options.telemetry?.failed(message, permanentFailureStage),
+        );
+        throw permanentFailure;
+      }
     },
   };
+}
+
+async function resolveMessageAuthenticationEvidence(
+  options: ArchivedReportProcessorOptions,
+  message: IngestMessage,
+  attempts: number,
+): Promise<TrustedAuthenticationEvidence> {
+  if (message.ingestOrigin === 'operator-upload') {
+    return createOperatorUploadAuthenticationEvidence(message.receivedAt);
+  }
+  const lookup =
+    options.emailRoutingActivity === undefined
+      ? ({ status: 'unavailable' } as const)
+      : await options.emailRoutingActivity.lookup({
+          envelopeFrom: message.envelopeFrom,
+          envelopeTo: message.envelopeTo,
+          messageId: message.messageId,
+          receivedAt: message.receivedAt,
+        });
+  const maxAttempts = options.maxProvenanceAttempts ?? 5;
+  if (
+    options.emailRoutingActivity !== undefined &&
+    lookup.status === 'unavailable' &&
+    attempts < maxAttempts
+  ) {
+    throw new Error('trusted Email Routing activity is unavailable');
+  }
+  return resolveTrustedAuthenticationEvidence(
+    {
+      envelopeFrom: message.envelopeFrom,
+      envelopeTo: message.envelopeTo,
+      messageId: message.messageId,
+      receivedAt: message.receivedAt,
+    },
+    lookup,
+    options.provenanceMatchWindowMs ?? 60_000,
+  );
+}
+
+async function safeTelemetry(
+  operation: () => Promise<void> | undefined,
+): Promise<void> {
+  try {
+    await operation();
+  } catch {
+    // Telemetry must never change report storage or retry behavior.
+  }
 }
 
 async function decodeDirectArchive(
@@ -647,4 +828,97 @@ export function rollupTriageIssues(
     });
   }
   return issues;
+}
+
+function authenticityReplayFailure(result: RollupWriteResult): string {
+  return `Authenticity replay wrote ${String(result.written)} of ${String(
+    result.attempted,
+  )} rollup points; ${String(result.failed)} failed and ${String(
+    result.overflow,
+  )} exceeded the per-message limit.`;
+}
+
+class AuthenticityReplayClaimLostError extends Error {
+  constructor() {
+    super('Authenticity replay claim was lost or cancelled.');
+    this.name = 'AuthenticityReplayClaimLostError';
+  }
+}
+
+async function settleUnexpectedAuthenticityReplay(
+  database: ReportDatabase,
+  tenantId: string,
+  reportId: number,
+  claimToken: string,
+  analyticsWriteAttempted: boolean,
+  error: unknown,
+  updatedAt: string,
+): Promise<void> {
+  if (error instanceof AuthenticityReplayClaimLostError) return;
+  try {
+    if (!analyticsWriteAttempted) {
+      await releaseAuthenticityReplayClaim(
+        database,
+        tenantId,
+        reportId,
+        claimToken,
+        updatedAt,
+      );
+      return;
+    }
+    await finishAuthenticityReplay(database, tenantId, reportId, {
+      state: 'failed',
+      claimToken,
+      failureDetail:
+        'Unexpected authenticity replay failure after an Analytics write attempt; replay stopped to prevent duplicate points.',
+      updatedAt,
+    });
+  } catch {
+    // D1 and Analytics Engine cannot transact. Preserve the in-flight claim
+    // rather than rearming a set that may already contain appended points.
+  }
+}
+
+async function writeAuthenticityReplayRollups(
+  options: Pick<ArchivedReportProcessorOptions, 'analytics' | 'reports'>,
+  tenantId: string,
+  reportId: number,
+  claim: {
+    readonly claimToken: string;
+    readonly points: readonly import('./analytics').RollupPoint[];
+  },
+  budget: RollupBudget,
+  markAnalyticsWriteAttempted: () => void,
+): Promise<RollupWriteResult> {
+  let written = 0;
+  let failed = 0;
+  let overflow = 0;
+  for (const point of claim.points) {
+    if (budget.remaining === 0) {
+      overflow += 1;
+      continue;
+    }
+    if (
+      !(await isAuthenticityReplayClaimActive(
+        options.reports,
+        tenantId,
+        reportId,
+        claim.claimToken,
+      ))
+    ) {
+      throw new AuthenticityReplayClaimLostError();
+    }
+    budget.remaining -= 1;
+    markAnalyticsWriteAttempted();
+    try {
+      // D1 and Analytics Engine cannot share a transaction. The claim check
+      // prevents writes after an observed cancellation, but exclusion can
+      // still race the boundary between this check and the append-only write.
+      await writeRollup(options.analytics, point);
+      written += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { attempted: claim.points.length, written, failed, overflow };
 }

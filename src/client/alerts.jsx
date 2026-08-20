@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  ChartColumn,
+  GitCompare,
+  Search,
+  TriangleAlert,
+} from 'lucide-react';
 
 import { defaultFetch } from '../shared/fetcher.ts';
 import {
@@ -15,6 +22,33 @@ import {
 const severities = ['critical', 'warn', 'info'];
 const deliveryModes = ['immediate', 'digest'];
 const channelKinds = ['webhook', 'email', 'slack', 'teams'];
+const rulePresentation = {
+  'new-sender': {
+    Icon: Search,
+    description:
+      'Fires when a previously unseen source crosses the configured daily message floor. Approved and muted sources do not fire.',
+  },
+  'compliance-posture-regression': {
+    Icon: ChartColumn,
+    description:
+      'Compares the current aligned pass rate and posture score with the configured trailing baseline.',
+  },
+  'dns-drift-policy-downgrade': {
+    Icon: GitCompare,
+    description:
+      'Fires when monitored email-security records change or disappear outside an acknowledged product workflow.',
+  },
+  'failure-spike-delivery-health': {
+    Icon: TriangleAlert,
+    description:
+      'Fires on authentication failures above baseline or reported TLS delivery failures after enough baseline data exists.',
+  },
+  'ingest-pipeline-health': {
+    Icon: Activity,
+    description:
+      'Tracks unknown and malformed ingest volume against baseline. This rule is always tenant-wide.',
+  },
+};
 
 export function buildRulePatch(draft) {
   const threshold = Number(draft.threshold);
@@ -107,14 +141,13 @@ export default function AlertsPage() {
   }
 
   return (
-    <>
+    <div data-screen="alerts">
       <div className="page-heading page-heading-with-action">
         <div>
-          <p className="eyebrow">Automation</p>
           <h1>Alerts &amp; notifications</h1>
           <p>
-            Configure alert rules and delivery channels, then review every
-            delivery attempt, including terminal failures.
+            Configure what fires and where it goes, then review what already
+            has.
           </p>
         </div>
         <NewRuleUnavailableAction />
@@ -164,13 +197,13 @@ export default function AlertsPage() {
           )
         }
       />
-    </>
+    </div>
   );
 }
 
 export function NewRuleUnavailableAction() {
   return (
-    <div>
+    <div className="new-rule-unavailable">
       <Button disabled aria-describedby="new-rule-unavailable-description">
         New rule
       </Button>
@@ -211,14 +244,16 @@ export function AlertsDashboard({
             <p>The shipped rule catalogue could not be loaded.</p>
           </EmptyState>
         ) : null}
-        {rules.map((rule) => (
-          <RuleEditor
-            key={rule.ruleId}
-            rule={rule}
-            channels={channels}
-            onSave={onSaveRule}
-          />
-        ))}
+        <div className="alert-rule-stack">
+          {rules.map((rule) => (
+            <RuleEditor
+              key={rule.ruleId}
+              rule={rule}
+              channels={channels}
+              onSave={onSaveRule}
+            />
+          ))}
+        </div>
       </TabPanel>
 
       <TabPanel id="channels" activeId={activeTab}>
@@ -235,7 +270,7 @@ export function AlertsDashboard({
             <p>Add an allowlisted email address or an HTTPS webhook.</p>
           </EmptyState>
         ) : null}
-        <div className="panel-stack">
+        <div className="panel-stack alert-channel-list">
           {channels.map((channel) => (
             <Panel key={channel.channelId}>
               <div className="panel-heading-row">
@@ -298,7 +333,7 @@ export function AlertsDashboard({
                     <tr key={event.eventId}>
                       <td>
                         <StatusPill tone={severityTone(event.severity)}>
-                          {event.severity}
+                          {severityLabel(event.severity)}
                         </StatusPill>
                       </td>
                       <td>{ruleTitle(event.ruleType)}</td>
@@ -373,6 +408,13 @@ export function AlertsDashboard({
 }
 
 function RuleEditor({ rule, channels, onSave }) {
+  const presentation = rulePresentation[rule.ruleType] ?? {
+    Icon: Activity,
+    description:
+      'Uses the stored rule configuration and its tenant-scoped evidence.',
+  };
+  const RuleIcon = presentation.Icon;
+  const tenantWide = rule.ruleType === 'ingest-pipeline-health';
   const [enabled, setEnabled] = useState(rule.enabled);
   const [severity, setSeverity] = useState(rule.severity);
   const [delivery, setDelivery] = useState(rule.config.delivery);
@@ -385,12 +427,14 @@ function RuleEditor({ rule, channels, onSave }) {
     JSON.stringify(rule.config.parameters),
   );
   const [formError, setFormError] = useState('');
+  const scopeDescriptionId = `rule-scope-${String(rule.ruleId)}-description`;
 
   function submit(event) {
     event.preventDefault();
     setFormError('');
-    const parsedScope =
-      scope.trim() === 'all'
+    const parsedScope = tenantWide
+      ? 'all'
+      : scope.trim() === 'all'
         ? 'all'
         : scope
             .split(',')
@@ -424,88 +468,128 @@ function RuleEditor({ rule, channels, onSave }) {
   }
 
   return (
-    <Panel as="form" onSubmit={submit} className="alert-rule-card">
+    <Panel
+      as="form"
+      onSubmit={submit}
+      className="alert-rule-card"
+      data-rule-type={rule.ruleType}
+      data-enabled={String(enabled)}
+    >
       <fieldset>
-        <legend>{ruleTitle(rule.ruleType)}</legend>
+        <legend className="visually-hidden">{ruleTitle(rule.ruleType)}</legend>
         {formError === '' ? null : <p role="alert">{formError}</p>}
-        <Toggle label="Enabled" checked={enabled} onChange={setEnabled} />{' '}
-        {severity === 'critical' ? (
-          <StatusPill tone="ember">Critical severity</StatusPill>
-        ) : null}{' '}
-        {channelIds.map((channelId) => (
-          <StatusPill key={channelId} tone="info">
-            {channelId}
-          </StatusPill>
-        ))}
-        <label>
-          Severity{' '}
-          <select
-            value={severity}
-            onChange={(event) => setSeverity(event.target.value)}
-          >
-            {severities.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>{' '}
-        <label>
-          Delivery{' '}
-          <select
-            value={delivery}
-            onChange={(event) => setDelivery(event.target.value)}
-          >
-            {deliveryModes.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>{' '}
-        <label>
-          Scope (`all` or comma-separated policy domains){' '}
-          <input
-            value={scope}
-            onChange={(event) => setScope(event.target.value)}
-          />
-        </label>{' '}
-        <label>
-          Channels{' '}
-          <select
-            multiple
-            value={channelIds}
-            onChange={(event) =>
-              setChannelIds(
-                [...event.target.selectedOptions].map((option) => option.value),
-              )
-            }
-          >
-            {channels.map((channel) => (
-              <option key={channel.channelId} value={channel.channelId}>
-                {channel.channelId}
-              </option>
-            ))}
-          </select>
-        </label>{' '}
-        <label>
-          Threshold{' '}
-          <input
-            type="number"
-            min="0"
-            step="any"
-            value={threshold}
-            onChange={(event) => setThreshold(event.target.value)}
-          />
-        </label>{' '}
-        <label>
-          Parameters (JSON){' '}
-          <textarea
-            value={parameters}
-            onChange={(event) => setParameters(event.target.value)}
-          />
-        </label>{' '}
-        <Button type="submit">Save rule</Button>
+        <div className="alert-rule-heading">
+          <span className="alert-rule-icon" aria-hidden="true">
+            <RuleIcon size={16} />
+          </span>
+          <div>
+            <div className="alert-rule-title-row">
+              <h2>{ruleTitle(rule.ruleType)}</h2>
+              {severity === 'critical' ? (
+                <StatusPill tone="ember">Critical severity</StatusPill>
+              ) : null}
+            </div>
+            <p>{presentation.description}</p>
+            <div
+              className="alert-rule-channels"
+              role="group"
+              aria-label="Selected channels"
+            >
+              {channelIds.length === 0 ? (
+                <span>No delivery channel selected</span>
+              ) : (
+                channelIds.map((channelId) => (
+                  <span key={channelId}>{channelId}</span>
+                ))
+              )}
+            </div>
+          </div>
+          <Toggle label="Enabled" checked={enabled} onChange={setEnabled} />
+        </div>
+        <div className="alert-rule-controls">
+          <label>
+            Severity{' '}
+            <select
+              value={severity}
+              onChange={(event) => setSeverity(event.target.value)}
+            >
+              {severities.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Delivery{' '}
+            <select
+              value={delivery}
+              onChange={(event) => setDelivery(event.target.value)}
+            >
+              {deliveryModes.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Scope (`all` or comma-separated policy domains){' '}
+            <input
+              value={tenantWide ? 'all (tenant-wide)' : scope}
+              readOnly={tenantWide}
+              aria-describedby={tenantWide ? scopeDescriptionId : undefined}
+              onChange={
+                tenantWide ? undefined : (event) => setScope(event.target.value)
+              }
+            />
+            {tenantWide ? (
+              <span id={scopeDescriptionId} className="muted">
+                Ingest pipeline health always covers every monitored domain.
+              </span>
+            ) : null}
+          </label>
+          <label>
+            Channels{' '}
+            <select
+              multiple
+              value={channelIds}
+              onChange={(event) =>
+                setChannelIds(
+                  [...event.target.selectedOptions].map(
+                    (option) => option.value,
+                  ),
+                )
+              }
+            >
+              {channels.map((channel) => (
+                <option key={channel.channelId} value={channel.channelId}>
+                  {channel.channelId}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Threshold{' '}
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={threshold}
+              onChange={(event) => setThreshold(event.target.value)}
+            />
+          </label>
+          <label className="alert-rule-parameters">
+            Parameters (JSON){' '}
+            <textarea
+              value={parameters}
+              onChange={(event) => setParameters(event.target.value)}
+            />
+          </label>
+          <Button type="submit" intent="secondary">
+            Save rule
+          </Button>
+        </div>
       </fieldset>
     </Panel>
   );
@@ -529,36 +613,45 @@ function AddChannelForm({ onAdd }) {
   }
 
   return (
-    <Panel as="form" onSubmit={submit}>
+    <Panel as="form" onSubmit={submit} className="add-channel-form">
       <h2>Add a delivery channel</h2>
-      <label>
-        Channel ID{' '}
-        <input
-          required
-          value={channelId}
-          onChange={(event) => setChannelId(event.target.value)}
-        />
-      </label>{' '}
-      <label>
-        Kind{' '}
-        <select value={kind} onChange={(event) => setKind(event.target.value)}>
-          {channelKinds.map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        </select>
-      </label>{' '}
-      <label>
-        Target{' '}
-        <input
-          required
-          type={kind === 'email' ? 'email' : 'url'}
-          value={target}
-          onChange={(event) => setTarget(event.target.value)}
-        />
-      </label>{' '}
-      <Button type="submit">Add channel</Button>
+      <p>
+        Add an allowlisted email address or an HTTPS endpoint. Chat channels can
+        be configured where their delivery integration is available.
+      </p>
+      <div className="add-channel-fields">
+        <label>
+          Channel ID{' '}
+          <input
+            required
+            value={channelId}
+            onChange={(event) => setChannelId(event.target.value)}
+          />
+        </label>{' '}
+        <label>
+          Kind{' '}
+          <select
+            value={kind}
+            onChange={(event) => setKind(event.target.value)}
+          >
+            {channelKinds.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+        </label>{' '}
+        <label>
+          Target{' '}
+          <input
+            required
+            type={kind === 'email' ? 'email' : 'url'}
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+          />
+        </label>{' '}
+        <Button type="submit">Add channel</Button>
+      </div>
     </Panel>
   );
 }
@@ -567,6 +660,12 @@ function severityTone(severity) {
   if (severity === 'critical') return 'ember';
   if (severity === 'warn') return 'warn';
   return 'info';
+}
+
+function severityLabel(severity) {
+  if (severity === 'critical') return 'Critical';
+  if (severity === 'warn') return 'Warn';
+  return 'Info';
 }
 
 function deliveryStateTone(state) {
@@ -593,9 +692,10 @@ function ruleTitle(ruleType) {
 }
 
 function AttemptList({ attempts }) {
-  if (attempts.length === 0) return <p>No delivery attempts.</p>;
+  if (attempts.length === 0)
+    return <p className="alert-attempt-empty">No delivery attempts.</p>;
   return (
-    <ol>
+    <ol className="alert-attempt-list">
       {attempts.map((attempt) => (
         <li key={attempt.attemptId}>
           {attempt.channelId}: attempt {attempt.attemptNumber} —{' '}

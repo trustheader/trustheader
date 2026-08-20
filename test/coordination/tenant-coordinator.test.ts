@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations, runInDurableObject } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { channelCeilingKey } from '../../src/alerting/channels/channel-ceiling';
 import { createLeaseKindHandlerRegistry } from '../../src/coordination/handlers';
 import type { TenantCoordinator } from '../../src/coordination/tenant-coordinator';
 import { handleAppRequest } from '../../src/workers/app';
@@ -209,6 +210,79 @@ describe('TenantCoordinator claim invariants', () => {
     await expect(
       stub.claimEvent('rule:domain:event', 300_000),
     ).resolves.toMatchObject({ claimed: true });
+  });
+
+  it('shares a channel ceiling across concurrent claims for one tenant', async () => {
+    const stub = coordinator('chat-ceiling-concurrent');
+    const key = channelCeilingKey('primary');
+    const claims = await Promise.all(
+      Array.from({ length: 8 }, () => stub.claimEvent(key, 60_000)),
+    );
+    const granted = claims.filter((claim) => claim.claimed);
+
+    expect(granted).toHaveLength(1);
+    const winner = granted[0];
+    if (winner?.claimToken === null || winner === undefined) {
+      throw new Error('Channel ceiling claim was not granted.');
+    }
+    await expect(stub.confirmEvent(key, winner.claimToken)).resolves.toBe(true);
+    await expect(stub.claimEvent(key, 60_000)).resolves.toMatchObject({
+      claimed: false,
+    });
+  });
+
+  it('keeps different channels independent within one tenant', async () => {
+    const stub = coordinator('chat-ceiling-channels');
+    const primaryKey = channelCeilingKey('primary');
+    const secondaryKey = channelCeilingKey('secondary');
+    const primary = await stub.claimEvent(primaryKey, 60_000);
+    if (primary.claimToken === null)
+      throw new Error('Primary was not claimed.');
+    await expect(
+      stub.confirmEvent(primaryKey, primary.claimToken),
+    ).resolves.toBe(true);
+
+    await expect(stub.claimEvent(secondaryKey, 60_000)).resolves.toMatchObject({
+      claimed: true,
+    });
+    await expect(stub.claimEvent(primaryKey, 60_000)).resolves.toMatchObject({
+      claimed: false,
+    });
+  });
+
+  it('keeps the same channel independent across tenant coordinator objects', async () => {
+    const key = channelCeilingKey('primary');
+    const firstTenant = coordinator('chat-ceiling-tenant-a');
+    const secondTenant = coordinator('chat-ceiling-tenant-b');
+    const first = await firstTenant.claimEvent(key, 60_000);
+    if (first.claimToken === null)
+      throw new Error('First tenant was not claimed.');
+    await expect(firstTenant.confirmEvent(key, first.claimToken)).resolves.toBe(
+      true,
+    );
+
+    await expect(secondTenant.claimEvent(key, 60_000)).resolves.toMatchObject({
+      claimed: true,
+    });
+  });
+
+  it('reopens a channel ceiling after its confirmed window expires', async () => {
+    const stub = coordinator('chat-ceiling-expiry');
+    const key = channelCeilingKey('primary');
+    const first = await stub.claimEvent(key, 60_000);
+    if (first.claimToken === null)
+      throw new Error('Initial claim was not granted.');
+    await expect(stub.confirmEvent(key, first.claimToken)).resolves.toBe(true);
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        'UPDATE event_claim SET confirmed_at = 0 WHERE event_key = ?',
+        key,
+      );
+    });
+
+    await expect(stub.claimEvent(key, 60_000)).resolves.toMatchObject({
+      claimed: true,
+    });
   });
 });
 

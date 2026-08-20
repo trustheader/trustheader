@@ -1,0 +1,741 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildRolloutAssessment,
+  type RolloutProjectionInput,
+} from '../../../src/features/rollout';
+
+const observedSince = '2026-07-01T00:00:00.000Z';
+const observedUntil = '2026-08-01T00:00:00.000Z';
+const now = '2026-08-05T00:00:00.000Z';
+
+const establishedSource = {
+  sourceIp: '192.0.2.10',
+  classification: 'authorised-sender' as const,
+  authentication: 'pass' as const,
+  messageCount: 100,
+  periodsObserved: 12,
+};
+
+function input(
+  overrides: Partial<RolloutProjectionInput> = {},
+): RolloutProjectionInput {
+  return {
+    policyDomain: 'example.invalid',
+    inventory: {
+      domain: 'example.invalid',
+      observedSince,
+      observedUntil,
+      sources: [establishedSource],
+    },
+    reportObservations: [
+      {
+        sourceIp: '192.0.2.10',
+        sender: 'sender.example.invalid',
+        messageCount: 80,
+        dkimEvaluated: 'pass',
+        spfEvaluated: 'fail',
+        periodStart: observedSince,
+        periodEnd: observedUntil,
+      },
+      {
+        sourceIp: '192.0.2.10',
+        sender: 'sender.example.invalid',
+        messageCount: 20,
+        dkimEvaluated: 'fail',
+        spfEvaluated: 'fail',
+        periodStart: observedSince,
+        periodEnd: observedUntil,
+      },
+    ],
+    currentPolicy: {
+      record: 'v=DMARC1; p=none; rua=mailto:reports@example.invalid',
+      observedAt: '2026-07-30T00:00:00.000Z',
+    },
+    now,
+    ...overrides,
+  };
+}
+
+describe('rollout readiness and policy impact', () => {
+  it('allows an advance only with an adequate complete inventory and models each stricter step', () => {
+    const result = buildRolloutAssessment(input());
+
+    expect(result.observationWindow).toMatchObject({
+      observedDays: 31,
+      minimumDays: 30,
+      adequate: true,
+    });
+    expect(result.currentStage).toMatchObject({
+      kind: 'monitoring',
+      daysInStage: 6,
+      isStalled: false,
+    });
+    expect(result.recommendation).toBe('advance');
+    expect(result.readiness.hasObservedSources).toBe(true);
+    expect(result.nextStep?.targetPolicy).toBe('quarantine');
+    expect(result.blockers).toEqual([]);
+
+    expect(result.impacts).toEqual([
+      expect.objectContaining({
+        targetPolicy: 'quarantine',
+        evidenceState: 'available',
+        observedMessages: 100,
+        evaluatedMessages: 100,
+        failedMessages: 20,
+        unknownMessages: 0,
+        affectedMessages: 20,
+        affectedSenders: [
+          expect.objectContaining({
+            sourceIp: '192.0.2.10',
+            sender: 'sender.example.invalid',
+            messageCount: 20,
+          }),
+        ],
+      }),
+      expect.objectContaining({
+        targetPolicy: 'reject',
+        affectedMessages: 20,
+      }),
+    ]);
+  });
+
+  it('holds for an inadequate window and does not invent impact from an empty inventory', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince: '2026-07-20T00:00:00.000Z',
+          observedUntil: '2026-08-01T00:00:00.000Z',
+          sources: [establishedSource],
+        },
+        reportObservations: [],
+      }),
+    );
+
+    expect(result.observationWindow).toMatchObject({
+      observedDays: 12,
+      adequate: false,
+    });
+    expect(result.recommendation).toBe('hold');
+    expect(result.blockers.map(({ kind }) => kind)).toEqual([
+      'observation-window',
+      'report-evidence-unavailable',
+    ]);
+    expect(result.impacts[0]).toMatchObject({
+      evidenceState: 'unavailable',
+      affectedMessages: null,
+    });
+
+    const empty = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [],
+        },
+        reportObservations: [],
+      }),
+    );
+    expect(empty.recommendation).toBe('hold');
+    expect(empty.readiness.hasObservedSources).toBe(false);
+    expect(empty.blockers.map(({ kind }) => kind)).toEqual([
+      'empty-inventory',
+      'report-evidence-unavailable',
+    ]);
+    expect(empty.impacts[1]?.affectedMessages).toBeNull();
+  });
+
+  it('names incomplete senders and gives concrete remediation instead of relying on pass rate', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: '192.0.2.11',
+              classification: 'unknown',
+              authentication: 'fail',
+              messageCount: 3,
+              periodsObserved: 1,
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(result.recommendation).toBe('hold');
+    const unidentified = result.blockers.find(
+      ({ kind }) => kind === 'unidentified-sender',
+    );
+    const unauthenticated = result.blockers.find(
+      ({ kind }) => kind === 'unauthenticated-sender',
+    );
+    const lowFrequency = result.blockers.find(
+      ({ kind }) => kind === 'low-frequency-sender',
+    );
+    expect(unidentified?.sourceIp).toBe('192.0.2.11');
+    expect(unidentified?.remediation).toContain('Identify the owner');
+    expect(unauthenticated?.sourceIp).toBe('192.0.2.11');
+    expect(unauthenticated?.remediation).toContain('Repair DKIM and/or SPF');
+    expect(lowFrequency?.sourceIp).toBe('192.0.2.11');
+    expect(lowFrequency?.remediation).toContain('Keep observing');
+    expect(result.readiness.suitableForEnforcement).toBe(false);
+  });
+
+  it('ranks blocking-sender remediation by observed message volume', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: '192.0.2.11',
+              classification: 'unknown',
+              authentication: 'fail',
+              messageCount: 700,
+              periodsObserved: 4,
+            },
+            {
+              sourceIp: '192.0.2.12',
+              classification: 'unknown',
+              authentication: 'fail',
+              messageCount: 25,
+              periodsObserved: 3,
+            },
+          ],
+        },
+        reportObservations: [
+          ...input().reportObservations,
+          {
+            sourceIp: '192.0.2.11',
+            sender: 'high-volume.example.invalid',
+            messageCount: 700,
+            dkimEvaluated: 'fail',
+            spfEvaluated: 'fail',
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+          {
+            sourceIp: '192.0.2.12',
+            sender: 'low-volume.example.invalid',
+            messageCount: 25,
+            dkimEvaluated: 'fail',
+            spfEvaluated: 'fail',
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+      }),
+    );
+
+    expect(
+      result.senderRemediations.map(({ sourceIp, rank, messageCount }) => ({
+        sourceIp,
+        rank,
+        messageCount,
+      })),
+    ).toEqual([
+      { sourceIp: '192.0.2.11', rank: 1, messageCount: 700 },
+      { sourceIp: '192.0.2.12', rank: 2, messageCount: 25 },
+    ]);
+  });
+
+  it('uses verified platform evidence for an exact SPF include and never guesses from a provider label', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: '192.0.2.11',
+              classification: 'unknown',
+              authentication: 'fail',
+              messageCount: 700,
+              periodsObserved: 4,
+            },
+            {
+              sourceIp: '192.0.2.12',
+              classification: 'unknown',
+              authentication: 'fail',
+              messageCount: 25,
+              periodsObserved: 3,
+            },
+          ],
+        },
+        reportObservations: [
+          ...input().reportObservations,
+          {
+            sourceIp: '192.0.2.11',
+            providerName: 'fictional-mail',
+            messageCount: 700,
+            dkimEvaluated: 'fail',
+            spfEvaluated: 'fail',
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+          {
+            sourceIp: '192.0.2.12',
+            providerName: 'label-is-not-evidence',
+            messageCount: 25,
+            dkimEvaluated: 'fail',
+            spfEvaluated: 'fail',
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+        remediationEvidence: [
+          {
+            sourceIp: '192.0.2.11',
+            decision: 'approved',
+            platform: {
+              platformKey: 'fictional-mail',
+              platformName: 'Fictional Mail',
+              guidanceUrl: 'https://docs.example.invalid/authentication',
+              spfInclude: '_spf.example.invalid',
+              snapshotRefreshedAt: '2026-08-20T00:00:00.000Z',
+              verifiedAtRuntime: true,
+            },
+            dkimRecords: [],
+          },
+        ],
+      }),
+    );
+
+    expect(result.senderRemediations[0]).toMatchObject({
+      sourceIp: '192.0.2.11',
+      decision: 'approved',
+      progress: 'in-progress',
+      availability: 'exact',
+      platform: {
+        platformName: 'Fictional Mail',
+        guidanceUrl: 'https://docs.example.invalid/authentication',
+      },
+      exactRecords: [
+        {
+          kind: 'spf-include',
+          recordName: '@',
+          recordType: 'TXT',
+          value: 'include:_spf.example.invalid',
+          provenance: 'versioned-platform-spf',
+        },
+      ],
+    });
+    expect(result.senderRemediations[1]).toMatchObject({
+      sourceIp: '192.0.2.12',
+      decision: 'unreviewed',
+      progress: 'needs-review',
+      availability: 'unavailable',
+      platform: null,
+      exactRecords: [],
+    });
+  });
+
+  it('rejects platform remediation evidence that was not runtime verified', () => {
+    const remediationEvidence: NonNullable<
+      RolloutProjectionInput['remediationEvidence']
+    > = [
+      {
+        sourceIp: '192.0.2.11',
+        decision: 'approved',
+        platform: {
+          platformKey: 'fictional-mail',
+          platformName: 'Fictional Mail',
+          guidanceUrl: 'https://docs.example.invalid/authentication',
+          spfInclude: '_spf.example.invalid',
+          snapshotRefreshedAt: '2026-08-20T00:00:00.000Z',
+          verifiedAtRuntime: false,
+        },
+        dkimRecords: [],
+      },
+    ];
+
+    expect(() =>
+      buildRolloutAssessment(input({ remediationEvidence })),
+    ).toThrow('Rollout platform evidence is invalid.');
+  });
+
+  it('withholds an ambiguous DKIM record instead of choosing a value', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: '192.0.2.11',
+              classification: 'misconfigured',
+              authentication: 'fail',
+              messageCount: 70,
+              periodsObserved: 4,
+            },
+          ],
+        },
+        reportObservations: [
+          ...input().reportObservations,
+          {
+            sourceIp: '192.0.2.11',
+            sender: 'sender.example.invalid',
+            messageCount: 70,
+            dkimEvaluated: 'fail',
+            spfEvaluated: 'pass',
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+        remediationEvidence: [
+          {
+            sourceIp: '192.0.2.11',
+            decision: 'approved',
+            platform: null,
+            dkimRecords: [
+              {
+                recordName: 'selector1._domainkey.example.invalid',
+                recordValue: 'v=DKIM1; k=rsa; p=FictionalPublicKey',
+                observedAt: '2026-08-19T00:00:00.000Z',
+              },
+              {
+                recordName: 'selector1._domainkey.example.invalid',
+                recordValue: 'v=DKIM1; k=rsa; p=DifferentFictionalKey',
+                observedAt: '2026-08-19T00:00:00.000Z',
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(result.senderRemediations[0]).toMatchObject({
+      availability: 'unavailable',
+      exactRecords: [],
+    });
+  });
+
+  it('returns an exact DKIM record from one stored selector value', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: '192.0.2.11',
+              classification: 'misconfigured',
+              authentication: 'fail',
+              messageCount: 70,
+              periodsObserved: 4,
+            },
+          ],
+        },
+        reportObservations: [
+          ...input().reportObservations,
+          {
+            sourceIp: '192.0.2.11',
+            sender: 'sender.example.invalid',
+            messageCount: 70,
+            dkimEvaluated: 'fail',
+            spfEvaluated: 'pass',
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+        remediationEvidence: [
+          {
+            sourceIp: '192.0.2.11',
+            decision: 'approved',
+            platform: null,
+            dkimRecords: [
+              {
+                recordName: 'selector1._domainkey.example.invalid',
+                recordValue: 'v=DKIM1; k=rsa; p=FictionalPublicKey',
+                observedAt: '2026-08-19T00:00:00.000Z',
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(result.senderRemediations[0]?.exactRecords).toEqual([
+      expect.objectContaining({
+        kind: 'dkim-record',
+        recordName: 'selector1._domainkey.example.invalid',
+        value: 'v=DKIM1; k=rsa; p=FictionalPublicKey',
+        provenance: 'stored-dkim-snapshot',
+      }),
+    ]);
+  });
+
+  it('keeps named platform guidance distinct from an unavailable exact record', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: '192.0.2.11',
+              classification: 'misconfigured',
+              authentication: 'fail',
+              messageCount: 70,
+              periodsObserved: 4,
+            },
+          ],
+        },
+        remediationEvidence: [
+          {
+            sourceIp: '192.0.2.11',
+            decision: 'approved',
+            platform: {
+              platformKey: 'fictional-mail',
+              platformName: 'Fictional Mail',
+              guidanceUrl: 'https://docs.example.invalid/authentication',
+              spfInclude: null,
+              snapshotRefreshedAt: '2026-08-20T00:00:00.000Z',
+              verifiedAtRuntime: true,
+            },
+            dkimRecords: [],
+          },
+        ],
+      }),
+    );
+
+    expect(result.senderRemediations[0]).toMatchObject({
+      availability: 'guidance-only',
+      platform: {
+        platformName: 'Fictional Mail',
+        guidanceUrl: 'https://docs.example.invalid/authentication',
+      },
+      exactRecords: [],
+    });
+  });
+
+  it('uses the existing unauthorized decision to dismiss an illegitimate sender blocker', () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: 'example.invalid',
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: '192.0.2.11',
+              classification: 'unknown',
+              authentication: 'fail',
+              messageCount: 70,
+              periodsObserved: 4,
+            },
+          ],
+        },
+        reportObservations: [
+          ...input().reportObservations,
+          {
+            sourceIp: '192.0.2.11',
+            sender: 'unwanted.example.invalid',
+            messageCount: 70,
+            dkimEvaluated: 'fail',
+            spfEvaluated: 'fail',
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+        remediationEvidence: [
+          {
+            sourceIp: '192.0.2.11',
+            decision: 'unauthorized',
+            platform: null,
+            dkimRecords: [],
+          },
+        ],
+      }),
+    );
+
+    expect(
+      result.blockers.some(({ sourceIp }) => sourceIp === '192.0.2.11'),
+    ).toBe(false);
+    expect(result.senderRemediations).toEqual([
+      expect.objectContaining({
+        rank: null,
+        sourceIp: '192.0.2.11',
+        blocking: false,
+        decision: 'unauthorized',
+        progress: 'dismissed-illegitimate',
+      }),
+    ]);
+    expect(result.recommendation).toBe('advance');
+  });
+});
+
+describe('rollout policy stages', () => {
+  it('supports legacy pct as a compatibility stage and recommends binary t=n', () => {
+    const result = buildRolloutAssessment(
+      input({
+        currentPolicy: {
+          record:
+            'v=DMARC1; p=quarantine; pct=25; rua=mailto:reports@example.invalid',
+          observedAt: '2026-07-30T00:00:00.000Z',
+        },
+      }),
+    );
+
+    expect(result.currentStage).toMatchObject({
+      kind: 'legacy-sampling',
+      mechanism: 'legacy-pct',
+      pct: 25,
+      policy: 'quarantine',
+    });
+    expect(result.nextStep).toMatchObject({
+      kind: 'replace-legacy-sampling',
+      targetPolicy: 'quarantine',
+      targetTesting: 'n',
+    });
+    expect(result.nextStep?.recordValue).toContain('p=quarantine');
+    expect(result.nextStep?.recordValue).toContain('t=n');
+    expect(result.nextStep?.recordValue).not.toContain('pct=');
+    expect(result.nextStep?.reason).toContain('removed');
+  });
+
+  it('preserves report format and interval tags while removing legacy pct', () => {
+    const result = buildRolloutAssessment(
+      input({
+        currentPolicy: {
+          record:
+            'v=DMARC1; p=quarantine; pct=25; rf=afrf; ri=3600; rua=mailto:reports@example.invalid',
+          observedAt: '2026-07-30T00:00:00.000Z',
+        },
+      }),
+    );
+
+    expect(result.nextStep?.recordValue).toContain('rf=afrf');
+    expect(result.nextStep?.recordValue).toContain('ri=3600');
+    expect(result.nextStep?.recordValue).not.toContain('pct=');
+  });
+
+  it('floors fractional seconds from numeric milliseconds and timestamp strings', () => {
+    expect(() =>
+      buildRolloutAssessment(
+        input({
+          reportObservations: [
+            {
+              sourceIp: '192.0.2.10',
+              messageCount: 10,
+              dkimEvaluated: 'pass',
+              spfEvaluated: 'pass',
+              periodStart: 1_785_561_600_123,
+              periodEnd: 1_785_648_000_987,
+            },
+            {
+              sourceIp: '192.0.2.11',
+              messageCount: 5,
+              dkimEvaluated: 'pass',
+              spfEvaluated: 'pass',
+              periodStart: '2026-08-01T00:00:00.123Z',
+              periodEnd: '2026-08-02T00:00:00.987Z',
+            },
+          ],
+        }),
+      ),
+    ).not.toThrow();
+  });
+
+  it('models current t=y as binary testing and recommends exiting testing', () => {
+    const result = buildRolloutAssessment(
+      input({
+        currentPolicy: {
+          record: 'v=DMARC1; p=reject; t=y; rua=mailto:reports@example.invalid',
+          observedAt: '2026-07-30T00:00:00.000Z',
+        },
+      }),
+    );
+
+    expect(result.currentStage).toMatchObject({
+      kind: 'testing',
+      mechanism: 'current-t',
+      testing: 'y',
+      policy: 'reject',
+      effectivePolicy: 'quarantine',
+    });
+    expect(result.nextStep).toMatchObject({
+      kind: 'exit-testing',
+      targetPolicy: 'reject',
+      targetTesting: 'n',
+    });
+    expect(result.nextStep?.recordValue).toContain('t=n');
+  });
+
+  it('surfaces a stage that has stalled instead of silently recommending advance', () => {
+    const result = buildRolloutAssessment(
+      input({
+        currentPolicy: {
+          record: 'v=DMARC1; p=none; rua=mailto:reports@example.invalid',
+          observedAt: '2026-07-01T00:00:00.000Z',
+        },
+        now: '2026-08-05T00:00:00.000Z',
+        stalledAfterDays: 30,
+      }),
+    );
+
+    expect(result.currentStage).toMatchObject({
+      kind: 'monitoring',
+      daysInStage: 35,
+      isStalled: true,
+    });
+    expect(result.blockers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'stalled-stage' }),
+      ]),
+    );
+    expect(result.recommendation).toBe('hold');
+  });
+});
+
+describe('rollout next action', () => {
+  it('describes delegated policy application without performing a mutation', () => {
+    const result = buildRolloutAssessment(
+      input({ delegation: { configured: true } }),
+    );
+
+    expect(result.nextAction).toMatchObject({
+      kind: 'apply-delegated-policy',
+      mode: 'delegated',
+      recordName: '_dmarc.example.invalid',
+      recordType: 'TXT',
+      recordValue:
+        'v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid; t=n',
+      blocked: false,
+    });
+  });
+
+  it('gives the exact TXT record for a non-delegated domain', () => {
+    const result = buildRolloutAssessment(
+      input({ delegation: { configured: false } }),
+    );
+
+    expect(result.nextAction).toMatchObject({
+      kind: 'publish-dns-record',
+      mode: 'dns',
+      recordName: '_dmarc.example.invalid',
+      recordType: 'TXT',
+      recordValue:
+        'v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid; t=n',
+      blocked: false,
+    });
+  });
+});

@@ -16,6 +16,12 @@ import type {
 
 it('triages a parsed report missing required storage fields as permanent', async () => {
   const triageCommands: TriageSqlCommand[] = [];
+  const failed = vi.fn<
+    (
+      message: { readonly r2Key: string },
+      stage: 'decode' | 'parse' | 'storage',
+    ) => Promise<void>
+  >(() => Promise.resolve());
   const processor = createArchivedReportProcessor({
     archive: archiveWith(aggregateMessage({ includeReporterEmail: false })),
     reports: unusedReportDatabase(),
@@ -28,6 +34,12 @@ it('triages a parsed report missing required storage fields as permanent', async
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
     now: () => new Date('2026-08-18T03:00:00.000Z'),
+    telemetry: {
+      parsed: () => Promise.resolve(),
+      deduped: () => Promise.resolve(),
+      unknown: () => Promise.resolve(),
+      failed,
+    },
   });
 
   let failure: unknown;
@@ -43,6 +55,9 @@ it('triages a parsed report missing required storage fields as permanent', async
   expect(triageCommands[0]?.params).toEqual(
     expect.arrayContaining(['malformed', 'invalid-payload']),
   );
+  expect(failed).toHaveBeenCalledOnce();
+  expect(failed.mock.calls[0]?.[0].r2Key).toContain('missing-email');
+  expect(failed.mock.calls[0]?.[1]).toBe('storage');
 });
 
 it('stores a directly archived aggregate XML report', async () => {
@@ -499,11 +514,6 @@ it('stores one report row when the same parsed queue pointer is replayed', async
   });
   expect(analyticsPoints).toHaveLength(1);
   expect(enrichedSources).toEqual([
-    {
-      tenantId: 'default',
-      ip: '192.0.2.1',
-      observedAt: '2026-08-18T01:00:00.000Z',
-    },
     {
       tenantId: 'default',
       ip: '192.0.2.1',

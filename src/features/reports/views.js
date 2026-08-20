@@ -334,6 +334,8 @@ export function ReportBrowserView({
   reports,
   triageItems,
   onReprocess,
+  onAuthenticityOverride,
+  authenticityOverrideResults = {},
   reprocessingReportId = null,
   reprocessResults = {},
 }) {
@@ -389,6 +391,8 @@ export function ReportBrowserView({
                 onReprocess,
                 reprocessingReportId,
                 reprocessResults,
+                onAuthenticityOverride,
+                authenticityOverrideResults,
               ),
         ),
     section === 'reports'
@@ -424,6 +428,8 @@ function reportTable(
   onReprocess,
   reprocessingReportId,
   reprocessResults,
+  onAuthenticityOverride,
+  authenticityOverrideResults,
 ) {
   return h(
     'div',
@@ -481,15 +487,10 @@ function reportTable(
             h(
               'td',
               null,
-              h(
-                'p',
-                null,
-                h(
-                  'strong',
-                  null,
-                  `Authenticity confidence: ${report.authenticity.label}. `,
-                ),
-                report.authenticity.detail,
+              authenticityView(
+                report,
+                onAuthenticityOverride,
+                authenticityOverrideResults[report.id],
               ),
             ),
             h(
@@ -533,6 +534,153 @@ function reportTable(
       ),
     ),
   );
+}
+
+function authenticityView(report, onAuthenticityOverride, requestResult) {
+  const authenticity = report.authenticity;
+  const reasons = Array.isArray(authenticity.reasons)
+    ? authenticity.reasons
+    : [];
+  return h(
+    Fragment,
+    null,
+    h(
+      'p',
+      null,
+      h('strong', null, `Authenticity confidence: ${authenticity.label}. `),
+      authenticity.detail,
+    ),
+    authenticity.evidenceRecorded === true &&
+      authenticity.provenanceAvailable === false
+      ? h(
+          'p',
+          null,
+          h('strong', null, 'Trusted receipt provenance unavailable. '),
+          'This confidence assessment could not use a platform-owned authentication observation.',
+        )
+      : null,
+    reasons.length === 0
+      ? null
+      : h(
+          'ol',
+          { 'aria-label': 'Authenticity assessment reasons' },
+          ...reasons.map((reason, index) =>
+            h(
+              'li',
+              { key: `${reason.code}-${String(index)}` },
+              h('strong', null, `${reason.signal}: `),
+              reason.detail,
+            ),
+          ),
+        ),
+    authenticity.override === null || authenticity.override === undefined
+      ? null
+      : h(
+          'p',
+          null,
+          h(
+            'strong',
+            null,
+            `Operator override: ${authenticity.override.decision}. `,
+          ),
+          authenticity.override.reason,
+          ' ',
+          replayStateLabel(authenticity.override.replayState),
+        ),
+    authenticity.effectiveDisposition === null ||
+      authenticity.effectiveDisposition === undefined
+      ? null
+      : h(
+          'p',
+          null,
+          `Effective analytics disposition: ${authenticity.effectiveDisposition}.`,
+        ),
+    h(
+      'p',
+      null,
+      'Analytics Engine is append-only: excluding a report prevents future use but cannot subtract rollups that were already written.',
+    ),
+    typeof onAuthenticityOverride !== 'function' ||
+      authenticity.evidenceRecorded !== true ||
+      authenticity.excludedFromAnalyticsByDefault === null ||
+      authenticity.excludedFromAnalyticsByDefault === undefined
+      ? null
+      : authenticityOverrideForm(report, onAuthenticityOverride),
+    requestResult === undefined
+      ? null
+      : h(
+          'p',
+          {
+            role: requestResult.state === 'failed' ? 'alert' : 'status',
+            'aria-live': 'polite',
+          },
+          requestResult.detail,
+        ),
+  );
+}
+
+function authenticityOverrideForm(report, onAuthenticityOverride) {
+  return h(
+    'form',
+    {
+      'aria-label': `Authenticity override for report ${String(report.id)}`,
+      onSubmit: (event) => {
+        event.preventDefault();
+        const submitter = event.nativeEvent?.submitter;
+        const decision = submitter?.value;
+        if (decision !== 'include' && decision !== 'exclude') return;
+        const reason = new globalThis.FormData(event.currentTarget).get(
+          'reason',
+        );
+        if (typeof reason === 'string' && reason.trim() !== '') {
+          onAuthenticityOverride(report, decision, reason.trim());
+        }
+      },
+    },
+    h(
+      'label',
+      null,
+      'Operator reason ',
+      h('textarea', { name: 'reason', required: true, maxLength: 1000 }),
+    ),
+    h(
+      'button',
+      { type: 'submit', name: 'decision', value: 'include' },
+      'Include in future analytics',
+    ),
+    h(
+      'button',
+      { type: 'submit', name: 'decision', value: 'exclude' },
+      'Exclude from future analytics',
+    ),
+    authenticityHasOverride(report.authenticity)
+      ? h(
+          'button',
+          {
+            type: 'button',
+            onClick: () => onAuthenticityOverride(report, 'clear', ''),
+          },
+          'Clear override',
+        )
+      : null,
+  );
+}
+
+function authenticityHasOverride(authenticity) {
+  return authenticity.override !== null && authenticity.override !== undefined;
+}
+
+function replayStateLabel(state) {
+  switch (state) {
+    case 'pending':
+      return 'Replay pending.';
+    case 'completed':
+      return 'Replay completed.';
+    case 'failed':
+      return 'Replay failed.';
+    default:
+      return 'No replay required.';
+  }
 }
 
 function triageKindLabel(kind) {

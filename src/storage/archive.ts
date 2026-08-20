@@ -1,6 +1,8 @@
 import { monotonicFactory } from 'ulid';
 
-import type { ReportType } from '../shared/types';
+import type { IngestMessage, ReportType } from '../shared/types';
+
+type IngestOrigin = NonNullable<IngestMessage['ingestOrigin']>;
 
 /**
  * Objects under raw/ are immutable system-of-record data. Aggregate, TLS and
@@ -21,7 +23,19 @@ export interface ArchiveMetadataInput {
   receivedAt: string;
   rawSize: number;
   sha256: string;
+  ingestOrigin?: IngestOrigin;
 }
+
+export type ArchivedIngestMetadata = Pick<
+  IngestMessage,
+  | 'envelopeFrom'
+  | 'envelopeTo'
+  | 'messageId'
+  | 'receivedAt'
+  | 'rawSize'
+  | 'sha256'
+  | 'ingestOrigin'
+>;
 
 export interface ArchiveBucket {
   put(
@@ -47,6 +61,7 @@ export interface ArchiveRawInput extends Omit<ArchiveKeyInput, 'extension'> {
   envelopeTo: string;
   messageId: string | null;
   rawSize: number;
+  ingestOrigin?: IngestOrigin;
   keyGenerator: (input: ArchiveKeyInput) => string;
   fixedLengthStreamFactory?: FixedLengthStreamFactory;
 }
@@ -90,14 +105,51 @@ export function createArchiveMetadata({
   receivedAt,
   rawSize,
   sha256,
+  ingestOrigin = 'smtp',
 }: ArchiveMetadataInput): Record<string, string> {
   return {
     'envelope-from': envelopeFrom,
     'envelope-to': envelopeTo,
+    'ingest-origin': ingestOrigin,
     'message-id': messageId ?? '',
     'received-at': receivedAt,
     'raw-size': String(rawSize),
     sha256,
+  };
+}
+
+export function decodeArchiveMetadata(
+  metadata: Record<string, string> | undefined,
+): ArchivedIngestMetadata | null {
+  const rawSize = Number(metadata?.['raw-size']);
+  const receivedAt = metadata?.['received-at'];
+  const sha256 = metadata?.sha256;
+  const envelopeFrom = metadata?.['envelope-from'];
+  const envelopeTo = metadata?.['envelope-to'];
+  if (
+    !Number.isSafeInteger(rawSize) ||
+    rawSize < 0 ||
+    receivedAt === undefined ||
+    !Number.isFinite(Date.parse(receivedAt)) ||
+    sha256 === undefined ||
+    !/^[a-f0-9]{64}$/u.test(sha256) ||
+    envelopeFrom === undefined ||
+    envelopeTo === undefined
+  ) {
+    return null;
+  }
+  const messageId = metadata?.['message-id'];
+  return {
+    envelopeFrom,
+    envelopeTo,
+    messageId: messageId === undefined || messageId === '' ? null : messageId,
+    receivedAt,
+    rawSize,
+    sha256,
+    ingestOrigin:
+      metadata?.['ingest-origin'] === 'operator-upload'
+        ? 'operator-upload'
+        : 'smtp',
   };
 }
 
@@ -111,6 +163,7 @@ export async function archiveRaw({
   envelopeTo,
   messageId,
   rawSize,
+  ingestOrigin = 'smtp',
   keyGenerator,
   fixedLengthStreamFactory = createRuntimeFixedLengthStream,
 }: ArchiveRawInput): Promise<ArchivedRaw> {
@@ -153,6 +206,7 @@ export async function archiveRaw({
         receivedAt,
         rawSize,
         sha256,
+        ingestOrigin,
       }),
       onlyIf: { etagDoesNotMatch: '*' },
     });

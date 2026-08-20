@@ -1,0 +1,279 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import { loadRollout, RolloutView } from '../../src/client/rollout.jsx';
+
+const assessment = {
+  policyDomain: 'example.invalid',
+  observationWindow: {
+    observedSince: '2026-08-01T00:00:00.000Z',
+    observedUntil: '2026-08-20T00:00:00.000Z',
+    observedDays: 19,
+    minimumDays: 30,
+    adequate: false,
+    detail:
+      '19 days are available; the 30-day minimum has not been met, so readiness cannot be established.',
+  },
+  currentStage: {
+    kind: 'monitoring',
+    label: 'Monitoring',
+    policy: 'none',
+    effectivePolicy: 'none',
+    mechanism: 'none',
+    pct: null,
+    testing: null,
+    observedAt: '2026-08-20T00:00:00.000Z',
+    enteredAt: '2026-08-01T00:00:00.000Z',
+    daysInStage: 19,
+    isStalled: false,
+  },
+  nextStep: {
+    kind: 'advance-policy',
+    fromPolicy: 'none',
+    targetPolicy: 'quarantine',
+    targetTesting: 'n',
+    recordName: '_dmarc.example.invalid',
+    recordValue: 'v=DMARC1; p=quarantine; t=n',
+    reason:
+      'Move from monitoring to quarantine after the evidence is adequate.',
+    prerequisites: ['Observe at least 30 days of report evidence.'],
+  },
+  nextAction: {
+    kind: 'publish-dns-record',
+    mode: 'dns',
+    recordName: '_dmarc.example.invalid',
+    recordType: 'TXT',
+    recordValue: 'v=DMARC1; p=quarantine; t=n',
+    targetPolicy: 'quarantine',
+    blocked: true,
+    blockedBy: ['observation-window'],
+  },
+  recommendation: 'hold',
+  recommendationDetail:
+    'Hold at monitoring until the observation window is complete.',
+  readiness: {
+    suitableForEnforcement: false,
+    conservative: true,
+    basis: 'Sender inventory is incomplete.',
+    blockers: [],
+  },
+  blockers: [
+    {
+      id: 'observation-window',
+      kind: 'observation-window',
+      severity: 'warn',
+      sourceIp: null,
+      sender: null,
+      messageCount: null,
+      detail: 'The minimum observation window has not been met.',
+      remediation: 'Keep monitoring until 30 days of evidence are available.',
+    },
+  ],
+  senderRemediations: [
+    {
+      rank: 1,
+      blocking: true,
+      sourceIp: '192.0.2.11',
+      sender: 'sender.example.invalid',
+      messageCount: 700,
+      blockerKinds: ['unauthenticated-sender'],
+      decision: 'approved',
+      progress: 'in-progress',
+      availability: 'exact',
+      platform: {
+        platformKey: 'fictional-mail',
+        platformName: 'Fictional Mail',
+        guidanceUrl: 'https://docs.example.invalid/authentication',
+      },
+      exactRecords: [
+        {
+          kind: 'spf-include',
+          recordName: '@',
+          recordType: 'TXT',
+          value: 'include:_spf.example.invalid',
+          instruction:
+            'Add include:_spf.example.invalid to the existing SPF record; do not replace other authorised mechanisms.',
+          provenance: 'versioned-platform-spf',
+          observedAt: '2026-08-20T00:00:00.000Z',
+        },
+      ],
+      detail: 'Exact remediation is available from stored evidence.',
+    },
+  ],
+  impacts: [
+    {
+      targetPolicy: 'quarantine',
+      evidenceState: 'unavailable',
+      observedMessages: 0,
+      evaluatedMessages: 0,
+      failedMessages: 0,
+      unknownMessages: 0,
+      affectedMessages: null,
+      affectedSenders: [],
+      detail:
+        'No real aggregate-report rows were available; impact is unavailable, not zero.',
+    },
+    {
+      targetPolicy: 'reject',
+      evidenceState: 'unavailable',
+      observedMessages: 0,
+      evaluatedMessages: 0,
+      failedMessages: 0,
+      unknownMessages: 0,
+      affectedMessages: null,
+      affectedSenders: [],
+      detail:
+        'No real aggregate-report rows were available; impact is unavailable, not zero.',
+    },
+  ],
+  warnings: [],
+};
+
+describe('rollout client surface', () => {
+  it('loads only the frozen rollout assessment envelope', async () => {
+    const request = async (path) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        data: { assessments: [assessment] },
+      }),
+      path,
+    });
+
+    await expect(loadRollout(request)).resolves.toEqual([assessment]);
+  });
+
+  it('rejects a response that could turn unavailable impact into zero', async () => {
+    const request = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        data: {
+          assessments: [
+            {
+              ...assessment,
+              impacts: [
+                {
+                  ...assessment.impacts[0],
+                  evidenceState: 'unavailable',
+                  affectedMessages: 0,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    });
+
+    await expect(loadRollout(request)).rejects.toThrow(
+      'The rollout response was invalid.',
+    );
+  });
+
+  it('rejects sender remediation that is not volume-ranked', async () => {
+    const request = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'ok',
+        data: {
+          assessments: [
+            {
+              ...assessment,
+              senderRemediations: [
+                {
+                  ...assessment.senderRemediations[0],
+                  rank: 1,
+                  messageCount: 25,
+                },
+                {
+                  ...assessment.senderRemediations[0],
+                  rank: 2,
+                  sourceIp: '192.0.2.12',
+                  messageCount: 700,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    });
+
+    await expect(loadRollout(request)).rejects.toThrow(
+      'The rollout response was invalid.',
+    );
+  });
+
+  it('renders a conservative hold without presenting missing evidence as zero', () => {
+    const markup = renderToStaticMarkup(
+      createElement(RolloutView, { assessments: [assessment] }),
+    );
+
+    expect(markup).toContain('Rollout &amp; enforcement');
+    expect(markup).toContain('Not yet · 1 blocker');
+    expect(markup).toContain('19 of 30 minimum days observed');
+    expect(markup).toContain('Impact unavailable');
+    expect(markup).toContain('unavailable, not zero');
+    expect(markup).toContain('Observe at least 30 days');
+    expect(markup).toContain('v=DMARC1; p=quarantine; t=n');
+    expect(markup).not.toContain('Advance policy');
+  });
+
+  it('renders volume-ranked exact remediation with platform guidance', () => {
+    const markup = renderToStaticMarkup(
+      createElement(RolloutView, { assessments: [assessment] }),
+    );
+
+    expect(markup).toContain('Blocking sender remediation');
+    expect(markup).toContain('Priority 1');
+    expect(markup).toContain('700 messages');
+    expect(markup).toContain('In progress');
+    expect(markup).toContain('include:_spf.example.invalid');
+    expect(markup).toContain('Authentication setup for Fictional Mail');
+    expect(markup).toContain(
+      'href="https://docs.example.invalid/authentication"',
+    );
+  });
+
+  it('renders unavailable guidance and an illegitimate dismissal as distinct progress', () => {
+    const unavailable = {
+      ...assessment.senderRemediations[0],
+      decision: 'unreviewed',
+      progress: 'needs-review',
+      availability: 'unavailable',
+      platform: null,
+      exactRecords: [],
+      detail: 'The exact record is unavailable from stored evidence.',
+    };
+    const dismissed = {
+      ...unavailable,
+      rank: null,
+      blocking: false,
+      sourceIp: '192.0.2.12',
+      sender: 'unwanted.example.invalid',
+      messageCount: 25,
+      blockerKinds: [],
+      decision: 'unauthorized',
+      progress: 'dismissed-illegitimate',
+      detail:
+        'The durable source decision records this sender as unauthorized.',
+    };
+    const markup = renderToStaticMarkup(
+      createElement(RolloutView, {
+        assessments: [
+          { ...assessment, senderRemediations: [unavailable, dismissed] },
+        ],
+      }),
+    );
+
+    expect(markup).toContain('Exact SPF or DKIM record unavailable');
+    expect(markup).toContain('Dismissed as illegitimate');
+    expect(markup).toContain(
+      'dismissed from remediation, not counted as fixed',
+    );
+    expect(markup).toContain('href="/sources/192.0.2.12"');
+  });
+});

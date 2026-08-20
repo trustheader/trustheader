@@ -77,6 +77,8 @@ export function createD1OverviewRepository(options: {
            AND report.tenant_id = ?
            AND report.period_end >= ?
            AND report.period_start < ?
+           AND (report.authenticity_effective_disposition IS NULL
+             OR report.authenticity_effective_disposition = 'include')
          GROUP BY
            row.tenant_id, row.source_ip,
            row.dkim_evaluated, row.spf_evaluated

@@ -2,9 +2,15 @@ import type {
   ParsedAggregateReport,
   ParsedFailureReport,
 } from '../ingest/parse';
+import {
+  assessReportAuthenticityFromHistory,
+  type CurrentAuthenticityReport,
+} from '../ingest/authenticity-history';
+import type { TrustedAuthenticationEvidence } from '../ingest/authenticity-provenance';
 import { MalformedInput } from '../shared/errors';
 import type { ParseWarning, SchemaGeneration } from '../shared/types';
 import type { RollupPoint } from './analytics';
+import { loadAuthenticityBaseline } from './report-authenticity';
 
 export interface AggregateReportInput {
   readonly tenantId: string;
@@ -14,6 +20,9 @@ export interface AggregateReportInput {
   readonly rawSize: number;
   readonly sha256: string;
   readonly envelopeFrom: string;
+  readonly authenticationEvidence?: TrustedAuthenticationEvidence;
+  readonly resolveAuthenticationEvidence?: () => Promise<TrustedAuthenticationEvidence>;
+  readonly authenticityAssessedAt?: string;
   readonly warnings: readonly ParseWarning[];
   readonly report: ParsedAggregateReport;
 }
@@ -41,6 +50,7 @@ export interface SqlCommand {
 
 export interface ReportDatabase {
   first<T>(command: SqlCommand): Promise<T | null>;
+  all?<T>(command: SqlCommand): Promise<readonly T[]>;
   batch(commands: readonly SqlCommand[]): Promise<void>;
 }
 
@@ -51,6 +61,13 @@ export function createD1ReportDatabase(db: D1Database): ReportDatabase {
         .prepare(command.sql)
         .bind(...command.params)
         .first<T>();
+    },
+    async all<T>(command: SqlCommand): Promise<readonly T[]> {
+      const result = await db
+        .prepare(command.sql)
+        .bind(...command.params)
+        .all<T>();
+      return result.results;
     },
     async batch(commands: readonly SqlCommand[]): Promise<void> {
       await db.batch(
@@ -88,8 +105,22 @@ const insertReportSql = `
     id, tenant_id, report_type, reporter_org, reporter_email,
     external_report_id, policy_domain, discovery_method, period_start, period_end, r2_key,
     schema_generation, received_at, record_count, raw_size, sha256,
-    authenticity_envelope_from
-  ) VALUES (?, ?, 'dmarc-aggregate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    authenticity_envelope_from, authenticity_spf_aligned,
+    authenticity_dkim_aligned, authenticity_assessed_at, authenticity_detail,
+    authenticity_provenance_source, authenticity_provenance_observed_at,
+    authenticity_source_event_id, authenticity_confidence_score,
+    authenticity_flagged, authenticity_excluded_by_default,
+    authenticity_effective_disposition
+  ) VALUES (
+    ?, ?, 'dmarc-aggregate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  )
+`;
+
+const insertAuthenticityReasonSql = `
+  INSERT INTO report_authenticity_reason (
+    tenant_id, report_id, reason_index, code, signal, detail
+  ) VALUES (?, ?, ?, ?, ?, ?)
 `;
 
 const insertWarningSql = `
@@ -263,6 +294,41 @@ export async function writeAggregateReport(
   const nextId = options.idGenerator ?? generateIntegerId;
   const reportId = nextId();
   const rollups: RollupPoint[] = [];
+  const authenticationEvidence =
+    input.authenticationEvidence ??
+    (await input.resolveAuthenticationEvidence?.()) ??
+    unavailableAuthenticationEvidence();
+  const currentAuthenticity: CurrentAuthenticityReport = {
+    reportType: 'dmarc-aggregate',
+    reporterEmail: fields.reporterEmail,
+    externalReportId: fields.externalReportId,
+    policyDomain: fields.policyDomain,
+    envelopeFrom: input.envelopeFrom,
+    periodStart: fields.periodStart,
+    periodEnd: fields.periodEnd,
+    receivedAt: input.receivedAt,
+    volume: input.report.records.reduce(
+      (total, record) => total + (record.row.count ?? 0),
+      0,
+    ),
+    authenticationEvidence,
+  };
+  const history = await loadAuthenticityBaseline(
+    db,
+    input.tenantId,
+    currentAuthenticity,
+  );
+  const historyAssessment = assessReportAuthenticityFromHistory(
+    currentAuthenticity,
+    history,
+  );
+  const assessment = assessmentWithProvenanceReason(
+    historyAssessment.assessment,
+    authenticationEvidence,
+  );
+  const effectiveDisposition = assessment.excludeFromAnalyticsByDefault
+    ? 'exclude'
+    : 'include';
   const statements: SqlCommand[] = [
     {
       sql: insertReportSql,
@@ -283,9 +349,37 @@ export async function writeAggregateReport(
         input.rawSize,
         input.sha256,
         input.envelopeFrom,
+        authenticationEvidence.spfAligned,
+        authenticationEvidence.dkimAligned,
+        input.authenticityAssessedAt ?? input.receivedAt,
+        assessment.limitation,
+        authenticationEvidence.provenance?.source ?? null,
+        authenticationEvidence.provenance?.observedAt ?? null,
+        authenticationEvidence.provenance?.sourceEventId ?? null,
+        assessment.confidenceScore,
+        assessment.flagged ? 1 : 0,
+        assessment.excludeFromAnalyticsByDefault ? 1 : 0,
+        effectiveDisposition,
       ],
     },
   ];
+
+  for (const [
+    reasonIndex,
+    authenticityReason,
+  ] of assessment.reasons.entries()) {
+    statements.push({
+      sql: insertAuthenticityReasonSql,
+      params: [
+        input.tenantId,
+        reportId,
+        reasonIndex,
+        authenticityReason.code,
+        authenticityReason.signal,
+        authenticityReason.detail,
+      ],
+    });
+  }
 
   for (const [warningIndex, warning] of input.warnings.entries()) {
     statements.push({
@@ -387,8 +481,62 @@ export async function writeAggregateReport(
     status: 'stored',
     reportId,
     detailRowCount: input.report.records.length,
-    rollups,
+    rollups: effectiveDisposition === 'exclude' ? [] : rollups,
   };
+}
+
+function unavailableAuthenticationEvidence(): TrustedAuthenticationEvidence {
+  return {
+    provenance: null,
+    senderAuthentication: 'unknown',
+    spfAligned: null,
+    dkimAligned: null,
+    reasonCode: 'email-routing-activity-unavailable',
+  };
+}
+
+function assessmentWithProvenanceReason(
+  assessment: ReturnType<
+    typeof assessReportAuthenticityFromHistory
+  >['assessment'],
+  evidence: TrustedAuthenticationEvidence,
+): ReturnType<typeof assessReportAuthenticityFromHistory>['assessment'] {
+  if (
+    evidence.senderAuthentication !== 'unknown' ||
+    evidence.reasonCode === 'email-routing-activity-matched'
+  ) {
+    return assessment;
+  }
+  const [senderReason, ...remainingReasons] = assessment.reasons;
+  if (senderReason === undefined) return assessment;
+  return {
+    ...assessment,
+    reasons: [
+      {
+        ...senderReason,
+        code: evidence.reasonCode,
+        detail: provenanceReasonDetail(evidence.reasonCode),
+      },
+      ...remainingReasons,
+    ],
+  };
+}
+
+function provenanceReasonDetail(
+  code: TrustedAuthenticationEvidence['reasonCode'],
+): string {
+  switch (code) {
+    case 'email-routing-activity-absent':
+      return 'No exact platform activity match was available for the received envelope.';
+    case 'email-routing-activity-ambiguous':
+      return 'More than one platform activity record matched the received envelope.';
+    case 'email-routing-activity-unavailable':
+      return 'The trusted platform activity source remained unavailable after retry exhaustion.';
+    case 'operator-upload':
+      return 'The report was uploaded by an operator, so message authentication is unavailable.';
+    case 'email-routing-activity-matched':
+      return 'The trusted platform activity record did not contain a mechanism result.';
+  }
 }
 
 function validateEvidenceInput(input: AggregateReportInput): void {

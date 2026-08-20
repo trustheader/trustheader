@@ -4,6 +4,7 @@ export interface ChannelRateLimit {
 }
 
 export interface ChannelRateLimiter {
+  readonly windowMs: number;
   allow(key: string, nowMs: number): boolean;
 }
 
@@ -19,6 +20,7 @@ export function createChannelRateLimiter(
   validateRateLimit(configured);
   const windows = new Map<string, { startedAt: number; count: number }>();
   return {
+    windowMs: configured.windowMs,
     allow(key, nowMs) {
       const current = windows.get(key);
       if (

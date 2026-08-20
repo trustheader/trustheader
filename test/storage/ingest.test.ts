@@ -79,6 +79,7 @@ it('archives the hostile email stream before enqueueing its pointer-only message
       messageId: '<message@example.invalid>',
       receivedAt: '2026-08-17T12:34:56.000Z',
       rawSize: 3,
+      ingestOrigin: 'smtp',
       sha256:
         'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     },

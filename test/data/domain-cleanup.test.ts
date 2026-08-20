@@ -9,7 +9,13 @@ import {
 
 describe('domain authorization cleanup store', () => {
   it('removes the domain and durably upserts a pending cleanup candidate in one batch', async () => {
-    const batch = vi.fn(() => Promise.resolve([{ meta: { changes: 1 } }]));
+    const batch = vi.fn(() =>
+      Promise.resolve([
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+      ]),
+    );
     const statement = {
       bind: vi.fn(() => statement),
       all: vi.fn(),
@@ -31,7 +37,7 @@ describe('domain authorization cleanup store', () => {
       }),
     ).resolves.toBe(true);
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls.flat()[0]).toHaveLength(2);
+    expect(batch.mock.calls.flat()[0]).toHaveLength(3);
   });
 
   it('binds the tenant before cleanup status fields when marking a candidate complete', async () => {

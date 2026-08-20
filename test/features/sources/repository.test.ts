@@ -294,7 +294,12 @@ describe('tenant-first source drilldown repository', () => {
     });
     expect(captures[0]?.params).toEqual(['tenant-a']);
     expect(captures[0]?.sql).toContain('source.tenant_id = ?');
-    expect(captures[0]?.sql).toContain('SUM(row.count)');
+    expect(captures[0]?.sql).toContain(
+      'SUM(CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END)',
+    );
+    expect(captures[0]?.sql).toContain(
+      "report.authenticity_effective_disposition = 'include'",
+    );
   });
 
   it('bounds the tenant inventory at 100 sources and reports truncation', async () => {
