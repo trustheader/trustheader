@@ -50,11 +50,13 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
       expect(response).not.toBeNull();
       expect(response?.ok()).toBe(true);
 
+      const screen = page.locator(`[data-screen="${surface.screen}"]`);
+      await expect(screen).toBeVisible();
       await expect(
-        page.locator(`[data-screen="${surface.screen}"]`),
-      ).toBeVisible();
-      await expect(
-        page.getByRole('heading', { name: surface.heading, exact: true }),
+        (surface.screen === 'domains'
+          ? screen.locator('.page-heading')
+          : screen
+        ).getByRole('heading', { name: surface.heading, exact: true }),
       ).toBeVisible();
       await expectNoHorizontalPageOverflow(page);
     }
@@ -68,8 +70,13 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
     const sourceRows = inventory.locator('[role="listitem"]');
     const sourceLinks = inventory.locator('a[href^="/sources/"]');
 
+    await expect
+      .poll(async () => {
+        const rowCount = await sourceRows.count();
+        return rowCount > 0 && (await sourceLinks.count()) === rowCount;
+      })
+      .toBe(true);
     const rowCount = await sourceRows.count();
-    expect(rowCount).toBeGreaterThan(0);
     expect(await sourceLinks.count()).toBe(rowCount);
 
     const firstSource = sourceLinks.first();
@@ -77,13 +84,22 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
     expect(standaloneHref).toMatch(/^\/sources\/[^/]+$/u);
 
     const allowsModifiedClick = await firstSource.evaluate((element) => {
+      let applicationPreventedDefault = true;
+      /** @param {MouseEvent} event */
+      const suppressNavigation = (event) => {
+        applicationPreventedDefault = event.defaultPrevented;
+        event.preventDefault();
+      };
+      globalThis.document.addEventListener('click', suppressNavigation, {
+        once: true,
+      });
       const event = new globalThis.MouseEvent('click', {
         bubbles: true,
         cancelable: true,
         ctrlKey: true,
       });
       element.dispatchEvent(event);
-      return !event.defaultPrevented;
+      return !applicationPreventedDefault;
     });
     expect(allowsModifiedClick).toBe(true);
 
