@@ -4,14 +4,28 @@ import { defineConfig } from 'vite';
 
 export default defineConfig(({ mode }) => ({
   build: {
+    // The echarts vendor chunk is ~520 kB raw / ~176 kB gzipped and is loaded
+    // only by chart-bearing routes; the entry chunk is ~200 kB. That vendor
+    // chunk is expected, not a regression, and the default 500 kB warning fires
+    // on it every build. A standing warning is what motivated splitting the
+    // package by size, which shipped a broken dashboard. Raise the limit so the
+    // warning still means something, rather than silencing it per-chunk.
+    chunkSizeWarningLimit: 600,
     rolldownOptions: {
       output: {
         codeSplitting: {
           groups: [
             {
+              // Keep echarts in ONE chunk. It is a single package whose modules
+              // extend each other's classes, so splitting it by size emits chunks
+              // that reference a class before its defining chunk has executed.
+              // The deployed 17-way split failed at runtime with a minified
+              // "TypeError: p is not a constructor" and no chart ever mounted,
+              // while every asset still returned 200 — so nothing but a browser
+              // catches it. Isolating the package from app code is the win here;
+              // subdividing the package is not. Do not reintroduce maxSize.
               name: 'echarts',
               test: /node_modules[\\/]echarts[\\/]/,
-              maxSize: 250 * 1024,
             },
           ],
         },
