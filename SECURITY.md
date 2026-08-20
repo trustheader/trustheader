@@ -12,13 +12,23 @@ include a proof of concept in a public discussion, or send real report bodies,
 recipient addresses, credentials, tenant identifiers, or production hostnames
 in an initial report.
 
-This repository is currently private and does not yet expose a private
-vulnerability-reporting route to people without repository access. People who
-do have access should create a draft security advisory from the repository's
-Security tab. Before the repository becomes public, the maintainers must enable
-GitHub private vulnerability reporting or publish a monitored encrypted
-security contact; public release is blocked until one of those channels is
-live.
+Report privately to **security@example.invalid**. This mailbox is monitored, and it is the
+correct channel whether or not you have access to this repository. People who do
+have repository access may instead create a draft security advisory from the
+repository's Security tab; both routes reach the same maintainers.
+
+Expect an acknowledgement within three working days. If you have not heard
+anything within that window, assume the message did not arrive and send it
+again rather than treating silence as a decision.
+
+We will tell you whether the report is accepted, what the assessed impact is,
+and when a fix is expected. We will agree disclosure timing with you rather than
+imposing it, and we will credit you unless you ask us not to.
+
+This contact is deliberately a plain address rather than an encrypted-only
+channel, so that a first report is never blocked on key exchange. If you need to
+send something sensitive encrypted, say so in an initial message that contains
+no sensitive detail and we will arrange a channel.
 
 Operators of a deployment must publish their own monitored private-reporting
 channel and, if it uses encrypted email, the corresponding public key and
