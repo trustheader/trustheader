@@ -1,7 +1,8 @@
+import type { Finding } from "../../../shared/types";
 import { narrowAssessmentContext } from "../../context";
 import { defineCheck } from "../../registry";
-import type { Finding } from "../../../shared/types";
 import { analyzeSpf } from "./analyzer";
+import { buildSpfLookupRemediation } from "./remediation";
 
 const checkId = "spf-lookup-count";
 
@@ -36,7 +37,12 @@ export default defineCheck(
           "Lookup counting is not assessable until the SPF record is present and valid.",
         );
       }
-      const detail = `Global lookup tree: ${JSON.stringify(analysis.root)}`;
+      const remediation = buildSpfLookupRemediation(analysis);
+      const detail = [
+        `Global lookup tree: ${JSON.stringify(analysis.root)}`,
+        `Lookup-cost attribution: ${JSON.stringify(remediation.lookupCostAttribution)}.`,
+        `Review-only remediation: ${JSON.stringify(remediation.proposal)}.`,
+      ].join(" ");
       return finding(
         analysis.lookupLimitExceeded || analysis.recursionLoop ? "fail" : "pass",
         `${String(analysis.lookupCount)} lookup term${analysis.lookupCount === 1 ? "" : "s"}`,

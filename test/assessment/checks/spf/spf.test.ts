@@ -8,6 +8,7 @@ import {
 import lookupCountPlugin from "../../../../src/assessment/checks/spf/lookup-count";
 import { parseSpfRecord } from "../../../../src/assessment/checks/spf/parser";
 import recordPlugin from "../../../../src/assessment/checks/spf/record";
+import { buildSpfLookupRemediation } from "../../../../src/assessment/checks/spf/remediation";
 import secondaryLimitsPlugin, {
   exceedsSecondaryLimits,
 } from "../../../../src/assessment/checks/spf/secondary-limits";
@@ -578,6 +579,267 @@ describe("SPF authorization-space analysis", () => {
 
     expect(analysis.likelyFlattened).toBe(true);
     expect(analysis.flatteningDetail).toContain("stale");
+  });
+});
+
+describe("SPF lookup-budget remediation", () => {
+  it("projects a nested include and redirect tree into an attributable, stale flattening proposal", async () => {
+    const analysis = await analyzeSpf(
+      context({
+        "sender.test|TXT": {
+          data: [
+            txt(
+              "v=spf1 include:transactional.sender.test include:marketing.sender.test include:saas.sender.test redirect=baseline.sender.test",
+            ),
+          ],
+        },
+        "transactional.sender.test|TXT": {
+          data: [
+            txt("v=spf1 include:relay.transactional.test include:platform.transactional.test -all"),
+          ],
+        },
+        "marketing.sender.test|TXT": {
+          data: [txt("v=spf1 include:bounce.marketing.test include:delivery.marketing.test -all")],
+        },
+        "saas.sender.test|TXT": {
+          data: [txt("v=spf1 include:automation.saas.test include:billing.saas.test -all")],
+        },
+        "baseline.sender.test|TXT": {
+          data: [txt("v=spf1 include:legacy.baseline.test -all")],
+        },
+        "relay.transactional.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.10 -all")] },
+        "platform.transactional.test|TXT": {
+          data: [txt("v=spf1 ip4:192.0.2.11 -all")],
+        },
+        "bounce.marketing.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.12 -all")] },
+        "delivery.marketing.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.13 -all")] },
+        "automation.saas.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.14 -all")] },
+        "billing.saas.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.15 -all")] },
+        "legacy.baseline.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.16 -all")] },
+      }),
+    );
+
+    const remediation = buildSpfLookupRemediation(analysis);
+
+    expect(analysis.lookupCount).toBe(11);
+    expect(remediation.lookupCostAttribution).toEqual([
+      {
+        term: "include:transactional.sender.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 2,
+        totalLookupTerms: 3,
+      },
+      {
+        term: "include:marketing.sender.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 2,
+        totalLookupTerms: 3,
+      },
+      {
+        term: "include:saas.sender.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 2,
+        totalLookupTerms: 3,
+      },
+      {
+        term: "redirect=baseline.sender.test",
+        kind: "redirect",
+        directLookupTerms: 1,
+        descendantLookupTerms: 1,
+        totalLookupTerms: 2,
+      },
+      {
+        term: "include:relay.transactional.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 0,
+        totalLookupTerms: 1,
+      },
+      {
+        term: "include:platform.transactional.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 0,
+        totalLookupTerms: 1,
+      },
+      {
+        term: "include:bounce.marketing.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 0,
+        totalLookupTerms: 1,
+      },
+      {
+        term: "include:delivery.marketing.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 0,
+        totalLookupTerms: 1,
+      },
+      {
+        term: "include:automation.saas.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 0,
+        totalLookupTerms: 1,
+      },
+      {
+        term: "include:billing.saas.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 0,
+        totalLookupTerms: 1,
+      },
+      {
+        term: "include:legacy.baseline.test",
+        kind: "include",
+        directLookupTerms: 1,
+        descendantLookupTerms: 0,
+        totalLookupTerms: 1,
+      },
+    ]);
+    expect(remediation.proposal).toMatchObject({
+      record:
+        "v=spf1 ip4:192.0.2.10 ip4:192.0.2.11 ip4:192.0.2.12 ip4:192.0.2.13 ip4:192.0.2.14 ip4:192.0.2.15 -all",
+      lookupTerms: 0,
+      safeToPublish: false,
+      droppedObservedSourceIps: [],
+      frozenInfrastructureOwners: [
+        "transactional.sender.test",
+        "marketing.sender.test",
+        "saas.sender.test",
+        "baseline.sender.test",
+      ],
+    });
+    expect(remediation.proposal.changes).toContain(
+      "Replace the reachable include and redirect policy tree with its currently resolved literal address space.",
+    );
+    expect(remediation.proposal.changes).toContain(
+      "Remove redirect=baseline.sender.test, which currently consumes 2 lookup terms including descendants.",
+    );
+    expect(remediation.proposal.stoppedAuthorization).toContain(
+      "Future address-space changes under transactional.sender.test stop being authorised until this record is refreshed.",
+    );
+    expect(remediation.proposal.stoppedAuthorization).toContain(
+      "Authorization supplied by include:legacy.baseline.test was not enumerated after the lookup budget was exceeded and is absent from this draft.",
+    );
+    expect(remediation.proposal.stalenessRisk).toContain("frozen");
+  });
+
+  it("refuses a safe label when a report-observed active source is outside the proposal", async () => {
+    const analysis = await analyzeSpf(
+      context(
+        {
+          "sender.test|TXT": {
+            data: [
+              txt(
+                "v=spf1 include:one.sender.test include:two.sender.test include:three.sender.test include:four.sender.test include:five.sender.test include:six.sender.test include:seven.sender.test include:eight.sender.test include:nine.sender.test include:ten.sender.test include:eleven.sender.test -all",
+              ),
+            ],
+          },
+          ...Object.fromEntries(
+            Array.from({ length: 11 }, (_, index) => [
+              `${
+                [
+                  "one",
+                  "two",
+                  "three",
+                  "four",
+                  "five",
+                  "six",
+                  "seven",
+                  "eight",
+                  "nine",
+                  "ten",
+                  "eleven",
+                ][index]
+              }.sender.test|TXT`,
+              { data: [txt(`v=spf1 ip4:192.0.2.${String(index + 1)} -all`)] },
+            ]),
+          ),
+        },
+        { observedSourceIps: ["203.0.113.99"] },
+      ),
+    );
+
+    const remediation = buildSpfLookupRemediation(analysis);
+
+    expect(remediation.proposal.safeToPublish).toBe(false);
+    expect(remediation.proposal.droppedObservedSourceIps).toEqual(["203.0.113.99"]);
+    expect(remediation.proposal.safetyReasons).toContain(
+      "Observed active source 203.0.113.99 is not retained by the proposed record.",
+    );
+  });
+
+  it("does not describe frozen or stopped authorization when no record can be proposed", async () => {
+    const names = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    const analysis = await analyzeSpf(
+      context({
+        "sender.test|TXT": {
+          data: [
+            txt(
+              `v=spf1 exists:%{i}.auth.sender.test ${names.map((name) => `include:${name}.sender.test`).join(" ")} -all`,
+            ),
+          ],
+        },
+        ...Object.fromEntries(
+          names.map((name, index) => [
+            `${name}.sender.test|TXT`,
+            { data: [txt(`v=spf1 ip4:192.0.2.${String(index + 1)} -all`)] },
+          ]),
+        ),
+      }),
+    );
+
+    const remediation = buildSpfLookupRemediation(analysis);
+
+    expect(analysis.lookupLimitExceeded).toBe(true);
+    expect(remediation.proposal.record).toBeNull();
+    expect(remediation.proposal.frozenInfrastructureOwners).toEqual([]);
+    expect(remediation.proposal.stoppedAuthorization).toEqual([]);
+    expect(remediation.proposal.stalenessRisk).toBeNull();
+    expect(remediation.proposal.safetyReasons).toContain(
+      "Cannot prove a complete literal replacement while these terms remain non-enumerable: exists:%{i}.auth.sender.test.",
+    );
+  });
+
+  it("exposes the review-only proposal through the existing lookup-count finding", async () => {
+    const names = [
+      "one",
+      "two",
+      "three",
+      "four",
+      "five",
+      "six",
+      "seven",
+      "eight",
+      "nine",
+      "ten",
+      "eleven",
+    ];
+    const finding = await lookupCountPlugin.check.run(
+      context({
+        "sender.test|TXT": {
+          data: [
+            txt(`v=spf1 ${names.map((name) => `include:${name}.sender.test`).join(" ")} -all`),
+          ],
+        },
+        ...Object.fromEntries(
+          names.map((name, index) => [
+            `${name}.sender.test|TXT`,
+            { data: [txt(`v=spf1 ip4:192.0.2.${String(index + 1)} -all`)] },
+          ]),
+        ),
+      }),
+    );
+
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("Lookup-cost attribution:");
+    expect(finding.detail).toContain("Review-only remediation:");
+    expect(finding.detail).toContain('"lookupTerms":0');
   });
 });
 

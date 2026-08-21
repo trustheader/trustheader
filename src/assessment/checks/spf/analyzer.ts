@@ -1,13 +1,13 @@
-import type { AssessmentExecutionContext } from "../../context";
 import type { DnsResponse, RecordType, Resolver } from "../../../shared/resolver";
+import type { AssessmentExecutionContext } from "../../context";
+import { decodeTxtPresentation } from "../txt";
 import {
+  type ParsedSpfRecord,
   parseIpv4,
   parseIpv6,
   parseSpfRecord,
-  type ParsedSpfRecord,
   type SpfMechanism,
 } from "./parser";
-import { decodeTxtPresentation } from "../txt";
 
 export type SpfAssessmentContext = Pick<
   AssessmentExecutionContext,
@@ -50,6 +50,7 @@ export type SpfPolicyStrength = "critical" | "gap" | "softfail" | "fail";
 
 export interface SpfAnalysis {
   readonly domain: string;
+  readonly observedSourceIps: readonly string[];
   readonly recordState: SpfRecordState;
   readonly recordError: string | null;
   readonly legacySpfRr: boolean;
@@ -65,6 +66,11 @@ export interface SpfAnalysis {
   readonly policyStrength: SpfPolicyStrength | null;
   readonly authorizedIpv4Addresses: string;
   readonly authorizedIpv6Addresses: string;
+  /** Current DNS-derived literal terms suitable for a review-only flattening draft. */
+  readonly enumeratedIpv4Terms: readonly string[];
+  readonly enumeratedIpv6Terms: readonly string[];
+  /** Report-observed source IPs retained by those literal terms at analysis time. */
+  readonly enumeratedObservedSourceIps: readonly string[];
   readonly overBroadPrefixes: readonly OverBroadPrefix[];
   readonly dynamicAuthorization: boolean;
   readonly hasMacro: boolean;
@@ -89,6 +95,8 @@ interface MutableAnalysis {
   overBroadPrefixes: OverBroadPrefix[];
   ipv4Ranges: AddressRange[];
   ipv6Ranges: AddressRange[];
+  enumeratedIpv4Ranges: AddressRange[];
+  enumeratedIpv6Ranges: AddressRange[];
 }
 
 interface AddressRange {
@@ -125,6 +133,8 @@ export async function analyzeSpf(context: SpfAssessmentContext): Promise<SpfAnal
     overBroadPrefixes: [],
     ipv4Ranges: [],
     ipv6Ranges: [],
+    enumeratedIpv4Ranges: [],
+    enumeratedIpv6Ranges: [],
   };
   const domain = normalizeDomain(context.domain);
   const loaded = await loadRecord(context.resolver, domain);
@@ -149,6 +159,7 @@ export async function analyzeSpf(context: SpfAssessmentContext): Promise<SpfAnal
 
   return Object.freeze({
     domain,
+    observedSourceIps: Object.freeze([...new Set(context.observedSourceIps ?? [])]),
     recordState: loaded.state,
     recordError: loaded.error,
     legacySpfRr: state.legacySpfRr,
@@ -164,6 +175,13 @@ export async function analyzeSpf(context: SpfAssessmentContext): Promise<SpfAnal
     policyStrength,
     authorizedIpv4Addresses: unionSize(state.ipv4Ranges).toString(),
     authorizedIpv6Addresses: unionSize(state.ipv6Ranges).toString(),
+    enumeratedIpv4Terms: Object.freeze(formatRanges(state.enumeratedIpv4Ranges, "ip4")),
+    enumeratedIpv6Terms: Object.freeze(formatRanges(state.enumeratedIpv6Ranges, "ip6")),
+    enumeratedObservedSourceIps: Object.freeze(
+      [...new Set(context.observedSourceIps ?? [])].filter((sourceIp) =>
+        isCoveredByRanges(sourceIp, state.enumeratedIpv4Ranges, state.enumeratedIpv6Ranges),
+      ),
+    ),
     overBroadPrefixes: Object.freeze(state.overBroadPrefixes),
     dynamicAuthorization: state.dynamicAuthorization,
     hasMacro: state.hasMacro,
@@ -493,12 +511,14 @@ function addLiteralNetwork(
     const address = parseIpv4(mechanism.network);
     if (address !== undefined) {
       addRange(state.ipv4Ranges, BigInt(address), 32, mechanism.cidr4 ?? 32);
+      addRange(state.enumeratedIpv4Ranges, BigInt(address), 32, mechanism.cidr4 ?? 32);
       flagBroad(mechanism, 32, mechanism.cidr4 ?? 32, state);
     }
   } else if (mechanism.kind === "ip6") {
     const address = ipv6ToBigInt(mechanism.network);
     if (address !== undefined) {
       addRange(state.ipv6Ranges, address, 128, mechanism.cidr6 ?? 128);
+      addRange(state.enumeratedIpv6Ranges, address, 128, mechanism.cidr6 ?? 128);
       flagBroad(mechanism, 128, mechanism.cidr6 ?? 128, state);
     }
   }
@@ -513,11 +533,17 @@ function addResolvedAddresses(
   const cidr6 = mechanism.cidr6 ?? 128;
   for (const address of addresses.ipv4) {
     const parsed = parseIpv4(address);
-    if (parsed !== undefined) addRange(state.ipv4Ranges, BigInt(parsed), 32, cidr4);
+    if (parsed !== undefined) {
+      addRange(state.ipv4Ranges, BigInt(parsed), 32, cidr4);
+      addRange(state.enumeratedIpv4Ranges, BigInt(parsed), 32, cidr4);
+    }
   }
   for (const address of addresses.ipv6) {
     const parsed = ipv6ToBigInt(address);
-    if (parsed !== undefined) addRange(state.ipv6Ranges, parsed, 128, cidr6);
+    if (parsed !== undefined) {
+      addRange(state.ipv6Ranges, parsed, 128, cidr6);
+      addRange(state.enumeratedIpv6Ranges, parsed, 128, cidr6);
+    }
   }
   if (addresses.ipv4.length > 0) flagBroad(mechanism, 32, cidr4, state);
   if (addresses.ipv6.length > 0) flagBroad(mechanism, 128, cidr6, state);
@@ -759,6 +785,63 @@ function addRange(ranges: AddressRange[], address: bigint, bits: 32 | 128, prefi
   const size = 1n << hostBits;
   const first = (address / size) * size;
   ranges.push({ first, last: first + size - 1n });
+}
+
+function formatRanges(ranges: readonly AddressRange[], kind: "ip4" | "ip6"): string[] {
+  const bits = kind === "ip4" ? 32 : 128;
+  const unique = new Map<string, AddressRange>();
+  for (const range of ranges) {
+    const size = range.last - range.first + 1n;
+    const prefix = bits - (size.toString(2).length - 1);
+    const value = `${range.first.toString()}/${String(prefix)}`;
+    unique.set(value, range);
+  }
+
+  const ordered = [...unique.values()].sort((left, right) =>
+    left.first < right.first
+      ? -1
+      : left.first > right.first
+        ? 1
+        : left.last > right.last
+          ? -1
+          : left.last < right.last
+            ? 1
+            : 0,
+  );
+  const retained = ordered.filter(
+    (range, index) => !ordered.slice(0, index).some((prior) => prior.last >= range.last),
+  );
+  return retained.map((range) => {
+    const size = range.last - range.first + 1n;
+    const prefix = bits - (size.toString(2).length - 1);
+    const address = kind === "ip4" ? ipv4FromBigInt(range.first) : ipv6FromBigInt(range.first);
+    const suffix = prefix === bits ? "" : `/${String(prefix)}`;
+    return `${kind}:${address}${suffix}`;
+  });
+}
+
+function isCoveredByRanges(
+  sourceIp: string,
+  ipv4Ranges: readonly AddressRange[],
+  ipv6Ranges: readonly AddressRange[],
+): boolean {
+  const ipv4 = parseIpv4(sourceIp);
+  if (ipv4 !== undefined) {
+    return ipv4Ranges.some((range) => range.first <= BigInt(ipv4) && BigInt(ipv4) <= range.last);
+  }
+  const ipv6 = ipv6ToBigInt(sourceIp);
+  return (
+    ipv6 !== undefined && ipv6Ranges.some((range) => range.first <= ipv6 && ipv6 <= range.last)
+  );
+}
+
+function ipv4FromBigInt(value: bigint): string {
+  return [24n, 16n, 8n, 0n].map((shift) => ((value >> shift) & 255n).toString()).join(".");
+}
+
+function ipv6FromBigInt(value: bigint): string {
+  const hex = value.toString(16).padStart(32, "0");
+  return Array.from({ length: 8 }, (_, index) => hex.slice(index * 4, index * 4 + 4)).join(":");
 }
 
 function unionSize(ranges: readonly AddressRange[]): bigint {
