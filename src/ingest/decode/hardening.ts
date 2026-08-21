@@ -1,5 +1,5 @@
-import { decodeUtf8 } from './bytes';
-import { DecodeError } from './errors';
+import { decodeUtf8 } from "./bytes";
+import { DecodeError } from "./errors";
 
 /**
  * Reject DTD declarations before handing bytes to any XML parser. This is a
@@ -10,32 +10,26 @@ export function assertNoDoctypeOrEntity(source: Uint8Array): void {
   const text = decodeUtf8(source);
   if (/<!(?:DOCTYPE|ENTITY)\b/iu.test(text)) {
     throw new DecodeError(
-      'XML DOCTYPE and ENTITY declarations are not accepted',
-      'doctype-or-entity',
+      "XML DOCTYPE and ENTITY declarations are not accepted",
+      "doctype-or-entity",
     );
   }
 }
 
-export function assertDecompressedSize(
-  actualBytes: number,
-  maxDecompressedBytes: number,
-): void {
+export function assertDecompressedSize(actualBytes: number, maxDecompressedBytes: number): void {
   if (actualBytes > maxDecompressedBytes) {
     throw new DecodeError(
       `decompressed output exceeds ${String(maxDecompressedBytes)} bytes`,
-      'decompressed-size-exceeded',
+      "decompressed-size-exceeded",
     );
   }
 }
 
-export function assertContainerDepth(
-  currentDepth: number,
-  maxContainerDepth: number,
-): void {
+export function assertContainerDepth(currentDepth: number, maxContainerDepth: number): void {
   if (currentDepth >= maxContainerDepth) {
     throw new DecodeError(
       `container nesting exceeds ${String(maxContainerDepth)} levels`,
-      'container-depth-exceeded',
+      "container-depth-exceeded",
     );
   }
 }

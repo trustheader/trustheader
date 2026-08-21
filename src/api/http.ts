@@ -1,30 +1,27 @@
-import {
-  AccessConfigurationError,
-  AccessTokenMissingError,
-} from '../security/access';
+import { AccessConfigurationError, AccessTokenMissingError } from "../security/access";
 
-export const API_VERSION = 'v1' as const;
+export const API_VERSION = "v1" as const;
 
 export type ApiErrorCode =
-  | 'authentication-required'
-  | 'access-denied'
-  | 'rate-limit-exceeded'
-  | 'configuration-error'
-  | 'invalid-request'
-  | 'method-not-allowed'
-  | 'route-not-found'
-  | 'resource-not-found'
-  | 'internal-error';
+  | "authentication-required"
+  | "access-denied"
+  | "rate-limit-exceeded"
+  | "configuration-error"
+  | "invalid-request"
+  | "method-not-allowed"
+  | "route-not-found"
+  | "resource-not-found"
+  | "internal-error";
 
 export interface ApiSuccess<T> {
   readonly apiVersion: typeof API_VERSION;
-  readonly status: 'ok';
+  readonly status: "ok";
   readonly data: T;
 }
 
 export interface ApiError {
   readonly apiVersion: typeof API_VERSION;
-  readonly status: 'error';
+  readonly status: "error";
   readonly error: {
     readonly code: ApiErrorCode;
     readonly message: string;
@@ -32,14 +29,14 @@ export interface ApiError {
 }
 
 const baseHeaders = {
-  'cache-control': 'no-store',
-  'content-type': 'application/json; charset=utf-8',
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=utf-8",
 } as const;
 
 export function apiSuccess(data: unknown, status = 200): Response {
   const body: ApiSuccess<unknown> = {
     apiVersion: API_VERSION,
-    status: 'ok',
+    status: "ok",
     data,
   };
   return new Response(JSON.stringify(body), {
@@ -63,7 +60,7 @@ export function apiError(
 
   const body: ApiError = {
     apiVersion: API_VERSION,
-    status: 'error',
+    status: "error",
     error: { code, message },
   };
   return new Response(JSON.stringify(body), { status, headers });
@@ -75,12 +72,12 @@ export function apiError(
  */
 export function apiAccessErrorResponse(error: unknown): Response {
   if (error instanceof AccessConfigurationError) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
   if (error instanceof AccessTokenMissingError) {
-    return apiError(401, 'authentication-required', 'Access denied');
+    return apiError(401, "authentication-required", "Access denied");
   }
-  return apiError(403, 'access-denied', 'Access denied');
+  return apiError(403, "access-denied", "Access denied");
 }
 
 /**
@@ -94,7 +91,7 @@ export function apiAccessErrorResponse(error: unknown): Response {
  */
 export function hasRequestBody(request: Request): boolean {
   if (request.body === null) return false;
-  const declaredLength = request.headers.get('content-length');
+  const declaredLength = request.headers.get("content-length");
   if (declaredLength !== null) return Number(declaredLength) > 0;
-  return request.headers.get('transfer-encoding') !== null;
+  return request.headers.get("transfer-encoding") !== null;
 }

@@ -1,6 +1,6 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
 
 import {
   Button,
@@ -17,77 +17,64 @@ import {
   TextField,
   Toggle,
   nextTabIndex,
-} from '../../src/client/design-system.jsx';
-import { Chart } from '../../src/client/chart.jsx';
-import { buildComplianceTrendOption } from '../../src/client/compliance-trend.jsx';
-import {
-  readThemePreference,
-  writeThemePreference,
-} from '../../src/client/theme-preference.js';
+} from "../../src/client/design-system.jsx";
+import { Chart } from "../../src/client/chart.jsx";
+import { buildComplianceTrendOption } from "../../src/client/compliance-trend.jsx";
+import { readThemePreference, writeThemePreference } from "../../src/client/theme-preference.js";
 
-describe('TrustHeader design system', () => {
-  it('renders the component variants used by the product surfaces', () => {
+describe("TrustHeader design system", () => {
+  it("renders the component variants used by the product surfaces", () => {
     const markup = renderToStaticMarkup(
       createElement(
-        'div',
+        "div",
         null,
-        createElement(Panel, { variant: 'flush' }, 'Rows'),
-        createElement(Button, { intent: 'destructive' }, 'Remove'),
-        createElement(Button, { type: 'submit' }, 'Save'),
-        createElement(Button, { as: 'a', href: '/reports' }, 'Reports'),
-        createElement(StatCard, { label: 'Reports', value: '42' }),
-        createElement(StatusPill, { tone: 'warn' }, 'Needs review'),
+        createElement(Panel, { variant: "flush" }, "Rows"),
+        createElement(Button, { intent: "destructive" }, "Remove"),
+        createElement(Button, { type: "submit" }, "Save"),
+        createElement(Button, { as: "a", href: "/reports" }, "Reports"),
+        createElement(StatCard, { label: "Reports", value: "42" }),
+        createElement(StatusPill, { tone: "warn" }, "Needs review"),
         createElement(Tabs, {
-          label: 'Report views',
-          activeId: 'reports',
-          tabs: [{ id: 'reports', label: 'Reports' }],
+          label: "Report views",
+          activeId: "reports",
+          tabs: [{ id: "reports", label: "Reports" }],
           onChange: () => {},
         }),
-        createElement(
-          TabPanel,
-          { id: 'reports', activeId: 'reports' },
-          'Report rows',
-        ),
+        createElement(TabPanel, { id: "reports", activeId: "reports" }, "Report rows"),
         createElement(Stepper, {
-          steps: [{ title: 'Add domain', description: 'Choose a domain.' }],
+          steps: [{ title: "Add domain", description: "Choose a domain." }],
         }),
-        createElement(EmptyState, { title: 'No reports' }, 'Add a domain.'),
-        createElement(ErrorState, { title: 'Could not load' }, 'Try again.'),
-        createElement(Skeleton, { shape: 'row', count: 2 }),
-        createElement(TextField, { label: 'Domain', name: 'domain' }),
+        createElement(EmptyState, { title: "No reports" }, "Add a domain."),
+        createElement(ErrorState, { title: "Could not load" }, "Try again."),
+        createElement(Skeleton, { shape: "row", count: 2 }),
+        createElement(TextField, { label: "Domain", name: "domain" }),
         createElement(
           Select,
-          { label: 'Range', name: 'range' },
-          createElement('option', null, '30 days'),
+          { label: "Range", name: "range" },
+          createElement("option", null, "30 days"),
         ),
         createElement(Toggle, {
-          label: 'Enabled',
+          label: "Enabled",
           checked: true,
           onChange: () => {},
         }),
-        createElement(Chart, { label: 'Alignment trend', option: {} }),
+        createElement(Chart, { label: "Alignment trend", option: {} }),
       ),
     );
 
-    expect(markup).toContain('panel-flush');
-    expect(markup).toContain('button-destructive');
-    expect(markup).toContain(
-      '<button class="button button-destructive" type="button">',
-    );
-    expect(markup).toContain(
-      '<button class="button button-primary" type="submit">',
-    );
-    expect(markup).toContain(
-      '<a class="button button-primary" href="/reports">',
-    );
-    expect(markup).toContain('stat-card');
-    expect(markup).toContain('status-pill-warn');
+    expect(markup).toContain("panel-flush");
+    expect(markup).toContain("button-destructive");
+    expect(markup).toContain('<button class="button button-destructive" type="button">');
+    expect(markup).toContain('<button class="button button-primary" type="submit">');
+    expect(markup).toContain('<a class="button button-primary" href="/reports">');
+    expect(markup).toContain("stat-card");
+    expect(markup).toContain("status-pill-warn");
     expect(markup).toContain('aria-selected="true"');
     expect(markup).toContain('aria-controls="reports-panel"');
     expect(markup).toContain('aria-labelledby="reports-tab"');
-    expect(markup).toContain('stepper');
-    expect(markup).toContain('empty-state');
-    expect(markup).toContain('error-state');
+    expect(markup).toContain("stepper");
+    expect(markup).toContain("empty-state");
+    expect(markup).toContain("error-state");
     expect(markup.match(/skeleton-row/g)).toHaveLength(2);
     expect(markup).toContain('name="domain"');
     expect(markup).toContain('name="range"');
@@ -95,42 +82,40 @@ describe('TrustHeader design system', () => {
     expect(markup).toContain('aria-label="Alignment trend"');
   });
 
-  it('moves through tabs with arrows, Home, and End', () => {
-    expect(nextTabIndex('ArrowRight', 2, 3)).toBe(0);
-    expect(nextTabIndex('ArrowLeft', 0, 3)).toBe(2);
-    expect(nextTabIndex('Home', 2, 3)).toBe(0);
-    expect(nextTabIndex('End', 0, 3)).toBe(2);
-    expect(nextTabIndex('Enter', 1, 3)).toBe(null);
+  it("moves through tabs with arrows, Home, and End", () => {
+    expect(nextTabIndex("ArrowRight", 2, 3)).toBe(0);
+    expect(nextTabIndex("ArrowLeft", 0, 3)).toBe(2);
+    expect(nextTabIndex("Home", 2, 3)).toBe(0);
+    expect(nextTabIndex("End", 0, 3)).toBe(2);
+    expect(nextTabIndex("Enter", 1, 3)).toBe(null);
   });
 
-  it('gives every status a visible glyph and visible label', () => {
-    const markup = renderToStaticMarkup(
-      createElement(StatusPill, { tone: 'ember' }, 'Mismatch'),
-    );
+  it("gives every status a visible glyph and visible label", () => {
+    const markup = renderToStaticMarkup(createElement(StatusPill, { tone: "ember" }, "Mismatch"));
 
-    expect(markup).toContain('status-pill-glyph');
-    expect(markup).toContain('!');
-    expect(markup).toContain('Mismatch');
+    expect(markup).toContain("status-pill-glyph");
+    expect(markup).toContain("!");
+    expect(markup).toContain("Mismatch");
   });
 
-  it('persists only supported theme preferences', () => {
+  it("persists only supported theme preferences", () => {
     const values = new Map();
     const storage = {
       getItem: (key) => values.get(key) ?? null,
       setItem: (key, value) => values.set(key, value),
     };
 
-    expect(readThemePreference(storage)).toBe('system');
-    writeThemePreference(storage, 'dark');
-    expect(readThemePreference(storage)).toBe('dark');
-    values.set('trustheader-theme', 'unexpected');
-    expect(readThemePreference(storage)).toBe('system');
+    expect(readThemePreference(storage)).toBe("system");
+    writeThemePreference(storage, "dark");
+    expect(readThemePreference(storage)).toBe("dark");
+    values.set("trustheader-theme", "unexpected");
+    expect(readThemePreference(storage)).toBe("system");
   });
 
-  it('keeps an explicit reporting gap out of the chart series', () => {
+  it("keeps an explicit reporting gap out of the chart series", () => {
     const option = buildComplianceTrendOption([
       {
-        date: '2026-08-18',
+        date: "2026-08-18",
         gap: true,
         alignedPassMessages: null,
         totalMessages: null,

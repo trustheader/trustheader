@@ -15,11 +15,11 @@ export interface LookalikeDismissalStore {
 }
 
 export interface DismissalKvNamespace {
-  get<T>(key: string, type: 'json'): Promise<T | null>;
+  get<T>(key: string, type: "json"): Promise<T | null>;
   put(key: string, value: string): Promise<void>;
 }
 
-const KEY_PREFIX = 'lookalike:dismissal:v1';
+const KEY_PREFIX = "lookalike:dismissal:v1";
 
 /** Durable dismissal implementation over the existing CACHE KV binding. */
 export class KvLookalikeDismissalStore implements LookalikeDismissalStore {
@@ -30,10 +30,7 @@ export class KvLookalikeDismissalStore implements LookalikeDismissalStore {
   }
 
   async isDismissed(identity: LookalikeDismissalIdentity): Promise<boolean> {
-    const record = await this.#kv.get<LookalikeDismissal>(
-      keyFor(identity),
-      'json',
-    );
+    const record = await this.#kv.get<LookalikeDismissal>(keyFor(identity), "json");
     return isDismissal(record, identity);
   }
 
@@ -53,7 +50,7 @@ function keyFor(identity: LookalikeDismissalIdentity): string {
     encodeURIComponent(identity.tenantId),
     encodeURIComponent(identity.candidate.toLowerCase()),
     encodeURIComponent(identity.issuanceId),
-  ].join(':');
+  ].join(":");
 }
 
 function isDismissal(
@@ -62,14 +59,14 @@ function isDismissal(
 ): boolean {
   return (
     value !== null &&
-    typeof value.tenantId === 'string' &&
+    typeof value.tenantId === "string" &&
     value.tenantId === identity.tenantId &&
-    typeof value.candidate === 'string' &&
+    typeof value.candidate === "string" &&
     value.candidate.toLowerCase() === identity.candidate.toLowerCase() &&
-    typeof value.issuanceId === 'string' &&
+    typeof value.issuanceId === "string" &&
     value.issuanceId === identity.issuanceId &&
-    typeof value.reason === 'string' &&
-    typeof value.dismissedAt === 'string'
+    typeof value.reason === "string" &&
+    typeof value.dismissedAt === "string"
   );
 }
 
@@ -81,6 +78,6 @@ function validateDismissal(value: LookalikeDismissal): void {
     value.reason.length === 0 ||
     value.dismissedAt.length === 0
   ) {
-    throw new Error('Lookalike dismissal is incomplete.');
+    throw new Error("Lookalike dismissal is incomplete.");
   }
 }

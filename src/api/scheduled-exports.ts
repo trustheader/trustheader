@@ -2,8 +2,8 @@ import {
   validateExportCadence,
   validateExportSchedule,
   validateExportScope,
-} from '../features/exports/cadence';
-import { createExportDownloadResponse } from '../features/exports/download';
+} from "../features/exports/cadence";
+import { createExportDownloadResponse } from "../features/exports/download";
 import type {
   ExportArtifactCursor,
   ExportCadence,
@@ -12,38 +12,33 @@ import type {
   ExportSchedule,
   ExportScope,
   StoredExportArtifact,
-} from '../features/exports/types';
-import type { ScheduledExportRepository } from '../features/exports/persistence';
+} from "../features/exports/types";
+import type { ScheduledExportRepository } from "../features/exports/persistence";
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import {
-  apiAccessErrorResponse,
-  apiError,
-  apiSuccess,
-  hasRequestBody,
-} from './http';
+} from "../security/access";
+import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
-export const SCHEDULED_EXPORTS_PATH = '/api/v1/scheduled-exports';
+export const SCHEDULED_EXPORTS_PATH = "/api/v1/scheduled-exports";
 const SCHEDULE_PREFIX = `${SCHEDULED_EXPORTS_PATH}/`;
-const ARTIFACTS_SEGMENT = '/artifacts/';
+const ARTIFACTS_SEGMENT = "/artifacts/";
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const DEFAULT_PAGE_LIMIT = 50;
 const MAX_PAGE_LIMIT = 100;
-const PAGE_QUERY_KEYS = new Set(['limit', 'cursor']);
+const PAGE_QUERY_KEYS = new Set(["limit", "cursor"]);
 
 interface ScheduleListCursor {
   readonly version: 1;
-  readonly resource: 'scheduled-export-schedules';
+  readonly resource: "scheduled-export-schedules";
   readonly limit: number;
   readonly scheduleId: string;
 }
 
 interface ScheduleDetailCursor {
   readonly version: 1;
-  readonly resource: 'scheduled-export-detail';
+  readonly resource: "scheduled-export-detail";
   readonly limit: number;
   readonly scheduleId: string;
   readonly runs: ExportRunCursor | null;
@@ -52,14 +47,14 @@ interface ScheduleDetailCursor {
 
 export type ScheduledExportsApiStore = Pick<
   ScheduledExportRepository,
-  | 'listSchedules'
-  | 'getSchedule'
-  | 'createSchedule'
-  | 'replaceSchedule'
-  | 'removeSchedule'
-  | 'listRuns'
-  | 'list'
-  | 'get'
+  | "listSchedules"
+  | "getSchedule"
+  | "createSchedule"
+  | "replaceSchedule"
+  | "removeSchedule"
+  | "listRuns"
+  | "list"
+  | "get"
 >;
 
 export interface ScheduledExportsApiDependencies {
@@ -72,9 +67,7 @@ export interface ScheduledExportsApiDependencies {
 }
 
 export function isScheduledExportsPath(pathname: string): boolean {
-  return (
-    pathname === SCHEDULED_EXPORTS_PATH || pathname.startsWith(SCHEDULE_PREFIX)
-  );
+  return pathname === SCHEDULED_EXPORTS_PATH || pathname.startsWith(SCHEDULE_PREFIX);
 }
 
 export async function handleScheduledExportsRequest(
@@ -93,7 +86,7 @@ export async function handleScheduledExportsRequest(
 
   const tenantId = dependencies.tenantId.trim();
   const store = dependencies.exports;
-  if (tenantId === '' || store === undefined) return configurationError();
+  if (tenantId === "" || store === undefined) return configurationError();
 
   const url = new URL(request.url);
   if (!isScheduledExportsPath(url.pathname)) {
@@ -102,23 +95,13 @@ export async function handleScheduledExportsRequest(
 
   try {
     if (url.pathname === SCHEDULED_EXPORTS_PATH) {
-      return await handleScheduleCollection(
-        request,
-        url,
-        tenantId,
-        store,
-        dependencies,
-      );
+      return await handleScheduleCollection(request, url, tenantId, store, dependencies);
     }
 
     const detail = parseScheduleDetailPath(url.pathname);
     if (detail === null) return invalidRequest();
     if (detail.artifactId !== null) {
-      if (
-        request.method !== 'GET' ||
-        hasRequestBody(request) ||
-        hasQuery(url)
-      ) {
+      if (request.method !== "GET" || hasRequestBody(request) || hasQuery(url)) {
         return invalidRequest();
       }
       const artifact = await store.get(tenantId, detail.artifactId);
@@ -128,7 +111,7 @@ export async function handleScheduledExportsRequest(
       return createExportDownloadResponse(artifact);
     }
 
-    if (request.method === 'GET') {
+    if (request.method === "GET") {
       if (hasRequestBody(request)) return invalidRequest();
       const page = detailPageFromUrl(url, detail.scheduleId);
       if (page === null) return invalidRequest();
@@ -147,25 +130,20 @@ export async function handleScheduledExportsRequest(
           ? []
           : await store.list?.(tenantId, schedule.scheduleId, undefined, {
               limit: page.limit + 1,
-              ...(cursor?.artifacts === undefined
-                ? {}
-                : { after: cursor.artifacts }),
+              ...(cursor?.artifacts === undefined ? {} : { after: cursor.artifacts }),
             });
       if (artifactRows === undefined) return configurationError();
       const runs = runRows.slice(0, page.limit);
       const artifacts = artifactRows.slice(0, page.limit);
-      const nextRun =
-        runRows.length > page.limit ? runCursor(runs[runs.length - 1]) : null;
+      const nextRun = runRows.length > page.limit ? runCursor(runs[runs.length - 1]) : null;
       const nextArtifact =
-        artifactRows.length > page.limit
-          ? artifactCursor(artifacts[artifacts.length - 1])
-          : null;
+        artifactRows.length > page.limit ? artifactCursor(artifacts[artifacts.length - 1]) : null;
       const nextCursor =
         nextRun === null && nextArtifact === null
           ? null
           : encodePageCursor({
               version: 1,
-              resource: 'scheduled-export-detail',
+              resource: "scheduled-export-detail",
               limit: page.limit,
               scheduleId: schedule.scheduleId,
               runs: nextRun,
@@ -173,7 +151,7 @@ export async function handleScheduledExportsRequest(
             });
       return apiSuccess({ schedule, runs, artifacts, nextCursor });
     }
-    if (request.method === 'PATCH') {
+    if (request.method === "PATCH") {
       if (hasQuery(url)) return invalidRequest();
       const patch = await parseSchedulePatch(request);
       if (patch === null) return invalidRequest();
@@ -181,18 +159,14 @@ export async function handleScheduledExportsRequest(
       if (current === null) return resourceNotFound();
       const replacement = mergeSchedule(current, patch);
       const updated = await store.replaceSchedule(tenantId, replacement);
-      return updated === null
-        ? resourceNotFound()
-        : apiSuccess({ schedule: updated });
+      return updated === null ? resourceNotFound() : apiSuccess({ schedule: updated });
     }
-    if (request.method === 'DELETE') {
+    if (request.method === "DELETE") {
       if (hasRequestBody(request) || hasQuery(url)) return invalidRequest();
       const removed = await store.removeSchedule(tenantId, detail.scheduleId);
-      return removed
-        ? apiSuccess({ scheduleId: detail.scheduleId })
-        : resourceNotFound();
+      return removed ? apiSuccess({ scheduleId: detail.scheduleId }) : resourceNotFound();
     }
-    return methodNotAllowed('GET, PATCH, DELETE');
+    return methodNotAllowed("GET, PATCH, DELETE");
   } catch {
     return internalError();
   }
@@ -205,7 +179,7 @@ async function handleScheduleCollection(
   store: ScheduledExportsApiStore,
   dependencies: ScheduledExportsApiDependencies,
 ): Promise<Response> {
-  if (request.method === 'GET') {
+  if (request.method === "GET") {
     if (hasRequestBody(request)) return invalidRequest();
     const page = schedulePageFromUrl(url);
     if (page === null) return invalidRequest();
@@ -219,14 +193,14 @@ async function handleScheduleCollection(
       rows.length > page.limit && last !== undefined
         ? encodePageCursor({
             version: 1,
-            resource: 'scheduled-export-schedules',
+            resource: "scheduled-export-schedules",
             limit: page.limit,
             scheduleId: last.scheduleId,
           })
         : null;
     return apiSuccess({ schedules, nextCursor });
   }
-  if (request.method !== 'POST') return methodNotAllowed('GET, POST');
+  if (request.method !== "POST") return methodNotAllowed("GET, POST");
   if (hasQuery(url)) return invalidRequest();
   const input = await parseScheduleInput(request);
   if (input === null) return invalidRequest();
@@ -243,10 +217,7 @@ async function handleScheduleCollection(
     lastCompletedPeriodEnd: null,
     emailChannelId: input.emailChannelId,
   });
-  return apiSuccess(
-    { schedule: await store.createSchedule(tenantId, schedule, createdAt) },
-    201,
-  );
+  return apiSuccess({ schedule: await store.createSchedule(tenantId, schedule, createdAt) }, 201);
 }
 
 interface ScheduleInput {
@@ -259,41 +230,25 @@ interface ScheduleInput {
 
 type SchedulePatch = Partial<ScheduleInput>;
 
-async function parseScheduleInput(
-  request: Request,
-): Promise<ScheduleInput | null> {
+async function parseScheduleInput(request: Request): Promise<ScheduleInput | null> {
   const body = await parseJsonRecord(request);
   if (body === null) return null;
-  const allowed = new Set([
-    'scope',
-    'cadence',
-    'anchorAt',
-    'enabled',
-    'emailChannelId',
-  ]);
+  const allowed = new Set(["scope", "cadence", "anchorAt", "enabled", "emailChannelId"]);
   if (
     Object.keys(body).some((key) => !allowed.has(key)) ||
-    !('scope' in body) ||
-    !('cadence' in body) ||
-    !('anchorAt' in body)
+    !("scope" in body) ||
+    !("cadence" in body) ||
+    !("anchorAt" in body)
   ) {
     return null;
   }
   return normalizedScheduleInput(body);
 }
 
-async function parseSchedulePatch(
-  request: Request,
-): Promise<SchedulePatch | null> {
+async function parseSchedulePatch(request: Request): Promise<SchedulePatch | null> {
   const body = await parseJsonRecord(request);
   if (body === null) return null;
-  const allowed = new Set([
-    'scope',
-    'cadence',
-    'anchorAt',
-    'enabled',
-    'emailChannelId',
-  ]);
+  const allowed = new Set(["scope", "cadence", "anchorAt", "enabled", "emailChannelId"]);
   const keys = Object.keys(body);
   if (keys.length === 0 || keys.some((key) => !allowed.has(key))) return null;
   const normalized = normalizedScheduleInput(body, true);
@@ -314,7 +269,7 @@ function normalizedScheduleInput(
   partial = false,
 ): ScheduleInput | SchedulePatch | null {
   let scope: ExportScope | undefined;
-  if ('scope' in body) {
+  if ("scope" in body) {
     try {
       scope = validateExportScope(body.scope as ExportScope);
     } catch {
@@ -325,7 +280,7 @@ function normalizedScheduleInput(
   }
 
   let cadence: ExportCadence | undefined;
-  if ('cadence' in body) {
+  if ("cadence" in body) {
     try {
       cadence = validateExportCadence(body.cadence as ExportCadence);
     } catch {
@@ -335,12 +290,12 @@ function normalizedScheduleInput(
     return null;
   }
 
-  if ('anchorAt' in body && typeof body.anchorAt !== 'string') return null;
-  if ('enabled' in body && typeof body.enabled !== 'boolean') return null;
+  if ("anchorAt" in body && typeof body.anchorAt !== "string") return null;
+  if ("enabled" in body && typeof body.enabled !== "boolean") return null;
   if (
-    'emailChannelId' in body &&
+    "emailChannelId" in body &&
     body.emailChannelId !== null &&
-    (typeof body.emailChannelId !== 'string' ||
+    (typeof body.emailChannelId !== "string" ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(body.emailChannelId))
   ) {
     return null;
@@ -348,17 +303,13 @@ function normalizedScheduleInput(
   const value: SchedulePatch = {
     ...(scope === undefined ? {} : { scope }),
     ...(cadence === undefined ? {} : { cadence }),
-    ...('anchorAt' in body ? { anchorAt: body.anchorAt as string } : {}),
-    ...('enabled' in body ? { enabled: body.enabled as boolean } : {}),
-    ...('emailChannelId' in body
-      ? { emailChannelId: body.emailChannelId as string | null }
-      : {}),
+    ...("anchorAt" in body ? { anchorAt: body.anchorAt as string } : {}),
+    ...("enabled" in body ? { enabled: body.enabled as boolean } : {}),
+    ...("emailChannelId" in body ? { emailChannelId: body.emailChannelId as string | null } : {}),
   };
   return partial
     ? value
-    : value.scope === undefined ||
-        value.cadence === undefined ||
-        value.anchorAt === undefined
+    : value.scope === undefined || value.cadence === undefined || value.anchorAt === undefined
       ? null
       : {
           scope: value.scope,
@@ -369,10 +320,7 @@ function normalizedScheduleInput(
         };
 }
 
-function mergeSchedule(
-  current: ExportSchedule,
-  patch: SchedulePatch,
-): ExportSchedule {
+function mergeSchedule(current: ExportSchedule, patch: SchedulePatch): ExportSchedule {
   const candidate = {
     ...current,
     ...patch,
@@ -380,16 +328,11 @@ function mergeSchedule(
   return validateExportSchedule(candidate);
 }
 
-async function parseJsonRecord(
-  request: Request,
-): Promise<Record<string, unknown> | null> {
+async function parseJsonRecord(request: Request): Promise<Record<string, unknown> | null> {
   if (
     !hasRequestBody(request) ||
-    request.headers
-      .get('content-type')
-      ?.split(';', 1)[0]
-      ?.trim()
-      .toLowerCase() !== 'application/json'
+    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
+      "application/json"
   ) {
     return null;
   }
@@ -408,7 +351,7 @@ async function findSchedule(
 ): Promise<ExportSchedule | null> {
   const schedule = await store.getSchedule(tenantId, scheduleId);
   if (schedule !== null && schedule.tenantId !== tenantId) {
-    throw new Error('scheduled export response crossed its tenant boundary');
+    throw new Error("scheduled export response crossed its tenant boundary");
   }
   return schedule;
 }
@@ -419,15 +362,10 @@ function schedulePageFromUrl(url: URL): {
 } | null {
   const parsed = rawPageQuery(url);
   if (parsed === null) return null;
-  const cursor =
-    parsed.cursorValue === null
-      ? null
-      : decodeScheduleListCursor(parsed.cursorValue);
+  const cursor = parsed.cursorValue === null ? null : decodeScheduleListCursor(parsed.cursorValue);
   if (parsed.cursorValue !== null && cursor === null) return null;
   const limit = parsed.explicitLimit ?? cursor?.limit ?? DEFAULT_PAGE_LIMIT;
-  return cursor !== null &&
-    parsed.explicitLimit !== null &&
-    parsed.explicitLimit !== cursor.limit
+  return cursor !== null && parsed.explicitLimit !== null && parsed.explicitLimit !== cursor.limit
     ? null
     : { limit, cursor };
 }
@@ -442,15 +380,11 @@ function detailPageFromUrl(
   const parsed = rawPageQuery(url);
   if (parsed === null) return null;
   const cursor =
-    parsed.cursorValue === null
-      ? null
-      : decodeScheduleDetailCursor(parsed.cursorValue);
+    parsed.cursorValue === null ? null : decodeScheduleDetailCursor(parsed.cursorValue);
   if (parsed.cursorValue !== null && cursor === null) return null;
   const limit = parsed.explicitLimit ?? cursor?.limit ?? DEFAULT_PAGE_LIMIT;
   return (cursor !== null && cursor.scheduleId !== scheduleId) ||
-    (cursor !== null &&
-      parsed.explicitLimit !== null &&
-      parsed.explicitLimit !== cursor.limit)
+    (cursor !== null && parsed.explicitLimit !== null && parsed.explicitLimit !== cursor.limit)
     ? null
     : { limit, cursor };
 }
@@ -462,39 +396,32 @@ function rawPageQuery(url: URL): {
   for (const key of url.searchParams.keys()) {
     if (!PAGE_QUERY_KEYS.has(key)) return null;
   }
-  const limits = url.searchParams.getAll('limit');
-  const cursors = url.searchParams.getAll('cursor');
+  const limits = url.searchParams.getAll("limit");
+  const cursors = url.searchParams.getAll("cursor");
   if (limits.length > 1 || cursors.length > 1) return null;
-  const explicitLimit = limits.length === 0 ? null : pageLimit(limits[0] ?? '');
+  const explicitLimit = limits.length === 0 ? null : pageLimit(limits[0] ?? "");
   if (limits.length === 1 && explicitLimit === null) return null;
-  const cursorValue = cursors.length === 0 ? null : (cursors[0] ?? '');
+  const cursorValue = cursors.length === 0 ? null : (cursors[0] ?? "");
   return { explicitLimit, cursorValue };
 }
 
 function pageLimit(value: string): number | null {
   if (!/^[1-9][0-9]*$/u.test(value)) return null;
   const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed <= MAX_PAGE_LIMIT
-    ? parsed
-    : null;
+  return Number.isSafeInteger(parsed) && parsed <= MAX_PAGE_LIMIT ? parsed : null;
 }
 
-function encodePageCursor(
-  cursor: ScheduleListCursor | ScheduleDetailCursor,
-): string {
-  return btoa(JSON.stringify(cursor))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
+function encodePageCursor(cursor: ScheduleListCursor | ScheduleDetailCursor): string {
+  return btoa(JSON.stringify(cursor)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
 }
 
 function decodedPageCursor(value: string): Record<string, unknown> | null {
-  if (value === '' || value.length > 1024 || !/^[A-Za-z0-9_-]+$/u.test(value)) {
+  if (value === "" || value.length > 1024 || !/^[A-Za-z0-9_-]+$/u.test(value)) {
     return null;
   }
   try {
-    const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
-    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const base64 = value.replaceAll("-", "+").replaceAll("_", "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
     const parsed: unknown = JSON.parse(atob(padded));
     return isRecord(parsed) ? parsed : null;
   } catch {
@@ -506,30 +433,28 @@ function decodeScheduleListCursor(value: string): ScheduleListCursor | null {
   const cursor = decodedPageCursor(value);
   if (
     cursor?.version !== 1 ||
-    cursor.resource !== 'scheduled-export-schedules' ||
+    cursor.resource !== "scheduled-export-schedules" ||
     !validCursorLimit(cursor.limit) ||
-    typeof cursor.scheduleId !== 'string' ||
+    typeof cursor.scheduleId !== "string" ||
     !isSafeId(cursor.scheduleId)
   ) {
     return null;
   }
   return {
     version: 1,
-    resource: 'scheduled-export-schedules',
+    resource: "scheduled-export-schedules",
     limit: cursor.limit,
     scheduleId: cursor.scheduleId,
   };
 }
 
-function decodeScheduleDetailCursor(
-  value: string,
-): ScheduleDetailCursor | null {
+function decodeScheduleDetailCursor(value: string): ScheduleDetailCursor | null {
   const cursor = decodedPageCursor(value);
   if (
     cursor?.version !== 1 ||
-    cursor.resource !== 'scheduled-export-detail' ||
+    cursor.resource !== "scheduled-export-detail" ||
     !validCursorLimit(cursor.limit) ||
-    typeof cursor.scheduleId !== 'string' ||
+    typeof cursor.scheduleId !== "string" ||
     !isSafeId(cursor.scheduleId) ||
     !validRunCursor(cursor.runs) ||
     !validArtifactCursor(cursor.artifacts)
@@ -538,7 +463,7 @@ function decodeScheduleDetailCursor(
   }
   return {
     version: 1,
-    resource: 'scheduled-export-detail',
+    resource: "scheduled-export-detail",
     limit: cursor.limit,
     scheduleId: cursor.scheduleId,
     runs: cursor.runs,
@@ -547,27 +472,23 @@ function decodeScheduleDetailCursor(
 }
 
 function validCursorLimit(value: unknown): value is number {
-  return (
-    Number.isSafeInteger(value) &&
-    Number(value) >= 1 &&
-    Number(value) <= MAX_PAGE_LIMIT
-  );
+  return Number.isSafeInteger(value) && Number(value) >= 1 && Number(value) <= MAX_PAGE_LIMIT;
 }
 
 function validRunCursor(value: unknown): value is ExportRunCursor | null {
   return (
     value === null ||
     (isRecord(value) &&
-      typeof value.periodEnd === 'string' &&
+      typeof value.periodEnd === "string" &&
       canonicalInstant(value.periodEnd) &&
-      typeof value.periodKey === 'string' &&
+      typeof value.periodKey === "string" &&
       validPeriodCursorKey(value.periodKey, value.periodEnd))
   );
 }
 
 function validPeriodCursorKey(value: string, periodEnd: string): boolean {
   if (value.length > 128) return false;
-  const [start, end, extra] = value.split('/');
+  const [start, end, extra] = value.split("/");
   return (
     extra === undefined &&
     start !== undefined &&
@@ -578,15 +499,13 @@ function validPeriodCursorKey(value: string, periodEnd: string): boolean {
   );
 }
 
-function validArtifactCursor(
-  value: unknown,
-): value is ExportArtifactCursor | null {
+function validArtifactCursor(value: unknown): value is ExportArtifactCursor | null {
   return (
     value === null ||
     (isRecord(value) &&
-      typeof value.createdAt === 'string' &&
+      typeof value.createdAt === "string" &&
       canonicalInstant(value.createdAt) &&
-      typeof value.artifactId === 'string' &&
+      typeof value.artifactId === "string" &&
       isSafeId(value.artifactId))
   );
 }
@@ -597,14 +516,10 @@ function canonicalInstant(value: string): boolean {
 }
 
 function runCursor(run: ExportRun | undefined): ExportRunCursor | null {
-  return run === undefined
-    ? null
-    : { periodEnd: run.periodEnd, periodKey: run.periodKey };
+  return run === undefined ? null : { periodEnd: run.periodEnd, periodKey: run.periodKey };
 }
 
-function artifactCursor(
-  artifact: StoredExportArtifact | undefined,
-): ExportArtifactCursor | null {
+function artifactCursor(artifact: StoredExportArtifact | undefined): ExportArtifactCursor | null {
   return artifact === undefined
     ? null
     : { createdAt: artifact.createdAt, artifactId: artifact.artifactId };
@@ -617,12 +532,9 @@ function parseScheduleDetailPath(pathname: string): {
   if (!pathname.startsWith(SCHEDULE_PREFIX)) return null;
   const remainder = pathname.slice(SCHEDULE_PREFIX.length);
   const artifactIndex = remainder.indexOf(ARTIFACTS_SEGMENT);
-  const schedulePart =
-    artifactIndex < 0 ? remainder : remainder.slice(0, artifactIndex);
+  const schedulePart = artifactIndex < 0 ? remainder : remainder.slice(0, artifactIndex);
   const artifactPart =
-    artifactIndex < 0
-      ? null
-      : remainder.slice(artifactIndex + ARTIFACTS_SEGMENT.length);
+    artifactIndex < 0 ? null : remainder.slice(artifactIndex + ARTIFACTS_SEGMENT.length);
   const scheduleId = decodeSafeId(schedulePart);
   const artifactId = artifactPart === null ? null : decodeSafeId(artifactPart);
   return scheduleId === null || (artifactPart !== null && artifactId === null)
@@ -631,10 +543,10 @@ function parseScheduleDetailPath(pathname: string): {
 }
 
 function decodeSafeId(value: string): string | null {
-  if (value === '') return null;
+  if (value === "") return null;
   try {
     const decoded = decodeURIComponent(value);
-    return decoded.includes('/') || !isSafeId(decoded) ? null : decoded;
+    return decoded.includes("/") || !isSafeId(decoded) ? null : decoded;
   } catch {
     return null;
   }
@@ -649,29 +561,29 @@ function hasQuery(url: URL): boolean {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function methodNotAllowed(allow: string): Response {
-  return apiError(405, 'method-not-allowed', 'Method not allowed', { allow });
+  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }
 
 function invalidRequest(): Response {
-  return apiError(400, 'invalid-request', 'Request input is invalid');
+  return apiError(400, "invalid-request", "Request input is invalid");
 }
 
 function resourceNotFound(): Response {
-  return apiError(404, 'resource-not-found', 'Scheduled export not found');
+  return apiError(404, "resource-not-found", "Scheduled export not found");
 }
 
 function routeNotFound(): Response {
-  return apiError(404, 'route-not-found', 'API route not found');
+  return apiError(404, "route-not-found", "API route not found");
 }
 
 function configurationError(): Response {
-  return apiError(500, 'configuration-error', 'Internal configuration error');
+  return apiError(500, "configuration-error", "Internal configuration error");
 }
 
 function internalError(): Response {
-  return apiError(500, 'internal-error', 'Internal server error');
+  return apiError(500, "internal-error", "Internal server error");
 }

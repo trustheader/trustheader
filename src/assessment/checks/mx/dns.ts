@@ -1,9 +1,5 @@
-import type { AssessmentExecutionContext } from '../../context';
-import type {
-  DohJsonMessage,
-  DohJsonRecord,
-  RecordType,
-} from '../../../shared/resolver';
+import type { AssessmentExecutionContext } from "../../context";
+import type { DohJsonMessage, DohJsonRecord, RecordType } from "../../../shared/resolver";
 
 export interface MxRecord {
   readonly preference: number;
@@ -17,16 +13,13 @@ export async function jsonQuery(
   dnssec = false,
 ): Promise<DohJsonMessage> {
   const response = await context.resolver.query(name, type, { dnssec });
-  if (response.transport !== 'json') {
-    throw new Error('Resolver did not return a JSON DoH response');
+  if (response.transport !== "json") {
+    throw new Error("Resolver did not return a JSON DoH response");
   }
   return response.message;
 }
 
-export function records(
-  message: DohJsonMessage,
-  type: number,
-): readonly DohJsonRecord[] {
+export function records(message: DohJsonMessage, type: number): readonly DohJsonRecord[] {
   return (message.Answer ?? []).filter((record) => record.type === type);
 }
 
@@ -43,14 +36,10 @@ export function parseMxRecord(value: string): MxRecord | null {
   }
   const preference = Number(match[1]);
   const target = match[2];
-  if (
-    !Number.isSafeInteger(preference) ||
-    preference > 65535 ||
-    target === undefined
-  ) {
+  if (!Number.isSafeInteger(preference) || preference > 65535 || target === undefined) {
     return null;
   }
-  return { preference, host: target.toLowerCase().replace(/\.$/, '') };
+  return { preference, host: target.toLowerCase().replace(/\.$/, "") };
 }
 
 export function hasAddress(message: DohJsonMessage): boolean {
@@ -64,7 +53,7 @@ export function hasIpv6(message: DohJsonMessage): boolean {
 export function isIpLiteral(value: string): boolean {
   return (
     /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) ||
-    value.includes(':') ||
-    (value.startsWith('[') && value.endsWith(']'))
+    value.includes(":") ||
+    (value.startsWith("[") && value.endsWith("]"))
   );
 }

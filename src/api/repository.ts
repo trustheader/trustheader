@@ -1,5 +1,5 @@
-import { assertTenantScopedSql, type TenantDatabase } from '../data/tenant';
-import type { FindingStatus, ReportType, RunOutcome } from '../shared/types';
+import { assertTenantScopedSql, type TenantDatabase } from "../data/tenant";
+import type { FindingStatus, ReportType, RunOutcome } from "../shared/types";
 
 export interface ReportListQuery {
   readonly policyDomain: string;
@@ -21,25 +21,13 @@ export interface ApiReportSummary {
 }
 
 export interface TenantReportStore {
-  listReports(
-    tenantId: string,
-    query: ReportListQuery,
-  ): Promise<readonly ApiReportSummary[]>;
-  findReport(
-    tenantId: string,
-    reportId: number,
-  ): Promise<ApiReportSummary | null>;
+  listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
+  findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
 }
 
 export interface ApiReportRepository {
-  listReports(
-    tenantId: string,
-    query: ReportListQuery,
-  ): Promise<readonly ApiReportSummary[]>;
-  findReport(
-    tenantId: string,
-    reportId: number,
-  ): Promise<ApiReportSummary | null>;
+  listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
+  findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
 }
 
 export interface AssessmentListQuery {
@@ -58,14 +46,14 @@ export interface ApiAssessmentRunSummary {
   readonly finishedAt: string | null;
   readonly score: number | null;
   readonly grade: string | null;
-  readonly outcome: RunOutcome | 'unknown';
+  readonly outcome: RunOutcome | "unknown";
   readonly errorCode: string | null;
 }
 
 export interface ApiAssessmentFinding {
   readonly checkId: string;
   readonly status: FindingStatus;
-  readonly severity: 'critical' | 'warn' | 'info';
+  readonly severity: "critical" | "warn" | "info";
   readonly observed: string | null;
   readonly expected: string | null;
   readonly detail: string | null;
@@ -80,10 +68,7 @@ export interface TenantAssessmentStore {
     tenantId: string,
     query: AssessmentListQuery,
   ): Promise<readonly ApiAssessmentRunSummary[]>;
-  findAssessmentRun(
-    tenantId: string,
-    runId: number,
-  ): Promise<ApiAssessmentRun | null>;
+  findAssessmentRun(tenantId: string, runId: number): Promise<ApiAssessmentRun | null>;
 }
 
 export type ApiAssessmentRepository = TenantAssessmentStore;
@@ -100,7 +85,7 @@ function listReportsSql(hasCursor: boolean): string {
       ? `AND (
     received_at < ? OR (received_at = ? AND id < ?)
   )`
-      : ''
+      : ""
   }
   ORDER BY received_at DESC, id DESC
   LIMIT ?
@@ -127,7 +112,7 @@ function listAssessmentRunsSql(hasCursor: boolean): string {
       ? `AND (
     started_at < ? OR (started_at = ? AND id < ?)
   )`
-      : ''
+      : ""
   }
   ORDER BY started_at DESC, id DESC
   LIMIT ?
@@ -151,9 +136,7 @@ const assessmentFindingsSql = `
   ORDER BY check_id
 `;
 
-export function createD1TenantReportStore(
-  database: TenantDatabase,
-): TenantReportStore {
+export function createD1TenantReportStore(database: TenantDatabase): TenantReportStore {
   return {
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -164,14 +147,10 @@ export function createD1TenantReportStore(
         scopedTenantId,
         sql,
         query.policyDomain,
-        ...(cursor === undefined
-          ? []
-          : [cursor.receivedAt, cursor.receivedAt, cursor.id]),
+        ...(cursor === undefined ? [] : [cursor.receivedAt, cursor.receivedAt, cursor.id]),
         query.limit,
       ).all();
-      return result.results.map((row) =>
-        reportSummaryFromRow(row, scopedTenantId),
-      );
+      return result.results.map((row) => reportSummaryFromRow(row, scopedTenantId));
     },
     async findReport(tenantId, reportId) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -186,9 +165,7 @@ export function createD1TenantReportStore(
   };
 }
 
-export function createApiReportRepository(
-  store: TenantReportStore,
-): ApiReportRepository {
+export function createApiReportRepository(store: TenantReportStore): ApiReportRepository {
   return {
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -199,23 +176,21 @@ export function createApiReportRepository(
         query.limit > 101 ||
         !validCursor(query.cursor)
       ) {
-        throw new Error('Report list query is invalid');
+        throw new Error("Report list query is invalid");
       }
       return store.listReports(scopedTenantId, query);
     },
     async findReport(tenantId, reportId) {
       const scopedTenantId = requiredTenantId(tenantId);
       if (!Number.isSafeInteger(reportId) || reportId < 1) {
-        throw new Error('Report id is invalid');
+        throw new Error("Report id is invalid");
       }
       return store.findReport(scopedTenantId, reportId);
     },
   };
 }
 
-export function createD1TenantAssessmentStore(
-  database: TenantDatabase,
-): TenantAssessmentStore {
+export function createD1TenantAssessmentStore(database: TenantDatabase): TenantAssessmentStore {
   return {
     async listAssessmentRuns(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -226,14 +201,10 @@ export function createD1TenantAssessmentStore(
         scopedTenantId,
         sql,
         query.policyDomain,
-        ...(cursor === undefined
-          ? []
-          : [cursor.startedAt, cursor.startedAt, cursor.id]),
+        ...(cursor === undefined ? [] : [cursor.startedAt, cursor.startedAt, cursor.id]),
         query.limit,
       ).all();
-      return result.results.map((row) =>
-        assessmentSummaryFromRow(row, scopedTenantId),
-      );
+      return result.results.map((row) => assessmentSummaryFromRow(row, scopedTenantId));
     },
     async findAssessmentRun(tenantId, runId) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -274,14 +245,14 @@ export function createApiAssessmentRepository(
         query.limit > 101 ||
         !validCursor(query.cursor)
       ) {
-        throw new Error('Assessment list query is invalid');
+        throw new Error("Assessment list query is invalid");
       }
       return store.listAssessmentRuns(scopedTenantId, query);
     },
     async findAssessmentRun(tenantId, runId) {
       const scopedTenantId = requiredTenantId(tenantId);
       if (!Number.isSafeInteger(runId) || runId < 1) {
-        throw new Error('Assessment run id is invalid');
+        throw new Error("Assessment run id is invalid");
       }
       return store.findAssessmentRun(scopedTenantId, runId);
     },
@@ -301,19 +272,18 @@ function prepareTenantQuery(
 function requiredTenantId(tenantId: string): string {
   const normalized = tenantId.trim();
   if (normalized.length === 0) {
-    throw new Error('tenantId is required for every API query');
+    throw new Error("tenantId is required for every API query");
   }
   return normalized;
 }
 
 function validCursor(
-  cursor: ReportListQuery['cursor'] | AssessmentListQuery['cursor'] | undefined,
+  cursor: ReportListQuery["cursor"] | AssessmentListQuery["cursor"] | undefined,
 ): boolean {
   if (cursor === undefined) return true;
-  const timestamp =
-    'receivedAt' in cursor ? cursor.receivedAt : cursor.startedAt;
+  const timestamp = "receivedAt" in cursor ? cursor.receivedAt : cursor.startedAt;
   return (
-    typeof timestamp === 'string' &&
+    typeof timestamp === "string" &&
     timestamp.length <= 64 &&
     canonicalInstant(timestamp) &&
     Number.isSafeInteger(cursor.id) &&
@@ -323,28 +293,23 @@ function validCursor(
 
 function canonicalInstant(value: string): boolean {
   const timestamp = Date.parse(value);
-  return (
-    Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value
-  );
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
 }
 
-function reportSummaryFromRow(
-  value: unknown,
-  tenantId: string,
-): ApiReportSummary {
+function reportSummaryFromRow(value: unknown, tenantId: string): ApiReportSummary {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
-    throw new Error('Report query crossed its tenant boundary');
+    throw new Error("Report query crossed its tenant boundary");
   }
   if (
     !isPositiveInteger(value.id) ||
     !isReportType(value.report_type) ||
-    typeof value.policy_domain !== 'string' ||
+    typeof value.policy_domain !== "string" ||
     !isNonNegativeInteger(value.period_start) ||
     !isNonNegativeInteger(value.period_end) ||
-    typeof value.received_at !== 'string' ||
+    typeof value.received_at !== "string" ||
     !isNonNegativeInteger(value.record_count)
   ) {
-    throw new Error('Report query returned an invalid row');
+    throw new Error("Report query returned an invalid row");
   }
   return {
     id: value.id,
@@ -357,24 +322,21 @@ function reportSummaryFromRow(
   };
 }
 
-function assessmentSummaryFromRow(
-  value: unknown,
-  tenantId: string,
-): ApiAssessmentRunSummary {
+function assessmentSummaryFromRow(value: unknown, tenantId: string): ApiAssessmentRunSummary {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
-    throw new Error('Assessment query crossed its tenant boundary');
+    throw new Error("Assessment query crossed its tenant boundary");
   }
   if (
     !isPositiveInteger(value.id) ||
-    typeof value.domain !== 'string' ||
-    typeof value.started_at !== 'string' ||
+    typeof value.domain !== "string" ||
+    typeof value.started_at !== "string" ||
     !isNullableString(value.finished_at) ||
     !isNullableNumber(value.score) ||
     !isNullableString(value.grade) ||
     !isNullableRunOutcome(value.outcome) ||
     !isNullableString(value.error_code)
   ) {
-    throw new Error('Assessment query returned an invalid row');
+    throw new Error("Assessment query returned an invalid row");
   }
   return {
     id: value.id,
@@ -383,7 +345,7 @@ function assessmentSummaryFromRow(
     finishedAt: value.finished_at,
     score: value.score,
     grade: value.grade,
-    outcome: value.outcome ?? 'unknown',
+    outcome: value.outcome ?? "unknown",
     errorCode: value.error_code,
   };
 }
@@ -393,22 +355,18 @@ function assessmentFindingFromRow(
   tenantId: string,
   runId: number,
 ): ApiAssessmentFinding {
-  if (
-    !isRecord(value) ||
-    value.tenant_id !== tenantId ||
-    value.assessment_run_id !== runId
-  ) {
-    throw new Error('Assessment finding query crossed its tenant boundary');
+  if (!isRecord(value) || value.tenant_id !== tenantId || value.assessment_run_id !== runId) {
+    throw new Error("Assessment finding query crossed its tenant boundary");
   }
   if (
-    typeof value.check_id !== 'string' ||
+    typeof value.check_id !== "string" ||
     !isFindingStatus(value.status) ||
     !isFindingSeverity(value.severity) ||
     !isNullableString(value.observed) ||
     !isNullableString(value.expected) ||
     !isNullableString(value.detail)
   ) {
-    throw new Error('Assessment finding query returned an invalid row');
+    throw new Error("Assessment finding query returned an invalid row");
   }
   return {
     checkId: value.check_id,
@@ -422,57 +380,48 @@ function assessmentFindingFromRow(
 
 function isReportType(value: unknown): value is ReportType {
   return (
-    value === 'dmarc-aggregate' ||
-    value === 'dmarc-failure' ||
-    value === 'tlsrpt' ||
-    value === 'unknown'
+    value === "dmarc-aggregate" ||
+    value === "dmarc-failure" ||
+    value === "tlsrpt" ||
+    value === "unknown"
   );
 }
 
 function isPositiveInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === 'string';
+  return value === null || typeof value === "string";
 }
 
 function isNullableNumber(value: unknown): value is number | null {
-  return (
-    value === null || (typeof value === 'number' && Number.isFinite(value))
-  );
+  return value === null || (typeof value === "number" && Number.isFinite(value));
 }
 
 function isNullableRunOutcome(value: unknown): value is RunOutcome | null {
-  return (
-    value === null ||
-    value === 'complete' ||
-    value === 'partial' ||
-    value === 'failed'
-  );
+  return value === null || value === "complete" || value === "partial" || value === "failed";
 }
 
 function isFindingStatus(value: unknown): value is FindingStatus {
   return (
-    value === 'pass' ||
-    value === 'fail' ||
-    value === 'warn' ||
-    value === 'info' ||
-    value === 'skipped' ||
-    value === 'error'
+    value === "pass" ||
+    value === "fail" ||
+    value === "warn" ||
+    value === "info" ||
+    value === "skipped" ||
+    value === "error"
   );
 }
 
-function isFindingSeverity(
-  value: unknown,
-): value is ApiAssessmentFinding['severity'] {
-  return value === 'critical' || value === 'warn' || value === 'info';
+function isFindingSeverity(value: unknown): value is ApiAssessmentFinding["severity"] {
+  return value === "critical" || value === "warn" || value === "info";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -20,9 +20,7 @@ export interface ReceiverDiscoveryMethodSummary {
   readonly total: number;
 }
 
-export function createD1DiscoveryMethodDatabase(
-  database: D1Database,
-): DiscoveryMethodDatabase {
+export function createD1DiscoveryMethodDatabase(database: D1Database): DiscoveryMethodDatabase {
   return {
     async all(query) {
       const result = await database
@@ -40,9 +38,9 @@ export async function listDiscoveryMethodsByReceiver(
   policyDomain: string,
 ): Promise<readonly ReceiverDiscoveryMethodSummary[]> {
   const tenant = tenantId.trim();
-  const domain = policyDomain.trim().toLowerCase().replace(/\.$/u, '');
-  if (tenant === '' || domain === '') {
-    throw new Error('Discovery-method reporting scope is invalid.');
+  const domain = policyDomain.trim().toLowerCase().replace(/\.$/u, "");
+  if (tenant === "" || domain === "") {
+    throw new Error("Discovery-method reporting scope is invalid.");
   }
 
   const rows = await database.all({
@@ -62,18 +60,15 @@ export async function listDiscoveryMethodsByReceiver(
     params: [tenant, domain],
   });
 
-  const summaries = new Map<
-    string,
-    { receiver: string; psl: number; treewalk: number }
-  >();
+  const summaries = new Map<string, { receiver: string; psl: number; treewalk: number }>();
   for (const row of rows) {
     if (
-      row.receiver === '' ||
-      (row.discovery_method !== 'psl' && row.discovery_method !== 'treewalk') ||
+      row.receiver === "" ||
+      (row.discovery_method !== "psl" && row.discovery_method !== "treewalk") ||
       !Number.isSafeInteger(row.report_count) ||
       row.report_count < 1
     ) {
-      throw new Error('Discovery-method query returned an invalid row.');
+      throw new Error("Discovery-method query returned an invalid row.");
     }
     const summary = summaries.get(row.receiver) ?? {
       receiver: row.receiver,

@@ -1,23 +1,20 @@
 /* global document */
 
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
 
-import '@fontsource-variable/geist';
-import '@fontsource-variable/jetbrains-mono';
+import "@fontsource-variable/geist";
+import "@fontsource-variable/jetbrains-mono";
 
-import AppShell from './app-shell';
-import './styles.css';
-import './foundation.css';
+import AppShell from "./app-shell";
+import "./styles.css";
+import "./foundation.css";
 
-const root = document.querySelector('#root');
-if (root === null) throw new Error('Application root is missing.');
+const root = document.querySelector("#root");
+if (root === null) throw new Error("Application root is missing.");
 
 createRoot(root).render(
   <StrictMode>
-    <AppShell
-      pathname={globalThis.location.pathname}
-      search={globalThis.location.search}
-    />
+    <AppShell pathname={globalThis.location.pathname} search={globalThis.location.search} />
   </StrictMode>,
 );

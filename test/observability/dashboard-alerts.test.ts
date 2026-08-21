@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   createNoReportAlert,
@@ -14,18 +14,18 @@ import {
   UNKNOWN_SPIKE_ALERT,
   TEMPO_WORKER_QUERIES,
   WORKER_SCRIPT_NAMES,
-} from '../../src/observability';
+} from "../../src/observability";
 
-const TEST_SUBJECT_KEY_SECRET = 'fictional-test-only-subject-key-secret';
+const TEST_SUBJECT_KEY_SECRET = "fictional-test-only-subject-key-secret";
 
-describe('m7kni diagnostics dashboard source', () => {
-  it('targets m7kni and references every emitted metric name', () => {
+describe("m7kni diagnostics dashboard source", () => {
+  it("targets m7kni and references every emitted metric name", () => {
     expect(INGEST_DIAGNOSTICS_DASHBOARD.stack).toBe(OBSERVABILITY_STACK);
-    expect(INGEST_DIAGNOSTICS_DASHBOARD.stack).toBe('m7kni');
+    expect(INGEST_DIAGNOSTICS_DASHBOARD.stack).toBe("m7kni");
     expect(INGEST_DIAGNOSTICS_DASHBOARD.folderUid).toBeNull();
     expect(GRAFANA_DATASOURCE_REFS).toEqual({
-      logs: 'grafanacloud-logs',
-      traces: 'grafanacloud-traces',
+      logs: "grafanacloud-logs",
+      traces: "grafanacloud-traces",
     });
     const dashboardText = JSON.stringify(INGEST_DIAGNOSTICS_DASHBOARD);
     expect(LOKI_STREAM_SELECTORS).toEqual({
@@ -41,13 +41,13 @@ describe('m7kni diagnostics dashboard source', () => {
       public: '{ resource.service.name = "dmarc-reporties-public" }',
     });
     expect(dashboardText).not.toContain('{service_name="dmarc-reporties"}');
-    expect(dashboardText).not.toContain('count_over_time({}');
+    expect(dashboardText).not.toContain("count_over_time({}");
     for (const definition of Object.values(INGEST_METRICS)) {
       expect(dashboardText).toContain(definition.name);
     }
-    expect(dashboardText).toContain('ingest.correlation_id');
+    expect(dashboardText).toContain("ingest.correlation_id");
     const tracePanel = INGEST_DIAGNOSTICS_DASHBOARD.panels.find(
-      (panel) => panel.datasource === 'traces',
+      (panel) => panel.datasource === "traces",
     );
     expect(tracePanel?.query).toContain(
       `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)}`,
@@ -56,15 +56,15 @@ describe('m7kni diagnostics dashboard source', () => {
       `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}`,
     );
     expect(tracePanel?.description).toBe(
-      'TraceQL lookup for the same opaque correlation ID across email receipt, queue publish and queue-consumer spans.',
+      "TraceQL lookup for the same opaque correlation ID across email receipt, queue publish and queue-consumer spans.",
     );
-    expect(dashboardText).toContain('reporter_key');
-    expect(dashboardText).toContain('domain_key');
+    expect(dashboardText).toContain("reporter_key");
+    expect(dashboardText).toContain("domain_key");
   });
 });
 
-describe('m7kni ingest alerts', () => {
-  it('covers no-report, unknown and dead-letter conditions with real metric names', () => {
+describe("m7kni ingest alerts", () => {
+  it("covers no-report, unknown and dead-letter conditions with real metric names", () => {
     expect(INGEST_ALERT_DEFINITIONS).toEqual([
       NO_REPORT_ALERT_TEMPLATE,
       UNKNOWN_SPIKE_ALERT,
@@ -74,14 +74,14 @@ describe('m7kni ingest alerts', () => {
     expect(alertText).toContain(INGEST_METRICS.received.name);
     expect(alertText).toContain(INGEST_METRICS.unknown.name);
     expect(alertText).toContain(INGEST_METRICS.failed.name);
-    expect(alertText).toContain('${domain_key}');
-    expect(alertText).toContain('${established_interval}');
+    expect(alertText).toContain("${domain_key}");
+    expect(alertText).toContain("${established_interval}");
   });
 
-  it('renders a per-domain no-report rule only from an opaque key', async () => {
+  it("renders a per-domain no-report rule only from an opaque key", async () => {
     const domainKey = await opaqueSubjectKey(
-      'domain',
-      'domain.example.invalid',
+      "domain",
+      "domain.example.invalid",
       TEST_SUBJECT_KEY_SECRET,
     );
     const alert = createNoReportAlert({
@@ -91,13 +91,13 @@ describe('m7kni ingest alerts', () => {
     expect(alert.uid).toBe(`dmarc-ingest-no-report-${domainKey}`);
     expect(alert.requiresRuntimeDomainKey).toBe(false);
     expect(JSON.stringify(alert)).toContain(domainKey);
-    expect(JSON.stringify(alert)).not.toContain('domain.example.invalid');
-    expect(alert.queries[0]?.query).toContain('[3d]');
+    expect(JSON.stringify(alert)).not.toContain("domain.example.invalid");
+    expect(alert.queries[0]?.query).toContain("[3d]");
     expect(() =>
       createNoReportAlert({
-        domainKey: 'domain.example.invalid',
+        domainKey: "domain.example.invalid",
         intervalSeconds: 3 * 86_400,
       }),
-    ).toThrow('opaque domain key');
+    ).toThrow("opaque domain key");
   });
 });

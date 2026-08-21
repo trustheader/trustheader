@@ -1,17 +1,17 @@
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from "vitest";
 
-import { createD1ReportsFeatureRepository } from '../../../src/features/reports/repository.ts';
+import { createD1ReportsFeatureRepository } from "../../../src/features/reports/repository.ts";
 
 let sqlite;
 
 afterEach(() => sqlite?.close());
 
-describe('report browser D1 filtering', () => {
-  it('finds an older matching report before applying the page limit', async () => {
-    sqlite = new DatabaseSync(':memory:');
+describe("report browser D1 filtering", () => {
+  it("finds an older matching report before applying the page limit", async () => {
+    sqlite = new DatabaseSync(":memory:");
     sqlite.exec(`
       CREATE TABLE report (
         id INTEGER PRIMARY KEY,
@@ -85,10 +85,10 @@ describe('report browser D1 filtering', () => {
     `);
     const repository = createD1ReportsFeatureRepository(database(sqlite));
 
-    const reports = await repository.listReportBrowserItems('tenant-a', {
-      policyDomain: 'example.invalid',
-      reporter: 'target',
-      reportType: 'dmarc-aggregate',
+    const reports = await repository.listReportBrowserItems("tenant-a", {
+      policyDomain: "example.invalid",
+      reporter: "target",
+      reportType: "dmarc-aggregate",
       periodStart: 150,
       periodEnd: 250,
       limit: 1,
@@ -98,9 +98,9 @@ describe('report browser D1 filtering', () => {
   });
 });
 
-describe('source volume D1 classification', () => {
-  it('keeps unknown evaluated values out of the pass and fail denominator', async () => {
-    sqlite = new DatabaseSync(':memory:');
+describe("source volume D1 classification", () => {
+  it("keeps unknown evaluated values out of the pass and fail denominator", async () => {
+    sqlite = new DatabaseSync(":memory:");
     sqlite.exec(`
       CREATE TABLE report (
         id INTEGER PRIMARY KEY,
@@ -134,11 +134,7 @@ describe('source volume D1 classification', () => {
     `);
     const repository = createD1ReportsFeatureRepository(database(sqlite));
 
-    const projection = await repository.getSourceVolume(
-      'tenant-a',
-      'example.invalid',
-      1,
-    );
+    const projection = await repository.getSourceVolume("tenant-a", "example.invalid", 1);
 
     expect(projection.rows[0]).toMatchObject({
       totalMessages: 10,
@@ -150,19 +146,19 @@ describe('source volume D1 classification', () => {
   });
 });
 
-describe('report evidence migration compatibility', () => {
-  it('keeps legacy reports readable and rejects cross-tenant warning rows', async () => {
-    sqlite = new DatabaseSync(':memory:');
+describe("report evidence migration compatibility", () => {
+  it("keeps legacy reports readable and rejects cross-tenant warning rows", async () => {
+    sqlite = new DatabaseSync(":memory:");
     for (const name of [
-      '0001_initial.sql',
-      '0002_ingest_triage.sql',
-      '0003_report_discovery_method.sql',
-      '0004_coordination.sql',
-      '0005_dns_snapshots.sql',
-      '0006_dns_authorization_cleanup.sql',
-      '0008_alerting.sql',
-      '0009_source_decisions.sql',
-      '0010_alerting_state.sql',
+      "0001_initial.sql",
+      "0002_ingest_triage.sql",
+      "0003_report_discovery_method.sql",
+      "0004_coordination.sql",
+      "0005_dns_snapshots.sql",
+      "0006_dns_authorization_cleanup.sql",
+      "0008_alerting.sql",
+      "0009_source_decisions.sql",
+      "0010_alerting_state.sql",
     ]) {
       sqlite.exec(migration(name));
     }
@@ -178,57 +174,55 @@ describe('report evidence migration compatibility', () => {
         'rfc9990', '2026-08-19T00:00:00.000Z', 1
       );
     `);
-    sqlite.exec(migration('0011_report_evidence.sql'));
+    sqlite.exec(migration("0011_report_evidence.sql"));
     for (const name of [
-      '0012_wave9.sql',
-      '0013_failure_reports.sql',
-      '0014_mta_sts_versions.sql',
-      '0015_mta_sts_legacy_none.sql',
-      '0016_report_identity.sql',
-      '0018_report_authenticity_shape.sql',
+      "0012_wave9.sql",
+      "0013_failure_reports.sql",
+      "0014_mta_sts_versions.sql",
+      "0015_mta_sts_legacy_none.sql",
+      "0016_report_identity.sql",
+      "0018_report_authenticity_shape.sql",
     ]) {
       sqlite.exec(migration(name));
     }
     const repository = createD1ReportsFeatureRepository(database(sqlite));
 
-    const [legacy] = await repository.listReportBrowserItems('default', {
-      policyDomain: 'example.invalid',
+    const [legacy] = await repository.listReportBrowserItems("default", {
+      policyDomain: "example.invalid",
       limit: 10,
     });
 
-    expect(legacy.warnings.state).toBe('unavailable');
-    expect(legacy.authenticity.label).toBe('Not recorded');
-    expect(legacy.archive.downloadHref).toBe('/api/v1/reports/1/raw');
+    expect(legacy.warnings.state).toBe("unavailable");
+    expect(legacy.authenticity.label).toBe("Not recorded");
+    expect(legacy.archive.downloadHref).toBe("/api/v1/reports/1/raw");
 
-    sqlite.exec(
-      "INSERT INTO tenant VALUES ('tenant-b', 'Tenant B', CURRENT_TIMESTAMP)",
-    );
+    sqlite.exec("INSERT INTO tenant VALUES ('tenant-b', 'Tenant B', CURRENT_TIMESTAMP)");
     expect(() =>
       sqlite.exec(`
         INSERT INTO report_warning (
           tenant_id, report_id, warning_index, code, path, message
         ) VALUES ('tenant-b', 1, 0, 'example', NULL, 'Must not cross tenants')
       `),
-    ).toThrow('FOREIGN KEY constraint failed');
+    ).toThrow("FOREIGN KEY constraint failed");
   });
 });
 
-describe('failure report applied schema', () => {
-  it('enforces the tenant-inclusive foreign key and supports redacted correlation reads', async () => {
-    sqlite = new DatabaseSync(':memory:');
+describe("failure report applied schema", () => {
+  it("enforces the tenant-inclusive foreign key and supports redacted correlation reads", async () => {
+    sqlite = new DatabaseSync(":memory:");
     for (const name of [
-      '0001_initial.sql',
-      '0002_ingest_triage.sql',
-      '0003_report_discovery_method.sql',
-      '0004_coordination.sql',
-      '0005_dns_snapshots.sql',
-      '0006_dns_authorization_cleanup.sql',
-      '0008_alerting.sql',
-      '0009_source_decisions.sql',
-      '0010_alerting_state.sql',
-      '0011_report_evidence.sql',
-      '0012_wave9.sql',
-      '0013_failure_reports.sql',
+      "0001_initial.sql",
+      "0002_ingest_triage.sql",
+      "0003_report_discovery_method.sql",
+      "0004_coordination.sql",
+      "0005_dns_snapshots.sql",
+      "0006_dns_authorization_cleanup.sql",
+      "0008_alerting.sql",
+      "0009_source_decisions.sql",
+      "0010_alerting_state.sql",
+      "0011_report_evidence.sql",
+      "0012_wave9.sql",
+      "0013_failure_reports.sql",
     ]) {
       sqlite.exec(migration(name));
     }
@@ -278,31 +272,27 @@ describe('failure report applied schema', () => {
     `);
 
     const repository = createD1ReportsFeatureRepository(database(sqlite));
-    const reports = await repository.listFailureReports(
-      'tenant-a',
-      'example.invalid',
-      10,
-    );
-    const detail = await repository.findFailureReport('tenant-a', 77);
+    const reports = await repository.listFailureReports("tenant-a", "example.invalid", 10);
+    const detail = await repository.findFailureReport("tenant-a", 77);
 
     expect(reports[0]).toMatchObject({
       id: 77,
       aggregateCorrelation: {
-        state: 'matched',
+        state: "matched",
         reportId: 42,
         messageCount: 12,
       },
-      originalMailFrom: { state: 'redacted' },
+      originalMailFrom: { state: "redacted" },
     });
     expect(detail).toMatchObject({
       id: 77,
       aggregateCorrelation: {
-        state: 'matched',
+        state: "matched",
         reportId: 42,
         messageCount: 12,
       },
     });
-    expect(JSON.stringify(reports)).not.toContain('@');
+    expect(JSON.stringify(reports)).not.toContain("@");
     expect(() =>
       sqlite.exec(`
         INSERT INTO dmarc_failure_report (
@@ -310,15 +300,14 @@ describe('failure report applied schema', () => {
           schema_generation
         ) VALUES ('tenant-b', 77, 'auth-failure', '["dmarc"]', 'rfc9991')
       `),
-    ).toThrow('FOREIGN KEY constraint failed');
+    ).toThrow("FOREIGN KEY constraint failed");
   });
 });
 
 function migration(name) {
-  return readFileSync(
-    new globalThis.URL(`../../../migrations/${name}`, import.meta.url),
-    { encoding: 'utf8' },
-  );
+  return readFileSync(new globalThis.URL(`../../../migrations/${name}`, import.meta.url), {
+    encoding: "utf8",
+  });
 }
 
 function database(connection) {

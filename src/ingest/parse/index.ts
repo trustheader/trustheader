@@ -3,19 +3,19 @@ export {
   KNOWN_POLICY_REASON_TYPES,
   parseAggregateReport,
   parseAggregateReportStream,
-} from './aggregate';
+} from "./aggregate";
 export {
   parseFailureReport,
   parseFailureReportMessage,
   parseFailureReportPayload,
-} from './failure';
+} from "./failure";
 export type {
   FailureParseResult,
   ParsedFailureFeedback,
   ParsedFailureOriginal,
   ParsedFailureReport,
   ParsedFailureSpfDns,
-} from './failure';
+} from "./failure";
 export type {
   AggregateParseResult,
   ParsedAggregateRecord,
@@ -29,5 +29,5 @@ export type {
   ParsedPolicyPublished,
   ParsedReportMetadata,
   ParsedSpfAuthResult,
-} from './types';
-export * from './tlsrpt';
+} from "./types";
+export * from "./tlsrpt";

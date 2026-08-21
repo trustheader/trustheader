@@ -27,14 +27,14 @@ export interface VersionedR2Bucket {
 export class VersionedDatasetUnavailableError extends Error {
   constructor(prefix: string) {
     super(`No valid ${prefix} dataset version is available.`);
-    this.name = 'VersionedDatasetUnavailableError';
+    this.name = "VersionedDatasetUnavailableError";
   }
 }
 
 export class VersionedDatasetConflictError extends Error {
   constructor(prefix: string) {
     super(`The ${prefix} dataset changed during promotion.`);
-    this.name = 'VersionedDatasetConflictError';
+    this.name = "VersionedDatasetConflictError";
   }
 }
 
@@ -72,12 +72,12 @@ export interface VersionedR2DatasetOptions<T> {
 }
 
 export interface VersionedDatasetPromotion<T> {
-  readonly status: 'created' | 'promoted' | 'unchanged';
+  readonly status: "created" | "promoted" | "unchanged";
   readonly value: T;
 }
 
 const OBJECT_METADATA = {
-  contentType: 'application/octet-stream',
+  contentType: "application/octet-stream",
 } as const;
 
 /**
@@ -123,20 +123,20 @@ export class VersionedR2Dataset<T> {
 
     if (current === null) {
       const created = await this.bucket.put(this.currentKey, candidate, {
-        onlyIf: new Headers({ 'If-None-Match': '*' }),
+        onlyIf: new Headers({ "If-None-Match": "*" }),
         httpMetadata: OBJECT_METADATA,
       });
       if (created === null) {
         throw new VersionedDatasetConflictError(this.prefix);
       }
       this.cache.replace(decoded);
-      return { status: 'created', value: decoded };
+      return { status: "created", value: decoded };
     }
 
     const currentBytes = await current.bytes();
     if (bytesEqual(currentBytes, candidate)) {
       this.cache.replace(decoded);
-      return { status: 'unchanged', value: decoded };
+      return { status: "unchanged", value: decoded };
     }
     if (isValid(currentBytes, this.decode)) {
       const previous = await this.bucket.get(this.previousKey);
@@ -145,9 +145,7 @@ export class VersionedR2Dataset<T> {
         httpMetadata: OBJECT_METADATA,
       });
       if (copied === null) {
-        throw new Error(
-          `Could not retain the previous ${this.prefix} dataset.`,
-        );
+        throw new Error(`Could not retain the previous ${this.prefix} dataset.`);
       }
 
       try {
@@ -173,7 +171,7 @@ export class VersionedR2Dataset<T> {
     }
 
     this.cache.replace(decoded);
-    return { status: 'promoted', value: decoded };
+    return { status: "promoted", value: decoded };
   }
 
   private async loadCold(): Promise<T> {
@@ -201,9 +199,7 @@ export class VersionedR2Dataset<T> {
     }
   }
 
-  private async restorePrevious(
-    previousBytes: Uint8Array | null,
-  ): Promise<void> {
+  private async restorePrevious(previousBytes: Uint8Array | null): Promise<void> {
     if (previousBytes === null) {
       await this.bucket.delete(this.previousKey);
       return;
@@ -225,10 +221,7 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
-function isValid(
-  bytes: Uint8Array,
-  decode: (bytes: Uint8Array) => unknown,
-): boolean {
+function isValid(bytes: Uint8Array, decode: (bytes: Uint8Array) => unknown): boolean {
   try {
     decode(bytes);
     return true;
@@ -240,10 +233,10 @@ function isValid(
 function validatePrefix(prefix: string): string {
   if (
     !/^[a-z0-9](?:[a-z0-9/-]*[a-z0-9])?$/u.test(prefix) ||
-    prefix.includes('//') ||
-    prefix.split('/').includes('..')
+    prefix.includes("//") ||
+    prefix.split("/").includes("..")
   ) {
-    throw new Error('Versioned dataset prefix is invalid.');
+    throw new Error("Versioned dataset prefix is invalid.");
   }
   return prefix;
 }

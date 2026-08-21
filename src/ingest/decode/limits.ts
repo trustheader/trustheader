@@ -1,4 +1,4 @@
-import { DecodeError } from './errors';
+import { DecodeError } from "./errors";
 
 /**
  * The defaults remain well below the Worker memory ceiling. They are limits
@@ -20,54 +20,38 @@ export interface NormalizedDecodeLimits {
   readonly maxCompressedBytes: number;
 }
 
-export function normalizeDecodeLimits(
-  limits: DecodeLimits = {},
-): NormalizedDecodeLimits {
+export function normalizeDecodeLimits(limits: DecodeLimits = {}): NormalizedDecodeLimits {
   return {
     maxDecompressedBytes: positiveInteger(
       limits.maxDecompressedBytes,
       DEFAULT_MAX_DECOMPRESSED_BYTES,
-      'maxDecompressedBytes',
+      "maxDecompressedBytes",
     ),
     maxContainerDepth: nonNegativeInteger(
       limits.maxContainerDepth,
       DEFAULT_MAX_CONTAINER_DEPTH,
-      'maxContainerDepth',
+      "maxContainerDepth",
     ),
     maxCompressedBytes: positiveInteger(
       limits.maxCompressedBytes,
       DEFAULT_MAX_COMPRESSED_BYTES,
-      'maxCompressedBytes',
+      "maxCompressedBytes",
     ),
   };
 }
 
-function positiveInteger(
-  value: number | undefined,
-  fallback: number,
-  name: string,
-): number {
+function positiveInteger(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new DecodeError(
-      `${name} must be a positive safe integer`,
-      'invalid-limit',
-    );
+    throw new DecodeError(`${name} must be a positive safe integer`, "invalid-limit");
   }
   return value;
 }
 
-function nonNegativeInteger(
-  value: number | undefined,
-  fallback: number,
-  name: string,
-): number {
+function nonNegativeInteger(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new DecodeError(
-      `${name} must be a non-negative safe integer`,
-      'invalid-limit',
-    );
+    throw new DecodeError(`${name} must be a non-negative safe integer`, "invalid-limit");
   }
   return value;
 }

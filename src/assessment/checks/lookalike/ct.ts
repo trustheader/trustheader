@@ -1,9 +1,8 @@
-import { readBoundedResponseText } from '../../../shared/bounded-response';
-import { defaultFetch } from '../../../shared/fetcher';
-import type { LookalikePermutation } from './permutations';
+import { readBoundedResponseText } from "../../../shared/bounded-response";
+import { defaultFetch } from "../../../shared/fetcher";
+import type { LookalikePermutation } from "./permutations";
 
-export const CERT_SPOTTER_ISSUANCES_URL =
-  'https://api.certspotter.com/v1/issuances';
+export const CERT_SPOTTER_ISSUANCES_URL = "https://api.certspotter.com/v1/issuances";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MIN_INTERVAL_MS = 800;
@@ -12,11 +11,11 @@ const MAX_RESPONSE_BYTES = 1_048_576;
 const MAX_BACKOFF_MS = 60_000;
 
 export type CtUnavailableReason =
-  | 'invalid-candidate'
-  | 'provider-error'
-  | 'rate-limited'
-  | 'invalid-response'
-  | 'timeout';
+  | "invalid-candidate"
+  | "provider-error"
+  | "rate-limited"
+  | "invalid-response"
+  | "timeout";
 
 export interface CtIssuance {
   readonly id: string;
@@ -29,7 +28,7 @@ export interface CtIssuance {
 }
 
 export interface CtQueryResult {
-  readonly status: 'complete' | 'unavailable';
+  readonly status: "complete" | "unavailable";
   readonly candidate: string;
   readonly issuances: readonly CtIssuance[];
   readonly rejectedIssuances: number;
@@ -50,9 +49,7 @@ export interface PrimaryCtClientOptions {
   readonly maxRetries?: number;
 }
 
-export function createPrimaryCtClient(
-  options: PrimaryCtClientOptions = {},
-): PrimaryCtClient {
+export function createPrimaryCtClient(options: PrimaryCtClientOptions = {}): PrimaryCtClient {
   const fetcher = options.fetcher ?? defaultFetch;
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? delay;
@@ -60,17 +57,17 @@ export function createPrimaryCtClient(
   const minIntervalMs = options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
   const maxRetries = boundedRetries(options.maxRetries);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
-    throw new Error('Certificate Transparency timeout is invalid.');
+    throw new Error("Certificate Transparency timeout is invalid.");
   }
   if (!Number.isSafeInteger(minIntervalMs) || minIntervalMs < 0) {
-    throw new Error('Certificate Transparency rate interval is invalid.');
+    throw new Error("Certificate Transparency rate interval is invalid.");
   }
   let nextRequestAt = 0;
 
   return {
     async query(candidate: string): Promise<CtQueryResult> {
       if (!isCandidateDomain(candidate)) {
-        return unavailable(candidate, 'invalid-candidate', null);
+        return unavailable(candidate, "invalid-candidate", null);
       }
       let attempt = 0;
       for (;;) {
@@ -84,21 +81,21 @@ export function createPrimaryCtClient(
           },
         );
         const url = new URL(CERT_SPOTTER_ISSUANCES_URL);
-        url.searchParams.set('domain', candidate);
-        url.searchParams.set('include_subdomains', 'false');
-        url.searchParams.set('match_wildcards', 'false');
-        url.searchParams.append('expand', 'dns_names');
+        url.searchParams.set("domain", candidate);
+        url.searchParams.set("include_subdomains", "false");
+        url.searchParams.set("match_wildcards", "false");
+        url.searchParams.append("expand", "dns_names");
         try {
           const response = await fetcher(url, {
-            method: 'GET',
-            headers: { Accept: 'application/json' },
+            method: "GET",
+            headers: { Accept: "application/json" },
             signal: AbortSignal.timeout(timeoutMs),
           });
           const retryable = response.status === 429 || response.status >= 500;
           if (!response.ok) {
             if (retryable && attempt < maxRetries) {
               await sleep(
-                retryAfterMs(response.headers.get('retry-after'), now()) ??
+                retryAfterMs(response.headers.get("retry-after"), now()) ??
                   exponentialBackoff(attempt),
               );
               attempt += 1;
@@ -106,28 +103,25 @@ export function createPrimaryCtClient(
             }
             return unavailable(
               candidate,
-              response.status === 429 ? 'rate-limited' : 'provider-error',
-              retryAfterMs(response.headers.get('retry-after'), now()),
+              response.status === 429 ? "rate-limited" : "provider-error",
+              retryAfterMs(response.headers.get("retry-after"), now()),
             );
           }
           const body = await readBoundedResponseText(
             response,
             MAX_RESPONSE_BYTES,
-            'Certificate Transparency response exceeded its safety ceiling.',
+            "Certificate Transparency response exceeded its safety ceiling.",
           );
           const parsed = parseIssuanceArray(body, candidate, now());
           if (parsed === null) {
-            return unavailable(candidate, 'invalid-response', null);
+            return unavailable(candidate, "invalid-response", null);
           }
           return {
-            status: 'complete',
+            status: "complete",
             candidate,
             issuances: parsed.issuances,
             rejectedIssuances: parsed.rejected,
-            retryAfterMs: retryAfterMs(
-              response.headers.get('retry-after'),
-              now(),
-            ),
+            retryAfterMs: retryAfterMs(response.headers.get("retry-after"), now()),
             reason: null,
           };
         } catch (error: unknown) {
@@ -136,11 +130,7 @@ export function createPrimaryCtClient(
             attempt += 1;
             continue;
           }
-          return unavailable(
-            candidate,
-            isAbortError(error) ? 'timeout' : 'provider-error',
-            null,
-          );
+          return unavailable(candidate, isAbortError(error) ? "timeout" : "provider-error", null);
         }
       }
     },
@@ -165,13 +155,10 @@ export async function queryCtCandidates(
   options: QueryCtCandidatesOptions = {},
 ): Promise<QueryCtCandidatesResult> {
   const names = candidates.map((candidate) =>
-    typeof candidate === 'string' ? candidate : candidate.candidate,
+    typeof candidate === "string" ? candidate : candidate.candidate,
   );
   const startAt = boundedStart(options.startAt, names.length);
-  const maxQueries = boundedQueryCount(
-    options.maxQueries,
-    names.length - startAt,
-  );
+  const maxQueries = boundedQueryCount(options.maxQueries, names.length - startAt);
   const selected = names.slice(startAt, startAt + maxQueries);
   const concurrency = boundedConcurrency(options.concurrency);
   const results: CtQueryResult[] = Array<CtQueryResult>(selected.length);
@@ -186,11 +173,7 @@ export async function queryCtCandidates(
       results[index] = await client.query(candidate);
     }
   }
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, selected.length) }, () =>
-      worker(),
-    ),
-  );
+  await Promise.all(Array.from({ length: Math.min(concurrency, selected.length) }, () => worker()));
   const nextStartAt = startAt + selected.length;
   return {
     results: Object.freeze(results),
@@ -227,20 +210,16 @@ function parseIssuanceArray(
   return { issuances: Object.freeze(issuances), rejected };
 }
 
-function parseIssuance(
-  value: unknown,
-  candidate: string,
-  nowMs: number,
-): CtIssuance | null {
+function parseIssuance(value: unknown, candidate: string, nowMs: number): CtIssuance | null {
   if (!isRecord(value)) return null;
   const id = value.id;
   const notBefore = value.not_before;
   const notAfter = value.not_after;
   if (
-    typeof id !== 'string' ||
+    typeof id !== "string" ||
     id.length === 0 ||
-    typeof notBefore !== 'string' ||
-    typeof notAfter !== 'string'
+    typeof notBefore !== "string" ||
+    typeof notAfter !== "string"
   ) {
     return null;
   }
@@ -259,8 +238,7 @@ function parseIssuance(
   const names =
     dnsNames === undefined
       ? [candidate]
-      : Array.isArray(dnsNames) &&
-          dnsNames.every((name) => typeof name === 'string')
+      : Array.isArray(dnsNames) && dnsNames.every((name) => typeof name === "string")
         ? dnsNames.map((name) => name.toLowerCase())
         : null;
   if (names === null) return null;
@@ -281,7 +259,7 @@ function unavailable(
   retryAfterMs: number | null,
 ): CtQueryResult {
   return {
-    status: 'unavailable',
+    status: "unavailable",
     candidate,
     issuances: Object.freeze([]),
     rejectedIssuances: 0,
@@ -323,7 +301,7 @@ function exponentialBackoff(attempt: number): number {
 function boundedRetries(value: number | undefined): number {
   if (value === undefined) return MAX_RETRIES;
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error('Certificate Transparency retry count is invalid.');
+    throw new Error("Certificate Transparency retry count is invalid.");
   }
   return Math.min(value, MAX_RETRIES);
 }
@@ -331,18 +309,15 @@ function boundedRetries(value: number | undefined): number {
 function boundedStart(value: number | undefined, length: number): number {
   const selected = value ?? 0;
   if (!Number.isSafeInteger(selected) || selected < 0) {
-    throw new Error('Certificate Transparency cursor is invalid.');
+    throw new Error("Certificate Transparency cursor is invalid.");
   }
   return Math.min(selected, length);
 }
 
-function boundedQueryCount(
-  value: number | undefined,
-  remaining: number,
-): number {
+function boundedQueryCount(value: number | undefined, remaining: number): number {
   if (value === undefined) return remaining;
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error('Certificate Transparency query budget is invalid.');
+    throw new Error("Certificate Transparency query budget is invalid.");
   }
   return Math.min(value, remaining);
 }
@@ -350,7 +325,7 @@ function boundedQueryCount(
 function boundedConcurrency(value: number | undefined): number {
   if (value === undefined) return 4;
   if (!Number.isSafeInteger(value) || value < 1) {
-    throw new Error('Certificate Transparency concurrency is invalid.');
+    throw new Error("Certificate Transparency concurrency is invalid.");
   }
   return Math.min(value, 6);
 }
@@ -359,27 +334,20 @@ function isCandidateDomain(value: string): boolean {
   if (value.length === 0 || value.length > 253 || /[\s/\\:@?#]/u.test(value)) {
     return false;
   }
-  return value.split('.').every((label) => {
-    if (
-      label.length === 0 ||
-      label.length > 63 ||
-      label.startsWith('-') ||
-      label.endsWith('-')
-    ) {
+  return value.split(".").every((label) => {
+    if (label.length === 0 || label.length > 63 || label.startsWith("-") || label.endsWith("-")) {
       return false;
     }
-    return Array.from(label).every((character) =>
-      /[\p{L}\p{N}-]/u.test(character),
-    );
+    return Array.from(label).every((character) => /[\p{L}\p{N}-]/u.test(character));
   });
 }
 
 function stringOrNull(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 ? value : null;
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === "object" && value !== null;
 }
 
 function isRetryableError(value: unknown): boolean {
@@ -388,8 +356,8 @@ function isRetryableError(value: unknown): boolean {
 
 function isAbortError(value: unknown): boolean {
   return (
-    (value instanceof DOMException && value.name === 'TimeoutError') ||
-    (value instanceof Error && value.name === 'AbortError')
+    (value instanceof DOMException && value.name === "TimeoutError") ||
+    (value instanceof Error && value.name === "AbortError")
   );
 }
 

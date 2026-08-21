@@ -1,11 +1,11 @@
-import type { AlertSeverity } from '../shared/types';
+import type { AlertSeverity } from "../shared/types";
 
-export type AlertDeliveryMode = 'immediate' | 'digest';
+export type AlertDeliveryMode = "immediate" | "digest";
 
 export interface AlertRuleConfigV1 {
   readonly configVersion: 1;
   readonly delivery: AlertDeliveryMode;
-  readonly scope: 'all' | readonly string[];
+  readonly scope: "all" | readonly string[];
   readonly channelIds: readonly string[];
   readonly threshold: number;
   readonly evaluationIntervalSeconds: number;
@@ -16,7 +16,7 @@ export interface AlertRuleConfigV1 {
   readonly parameters: Readonly<Record<string, string | number | boolean>>;
 }
 
-type AttemptOutcome = 'delivered' | 'retryable-failure' | 'permanent-failure';
+type AttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
 
 export interface AlertDispatchRequest {
   readonly tenantId: string;
@@ -33,8 +33,7 @@ export interface AlertDispatchRequest {
 }
 
 export interface AlertDispatchResult {
-  readonly state:
-    'suppressed' | 'delivered' | 'digested' | 'pending' | 'failed';
+  readonly state: "suppressed" | "delivered" | "digested" | "pending" | "failed";
   readonly delivered: number;
 }
 
@@ -49,7 +48,7 @@ interface DispatchCoordinator {
   }>;
   confirmEvent(key: string, claimToken: string): Promise<boolean>;
   releaseClaim(key: string, claimToken: string): Promise<boolean>;
-  scheduleNextRun(kind: 'alert-evaluation', atEpochMs: number): Promise<void>;
+  scheduleNextRun(kind: "alert-evaluation", atEpochMs: number): Promise<void>;
 }
 
 interface DispatchStore {
@@ -64,7 +63,7 @@ interface DispatchStore {
       severity: AlertSeverity;
       detail: string | null;
       createdAt: string;
-      deliveryState: 'pending';
+      deliveryState: "pending";
       channelIds: readonly string[];
     },
   ): Promise<{ eventId: number }>;
@@ -79,7 +78,7 @@ interface DispatchStore {
       severity: AlertSeverity;
       detail: string | null;
       createdAt: string;
-      deliveryState: 'pending' | 'digested';
+      deliveryState: "pending" | "digested";
     },
   ): Promise<{ eventId: number }>;
   createDigestedEvent(
@@ -93,7 +92,7 @@ interface DispatchStore {
       severity: AlertSeverity;
       detail: string | null;
       createdAt: string;
-      deliveryState: 'digested';
+      deliveryState: "digested";
       channelIds: readonly string[];
     },
   ): Promise<{ eventId: number }>;
@@ -114,7 +113,7 @@ interface DispatchStore {
   setEventDeliveryState(
     tenantId: string,
     eventId: number,
-    state: 'delivered' | 'failed',
+    state: "delivered" | "failed",
     at: string,
   ): Promise<void>;
 }
@@ -159,9 +158,8 @@ export class AlertEventDispatcher {
         request.eventKey,
         request.dedupeWindowSeconds * 1_000,
       );
-      if (!claim.claimed) return { state: 'suppressed', delivered: 0 };
-      if (claim.claimToken === null)
-        throw new Error('claimed event has no token');
+      if (!claim.claimed) return { state: "suppressed", delivered: 0 };
+      if (claim.claimToken === null) throw new Error("claimed event has no token");
       claimToken = claim.claimToken;
     }
     const at = this.#now().toISOString();
@@ -176,52 +174,45 @@ export class AlertEventDispatcher {
         severity: request.severity,
         detail: request.detail,
         createdAt: at,
-        deliveryState:
-          request.delivery === 'digest'
-            ? ('digested' as const)
-            : ('pending' as const),
+        deliveryState: request.delivery === "digest" ? ("digested" as const) : ("pending" as const),
       };
       event =
-        request.delivery === 'digest'
+        request.delivery === "digest"
           ? await this.#store.createDigestedEvent(request.tenantId, {
               ...write,
-              deliveryState: 'digested',
+              deliveryState: "digested",
               channelIds: request.channelIds,
             })
           : await this.#store.createImmediateEvent(request.tenantId, {
               ...write,
-              deliveryState: 'pending',
+              deliveryState: "pending",
               channelIds: request.channelIds,
             });
     } catch (error: unknown) {
       if (request.eventKey !== null && claimToken !== null) {
-        const released = await this.#coordinator.releaseClaim(
-          request.eventKey,
-          claimToken,
-        );
-        if (!released)
-          throw new Error('alert claim cleanup failed', { cause: error });
+        const released = await this.#coordinator.releaseClaim(request.eventKey, claimToken);
+        if (!released) throw new Error("alert claim cleanup failed", { cause: error });
       }
       throw error;
     }
-    if (request.delivery === 'digest') {
+    if (request.delivery === "digest") {
       await this.#confirm(request.eventKey, claimToken);
-      return { state: 'digested', delivered: 0 };
+      return { state: "digested", delivered: 0 };
     }
 
     let delivered = 0;
     let retryable = 0;
     for (const channelId of request.channelIds) {
-      let result: Awaited<ReturnType<DispatchDelivery['deliver']>>;
+      let result: Awaited<ReturnType<DispatchDelivery["deliver"]>>;
       try {
         result = await this.#delivery.deliver(channelId, request, {
           eventId: event.eventId,
         });
       } catch (error: unknown) {
         result = {
-          outcome: 'retryable-failure',
+          outcome: "retryable-failure",
           statusCode: null,
-          detail: error instanceof Error ? error.message : 'Delivery failed.',
+          detail: error instanceof Error ? error.message : "Delivery failed.",
         };
       }
       await this.#store.appendAttempt(request.tenantId, {
@@ -233,83 +224,67 @@ export class AlertEventDispatcher {
         at: this.#now().toISOString(),
         ...result,
       });
-      if (result.outcome === 'delivered') delivered += 1;
-      if (result.outcome === 'retryable-failure') retryable += 1;
+      if (result.outcome === "delivered") delivered += 1;
+      if (result.outcome === "retryable-failure") retryable += 1;
     }
     if (delivered > 0) {
       await this.#store.setEventDeliveryState(
         request.tenantId,
         event.eventId,
-        'delivered',
+        "delivered",
         this.#now().toISOString(),
       );
       await this.#confirm(request.eventKey, claimToken);
       if (retryable > 0) {
-        await this.#coordinator.scheduleNextRun(
-          'alert-evaluation',
-          this.#now().getTime() + 5_000,
-        );
+        await this.#coordinator.scheduleNextRun("alert-evaluation", this.#now().getTime() + 5_000);
       }
-      return { state: 'delivered', delivered };
+      return { state: "delivered", delivered };
     }
     if (retryable > 0) {
-      await this.#coordinator.scheduleNextRun(
-        'alert-evaluation',
-        this.#now().getTime() + 5_000,
-      );
-      return { state: 'pending', delivered: 0 };
+      await this.#coordinator.scheduleNextRun("alert-evaluation", this.#now().getTime() + 5_000);
+      return { state: "pending", delivered: 0 };
     }
     await this.#store.setEventDeliveryState(
       request.tenantId,
       event.eventId,
-      'failed',
+      "failed",
       this.#now().toISOString(),
     );
     await this.#confirm(request.eventKey, claimToken);
-    return { state: 'failed', delivered: 0 };
+    return { state: "failed", delivered: 0 };
   }
 
-  async #confirm(
-    eventKey: string | null,
-    claimToken: string | null,
-  ): Promise<void> {
+  async #confirm(eventKey: string | null, claimToken: string | null): Promise<void> {
     if (eventKey !== null && claimToken !== null) {
-      const confirmed = await this.#coordinator.confirmEvent(
-        eventKey,
-        claimToken,
-      );
-      if (!confirmed) throw new Error('alert claim confirmation failed');
+      const confirmed = await this.#coordinator.confirmEvent(eventKey, claimToken);
+      if (!confirmed) throw new Error("alert claim confirmation failed");
     }
   }
 }
 
-export function parseAlertRuleConfig(
-  source: string,
-  severity: AlertSeverity,
-): AlertRuleConfigV1 {
+export function parseAlertRuleConfig(source: string, severity: AlertSeverity): AlertRuleConfigV1 {
   const value: unknown = JSON.parse(source);
-  if (!isRecord(value)) throw new Error('rule config must be an object');
+  if (!isRecord(value)) throw new Error("rule config must be an object");
   if (value.configVersion !== undefined && value.configVersion !== 1) {
-    throw new Error('rule config version is unsupported');
+    throw new Error("rule config version is unsupported");
   }
   const delivery =
     value.delivery === undefined
-      ? severity === 'critical'
-        ? 'immediate'
-        : 'digest'
+      ? severity === "critical"
+        ? "immediate"
+        : "digest"
       : deliveryMode(value.delivery);
   const scope = parseScope(value.scope);
-  const channelSource =
-    value.channelIds === undefined ? value.channels : value.channelIds;
+  const channelSource = value.channelIds === undefined ? value.channels : value.channelIds;
   if (!Array.isArray(channelSource)) {
-    throw new Error('channelIds must be an array');
+    throw new Error("channelIds must be an array");
   }
   const channelIds = uniqueNonempty(channelSource);
   if (channelIds.length !== channelSource.length) {
-    throw new Error('channelIds must be unique nonempty strings');
+    throw new Error("channelIds must be unique nonempty strings");
   }
   if (!Array.isArray(value.suppressions)) {
-    throw new Error('suppressions must be an array');
+    throw new Error("suppressions must be an array");
   }
   const parameters = parseParameters(value.parameters);
   return {
@@ -317,22 +292,16 @@ export function parseAlertRuleConfig(
     delivery,
     scope,
     channelIds,
-    threshold: finiteNonnegative(value.threshold, 'threshold'),
+    threshold: finiteNonnegative(value.threshold, "threshold"),
     evaluationIntervalSeconds: nonnegativeInteger(
       value.evaluationIntervalSeconds,
-      'evaluationIntervalSeconds',
+      "evaluationIntervalSeconds",
     ),
-    dedupeWindowSeconds: nonnegativeInteger(
-      value.dedupeWindowSeconds,
-      'dedupeWindowSeconds',
-    ),
-    baselineWindowDays: nullableNonnegativeInteger(
-      value.baselineWindowDays,
-      'baselineWindowDays',
-    ),
+    dedupeWindowSeconds: nonnegativeInteger(value.dedupeWindowSeconds, "dedupeWindowSeconds"),
+    baselineWindowDays: nullableNonnegativeInteger(value.baselineWindowDays, "baselineWindowDays"),
     comparisonWindowDays: nullableNonnegativeInteger(
       value.comparisonWindowDays,
-      'comparisonWindowDays',
+      "comparisonWindowDays",
     ),
     suppressions: value.suppressions.map(parseSuppression),
     parameters,
@@ -346,27 +315,23 @@ export interface AlertSuppression {
 }
 
 function parseSuppression(value: unknown): AlertSuppression {
-  if (!isRecord(value)) throw new Error('suppression must be an object');
-  if (typeof value.startsAt !== 'string' || typeof value.endsAt !== 'string') {
-    throw new Error('suppression timestamps must be strings');
+  if (!isRecord(value)) throw new Error("suppression must be an object");
+  if (typeof value.startsAt !== "string" || typeof value.endsAt !== "string") {
+    throw new Error("suppression timestamps must be strings");
   }
   const startsAt = Date.parse(value.startsAt);
   const endsAt = Date.parse(value.endsAt);
-  if (
-    !Number.isFinite(startsAt) ||
-    !Number.isFinite(endsAt) ||
-    startsAt >= endsAt
-  ) {
-    throw new Error('suppression window is invalid');
+  if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || startsAt >= endsAt) {
+    throw new Error("suppression window is invalid");
   }
   let domains: readonly string[] | undefined;
   if (value.domains !== undefined) {
     if (!Array.isArray(value.domains)) {
-      throw new Error('suppression domains must be an array');
+      throw new Error("suppression domains must be an array");
     }
     domains = uniqueNonempty(value.domains);
     if (domains.length !== value.domains.length) {
-      throw new Error('suppression domains must be unique nonempty strings');
+      throw new Error("suppression domains must be unique nonempty strings");
     }
   }
   return {
@@ -377,39 +342,37 @@ function parseSuppression(value: unknown): AlertSuppression {
 }
 
 function deliveryMode(value: unknown): AlertDeliveryMode {
-  if (value !== 'immediate' && value !== 'digest') {
-    throw new Error('delivery must be immediate or digest');
+  if (value !== "immediate" && value !== "digest") {
+    throw new Error("delivery must be immediate or digest");
   }
   return value;
 }
 
-function parseScope(value: unknown): 'all' | readonly string[] {
-  if (value === undefined || value === 'all') return 'all';
+function parseScope(value: unknown): "all" | readonly string[] {
+  if (value === undefined || value === "all") return "all";
   if (!Array.isArray(value)) {
-    throw new Error('scope must be all or an array');
+    throw new Error("scope must be all or an array");
   }
   const domains = uniqueNonempty(value);
   if (domains.length !== value.length) {
-    throw new Error('scope must contain unique nonempty domains');
+    throw new Error("scope must contain unique nonempty domains");
   }
   return domains;
 }
 
-function parseParameters(
-  value: unknown,
-): Readonly<Record<string, string | number | boolean>> {
+function parseParameters(value: unknown): Readonly<Record<string, string | number | boolean>> {
   if (value === undefined) return {};
-  if (!isRecord(value)) throw new Error('parameters must be an object');
+  if (!isRecord(value)) throw new Error("parameters must be an object");
   const entries: [string, string | number | boolean][] = [];
   for (const [key, parameter] of Object.entries(value)) {
     if (
       key.length === 0 ||
-      (typeof parameter !== 'string' &&
-        typeof parameter !== 'number' &&
-        typeof parameter !== 'boolean') ||
-      (typeof parameter === 'number' && !Number.isFinite(parameter))
+      (typeof parameter !== "string" &&
+        typeof parameter !== "number" &&
+        typeof parameter !== "boolean") ||
+      (typeof parameter === "number" && !Number.isFinite(parameter))
     ) {
-      throw new Error('parameters must contain finite scalar values');
+      throw new Error("parameters must contain finite scalar values");
     }
     entries.push([key, parameter]);
   }
@@ -417,23 +380,20 @@ function parseParameters(
 }
 
 function finiteNonnegative(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     throw new Error(`${name} must be a finite nonnegative number`);
   }
   return value;
 }
 
 function nonnegativeInteger(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new Error(`${name} must be a nonnegative integer`);
   }
   return value;
 }
 
-function nullableNonnegativeInteger(
-  value: unknown,
-  name: string,
-): number | null {
+function nullableNonnegativeInteger(value: unknown, name: string): number | null {
   if (value === undefined || value === null) return null;
   return nonnegativeInteger(value, name);
 }
@@ -442,7 +402,7 @@ function uniqueNonempty(values: readonly unknown[]): string[] {
   const output: string[] = [];
   const seen = new Set<string>();
   for (const value of values) {
-    if (typeof value !== 'string' || value.length === 0 || seen.has(value)) {
+    if (typeof value !== "string" || value.length === 0 || seen.has(value)) {
       continue;
     }
     seen.add(value);
@@ -452,5 +412,5 @@ function uniqueNonempty(values: readonly unknown[]): string[] {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

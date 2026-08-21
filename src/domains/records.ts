@@ -2,19 +2,18 @@ import {
   createCentralReportAddress,
   createExternalAuthorizationRecord,
   type IngestMode,
-} from '../ingest/addressing';
-import { parseDmarcRecord } from '../assessment/checks/dmarc/record';
+} from "../ingest/addressing";
+import { parseDmarcRecord } from "../assessment/checks/dmarc/record";
 
-export type RecordKind = 'dmarc-policy' | 'external-authorization';
-export type RecordStatus =
-  'published' | 'missing' | 'mismatch' | 'unverifiable';
-export type VerificationStatus = 'verified' | 'incomplete' | 'unverifiable';
-export type PublishedBy = 'customer' | 'platform';
+export type RecordKind = "dmarc-policy" | "external-authorization";
+export type RecordStatus = "published" | "missing" | "mismatch" | "unverifiable";
+export type VerificationStatus = "verified" | "incomplete" | "unverifiable";
+export type PublishedBy = "customer" | "platform";
 
 export interface RequiredDnsRecord {
   readonly kind: RecordKind;
   readonly name: string;
-  readonly type: 'TXT';
+  readonly type: "TXT";
   readonly value: string;
   readonly publishedBy: PublishedBy;
   readonly rationale: string;
@@ -48,7 +47,7 @@ const DOMAIN_PATTERN =
 
 /** Normalises a user-supplied domain, or returns null when it is not usable. */
 export function normalizeMonitoredDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
   return DOMAIN_PATTERN.test(normalized) ? normalized : null;
 }
 
@@ -62,10 +61,7 @@ export function requiresExternalAuthorization(
   monitoredDomain: string,
   reportingDomain: string,
 ): boolean {
-  return !(
-    reportingDomain === monitoredDomain ||
-    reportingDomain.endsWith(`.${monitoredDomain}`)
-  );
+  return !(reportingDomain === monitoredDomain || reportingDomain.endsWith(`.${monitoredDomain}`));
 }
 
 export function reportAddressFor(
@@ -74,7 +70,7 @@ export function reportAddressFor(
   reportToken: string,
   reportingDomain: string,
 ): string {
-  return ingestMode === 'central'
+  return ingestMode === "central"
     ? createCentralReportAddress(reportToken, reportingDomain)
     : `dmarc@${monitoredDomain}`;
 }
@@ -86,40 +82,29 @@ export function requiredRecordsFor(
   reportToken: string,
   reportingDomain: string,
 ): readonly RequiredDnsRecord[] {
-  const reportAddress = reportAddressFor(
-    monitoredDomain,
-    ingestMode,
-    reportToken,
-    reportingDomain,
-  );
+  const reportAddress = reportAddressFor(monitoredDomain, ingestMode, reportToken, reportingDomain);
   const records: RequiredDnsRecord[] = [
     {
-      kind: 'dmarc-policy',
+      kind: "dmarc-policy",
       name: `_dmarc.${monitoredDomain}`,
-      type: 'TXT',
+      type: "TXT",
       value: `v=DMARC1; p=none; rua=mailto:${reportAddress}`,
-      publishedBy: 'customer',
+      publishedBy: "customer",
       rationale:
-        'Publishes the DMARC policy and tells receivers where to send aggregate reports. p=none observes without affecting delivery.',
+        "Publishes the DMARC policy and tells receivers where to send aggregate reports. p=none observes without affecting delivery.",
     },
   ];
 
-  if (
-    ingestMode === 'central' &&
-    requiresExternalAuthorization(monitoredDomain, reportingDomain)
-  ) {
-    const authorization = createExternalAuthorizationRecord(
-      monitoredDomain,
-      reportingDomain,
-    );
+  if (ingestMode === "central" && requiresExternalAuthorization(monitoredDomain, reportingDomain)) {
+    const authorization = createExternalAuthorizationRecord(monitoredDomain, reportingDomain);
     records.push({
-      kind: 'external-authorization',
+      kind: "external-authorization",
       name: authorization.name,
-      type: 'TXT',
+      type: "TXT",
       value: authorization.value,
-      publishedBy: 'platform',
+      publishedBy: "platform",
       rationale:
-        'Authorises this reporting destination to receive reports for a domain outside its own namespace, as RFC 9990 section 4 requires. It is published in the reporting infrastructure zone, not yours.',
+        "Authorises this reporting destination to receive reports for a domain outside its own namespace, as RFC 9990 section 4 requires. It is published in the reporting infrastructure zone, not yours.",
     });
   }
 
@@ -147,9 +132,9 @@ export function verifyRecord(
   if (observed.unresolved) {
     return Object.freeze({
       ...base,
-      status: 'unverifiable' as const,
+      status: "unverifiable" as const,
       detail:
-        'The DNS lookup did not complete, so this record is neither confirmed present nor confirmed absent.',
+        "The DNS lookup did not complete, so this record is neither confirmed present nor confirmed absent.",
       suggestedValue: null,
     });
   }
@@ -161,7 +146,7 @@ export function verifyRecord(
   if (candidates.length === 0) {
     return Object.freeze({
       ...base,
-      status: 'missing' as const,
+      status: "missing" as const,
       detail:
         observed.records.length === 0
           ? `No TXT record exists at ${required.name}.`
@@ -170,10 +155,10 @@ export function verifyRecord(
     });
   }
 
-  if (required.kind === 'external-authorization') {
+  if (required.kind === "external-authorization") {
     return Object.freeze({
       ...base,
-      status: 'published' as const,
+      status: "published" as const,
       detail: null,
       suggestedValue: null,
     });
@@ -192,20 +177,18 @@ export function verifyRecord(
         : null;
     return Object.freeze({
       ...base,
-      status: 'mismatch' as const,
+      status: "mismatch" as const,
       detail:
         candidates.length > 1
           ? `More than one DMARC record is published at ${required.name}. RFC 9989 section 4.10 requires receivers to discard all of them, so this domain currently has no DMARC policy in effect and no reports are being sent anywhere. Consolidate them into a single record before adding this address.`
           : parsedCandidate?.valid === false
-            ? `The DMARC record at ${required.name} is invalid and cannot be merged safely. Correct it to one valid RFC 9989 record, then add ${expectedRua[0] ?? 'the expected address'} to its rua list.`
-            : `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? 'the expected address'}. Add that address to the existing rua rather than replacing the record.`,
+            ? `The DMARC record at ${required.name} is invalid and cannot be merged safely. Correct it to one valid RFC 9989 record, then add ${expectedRua[0] ?? "the expected address"} to its rua list.`
+            : `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? "the expected address"}. Add that address to the existing rua rather than replacing the record.`,
       // Merging into one of several records would produce a record the
       // operator publishes while the conflicting one remains, leaving the
       // domain with no policy at all. Consolidation has to come first.
       suggestedValue:
-        candidates.length !== 1 ||
-        firstCandidate === undefined ||
-        parsedCandidate?.valid !== true
+        candidates.length !== 1 || firstCandidate === undefined || parsedCandidate?.valid !== true
           ? null
           : mergeDmarcRecord(required.value, firstCandidate),
     });
@@ -213,7 +196,7 @@ export function verifyRecord(
 
   return Object.freeze({
     ...base,
-    status: 'published' as const,
+    status: "published" as const,
     detail: null,
     suggestedValue: null,
   });
@@ -232,27 +215,27 @@ export function verifyRecord(
 function mergeDmarcRecord(requiredValue: string, observedRaw: string): string {
   // extractRua already returns the full scheme-qualified URI (e.g.
   // "mailto:token@reporting.invalid"), not a bare address.
-  const ourUri = extractRua(requiredValue)[0] ?? '';
+  const ourUri = extractRua(requiredValue)[0] ?? "";
 
   const observed = parseDmarcRecord(observedRaw);
-  const withoutV = observed.orderedTags.filter((tag) => tag.name !== 'v');
+  const withoutV = observed.orderedTags.filter((tag) => tag.name !== "v");
   const entries = withoutV.map((tag) => ({ ...tag, changed: false }));
 
-  if (!entries.some((tag) => tag.name === 'p')) {
-    entries.push({ name: 'p', value: 'none', changed: true });
+  if (!entries.some((tag) => tag.name === "p")) {
+    entries.push({ name: "p", value: "none", changed: true });
   }
 
   const alreadyPresent = (observed.tags.rua ?? []).some(
     (uri) => uri.uri.toLowerCase() === ourUri.toLowerCase(),
   );
-  const ruaIndex = entries.findIndex((tag) => tag.name === 'rua');
+  const ruaIndex = entries.findIndex((tag) => tag.name === "rua");
   if (ruaIndex === -1) {
-    entries.push({ name: 'rua', value: ourUri, changed: true });
+    entries.push({ name: "rua", value: ourUri, changed: true });
   } else if (!alreadyPresent) {
     const existing = entries[ruaIndex];
     if (existing !== undefined) {
       entries[ruaIndex] = {
-        name: 'rua',
+        name: "rua",
         value: `${existing.value},${ourUri}`,
         changed: true,
       };
@@ -260,13 +243,11 @@ function mergeDmarcRecord(requiredValue: string, observedRaw: string): string {
   }
 
   return [
-    'v=DMARC1',
+    "v=DMARC1",
     ...entries.map((tag) =>
-      tag.changed
-        ? `${tag.name}=${tag.value}`
-        : (tag.raw ?? `${tag.name}=${tag.value}`),
+      tag.changed ? `${tag.name}=${tag.value}` : (tag.raw ?? `${tag.name}=${tag.value}`),
     ),
-  ].join('; ');
+  ].join("; ");
 }
 
 export function summarizeVerification(
@@ -274,24 +255,17 @@ export function summarizeVerification(
   results: readonly RecordVerification[],
   checkedAt: string,
 ): DomainVerification {
-  const status: VerificationStatus = results.every(
-    (result) => result.status === 'published',
-  )
-    ? 'verified'
-    : results.some(
-          (result) =>
-            result.status === 'missing' || result.status === 'mismatch',
-        )
-      ? 'incomplete'
-      : 'unverifiable';
+  const status: VerificationStatus = results.every((result) => result.status === "published")
+    ? "verified"
+    : results.some((result) => result.status === "missing" || result.status === "mismatch")
+      ? "incomplete"
+      : "unverifiable";
 
   // A record that could not be checked is not reported as absent. Unknown is
   // neither a pass nor a failure, exactly as a skipped assessment check is.
   const actionable = new Map(
     results
-      .filter(
-        (result) => result.status === 'missing' || result.status === 'mismatch',
-      )
+      .filter((result) => result.status === "missing" || result.status === "mismatch")
       .map((result) => [result.name, result.suggestedValue] as const),
   );
 
@@ -314,16 +288,15 @@ export function summarizeVerification(
 
 function extractRua(record: string): string[] {
   const uris: string[] = [];
-  for (const tag of record.split(';')) {
-    const [name, ...rest] = tag.split('=');
-    if (name?.trim().toLowerCase() !== 'rua') continue;
-    for (const uri of rest.join('=').split(',')) {
+  for (const tag of record.split(";")) {
+    const [name, ...rest] = tag.split("=");
+    if (name?.trim().toLowerCase() !== "rua") continue;
+    for (const uri of rest.join("=").split(",")) {
       // RFC 9989 section 4.8 marks the "!size" suffix obsolete but directs
       // reporters to ignore it where present, so it is stripped before
       // comparison rather than treated as part of the address.
-      const normalized =
-        uri.trim().toLowerCase().split('!', 1)[0]?.trim() ?? '';
-      if (normalized !== '') uris.push(normalized);
+      const normalized = uri.trim().toLowerCase().split("!", 1)[0]?.trim() ?? "";
+      if (normalized !== "") uris.push(normalized);
     }
   }
   return uris;

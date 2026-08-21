@@ -14,7 +14,7 @@ import {
   type SourceDecisionRecord,
   type ForwardingVerdict,
   type SourceSelectorObservation,
-} from './model';
+} from "./model";
 
 export interface SourceQuery {
   readonly sql: string;
@@ -25,9 +25,7 @@ export interface SourceDatabase {
   first<T>(query: SourceQuery): Promise<T | null>;
   all<T>(query: SourceQuery): Promise<readonly T[]>;
   run(query: SourceQuery): Promise<void>;
-  batch?(
-    queries: readonly SourceQuery[],
-  ): Promise<readonly SourceBatchResult[]>;
+  batch?(queries: readonly SourceQuery[]): Promise<readonly SourceBatchResult[]>;
 }
 
 export interface SourceBatchResult {
@@ -198,13 +196,9 @@ export function createD1SourceDatabase(database: D1Database): SourceDatabase {
         .bind(...query.params)
         .run();
     },
-    async batch(
-      queries: readonly SourceQuery[],
-    ): Promise<readonly SourceBatchResult[]> {
+    async batch(queries: readonly SourceQuery[]): Promise<readonly SourceBatchResult[]> {
       const results = await database.batch(
-        queries.map((query) =>
-          database.prepare(query.sql).bind(...query.params),
-        ),
+        queries.map((query) => database.prepare(query.sql).bind(...query.params)),
       );
       return results.map((result) => ({ changes: result.meta.changes }));
     },
@@ -218,7 +212,7 @@ export async function loadSourceDecision(
 ): Promise<SourceDecisionRecord | null> {
   const scope = requiredScope(tenantId, sourceIp);
   const source = await database.first<{ readonly tenant_id: string }>({
-    sql: 'SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?',
+    sql: "SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?",
     params: scope,
   });
   if (source === null) return null;
@@ -245,10 +239,10 @@ export async function loadSourceDecisionHistory(
 ): Promise<readonly SourceDecisionHistoryEntry[] | null> {
   const scope = requiredScope(tenantId, sourceIp);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-    throw new Error('Source decision history limit is invalid.');
+    throw new Error("Source decision history limit is invalid.");
   }
   const source = await database.first<{ readonly tenant_id: string }>({
-    sql: 'SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?',
+    sql: "SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?",
     params: scope,
   });
   if (source === null) return null;
@@ -274,17 +268,13 @@ export async function applySourceDecision(
   write: SourceDecisionWrite,
 ): Promise<SourceDecisionMutationResult | null> {
   const scope = requiredScope(write.tenantId, write.sourceIp);
-  const decidedAt = canonicalTimestamp(write.decidedAt, 'decision timestamp');
-  const decidedBy = requiredText(write.decidedBy, 'decision identity');
+  const decidedAt = canonicalTimestamp(write.decidedAt, "decision timestamp");
+  const decidedBy = requiredText(write.decidedBy, "decision identity");
   if (database.batch === undefined) {
-    throw new Error('Source decision storage requires atomic batch support.');
+    throw new Error("Source decision storage requires atomic batch support.");
   }
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const current = await loadSourceDecision(
-      database,
-      write.tenantId,
-      write.sourceIp,
-    );
+    const current = await loadSourceDecision(database, write.tenantId, write.sourceIp);
     if (current === null) return null;
     const next = mergeDecision(current, write, decidedAt, decidedBy);
     const tagsAdded = next.tags.filter((tag) => !current.tags.includes(tag));
@@ -316,18 +306,13 @@ export async function applySourceDecision(
       },
     ]);
     if (results[0]?.changes !== 1 || results[1]?.changes !== 1) continue;
-    const history = await loadSourceDecisionHistory(
-      database,
-      write.tenantId,
-      write.sourceIp,
-      100,
-    );
+    const history = await loadSourceDecisionHistory(database, write.tenantId, write.sourceIp, 100);
     if (history === null) {
-      throw new Error('Source disappeared after its decision was stored.');
+      throw new Error("Source disappeared after its decision was stored.");
     }
     return Object.freeze({ decision: next, history });
   }
-  throw new Error('Source decision changed concurrently; retry the request.');
+  throw new Error("Source decision changed concurrently; retry the request.");
 }
 
 export async function saveSourceLabel(
@@ -337,8 +322,8 @@ export async function saveSourceLabel(
   const [tenant, sourceIp] = requiredScope(write.tenantId, write.sourceIp);
   const label = write.label.trim();
   const updatedAt = write.updatedAt.trim();
-  if (label === '' || updatedAt === '') {
-    throw new Error('Source label requires a label and update timestamp.');
+  if (label === "" || updatedAt === "") {
+    throw new Error("Source label requires a label and update timestamp.");
   }
 
   await database.run({
@@ -351,15 +336,7 @@ export async function saveSourceLabel(
         is_approved = excluded.is_approved,
         updated_at = excluded.updated_at
     `,
-    params: [
-      tenant,
-      sourceIp,
-      label,
-      write.note,
-      write.isApproved ? 1 : 0,
-      updatedAt,
-      updatedAt,
-    ],
+    params: [tenant, sourceIp, label, write.note, write.isApproved ? 1 : 0, updatedAt, updatedAt],
   });
 }
 
@@ -529,40 +506,47 @@ export async function loadSourceDrilldown(
   const boundedOverrides = boundedRows(overrideRows);
   const boundedLabels = boundedRows(labelRows);
 
-  const dkimByRow = groupByRow(boundedDkim.rows, (row): SourceAuthResult => ({
-    domain: row.domain,
-    selector: normalizedOptional(row.selector),
-    scope: null,
-    result: row.result,
-    humanResult: row.human_result,
-  }));
-  const spfByRow = groupByRow(boundedSpf.rows, (row): SourceAuthResult => ({
-    domain: row.domain,
-    selector: null,
-    scope: row.scope,
-    result: row.result,
-    humanResult: null,
-  }));
+  const dkimByRow = groupByRow(
+    boundedDkim.rows,
+    (row): SourceAuthResult => ({
+      domain: row.domain,
+      selector: normalizedOptional(row.selector),
+      scope: null,
+      result: row.result,
+      humanResult: row.human_result,
+    }),
+  );
+  const spfByRow = groupByRow(
+    boundedSpf.rows,
+    (row): SourceAuthResult => ({
+      domain: row.domain,
+      selector: null,
+      scope: row.scope,
+      result: row.result,
+      humanResult: null,
+    }),
+  );
   const overridesByRow = groupByRow(boundedOverrides.rows, (row) =>
     presentOverrideReason(row.reason_type, row.comment),
   );
 
   const history = Object.freeze(
-    boundedHistory.rows.map((row): SourceHistoryPoint =>
-      Object.freeze({
-        rowId: row.row_id,
-        reportId: row.report_id,
-        policyDomain: row.policy_domain,
-        periodStart: row.period_start,
-        periodEnd: row.period_end,
-        messageCount: row.message_count,
-        disposition: row.disposition,
-        dkimEvaluated: row.dkim_evaluated,
-        spfEvaluated: row.spf_evaluated,
-        dkimAuthResults: dkimByRow.get(row.row_id) ?? Object.freeze([]),
-        spfAuthResults: spfByRow.get(row.row_id) ?? Object.freeze([]),
-        overrideReasons: overridesByRow.get(row.row_id) ?? Object.freeze([]),
-      }),
+    boundedHistory.rows.map(
+      (row): SourceHistoryPoint =>
+        Object.freeze({
+          rowId: row.row_id,
+          reportId: row.report_id,
+          policyDomain: row.policy_domain,
+          periodStart: row.period_start,
+          periodEnd: row.period_end,
+          messageCount: row.message_count,
+          disposition: row.disposition,
+          dkimEvaluated: row.dkim_evaluated,
+          spfEvaluated: row.spf_evaluated,
+          dkimAuthResults: dkimByRow.get(row.row_id) ?? Object.freeze([]),
+          spfAuthResults: spfByRow.get(row.row_id) ?? Object.freeze([]),
+          overrideReasons: overridesByRow.get(row.row_id) ?? Object.freeze([]),
+        }),
     ),
   );
   const data: SourceDrilldownData = Object.freeze({
@@ -570,7 +554,7 @@ export async function loadSourceDrilldown(
     history,
     selectors: selectorObservations(boundedDkim.rows),
     labels: Object.freeze(boundedLabels.rows.map(labelFromRow)),
-    historyScope: 'retained-detail-window',
+    historyScope: "retained-detail-window",
     detailTruncated:
       boundedHistory.truncated ||
       boundedDkim.truncated ||
@@ -589,15 +573,11 @@ export async function loadSourceObservationPage(
   query: SourceObservationPageQuery,
 ): Promise<SourceObservationPage | null> {
   const scope = requiredScope(tenantId, sourceIp);
-  if (
-    !Number.isSafeInteger(query.limit) ||
-    query.limit < 1 ||
-    query.limit > 100
-  ) {
-    throw new Error('Source observation page limit is invalid.');
+  if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) {
+    throw new Error("Source observation page limit is invalid.");
   }
   const source = await database.first<{ readonly tenant_id: string }>({
-    sql: 'SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?',
+    sql: "SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?",
     params: scope,
   });
   if (source === null) return null;
@@ -620,7 +600,7 @@ export async function loadSourceObservationPage(
           OR report.authenticity_effective_disposition = 'include')
         ${
           after === undefined
-            ? ''
+            ? ""
             : `AND (
               report.period_end < ? OR
               (report.period_end = ? AND row.id < ?)
@@ -631,9 +611,7 @@ export async function loadSourceObservationPage(
     `,
     params: [
       ...scope,
-      ...(after === undefined
-        ? []
-        : [after.periodEnd, after.periodEnd, after.rowId]),
+      ...(after === undefined ? [] : [after.periodEnd, after.periodEnd, after.rowId]),
       query.limit + 1,
     ],
   });
@@ -652,7 +630,7 @@ export async function loadSourceObservationPage(
   // leaving 98 row IDs per child hydration query.
   for (let offset = 0; offset < rowIds.length; offset += 98) {
     const chunk = rowIds.slice(offset, offset + 98);
-    const placeholders = chunk.map(() => '?').join(', ');
+    const placeholders = chunk.map(() => "?").join(", ");
     const childScope = [scope[0], scope[1], ...chunk];
     dkimRows.push(
       ...(await database.all<DkimRow>({
@@ -710,20 +688,26 @@ export async function loadSourceObservationPage(
   assertRowsTenant(dkimRows, tenantId);
   assertRowsTenant(spfRows, tenantId);
   assertRowsTenant(overrideRows, tenantId);
-  const dkimByRow = groupByRow(dkimRows, (row): SourceAuthResult => ({
-    domain: row.domain,
-    selector: normalizedOptional(row.selector),
-    scope: null,
-    result: row.result,
-    humanResult: row.human_result,
-  }));
-  const spfByRow = groupByRow(spfRows, (row): SourceAuthResult => ({
-    domain: row.domain,
-    selector: null,
-    scope: row.scope,
-    result: row.result,
-    humanResult: null,
-  }));
+  const dkimByRow = groupByRow(
+    dkimRows,
+    (row): SourceAuthResult => ({
+      domain: row.domain,
+      selector: normalizedOptional(row.selector),
+      scope: null,
+      result: row.result,
+      humanResult: row.human_result,
+    }),
+  );
+  const spfByRow = groupByRow(
+    spfRows,
+    (row): SourceAuthResult => ({
+      domain: row.domain,
+      selector: null,
+      scope: row.scope,
+      result: row.result,
+      humanResult: null,
+    }),
+  );
   const overridesByRow = groupByRow(overrideRows, (row) =>
     presentOverrideReason(row.reason_type, row.comment),
   );
@@ -792,7 +776,7 @@ function labelFromRow(row: LabelRow): SourceLabel {
 function untouchedDecision(sourceIp: string): SourceDecisionRecord {
   return Object.freeze({
     sourceIp,
-    decision: 'unreviewed',
+    decision: "unreviewed",
     tags: Object.freeze([]),
     note: null,
     mutedUntil: null,
@@ -808,23 +792,23 @@ function decisionFromRow(row: DecisionRow): SourceDecisionRecord {
     decision: checkedDecision(row.decision),
     tags: parseStoredTags(row.tags),
     note: row.note,
-    mutedUntil: canonicalOptionalTimestamp(row.muted_until, 'mute timestamp'),
+    mutedUntil: canonicalOptionalTimestamp(row.muted_until, "mute timestamp"),
     forwardingVerdict: checkedForwardingVerdict(row.forwarding_verdict),
-    decidedAt: canonicalTimestamp(row.decided_at, 'decision timestamp'),
+    decidedAt: canonicalTimestamp(row.decided_at, "decision timestamp"),
     decidedBy: row.decided_by,
   });
 }
 
 function historyFromRow(row: DecisionHistoryRow): SourceDecisionHistoryEntry {
   return Object.freeze({
-    at: canonicalTimestamp(row.at, 'history timestamp'),
+    at: canonicalTimestamp(row.at, "history timestamp"),
     by: row.by_identity,
     fromDecision: checkedDecision(row.from_decision),
     toDecision: checkedDecision(row.to_decision),
     tagsAdded: parseStoredTags(row.tags_added),
     tagsRemoved: parseStoredTags(row.tags_removed),
     noteChanged: row.note_changed === 1,
-    mutedUntil: canonicalOptionalTimestamp(row.muted_until, 'mute timestamp'),
+    mutedUntil: canonicalOptionalTimestamp(row.muted_until, "mute timestamp"),
     forwardingVerdict: checkedForwardingVerdict(row.forwarding_verdict),
   });
 }
@@ -837,16 +821,13 @@ function mergeDecision(
 ): SourceDecisionRecord {
   return Object.freeze({
     sourceIp: current.sourceIp,
-    decision:
-      patch.decision === undefined
-        ? current.decision
-        : checkedDecision(patch.decision),
+    decision: patch.decision === undefined ? current.decision : checkedDecision(patch.decision),
     tags: patch.tags === undefined ? current.tags : normalizedTags(patch.tags),
     note: patch.note === undefined ? current.note : normalizedNote(patch.note),
     mutedUntil:
       patch.mutedUntil === undefined
         ? current.mutedUntil
-        : normalizedTimestamp(patch.mutedUntil, 'mute timestamp'),
+        : normalizedTimestamp(patch.mutedUntil, "mute timestamp"),
     forwardingVerdict:
       patch.forwardingVerdict === undefined
         ? current.forwardingVerdict
@@ -907,8 +888,8 @@ function decisionCompareAndSwap(
 
 function normalizedTags(values: readonly string[]): readonly string[] {
   const tags = [...new Set(values.map((value) => value.trim().toLowerCase()))];
-  if (tags.some((tag) => tag === '') || tags.length > 16) {
-    throw new Error('Source decision tags are invalid.');
+  if (tags.some((tag) => tag === "") || tags.length > 16) {
+    throw new Error("Source decision tags are invalid.");
   }
   return Object.freeze(tags.sort());
 }
@@ -916,28 +897,22 @@ function normalizedTags(values: readonly string[]): readonly string[] {
 function normalizedNote(value: string | null): string | null {
   if (value === null) return null;
   const note = value.trim();
-  if (note.length > 1000) throw new Error('Source decision note is too long.');
-  return note === '' ? null : note;
+  if (note.length > 1000) throw new Error("Source decision note is too long.");
+  return note === "" ? null : note;
 }
 
-function normalizedTimestamp(
-  value: string | null,
-  name: string,
-): string | null {
+function normalizedTimestamp(value: string | null, name: string): string | null {
   return canonicalOptionalTimestamp(value, name);
 }
 
-function canonicalOptionalTimestamp(
-  value: string | null,
-  name: string,
-): string | null {
+function canonicalOptionalTimestamp(value: string | null, name: string): string | null {
   return value === null ? null : canonicalTimestamp(value, name);
 }
 
 function canonicalTimestamp(value: string, name: string): string {
   const timestamp = value.trim();
   const parsed = new Date(timestamp);
-  if (timestamp === '' || Number.isNaN(parsed.getTime())) {
+  if (timestamp === "" || Number.isNaN(parsed.getTime())) {
     throw new Error(`Source ${name} is invalid.`);
   }
   return parsed.toISOString();
@@ -948,47 +923,40 @@ function parseStoredTags(value: string): readonly string[] {
   try {
     parsed = JSON.parse(value);
   } catch {
-    throw new Error('Source decision contains invalid stored tags.');
+    throw new Error("Source decision contains invalid stored tags.");
   }
-  if (
-    !Array.isArray(parsed) ||
-    !parsed.every((tag) => typeof tag === 'string')
-  ) {
-    throw new Error('Source decision contains invalid stored tags.');
+  if (!Array.isArray(parsed) || !parsed.every((tag) => typeof tag === "string")) {
+    throw new Error("Source decision contains invalid stored tags.");
   }
   return normalizedTags(parsed);
 }
 
 function checkedDecision(value: string): SourceDecision {
   if (
-    value !== 'unreviewed' &&
-    value !== 'approved' &&
-    value !== 'third-party' &&
-    value !== 'unauthorized'
+    value !== "unreviewed" &&
+    value !== "approved" &&
+    value !== "third-party" &&
+    value !== "unauthorized"
   ) {
-    throw new Error('Source decision contains an unknown decision.');
+    throw new Error("Source decision contains an unknown decision.");
   }
   return value;
 }
 
-function checkedForwardingVerdict(
-  value: string | null,
-): ForwardingVerdict | null {
-  if (value !== null && value !== 'confirmed' && value !== 'rejected') {
-    throw new Error('Source decision contains an unknown forwarding verdict.');
+function checkedForwardingVerdict(value: string | null): ForwardingVerdict | null {
+  if (value !== null && value !== "confirmed" && value !== "rejected") {
+    throw new Error("Source decision contains an unknown forwarding verdict.");
   }
   return value;
 }
 
 function requiredText(value: string, name: string): string {
   const normalized = value.trim();
-  if (normalized === '') throw new Error(`Source ${name} is required.`);
+  if (normalized === "") throw new Error(`Source ${name} is required.`);
   return normalized;
 }
 
-function selectorObservations(
-  rows: readonly DkimRow[],
-): readonly SourceSelectorObservation[] {
+function selectorObservations(rows: readonly DkimRow[]): readonly SourceSelectorObservation[] {
   const observations = new Map<
     string,
     {
@@ -1046,46 +1014,35 @@ function groupByRow<T extends { readonly row_id: number }, U>(
     values.push(project(row));
     grouped.set(row.row_id, values);
   }
-  return new Map(
-    [...grouped.entries()].map(([rowId, values]) => [
-      rowId,
-      Object.freeze(values),
-    ]),
-  );
+  return new Map([...grouped.entries()].map(([rowId, values]) => [rowId, Object.freeze(values)]));
 }
 
 function normalizedOptional(value: string | null): string | null {
-  const normalized = value?.trim().toLowerCase() ?? '';
-  return normalized === '' ? null : normalized;
+  const normalized = value?.trim().toLowerCase() ?? "";
+  return normalized === "" ? null : normalized;
 }
 
-function requiredScope(
-  tenantId: string,
-  sourceIp: string,
-): readonly [string, string] {
+function requiredScope(tenantId: string, sourceIp: string): readonly [string, string] {
   const tenant = requiredTenant(tenantId);
   const ip = sourceIp.trim();
-  if (ip === '') {
-    throw new Error('Source drilldown requires a tenantId and source IP.');
+  if (ip === "") {
+    throw new Error("Source drilldown requires a tenantId and source IP.");
   }
   return [tenant, ip];
 }
 
 function requiredTenant(tenantId: string): string {
   const tenant = tenantId.trim();
-  if (tenant === '') throw new Error('Source data requires a tenantId.');
+  if (tenant === "") throw new Error("Source data requires a tenantId.");
   return tenant;
 }
 
-function assertRowsTenant(
-  rows: readonly { readonly tenant_id: string }[],
-  tenantId: string,
-): void {
+function assertRowsTenant(rows: readonly { readonly tenant_id: string }[], tenantId: string): void {
   for (const row of rows) assertTenant(row.tenant_id, tenantId);
 }
 
 function assertTenant(actual: string, expected: string): void {
   if (actual !== expected.trim()) {
-    throw new Error('Source repository rejected a cross-tenant result.');
+    throw new Error("Source repository rejected a cross-tenant result.");
   }
 }

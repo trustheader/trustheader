@@ -1,43 +1,37 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = join(import.meta.dirname, '..', '..');
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = join(import.meta.dirname, "..", "..");
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('scheduled export migration 0022', () => {
-  it('adds tenant-scoped schedules, runs and R2 artifact metadata', () => {
+describe("scheduled export migration 0022", () => {
+  it("adds tenant-scoped schedules, runs and R2 artifact metadata", () => {
     const database = databaseThrough0022();
     try {
-      expect(tableNames(database)).toEqual([
-        'export_artifact',
-        'export_run',
-        'export_schedule',
-      ]);
-      expect(column(database, 'export_schedule', 'tenant_id')).toMatchObject({
+      expect(tableNames(database)).toEqual(["export_artifact", "export_run", "export_schedule"]);
+      expect(column(database, "export_schedule", "tenant_id")).toMatchObject({
         notnull: 1,
       });
-      expect(column(database, 'export_run', 'period_key')).toMatchObject({
+      expect(column(database, "export_run", "period_key")).toMatchObject({
         notnull: 1,
       });
-      expect(column(database, 'export_artifact', 'r2_key')).toMatchObject({
+      expect(column(database, "export_artifact", "r2_key")).toMatchObject({
         notnull: 1,
       });
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('enforces the tenant plus schedule plus period claim identity', () => {
+  it("enforces the tenant plus schedule plus period claim identity", () => {
     const database = databaseThrough0022();
     try {
-      insertSchedule(database, 'tenant-a', 'schedule-1');
-      insertRun(database, 'tenant-a', 'schedule-1', 'period-1');
-      expect(() =>
-        insertRun(database, 'tenant-a', 'schedule-1', 'period-1'),
-      ).toThrow();
+      insertSchedule(database, "tenant-a", "schedule-1");
+      insertRun(database, "tenant-a", "schedule-1", "period-1");
+      expect(() => insertRun(database, "tenant-a", "schedule-1", "period-1")).toThrow();
       expect(() =>
         database.exec(`
           INSERT INTO export_run
@@ -54,11 +48,11 @@ describe('scheduled export migration 0022', () => {
     }
   });
 
-  it('keeps failure state retryable and ties artifact metadata to an R2 key', () => {
+  it("keeps failure state retryable and ties artifact metadata to an R2 key", () => {
     const database = databaseThrough0022();
     try {
-      insertSchedule(database, 'tenant-a', 'schedule-1');
-      insertRun(database, 'tenant-a', 'schedule-1', 'period-1');
+      insertSchedule(database, "tenant-a", "schedule-1");
+      insertRun(database, "tenant-a", "schedule-1", "period-1");
       database.exec(`
         UPDATE export_run
         SET state = 'failed', failure_detail = 'recipient not allowed'
@@ -73,7 +67,7 @@ describe('scheduled export migration 0022', () => {
              WHERE tenant_id = 'tenant-a' AND schedule_id = 'schedule-1'`,
           )
           .get(),
-      ).toEqual({ state: 'failed', failure_detail: 'recipient not allowed' });
+      ).toEqual({ state: "failed", failure_detail: "recipient not allowed" });
       database.exec(`
         INSERT INTO export_run
           (tenant_id, schedule_id, period_key, period_start, period_end,
@@ -99,7 +93,7 @@ describe('scheduled export migration 0022', () => {
           )
           .get(),
       ).toEqual({
-        r2_key: 'exports/tenant-a/schedule-1/period-2/json-artifact-1',
+        r2_key: "exports/tenant-a/schedule-1/period-2/json-artifact-1",
       });
       expect(() =>
         database.exec(`
@@ -119,20 +113,16 @@ describe('scheduled export migration 0022', () => {
 });
 
 function databaseThrough0022() {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
-    .filter(
-      (name) => name.endsWith('.sql') && name <= '0022_scheduled_exports.sql',
-    )
+    .filter((name) => name.endsWith(".sql") && name <= "0022_scheduled_exports.sql")
     .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), 'utf8'));
+    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
   }
   database
-    .prepare(
-      'INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)',
-    )
-    .run('tenant-a', 'tenant-a', '2026-08-01T00:00:00.000Z');
-  expect(database.prepare('PRAGMA foreign_keys').get()).toEqual({
+    .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+    .run("tenant-a", "tenant-a", "2026-08-01T00:00:00.000Z");
+  expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });
   return database;

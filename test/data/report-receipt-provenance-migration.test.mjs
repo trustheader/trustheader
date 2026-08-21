@@ -1,15 +1,15 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('Email Routing receipt provenance migration 0020', () => {
-  it('accepts an honest receipt with no unavailable platform event id', () => {
+describe("Email Routing receipt provenance migration 0020", () => {
+  it("accepts an honest receipt with no unavailable platform event id", () => {
     const database = databaseThrough0020();
     try {
       expect(() => insertReport(database, null)).not.toThrow();
@@ -23,8 +23,8 @@ describe('Email Routing receipt provenance migration 0020', () => {
           )
           .get(),
       ).toEqual({
-        authenticity_provenance_source: 'email-routing-activity',
-        authenticity_provenance_observed_at: '2026-08-20T00:00:00.000Z',
+        authenticity_provenance_source: "email-routing-activity",
+        authenticity_provenance_observed_at: "2026-08-20T00:00:00.000Z",
         authenticity_source_event_id: null,
       });
     } finally {
@@ -32,25 +32,25 @@ describe('Email Routing receipt provenance migration 0020', () => {
     }
   });
 
-  it('preserves an available event id and rejects incomplete source shapes', () => {
+  it("preserves an available event id and rejects incomplete source shapes", () => {
     const database = databaseThrough0020();
     try {
-      expect(() => insertReport(database, 'event-2001')).not.toThrow();
+      expect(() => insertReport(database, "event-2001")).not.toThrow();
       expect(() =>
         insertReportSql(
           database,
           2002,
           `'email-routing-activity', NULL, NULL, 50, 1, 0, 'include'`,
         ),
-      ).toThrow('partial report authenticity shape');
+      ).toThrow("partial report authenticity shape");
       expect(() =>
         insertReportSql(
           database,
           2003,
           `'operator-upload', '2026-08-20T00:00:00.000Z', 'forbidden', 50, 1, 0, 'include'`,
         ),
-      ).toThrow('partial report authenticity shape');
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      ).toThrow("partial report authenticity shape");
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
@@ -58,17 +58,13 @@ describe('Email Routing receipt provenance migration 0020', () => {
 });
 
 function databaseThrough0020() {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
-    .filter(
-      (name) =>
-        name.endsWith('.sql') &&
-        name <= '0020_email_routing_receipt_provenance.sql',
-    )
+    .filter((name) => name.endsWith(".sql") && name <= "0020_email_routing_receipt_provenance.sql")
     .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), 'utf8'));
+    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
   }
-  expect(database.prepare('PRAGMA foreign_keys').get()).toEqual({
+  expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });
   return database;
@@ -102,5 +98,5 @@ function insertReportSql(database, id, authenticityValues) {
 }
 
 function sqlValue(value) {
-  return value === null ? 'NULL' : `'${value.replaceAll("'", "''")}'`;
+  return value === null ? "NULL" : `'${value.replaceAll("'", "''")}'`;
 }

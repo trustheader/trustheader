@@ -2,10 +2,10 @@ import {
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+} from "../security/access";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
-export const DIAGNOSTICS_PATH = '/api/v1/diagnostics';
+export const DIAGNOSTICS_PATH = "/api/v1/diagnostics";
 
 export interface DiagnosticsHandlerDependencies {
   readonly accessEnvironment: AccessEnvironment;
@@ -28,16 +28,13 @@ export async function handleDiagnosticsRequest(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (request.method !== 'GET') {
-    return apiError(405, 'method-not-allowed', 'Method not allowed', {
-      allow: 'GET',
+  if (request.method !== "GET") {
+    return apiError(405, "method-not-allowed", "Method not allowed", {
+      allow: "GET",
     });
   }
-  if (
-    request.body !== null ||
-    [...new URL(request.url).searchParams].length !== 0
-  ) {
-    return apiError(400, 'invalid-request', 'Request is invalid');
+  if (request.body !== null || [...new URL(request.url).searchParams].length !== 0) {
+    return apiError(400, "invalid-request", "Request is invalid");
   }
 
   const to = dependencies.now?.() ?? new Date();

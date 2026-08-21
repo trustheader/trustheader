@@ -59,10 +59,9 @@ export interface SourceLabel {
   readonly updatedAt: string;
 }
 
-export type SourceDecision =
-  'unreviewed' | 'approved' | 'third-party' | 'unauthorized';
+export type SourceDecision = "unreviewed" | "approved" | "third-party" | "unauthorized";
 
-export type ForwardingVerdict = 'confirmed' | 'rejected';
+export type ForwardingVerdict = "confirmed" | "rejected";
 
 export interface SourceDecisionRecord {
   readonly sourceIp: string;
@@ -97,14 +96,13 @@ export interface SourceDrilldownData {
   readonly history: readonly SourceHistoryPoint[];
   readonly selectors: readonly SourceSelectorObservation[];
   readonly labels: readonly SourceLabel[];
-  readonly historyScope: 'retained-detail-window';
+  readonly historyScope: "retained-detail-window";
   readonly detailTruncated: boolean;
 }
 
-export type ForwardingLabel =
-  'likely-forwarded' | 'likely-unauthorised' | 'inconclusive';
+export type ForwardingLabel = "likely-forwarded" | "likely-unauthorised" | "inconclusive";
 
-export type ForwardingConfidence = 'high' | 'medium' | 'low';
+export type ForwardingConfidence = "high" | "medium" | "low";
 
 export interface ForwardingAssessment {
   readonly label: ForwardingLabel;
@@ -116,8 +114,7 @@ export interface ForwardingAssessment {
   readonly periodsObserved: number;
 }
 
-export type SourceClassification =
-  'authorised-sender' | 'forwarder' | 'misconfigured' | 'unknown';
+export type SourceClassification = "authorised-sender" | "forwarder" | "misconfigured" | "unknown";
 
 export interface SourceClassificationInput {
   readonly forwarding: ForwardingAssessment;
@@ -139,7 +136,7 @@ export interface SourceInventoryItem extends SourceEnrichment {
   readonly messageCount: number;
 }
 
-export type AsnFilter = 'all' | 'unenriched' | number;
+export type AsnFilter = "all" | "unenriched" | number;
 
 export interface SourceAsnGroup {
   readonly key: string;
@@ -153,41 +150,34 @@ const overridePresentations: Readonly<
   Record<string, { readonly name: string; readonly meaning: string }>
 > = {
   forwarded: {
-    name: 'Forwarded message',
+    name: "Forwarded message",
     meaning:
-      'The receiver identified forwarding as the reason it did not apply the published policy.',
+      "The receiver identified forwarding as the reason it did not apply the published policy.",
   },
   local_policy: {
-    name: 'Receiver policy',
-    meaning:
-      'The receiver applied its own local policy instead of the domain policy.',
+    name: "Receiver policy",
+    meaning: "The receiver applied its own local policy instead of the domain policy.",
   },
   mailing_list: {
-    name: 'Mailing list',
-    meaning:
-      'The receiver identified mailing-list handling as the reason for the override.',
+    name: "Mailing list",
+    meaning: "The receiver identified mailing-list handling as the reason for the override.",
   },
   sampled_out: {
-    name: 'Policy sampling',
+    name: "Policy sampling",
     meaning:
-      'The receiver did not apply the policy because this message was outside the sampled percentage.',
+      "The receiver did not apply the policy because this message was outside the sampled percentage.",
   },
   trusted_forwarder: {
-    name: 'Trusted forwarder',
-    meaning: 'The receiver treated the source as a trusted forwarding service.',
+    name: "Trusted forwarder",
+    meaning: "The receiver treated the source as a trusted forwarding service.",
   },
   other: {
-    name: 'Other receiver reason',
-    meaning:
-      'The receiver supplied a reason outside the more specific standard categories.',
+    name: "Other receiver reason",
+    meaning: "The receiver supplied a reason outside the more specific standard categories.",
   },
 };
 
-const forwardingOverrideValues = new Set([
-  'forwarded',
-  'mailing_list',
-  'trusted_forwarder',
-]);
+const forwardingOverrideValues = new Set(["forwarded", "mailing_list", "trusted_forwarder"]);
 
 export function presentOverrideReason(
   value: string,
@@ -201,7 +191,7 @@ export function presentOverrideReason(
       value,
       name: `Unrecognised override: ${value}`,
       meaning:
-        'The receiver supplied this value. It is shown verbatim because unknown override values must not be hidden.',
+        "The receiver supplied this value. It is shown verbatim because unknown override values must not be hidden.",
       recognised: false,
       comment,
     });
@@ -216,9 +206,7 @@ export function presentOverrideReason(
   });
 }
 
-export function assessForwarding(
-  history: readonly SourceHistoryPoint[],
-): ForwardingAssessment {
+export function assessForwarding(history: readonly SourceHistoryPoint[]): ForwardingAssessment {
   let likelyForwardedMessages = 0;
   let likelyUnauthorisedMessages = 0;
   let evaluatedFailureMessages = 0;
@@ -228,13 +216,13 @@ export function assessForwarding(
   for (const point of history) {
     const dkim = point.dkimEvaluated.toLowerCase();
     const spf = point.spfEvaluated.toLowerCase();
-    const failed = dkim === 'fail' || spf === 'fail';
+    const failed = dkim === "fail" || spf === "fail";
     if (!failed) continue;
 
     evaluatedFailureMessages += point.messageCount;
     periods.add(`${String(point.periodStart)}:${String(point.periodEnd)}`);
 
-    if (dkim === 'pass' && spf === 'fail') {
+    if (dkim === "pass" && spf === "fail") {
       likelyForwardedMessages += point.messageCount;
       if (
         point.overrideReasons.some((reason) =>
@@ -243,33 +231,25 @@ export function assessForwarding(
       ) {
         corroboratingOverrideMessages += point.messageCount;
       }
-    } else if (dkim === 'fail' && spf === 'fail') {
+    } else if (dkim === "fail" && spf === "fail") {
       likelyUnauthorisedMessages += point.messageCount;
     }
   }
 
   const periodsObserved = periods.size;
-  const forwardedShare = ratio(
-    likelyForwardedMessages,
-    evaluatedFailureMessages,
-  );
-  const unauthorisedShare = ratio(
-    likelyUnauthorisedMessages,
-    evaluatedFailureMessages,
-  );
+  const forwardedShare = ratio(likelyForwardedMessages, evaluatedFailureMessages);
+  const unauthorisedShare = ratio(likelyUnauthorisedMessages, evaluatedFailureMessages);
   const signals: string[] = [];
-  let label: ForwardingLabel = 'inconclusive';
-  let confidence: ForwardingConfidence = 'low';
+  let label: ForwardingLabel = "inconclusive";
+  let confidence: ForwardingConfidence = "low";
 
   if (forwardedShare >= 0.6) {
-    label = 'likely-forwarded';
+    label = "likely-forwarded";
     signals.push(
       `${formatPercent(forwardedShare)} of evaluated failure traffic passed aligned DKIM while aligned SPF failed.`,
     );
     if (periodsObserved >= 2) {
-      signals.push(
-        `The pattern recurred across ${String(periodsObserved)} reporting periods.`,
-      );
+      signals.push(`The pattern recurred across ${String(periodsObserved)} reporting periods.`);
     }
     if (corroboratingOverrideMessages > 0) {
       signals.push(
@@ -277,15 +257,13 @@ export function assessForwarding(
       );
     }
     confidence =
-      forwardedShare >= 0.8 &&
-      periodsObserved >= 3 &&
-      corroboratingOverrideMessages > 0
-        ? 'high'
+      forwardedShare >= 0.8 && periodsObserved >= 3 && corroboratingOverrideMessages > 0
+        ? "high"
         : periodsObserved >= 2 || corroboratingOverrideMessages > 0
-          ? 'medium'
-          : 'low';
+          ? "medium"
+          : "low";
   } else if (unauthorisedShare >= 0.6) {
-    label = 'likely-unauthorised';
+    label = "likely-unauthorised";
     signals.push(
       `${formatPercent(unauthorisedShare)} of evaluated failure traffic failed both aligned DKIM and aligned SPF.`,
     );
@@ -294,18 +272,17 @@ export function assessForwarding(
         `${String(likelyForwardedMessages)} messages still matched the forwarding pattern and remain separated from this group.`,
       );
     }
-    confidence =
-      unauthorisedShare >= 0.8 && periodsObserved >= 2 ? 'medium' : 'low';
+    confidence = unauthorisedShare >= 0.8 && periodsObserved >= 2 ? "medium" : "low";
   } else {
     signals.push(
       evaluatedFailureMessages === 0
-        ? 'No evaluated authentication failures were present in the retained detail window.'
-        : 'Neither failure pattern accounts for enough traffic to classify this source honestly.',
+        ? "No evaluated authentication failures were present in the retained detail window."
+        : "Neither failure pattern accounts for enough traffic to classify this source honestly.",
     );
   }
 
   signals.push(
-    'Aggregate reports do not include message headers, so this classification is a heuristic rather than proof.',
+    "Aggregate reports do not include message headers, so this classification is a heuristic rather than proof.",
   );
 
   return Object.freeze({
@@ -323,89 +300,85 @@ export function assessForwarding(
  * A deliberately conservative source classifier. Aggregate reports cannot
  * prove origin, so unknown is a successful and often safest outcome.
  */
-export function classifySource(
-  input: SourceClassificationInput,
-): SourceClassificationAssessment {
+export function classifySource(input: SourceClassificationInput): SourceClassificationAssessment {
   if (input.operatorOverride !== null) {
     return Object.freeze({
       classification: input.operatorOverride,
-      confidence: 'high',
+      confidence: "high",
       signals: Object.freeze([
         `Operator override classified this source as ${input.operatorOverride}.`,
       ]),
       inferred: false,
       falsePositiveRisk:
-        'The displayed classification is an operator decision, not an automated claim.',
+        "The displayed classification is an operator decision, not an automated claim.",
     });
   }
 
-  if (input.knownForwarder || input.forwarding.label === 'likely-forwarded') {
+  if (input.knownForwarder || input.forwarding.label === "likely-forwarded") {
     const contradictoryEvidence =
-      input.knownForwarder && input.forwarding.label === 'likely-unauthorised';
+      input.knownForwarder && input.forwarding.label === "likely-unauthorised";
     return Object.freeze({
-      classification: 'forwarder',
+      classification: "forwarder",
       confidence: contradictoryEvidence
-        ? 'low'
-        : input.knownForwarder || input.forwarding.confidence === 'high'
-          ? 'high'
+        ? "low"
+        : input.knownForwarder || input.forwarding.confidence === "high"
+          ? "high"
           : input.forwarding.confidence,
       signals: Object.freeze([
         ...(input.knownForwarder
           ? [
               contradictoryEvidence
-                ? 'Known forwarding infrastructure is recorded, but current authentication evidence contradicts that classification.'
-                : 'Known forwarding infrastructure corroborates this classification.',
+                ? "Known forwarding infrastructure is recorded, but current authentication evidence contradicts that classification."
+                : "Known forwarding infrastructure corroborates this classification.",
             ]
           : []),
         ...input.forwarding.signals,
       ]),
       inferred: true,
       falsePositiveRisk:
-        'Forwarding is an inference from aggregate-report evidence and can be wrong without message headers.',
+        "Forwarding is an inference from aggregate-report evidence and can be wrong without message headers.",
     });
   }
 
   if (
-    input.forwarding.label === 'likely-unauthorised' &&
-    input.forwarding.confidence !== 'low' &&
+    input.forwarding.label === "likely-unauthorised" &&
+    input.forwarding.confidence !== "low" &&
     input.fcrdnsOk === false
   ) {
     return Object.freeze({
-      classification: 'misconfigured',
-      confidence: 'low',
+      classification: "misconfigured",
+      confidence: "low",
       signals: Object.freeze([
         ...input.forwarding.signals,
-        'Forward-confirmed reverse DNS is absent; this corroborates a delivery configuration problem but does not prove it.',
+        "Forward-confirmed reverse DNS is absent; this corroborates a delivery configuration problem but does not prove it.",
       ]),
       inferred: true,
       falsePositiveRisk:
-        'Both authentication mechanisms failing can still be forwarding, backscatter, or an incomplete report window.',
+        "Both authentication mechanisms failing can still be forwarding, backscatter, or an incomplete report window.",
     });
   }
 
   return Object.freeze({
-    classification: 'unknown',
-    confidence: 'low',
+    classification: "unknown",
+    confidence: "low",
     signals: Object.freeze([
       ...input.forwarding.signals,
       input.forwarding.evaluatedFailureMessages === 0
-        ? 'Unknown is retained because no evaluated authentication failures were available to classify this source.'
-        : 'Unknown is retained because sparse authentication failures can be forwarding, backscatter, or misconfiguration.',
+        ? "Unknown is retained because no evaluated authentication failures were available to classify this source."
+        : "Unknown is retained because sparse authentication failures can be forwarding, backscatter, or misconfiguration.",
     ]),
     inferred: true,
     falsePositiveRisk:
-      'Do not treat an isolated authentication failure or a missing PTR as evidence of malicious traffic.',
+      "Do not treat an isolated authentication failure or a missing PTR as evidence of malicious traffic.",
   });
 }
 
-export function availableAsnFilters(
-  sources: readonly SourceInventoryItem[],
-): readonly AsnFilter[] {
+export function availableAsnFilters(sources: readonly SourceInventoryItem[]): readonly AsnFilter[] {
   const asns = [...new Set(sources.flatMap((source) => source.asn ?? []))].sort(
     (left, right) => left - right,
   );
-  const filters: AsnFilter[] = ['all', ...asns];
-  if (sources.some((source) => source.asn === null)) filters.push('unenriched');
+  const filters: AsnFilter[] = ["all", ...asns];
+  if (sources.some((source) => source.asn === null)) filters.push("unenriched");
   return Object.freeze(filters);
 }
 
@@ -414,15 +387,14 @@ export function groupSourcesByAsn(
   filter: AsnFilter,
 ): readonly SourceAsnGroup[] {
   const filtered = sources.filter((source) => {
-    if (filter === 'all') return true;
-    if (filter === 'unenriched') return source.asn === null;
+    if (filter === "all") return true;
+    if (filter === "unenriched") return source.asn === null;
     return source.asn === filter;
   });
   const groups = new Map<string, SourceInventoryItem[]>();
 
   for (const source of filtered) {
-    const key =
-      source.asn === null ? 'unenriched' : `asn:${String(source.asn)}`;
+    const key = source.asn === null ? "unenriched" : `asn:${String(source.asn)}`;
     const group = groups.get(key) ?? [];
     group.push(source);
     groups.set(key, group);
@@ -437,14 +409,9 @@ export function groupSourcesByAsn(
           asn: first?.asn ?? null,
           networkOperator: first?.networkOperator ?? null,
           sources: Object.freeze(
-            [...groupSources].sort(
-              (left, right) => right.messageCount - left.messageCount,
-            ),
+            [...groupSources].sort((left, right) => right.messageCount - left.messageCount),
           ),
-          messageCount: groupSources.reduce(
-            (sum, source) => sum + source.messageCount,
-            0,
-          ),
+          messageCount: groupSources.reduce((sum, source) => sum + source.messageCount, 0),
         });
       })
       .sort((left, right) => right.messageCount - left.messageCount),

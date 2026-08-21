@@ -1,4 +1,4 @@
-import type { IngestMessage, ReportType } from '../shared/types';
+import type { IngestMessage, ReportType } from "../shared/types";
 
 export interface QueueMessageLike<Body = unknown> {
   readonly body: Body;
@@ -31,7 +31,7 @@ export class PermanentQueueFailure extends Error {
     readonly detail: string,
   ) {
     super(detail);
-    this.name = 'PermanentQueueFailure';
+    this.name = "PermanentQueueFailure";
   }
 }
 
@@ -101,31 +101,28 @@ export async function processDeadLetterBatch(
 export function isIngestMessage(value: unknown): value is IngestMessage {
   if (!isRecord(value)) return false;
   return (
-    typeof value.tenantId === 'string' &&
-    typeof value.r2Key === 'string' &&
+    typeof value.tenantId === "string" &&
+    typeof value.r2Key === "string" &&
     isReportType(value.reportTypeHint) &&
-    typeof value.envelopeFrom === 'string' &&
-    typeof value.envelopeTo === 'string' &&
-    (typeof value.messageId === 'string' || value.messageId === null) &&
-    typeof value.receivedAt === 'string' &&
-    typeof value.rawSize === 'number' &&
+    typeof value.envelopeFrom === "string" &&
+    typeof value.envelopeTo === "string" &&
+    (typeof value.messageId === "string" || value.messageId === null) &&
+    typeof value.receivedAt === "string" &&
+    typeof value.rawSize === "number" &&
     Number.isSafeInteger(value.rawSize) &&
     value.rawSize >= 0 &&
-    typeof value.sha256 === 'string'
+    typeof value.sha256 === "string"
   );
 }
 
-function normalizeDeadLetter(
-  value: unknown,
-  maxRetries: number,
-): DeadLetterEnvelope | null {
+function normalizeDeadLetter(value: unknown, maxRetries: number): DeadLetterEnvelope | null {
   if (isDeadLetterEnvelope(value)) return value;
   if (!isIngestMessage(value)) return null;
   return {
     body: value,
     attempts: maxRetries,
     failure: {
-      code: 'retry-exhausted',
+      code: "retry-exhausted",
       detail: `message exhausted the configured ${String(maxRetries)} retries`,
     },
   };
@@ -135,22 +132,22 @@ function isDeadLetterEnvelope(value: unknown): value is DeadLetterEnvelope {
   return (
     isRecord(value) &&
     isIngestMessage(value.body) &&
-    typeof value.attempts === 'number' &&
+    typeof value.attempts === "number" &&
     isRecord(value.failure) &&
-    typeof value.failure.code === 'string' &&
-    typeof value.failure.detail === 'string'
+    typeof value.failure.code === "string" &&
+    typeof value.failure.detail === "string"
   );
 }
 
 function isReportType(value: unknown): value is ReportType {
   return (
-    value === 'dmarc-aggregate' ||
-    value === 'dmarc-failure' ||
-    value === 'tlsrpt' ||
-    value === 'unknown'
+    value === "dmarc-aggregate" ||
+    value === "dmarc-failure" ||
+    value === "tlsrpt" ||
+    value === "unknown"
   );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

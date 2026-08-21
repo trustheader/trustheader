@@ -5,13 +5,13 @@ export {
   checkBlocklistIps,
   classifyBlocklistResponse,
   runBlocklistCheck,
-} from './assessment';
+} from "./assessment";
 export {
   createDohBlocklistResolver,
   createSharedBlocklistResolver,
   dqsQueryName,
   normaliseBlocklistIp,
-} from './dns';
+} from "./dns";
 export type {
   BlocklistAddressResult,
   BlocklistCheckOptions,
@@ -22,5 +22,5 @@ export type {
   BlocklistListing,
   BlocklistReputation,
   BlocklistUnavailableReason,
-} from './types';
-export type { BlocklistAssessmentResult } from './assessment';
+} from "./types";
+export type { BlocklistAssessmentResult } from "./assessment";

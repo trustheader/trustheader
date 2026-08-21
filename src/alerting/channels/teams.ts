@@ -1,12 +1,12 @@
-import type { AlertDispatchRequest } from '../engine';
-import type { FrozenAlertDigest } from '../maintenance';
+import type { AlertDispatchRequest } from "../engine";
+import type { FrozenAlertDigest } from "../maintenance";
 import {
   boundedText,
   digestSummary,
   domainLabel,
   notificationTitle,
   severityLabel,
-} from './presentation';
+} from "./presentation";
 
 export interface TeamsFact {
   readonly title: string;
@@ -14,24 +14,24 @@ export interface TeamsFact {
 }
 
 export interface TeamsAdaptiveCard {
-  readonly $schema: 'http://adaptivecards.io/schemas/adaptive-card.json';
-  readonly type: 'AdaptiveCard';
-  readonly version: '1.2';
+  readonly $schema: "http://adaptivecards.io/schemas/adaptive-card.json";
+  readonly type: "AdaptiveCard";
+  readonly version: "1.2";
   readonly body: readonly (
     | {
-        readonly type: 'TextBlock';
+        readonly type: "TextBlock";
         readonly text: string;
-        readonly weight?: 'Bolder';
-        readonly size?: 'Medium';
+        readonly weight?: "Bolder";
+        readonly size?: "Medium";
         readonly wrap: true;
       }
     | {
-        readonly type: 'FactSet';
+        readonly type: "FactSet";
         readonly facts: readonly TeamsFact[];
       }
   )[];
   readonly actions: readonly {
-    readonly type: 'Action.OpenUrl';
+    readonly type: "Action.OpenUrl";
     readonly title: string;
     readonly url: string;
   }[];
@@ -39,9 +39,9 @@ export interface TeamsAdaptiveCard {
 
 /** Payload accepted by the current Teams Workflows webhook trigger. */
 export interface TeamsWorkflowPayload {
-  readonly type: 'message';
+  readonly type: "message";
   readonly attachments: readonly {
-    readonly contentType: 'application/vnd.microsoft.card.adaptive';
+    readonly contentType: "application/vnd.microsoft.card.adaptive";
     readonly contentUrl: null;
     readonly content: TeamsAdaptiveCard;
   }[];
@@ -55,9 +55,9 @@ export function renderTeamsAlert(
   return workflowCard(
     `TrustHeader ${severity} alert`,
     [
-      { title: 'Finding', value: notificationTitle(event.eventType) },
-      { title: 'Severity', value: severity },
-      { title: 'Domain', value: domainLabel(event.policyDomain) },
+      { title: "Finding", value: notificationTitle(event.eventType) },
+      { title: "Severity", value: severity },
+      { title: "Domain", value: domainLabel(event.policyDomain) },
     ],
     alertHref,
   );
@@ -68,9 +68,9 @@ export function renderTeamsDigest(
   alertHref: string,
 ): TeamsWorkflowPayload {
   const facts: TeamsFact[] = [
-    { title: 'Period start', value: boundedText(digest.periodStart, 64) },
-    { title: 'Period end', value: boundedText(digest.periodEnd, 64) },
-    { title: 'Summary', value: digestSummary(digest.members.length) },
+    { title: "Period start", value: boundedText(digest.periodStart, 64) },
+    { title: "Period end", value: boundedText(digest.periodEnd, 64) },
+    { title: "Summary", value: digestSummary(digest.members.length) },
   ];
   for (const member of digest.members.slice(0, 20)) {
     facts.push({
@@ -80,15 +80,11 @@ export function renderTeamsDigest(
   }
   if (digest.members.length > 20) {
     facts.push({
-      title: 'Additional alerts',
+      title: "Additional alerts",
       value: `${String(digest.members.length - 20)} more in TrustHeader`,
     });
   }
-  return workflowCard(
-    'TrustHeader daily digest for Microsoft Teams',
-    facts,
-    alertHref,
-  );
+  return workflowCard("TrustHeader daily digest for Microsoft Teams", facts, alertHref);
 }
 
 function workflowCard(
@@ -97,29 +93,29 @@ function workflowCard(
   alertHref: string,
 ): TeamsWorkflowPayload {
   return {
-    type: 'message',
+    type: "message",
     attachments: [
       {
-        contentType: 'application/vnd.microsoft.card.adaptive',
+        contentType: "application/vnd.microsoft.card.adaptive",
         contentUrl: null,
         content: {
-          $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
-          type: 'AdaptiveCard',
-          version: '1.2',
+          $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+          type: "AdaptiveCard",
+          version: "1.2",
           body: [
             {
-              type: 'TextBlock',
+              type: "TextBlock",
               text: title,
-              weight: 'Bolder',
-              size: 'Medium',
+              weight: "Bolder",
+              size: "Medium",
               wrap: true,
             },
-            { type: 'FactSet', facts },
+            { type: "FactSet", facts },
           ],
           actions: [
             {
-              type: 'Action.OpenUrl',
-              title: 'Open in TrustHeader',
+              type: "Action.OpenUrl",
+              title: "Open in TrustHeader",
               url: alertHref,
             },
           ],

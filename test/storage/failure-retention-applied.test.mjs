@@ -1,32 +1,29 @@
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it } from "vitest";
 
-import {
-  expireFailureReports,
-  purgeFailureReport,
-} from '../../src/storage/failure-retention.ts';
+import { expireFailureReports, purgeFailureReport } from "../../src/storage/failure-retention.ts";
 
 let sqlite;
 
 afterEach(() => sqlite?.close());
 
-it('completely purges one failure report from raw and every applied derived store', async () => {
-  sqlite = new DatabaseSync(':memory:');
+it("completely purges one failure report from raw and every applied derived store", async () => {
+  sqlite = new DatabaseSync(":memory:");
   for (const name of [
-    '0001_initial.sql',
-    '0002_ingest_triage.sql',
-    '0003_report_discovery_method.sql',
-    '0004_coordination.sql',
-    '0005_dns_snapshots.sql',
-    '0006_dns_authorization_cleanup.sql',
-    '0008_alerting.sql',
-    '0009_source_decisions.sql',
-    '0010_alerting_state.sql',
-    '0011_report_evidence.sql',
-    '0012_wave9.sql',
-    '0013_failure_reports.sql',
+    "0001_initial.sql",
+    "0002_ingest_triage.sql",
+    "0003_report_discovery_method.sql",
+    "0004_coordination.sql",
+    "0005_dns_snapshots.sql",
+    "0006_dns_authorization_cleanup.sql",
+    "0008_alerting.sql",
+    "0009_source_decisions.sql",
+    "0010_alerting_state.sql",
+    "0011_report_evidence.sql",
+    "0012_wave9.sql",
+    "0013_failure_reports.sql",
   ]) {
     sqlite.exec(migration(name));
   }
@@ -93,32 +90,28 @@ it('completely purges one failure report from raw and every applied derived stor
           return Promise.resolve();
         },
       },
-      tenantId: 'tenant-a',
+      tenantId: "tenant-a",
       reportId: 77,
     }),
-  ).resolves.toEqual({ status: 'purged', reportId: 77 });
+  ).resolves.toEqual({ status: "purged", reportId: 77 });
 
-  expect(deleted).toEqual(['raw/dmarc-failure/2026-08-01/failure.eml']);
+  expect(deleted).toEqual(["raw/dmarc-failure/2026-08-01/failure.eml"]);
   for (const table of [
-    'report',
-    'dmarc_failure_report',
-    'report_warning',
-    'report_authenticity_reason',
-    'report_authenticity_replay',
-    'report_authenticity_override',
-    'ingest_triage',
+    "report",
+    "dmarc_failure_report",
+    "report_warning",
+    "report_authenticity_reason",
+    "report_authenticity_replay",
+    "report_authenticity_override",
+    "ingest_triage",
   ]) {
-    expect(
-      sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get(),
-    ).toEqual({ count: 0 });
+    expect(sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
   }
   expect(
-    sqlite
-      .prepare(`SELECT tenant_id, r2_key FROM failure_report_purge_tombstone`)
-      .get(),
+    sqlite.prepare(`SELECT tenant_id, r2_key FROM failure_report_purge_tombstone`).get(),
   ).toEqual({
-    tenant_id: 'tenant-a',
-    r2_key: 'raw/dmarc-failure/2026-08-01/failure.eml',
+    tenant_id: "tenant-a",
+    r2_key: "raw/dmarc-failure/2026-08-01/failure.eml",
   });
   expect(() =>
     sqlite.exec(`
@@ -133,24 +126,24 @@ it('completely purges one failure report from raw and every applied derived stor
         '2026-08-01T00:00:03.000Z', 1
       );
     `),
-  ).toThrow('failure-sensitive raw object was purged');
+  ).toThrow("failure-sensitive raw object was purged");
 });
 
-it('expires a failure report received exactly at the retention cutoff', async () => {
-  sqlite = new DatabaseSync(':memory:');
+it("expires a failure report received exactly at the retention cutoff", async () => {
+  sqlite = new DatabaseSync(":memory:");
   for (const name of [
-    '0001_initial.sql',
-    '0002_ingest_triage.sql',
-    '0003_report_discovery_method.sql',
-    '0004_coordination.sql',
-    '0005_dns_snapshots.sql',
-    '0006_dns_authorization_cleanup.sql',
-    '0008_alerting.sql',
-    '0009_source_decisions.sql',
-    '0010_alerting_state.sql',
-    '0011_report_evidence.sql',
-    '0012_wave9.sql',
-    '0013_failure_reports.sql',
+    "0001_initial.sql",
+    "0002_ingest_triage.sql",
+    "0003_report_discovery_method.sql",
+    "0004_coordination.sql",
+    "0005_dns_snapshots.sql",
+    "0006_dns_authorization_cleanup.sql",
+    "0008_alerting.sql",
+    "0009_source_decisions.sql",
+    "0010_alerting_state.sql",
+    "0011_report_evidence.sql",
+    "0012_wave9.sql",
+    "0013_failure_reports.sql",
   ]) {
     sqlite.exec(migration(name));
   }
@@ -185,8 +178,8 @@ it('expires a failure report received exactly at the retention cutoff', async ()
           return Promise.resolve();
         },
       },
-      tenantId: 'tenant-a',
-      now: new Date('2026-08-08T00:00:00.000Z'),
+      tenantId: "tenant-a",
+      now: new Date("2026-08-08T00:00:00.000Z"),
       retentionDays: 7,
     }),
   ).resolves.toEqual({
@@ -194,24 +187,24 @@ it('expires a failure report received exactly at the retention cutoff', async ()
     triageArchiveTargets: [],
     hasMore: false,
   });
-  expect(deleted).toEqual(['raw/dmarc-failure/2026-08-01/cutoff.eml']);
+  expect(deleted).toEqual(["raw/dmarc-failure/2026-08-01/cutoff.eml"]);
 });
 
-it('purges only tenant-scoped expired failure-triage archives', async () => {
-  sqlite = new DatabaseSync(':memory:');
+it("purges only tenant-scoped expired failure-triage archives", async () => {
+  sqlite = new DatabaseSync(":memory:");
   for (const name of [
-    '0001_initial.sql',
-    '0002_ingest_triage.sql',
-    '0003_report_discovery_method.sql',
-    '0004_coordination.sql',
-    '0005_dns_snapshots.sql',
-    '0006_dns_authorization_cleanup.sql',
-    '0008_alerting.sql',
-    '0009_source_decisions.sql',
-    '0010_alerting_state.sql',
-    '0011_report_evidence.sql',
-    '0012_wave9.sql',
-    '0013_failure_reports.sql',
+    "0001_initial.sql",
+    "0002_ingest_triage.sql",
+    "0003_report_discovery_method.sql",
+    "0004_coordination.sql",
+    "0005_dns_snapshots.sql",
+    "0006_dns_authorization_cleanup.sql",
+    "0008_alerting.sql",
+    "0009_source_decisions.sql",
+    "0010_alerting_state.sql",
+    "0011_report_evidence.sql",
+    "0012_wave9.sql",
+    "0013_failure_reports.sql",
   ]) {
     sqlite.exec(migration(name));
   }
@@ -292,8 +285,8 @@ it('purges only tenant-scoped expired failure-triage archives', async () => {
           return Promise.resolve();
         },
       },
-      tenantId: 'tenant-a',
-      now: new Date('2026-08-08T00:00:00.000Z'),
+      tenantId: "tenant-a",
+      now: new Date("2026-08-08T00:00:00.000Z"),
       retentionDays: 7,
       limit: 10,
     }),
@@ -301,44 +294,40 @@ it('purges only tenant-scoped expired failure-triage archives', async () => {
     purgedReportIds: [],
     triageArchiveTargets: [
       {
-        tenantId: 'tenant-a',
-        r2Key: 'raw/dmarc-failure/2026-08-01/failure-unmonitored.eml',
+        tenantId: "tenant-a",
+        r2Key: "raw/dmarc-failure/2026-08-01/failure-unmonitored.eml",
       },
       {
-        tenantId: 'tenant-a',
-        r2Key: 'raw/unknown/2026-08-01/failure-duplicate.eml',
+        tenantId: "tenant-a",
+        r2Key: "raw/unknown/2026-08-01/failure-duplicate.eml",
       },
       {
-        tenantId: 'tenant-a',
-        r2Key: 'raw/unknown/2026-08-01/failure-malformed.eml',
+        tenantId: "tenant-a",
+        r2Key: "raw/unknown/2026-08-01/failure-malformed.eml",
       },
       {
-        tenantId: 'tenant-a',
-        r2Key: 'raw/unknown/2026-08-01/failure-unknown.eml',
+        tenantId: "tenant-a",
+        r2Key: "raw/unknown/2026-08-01/failure-unknown.eml",
       },
     ],
     hasMore: false,
   });
   expect(deleted).toEqual([
-    'raw/dmarc-failure/2026-08-01/failure-unmonitored.eml',
-    'raw/unknown/2026-08-01/failure-duplicate.eml',
-    'raw/unknown/2026-08-01/failure-malformed.eml',
-    'raw/unknown/2026-08-01/failure-unknown.eml',
+    "raw/dmarc-failure/2026-08-01/failure-unmonitored.eml",
+    "raw/unknown/2026-08-01/failure-duplicate.eml",
+    "raw/unknown/2026-08-01/failure-malformed.eml",
+    "raw/unknown/2026-08-01/failure-unknown.eml",
   ]);
   expect(
     sqlite
-      .prepare(
-        "SELECT r2_key FROM ingest_triage WHERE tenant_id = 'tenant-a' ORDER BY r2_key",
-      )
+      .prepare("SELECT r2_key FROM ingest_triage WHERE tenant_id = 'tenant-a' ORDER BY r2_key")
       .all(),
-  ).toEqual([{ r2_key: 'raw/unknown/2026-08-01/unrelated.eml' }]);
+  ).toEqual([{ r2_key: "raw/unknown/2026-08-01/unrelated.eml" }]);
   expect(
     sqlite
-      .prepare(
-        "SELECT r2_key FROM ingest_triage WHERE tenant_id = 'tenant-b' ORDER BY r2_key",
-      )
+      .prepare("SELECT r2_key FROM ingest_triage WHERE tenant_id = 'tenant-b' ORDER BY r2_key")
       .all(),
-  ).toEqual([{ r2_key: 'raw/unknown/2026-08-01/other-tenant.eml' }]);
+  ).toEqual([{ r2_key: "raw/unknown/2026-08-01/other-tenant.eml" }]);
   expect(
     sqlite
       .prepare(
@@ -347,10 +336,10 @@ it('purges only tenant-scoped expired failure-triage archives', async () => {
       )
       .all(),
   ).toEqual([
-    { r2_key: 'raw/dmarc-failure/2026-08-01/failure-unmonitored.eml' },
-    { r2_key: 'raw/unknown/2026-08-01/failure-duplicate.eml' },
-    { r2_key: 'raw/unknown/2026-08-01/failure-malformed.eml' },
-    { r2_key: 'raw/unknown/2026-08-01/failure-unknown.eml' },
+    { r2_key: "raw/dmarc-failure/2026-08-01/failure-unmonitored.eml" },
+    { r2_key: "raw/unknown/2026-08-01/failure-duplicate.eml" },
+    { r2_key: "raw/unknown/2026-08-01/failure-malformed.eml" },
+    { r2_key: "raw/unknown/2026-08-01/failure-unknown.eml" },
   ]);
   expect(
     sqlite
@@ -378,37 +367,32 @@ it('purges only tenant-scoped expired failure-triage archives', async () => {
         '2026-08-01T00:00:01.000Z', '2026-08-01T00:00:01.000Z', NULL
       );
     `),
-  ).toThrow('failure-sensitive raw object was purged');
+  ).toThrow("failure-sensitive raw object was purged");
 });
 
 function migration(name) {
-  return readFileSync(
-    new globalThis.URL(`../../migrations/${name}`, import.meta.url),
-    { encoding: 'utf8' },
-  );
+  return readFileSync(new globalThis.URL(`../../migrations/${name}`, import.meta.url), {
+    encoding: "utf8",
+  });
 }
 
 function database(connection) {
   return {
     first(command) {
-      return Promise.resolve(
-        connection.prepare(command.sql).get(...command.params) ?? null,
-      );
+      return Promise.resolve(connection.prepare(command.sql).get(...command.params) ?? null);
     },
     all(command) {
-      return Promise.resolve(
-        connection.prepare(command.sql).all(...command.params),
-      );
+      return Promise.resolve(connection.prepare(command.sql).all(...command.params));
     },
     batch(commands) {
-      connection.exec('BEGIN IMMEDIATE');
+      connection.exec("BEGIN IMMEDIATE");
       try {
         for (const command of commands) {
           connection.prepare(command.sql).run(...command.params);
         }
-        connection.exec('COMMIT');
+        connection.exec("COMMIT");
       } catch (error) {
-        connection.exec('ROLLBACK');
+        connection.exec("ROLLBACK");
         throw error;
       }
       return Promise.resolve();

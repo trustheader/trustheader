@@ -1,25 +1,21 @@
-import { asDecodeError, DecodeError, type DecodeErrorCode } from './errors';
-import { disambiguateReport, type ReportType } from './disambiguate';
+import { asDecodeError, DecodeError, type DecodeErrorCode } from "./errors";
+import { disambiguateReport, type ReportType } from "./disambiguate";
 import {
   parseMimeMessage,
   type MimeAttachment,
   type MimeParseOptions,
   type MimeParseResult,
   type MimeSource,
-} from './mime';
-import {
-  unwrapPayload,
-  type DecodeBudget,
-  type UnwrappedPayload,
-} from './unwrap';
-import type { DecodeLimits } from './limits';
+} from "./mime";
+import { unwrapPayload, type DecodeBudget, type UnwrappedPayload } from "./unwrap";
+import type { DecodeLimits } from "./limits";
 
 export interface DecodedReport {
   readonly reportType: ReportType;
   readonly payload: UnwrappedPayload | null;
   readonly attachment: MimeAttachment | null;
   readonly error: {
-    readonly kind: 'malformed-input';
+    readonly kind: "malformed-input";
     readonly code: DecodeErrorCode;
     readonly message: string;
   } | null;
@@ -47,16 +43,13 @@ export async function decodeMessage(
       mime,
       reports: [
         {
-          reportType: 'unknown',
+          reportType: "unknown",
           payload: null,
           attachment: null,
           error: mime.ok
             ? null
             : errorRecord(
-                new DecodeError(
-                  mime.error ?? 'MIME message is malformed',
-                  'mime-malformed',
-                ),
+                new DecodeError(mime.error ?? "MIME message is malformed", "mime-malformed"),
               ),
         },
       ],
@@ -76,12 +69,10 @@ export async function decodeMessage(
       });
     } catch (error: unknown) {
       reports.push({
-        reportType: 'unknown',
+        reportType: "unknown",
         payload: null,
         attachment,
-        error: errorRecord(
-          asDecodeError(error, 'mime-malformed', 'attachment is malformed'),
-        ),
+        error: errorRecord(asDecodeError(error, "mime-malformed", "attachment is malformed")),
       });
       continue;
     }
@@ -102,16 +93,10 @@ export async function decodeMessage(
         });
       } catch (error: unknown) {
         reports.push({
-          reportType: 'unknown',
+          reportType: "unknown",
           payload,
           attachment,
-          error: errorRecord(
-            asDecodeError(
-              error,
-              'mime-malformed',
-              'report payload is malformed',
-            ),
-          ),
+          error: errorRecord(asDecodeError(error, "mime-malformed", "report payload is malformed")),
         });
       }
     }
@@ -119,7 +104,7 @@ export async function decodeMessage(
   return { mime, reports };
 }
 
-function errorRecord(error: DecodeError): DecodedReport['error'] {
+function errorRecord(error: DecodeError): DecodedReport["error"] {
   return {
     kind: error.kind,
     code: error.code,

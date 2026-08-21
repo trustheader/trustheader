@@ -1,10 +1,10 @@
-import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
+import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import type {
   ReportAuthenticationProvenance,
   ReportAuthenticityOverride,
   ReportAuthenticityReason,
   ReportType,
-} from '../../shared/types';
+} from "../../shared/types";
 import type {
   AlignmentObservation,
   FailureReportInput,
@@ -20,10 +20,10 @@ import type {
   ReportsFeatureRepository,
   SourceVolumeProjection,
   TriageBrowserItem,
-} from './models';
-import { projectFailureReport } from './projections';
-import { createD1ReportAuthenticityOverrideStore } from '../../storage/report-authenticity';
-import type { ReportAuthenticityOverrideStore } from '../../api/report-authenticity';
+} from "./models";
+import { projectFailureReport } from "./projections";
+import { createD1ReportAuthenticityOverrideStore } from "../../storage/report-authenticity";
+import type { ReportAuthenticityOverrideStore } from "../../api/report-authenticity";
 
 const sourceVolumeSql = `
   WITH source_totals AS (
@@ -125,7 +125,7 @@ function failureReportSelect(options: {
   readonly aggregateScopeSql?: string;
 }): string {
   return `
-  WITH ${options.targetCteSql ?? ''}aggregate_report_sources AS (
+  WITH ${options.targetCteSql ?? ""}aggregate_report_sources AS (
     SELECT
       d.tenant_id,
       lower(r.policy_domain) AS policy_domain,
@@ -136,12 +136,12 @@ function failureReportSelect(options: {
     FROM dmarc_row d
     INNER JOIN report r
       ON r.tenant_id = d.tenant_id AND r.id = d.report_id
-    ${options.aggregateJoinSql ?? ''}
+    ${options.aggregateJoinSql ?? ""}
     WHERE d.tenant_id = ? AND r.tenant_id = ?
       AND r.report_type = 'dmarc-aggregate'
       AND (r.authenticity_effective_disposition IS NULL
         OR r.authenticity_effective_disposition = 'include')
-      ${options.aggregateScopeSql ?? ''}
+      ${options.aggregateScopeSql ?? ""}
     GROUP BY
       d.tenant_id, lower(r.policy_domain), d.source_ip, r.id, r.received_at
   ), aggregate_sources AS (
@@ -183,22 +183,14 @@ export function createD1ReportsFeatureRepository(
   ReportEvidenceRepository &
   FailureReportsRepository &
   ReportAuthenticityOverrideStore {
-  const authenticityOverrides =
-    createD1ReportAuthenticityOverrideStore(database);
+  const authenticityOverrides = createD1ReportAuthenticityOverrideStore(database);
   return {
     ...authenticityOverrides,
     async getSourceVolume(tenantId, policyDomain, maxRows) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
       const limit = requiredLimit(maxRows);
-      const result = await query(
-        database,
-        tenant,
-        sourceVolumeSql,
-        tenant,
-        domain,
-        limit,
-      );
+      const result = await query(database, tenant, sourceVolumeSql, tenant, domain, limit);
       return sourceVolumeFromRows(result.results, tenant);
     },
 
@@ -206,21 +198,12 @@ export function createD1ReportsFeatureRepository(
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
       const pageSize = requiredLimit(limit);
-      const result = await query(
-        database,
-        tenant,
-        alignmentRowsSql,
-        tenant,
-        domain,
-        pageSize,
-      );
-      const baseRows = result.results.map((row) =>
-        alignmentBaseFromRow(row, tenant),
-      );
+      const result = await query(database, tenant, alignmentRowsSql, tenant, domain, pageSize);
+      const baseRows = result.results.map((row) => alignmentBaseFromRow(row, tenant));
       if (baseRows.length === 0) return [];
 
       const ids = baseRows.map(({ id }) => id);
-      const placeholders = ids.map(() => '?').join(', ');
+      const placeholders = ids.map(() => "?").join(", ");
       const dkimResult = await query(
         database,
         tenant,
@@ -251,15 +234,8 @@ export function createD1ReportsFeatureRepository(
     async listReportBrowserItems(tenantId, filters) {
       const tenant = requiredTenantId(tenantId);
       const browserQuery = buildReportBrowserQuery(filters);
-      const result = await query(
-        database,
-        tenant,
-        browserQuery.sql,
-        ...browserQuery.values,
-      );
-      const baseRows = result.results.map((row) =>
-        reportBrowserBaseFromRow(row, tenant),
-      );
+      const result = await query(database, tenant, browserQuery.sql, ...browserQuery.values);
+      const baseRows = result.results.map((row) => reportBrowserBaseFromRow(row, tenant));
       if (baseRows.length === 0) return [];
       const warnings = await listWarnings(
         database,
@@ -284,25 +260,17 @@ export function createD1ReportsFeatureRepository(
 
     async listTriageBrowserItems(tenantId, limit) {
       const tenant = requiredTenantId(tenantId);
-      const result = await query(
-        database,
-        tenant,
-        triageBrowserSql,
-        requiredLimit(limit),
-      );
+      const result = await query(database, tenant, triageBrowserSql, requiredLimit(limit));
       return result.results.map((row) => triageBrowserFromRow(row, tenant));
     },
 
     async findReportArchiveReference(tenantId, reportId) {
       const tenant = requiredTenantId(tenantId);
       if (!Number.isSafeInteger(reportId) || reportId < 1) {
-        throw new Error('reportId must be a positive safe integer');
+        throw new Error("reportId must be a positive safe integer");
       }
       assertTenantScopedSql(reportArchiveSql);
-      const row = await database
-        .prepare(reportArchiveSql)
-        .bind(tenant, reportId)
-        .first();
+      const row = await database.prepare(reportArchiveSql).bind(tenant, reportId).first();
       return row === null ? null : archiveReferenceFromRow(row, tenant);
     },
 
@@ -310,15 +278,10 @@ export function createD1ReportsFeatureRepository(
       const tenant = requiredTenantId(tenantId);
       requiredReportId(reportId);
       assertTenantScopedSql(reportEvidenceSql);
-      const row = await database
-        .prepare(reportEvidenceSql)
-        .bind(tenant, reportId)
-        .first();
+      const row = await database.prepare(reportEvidenceSql).bind(tenant, reportId).first();
       if (row === null) return null;
       const warnings = await listWarnings(database, tenant, [reportId]);
-      const authenticity = await listAuthenticityDetails(database, tenant, [
-        reportId,
-      ]);
+      const authenticity = await listAuthenticityDetails(database, tenant, [reportId]);
       return evidenceFromRow(
         row,
         tenant,
@@ -331,7 +294,7 @@ export function createD1ReportsFeatureRepository(
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
       const sql = `${failureReportSelect({
-        aggregateScopeSql: 'AND lower(r.policy_domain) = ?',
+        aggregateScopeSql: "AND lower(r.policy_domain) = ?",
       })}
          WHERE f.tenant_id = ?
            AND lower(COALESCE(f.reported_domain, r.policy_domain)) = ?
@@ -373,16 +336,7 @@ export function createD1ReportsFeatureRepository(
          WHERE f.tenant_id = ? AND f.report_id = ?
          LIMIT 1`;
       assertFailureReportOuterTenantScoped(sql);
-      const result = await query(
-        database,
-        tenant,
-        sql,
-        id,
-        tenant,
-        tenant,
-        tenant,
-        id,
-      );
+      const result = await query(database, tenant, sql, id, tenant, tenant, tenant, id);
       const row = result.results[0];
       return row === undefined ? null : failureReportFromRow(row, tenant);
     },
@@ -390,11 +344,9 @@ export function createD1ReportsFeatureRepository(
 }
 
 function assertFailureReportOuterTenantScoped(sql: string): void {
-  const outerFrom = sql
-    .toLowerCase()
-    .lastIndexOf('from dmarc_failure_report f');
+  const outerFrom = sql.toLowerCase().lastIndexOf("from dmarc_failure_report f");
   if (outerFrom < 0) {
-    throw new Error('Failure report query is missing its outer report source');
+    throw new Error("Failure report query is missing its outer report source");
   }
   assertTenantScopedSql(sql.slice(outerFrom));
 }
@@ -403,7 +355,7 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
   readonly sql: string;
   readonly values: readonly unknown[];
 } {
-  const predicates = ['tenant_id = ?', 'policy_domain = ?'];
+  const predicates = ["tenant_id = ?", "policy_domain = ?"];
   const values: unknown[] = [requiredPolicyDomain(filters.policyDomain)];
   const reporter = filters.reporter?.trim().toLowerCase();
   if (reporter !== undefined && reporter.length > 0) {
@@ -412,26 +364,22 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
   }
   if (filters.reportType !== undefined) {
     if (!isReportType(filters.reportType)) {
-      throw new Error('reportType is invalid');
+      throw new Error("reportType is invalid");
     }
-    predicates.push('report_type = ?');
+    predicates.push("report_type = ?");
     values.push(filters.reportType);
   }
-  const periodStart = optionalEpoch(filters.periodStart, 'periodStart');
-  const periodEnd = optionalEpoch(filters.periodEnd, 'periodEnd');
-  if (
-    periodStart !== undefined &&
-    periodEnd !== undefined &&
-    periodStart > periodEnd
-  ) {
-    throw new Error('periodStart must not be after periodEnd');
+  const periodStart = optionalEpoch(filters.periodStart, "periodStart");
+  const periodEnd = optionalEpoch(filters.periodEnd, "periodEnd");
+  if (periodStart !== undefined && periodEnd !== undefined && periodStart > periodEnd) {
+    throw new Error("periodStart must not be after periodEnd");
   }
   if (periodStart !== undefined) {
-    predicates.push('period_end >= ?');
+    predicates.push("period_end >= ?");
     values.push(periodStart);
   }
   if (periodEnd !== undefined) {
-    predicates.push('period_start <= ?');
+    predicates.push("period_start <= ?");
     values.push(periodEnd);
   }
   values.push(requiredLimit(filters.limit));
@@ -448,7 +396,7 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
         authenticity_flagged, authenticity_excluded_by_default,
         authenticity_effective_disposition
       FROM report
-      WHERE ${predicates.join(' AND ')}
+      WHERE ${predicates.join(" AND ")}
       ORDER BY received_at DESC, id DESC
       LIMIT ?
     `,
@@ -464,64 +412,52 @@ function optionalEpoch(value: number | undefined, field: string) {
   return value;
 }
 
-function failureReportFromRow(
-  value: unknown,
-  tenantId: string,
-): FailureReportProjection {
-  const row = tenantRow(value, tenantId, 'Failure report');
-  const sourceIp = nullableStringField(row, 'source_ip');
-  const aggregateReportId = nullablePositiveInteger(row, 'aggregate_report_id');
-  const aggregateMessageCount = nullableNonNegativeInteger(
-    row,
-    'aggregate_message_count',
-  );
+function failureReportFromRow(value: unknown, tenantId: string): FailureReportProjection {
+  const row = tenantRow(value, tenantId, "Failure report");
+  const sourceIp = nullableStringField(row, "source_ip");
+  const aggregateReportId = nullablePositiveInteger(row, "aggregate_report_id");
+  const aggregateMessageCount = nullableNonNegativeInteger(row, "aggregate_message_count");
   if ((aggregateReportId === null) !== (aggregateMessageCount === null)) {
-    throw new Error('Failure report correlation was partially populated');
+    throw new Error("Failure report correlation was partially populated");
   }
   if (aggregateReportId !== null && sourceIp === null) {
-    throw new Error('Failure report correlation has no source address');
+    throw new Error("Failure report correlation has no source address");
   }
   const input: FailureReportInput = {
-    id: positiveInteger(row, 'report_id'),
-    receivedAt: stringField(row, 'received_at'),
-    feedbackType: stringField(row, 'feedback_type'),
-    authFailure: jsonStringArray(row, 'auth_failure'),
-    identityAlignment: nullableStringField(row, 'identity_alignment'),
-    deliveryResult: nullableStringField(row, 'delivery_result'),
-    reportedDomain: safeNullableDomain(row, 'reported_domain'),
+    id: positiveInteger(row, "report_id"),
+    receivedAt: stringField(row, "received_at"),
+    feedbackType: stringField(row, "feedback_type"),
+    authFailure: jsonStringArray(row, "auth_failure"),
+    identityAlignment: nullableStringField(row, "identity_alignment"),
+    deliveryResult: nullableStringField(row, "delivery_result"),
+    reportedDomain: safeNullableDomain(row, "reported_domain"),
     sourceIp,
-    arrivalDate: nullableStringField(row, 'arrival_date'),
-    originalEnvelopeId: nullableStringField(row, 'original_envelope_id'),
-    originalMailFromDomain: safeNullableDomain(
-      row,
-      'original_mail_from_domain',
-    ),
-    originalRcptToDomain: safeNullableDomain(row, 'original_rcpt_to_domain'),
-    dkimDomain: safeNullableDomain(row, 'dkim_domain'),
-    dkimSelector: nullableStringField(row, 'dkim_selector'),
-    dkimIdentityDomain: safeNullableDomain(row, 'dkim_identity_domain'),
-    spfDns: nullableStringField(row, 'spf_dns'),
-    schemaGeneration: stringField(row, 'schema_generation'),
+    arrivalDate: nullableStringField(row, "arrival_date"),
+    originalEnvelopeId: nullableStringField(row, "original_envelope_id"),
+    originalMailFromDomain: safeNullableDomain(row, "original_mail_from_domain"),
+    originalRcptToDomain: safeNullableDomain(row, "original_rcpt_to_domain"),
+    dkimDomain: safeNullableDomain(row, "dkim_domain"),
+    dkimSelector: nullableStringField(row, "dkim_selector"),
+    dkimIdentityDomain: safeNullableDomain(row, "dkim_identity_domain"),
+    spfDns: nullableStringField(row, "spf_dns"),
+    schemaGeneration: stringField(row, "schema_generation"),
     aggregateCorrelation:
       aggregateReportId === null || aggregateMessageCount === null
         ? {
-            state: 'not-found',
-            detail: 'No aggregate report matched this source and domain.',
+            state: "not-found",
+            detail: "No aggregate report matched this source and domain.",
           }
         : {
-            state: 'matched',
+            state: "matched",
             reportId: aggregateReportId,
-            sourceIp: sourceIp ?? '',
+            sourceIp: sourceIp ?? "",
             messageCount: aggregateMessageCount,
           },
   };
   return projectFailureReport(input);
 }
 
-function jsonStringArray(
-  row: Record<string, unknown>,
-  field: string,
-): readonly string[] {
+function jsonStringArray(row: Record<string, unknown>, field: string): readonly string[] {
   const encoded = stringField(row, field);
   let value: unknown;
   try {
@@ -538,17 +474,11 @@ function jsonStringArray(
 function isStringArray(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
-    value.every(
-      (item: unknown): item is string =>
-        typeof item === 'string' && item.length > 0,
-    )
+    value.every((item: unknown): item is string => typeof item === "string" && item.length > 0)
   );
 }
 
-function safeNullableDomain(
-  row: Record<string, unknown>,
-  field: string,
-): string | null {
+function safeNullableDomain(row: Record<string, unknown>, field: string): string | null {
   const value = nullableStringField(row, field);
   if (value !== null && /[\s@<>]/u.test(value)) {
     throw new Error(`Invalid ${field}`);
@@ -568,22 +498,10 @@ function sourceVolumeFromRows(
   if (rows.length === 0) return { rows: [], longTail: null };
   const first = rows[0];
   if (first === undefined) return { rows: [], longTail: null };
-  const visibleMessages = rows.reduce(
-    (total, row) => total + row.view.totalMessages,
-    0,
-  );
-  const visiblePass = rows.reduce(
-    (total, row) => total + row.view.passMessages,
-    0,
-  );
-  const visibleFail = rows.reduce(
-    (total, row) => total + row.view.failMessages,
-    0,
-  );
-  const visibleUnknown = rows.reduce(
-    (total, row) => total + row.view.unknownMessages,
-    0,
-  );
+  const visibleMessages = rows.reduce((total, row) => total + row.view.totalMessages, 0);
+  const visiblePass = rows.reduce((total, row) => total + row.view.passMessages, 0);
+  const visibleFail = rows.reduce((total, row) => total + row.view.failMessages, 0);
+  const visibleUnknown = rows.reduce((total, row) => total + row.view.unknownMessages, 0);
   const hiddenSourceCount = first.sourceCount - rows.length;
   if (
     hiddenSourceCount < 0 ||
@@ -602,7 +520,7 @@ function sourceVolumeFromRows(
         row.allUnknownMessages !== first.allUnknownMessages,
     )
   ) {
-    throw new Error('Source volume query returned inconsistent window totals');
+    throw new Error("Source volume query returned inconsistent window totals");
   }
   return {
     rows: rows.map(({ view }) => view),
@@ -620,21 +538,21 @@ function sourceVolumeFromRows(
 }
 
 function sourceVolumeRow(value: unknown, tenantId: string) {
-  const row = tenantRow(value, tenantId, 'Source volume');
-  const sourceIp = stringField(row, 'source_ip');
-  const providerName = nullableStringField(row, 'provider_name');
-  const totalMessages = nonNegativeInteger(row, 'total_messages');
-  const passMessages = nonNegativeInteger(row, 'pass_messages');
-  const failMessages = nonNegativeInteger(row, 'fail_messages');
-  const unknownMessages = nonNegativeInteger(row, 'unknown_messages');
-  const sourceCount = nonNegativeInteger(row, 'source_count');
-  const allMessages = nonNegativeInteger(row, 'all_messages');
-  const allPassMessages = nonNegativeInteger(row, 'all_pass_messages');
-  const allFailMessages = nonNegativeInteger(row, 'all_fail_messages');
-  const allUnknownMessages = nonNegativeInteger(row, 'all_unknown_messages');
-  nonNegativeInteger(row, 'source_rank');
+  const row = tenantRow(value, tenantId, "Source volume");
+  const sourceIp = stringField(row, "source_ip");
+  const providerName = nullableStringField(row, "provider_name");
+  const totalMessages = nonNegativeInteger(row, "total_messages");
+  const passMessages = nonNegativeInteger(row, "pass_messages");
+  const failMessages = nonNegativeInteger(row, "fail_messages");
+  const unknownMessages = nonNegativeInteger(row, "unknown_messages");
+  const sourceCount = nonNegativeInteger(row, "source_count");
+  const allMessages = nonNegativeInteger(row, "all_messages");
+  const allPassMessages = nonNegativeInteger(row, "all_pass_messages");
+  const allFailMessages = nonNegativeInteger(row, "all_fail_messages");
+  const allUnknownMessages = nonNegativeInteger(row, "all_unknown_messages");
+  nonNegativeInteger(row, "source_rank");
   if (passMessages + failMessages + unknownMessages !== totalMessages) {
-    throw new Error('Source volume query returned inconsistent totals');
+    throw new Error("Source volume query returned inconsistent totals");
   }
   return {
     view: {
@@ -661,15 +579,15 @@ function sourceVolumeRow(value: unknown, tenantId: string) {
 function alignmentBaseFromRow(
   value: unknown,
   tenantId: string,
-): Omit<AlignmentObservation, 'rawDkim' | 'rawSpf'> {
-  const row = tenantRow(value, tenantId, 'Alignment');
+): Omit<AlignmentObservation, "rawDkim" | "rawSpf"> {
+  const row = tenantRow(value, tenantId, "Alignment");
   return {
-    id: positiveInteger(row, 'id'),
-    sourceIp: stringField(row, 'source_ip'),
-    count: nonNegativeInteger(row, 'count'),
-    headerFrom: stringField(row, 'header_from'),
-    dkimEvaluated: stringField(row, 'dkim_evaluated'),
-    spfEvaluated: stringField(row, 'spf_evaluated'),
+    id: positiveInteger(row, "id"),
+    sourceIp: stringField(row, "source_ip"),
+    count: nonNegativeInteger(row, "count"),
+    headerFrom: stringField(row, "header_from"),
+    dkimEvaluated: stringField(row, "dkim_evaluated"),
+    spfEvaluated: stringField(row, "spf_evaluated"),
   };
 }
 
@@ -680,16 +598,15 @@ function collectDkim(
 ): ReadonlyMap<number, readonly RawDkimResult[]> {
   const result = new Map<number, RawDkimResult[]>();
   for (const value of values) {
-    const row = tenantRow(value, tenantId, 'DKIM authentication');
-    const id = positiveInteger(row, 'dmarc_row_id');
-    if (!allowedIds.includes(id))
-      throw new Error('DKIM row crossed its parent boundary');
+    const row = tenantRow(value, tenantId, "DKIM authentication");
+    const id = positiveInteger(row, "dmarc_row_id");
+    if (!allowedIds.includes(id)) throw new Error("DKIM row crossed its parent boundary");
     const current = result.get(id) ?? [];
     current.push({
-      domain: nullableStringField(row, 'domain'),
-      selector: nullableStringField(row, 'selector'),
-      result: stringField(row, 'result'),
-      humanResult: nullableStringField(row, 'human_result'),
+      domain: nullableStringField(row, "domain"),
+      selector: nullableStringField(row, "selector"),
+      result: stringField(row, "result"),
+      humanResult: nullableStringField(row, "human_result"),
     });
     result.set(id, current);
   }
@@ -703,15 +620,14 @@ function collectSpf(
 ): ReadonlyMap<number, readonly RawSpfResult[]> {
   const result = new Map<number, RawSpfResult[]>();
   for (const value of values) {
-    const row = tenantRow(value, tenantId, 'SPF authentication');
-    const id = positiveInteger(row, 'dmarc_row_id');
-    if (!allowedIds.includes(id))
-      throw new Error('SPF row crossed its parent boundary');
+    const row = tenantRow(value, tenantId, "SPF authentication");
+    const id = positiveInteger(row, "dmarc_row_id");
+    if (!allowedIds.includes(id)) throw new Error("SPF row crossed its parent boundary");
     const current = result.get(id) ?? [];
     current.push({
-      domain: nullableStringField(row, 'domain'),
-      scope: stringField(row, 'scope'),
-      result: stringField(row, 'result'),
+      domain: nullableStringField(row, "domain"),
+      scope: stringField(row, "scope"),
+      result: stringField(row, "result"),
     });
     result.set(id, current);
   }
@@ -726,30 +642,29 @@ function reportBrowserBaseFromRow(
   readonly evidenceRecorded: boolean;
   readonly sourceRow: Record<string, unknown>;
 } {
-  const row = tenantRow(value, tenantId, 'Report browser');
-  const reportType = reportTypeField(row, 'report_type');
-  const id = positiveInteger(row, 'id');
-  const rawSize = nullableNonNegativeInteger(row, 'raw_size');
+  const row = tenantRow(value, tenantId, "Report browser");
+  const reportType = reportTypeField(row, "report_type");
+  const id = positiveInteger(row, "id");
+  const rawSize = nullableNonNegativeInteger(row, "raw_size");
   const evidenceRecorded = rawSize !== null;
   const authenticity = authenticityViewFromRow(row, evidenceRecorded);
   return {
     item: {
       id,
       reportType,
-      reporterName: nullableStringField(row, 'reporter_org'),
-      policyDomain: stringField(row, 'policy_domain'),
-      periodStart: nonNegativeInteger(row, 'period_start'),
-      periodEnd: nonNegativeInteger(row, 'period_end'),
-      receivedAt: stringField(row, 'received_at'),
-      recordCount: nonNegativeInteger(row, 'record_count'),
+      reporterName: nullableStringField(row, "reporter_org"),
+      policyDomain: stringField(row, "policy_domain"),
+      periodStart: nonNegativeInteger(row, "period_start"),
+      periodEnd: nonNegativeInteger(row, "period_end"),
+      receivedAt: stringField(row, "received_at"),
+      recordCount: nonNegativeInteger(row, "record_count"),
       warnings: warningState([], evidenceRecorded),
       authenticity,
       archive: {
-        state: 'available',
-        objectKey: stringField(row, 'r2_key'),
+        state: "available",
+        objectKey: stringField(row, "r2_key"),
         downloadHref: `/api/v1/reports/${String(id)}/raw`,
-        detail:
-          'Archived bytes are available through the authenticated download.',
+        detail: "Archived bytes are available through the authenticated download.",
       },
     },
     evidenceRecorded,
@@ -761,14 +676,9 @@ async function listWarnings(
   database: TenantDatabase,
   tenantId: string,
   reportIds: readonly number[],
-): Promise<
-  ReadonlyMap<
-    number,
-    readonly { code: string; path: string | null; message: string }[]
-  >
-> {
+): Promise<ReadonlyMap<number, readonly { code: string; path: string | null; message: string }[]>> {
   if (reportIds.length === 0) return new Map();
-  const placeholders = reportIds.map(() => '?').join(', ');
+  const placeholders = reportIds.map(() => "?").join(", ");
   const result = await query(
     database,
     tenantId,
@@ -778,22 +688,19 @@ async function listWarnings(
      ORDER BY report_id, warning_index`,
     ...reportIds,
   );
-  const byReport = new Map<
-    number,
-    { code: string; path: string | null; message: string }[]
-  >();
+  const byReport = new Map<number, { code: string; path: string | null; message: string }[]>();
   for (const value of result.results) {
-    const row = tenantRow(value, tenantId, 'Report warning');
-    const reportId = positiveInteger(row, 'report_id');
+    const row = tenantRow(value, tenantId, "Report warning");
+    const reportId = positiveInteger(row, "report_id");
     if (!reportIds.includes(reportId)) {
-      throw new Error('Report warning crossed its parent boundary');
+      throw new Error("Report warning crossed its parent boundary");
     }
-    nonNegativeInteger(row, 'warning_index');
+    nonNegativeInteger(row, "warning_index");
     const current = byReport.get(reportId) ?? [];
     current.push({
-      code: stringField(row, 'code'),
-      path: nullableStringField(row, 'path'),
-      message: stringField(row, 'message'),
+      code: stringField(row, "code"),
+      path: nullableStringField(row, "path"),
+      message: stringField(row, "message"),
     });
     byReport.set(reportId, current);
   }
@@ -815,7 +722,7 @@ async function listAuthenticityDetails(
   reportIds: readonly number[],
 ): Promise<ReadonlyMap<number, StoredAuthenticityDetails>> {
   if (reportIds.length === 0) return new Map();
-  const placeholders = reportIds.map(() => '?').join(', ');
+  const placeholders = reportIds.map(() => "?").join(", ");
   const reasonsResult = await query(
     database,
     tenantId,
@@ -844,61 +751,54 @@ async function listAuthenticityDetails(
   );
   const reasons = new Map<number, ReportAuthenticityReason[]>();
   for (const value of reasonsResult.results) {
-    const row = tenantRow(value, tenantId, 'Report authenticity reason');
-    const reportId = positiveInteger(row, 'report_id');
+    const row = tenantRow(value, tenantId, "Report authenticity reason");
+    const reportId = positiveInteger(row, "report_id");
     if (!reportIds.includes(reportId)) {
-      throw new Error('Report authenticity reason crossed its parent boundary');
+      throw new Error("Report authenticity reason crossed its parent boundary");
     }
-    nonNegativeInteger(row, 'reason_index');
-    const signal = stringField(row, 'signal');
-    if (
-      signal !== 'supporting' &&
-      signal !== 'concerning' &&
-      signal !== 'unknown'
-    ) {
-      throw new Error('Report authenticity reason signal is invalid');
+    nonNegativeInteger(row, "reason_index");
+    const signal = stringField(row, "signal");
+    if (signal !== "supporting" && signal !== "concerning" && signal !== "unknown") {
+      throw new Error("Report authenticity reason signal is invalid");
     }
     const current = reasons.get(reportId) ?? [];
     current.push({
-      code: stringField(row, 'code'),
+      code: stringField(row, "code"),
       signal,
-      detail: stringField(row, 'detail'),
+      detail: stringField(row, "detail"),
     });
     reasons.set(reportId, current);
   }
   const overrides = new Map<number, ReportAuthenticityOverride | null>();
   for (const value of overrideResult.results) {
-    const row = tenantRow(value, tenantId, 'Report authenticity override');
-    const reportId = positiveInteger(row, 'report_id');
+    const row = tenantRow(value, tenantId, "Report authenticity override");
+    const reportId = positiveInteger(row, "report_id");
     if (!reportIds.includes(reportId) || overrides.has(reportId)) continue;
-    const decision = stringField(row, 'decision');
-    if (decision === 'clear') {
+    const decision = stringField(row, "decision");
+    if (decision === "clear") {
       overrides.set(reportId, null);
       continue;
     }
-    if (decision !== 'include' && decision !== 'exclude') {
-      throw new Error('Report authenticity override decision is invalid');
+    if (decision !== "include" && decision !== "exclude") {
+      throw new Error("Report authenticity override decision is invalid");
     }
-    const replayStateValue = nullableStringField(row, 'replay_state');
+    const replayStateValue = nullableStringField(row, "replay_state");
     const storedReplayState =
-      decision === 'exclude' || replayStateValue === null
-        ? 'not-required'
-        : replayStateValue;
-    const replayState =
-      storedReplayState === 'in-flight' ? 'pending' : storedReplayState;
+      decision === "exclude" || replayStateValue === null ? "not-required" : replayStateValue;
+    const replayState = storedReplayState === "in-flight" ? "pending" : storedReplayState;
     if (
-      replayState !== 'not-required' &&
-      replayState !== 'pending' &&
-      replayState !== 'completed' &&
-      replayState !== 'failed'
+      replayState !== "not-required" &&
+      replayState !== "pending" &&
+      replayState !== "completed" &&
+      replayState !== "failed"
     ) {
-      throw new Error('Report authenticity replay state is invalid');
+      throw new Error("Report authenticity replay state is invalid");
     }
     overrides.set(reportId, {
       decision,
-      reason: stringField(row, 'reason'),
-      actor: stringField(row, 'actor'),
-      at: stringField(row, 'at'),
+      reason: stringField(row, "reason"),
+      actor: stringField(row, "actor"),
+      at: stringField(row, "at"),
       replayState,
     });
   }
@@ -916,30 +816,29 @@ async function listAuthenticityDetails(
 function warningState(
   warnings: readonly { code: string; path: string | null; message: string }[],
   evidenceRecorded: boolean,
-): ReportBrowserItem['warnings'] {
+): ReportBrowserItem["warnings"] {
   if (!evidenceRecorded) {
     return {
-      state: 'unavailable',
+      state: "unavailable",
       items: [],
-      detail:
-        'This report predates stored parser evidence, so an empty warning set is unknown.',
+      detail: "This report predates stored parser evidence, so an empty warning set is unknown.",
     };
   }
   return warnings.length === 0
-    ? { state: 'none', items: [] }
-    : { state: 'recorded', items: warnings };
+    ? { state: "none", items: [] }
+    : { state: "recorded", items: warnings };
 }
 
 function authenticityViewFromRow(
   row: Record<string, unknown>,
   evidenceRecorded: boolean,
   details: StoredAuthenticityDetails = emptyAuthenticityDetails(),
-): ReportBrowserItem['authenticity'] {
+): ReportBrowserItem["authenticity"] {
   if (!evidenceRecorded) {
     return {
-      state: 'unknown',
-      label: 'Not recorded',
-      detail: 'This report predates stored receipt-time authenticity evidence.',
+      state: "unknown",
+      label: "Not recorded",
+      detail: "This report predates stored receipt-time authenticity evidence.",
       evidenceRecorded: false,
       provenanceAvailable: false,
       reasons: [],
@@ -948,39 +847,33 @@ function authenticityViewFromRow(
       effectiveDisposition: null,
     };
   }
-  const spfAligned = nullableBooleanInteger(row, 'authenticity_spf_aligned');
-  const dkimAligned = nullableBooleanInteger(row, 'authenticity_dkim_aligned');
-  const assessedAt = nullableStringField(row, 'authenticity_assessed_at');
-  const detail = nullableStringField(row, 'authenticity_detail');
-  const confidenceScore = optionalNullableNonNegativeInteger(
-    row,
-    'authenticity_confidence_score',
-  );
+  const spfAligned = nullableBooleanInteger(row, "authenticity_spf_aligned");
+  const dkimAligned = nullableBooleanInteger(row, "authenticity_dkim_aligned");
+  const assessedAt = nullableStringField(row, "authenticity_assessed_at");
+  const detail = nullableStringField(row, "authenticity_detail");
+  const confidenceScore = optionalNullableNonNegativeInteger(row, "authenticity_confidence_score");
   if (confidenceScore !== null && confidenceScore > 100) {
-    throw new Error('Authenticity confidence score is invalid');
+    throw new Error("Authenticity confidence score is invalid");
   }
   const excludedFromAnalyticsByDefault = optionalNullableBooleanInteger(
     row,
-    'authenticity_excluded_by_default',
+    "authenticity_excluded_by_default",
   );
   const provenanceAvailable =
-    optionalNullableStringField(row, 'authenticity_provenance_source') !== null;
+    optionalNullableStringField(row, "authenticity_provenance_source") !== null;
   const effectiveDispositionValue = optionalNullableStringField(
     row,
-    'authenticity_effective_disposition',
+    "authenticity_effective_disposition",
   );
   const effectiveDisposition =
-    effectiveDispositionValue === 'include' ||
-    effectiveDispositionValue === 'exclude'
+    effectiveDispositionValue === "include" || effectiveDispositionValue === "exclude"
       ? effectiveDispositionValue
       : null;
   if (spfAligned === null && dkimAligned === null && assessedAt === null) {
     return {
-      state: 'unknown',
-      label: 'Not evaluated at receipt',
-      detail:
-        detail ??
-        'SPF and DKIM alignment were not evaluated when this report arrived.',
+      state: "unknown",
+      label: "Not evaluated at receipt",
+      detail: detail ?? "SPF and DKIM alignment were not evaluated when this report arrived.",
       evidenceRecorded: true,
       provenanceAvailable,
       reasons: confidenceScore === null ? [] : details.reasons,
@@ -992,16 +885,13 @@ function authenticityViewFromRow(
   return {
     state:
       confidenceScore === null
-        ? 'unknown'
+        ? "unknown"
         : confidenceScore >= 80
-          ? 'high'
+          ? "high"
           : confidenceScore >= 60
-            ? 'medium'
-            : 'low',
-    label:
-      confidenceScore === null
-        ? 'Observed at receipt'
-        : `${String(confidenceScore)} of 100`,
+            ? "medium"
+            : "low",
+    label: confidenceScore === null ? "Observed at receipt" : `${String(confidenceScore)} of 100`,
     detail:
       detail ??
       `Receipt-time alignment: SPF ${alignmentWord(spfAligned)}, DKIM ${alignmentWord(dkimAligned)}.`,
@@ -1020,18 +910,18 @@ function evidenceFromRow(
   warnings: readonly { code: string; path: string | null; message: string }[],
   details: StoredAuthenticityDetails,
 ): ReportEvidence {
-  const row = tenantRow(value, tenantId, 'Report evidence');
-  const rawSize = nullableNonNegativeInteger(row, 'raw_size');
-  const sha256 = nullableStringField(row, 'sha256');
-  const envelopeFrom = nullableStringField(row, 'authenticity_envelope_from');
-  const reportId = positiveInteger(row, 'id');
-  const objectKey = stringField(row, 'r2_key');
-  const receivedAt = stringField(row, 'received_at');
-  const detectedFormat = reportTypeField(row, 'report_type');
-  const schemaGeneration = stringField(row, 'schema_generation');
+  const row = tenantRow(value, tenantId, "Report evidence");
+  const rawSize = nullableNonNegativeInteger(row, "raw_size");
+  const sha256 = nullableStringField(row, "sha256");
+  const envelopeFrom = nullableStringField(row, "authenticity_envelope_from");
+  const reportId = positiveInteger(row, "id");
+  const objectKey = stringField(row, "r2_key");
+  const receivedAt = stringField(row, "received_at");
+  const detectedFormat = reportTypeField(row, "report_type");
+  const schemaGeneration = stringField(row, "schema_generation");
   if (rawSize === null) {
     if (sha256 !== null || envelopeFrom !== null) {
-      throw new Error('Report evidence is partially populated');
+      throw new Error("Report evidence is partially populated");
     }
     return {
       evidenceRecorded: false,
@@ -1040,7 +930,7 @@ function evidenceFromRow(
       receivedAt,
       detectedFormat,
       schemaGeneration,
-      reason: 'predates-evidence-capture',
+      reason: "predates-evidence-capture",
       rawSize: null,
       sha256: null,
       warnings: null,
@@ -1048,16 +938,13 @@ function evidenceFromRow(
     };
   }
   if (sha256 === null || envelopeFrom === null) {
-    throw new Error('Report evidence is partially populated');
+    throw new Error("Report evidence is partially populated");
   }
-  if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new Error('Invalid sha256');
+  if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new Error("Invalid sha256");
   const provenance = provenanceFromRow(row);
-  const confidenceScore = optionalNullableNonNegativeInteger(
-    row,
-    'authenticity_confidence_score',
-  );
+  const confidenceScore = optionalNullableNonNegativeInteger(row, "authenticity_confidence_score");
   if (confidenceScore !== null && confidenceScore > 100) {
-    throw new Error('Authenticity confidence score is invalid');
+    throw new Error("Authenticity confidence score is invalid");
   }
   return {
     evidenceRecorded: true,
@@ -1071,16 +958,16 @@ function evidenceFromRow(
     warnings,
     authenticity: {
       envelopeFrom,
-      spfAligned: nullableBooleanInteger(row, 'authenticity_spf_aligned'),
-      dkimAligned: nullableBooleanInteger(row, 'authenticity_dkim_aligned'),
-      assessedAt: nullableStringField(row, 'authenticity_assessed_at'),
-      detail: nullableStringField(row, 'authenticity_detail'),
+      spfAligned: nullableBooleanInteger(row, "authenticity_spf_aligned"),
+      dkimAligned: nullableBooleanInteger(row, "authenticity_dkim_aligned"),
+      assessedAt: nullableStringField(row, "authenticity_assessed_at"),
+      detail: nullableStringField(row, "authenticity_detail"),
       provenance,
       confidenceScore,
-      flagged: optionalNullableBooleanInteger(row, 'authenticity_flagged'),
+      flagged: optionalNullableBooleanInteger(row, "authenticity_flagged"),
       excludedFromAnalyticsByDefault: optionalNullableBooleanInteger(
         row,
-        'authenticity_excluded_by_default',
+        "authenticity_excluded_by_default",
       ),
       reasons: confidenceScore === null ? null : details.reasons,
       override: details.override,
@@ -1088,70 +975,52 @@ function evidenceFromRow(
   };
 }
 
-function provenanceFromRow(
-  row: Record<string, unknown>,
-): ReportAuthenticationProvenance | null {
-  const source = optionalNullableStringField(
-    row,
-    'authenticity_provenance_source',
-  );
-  const observedAt = optionalNullableStringField(
-    row,
-    'authenticity_provenance_observed_at',
-  );
-  const sourceEventId = optionalNullableStringField(
-    row,
-    'authenticity_source_event_id',
-  );
-  if (source === null && observedAt === null && sourceEventId === null)
-    return null;
+function provenanceFromRow(row: Record<string, unknown>): ReportAuthenticationProvenance | null {
+  const source = optionalNullableStringField(row, "authenticity_provenance_source");
+  const observedAt = optionalNullableStringField(row, "authenticity_provenance_observed_at");
+  const sourceEventId = optionalNullableStringField(row, "authenticity_source_event_id");
+  if (source === null && observedAt === null && sourceEventId === null) return null;
   if (
     observedAt === null ||
-    (source !== 'email-routing-activity' && source !== 'operator-upload') ||
-    (source === 'email-routing-activity' && sourceEventId === null) ||
-    (source === 'operator-upload' && sourceEventId !== null)
+    (source !== "email-routing-activity" && source !== "operator-upload") ||
+    (source === "email-routing-activity" && sourceEventId === null) ||
+    (source === "operator-upload" && sourceEventId !== null)
   ) {
-    throw new Error('Report authenticity provenance is partially populated');
+    throw new Error("Report authenticity provenance is partially populated");
   }
   return { source, observedAt, sourceEventId };
 }
 
 function alignmentWord(value: boolean | null): string {
-  return value === null ? 'not evaluated' : value ? 'aligned' : 'not aligned';
+  return value === null ? "not evaluated" : value ? "aligned" : "not aligned";
 }
 
-function triageBrowserFromRow(
-  value: unknown,
-  tenantId: string,
-): TriageBrowserItem {
-  const row = tenantRow(value, tenantId, 'Triage browser');
-  const kind = stringField(row, 'kind');
-  const reprocessStatus = stringField(row, 'reprocess_status');
+function triageBrowserFromRow(value: unknown, tenantId: string): TriageBrowserItem {
+  const row = tenantRow(value, tenantId, "Triage browser");
+  const kind = stringField(row, "kind");
+  const reprocessStatus = stringField(row, "reprocess_status");
   if (!isTriageKind(kind) || !isReprocessStatus(reprocessStatus)) {
-    throw new Error('Triage browser query returned an invalid row');
+    throw new Error("Triage browser query returned an invalid row");
   }
   return {
-    id: positiveInteger(row, 'id'),
-    objectKey: stringField(row, 'r2_key'),
-    reportTypeHint: reportTypeField(row, 'report_type_hint'),
-    detectedReportType: nullableReportTypeField(row, 'detected_report_type'),
+    id: positiveInteger(row, "id"),
+    objectKey: stringField(row, "r2_key"),
+    reportTypeHint: reportTypeField(row, "report_type_hint"),
+    detectedReportType: nullableReportTypeField(row, "detected_report_type"),
     kind,
-    receivedAt: stringField(row, 'received_at'),
-    errorCode: stringField(row, 'error_code'),
-    errorDetail: stringField(row, 'error_detail'),
+    receivedAt: stringField(row, "received_at"),
+    errorCode: stringField(row, "error_code"),
+    errorDetail: stringField(row, "error_detail"),
     reprocessStatus,
   };
 }
 
-function archiveReferenceFromRow(
-  value: unknown,
-  tenantId: string,
-): ReportArchiveReference {
-  const row = tenantRow(value, tenantId, 'Report archive');
+function archiveReferenceFromRow(value: unknown, tenantId: string): ReportArchiveReference {
+  const row = tenantRow(value, tenantId, "Report archive");
   return {
-    reportId: positiveInteger(row, 'id'),
-    reportType: reportTypeField(row, 'report_type'),
-    r2Key: stringField(row, 'r2_key'),
+    reportId: positiveInteger(row, "id"),
+    reportType: reportTypeField(row, "report_type"),
+    r2Key: stringField(row, "r2_key"),
   };
 }
 
@@ -1170,28 +1039,24 @@ async function query(
 
 function requiredTenantId(value: string): string {
   const tenantId = value.trim();
-  if (tenantId.length === 0) throw new Error('tenantId is required');
+  if (tenantId.length === 0) throw new Error("tenantId is required");
   return tenantId;
 }
 
 function requiredPolicyDomain(value: string): string {
   const policyDomain = value.trim().toLowerCase();
-  if (policyDomain.length === 0) throw new Error('policyDomain is required');
+  if (policyDomain.length === 0) throw new Error("policyDomain is required");
   return policyDomain;
 }
 
 function requiredLimit(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > 100) {
-    throw new Error('limit must be a safe integer from 1 through 100');
+    throw new Error("limit must be a safe integer from 1 through 100");
   }
   return value;
 }
 
-function tenantRow(
-  value: unknown,
-  tenantId: string,
-  label: string,
-): Record<string, unknown> {
+function tenantRow(value: unknown, tenantId: string, label: string): Record<string, unknown> {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
     throw new Error(`${label} query crossed its tenant boundary`);
   }
@@ -1200,16 +1065,13 @@ function tenantRow(
 
 function stringField(row: Record<string, unknown>, field: string): string {
   const value = row[field];
-  if (typeof value !== 'string') throw new Error(`Invalid ${field}`);
+  if (typeof value !== "string") throw new Error(`Invalid ${field}`);
   return value;
 }
 
-function nullableStringField(
-  row: Record<string, unknown>,
-  field: string,
-): string | null {
+function nullableStringField(row: Record<string, unknown>, field: string): string | null {
   const value = row[field];
-  if (value !== null && typeof value !== 'string') {
+  if (value !== null && typeof value !== "string") {
     throw new Error(`Invalid ${field}`);
   }
   return value;
@@ -1221,31 +1083,22 @@ function positiveInteger(row: Record<string, unknown>, field: string): number {
   return value;
 }
 
-function nullablePositiveInteger(
-  row: Record<string, unknown>,
-  field: string,
-): number | null {
+function nullablePositiveInteger(row: Record<string, unknown>, field: string): number | null {
   return row[field] === null ? null : positiveInteger(row, field);
 }
 
 function requiredReportId(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1) {
-    throw new Error('reportId must be a positive safe integer');
+    throw new Error("reportId must be a positive safe integer");
   }
   return value;
 }
 
-function nullableNonNegativeInteger(
-  row: Record<string, unknown>,
-  field: string,
-): number | null {
+function nullableNonNegativeInteger(row: Record<string, unknown>, field: string): number | null {
   return row[field] === null ? null : nonNegativeInteger(row, field);
 }
 
-function optionalNullableStringField(
-  row: Record<string, unknown>,
-  field: string,
-): string | null {
+function optionalNullableStringField(row: Record<string, unknown>, field: string): string | null {
   return row[field] === undefined ? null : nullableStringField(row, field);
 }
 
@@ -1253,9 +1106,7 @@ function optionalNullableNonNegativeInteger(
   row: Record<string, unknown>,
   field: string,
 ): number | null {
-  return row[field] === undefined
-    ? null
-    : nullableNonNegativeInteger(row, field);
+  return row[field] === undefined ? null : nullableNonNegativeInteger(row, field);
 }
 
 function optionalNullableBooleanInteger(
@@ -1265,79 +1116,61 @@ function optionalNullableBooleanInteger(
   return row[field] === undefined ? null : nullableBooleanInteger(row, field);
 }
 
-function nullableBooleanInteger(
-  row: Record<string, unknown>,
-  field: string,
-): boolean | null {
+function nullableBooleanInteger(row: Record<string, unknown>, field: string): boolean | null {
   const value = row[field];
   if (value === null) return null;
   if (value !== 0 && value !== 1) throw new Error(`Invalid ${field}`);
   return value === 1;
 }
 
-function nonNegativeInteger(
-  row: Record<string, unknown>,
-  field: string,
-): number {
+function nonNegativeInteger(row: Record<string, unknown>, field: string): number {
   const value = row[field];
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new Error(`Invalid ${field}`);
   }
   return value;
 }
 
-function reportTypeField(
-  row: Record<string, unknown>,
-  field: string,
-): ReportType {
+function reportTypeField(row: Record<string, unknown>, field: string): ReportType {
   const value = row[field];
   if (!isReportType(value)) throw new Error(`Invalid ${field}`);
   return value;
 }
 
-function nullableReportTypeField(
-  row: Record<string, unknown>,
-  field: string,
-): ReportType | null {
+function nullableReportTypeField(row: Record<string, unknown>, field: string): ReportType | null {
   const value = row[field];
-  if (value !== null && !isReportType(value))
-    throw new Error(`Invalid ${field}`);
+  if (value !== null && !isReportType(value)) throw new Error(`Invalid ${field}`);
   return value;
 }
 
 function isReportType(value: unknown): value is ReportType {
   return (
-    value === 'dmarc-aggregate' ||
-    value === 'dmarc-failure' ||
-    value === 'tlsrpt' ||
-    value === 'unknown'
+    value === "dmarc-aggregate" ||
+    value === "dmarc-failure" ||
+    value === "tlsrpt" ||
+    value === "unknown"
   );
 }
 
-function isTriageKind(value: string): value is TriageBrowserItem['kind'] {
+function isTriageKind(value: string): value is TriageBrowserItem["kind"] {
   return (
-    value === 'unknown' ||
-    value === 'malformed' ||
-    value === 'unmonitored' ||
-    value === 'unsupported' ||
-    value === 'archive-missing' ||
-    value === 'rollup-overflow' ||
-    value === 'rollup-failed' ||
-    value === 'dead-letter'
+    value === "unknown" ||
+    value === "malformed" ||
+    value === "unmonitored" ||
+    value === "unsupported" ||
+    value === "archive-missing" ||
+    value === "rollup-overflow" ||
+    value === "rollup-failed" ||
+    value === "dead-letter"
   );
 }
 
-function isReprocessStatus(
-  value: string,
-): value is TriageBrowserItem['reprocessStatus'] {
+function isReprocessStatus(value: string): value is TriageBrowserItem["reprocessStatus"] {
   return (
-    value === 'pending' ||
-    value === 'requested' ||
-    value === 'processing' ||
-    value === 'resolved'
+    value === "pending" || value === "requested" || value === "processing" || value === "resolved"
   );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

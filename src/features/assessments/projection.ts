@@ -1,21 +1,18 @@
-import type {
-  ApiAssessmentRun,
-  ApiAssessmentRunSummary,
-} from '../../api/repository';
+import type { ApiAssessmentRun, ApiAssessmentRunSummary } from "../../api/repository";
 import {
   buildComplianceTrend,
   type ComplianceTrendRangeDays,
   type ComplianceTrendRow,
-} from '../../analytics/compliance-trend';
-import type { CheckCatalogueEntry } from '../../assessment/catalogue';
+} from "../../analytics/compliance-trend";
+import type { CheckCatalogueEntry } from "../../assessment/catalogue";
 import {
   DKIM_SELECTOR_CATALOGUE,
   type DkimSelectorSweepHit,
-} from '../../assessment/checks/dkim/selector-sweep';
-import { scoreFindings } from '../../assessment/scoring';
-import type { Finding } from '../../shared/types';
-import type { SelectorPassRateBucketRow } from './repository';
-import type { SelectorSnapshotEvidence } from './selector-health';
+} from "../../assessment/checks/dkim/selector-sweep";
+import { scoreFindings } from "../../assessment/scoring";
+import type { Finding } from "../../shared/types";
+import type { SelectorPassRateBucketRow } from "./repository";
+import type { SelectorSnapshotEvidence } from "./selector-health";
 import type {
   AssessmentCatalogueView,
   AssessmentDetailView,
@@ -32,7 +29,7 @@ import type {
   SelectorHealthResponse,
   SelectorKeyStrength,
   SelectorPassRatePoint,
-} from './types';
+} from "./types";
 
 const severityOrder: Readonly<Record<AssessmentFindingSeverity, number>> = {
   critical: 0,
@@ -65,9 +62,7 @@ export function projectAssessmentHistory(
         outcome: run.outcome,
         errorCode: run.errorCode,
         scoreChange:
-          run.score === null ||
-          previous?.score === null ||
-          previous === undefined
+          run.score === null || previous?.score === null || previous === undefined
             ? null
             : round(run.score - previous.score),
       });
@@ -93,12 +88,10 @@ export function projectAssessmentDetail(
       expected: finding.expected,
       detail: finding.detail,
       skipReason:
-        finding.status === 'skipped'
-          ? (finding.detail ?? 'No skip reason was recorded.')
-          : null,
+        finding.status === "skipped" ? (finding.detail ?? "No skip reason was recorded.") : null,
       remediation:
         entry?.remediation ??
-        'No remediation is available because this historical check is not present in the current catalogue.',
+        "No remediation is available because this historical check is not present in the current catalogue.",
       catalogueAnchor: catalogueAnchor(finding.checkId),
     } satisfies AssessmentFindingView);
   });
@@ -122,9 +115,7 @@ export function projectAssessmentDetail(
       grade: derivedScore.grade ?? run.grade,
       earnedWeight: derivedScore.earnedWeight,
       availableWeight: derivedScore.availableWeight,
-      skippedCount: derivedScore.components.filter(
-        (component) => !component.included,
-      ).length,
+      skippedCount: derivedScore.components.filter((component) => !component.included).length,
       components: Object.freeze(
         derivedScore.components.map((component) =>
           Object.freeze({
@@ -140,9 +131,7 @@ export function projectAssessmentDetail(
     }),
     groups,
     catalogue: Object.freeze(
-      findings.map((finding) =>
-        catalogueView(finding, catalogueById.get(finding.checkId)),
-      ),
+      findings.map((finding) => catalogueView(finding, catalogueById.get(finding.checkId))),
     ),
   });
 }
@@ -159,7 +148,7 @@ export function projectSelectorHealth(
   for (const row of rows) {
     const selector = requiredSelector(row.selector);
     const state = selectorState(bySelector, selector);
-    state.discoverySources.add('report-observed');
+    state.discoverySources.add("report-observed");
     state.sourceIps.add(row.sourceIp);
     state.firstSeen = minimum(state.firstSeen, row.firstSeen);
     state.lastSeen = maximum(state.lastSeen, row.lastSeen);
@@ -175,12 +164,12 @@ export function projectSelectorHealth(
   const assessmentsBySelector = new Map<string, SelectorAssessmentInput>();
   for (const assessment of assessments) {
     if (requiredDomain(assessment.domain) !== domain) {
-      throw new Error('Selector assessment crossed its policy-domain boundary');
+      throw new Error("Selector assessment crossed its policy-domain boundary");
     }
     const selector = requiredSelector(assessment.selector);
     assessmentsBySelector.set(selector, assessment);
     const state = selectorState(bySelector, selector);
-    state.discoverySources.add('report-observed');
+    state.discoverySources.add("report-observed");
     for (const sourceIp of assessment.sourceIps) state.sourceIps.add(sourceIp);
     state.firstSeen = minimum(state.firstSeen, assessment.firstSeen);
     state.lastSeen = maximum(state.lastSeen, assessment.lastSeen);
@@ -190,12 +179,10 @@ export function projectSelectorHealth(
   for (const hit of catalogueHits) {
     const selector = requiredSelector(hit.selector);
     if (hit.dnsName !== `${selector}._domainkey.${domain}`) {
-      throw new Error(
-        'Selector catalogue result crossed its policy-domain boundary',
-      );
+      throw new Error("Selector catalogue result crossed its policy-domain boundary");
     }
     catalogueHitsBySelector.set(selector, hit);
-    selectorState(bySelector, selector).discoverySources.add('catalogue-probe');
+    selectorState(bySelector, selector).discoverySources.add("catalogue-probe");
   }
 
   const evidenceBySelector = new Map<string, SelectorSnapshotEvidence>();
@@ -204,12 +191,12 @@ export function projectSelectorHealth(
     evidenceBySelector.set(selector, evidence);
     const state = selectorState(bySelector, selector);
     const discoveredBy: unknown = evidence.discoveredBy;
-    if (discoveredBy === 'observed-in-report') {
-      state.discoverySources.add('report-observed');
-    } else if (discoveredBy === 'operator') {
-      state.discoverySources.add('operator');
-    } else if (discoveredBy === 'catalogue') {
-      state.discoverySources.add('catalogue-probe');
+    if (discoveredBy === "observed-in-report") {
+      state.discoverySources.add("report-observed");
+    } else if (discoveredBy === "operator") {
+      state.discoverySources.add("operator");
+    } else if (discoveredBy === "catalogue") {
+      state.discoverySources.add("catalogue-probe");
     }
   }
 
@@ -229,7 +216,7 @@ export function projectSelectorHealth(
   return Object.freeze({
     policyDomain: domain,
     catalogueCoverage: Object.freeze({
-      method: 'selector-catalogue' as const,
+      method: "selector-catalogue" as const,
       ...DKIM_SELECTOR_CATALOGUE.coverage,
     }),
     selectors: Object.freeze(selectors),
@@ -252,7 +239,7 @@ export function projectComplianceTrend(
     coverage: Object.freeze({
       bestEffort: true as const,
       limitation:
-        'Aggregate-report coverage is best-effort and is commonly around 80% of real traffic. Missing days are shown as gaps.',
+        "Aggregate-report coverage is best-effort and is commonly around 80% of real traffic. Missing days are shown as gaps.",
     }),
     points,
   });
@@ -274,23 +261,15 @@ function groupFindings(
         findings: Object.freeze(categoryFindings.sort(compareFindings)),
       }))
       .sort((left, right) => {
-        const leftSeverity =
-          severityOrder[left.findings[0]?.severity ?? 'info'];
-        const rightSeverity =
-          severityOrder[right.findings[0]?.severity ?? 'info'];
-        return (
-          leftSeverity - rightSeverity ||
-          left.category.localeCompare(right.category)
-        );
+        const leftSeverity = severityOrder[left.findings[0]?.severity ?? "info"];
+        const rightSeverity = severityOrder[right.findings[0]?.severity ?? "info"];
+        return leftSeverity - rightSeverity || left.category.localeCompare(right.category);
       })
       .map((group) => Object.freeze(group)),
   );
 }
 
-function compareFindings(
-  left: AssessmentFindingView,
-  right: AssessmentFindingView,
-): number {
+function compareFindings(left: AssessmentFindingView, right: AssessmentFindingView): number {
   return (
     severityOrder[left.severity] - severityOrder[right.severity] ||
     statusOrder[left.status] - statusOrder[right.status] ||
@@ -308,27 +287,25 @@ function catalogueView(
     category: finding.category,
     title: finding.title,
     severity: finding.severity,
-    rationale:
-      entry?.rationale ??
-      'This historical check is not present in the current catalogue.',
+    rationale: entry?.rationale ?? "This historical check is not present in the current catalogue.",
     remediation: finding.remediation,
     prerequisites: entry?.prerequisites ?? Object.freeze([]),
   });
 }
 
 function categoryFromCheckId(checkId: string): AssessmentFindingCategory {
-  const prefix = checkId.split('-', 1)[0];
-  return prefix === 'spf' ||
-    prefix === 'dkim' ||
-    prefix === 'dmarc' ||
-    prefix === 'mx' ||
-    prefix === 'dnssec' ||
-    prefix === 'tls' ||
-    prefix === 'bimi' ||
-    prefix === 'arc' ||
-    prefix === 'hygiene'
+  const prefix = checkId.split("-", 1)[0];
+  return prefix === "spf" ||
+    prefix === "dkim" ||
+    prefix === "dmarc" ||
+    prefix === "mx" ||
+    prefix === "dnssec" ||
+    prefix === "tls" ||
+    prefix === "bimi" ||
+    prefix === "arc" ||
+    prefix === "hygiene"
     ? prefix
-    : 'unknown';
+    : "unknown";
 }
 
 function catalogueAnchor(checkId: string): string {
@@ -389,11 +366,9 @@ function selectorHealthItem(
   );
   const snapshotState = selectorDnsState(evidence);
   const dnsState: SelectorDnsState =
-    (snapshotState !== null && snapshotState !== 'present'
-      ? snapshotState
-      : null) ??
+    (snapshotState !== null && snapshotState !== "present" ? snapshotState : null) ??
     assessment?.posture ??
-    (catalogueHit === undefined ? 'not-assessed' : 'present');
+    (catalogueHit === undefined ? "not-assessed" : "present");
   return Object.freeze({
     selector,
     dnsName: `${selector}._domainkey.${domain}`,
@@ -407,38 +382,32 @@ function selectorHealthItem(
     passRate: rate(state),
     passRateHistory,
     dnsState,
-    dnsRecordMissing: dnsState === 'missing' || dnsState === 'absent',
+    dnsRecordMissing: dnsState === "missing" || dnsState === "absent",
     snapshotEvidence: evidence ?? null,
     keyStrength: keyStrength(assessment, evidence),
     rotationStale: assessment?.stale ?? null,
     detail:
       assessment?.detail ??
       (catalogueHit === undefined
-        ? 'DNS posture has not been assessed for this selector.'
-        : 'A best-effort catalogue probe found a valid DKIM record.'),
+        ? "DNS posture has not been assessed for this selector."
+        : "A best-effort catalogue probe found a valid DKIM record."),
     remediation: assessment?.remediation ?? null,
   });
 }
 
-function selectorDnsState(
-  evidence: SelectorSnapshotEvidence | undefined,
-): SelectorDnsState | null {
+function selectorDnsState(evidence: SelectorSnapshotEvidence | undefined): SelectorDnsState | null {
   if (evidence === undefined) return null;
-  if (evidence.state === 'absent') return 'absent';
-  if (evidence.state === 'unresolved') return 'unresolved';
-  if (evidence.state === 'ambiguous') return 'ambiguous';
-  return evidence.isRevoked === true ? 'revoked' : 'present';
+  if (evidence.state === "absent") return "absent";
+  if (evidence.state === "unresolved") return "unresolved";
+  if (evidence.state === "ambiguous") return "ambiguous";
+  return evidence.isRevoked === true ? "revoked" : "present";
 }
 
 function keyStrength(
   assessment: SelectorAssessmentInput | undefined,
   evidence: SelectorSnapshotEvidence | undefined,
 ): SelectorKeyStrength {
-  if (
-    evidence?.keyType !== null &&
-    evidence?.keyType !== undefined &&
-    evidence.keyBits !== null
-  ) {
+  if (evidence?.keyType !== null && evidence?.keyType !== undefined && evidence.keyBits !== null) {
     return Object.freeze({
       keyType: evidence.keyType,
       bits: evidence.keyBits,
@@ -446,7 +415,7 @@ function keyStrength(
     });
   }
   const key = assessment?.key;
-  if (key?.status === 'valid' && key.bits !== null) {
+  if (key?.status === "valid" && key.bits !== null) {
     return Object.freeze({
       keyType: key.keyType,
       bits: key.bits,
@@ -457,27 +426,23 @@ function keyStrength(
     return Object.freeze({
       keyType: evidence.keyType,
       bits: evidence.keyBits,
-      label: 'Not available',
+      label: "Not available",
     });
   }
   return Object.freeze({
     keyType: key?.keyType ?? null,
     bits: null,
-    label: 'Not available',
+    label: "Not available",
   });
 }
 
 function keyTypeLabel(keyType: string): string {
-  if (keyType === 'rsa') return 'RSA';
-  if (keyType === 'ed25519') return 'Ed25519';
+  if (keyType === "rsa") return "RSA";
+  if (keyType === "ed25519") return "Ed25519";
   return keyType.toUpperCase();
 }
 
-function addCounts(
-  target: MutableCounts,
-  passMessages: number,
-  totalMessages: number,
-): void {
+function addCounts(target: MutableCounts, passMessages: number, totalMessages: number): void {
   if (
     !Number.isSafeInteger(passMessages) ||
     !Number.isSafeInteger(totalMessages) ||
@@ -485,15 +450,12 @@ function addCounts(
     totalMessages < 0 ||
     passMessages > totalMessages
   ) {
-    throw new Error('Selector pass-rate counts are invalid');
+    throw new Error("Selector pass-rate counts are invalid");
   }
   target.passMessages += passMessages;
   target.totalMessages += totalMessages;
-  if (
-    !Number.isSafeInteger(target.passMessages) ||
-    !Number.isSafeInteger(target.totalMessages)
-  ) {
-    throw new Error('Selector pass-rate counts exceed the safe integer range');
+  if (!Number.isSafeInteger(target.passMessages) || !Number.isSafeInteger(target.totalMessages)) {
+    throw new Error("Selector pass-rate counts exceed the safe integer range");
   }
 }
 
@@ -512,14 +474,14 @@ function maximum(current: number | null, value: number): number {
 }
 
 function requiredDomain(value: string): string {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
-  if (normalized === '') throw new Error('policyDomain is required');
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
+  if (normalized === "") throw new Error("policyDomain is required");
   return normalized;
 }
 
 function requiredSelector(value: string): string {
   const normalized = value.trim().toLowerCase();
-  if (normalized === '') throw new Error('Selector is required');
+  if (normalized === "") throw new Error("Selector is required");
   return normalized;
 }
 

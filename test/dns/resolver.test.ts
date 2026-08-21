@@ -1,28 +1,27 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createResolver,
   DnsResolutionError,
   DohResolver,
   ResolverConfigurationError,
-} from '../../src/shared/resolver';
+} from "../../src/shared/resolver";
 
 const endpoints = {
-  primaryEndpoint:
-    'https://primary.resolver.invalid/dns-query?source=assessment',
-  secondaryEndpoint: 'https://secondary.resolver.invalid/dns-query',
+  primaryEndpoint: "https://primary.resolver.invalid/dns-query?source=assessment",
+  secondaryEndpoint: "https://secondary.resolver.invalid/dns-query",
 };
 
-describe('DoH resolver', () => {
-  it('sends a JSON request with normalized name, flags, and selected resolver', async () => {
+describe("DoH resolver", () => {
+  it("sends a JSON request with normalized name, flags, and selected resolver", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({
         Status: 0,
         RD: true,
-        Question: [{ name: 'example.invalid.', type: 16 }],
+        Question: [{ name: "example.invalid.", type: 16 }],
         Answer: [
           {
-            name: 'example.invalid.',
+            name: "example.invalid.",
             type: 16,
             TTL: 300,
             data: '"v=example"',
@@ -32,22 +31,22 @@ describe('DoH resolver', () => {
     );
     const resolver = createResolver({ ...endpoints, fetch: fetcher });
 
-    const response = await resolver.query('Example.Invalid.', 'TXT', {
+    const response = await resolver.query("Example.Invalid.", "TXT", {
       dnssec: true,
       checkingDisabled: true,
-      resolver: 'secondary',
+      resolver: "secondary",
     });
 
     expect(response).toEqual({
-      transport: 'json',
-      resolver: 'secondary',
+      transport: "json",
+      resolver: "secondary",
       message: {
         Status: 0,
         RD: true,
-        Question: [{ name: 'example.invalid.', type: 16 }],
+        Question: [{ name: "example.invalid.", type: 16 }],
         Answer: [
           {
-            name: 'example.invalid.',
+            name: "example.invalid.",
             type: 16,
             TTL: 300,
             data: '"v=example"',
@@ -59,34 +58,34 @@ describe('DoH resolver', () => {
     const [url, init] = fetcher.mock.calls[0] ?? [];
     expect(url).toBeInstanceOf(URL);
     expect((url as URL).toString()).toBe(
-      'https://secondary.resolver.invalid/dns-query?name=example.invalid&type=TXT&do=1&cd=1',
+      "https://secondary.resolver.invalid/dns-query?name=example.invalid&type=TXT&do=1&cd=1",
     );
     expect(init).toMatchObject({
-      method: 'GET',
-      headers: { Accept: 'application/dns-json' },
+      method: "GET",
+      headers: { Accept: "application/dns-json" },
     });
   });
 
-  it('creates an RFC 8484 wire query with CD and EDNS DO flags', async () => {
+  it("creates an RFC 8484 wire query with CD and EDNS DO flags", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(new Uint8Array([0, 0, 0x81, 0x80])));
     const resolver = createResolver({ ...endpoints, fetch: fetcher });
 
-    const response = await resolver.query('example.invalid', 'DNSKEY', {
-      transport: 'wire',
+    const response = await resolver.query("example.invalid", "DNSKEY", {
+      transport: "wire",
       dnssec: true,
       checkingDisabled: true,
     });
 
-    expect(response.transport).toBe('wire');
-    expect(response.resolver).toBe('primary');
+    expect(response.transport).toBe("wire");
+    expect(response.resolver).toBe("primary");
     const [, init] = fetcher.mock.calls[0] ?? [];
     expect(init).toMatchObject({
-      method: 'POST',
+      method: "POST",
       headers: {
-        Accept: 'application/dns-message',
-        'Content-Type': 'application/dns-message',
+        Accept: "application/dns-message",
+        "Content-Type": "application/dns-message",
       },
     });
     const bytes = new Uint8Array(init?.body as ArrayBuffer);
@@ -98,9 +97,9 @@ describe('DoH resolver', () => {
     expect(bytes.slice(12, 29)).toEqual(
       new Uint8Array([
         7,
-        ...new TextEncoder().encode('example'),
+        ...new TextEncoder().encode("example"),
         7,
-        ...new TextEncoder().encode('invalid'),
+        ...new TextEncoder().encode("invalid"),
         0,
       ]),
     );
@@ -117,40 +116,35 @@ describe('DoH resolver', () => {
     const resolver = createResolver({
       ...endpoints,
       primaryEndpoint:
-        'https://dns.google/resolve?source=assessment&name=stale.invalid&type=A&do=0&cd=0',
+        "https://dns.google/resolve?source=assessment&name=stale.invalid&type=A&do=0&cd=0",
       fetch: fetcher,
     });
 
-    await resolver.query('example.invalid', 'DNSKEY', {
-      transport: 'wire',
+    await resolver.query("example.invalid", "DNSKEY", {
+      transport: "wire",
       dnssec: true,
     });
 
     const [url] = fetcher.mock.calls[0] ?? [];
     expect(url).toBeInstanceOf(URL);
-    expect((url as URL).toString()).toBe(
-      'https://dns.google/dns-query?source=assessment',
-    );
+    expect((url as URL).toString()).toBe("https://dns.google/dns-query?source=assessment");
   });
 
   it.each([
-    [47, 'NSEC'],
-    [99, 'SPF'],
-  ] as const)(
-    'uses DNS type code %i for %s wire queries',
-    async (code, type) => {
-      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response());
-      const resolver = createResolver({ ...endpoints, fetch: fetcher });
+    [47, "NSEC"],
+    [99, "SPF"],
+  ] as const)("uses DNS type code %i for %s wire queries", async (code, type) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response());
+    const resolver = createResolver({ ...endpoints, fetch: fetcher });
 
-      await resolver.query('example.invalid', type, { transport: 'wire' });
+    await resolver.query("example.invalid", type, { transport: "wire" });
 
-      const [, init] = fetcher.mock.calls[0] ?? [];
-      const bytes = new Uint8Array(init?.body as ArrayBuffer);
-      expect(new DataView(bytes.buffer).getUint16(29)).toBe(code);
-    },
-  );
+    const [, init] = fetcher.mock.calls[0] ?? [];
+    const bytes = new Uint8Array(init?.body as ArrayBuffer);
+    expect(new DataView(bytes.buffer).getUint16(29)).toBe(code);
+  });
 
-  it('coalesces identical in-flight queries and releases the key after settlement', async () => {
+  it("coalesces identical in-flight queries and releases the key after settlement", async () => {
     let resolveFetch: ((response: Response) => void) | undefined;
     const fetcher = vi.fn<typeof fetch>(() => {
       if (fetcher.mock.calls.length > 1) {
@@ -162,20 +156,20 @@ describe('DoH resolver', () => {
     });
     const resolver = createResolver({ ...endpoints, fetch: fetcher });
 
-    const first = resolver.query('example.invalid', 'A');
-    const second = resolver.query('EXAMPLE.invalid.', 'A');
+    const first = resolver.query("example.invalid", "A");
+    const second = resolver.query("EXAMPLE.invalid.", "A");
     await vi.waitFor(() => {
       expect(fetcher).toHaveBeenCalledOnce();
     });
     expect(first).toBe(second);
     resolveFetch?.(jsonResponse({ Status: 0 }));
-    await expect(first).resolves.toMatchObject({ transport: 'json' });
+    await expect(first).resolves.toMatchObject({ transport: "json" });
 
-    await resolver.query('example.invalid', 'A');
+    await resolver.query("example.invalid", "A");
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps simultaneous DNS fetches within the configured pool', async () => {
+  it("keeps simultaneous DNS fetches within the configured pool", async () => {
     let active = 0;
     let maxActive = 0;
     const fetcher = vi.fn<typeof fetch>(async () => {
@@ -193,7 +187,7 @@ describe('DoH resolver', () => {
 
     await Promise.all(
       Array.from({ length: 12 }, (_value, index) =>
-        resolver.query(`name-${String(index)}.invalid`, 'A'),
+        resolver.query(`name-${String(index)}.invalid`, "A"),
       ),
     );
 
@@ -201,10 +195,10 @@ describe('DoH resolver', () => {
     expect(fetcher).toHaveBeenCalledTimes(12);
   });
 
-  it('retries timeout, network, and retryable HTTP failures but not other 4xx responses', async () => {
+  it("retries timeout, network, and retryable HTTP failures but not other 4xx responses", async () => {
     const retryableFetcher = vi
       .fn<typeof fetch>()
-      .mockRejectedValueOnce(new TypeError('network failed'))
+      .mockRejectedValueOnce(new TypeError("network failed"))
       .mockResolvedValueOnce(new Response(null, { status: 429 }))
       .mockResolvedValueOnce(jsonResponse({ Status: 0 }));
     const resolver = createResolver({
@@ -213,11 +207,9 @@ describe('DoH resolver', () => {
       retries: 2,
     });
 
-    await expect(resolver.query('example.invalid', 'A')).resolves.toMatchObject(
-      {
-        transport: 'json',
-      },
-    );
+    await expect(resolver.query("example.invalid", "A")).resolves.toMatchObject({
+      transport: "json",
+    });
     expect(retryableFetcher).toHaveBeenCalledTimes(3);
 
     const clientErrorFetcher = vi
@@ -228,22 +220,20 @@ describe('DoH resolver', () => {
       fetch: clientErrorFetcher,
       retries: 3,
     });
-    await expect(noRetry.query('example.invalid', 'A')).rejects.toThrow(
-      DnsResolutionError,
-    );
+    await expect(noRetry.query("example.invalid", "A")).rejects.toThrow(DnsResolutionError);
     expect(clientErrorFetcher).toHaveBeenCalledOnce();
   });
 
-  it('times out one slow query while another slot continues independently', async () => {
+  it("times out one slow query while another slot continues independently", async () => {
     const fetcher = vi.fn<typeof fetch>((input, init) => {
       if (!(input instanceof URL)) {
-        throw new Error('resolver must issue URL requests');
+        throw new Error("resolver must issue URL requests");
       }
       const url = input;
-      if (url.searchParams.get('name') === 'slow.invalid') {
+      if (url.searchParams.get("name") === "slow.invalid") {
         return new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => {
-            reject(new DOMException('aborted', 'AbortError'));
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
           });
         });
       }
@@ -257,19 +247,19 @@ describe('DoH resolver', () => {
       fetch: fetcher,
     });
 
-    const slow = resolver.query('slow.invalid', 'A');
-    await expect(resolver.query('fast.invalid', 'A')).resolves.toMatchObject({
-      transport: 'json',
+    const slow = resolver.query("slow.invalid", "A");
+    await expect(resolver.query("fast.invalid", "A")).resolves.toMatchObject({
+      transport: "json",
     });
-    await expect(slow).rejects.toThrow('timed out');
+    await expect(slow).rejects.toThrow("timed out");
   });
 
-  it('rejects malformed names, endpoints, and unsafe configuration', async () => {
+  it("rejects malformed names, endpoints, and unsafe configuration", async () => {
     expect(
       () =>
         new DohResolver({
           ...endpoints,
-          primaryEndpoint: 'http://resolver.invalid/dns-query',
+          primaryEndpoint: "http://resolver.invalid/dns-query",
         }),
     ).toThrow(ResolverConfigurationError);
     expect(() => new DohResolver({ ...endpoints, concurrency: 7 })).toThrow(
@@ -279,14 +269,12 @@ describe('DoH resolver', () => {
       ...endpoints,
       fetch: vi.fn<typeof fetch>(),
     });
-    await expect(resolver.query('bad..name', 'A')).rejects.toThrow(
-      DnsResolutionError,
-    );
+    await expect(resolver.query("bad..name", "A")).rejects.toThrow(DnsResolutionError);
   });
 });
 
 function jsonResponse(value: unknown): Response {
   return new Response(JSON.stringify(value), {
-    headers: { 'Content-Type': 'application/dns-json' },
+    headers: { "Content-Type": "application/dns-json" },
   });
 }

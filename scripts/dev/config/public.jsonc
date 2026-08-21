@@ -8,32 +8,32 @@
     {
       "binding": "DB",
       "database_name": "dmarc-reporties-local",
-      "migrations_dir": "../../../migrations",
-    },
+      "migrations_dir": "../../../migrations"
+    }
   ],
   "r2_buckets": [
     {
       "binding": "ARCHIVE",
-      "bucket_name": "dmarc-reporties-archive-local",
-    },
+      "bucket_name": "dmarc-reporties-archive-local"
+    }
   ],
   "kv_namespaces": [
     {
       "binding": "CACHE",
-      "id": "local-cache-namespace",
-    },
+      "id": "local-cache-namespace"
+    }
   ],
   "queues": {
     "producers": [
       {
         "binding": "INGEST_QUEUE",
-        "queue": "dmarc-reporties-ingest-local",
-      },
-    ],
+        "queue": "dmarc-reporties-ingest-local"
+      }
+    ]
   },
   "vars": {
     "REPORTING_DOMAIN": "reports.example.invalid",
     "DEFAULT_TENANT_ID": "default",
-    "MAX_DECOMPRESSED_BYTES": "26214400",
-  },
+    "MAX_DECOMPRESSED_BYTES": "26214400"
+  }
 }

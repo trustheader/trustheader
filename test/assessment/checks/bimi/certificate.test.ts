@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import certificatePlugin from '../../../../src/assessment/checks/bimi/certificate';
-import { parseMarkCertificateChain } from '../../../../src/assessment/checks/bimi/certificate-parser';
-import type { DnsResponse, Resolver } from '../../../../src/shared/resolver';
+import certificatePlugin from "../../../../src/assessment/checks/bimi/certificate";
+import { parseMarkCertificateChain } from "../../../../src/assessment/checks/bimi/certificate-parser";
+import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
 
 const REGISTERED_MARK_CERTIFICATE = `-----BEGIN CERTIFICATE-----
 MIIDrDCCApSgAwIBAgIUa9RuOgdpmMd2Ccs+LC2n4KlW+SowDQYJKoZIhvcNAQEL
@@ -52,13 +52,13 @@ mNuuQcck6Z04RAhtw8pIsfNzvZ/GAvaZKiYQG6ge
 
 function txtResponse(record: string): DnsResponse {
   return {
-    transport: 'json',
-    resolver: 'primary',
+    transport: "json",
+    resolver: "primary",
     message: {
       Status: 0,
       Answer: [
         {
-          name: 'default._bimi.example.test.',
+          name: "default._bimi.example.test.",
           type: 16,
           TTL: 300,
           data: `"${record}"`,
@@ -72,73 +72,69 @@ function resolverFor(record: string): Resolver {
   return { query: () => Promise.resolve(txtResponse(record)) };
 }
 
-describe('BIMI mark certificate check', () => {
-  it('flags a missing certificate where receiver display requires one', async () => {
+describe("BIMI mark certificate check", () => {
+  it("flags a missing certificate where receiver display requires one", async () => {
     await expect(
       certificatePlugin.check.run({
-        domain: 'example.test',
-        resolver: resolverFor('v=BIMI1; l=https://assets.example/logo.svg; a='),
+        domain: "example.test",
+        resolver: resolverFor("v=BIMI1; l=https://assets.example/logo.svg; a="),
       }),
     ).resolves.toMatchObject({
-      checkId: 'bimi-certificate',
-      status: 'warn',
-      observed: 'No mark certificate is published',
+      checkId: "bimi-certificate",
+      status: "warn",
+      observed: "No mark certificate is published",
     });
   });
 
-  it('skips certificate assessment for an explicit no-logo declaration', async () => {
+  it("skips certificate assessment for an explicit no-logo declaration", async () => {
     await expect(
       certificatePlugin.check.run({
-        domain: 'example.test',
-        resolver: resolverFor('v=BIMI1; l=; a=;'),
+        domain: "example.test",
+        resolver: resolverFor("v=BIMI1; l=; a=;"),
       }),
     ).resolves.toMatchObject({
-      status: 'skipped',
-      observed: 'The BIMI assertion explicitly declines logo publication',
+      status: "skipped",
+      observed: "The BIMI assertion explicitly declines logo publication",
     });
   });
 
-  it('parses certificate identity, type and validity without claiming chain trust', async () => {
+  it("parses certificate identity, type and validity without claiming chain trust", async () => {
     const timeoutSignal = new AbortController().signal;
-    const timeout = vi
-      .spyOn(AbortSignal, 'timeout')
-      .mockReturnValue(timeoutSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeoutSignal);
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         new Response(REGISTERED_MARK_CERTIFICATE, {
-          headers: { 'content-type': 'application/pem-certificate-chain' },
+          headers: { "content-type": "application/pem-certificate-chain" },
         }),
       ),
     );
     const finding = await certificatePlugin.check.run({
-      domain: 'example.test',
+      domain: "example.test",
       resolver: resolverFor(
-        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+        "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
       fetcher,
-      now: Date.parse('2026-08-18T12:00:00Z'),
+      now: Date.parse("2026-08-18T12:00:00Z"),
     });
 
     expect(finding).toMatchObject({
-      status: 'pass',
+      status: "pass",
       observed:
-        'subject=CN=brand.example, O=Example Organisation, markType=Registered Mark; issuer=CN=brand.example, O=Example Organisation, markType=Registered Mark; notBefore=2026-08-18T00:53:15.000Z; notAfter=2036-08-15T00:53:15.000Z; type=VMC',
+        "subject=CN=brand.example, O=Example Organisation, markType=Registered Mark; issuer=CN=brand.example, O=Example Organisation, markType=Registered Mark; notBefore=2026-08-18T00:53:15.000Z; notAfter=2036-08-15T00:53:15.000Z; type=VMC",
     });
     expect(finding.detail).toContain(
-      'Certificate chain validation was not performed because this runtime has no configured receiver trust store.',
+      "Certificate chain validation was not performed because this runtime has no configured receiver trust store.",
     );
-    expect(finding.detail).toContain(
-      'VMC has the broadest certificate-profile support',
-    );
-    expect(fetcher).toHaveBeenCalledWith('https://assets.example/mark.pem', {
-      redirect: 'error',
+    expect(finding.detail).toContain("VMC has the broadest certificate-profile support");
+    expect(fetcher).toHaveBeenCalledWith("https://assets.example/mark.pem", {
+      redirect: "error",
       signal: timeoutSignal,
     });
     expect(timeout).toHaveBeenCalledWith(10_000);
     timeout.mockRestore();
   });
 
-  it('rejects non-ASCII bytes before decoding a PEM response', async () => {
+  it("rejects non-ASCII bytes before decoding a PEM response", async () => {
     const pem = new TextEncoder().encode(REGISTERED_MARK_CERTIFICATE);
     const body = new Uint8Array(pem.byteLength + 1);
     body[0] = 0x80;
@@ -146,122 +142,112 @@ describe('BIMI mark certificate check', () => {
 
     await expect(
       certificatePlugin.check.run({
-        domain: 'example.test',
+        domain: "example.test",
         resolver: resolverFor(
-          'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+          "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
         ),
         fetcher: () => Promise.resolve(new Response(body)),
       }),
     ).resolves.toMatchObject({
-      status: 'fail',
-      observed: 'Certificate chain is not ASCII PEM.',
+      status: "fail",
+      observed: "Certificate chain is not ASCII PEM.",
     });
   });
 
   it.each([
-    ['PrintableString', 0x13],
-    ['IA5String', 0x16],
-  ] as const)(
-    'rejects non-ASCII bytes in a %s certificate name',
-    (_name, tag) => {
-      expect(
-        parseMarkCertificateChain(nonAsciiNameCertificate(tag)),
-      ).toBeNull();
-    },
-  );
+    ["PrintableString", 0x13],
+    ["IA5String", 0x16],
+  ] as const)("rejects non-ASCII bytes in a %s certificate name", (_name, tag) => {
+    expect(parseMarkCertificateChain(nonAsciiNameCertificate(tag))).toBeNull();
+  });
 
-  it('identifies a common mark certificate and states its narrower support', async () => {
+  it("identifies a common mark certificate and states its narrower support", async () => {
     const finding = await certificatePlugin.check.run({
-      domain: 'example.test',
+      domain: "example.test",
       resolver: resolverFor(
-        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+        "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
       fetcher: () => Promise.resolve(new Response(PRIOR_USE_MARK_CERTIFICATE)),
-      now: Date.parse('2026-08-18T12:00:00Z'),
+      now: Date.parse("2026-08-18T12:00:00Z"),
     });
 
-    expect(finding).toMatchObject({ status: 'pass' });
-    expect(finding.observed).toContain('markType=Prior Use Mark');
-    expect(finding.observed).toContain('type=CMC');
+    expect(finding).toMatchObject({ status: "pass" });
+    expect(finding.observed).toContain("markType=Prior Use Mark");
+    expect(finding.observed).toContain("type=CMC");
+    expect(finding.detail).toContain("CMC support is narrower and receiver-specific.");
+  });
+
+  it("warns inside the configured certificate expiry window", async () => {
+    const finding = await certificatePlugin.check.run({
+      domain: "example.test",
+      resolver: resolverFor(
+        "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
+      ),
+      fetcher: () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      now: Date.parse("2036-08-10T00:53:15Z"),
+    });
+
+    expect(finding.status).toBe("warn");
     expect(finding.detail).toContain(
-      'CMC support is narrower and receiver-specific.',
+      "The certificate is within the configured expiry warning window.",
     );
   });
 
-  it('warns inside the configured certificate expiry window', async () => {
+  it("fails an expired certificate", async () => {
     const finding = await certificatePlugin.check.run({
-      domain: 'example.test',
+      domain: "example.test",
       resolver: resolverFor(
-        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
+        "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
       fetcher: () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
-      now: Date.parse('2036-08-10T00:53:15Z'),
+      now: Date.parse("2036-08-16T00:53:15Z"),
     });
 
-    expect(finding.status).toBe('warn');
-    expect(finding.detail).toContain(
-      'The certificate is within the configured expiry warning window.',
-    );
-  });
-
-  it('fails an expired certificate', async () => {
-    const finding = await certificatePlugin.check.run({
-      domain: 'example.test',
-      resolver: resolverFor(
-        'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
-      ),
-      fetcher: () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
-      now: Date.parse('2036-08-16T00:53:15Z'),
-    });
-
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('The certificate has expired.');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("The certificate has expired.");
   });
 
   it.each([
-    ['malformed PEM', 'not a certificate', {}],
+    ["malformed PEM", "not a certificate", {}],
     [
-      'a certificate wrapped in unrelated content',
+      "a certificate wrapped in unrelated content",
       `<html>${REGISTERED_MARK_CERTIFICATE}</html>`,
       {},
     ],
     [
-      'a duplicated certificate',
+      "a duplicated certificate",
       `${REGISTERED_MARK_CERTIFICATE}\n${REGISTERED_MARK_CERTIFICATE}`,
       {},
     ],
     [
-      'an oversized declared certificate chain',
+      "an oversized declared certificate chain",
       REGISTERED_MARK_CERTIFICATE,
-      { 'content-length': '262145' },
+      { "content-length": "262145" },
     ],
-  ] as const)(
-    'rejects %s as hostile certificate input',
-    async (_caseName, body, headers) => {
-      const finding = await certificatePlugin.check.run({
-        domain: 'example.test',
-        resolver: resolverFor(
-          'v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem',
-        ),
-        fetcher: () => Promise.resolve(new Response(body, { headers })),
-      });
+  ] as const)("rejects %s as hostile certificate input", async (_caseName, body, headers) => {
+    const finding = await certificatePlugin.check.run({
+      domain: "example.test",
+      resolver: resolverFor(
+        "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
+      ),
+      fetcher: () => Promise.resolve(new Response(body, { headers })),
+    });
 
-      expect(finding.status).toBe('fail');
-      expect(finding.detail).toContain(
-        'The remotely supplied certificate was treated as hostile input.',
-      );
-    },
-  );
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain(
+      "The remotely supplied certificate was treated as hostile input.",
+    );
+  });
 });
 
 function nonAsciiNameCertificate(tag: number): string {
   const encoded = REGISTERED_MARK_CERTIFICATE.replace(
     /-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s/g,
-    '',
+    "",
   );
   const binary = atob(encoded);
   const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  const name = new TextEncoder().encode('brand.example');
+  const name = new TextEncoder().encode("brand.example");
   const offset = bytes.findIndex(
     (_byte, index) =>
       bytes[index] === 0x0c &&
@@ -269,19 +255,19 @@ function nonAsciiNameCertificate(tag: number): string {
       name.every((byte, nameIndex) => bytes[index + 2 + nameIndex] === byte),
   );
   if (offset < 0) {
-    throw new Error('Certificate fixture name was not found.');
+    throw new Error("Certificate fixture name was not found.");
   }
   bytes[offset] = tag;
   bytes[offset + 2] = 0x80;
-  let mutated = '';
+  let mutated = "";
   for (const byte of bytes) {
     mutated += String.fromCharCode(byte);
   }
   const base64 = btoa(mutated)
     .match(/.{1,64}/g)
-    ?.join('\n');
+    ?.join("\n");
   if (base64 === undefined) {
-    throw new Error('Certificate fixture could not be encoded.');
+    throw new Error("Certificate fixture could not be encoded.");
   }
   return `-----BEGIN CERTIFICATE-----\n${base64}\n-----END CERTIFICATE-----`;
 }

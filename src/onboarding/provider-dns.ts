@@ -1,8 +1,8 @@
-import type { RequiredDnsRecord } from '../domains/records';
+import type { RequiredDnsRecord } from "../domains/records";
 
 export interface ProviderDnsRecord {
   readonly name: string;
-  readonly type: 'TXT';
+  readonly type: "TXT";
   readonly value: string;
 }
 
@@ -17,19 +17,16 @@ export interface ProviderDnsClient {
     zoneId: string,
     record: ProviderDnsRecord,
   ) => Promise<readonly ProviderDnsRecord[]>;
-  readonly createRecord: (
-    zoneId: string,
-    record: ProviderDnsRecord,
-  ) => Promise<void>;
+  readonly createRecord: (zoneId: string, record: ProviderDnsRecord) => Promise<void>;
 }
 
 export interface DnsReadback {
-  readonly status: 'present' | 'absent' | 'unresolved';
+  readonly status: "present" | "absent" | "unresolved";
   readonly values?: readonly string[];
 }
 
 export interface DnsReadbackResolver {
-  readonly query: (name: string, type: 'TXT') => Promise<DnsReadback>;
+  readonly query: (name: string, type: "TXT") => Promise<DnsReadback>;
 }
 
 export interface PublishCustomerDnsRecordsInput {
@@ -41,23 +38,23 @@ export interface PublishCustomerDnsRecordsInput {
 
 export type CustomerDnsPublication =
   | {
-      readonly status: 'raw-records';
+      readonly status: "raw-records";
       readonly records: readonly RequiredDnsRecord[];
-      readonly reason: 'provider-unavailable';
+      readonly reason: "provider-unavailable";
     }
   | {
-      readonly status: 'zone-not-in-scope';
+      readonly status: "zone-not-in-scope";
       readonly domain: string;
       readonly records: readonly RequiredDnsRecord[];
     }
   | {
-      readonly status: 'confirmed';
+      readonly status: "confirmed";
       readonly zone: ProviderDnsZone;
       readonly records: readonly RequiredDnsRecord[];
       readonly published: readonly RequiredDnsRecord[];
     }
   | {
-      readonly status: 'unconfirmed';
+      readonly status: "unconfirmed";
       readonly zone: ProviderDnsZone;
       readonly records: readonly RequiredDnsRecord[];
       readonly published: readonly RequiredDnsRecord[];
@@ -75,9 +72,9 @@ export async function publishCustomerDnsRecords(
   const records = customerRecords(input.records);
   if (input.client === undefined) {
     return {
-      status: 'raw-records',
+      status: "raw-records",
       records,
-      reason: 'provider-unavailable',
+      reason: "provider-unavailable",
     };
   }
 
@@ -85,16 +82,14 @@ export async function publishCustomerDnsRecords(
   validateRecordOwnership(records, domain);
   const zone = selectZone(domain, await input.client.listZones());
   if (zone === undefined) {
-    return { status: 'zone-not-in-scope', domain, records };
+    return { status: "zone-not-in-scope", domain, records };
   }
 
   const published: RequiredDnsRecord[] = [];
   for (const record of records) {
     const providerRecord = asProviderRecord(record);
     const existing = await input.client.listRecords(zone.id, providerRecord);
-    if (
-      !existing.some((candidate) => recordsMatch(candidate, providerRecord))
-    ) {
+    if (!existing.some((candidate) => recordsMatch(candidate, providerRecord))) {
       await input.client.createRecord(zone.id, providerRecord);
       published.push(record);
     }
@@ -102,40 +97,36 @@ export async function publishCustomerDnsRecords(
 
   const pending = await readBack(records, input.resolver);
   if (pending.length === 0) {
-    return { status: 'confirmed', zone, records, published };
+    return { status: "confirmed", zone, records, published };
   }
 
-  return { status: 'unconfirmed', zone, records, published, pending };
+  return { status: "unconfirmed", zone, records, published, pending };
 }
 
-function customerRecords(
-  records: readonly RequiredDnsRecord[],
-): readonly RequiredDnsRecord[] {
-  return records.filter((record) => record.publishedBy === 'customer');
+function customerRecords(records: readonly RequiredDnsRecord[]): readonly RequiredDnsRecord[] {
+  return records.filter((record) => record.publishedBy === "customer");
 }
 
 function normalizeDnsName(value: string): string {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
   if (
     normalized.length === 0 ||
     normalized.length > 253 ||
-    normalized.split('.').some((label) => !isDnsLabel(label))
+    normalized.split(".").some((label) => !isDnsLabel(label))
   ) {
-    throw new Error('DNS name is invalid');
+    throw new Error("DNS name is invalid");
   }
   return normalized;
 }
 
 function normalizeRecordName(value: string): string {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
   if (
     normalized.length === 0 ||
     normalized.length > 253 ||
-    normalized
-      .split('.')
-      .some((label) => !(isDnsLabel(label) || isUnderscoreDnsLabel(label)))
+    normalized.split(".").some((label) => !(isDnsLabel(label) || isUnderscoreDnsLabel(label)))
   ) {
-    throw new Error('DNS record name is invalid');
+    throw new Error("DNS record name is invalid");
   }
   return normalized;
 }
@@ -166,25 +157,18 @@ function asProviderRecord(record: RequiredDnsRecord): ProviderDnsRecord {
   };
 }
 
-function validateRecordOwnership(
-  records: readonly RequiredDnsRecord[],
-  domain: string,
-): void {
+function validateRecordOwnership(records: readonly RequiredDnsRecord[], domain: string): void {
   for (const record of records) {
     const name = normalizeRecordName(record.name);
     if (name !== domain && !name.endsWith(`.${domain}`)) {
-      throw new Error('DNS record does not belong to the monitored domain');
+      throw new Error("DNS record does not belong to the monitored domain");
     }
   }
 }
 
-function recordsMatch(
-  candidate: ProviderDnsRecord,
-  expected: ProviderDnsRecord,
-): boolean {
+function recordsMatch(candidate: ProviderDnsRecord, expected: ProviderDnsRecord): boolean {
   return (
-    normalizeRecordName(candidate.name) === expected.name &&
-    candidate.value === expected.value
+    normalizeRecordName(candidate.name) === expected.name && candidate.value === expected.value
   );
 }
 
@@ -197,14 +181,8 @@ async function readBack(
   const pending: RequiredDnsRecord[] = [];
   for (const record of records) {
     try {
-      const response = await resolver.query(
-        normalizeRecordName(record.name),
-        'TXT',
-      );
-      if (
-        response.status !== 'present' ||
-        response.values?.includes(record.value) !== true
-      ) {
+      const response = await resolver.query(normalizeRecordName(record.name), "TXT");
+      if (response.status !== "present" || response.values?.includes(record.value) !== true) {
         pending.push(record);
       }
     } catch {

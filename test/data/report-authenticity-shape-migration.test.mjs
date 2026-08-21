@@ -1,20 +1,18 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('report authenticity shape migration 0018', () => {
-  it('accepts a complete assessment when trusted provenance is unavailable', () => {
+describe("report authenticity shape migration 0018", () => {
+  it("accepts a complete assessment when trusted provenance is unavailable", () => {
     const database = databaseThrough0018();
     try {
-      expect(() =>
-        insertAssessedReport(database, 1801, nullProvenance()),
-      ).not.toThrow();
+      expect(() => insertAssessedReport(database, 1801, nullProvenance())).not.toThrow();
       expect(
         database
           .prepare(
@@ -31,7 +29,7 @@ describe('report authenticity shape migration 0018', () => {
         authenticity_provenance_observed_at: null,
         authenticity_source_event_id: null,
         authenticity_confidence_score: 50,
-        authenticity_effective_disposition: 'include',
+        authenticity_effective_disposition: "include",
       });
     } finally {
       database.close();
@@ -40,59 +38,54 @@ describe('report authenticity shape migration 0018', () => {
 
   it.each([
     [
-      'email routing activity',
+      "email routing activity",
       {
-        source: 'email-routing-activity',
-        observedAt: '2026-08-20T00:00:30.000Z',
-        eventId: 'event-1802',
+        source: "email-routing-activity",
+        observedAt: "2026-08-20T00:00:30.000Z",
+        eventId: "event-1802",
       },
     ],
     [
-      'operator upload',
+      "operator upload",
       {
-        source: 'operator-upload',
-        observedAt: '2026-08-20T00:00:30.000Z',
+        source: "operator-upload",
+        observedAt: "2026-08-20T00:00:30.000Z",
         eventId: null,
       },
     ],
-  ])('preserves the complete %s assessed shape', (_label, provenance) => {
+  ])("preserves the complete %s assessed shape", (_label, provenance) => {
     const database = databaseThrough0018();
     try {
-      expect(() =>
-        insertAssessedReport(database, 1802, provenance),
-      ).not.toThrow();
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(() => insertAssessedReport(database, 1802, provenance)).not.toThrow();
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
   it.each([
-    ['partial assessment', `NULL, NULL, NULL, 50, NULL, 0, 'include'`],
+    ["partial assessment", `NULL, NULL, NULL, 50, NULL, 0, 'include'`],
     [
-      'activity without event id',
+      "activity without event id",
       `'email-routing-activity', '2026-08-20T00:00:30.000Z', NULL, 50, 0, 0, 'include'`,
     ],
     [
-      'upload with event id',
+      "upload with event id",
       `'operator-upload', '2026-08-20T00:00:30.000Z', 'forbidden', 50, 0, 0, 'include'`,
     ],
-    [
-      'observation without source',
-      `NULL, '2026-08-20T00:00:30.000Z', NULL, 50, 0, 0, 'include'`,
-    ],
-  ])('rejects %s provenance or assessment', (_label, values) => {
+    ["observation without source", `NULL, '2026-08-20T00:00:30.000Z', NULL, 50, 0, 0, 'include'`],
+  ])("rejects %s provenance or assessment", (_label, values) => {
     const database = databaseThrough0018();
     try {
       expect(() => insertReportSql(database, 1803, values)).toThrow(
-        'partial report authenticity shape',
+        "partial report authenticity shape",
       );
     } finally {
       database.close();
     }
   });
 
-  it('preserves report foreign keys, indexes, and unrelated triggers through 0018', () => {
+  it("preserves report foreign keys, indexes, and unrelated triggers through 0018", () => {
     const database = databaseThrough0018();
     try {
       const triggerNames = database
@@ -100,7 +93,7 @@ describe('report authenticity shape migration 0018', () => {
         .all()
         .map((row) => row.name);
       const indexColumns = database
-        .prepare('PRAGMA index_list(report)')
+        .prepare("PRAGMA index_list(report)")
         .all()
         .map((index) =>
           database
@@ -111,30 +104,30 @@ describe('report authenticity shape migration 0018', () => {
 
       expect(triggerNames).toEqual(
         expect.arrayContaining([
-          'report_authenticity_shape_insert',
-          'report_authenticity_shape_update',
-          'failure_report_purge_blocks_report_insert',
-          'report_authenticity_override_no_delete',
+          "report_authenticity_shape_insert",
+          "report_authenticity_shape_update",
+          "failure_report_purge_blocks_report_insert",
+          "report_authenticity_override_no_delete",
         ]),
       );
-      expect(indexColumns).toContainEqual(['tenant_id', 'id']);
+      expect(indexColumns).toContainEqual(["tenant_id", "id"]);
       expect(indexColumns).toContainEqual([
-        'tenant_id',
-        'report_type',
-        'reporter_email',
-        'external_report_id',
-        'period_start',
-        'period_end',
+        "tenant_id",
+        "report_type",
+        "reporter_email",
+        "external_report_id",
+        "period_start",
+        "period_end",
       ]);
       expect(indexColumns).toContainEqual([
-        'tenant_id',
-        'policy_domain',
-        'report_type',
-        'period_end',
-        'authenticity_effective_disposition',
+        "tenant_id",
+        "policy_domain",
+        "report_type",
+        "period_end",
+        "authenticity_effective_disposition",
       ]);
       const ingestAddressIndexes = database
-        .prepare('PRAGMA index_list(ingest_address)')
+        .prepare("PRAGMA index_list(ingest_address)")
         .all()
         .map((index) => ({
           name: index.name,
@@ -145,17 +138,17 @@ describe('report authenticity shape migration 0018', () => {
           partial: index.partial,
         }));
       expect(ingestAddressIndexes).toContainEqual({
-        name: 'ingest_address_by_kind_key',
-        columns: ['address_kind', 'address_key'],
+        name: "ingest_address_by_kind_key",
+        columns: ["address_kind", "address_key"],
         partial: 0,
       });
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('adds distinct in-flight replay state and deterministic override order', () => {
+  it("adds distinct in-flight replay state and deterministic override order", () => {
     const database = databaseThrough0018();
     try {
       insertAssessedReport(database, 1804, nullProvenance());
@@ -184,7 +177,7 @@ describe('report authenticity shape migration 0018', () => {
              ORDER BY commit_order DESC`,
           )
           .all(),
-      ).toEqual([{ override_id: 'override-z' }, { override_id: 'override-a' }]);
+      ).toEqual([{ override_id: "override-z" }, { override_id: "override-a" }]);
       expect(
         database
           .prepare(
@@ -192,8 +185,8 @@ describe('report authenticity shape migration 0018', () => {
              WHERE tenant_id = 'default' AND report_id = 1804`,
           )
           .get(),
-      ).toEqual({ state: 'in-flight', claim_token: 'claim-1804' });
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      ).toEqual({ state: "in-flight", claim_token: "claim-1804" });
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
@@ -201,16 +194,13 @@ describe('report authenticity shape migration 0018', () => {
 });
 
 function databaseThrough0018() {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
-    .filter(
-      (name) =>
-        name.endsWith('.sql') && name <= '0018_report_authenticity_shape.sql',
-    )
+    .filter((name) => name.endsWith(".sql") && name <= "0018_report_authenticity_shape.sql")
     .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), 'utf8'));
+    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
   }
-  expect(database.prepare('PRAGMA foreign_keys').get()).toEqual({
+  expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });
   return database;
@@ -248,5 +238,5 @@ function insertReportSql(database, id, authenticityValues) {
 }
 
 function sqlValue(value) {
-  return value === null ? 'NULL' : `'${value.replaceAll("'", "''")}'`;
+  return value === null ? "NULL" : `'${value.replaceAll("'", "''")}'`;
 }

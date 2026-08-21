@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from "react";
 
-import { defaultFetch } from '../shared/fetcher.ts';
+import { defaultFetch } from "../shared/fetcher.ts";
 import {
   Button,
   EmptyState,
@@ -8,67 +8,58 @@ import {
   LoadingState,
   Panel,
   StatusPill,
-} from './design-system.jsx';
+} from "./design-system.jsx";
 
-const policies = new Set(['none', 'quarantine', 'reject']);
+const policies = new Set(["none", "quarantine", "reject"]);
 const stageKinds = new Set([
-  'monitoring',
-  'legacy-sampling',
-  'testing',
-  'quarantine',
-  'reject',
-  'unavailable',
+  "monitoring",
+  "legacy-sampling",
+  "testing",
+  "quarantine",
+  "reject",
+  "unavailable",
 ]);
-const stageMechanisms = new Set(['none', 'legacy-pct', 'current-t']);
-const recommendations = new Set(['advance', 'hold', 'complete', 'unavailable']);
-const blockerSeverities = new Set(['warn', 'critical']);
+const stageMechanisms = new Set(["none", "legacy-pct", "current-t"]);
+const recommendations = new Set(["advance", "hold", "complete", "unavailable"]);
+const blockerSeverities = new Set(["warn", "critical"]);
 const blockerKinds = new Set([
-  'empty-inventory',
-  'observation-window',
-  'unidentified-sender',
-  'unauthenticated-sender',
-  'low-frequency-sender',
-  'inventory-incomplete',
-  'report-evidence-unavailable',
-  'unevaluated-report-data',
-  'invalid-policy',
-  'stalled-stage',
+  "empty-inventory",
+  "observation-window",
+  "unidentified-sender",
+  "unauthenticated-sender",
+  "low-frequency-sender",
+  "inventory-incomplete",
+  "report-evidence-unavailable",
+  "unevaluated-report-data",
+  "invalid-policy",
+  "stalled-stage",
 ]);
-const sourceDecisions = new Set([
-  'unreviewed',
-  'approved',
-  'third-party',
-  'unauthorized',
-]);
+const sourceDecisions = new Set(["unreviewed", "approved", "third-party", "unauthorized"]);
 const remediationProgress = new Set([
-  'needs-review',
-  'in-progress',
-  'resolved',
-  'dismissed-illegitimate',
+  "needs-review",
+  "in-progress",
+  "resolved",
+  "dismissed-illegitimate",
 ]);
-const remediationAvailability = new Set([
-  'exact',
-  'guidance-only',
-  'unavailable',
-]);
+const remediationAvailability = new Set(["exact", "guidance-only", "unavailable"]);
 
 export async function loadRollout(request = defaultFetch, signal = undefined) {
-  const response = await request('/api/v1/rollout', {
-    headers: { accept: 'application/json' },
+  const response = await request("/api/v1/rollout", {
+    headers: { accept: "application/json" },
     ...(signal === undefined ? {} : { signal }),
   });
   const body = await response.json().catch(() => null);
   const assessments = body?.data?.assessments;
   if (
     !response.ok ||
-    body?.status !== 'ok' ||
+    body?.status !== "ok" ||
     !Array.isArray(assessments) ||
     !assessments.every(isRolloutAssessment)
   ) {
     throw new Error(
       body?.error?.message ??
         (response.ok
-          ? 'The rollout response was invalid.'
+          ? "The rollout response was invalid."
           : `The request failed with ${response.status}.`),
     );
   }
@@ -76,22 +67,19 @@ export async function loadRollout(request = defaultFetch, signal = undefined) {
 }
 
 export default function RolloutPage() {
-  const [state, setState] = useState({ status: 'loading' });
+  const [state, setState] = useState({ status: "loading" });
   const refresh = useCallback(async (signal) => {
-    setState({ status: 'loading' });
+    setState({ status: "loading" });
     try {
       setState({
-        status: 'ready',
+        status: "ready",
         assessments: await loadRollout(defaultFetch, signal),
       });
     } catch (error) {
-      if (error?.name === 'AbortError') return;
+      if (error?.name === "AbortError") return;
       setState({
-        status: 'error',
-        detail:
-          error instanceof Error
-            ? error.message
-            : 'Rollout guidance could not be loaded.',
+        status: "error",
+        detail: error instanceof Error ? error.message : "Rollout guidance could not be loaded.",
       });
     }
   }, []);
@@ -101,14 +89,14 @@ export default function RolloutPage() {
     return () => controller.abort();
   }, [refresh]);
 
-  if (state.status === 'loading') {
+  if (state.status === "loading") {
     return (
       <div data-screen="rollout">
         <LoadingState count={4} label="Loading rollout guidance" />
       </div>
     );
   }
-  if (state.status === 'error') {
+  if (state.status === "error") {
     return (
       <div data-screen="rollout">
         <ErrorState
@@ -136,10 +124,7 @@ export function RolloutView({ assessments }) {
             </Button>
           }
         >
-          <p>
-            Add and verify a domain before TrustHeader can assess a policy
-            change.
-          </p>
+          <p>Add and verify a domain before TrustHeader can assess a policy change.</p>
         </EmptyState>
       </div>
     );
@@ -148,11 +133,7 @@ export function RolloutView({ assessments }) {
   return (
     <div data-screen="rollout">
       <PageHeading />
-      <div
-        className="panel-stack"
-        role="group"
-        aria-label="Domain rollout summaries"
-      >
+      <div className="panel-stack" role="group" aria-label="Domain rollout summaries">
         {assessments.map((assessment, index) => {
           const status = recommendationStatus(assessment);
           return (
@@ -162,11 +143,7 @@ export function RolloutView({ assessments }) {
                   <h2>{assessment.policyDomain}</h2>
                   <StatusPill tone={status.tone}>{status.label}</StatusPill>
                 </div>
-                <Button
-                  as="a"
-                  intent="secondary"
-                  href={`#rollout-assessment-${String(index + 1)}`}
-                >
+                <Button as="a" intent="secondary" href={`#rollout-assessment-${String(index + 1)}`}>
                   Review
                 </Button>
               </div>
@@ -174,7 +151,7 @@ export function RolloutView({ assessments }) {
               <p className="muted">
                 Current stage: {assessment.currentStage.label}
                 {assessment.currentStage.daysInStage === null
-                  ? ''
+                  ? ""
                   : ` · ${String(assessment.currentStage.daysInStage)} days in stage`}
               </p>
             </Panel>
@@ -199,10 +176,9 @@ function PageHeading() {
       <p className="eyebrow">Guided policy rollout</p>
       <h1>Rollout &amp; enforcement</h1>
       <p>
-        Model what moving to stricter enforcement would have done to real mail,
-        before you do it. Recommendations err conservative: the cost of a wrong
-        yes is lost legitimate mail; the cost of a wrong no is a delayed
-        rollout.
+        Model what moving to stricter enforcement would have done to real mail, before you do it.
+        Recommendations err conservative: the cost of a wrong yes is lost legitimate mail; the cost
+        of a wrong no is a delayed rollout.
       </p>
     </header>
   );
@@ -229,10 +205,8 @@ function RolloutAssessmentSection({ assessment, id }) {
           <div>
             <dt>Time at stage</dt>
             <dd>
-              {stage.daysInStage === null
-                ? 'Unknown'
-                : `${String(stage.daysInStage)} days`}
-              {stage.isStalled ? ' · Stalled' : ''}
+              {stage.daysInStage === null ? "Unknown" : `${String(stage.daysInStage)} days`}
+              {stage.isStalled ? " · Stalled" : ""}
             </dd>
           </div>
           <div>
@@ -241,7 +215,7 @@ function RolloutAssessmentSection({ assessment, id }) {
           </div>
           <div>
             <dt>Next policy</dt>
-            <dd>{assessment.nextStep?.targetPolicy ?? 'No stricter step'}</dd>
+            <dd>{assessment.nextStep?.targetPolicy ?? "No stricter step"}</dd>
           </div>
         </dl>
         <p>{mechanismExplanation(stage)}</p>
@@ -250,18 +224,13 @@ function RolloutAssessmentSection({ assessment, id }) {
       <div className="page-section-heading">
         <h2>Observation window</h2>
         <p>
-          {String(assessment.observationWindow.observedDays)} of{' '}
-          {String(assessment.observationWindow.minimumDays)} minimum days
-          observed
+          {String(assessment.observationWindow.observedDays)} of{" "}
+          {String(assessment.observationWindow.minimumDays)} minimum days observed
         </p>
       </div>
       <Panel>
-        <StatusPill
-          tone={assessment.observationWindow.adequate ? 'success' : 'warn'}
-        >
-          {assessment.observationWindow.adequate
-            ? 'Window adequate'
-            : 'Window incomplete'}
+        <StatusPill tone={assessment.observationWindow.adequate ? "success" : "warn"}>
+          {assessment.observationWindow.adequate ? "Window adequate" : "Window incomplete"}
         </StatusPill>
         <p>{assessment.observationWindow.detail}</p>
       </Panel>
@@ -279,8 +248,8 @@ function RolloutAssessmentSection({ assessment, id }) {
       <div className="page-section-heading">
         <h2>Blocking sender remediation</h2>
         <p>
-          Active blockers are ranked by observed message volume. Exact DNS
-          guidance appears only when stored evidence determines it.
+          Active blockers are ranked by observed message volume. Exact DNS guidance appears only
+          when stored evidence determines it.
         </p>
       </div>
       {assessment.senderRemediations.length === 0 ? (
@@ -291,10 +260,7 @@ function RolloutAssessmentSection({ assessment, id }) {
       ) : (
         <div className="panel-stack">
           {assessment.senderRemediations.map((remediation) => (
-            <SenderRemediation
-              remediation={remediation}
-              key={remediation.sourceIp}
-            />
+            <SenderRemediation remediation={remediation} key={remediation.sourceIp} />
           ))}
         </div>
       )}
@@ -311,10 +277,8 @@ function RolloutAssessmentSection({ assessment, id }) {
         <div className="panel-stack">
           {assessment.blockers.map((blocker) => (
             <Panel key={blocker.id}>
-              <StatusPill
-                tone={blocker.severity === 'critical' ? 'ember' : 'warn'}
-              >
-                {blocker.kind.replaceAll('-', ' ')}
+              <StatusPill tone={blocker.severity === "critical" ? "ember" : "warn"}>
+                {blocker.kind.replaceAll("-", " ")}
               </StatusPill>
               <h3>{blocker.detail}</h3>
               <p>{blocker.remediation}</p>
@@ -339,14 +303,13 @@ function RolloutAssessmentSection({ assessment, id }) {
           {assessment.nextAction === null ? null : (
             <div className="notice" role="note">
               <p>
-                This view does not change policy.{' '}
-                {assessment.nextAction.mode === 'delegated'
-                  ? 'Delegated publication is configured.'
-                  : 'Publish the exact DNS record through the domain workflow when the blockers are resolved.'}
+                This view does not change policy.{" "}
+                {assessment.nextAction.mode === "delegated"
+                  ? "Delegated publication is configured."
+                  : "Publish the exact DNS record through the domain workflow when the blockers are resolved."}
               </p>
               <p>
-                <code>{assessment.nextAction.recordName}</code>{' '}
-                {assessment.nextAction.recordType}{' '}
+                <code>{assessment.nextAction.recordName}</code> {assessment.nextAction.recordType}{" "}
                 <code>{assessment.nextAction.recordValue}</code>
               </p>
             </div>
@@ -366,53 +329,47 @@ function SenderRemediation({ remediation }) {
         <div>
           <p className="eyebrow">
             {remediation.rank === null
-              ? 'Decision recorded'
+              ? "Decision recorded"
               : `Priority ${String(remediation.rank)}`}
           </p>
           <h3>
             <code>{remediation.sourceIp}</code>
-            {remediation.sender === null ? '' : ` · ${remediation.sender}`}
+            {remediation.sender === null ? "" : ` · ${remediation.sender}`}
           </h3>
         </div>
         <StatusPill tone={progress.tone}>{progress.label}</StatusPill>
       </div>
       <p>
-        {remediation.messageCount.toLocaleString('en-GB')} messages observed.
+        {remediation.messageCount.toLocaleString("en-GB")} messages observed.
         {remediation.blockerKinds.length === 0
-          ? ''
+          ? ""
           : ` Blocking evidence: ${remediation.blockerKinds
-              .map((kind) => kind.replaceAll('-', ' '))
-              .join(', ')}.`}
+              .map((kind) => kind.replaceAll("-", " "))
+              .join(", ")}.`}
       </p>
       <p>{remediation.detail}</p>
 
-      {remediation.progress === 'dismissed-illegitimate' ? (
+      {remediation.progress === "dismissed-illegitimate" ? (
         <p className="notice" role="note">
-          This sender is recorded as unauthorized through the existing source
-          decision. It is dismissed from remediation, not counted as fixed.
+          This sender is recorded as unauthorized through the existing source decision. It is
+          dismissed from remediation, not counted as fixed.
         </p>
       ) : remediation.exactRecords.length > 0 ? (
         <div className="panel-stack">
           {remediation.exactRecords.map((record) => (
-            <div
-              className="notice"
-              key={`${record.kind}:${record.recordName}:${record.value}`}
-            >
+            <div className="notice" key={`${record.kind}:${record.recordName}:${record.value}`}>
               <p>{record.instruction}</p>
               <p>
-                <code>{record.recordName}</code> {record.recordType}{' '}
-                <code>{record.value}</code>
+                <code>{record.recordName}</code> {record.recordType} <code>{record.value}</code>
               </p>
-              <p className="muted">
-                Evidence observed {formatDate(record.observedAt)}.
-              </p>
+              <p className="muted">Evidence observed {formatDate(record.observedAt)}.</p>
             </div>
           ))}
         </div>
       ) : (
         <p className="notice" role="note">
-          Exact SPF or DKIM record unavailable. Obtain the value from the sender
-          owner; TrustHeader will not infer one from a platform label.
+          Exact SPF or DKIM record unavailable. Obtain the value from the sender owner; TrustHeader
+          will not infer one from a platform label.
         </p>
       )}
 
@@ -420,8 +377,7 @@ function SenderRemediation({ remediation }) {
         <Button as="a" intent="secondary" href={sourceHref}>
           Review source decision
         </Button>
-        {remediation.platform?.guidanceUrl === null ||
-        remediation.platform === null ? null : (
+        {remediation.platform?.guidanceUrl === null || remediation.platform === null ? null : (
           <Button
             as="a"
             intent="ghost"
@@ -438,34 +394,34 @@ function SenderRemediation({ remediation }) {
 }
 
 function progressPresentation(progress) {
-  if (progress === 'in-progress') {
-    return { tone: 'warn', label: 'In progress' };
+  if (progress === "in-progress") {
+    return { tone: "warn", label: "In progress" };
   }
-  if (progress === 'resolved') {
-    return { tone: 'success', label: 'Resolved' };
+  if (progress === "resolved") {
+    return { tone: "success", label: "Resolved" };
   }
-  if (progress === 'dismissed-illegitimate') {
-    return { tone: 'neutral', label: 'Dismissed as illegitimate' };
+  if (progress === "dismissed-illegitimate") {
+    return { tone: "neutral", label: "Dismissed as illegitimate" };
   }
-  return { tone: 'ember', label: 'Needs review' };
+  return { tone: "ember", label: "Needs review" };
 }
 
 function formatDate(value) {
-  return new Intl.DateTimeFormat('en-GB', {
-    dateStyle: 'medium',
-    timeZone: 'UTC',
+  return new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeZone: "UTC",
   }).format(new Date(value));
 }
 
 function PolicyImpact({ impact }) {
-  const unavailable = impact.evidenceState === 'unavailable';
+  const unavailable = impact.evidenceState === "unavailable";
   return (
     <Panel>
       <div className="panel-heading-row">
         <h3>If p={impact.targetPolicy} had been enforced</h3>
-        <StatusPill tone={unavailable ? 'neutral' : 'info'}>
+        <StatusPill tone={unavailable ? "neutral" : "info"}>
           {unavailable
-            ? 'Impact unavailable'
+            ? "Impact unavailable"
             : `${String(impact.affectedMessages)} messages affected`}
         </StatusPill>
       </div>
@@ -492,9 +448,8 @@ function PolicyImpact({ impact }) {
             <ul>
               {impact.affectedSenders.map((sender) => (
                 <li key={`${sender.sourceIp}:${sender.sender}`}>
-                  <code>{sender.sourceIp}</code> ({sender.sender}):{' '}
-                  <strong>{String(sender.messageCount)} messages</strong>.{' '}
-                  {sender.reason}
+                  <code>{sender.sourceIp}</code> ({sender.sender}):{" "}
+                  <strong>{String(sender.messageCount)} messages</strong>. {sender.reason}
                 </li>
               ))}
             </ul>
@@ -506,40 +461,40 @@ function PolicyImpact({ impact }) {
 }
 
 function recommendationStatus(assessment) {
-  if (assessment.recommendation === 'advance') {
-    return { tone: 'success', label: 'Likely safe to advance' };
+  if (assessment.recommendation === "advance") {
+    return { tone: "success", label: "Likely safe to advance" };
   }
-  if (assessment.recommendation === 'complete') {
-    return { tone: 'success', label: 'Enforcement complete' };
+  if (assessment.recommendation === "complete") {
+    return { tone: "success", label: "Enforcement complete" };
   }
-  if (assessment.recommendation === 'unavailable') {
-    return { tone: 'neutral', label: 'Unavailable' };
+  if (assessment.recommendation === "unavailable") {
+    return { tone: "neutral", label: "Unavailable" };
   }
   const count = assessment.blockers.length;
   return {
-    tone: count === 0 ? 'warn' : 'ember',
-    label: `Not yet · ${String(count)} ${count === 1 ? 'blocker' : 'blockers'}`,
+    tone: count === 0 ? "warn" : "ember",
+    label: `Not yet · ${String(count)} ${count === 1 ? "blocker" : "blockers"}`,
   };
 }
 
 function mechanismLabel(stage) {
-  if (stage.mechanism === 'legacy-pct') {
-    return `Legacy percentage sampling${stage.pct === null ? '' : ` (${String(stage.pct)}%)`}`;
+  if (stage.mechanism === "legacy-pct") {
+    return `Legacy percentage sampling${stage.pct === null ? "" : ` (${String(stage.pct)}%)`}`;
   }
-  if (stage.mechanism === 'current-t') {
-    return `Current binary testing tag${stage.testing === null ? '' : ` (t=${stage.testing})`}`;
+  if (stage.mechanism === "current-t") {
+    return `Current binary testing tag${stage.testing === null ? "" : ` (t=${stage.testing})`}`;
   }
-  return 'No transitional mechanism';
+  return "No transitional mechanism";
 }
 
 function mechanismExplanation(stage) {
-  if (stage.mechanism === 'legacy-pct') {
-    return 'This domain still uses legacy percentage sampling. Current DMARC policy transitions are binary, so the next step replaces the percentage ramp rather than extending it.';
+  if (stage.mechanism === "legacy-pct") {
+    return "This domain still uses legacy percentage sampling. Current DMARC policy transitions are binary, so the next step replaces the percentage ramp rather than extending it.";
   }
-  if (stage.mechanism === 'current-t') {
-    return 'Current DMARC uses a binary testing tag. Percentage sampling is no longer available, so readiness must be established before the all-or-nothing policy step.';
+  if (stage.mechanism === "current-t") {
+    return "Current DMARC uses a binary testing tag. Percentage sampling is no longer available, so readiness must be established before the all-or-nothing policy step.";
   }
-  return 'Percentage sampling is not available for a new rollout. Readiness evidence therefore gates the full policy step.';
+  return "Percentage sampling is not available for a new rollout. Readiness evidence therefore gates the full policy step.";
 }
 
 function isRolloutAssessment(value) {
@@ -561,7 +516,7 @@ function isRolloutAssessment(value) {
     value.impacts.length > 0 &&
     value.impacts.every(isImpact) &&
     Array.isArray(value.warnings) &&
-    value.warnings.every((warning) => typeof warning === 'string')
+    value.warnings.every((warning) => typeof warning === "string")
   );
 }
 
@@ -591,9 +546,7 @@ function isSenderRemediationList(values) {
 function isSenderRemediation(value) {
   return (
     isObject(value) &&
-    ((value.blocking === true &&
-      Number.isSafeInteger(value.rank) &&
-      value.rank > 0) ||
+    ((value.blocking === true && Number.isSafeInteger(value.rank) && value.rank > 0) ||
       (value.blocking === false && value.rank === null)) &&
     nonEmptyString(value.sourceIp) &&
     optionalString(value.sender) &&
@@ -606,7 +559,7 @@ function isSenderRemediation(value) {
     (value.platform === null || isRemediationPlatform(value.platform)) &&
     Array.isArray(value.exactRecords) &&
     value.exactRecords.every(isRemediationRecord) &&
-    (value.availability === 'exact'
+    (value.availability === "exact"
       ? value.exactRecords.length > 0
       : value.exactRecords.length === 0) &&
     nonEmptyString(value.detail)
@@ -625,20 +578,20 @@ function isRemediationPlatform(value) {
 function isRemediationRecord(value) {
   return (
     isObject(value) &&
-    (value.kind === 'spf-include' || value.kind === 'dkim-record') &&
+    (value.kind === "spf-include" || value.kind === "dkim-record") &&
     nonEmptyString(value.recordName) &&
-    value.recordType === 'TXT' &&
+    value.recordType === "TXT" &&
     nonEmptyString(value.value) &&
     nonEmptyString(value.instruction) &&
-    (value.provenance === 'versioned-platform-spf' ||
-      value.provenance === 'stored-dkim-snapshot') &&
+    (value.provenance === "versioned-platform-spf" ||
+      value.provenance === "stored-dkim-snapshot") &&
     validTimestamp(value.observedAt)
   );
 }
 
 function isHttpsUrl(value) {
   try {
-    return new globalThis.URL(value).protocol === 'https:';
+    return new globalThis.URL(value).protocol === "https:";
   } catch {
     return false;
   }
@@ -651,7 +604,7 @@ function isObservationWindow(value) {
     optionalTimestamp(value.observedUntil) &&
     nonNegativeInteger(value.observedDays) &&
     value.minimumDays === 30 &&
-    typeof value.adequate === 'boolean' &&
+    typeof value.adequate === "boolean" &&
     nonEmptyString(value.detail)
   );
 }
@@ -664,27 +617,22 @@ function isStage(value) {
     optionalPolicy(value.policy) &&
     optionalPolicy(value.effectivePolicy) &&
     stageMechanisms.has(value.mechanism) &&
-    (value.pct === null ||
-      (nonNegativeInteger(value.pct) && value.pct <= 100)) &&
-    (value.testing === null ||
-      value.testing === 'y' ||
-      value.testing === 'n') &&
+    (value.pct === null || (nonNegativeInteger(value.pct) && value.pct <= 100)) &&
+    (value.testing === null || value.testing === "y" || value.testing === "n") &&
     validTimestamp(value.observedAt) &&
     optionalTimestamp(value.enteredAt) &&
     (value.daysInStage === null || nonNegativeInteger(value.daysInStage)) &&
-    typeof value.isStalled === 'boolean'
+    typeof value.isStalled === "boolean"
   );
 }
 
 function isNextStep(value) {
   return (
     isObject(value) &&
-    ['advance-policy', 'exit-testing', 'replace-legacy-sampling'].includes(
-      value.kind,
-    ) &&
+    ["advance-policy", "exit-testing", "replace-legacy-sampling"].includes(value.kind) &&
     optionalPolicy(value.fromPolicy) &&
     policies.has(value.targetPolicy) &&
-    value.targetTesting === 'n' &&
+    value.targetTesting === "n" &&
     nonEmptyString(value.recordName) &&
     nonEmptyString(value.recordValue) &&
     nonEmptyString(value.reason) &&
@@ -696,13 +644,13 @@ function isNextStep(value) {
 function isNextAction(value) {
   return (
     isObject(value) &&
-    ['apply-delegated-policy', 'publish-dns-record'].includes(value.kind) &&
-    ['delegated', 'dns'].includes(value.mode) &&
+    ["apply-delegated-policy", "publish-dns-record"].includes(value.kind) &&
+    ["delegated", "dns"].includes(value.mode) &&
     nonEmptyString(value.recordName) &&
-    value.recordType === 'TXT' &&
+    value.recordType === "TXT" &&
     nonEmptyString(value.recordValue) &&
     policies.has(value.targetPolicy) &&
-    typeof value.blocked === 'boolean' &&
+    typeof value.blocked === "boolean" &&
     Array.isArray(value.blockedBy) &&
     value.blockedBy.every(nonEmptyString)
   );
@@ -711,7 +659,7 @@ function isNextAction(value) {
 function isReadiness(value) {
   return (
     isObject(value) &&
-    typeof value.suitableForEnforcement === 'boolean' &&
+    typeof value.suitableForEnforcement === "boolean" &&
     value.conservative === true &&
     nonEmptyString(value.basis) &&
     Array.isArray(value.blockers) &&
@@ -736,17 +684,14 @@ function isBlocker(value) {
 function isImpact(value) {
   return (
     isObject(value) &&
-    (value.targetPolicy === 'quarantine' || value.targetPolicy === 'reject') &&
-    (value.evidenceState === 'available' ||
-      value.evidenceState === 'unavailable') &&
+    (value.targetPolicy === "quarantine" || value.targetPolicy === "reject") &&
+    (value.evidenceState === "available" || value.evidenceState === "unavailable") &&
     nonNegativeInteger(value.observedMessages) &&
     nonNegativeInteger(value.evaluatedMessages) &&
     nonNegativeInteger(value.failedMessages) &&
     nonNegativeInteger(value.unknownMessages) &&
-    ((value.evidenceState === 'unavailable' &&
-      value.affectedMessages === null) ||
-      (value.evidenceState === 'available' &&
-        nonNegativeInteger(value.affectedMessages))) &&
+    ((value.evidenceState === "unavailable" && value.affectedMessages === null) ||
+      (value.evidenceState === "available" && nonNegativeInteger(value.affectedMessages))) &&
     Array.isArray(value.affectedSenders) &&
     value.affectedSenders.every(isImpactSender) &&
     nonEmptyString(value.detail)
@@ -776,7 +721,7 @@ function optionalString(value) {
 }
 
 function nonEmptyString(value) {
-  return typeof value === 'string' && value.trim() !== '';
+  return typeof value === "string" && value.trim() !== "";
 }
 
 function optionalTimestamp(value) {
@@ -784,9 +729,9 @@ function optionalTimestamp(value) {
 }
 
 function validTimestamp(value) {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 
 function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

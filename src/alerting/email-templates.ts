@@ -1,5 +1,5 @@
-import type { AlertDispatchRequest } from './engine';
-import type { FrozenAlertDigest } from './maintenance';
+import type { AlertDispatchRequest } from "./engine";
+import type { FrozenAlertDigest } from "./maintenance";
 
 export interface RenderedAlertEmail {
   readonly subject: string;
@@ -17,14 +17,14 @@ interface IncidentEmailBase extends EmailLinks {
 }
 
 export interface ComplianceRegressionEmail extends IncidentEmailBase {
-  readonly kind: 'compliance-regression';
+  readonly kind: "compliance-regression";
   readonly previousAlignedPercent: number | null;
   readonly currentAlignedPercent: number | null;
   readonly responsibleSources: readonly string[];
 }
 
 export interface NewSenderEmail extends IncidentEmailBase {
-  readonly kind: 'new-sender';
+  readonly kind: "new-sender";
   readonly sourceIp: string;
   readonly messageCount: number | null;
   readonly observationHours: number | null;
@@ -32,7 +32,7 @@ export interface NewSenderEmail extends IncidentEmailBase {
 }
 
 export interface PolicyDowngradeEmail extends IncidentEmailBase {
-  readonly kind: 'policy-downgrade';
+  readonly kind: "policy-downgrade";
   readonly previousPolicy: string | null;
   readonly currentPolicy: string | null;
   readonly previousRecord: string | null;
@@ -41,7 +41,7 @@ export interface PolicyDowngradeEmail extends IncidentEmailBase {
 }
 
 export interface FailureSpikeEmail extends IncidentEmailBase {
-  readonly kind: 'failure-spike';
+  readonly kind: "failure-spike";
   readonly mechanism: string;
   readonly multiplier: number | null;
   readonly currentFailurePercent: number | null;
@@ -51,7 +51,7 @@ export interface FailureSpikeEmail extends IncidentEmailBase {
 }
 
 export interface TlsDeliveryEmail extends IncidentEmailBase {
-  readonly kind: 'tls-delivery';
+  readonly kind: "tls-delivery";
   readonly resultType: string;
   readonly mxHost: string | null;
   readonly failedSessions: number | null;
@@ -59,7 +59,11 @@ export interface TlsDeliveryEmail extends IncidentEmailBase {
 }
 
 export type DigestDomainState =
-  'healthy' | 'action-needed' | 'could-not-check' | 'stale' | 'unchecked';
+  | "healthy"
+  | "action-needed"
+  | "could-not-check"
+  | "stale"
+  | "unchecked";
 
 export interface DigestDomain {
   readonly policyDomain: string;
@@ -75,7 +79,7 @@ export interface DigestFinding {
 }
 
 export interface DailyDigestEmail extends EmailLinks {
-  readonly kind: 'daily-digest';
+  readonly kind: "daily-digest";
   readonly channelId: string;
   readonly periodStart: string;
   readonly periodEnd: string;
@@ -84,8 +88,8 @@ export interface DailyDigestEmail extends EmailLinks {
 }
 
 export interface GenericAlertEmail extends EmailLinks {
-  readonly kind: 'generic-alert';
-  readonly severity: 'critical' | 'warn' | 'info';
+  readonly kind: "generic-alert";
+  readonly severity: "critical" | "warn" | "info";
   readonly policyDomain: string | null;
   readonly eventType: string;
 }
@@ -99,13 +103,13 @@ export type AlertEmailInput =
   | GenericAlertEmail
   | DailyDigestEmail;
 
-export type AlertEmailTemplateKind = AlertEmailInput['kind'];
+export type AlertEmailTemplateKind = AlertEmailInput["kind"];
 
 interface EmailBody {
   readonly subject: string;
   readonly preheader: string;
   readonly category: string;
-  readonly tone: 'info' | 'warn' | 'critical';
+  readonly tone: "info" | "warn" | "critical";
   readonly heading: string;
   readonly introduction: string;
   readonly evidenceHtml: string;
@@ -118,9 +122,9 @@ interface EmailBody {
 }
 
 const colors = {
-  info: { background: '#e2f0ea', foreground: '#00764d' },
-  warn: { background: '#f8eace', foreground: '#905e00' },
-  critical: { background: '#fbe2df', foreground: '#c21725' },
+  info: { background: "#e2f0ea", foreground: "#00764d" },
+  warn: { background: "#f8eace", foreground: "#905e00" },
+  critical: { background: "#fbe2df", foreground: "#c21725" },
 } as const;
 
 export function renderAlertEmail(input: AlertEmailInput): RenderedAlertEmail {
@@ -143,12 +147,10 @@ export function renderAlertDispatchEmail(
  * Returns the renderer selected for a persisted alert event. The live
  * trigger harness uses this to reject the generic fallback before delivery.
  */
-export function alertEmailTemplateKind(
-  event: AlertDispatchRequest,
-): AlertEmailTemplateKind {
+export function alertEmailTemplateKind(event: AlertDispatchRequest): AlertEmailTemplateKind {
   return mappedAlertInput(event, {
-    surfaceHref: '/alerts',
-    settingsHref: '/alerts',
+    surfaceHref: "/alerts",
+    settingsHref: "/alerts",
   }).kind;
 }
 
@@ -156,10 +158,7 @@ export function renderDailyDigestEmail(
   digest: FrozenAlertDigest,
   links: EmailLinks,
 ): RenderedAlertEmail {
-  const membersByDomain = new Map<
-    string,
-    { critical: number; warn: number; info: number }
-  >();
+  const membersByDomain = new Map<string, { critical: number; warn: number; info: number }>();
   for (const member of digest.members) {
     if (member.policyDomain === null) continue;
     const counts = membersByDomain.get(member.policyDomain) ?? {
@@ -174,17 +173,17 @@ export function renderDailyDigestEmail(
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([policyDomain, counts]) => ({
       policyDomain,
-      state: 'action-needed' as const,
+      state: "action-needed" as const,
       summary: severitySummary(counts),
       surfaceHref: alertHref(links.surfaceHref, policyDomain),
     }));
   const findings = digest.members.map((member) => ({
-    title: `${humanEventType(member.eventType)} — ${member.policyDomain ?? 'All monitored domains'}`,
+    title: `${humanEventType(member.eventType)} — ${member.policyDomain ?? "All monitored domains"}`,
     detail: `Severity: ${member.severity}`,
     surfaceHref: alertHref(links.surfaceHref, member.policyDomain),
   }));
   return renderAlertEmail({
-    kind: 'daily-digest',
+    kind: "daily-digest",
     channelId: digest.channelId,
     periodStart: digest.periodStart,
     periodEnd: digest.periodEnd,
@@ -196,48 +195,45 @@ export function renderDailyDigestEmail(
 
 function emailBody(input: AlertEmailInput): EmailBody {
   switch (input.kind) {
-    case 'compliance-regression':
+    case "compliance-regression":
       return complianceBody(input);
-    case 'new-sender':
+    case "new-sender":
       return newSenderBody(input);
-    case 'policy-downgrade':
+    case "policy-downgrade":
       return policyDowngradeBody(input);
-    case 'failure-spike':
+    case "failure-spike":
       return failureSpikeBody(input);
-    case 'tls-delivery':
+    case "tls-delivery":
       return tlsDeliveryBody(input);
-    case 'generic-alert':
+    case "generic-alert":
       return genericAlertBody(input);
-    case 'daily-digest':
+    case "daily-digest":
       return digestBody(input);
   }
 }
 
-function mappedAlertInput(
-  event: AlertDispatchRequest,
-  links: EmailLinks,
-): AlertEmailInput {
+function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): AlertEmailInput {
   const detail = parsedDetail(event.detail);
-  if (event.eventType === 'aligned-pass-rate-regression') {
+  if (event.eventType === "aligned-pass-rate-regression") {
     return {
-      kind: 'compliance-regression',
-      policyDomain: event.policyDomain ?? 'All monitored domains',
-      previousAlignedPercent: numberField(detail, 'baselineAlignedPercent'),
-      currentAlignedPercent: numberField(detail, 'comparisonAlignedPercent'),
-      responsibleSources: stringArrayField(detail, 'responsibleSources'),
+      kind: "compliance-regression",
+      policyDomain: event.policyDomain ?? "All monitored domains",
+      previousAlignedPercent: numberField(detail, "baselineAlignedPercent"),
+      currentAlignedPercent: numberField(detail, "comparisonAlignedPercent"),
+      responsibleSources: stringArrayField(detail, "responsibleSources"),
       ...domainLinks(event, links),
     };
   }
-  if (event.eventType === 'new-sender') {
-    const sourceIp = stringField(detail, 'sourceIp');
-    const onboardingUrl = stringField(detail, 'onboardingUrl');
+  if (event.eventType === "new-sender") {
+    const sourceIp = stringField(detail, "sourceIp");
+    const onboardingUrl = stringField(detail, "onboardingUrl");
     return {
-      kind: 'new-sender',
-      policyDomain: event.policyDomain ?? 'All monitored domains',
-      sourceIp: sourceIp ?? 'Unavailable',
-      messageCount: numberField(detail, 'messageCount'),
-      observationHours: numberField(detail, 'observationHours'),
-      previouslyObserved: booleanField(detail, 'previouslyObserved'),
+      kind: "new-sender",
+      policyDomain: event.policyDomain ?? "All monitored domains",
+      sourceIp: sourceIp ?? "Unavailable",
+      messageCount: numberField(detail, "messageCount"),
+      observationHours: numberField(detail, "observationHours"),
+      previouslyObserved: booleanField(detail, "previouslyObserved"),
       ...links,
       surfaceHref:
         onboardingUrl === null
@@ -245,48 +241,45 @@ function mappedAlertInput(
           : resolveRelativeHref(links.surfaceHref, onboardingUrl),
     };
   }
-  if (event.eventType === 'dns-policy-downgrade') {
+  if (event.eventType === "dns-policy-downgrade") {
     const change = firstPolicyChange(detail);
     return {
-      kind: 'policy-downgrade',
-      policyDomain: event.policyDomain ?? 'All monitored domains',
+      kind: "policy-downgrade",
+      policyDomain: event.policyDomain ?? "All monitored domains",
       previousPolicy: policyFromRecord(change?.previousRecord ?? null),
       currentPolicy: policyFromRecord(change?.currentRecord ?? null),
       previousRecord: change?.previousRecord ?? null,
       currentRecord: change?.currentRecord ?? null,
-      trustheaderInitiated: booleanField(detail, 'trustheaderInitiated'),
+      trustheaderInitiated: booleanField(detail, "trustheaderInitiated"),
       ...domainLinks(event, links),
     };
   }
-  if (event.eventType === 'authentication-failure-spike') {
+  if (event.eventType === "authentication-failure-spike") {
     return {
-      kind: 'failure-spike',
-      policyDomain: event.policyDomain ?? 'All monitored domains',
-      mechanism: stringField(detail, 'mechanism') ?? 'Authentication',
+      kind: "failure-spike",
+      policyDomain: event.policyDomain ?? "All monitored domains",
+      mechanism: stringField(detail, "mechanism") ?? "Authentication",
       multiplier: failureMultiplier(detail),
-      currentFailurePercent: numberField(detail, 'comparisonFailurePercent'),
-      baselineFailurePercent: numberField(detail, 'baselineFailurePercent'),
-      baselineDays: numberField(detail, 'baselineDays'),
-      responsibleSources: stringArrayField(detail, 'responsibleSources'),
+      currentFailurePercent: numberField(detail, "comparisonFailurePercent"),
+      baselineFailurePercent: numberField(detail, "baselineFailurePercent"),
+      baselineDays: numberField(detail, "baselineDays"),
+      responsibleSources: stringArrayField(detail, "responsibleSources"),
       ...domainLinks(event, links),
     };
   }
-  if (
-    event.eventType === 'tls-delivery-failure' ||
-    event.eventType === 'tls-certificate-expired'
-  ) {
+  if (event.eventType === "tls-delivery-failure" || event.eventType === "tls-certificate-expired") {
     return {
-      kind: 'tls-delivery',
-      policyDomain: event.policyDomain ?? 'All monitored domains',
-      resultType: stringArrayField(detail, 'resultTypes')[0] ?? 'Unavailable',
-      mxHost: stringArrayField(detail, 'mxHosts')[0] ?? null,
-      failedSessions: numberField(detail, 'failedSessions'),
-      reportingSenders: numberField(detail, 'reportingSenders'),
+      kind: "tls-delivery",
+      policyDomain: event.policyDomain ?? "All monitored domains",
+      resultType: stringArrayField(detail, "resultTypes")[0] ?? "Unavailable",
+      mxHost: stringArrayField(detail, "mxHosts")[0] ?? null,
+      failedSessions: numberField(detail, "failedSessions"),
+      reportingSenders: numberField(detail, "reportingSenders"),
       ...domainLinks(event, links),
     };
   }
   return {
-    kind: 'generic-alert',
+    kind: "generic-alert",
     severity: event.severity,
     policyDomain: event.policyDomain,
     eventType: event.eventType,
@@ -295,7 +288,7 @@ function mappedAlertInput(
 }
 
 function genericAlertBody(input: GenericAlertEmail): EmailBody {
-  const scope = input.policyDomain ?? 'All monitored domains';
+  const scope = input.policyDomain ?? "All monitored domains";
   const finding = humanEventType(input.eventType);
   return {
     subject: `TrustHeader ${input.severity} alert: ${input.eventType}`,
@@ -304,22 +297,21 @@ function genericAlertBody(input: GenericAlertEmail): EmailBody {
     tone: input.severity,
     heading: `${finding} for ${scope}`,
     introduction:
-      'TrustHeader recorded an alert. The underlying report and authentication evidence remains in the protected application.',
+      "TrustHeader recorded an alert. The underlying report and authentication evidence remains in the protected application.",
     evidenceHtml: detailList([
-      ['Severity', input.severity],
-      ['Scope', scope],
-      ['Event type', input.eventType],
-      ['Detail', 'Open TrustHeader to review the protected evidence.'],
+      ["Severity", input.severity],
+      ["Scope", scope],
+      ["Event type", input.eventType],
+      ["Detail", "Open TrustHeader to review the protected evidence."],
     ]),
     evidenceText: [
       `Severity: ${input.severity}`,
       `Scope: ${scope}`,
       `Event type: ${input.eventType}`,
-      'Detail: Open TrustHeader to review the protected evidence.',
+      "Detail: Open TrustHeader to review the protected evidence.",
     ],
-    reassurance:
-      'This notification does not reproduce report contents or authentication detail.',
-    actionLabel: 'Review alert',
+    reassurance: "This notification does not reproduce report contents or authentication detail.",
+    actionLabel: "Review alert",
     actionHref: input.surfaceHref,
     subscriptionReason: `You're receiving this because this channel is subscribed to ${input.eventType} alerts.`,
     settingsHref: input.settingsHref,
@@ -333,14 +325,14 @@ function complianceBody(input: ComplianceRegressionEmail): EmailBody {
   return incidentBody(input, {
     subject: `Compliance regression for ${input.policyDomain}`,
     preheader: `Aligned authentication declined for ${input.policyDomain}.`,
-    category: 'Compliance regression',
-    tone: 'critical',
+    category: "Compliance regression",
+    tone: "critical",
     heading: `Aligned authentication declined for ${input.policyDomain}`,
     introduction: `TrustHeader detected a decline in aligned authentication for ${input.policyDomain}.`,
     evidenceHtml: statRow([
-      ['Previous', previous],
-      ['Current', current],
-      ['Sources responsible', String(sourceCount)],
+      ["Previous", previous],
+      ["Current", current],
+      ["Sources responsible", String(sourceCount)],
     ]),
     evidenceText: [
       `Previous aligned pass rate: ${previous}`,
@@ -349,7 +341,7 @@ function complianceBody(input: ComplianceRegressionEmail): EmailBody {
       ...input.responsibleSources.map((source) => `- ${source}`),
     ],
     reassurance:
-      'This is a monitoring alert only. TrustHeader did not change mail flow or block a source.',
+      "This is a monitoring alert only. TrustHeader did not change mail flow or block a source.",
     actionLabel: `Review ${input.policyDomain}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to compliance regression alerts for ${input.policyDomain}.`,
   });
@@ -359,27 +351,27 @@ function newSenderBody(input: NewSenderEmail): EmailBody {
   const messages = integerOrUnavailable(input.messageCount);
   const period =
     input.observationHours === null
-      ? 'Observation period unavailable'
+      ? "Observation period unavailable"
       : `Last ${String(input.observationHours)} hours`;
   const history =
     input.previouslyObserved === null
-      ? 'Prior history unavailable'
+      ? "Prior history unavailable"
       : input.previouslyObserved
-        ? 'Observed previously'
-        : 'No prior history';
+        ? "Observed previously"
+        : "No prior history";
   return incidentBody(input, {
     subject: `New sender detected for ${input.policyDomain}`,
     preheader: `${input.sourceIp} was detected sending for ${input.policyDomain}.`,
-    category: 'New sender',
-    tone: 'info',
+    category: "New sender",
+    tone: "info",
     heading: `A new sender appeared for ${input.policyDomain}`,
     introduction: `TrustHeader observed ${input.sourceIp} sending mail using ${input.policyDomain}.`,
     evidenceHtml:
       statRow([
-        ['Source', input.sourceIp],
-        ['Messages', messages],
-        ['History', history],
-      ]) + detailList([['Observation period', period]]),
+        ["Source", input.sourceIp],
+        ["Messages", messages],
+        ["History", history],
+      ]) + detailList([["Observation period", period]]),
     evidenceText: [
       `Source: ${input.sourceIp}`,
       `Messages: ${messages}`,
@@ -387,7 +379,7 @@ function newSenderBody(input: NewSenderEmail): EmailBody {
       `History: ${history}`,
     ],
     reassurance:
-      'New does not mean malicious. TrustHeader has not classified or blocked this source.',
+      "New does not mean malicious. TrustHeader has not classified or blocked this source.",
     actionLabel: `Review ${input.sourceIp}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to new-sender alerts for ${input.policyDomain}.`,
   });
@@ -398,20 +390,20 @@ function policyDowngradeBody(input: PolicyDowngradeEmail): EmailBody {
   const currentPolicy = valueOrUnavailable(input.currentPolicy);
   const initiated =
     input.trustheaderInitiated === null
-      ? 'Whether TrustHeader initiated this change is unavailable.'
+      ? "Whether TrustHeader initiated this change is unavailable."
       : input.trustheaderInitiated
-        ? 'This change matches a TrustHeader-initiated domain mutation.'
-        : 'No TrustHeader-initiated change is recorded for this observation.';
+        ? "This change matches a TrustHeader-initiated domain mutation."
+        : "No TrustHeader-initiated change is recorded for this observation.";
   return incidentBody(input, {
     subject: `Policy downgrade detected for ${input.policyDomain}`,
     preheader: `The published DMARC policy weakened for ${input.policyDomain}.`,
-    category: 'Policy downgrade',
-    tone: 'critical',
+    category: "Policy downgrade",
+    tone: "critical",
     heading: `DMARC enforcement weakened for ${input.policyDomain}`,
     introduction: `The stored DNS evidence shows a policy change from ${previousPolicy} to ${currentPolicy}.`,
     evidenceHtml: detailList([
-      ['Previous record', valueOrUnavailable(input.previousRecord)],
-      ['Current record', valueOrUnavailable(input.currentRecord)],
+      ["Previous record", valueOrUnavailable(input.previousRecord)],
+      ["Current record", valueOrUnavailable(input.currentRecord)],
     ]),
     evidenceText: [
       `Previous policy: ${previousPolicy}`,
@@ -427,44 +419,34 @@ function policyDowngradeBody(input: PolicyDowngradeEmail): EmailBody {
 
 function failureSpikeBody(input: FailureSpikeEmail): EmailBody {
   const multiplier =
-    input.multiplier === null
-      ? 'Unavailable'
-      : `${formatNumber(input.multiplier)}×`;
+    input.multiplier === null ? "Unavailable" : `${formatNumber(input.multiplier)}×`;
   const baseline =
     input.baselineDays === null
-      ? 'the unavailable baseline period'
+      ? "the unavailable baseline period"
       : `the ${String(input.baselineDays)}-day baseline`;
   return incidentBody(input, {
     subject: `${input.mechanism} failure spike for ${input.policyDomain}`,
     preheader: `${input.mechanism} failures increased for ${input.policyDomain}.`,
-    category: 'Failure spike',
-    tone: 'warn',
+    category: "Failure spike",
+    tone: "warn",
     heading: `${input.mechanism} failures spiked for ${input.policyDomain}`,
     introduction: `TrustHeader detected a statistically significant increase against ${baseline}.`,
     evidenceHtml:
       statRow([
-        ['Above baseline', multiplier],
-        ['Current failure rate', percentage(input.currentFailurePercent)],
-        ['Baseline failure rate', percentage(input.baselineFailurePercent)],
+        ["Above baseline", multiplier],
+        ["Current failure rate", percentage(input.currentFailurePercent)],
+        ["Baseline failure rate", percentage(input.baselineFailurePercent)],
       ]) +
       (input.responsibleSources.length === 0
-        ? ''
-        : detailList(
-            input.responsibleSources.map((source) => [
-              'Source responsible',
-              source,
-            ]),
-          )),
+        ? ""
+        : detailList(input.responsibleSources.map((source) => ["Source responsible", source]))),
     evidenceText: [
       `Above baseline: ${multiplier}`,
       `Current failure rate: ${percentage(input.currentFailurePercent)}`,
       `Baseline failure rate: ${percentage(input.baselineFailurePercent)}`,
-      ...input.responsibleSources.map(
-        (source) => `Source responsible: ${source}`,
-      ),
+      ...input.responsibleSources.map((source) => `Source responsible: ${source}`),
     ],
-    reassurance:
-      'This is a monitoring alert only. TrustHeader has not blocked any source.',
+    reassurance: "This is a monitoring alert only. TrustHeader has not blocked any source.",
     actionLabel: `Review ${input.policyDomain}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to failure spike alerts for ${input.policyDomain}.`,
   });
@@ -475,18 +457,18 @@ function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
   const reporterIntroduction =
     input.reportingSenders === null
       ? `The number of reporting senders is unavailable. A ${input.resultType} result was submitted.`
-      : `${reporters} reporting ${input.reportingSenders === 1 ? 'sender' : 'senders'} submitted a ${input.resultType} result.`;
+      : `${reporters} reporting ${input.reportingSenders === 1 ? "sender" : "senders"} submitted a ${input.resultType} result.`;
   return incidentBody(input, {
     subject: `TLS delivery issue reported for ${input.policyDomain}`,
     preheader: `Senders reported ${input.resultType} for ${input.policyDomain}.`,
-    category: 'TLS delivery issue',
-    tone: 'critical',
+    category: "TLS delivery issue",
+    tone: "critical",
     heading: `TLS delivery issue reported for ${input.policyDomain}`,
     introduction: `${reporterIntroduction} Reports may lag a real-world fix; this is submitted evidence, not a live probe.`,
     evidenceHtml: detailList([
-      ['Affected host', valueOrUnavailable(input.mxHost)],
-      ['Failed sessions', integerOrUnavailable(input.failedSessions)],
-      ['Reporting senders', reporters],
+      ["Affected host", valueOrUnavailable(input.mxHost)],
+      ["Failed sessions", integerOrUnavailable(input.failedSessions)],
+      ["Reporting senders", reporters],
     ]),
     evidenceText: [
       `Result: ${input.resultType}`,
@@ -495,7 +477,7 @@ function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
       `Reporting senders: ${reporters}`,
     ],
     reassurance:
-      'This is a monitoring alert only. TrustHeader did not probe or change the receiving mail server.',
+      "This is a monitoring alert only. TrustHeader did not probe or change the receiving mail server.",
     actionLabel: `Review TLS delivery for ${input.policyDomain}`,
     subscriptionReason: `You're receiving this because this channel is subscribed to TLS delivery alerts for ${input.policyDomain}.`,
   });
@@ -505,55 +487,50 @@ function digestBody(input: DailyDigestEmail): EmailBody {
   const period = `${formatTimestamp(input.periodStart)} to ${formatTimestamp(input.periodEnd)}`;
   const domainRows =
     input.domains.length === 0
-      ? detailList([
-          ['Domains', 'No monitored domains were in this channel snapshot.'],
-        ])
+      ? detailList([["Domains", "No monitored domains were in this channel snapshot."]])
       : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.domains
           .map(
             (domain, index) =>
-              `<tr><td style="padding:12px 16px;${index + 1 === input.domains.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#11161f;font-weight:bold;"><a href="${attribute(domain.surfaceHref)}" style="color:#11161f;text-decoration:underline;">${escape(domain.policyDomain)}</a></td><td style="padding:12px 16px;${index + 1 === input.domains.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${domainColor(domain.state)};text-align:right;">${escape(domain.summary)}</td></tr>`,
+              `<tr><td style="padding:12px 16px;${index + 1 === input.domains.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#11161f;font-weight:bold;"><a href="${attribute(domain.surfaceHref)}" style="color:#11161f;text-decoration:underline;">${escape(domain.policyDomain)}</a></td><td style="padding:12px 16px;${index + 1 === input.domains.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${domainColor(domain.state)};text-align:right;">${escape(domain.summary)}</td></tr>`,
           )
-          .join('')}</table>`;
+          .join("")}</table>`;
   const findingRows =
     input.findings.length === 0
-      ? detailList([
-          ['Open findings', 'No findings were included in this digest.'],
-        ])
+      ? detailList([["Open findings", "No findings were included in this digest."]])
       : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.findings
           .map(
             (finding, index) =>
-              `<tr><td style="padding:14px 16px;${index + 1 === input.findings.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(finding.surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escape(finding.title)}</a>${finding.detail === null ? '' : `<br>${escape(finding.detail)}`}</td></tr>`,
+              `<tr><td style="padding:14px 16px;${index + 1 === input.findings.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(finding.surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escape(finding.title)}</a>${finding.detail === null ? "" : `<br>${escape(finding.detail)}`}</td></tr>`,
           )
-          .join('')}</table>`;
+          .join("")}</table>`;
   return {
     subject: `Your daily TrustHeader digest`,
     preheader: `${String(input.findings.length)} findings across ${String(input.domains.length)} monitored domains.`,
-    category: 'Daily digest',
-    tone: 'info',
+    category: "Daily digest",
+    tone: "info",
     heading: `Your daily TrustHeader digest`,
     introduction: `This channel's snapshotted membership contains ${String(input.domains.length)} monitored domains and ${String(input.findings.length)} findings for the half-open period ${period}.`,
-    evidenceHtml: `${sectionLabel('Domains')}${domainRows}${sectionLabel('Open findings')}${findingRows}`,
+    evidenceHtml: `${sectionLabel("Domains")}${domainRows}${sectionLabel("Open findings")}${findingRows}`,
     evidenceText: [
       `Channel: ${input.channelId}`,
       `Period: [${input.periodStart}, ${input.periodEnd})`,
-      'Domains:',
+      "Domains:",
       ...(input.domains.length === 0
-        ? ['- No monitored domains in the channel snapshot.']
+        ? ["- No monitored domains in the channel snapshot."]
         : input.domains.map(
-            (domain) =>
-              `- ${domain.policyDomain}: ${domain.summary} (${domain.surfaceHref})`,
+            (domain) => `- ${domain.policyDomain}: ${domain.summary} (${domain.surfaceHref})`,
           )),
-      'Open findings:',
+      "Open findings:",
       ...(input.findings.length === 0
-        ? ['- None included.']
+        ? ["- None included."]
         : input.findings.map(
             (finding) =>
-              `- ${finding.title}${finding.detail === null ? '' : ` — ${finding.detail}`} (${finding.surfaceHref})`,
+              `- ${finding.title}${finding.detail === null ? "" : ` — ${finding.detail}`} (${finding.surfaceHref})`,
           )),
     ],
     reassurance:
-      'This digest includes only events enrolled in this channel for the stated half-open period. Critical alerts continue to deliver immediately.',
-    actionLabel: 'Open your overview',
+      "This digest includes only events enrolled in this channel for the stated half-open period. Critical alerts continue to deliver immediately.",
+    actionLabel: "Open your overview",
     actionHref: input.surfaceHref,
     subscriptionReason: `You're receiving this because channel ${input.channelId} is subscribed to the daily digest.`,
     settingsHref: input.settingsHref,
@@ -562,7 +539,7 @@ function digestBody(input: DailyDigestEmail): EmailBody {
 
 function incidentBody(
   input: IncidentEmailBase,
-  body: Omit<EmailBody, 'actionHref' | 'settingsHref'>,
+  body: Omit<EmailBody, "actionHref" | "settingsHref">,
 ): EmailBody {
   return {
     ...body,
@@ -589,39 +566,39 @@ function htmlDocument(body: EmailBody): string {
 
 function textDocument(body: EmailBody): string {
   return [
-    'TrustHeader',
+    "TrustHeader",
     body.category,
-    '',
+    "",
     body.heading,
     body.introduction,
-    '',
+    "",
     ...body.evidenceText,
-    '',
+    "",
     body.reassurance,
-    '',
+    "",
     `${body.actionLabel}: ${body.actionHref}`,
-    '',
+    "",
     body.subscriptionReason,
     `Manage alert settings: ${body.settingsHref}`,
-  ].join('\n');
+  ].join("\n");
 }
 
 function statRow(values: readonly (readonly [string, string])[]): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f6f2;border-radius:10px;"><tr>${values
     .map(
       ([label, value], index) =>
-        `<td width="${String(Math.floor(100 / values.length))}%" align="center" style="padding:18px 8px;${index === 0 ? '' : 'border-left:1px solid #e0ded9;'}"><div style="font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:bold;color:#343b45;">${escape(value)}</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#6c727b;margin-top:4px;">${escape(label)}</div></td>`,
+        `<td width="${String(Math.floor(100 / values.length))}%" align="center" style="padding:18px 8px;${index === 0 ? "" : "border-left:1px solid #e0ded9;"}"><div style="font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:bold;color:#343b45;">${escape(value)}</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#6c727b;margin-top:4px;">${escape(label)}</div></td>`,
     )
-    .join('')}</tr></table>`;
+    .join("")}</tr></table>`;
 }
 
 function detailList(values: readonly (readonly [string, string])[]): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${values
     .map(
       ([label, value], index) =>
-        `<tr><td style="padding:14px 16px;${index + 1 === values.length ? '' : 'border-bottom:1px solid #e0ded9;'}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><strong>${escape(label)}:</strong><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escape(value)}</span></td></tr>`,
+        `<tr><td style="padding:14px 16px;${index + 1 === values.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><strong>${escape(label)}:</strong><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escape(value)}</span></td></tr>`,
     )
-    .join('')}</table>`;
+    .join("")}</table>`;
 }
 
 function sectionLabel(label: string): string {
@@ -629,15 +606,15 @@ function sectionLabel(label: string): string {
 }
 
 function percentage(value: number | null): string {
-  return value === null ? 'Unavailable' : `${formatNumber(value)}%`;
+  return value === null ? "Unavailable" : `${formatNumber(value)}%`;
 }
 
 function integerOrUnavailable(value: number | null): string {
-  return value === null ? 'Unavailable' : value.toLocaleString('en-GB');
+  return value === null ? "Unavailable" : value.toLocaleString("en-GB");
 }
 
 function valueOrUnavailable(value: string | null): string {
-  return value === null || value.trim() === '' ? 'Unavailable' : value;
+  return value === null || value.trim() === "" ? "Unavailable" : value;
 }
 
 function formatNumber(value: number): string {
@@ -650,10 +627,10 @@ function formatTimestamp(value: string): string {
 }
 
 function domainColor(state: DigestDomainState): string {
-  if (state === 'healthy') return '#00764d';
-  if (state === 'action-needed') return '#c21725';
-  if (state === 'could-not-check' || state === 'stale') return '#905e00';
-  return '#6c727b';
+  if (state === "healthy") return "#00764d";
+  if (state === "action-needed") return "#c21725";
+  if (state === "could-not-check" || state === "stale") return "#905e00";
+  return "#6c727b";
 }
 
 function parsedDetail(value: string | null): Readonly<Record<string, unknown>> {
@@ -666,28 +643,19 @@ function parsedDetail(value: string | null): Readonly<Record<string, unknown>> {
   }
 }
 
-function numberField(
-  detail: Readonly<Record<string, unknown>>,
-  key: string,
-): number | null {
+function numberField(detail: Readonly<Record<string, unknown>>, key: string): number | null {
   const value = detail[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function stringField(
-  detail: Readonly<Record<string, unknown>>,
-  key: string,
-): string | null {
+function stringField(detail: Readonly<Record<string, unknown>>, key: string): string | null {
   const value = detail[key];
-  return typeof value === 'string' && value.trim() !== '' ? value : null;
+  return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-function booleanField(
-  detail: Readonly<Record<string, unknown>>,
-  key: string,
-): boolean | null {
+function booleanField(detail: Readonly<Record<string, unknown>>, key: string): boolean | null {
   const value = detail[key];
-  return typeof value === 'boolean' ? value : null;
+  return typeof value === "boolean" ? value : null;
 }
 
 function stringArrayField(
@@ -698,9 +666,7 @@ function stringArrayField(
   if (!Array.isArray(value)) return [];
   return value.filter(
     (item): item is string =>
-      typeof item === 'string' &&
-      item.length <= 253 &&
-      /^[A-Za-z0-9._:-]+$/u.test(item),
+      typeof item === "string" && item.length <= 253 && /^[A-Za-z0-9._:-]+$/u.test(item),
   );
 }
 
@@ -709,15 +675,12 @@ interface PolicyChange {
   readonly currentRecord: string | null;
 }
 
-function firstPolicyChange(
-  detail: Readonly<Record<string, unknown>>,
-): PolicyChange | null {
+function firstPolicyChange(detail: Readonly<Record<string, unknown>>): PolicyChange | null {
   const changes = detail.changes;
   if (!Array.isArray(changes)) return null;
   for (const change of changes) {
     if (!isRecord(change)) continue;
-    if (change.recordKind !== 'dmarc' && change.policyDowngrade !== true)
-      continue;
+    if (change.recordKind !== "dmarc" && change.policyDowngrade !== true) continue;
     return {
       previousRecord: firstPresentRecord(change.before),
       currentRecord: firstPresentRecord(change.after),
@@ -729,49 +692,45 @@ function firstPolicyChange(
 function firstPresentRecord(value: unknown): string | null {
   if (!Array.isArray(value)) return null;
   for (const answer of value) {
-    if (!isRecord(answer) || answer.state !== 'present') continue;
+    if (!isRecord(answer) || answer.state !== "present") continue;
     const record = answer.value;
-    if (typeof record === 'string' && record.trim() !== '') return record;
+    if (typeof record === "string" && record.trim() !== "") return record;
   }
   return null;
 }
 
 function policyFromRecord(value: string | null): string | null {
   if (value === null) return null;
-  for (const part of value.split(';')) {
-    const separator = part.indexOf('=');
+  for (const part of value.split(";")) {
+    const separator = part.indexOf("=");
     if (separator < 1) continue;
-    if (part.slice(0, separator).trim().toLowerCase() !== 'p') continue;
+    if (part.slice(0, separator).trim().toLowerCase() !== "p") continue;
     const policy = part.slice(separator + 1).trim();
-    return policy === '' ? null : policy;
+    return policy === "" ? null : policy;
   }
   return null;
 }
 
-function failureMultiplier(
-  detail: Readonly<Record<string, unknown>>,
-): number | null {
-  const explicit = numberField(detail, 'multiplier');
+function failureMultiplier(detail: Readonly<Record<string, unknown>>): number | null {
+  const explicit = numberField(detail, "multiplier");
   if (explicit !== null) return explicit;
-  const baseline = numberField(detail, 'baselineFailurePercent');
-  const current = numberField(detail, 'comparisonFailurePercent');
+  const baseline = numberField(detail, "baselineFailurePercent");
+  const current = numberField(detail, "comparisonFailurePercent");
   if (baseline === null || current === null || baseline <= 0) return null;
   const ratio = current / baseline;
   return Number.isFinite(ratio) ? ratio : null;
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function humanEventType(value: string): string {
   const words = value
-    .split('-')
-    .filter((word) => word !== '')
-    .join(' ');
-  return words === ''
-    ? 'Alert'
-    : `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+    .split("-")
+    .filter((word) => word !== "")
+    .join(" ");
+  return words === "" ? "Alert" : `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
 function severitySummary(counts: {
@@ -785,19 +744,16 @@ function severitySummary(counts: {
     counts.info === 0 ? null : `${String(counts.info)} informational`,
   ]
     .filter((part): part is string => part !== null)
-    .join(', ');
+    .join(", ");
 }
 
 function alertHref(base: string, policyDomain: string | null): string {
   if (policyDomain === null) return base;
-  const separator = base.includes('?') ? '&' : '?';
+  const separator = base.includes("?") ? "&" : "?";
   return `${base}${separator}policyDomain=${encodeURIComponent(policyDomain)}`;
 }
 
-function domainLinks(
-  event: AlertDispatchRequest,
-  links: EmailLinks,
-): EmailLinks {
+function domainLinks(event: AlertDispatchRequest, links: EmailLinks): EmailLinks {
   return {
     ...links,
     surfaceHref: alertHref(links.surfaceHref, event.policyDomain),
@@ -806,14 +762,14 @@ function domainLinks(
 
 function resolveRelativeHref(base: string, candidate: string): string {
   const value = candidate.trim();
-  if (value === '') return base;
+  if (value === "") return base;
   try {
-    const relativeBase = base.startsWith('/') ? 'https://invalid.local' : base;
+    const relativeBase = base.startsWith("/") ? "https://invalid.local" : base;
     const parsed = new URL(value, relativeBase);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return base;
     }
-    if (base.startsWith('/') && parsed.origin === 'https://invalid.local') {
+    if (base.startsWith("/") && parsed.origin === "https://invalid.local") {
       return `${parsed.pathname}${parsed.search}${parsed.hash}`;
     }
     return parsed.toString();
@@ -824,11 +780,11 @@ function resolveRelativeHref(base: string, candidate: string): string {
 
 function escape(value: string): string {
   return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function attribute(value: string): string {

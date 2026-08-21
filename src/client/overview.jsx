@@ -1,49 +1,42 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from "react";
 
-import Overview from '../features/overview/overview.jsx';
-import { defaultFetch } from '../shared/fetcher.ts';
-import { Button, ErrorState, LoadingState } from './design-system.jsx';
+import Overview from "../features/overview/overview.jsx";
+import { defaultFetch } from "../shared/fetcher.ts";
+import { Button, ErrorState, LoadingState } from "./design-system.jsx";
 
 export async function loadOverview(request = defaultFetch) {
-  const response = await request('/api/v1/overview', {
-    headers: { accept: 'application/json' },
+  const response = await request("/api/v1/overview", {
+    headers: { accept: "application/json" },
   });
   const body = await response.json().catch(() => null);
-  if (
-    !response.ok ||
-    body?.status !== 'ok' ||
-    !isOverview(body.data?.overview)
-  ) {
-    throw new Error(
-      body?.error?.message ?? `The request failed with ${response.status}.`,
-    );
+  if (!response.ok || body?.status !== "ok" || !isOverview(body.data?.overview)) {
+    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
   }
   return body.data.overview;
 }
 
 export default function OverviewPage() {
-  const [state, setState] = useState({ status: 'loading' });
+  const [state, setState] = useState({ status: "loading" });
   const refresh = useCallback(async () => {
-    setState({ status: 'loading' });
+    setState({ status: "loading" });
     try {
-      setState({ status: 'ready', overview: await loadOverview() });
+      setState({ status: "ready", overview: await loadOverview() });
     } catch (error) {
       setState({
-        status: 'error',
-        message:
-          error instanceof Error ? error.message : 'Overview could not load.',
+        status: "error",
+        message: error instanceof Error ? error.message : "Overview could not load.",
       });
     }
   }, []);
   useEffect(() => void refresh(), [refresh]);
-  if (state.status === 'loading') {
+  if (state.status === "loading") {
     return (
       <div data-screen="overview">
         <LoadingState count={4} label="Loading overview" />
       </div>
     );
   }
-  if (state.status === 'error') {
+  if (state.status === "error") {
     return (
       <div data-screen="overview">
         <ErrorState
@@ -65,13 +58,13 @@ export default function OverviewPage() {
 function isOverview(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    typeof value === "object" &&
     Number.isSafeInteger(value.monitoredDomains) &&
     value.monitoredDomains >= 0 &&
     Number.isSafeInteger(value.messageVolume) &&
     value.messageVolume >= 0 &&
     (value.alignedPassRate === null ||
-      (typeof value.alignedPassRate === 'number' &&
+      (typeof value.alignedPassRate === "number" &&
         value.alignedPassRate >= 0 &&
         value.alignedPassRate <= 100)) &&
     Number.isSafeInteger(value.sendingSources) &&
@@ -83,36 +76,26 @@ function isOverview(value) {
   );
 }
 
-const attentionStates = new Set([
-  'action-needed',
-  'could-not-check',
-  'stale',
-  'unchecked',
-]);
-const domainStatuses = new Set([
-  'verified',
-  'incomplete',
-  'unverifiable',
-  'unchecked',
-]);
-const activityKinds = new Set(['alert', 'assessment']);
-const activityTones = new Set(['critical', 'warn', 'info', 'neutral']);
+const attentionStates = new Set(["action-needed", "could-not-check", "stale", "unchecked"]);
+const domainStatuses = new Set(["verified", "incomplete", "unverifiable", "unchecked"]);
+const activityKinds = new Set(["alert", "assessment"]);
+const activityTones = new Set(["critical", "warn", "info", "neutral"]);
 
 function isAttentionItem(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
-    typeof value.policyDomain === 'string' &&
-    value.policyDomain.trim() !== '' &&
+    typeof value === "object" &&
+    typeof value.policyDomain === "string" &&
+    value.policyDomain.trim() !== "" &&
     attentionStates.has(value.state) &&
     domainStatuses.has(value.status) &&
-    typeof value.stale === 'boolean' &&
+    typeof value.stale === "boolean" &&
     (value.observedAt === null || validTimestamp(value.observedAt)) &&
     Number.isSafeInteger(value.actionNeededCount) &&
     value.actionNeededCount >= 0 &&
     Number.isSafeInteger(value.uncheckedCount) &&
     value.uncheckedCount >= 0 &&
-    typeof value.href === 'string' &&
+    typeof value.href === "string" &&
     value.href.length > 0
   );
 }
@@ -120,19 +103,19 @@ function isAttentionItem(value) {
 function isActivityItem(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
-    typeof value.id === 'string' &&
+    typeof value === "object" &&
+    typeof value.id === "string" &&
     value.id.length > 0 &&
     activityKinds.has(value.kind) &&
-    typeof value.title === 'string' &&
-    typeof value.detail === 'string' &&
+    typeof value.title === "string" &&
+    typeof value.detail === "string" &&
     validTimestamp(value.occurredAt) &&
-    typeof value.href === 'string' &&
+    typeof value.href === "string" &&
     value.href.length > 0 &&
     activityTones.has(value.tone)
   );
 }
 
 function validTimestamp(value) {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
 }

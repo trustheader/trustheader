@@ -1,6 +1,6 @@
 /* global TextEncoder */
 
-import { deflateRawSync, gzipSync } from 'node:zlib';
+import { deflateRawSync, gzipSync } from "node:zlib";
 
 const encoder = new TextEncoder();
 
@@ -16,10 +16,8 @@ export function createZipBombFixture() {
   const uncompressed = new Uint8Array(ZIP_BOMB_UNCOMPRESSED_BYTES);
   uncompressed.fill(0x41);
   const compressed = new Uint8Array(deflateRawSync(uncompressed, { level: 9 }));
-  const name = encoder.encode('payload.bin');
-  const localHeader = new Uint8Array(
-    30 + name.byteLength + compressed.byteLength,
-  );
+  const name = encoder.encode("payload.bin");
+  const localHeader = new Uint8Array(30 + name.byteLength + compressed.byteLength);
   const centralHeader = new Uint8Array(46 + name.byteLength);
   const endOfDirectory = new Uint8Array(22);
   const crc = crc32(uncompressed);
@@ -55,7 +53,7 @@ export function createZipBombFixture() {
 }
 
 export function createDeeplyNestedContainerFixture() {
-  let value = encoder.encode('<report/>');
+  let value = encoder.encode("<report/>");
   for (let layer = 0; layer < NESTED_CONTAINER_DEPTH; layer += 1) {
     value = gzip(value);
   }
@@ -69,7 +67,7 @@ export function createOversizedDecompressedFixture() {
 }
 
 export function createCompleteCompressedFixture() {
-  return gzip(encoder.encode('<report/>'));
+  return gzip(encoder.encode("<report/>"));
 }
 
 export function createTruncatedCompressedFixture() {
@@ -82,9 +80,7 @@ function gzip(value) {
 }
 
 function concatenate(...parts) {
-  const output = new Uint8Array(
-    parts.reduce((length, part) => length + part.byteLength, 0),
-  );
+  const output = new Uint8Array(parts.reduce((length, part) => length + part.byteLength, 0));
   let offset = 0;
   for (const part of parts) {
     output.set(part, offset);
@@ -94,19 +90,11 @@ function concatenate(...parts) {
 }
 
 function setUint16(bytes, offset, value) {
-  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint16(
-    offset,
-    value,
-    true,
-  );
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint16(offset, value, true);
 }
 
 function setUint32(bytes, offset, value) {
-  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(
-    offset,
-    value,
-    true,
-  );
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(offset, value, true);
 }
 
 function crc32(bytes) {

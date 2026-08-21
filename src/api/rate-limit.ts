@@ -1,6 +1,6 @@
-import type { JWTPayload } from 'jose';
+import type { JWTPayload } from "jose";
 
-import { apiError } from './http';
+import { apiError } from "./http";
 
 const MAX_IDENTITY_LENGTH = 512;
 
@@ -10,19 +10,17 @@ export async function enforceAuthenticatedApiRateLimit(
 ): Promise<Response | null> {
   const identityKey = authenticatedIdentityKey(payload);
   if (identityKey === null) {
-    return apiError(403, 'access-denied', 'Access denied');
+    return apiError(403, "access-denied", "Access denied");
   }
   if (limiter === undefined) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
 
   try {
     const admission = await limiter.limit({ key: identityKey });
-    return admission.success
-      ? null
-      : apiError(429, 'rate-limit-exceeded', 'Rate limit exceeded');
+    return admission.success ? null : apiError(429, "rate-limit-exceeded", "Rate limit exceeded");
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
 }
 
@@ -38,9 +36,7 @@ export function authenticatedIdentityKey(payload: JWTPayload): string | null {
 }
 
 function identityClaim(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
+  if (typeof value !== "string") return null;
   const normalized = value.trim();
-  return normalized !== '' && normalized.length <= MAX_IDENTITY_LENGTH
-    ? normalized
-    : null;
+  return normalized !== "" && normalized.length <= MAX_IDENTITY_LENGTH ? normalized : null;
 }

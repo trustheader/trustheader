@@ -1,8 +1,8 @@
-import { Unzip, UnzipInflate } from 'fflate';
+import { Unzip, UnzipInflate } from "fflate";
 
-import { concatBytes, decodeUtf8, toUint8Array } from './bytes';
-import { asDecodeError, DecodeError } from './errors';
-import { normalizeDecodeLimits, type DecodeLimits } from './limits';
+import { concatBytes, decodeUtf8, toUint8Array } from "./bytes";
+import { asDecodeError, DecodeError } from "./errors";
+import { normalizeDecodeLimits, type DecodeLimits } from "./limits";
 
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY_HEADER = 0x02014b50;
@@ -22,9 +22,7 @@ export interface ZipEntry extends ZipCentralEntry {
 }
 
 /** Read and validate the central directory before any entry is inflated. */
-export function inspectZipCentralDirectory(
-  source: Uint8Array,
-): readonly ZipCentralEntry[] {
+export function inspectZipCentralDirectory(source: Uint8Array): readonly ZipCentralEntry[] {
   const bytes = toUint8Array(source);
   try {
     const endOffset = findEndRecord(bytes);
@@ -37,32 +35,20 @@ export function inspectZipCentralDirectory(
     const commentLength = readUint16(bytes, endOffset + 20);
 
     if (disk !== 0 || centralDisk !== 0 || entriesOnDisk !== entries) {
-      throw new DecodeError(
-        'multi-disk ZIP archives are not supported',
-        'invalid-zip',
-      );
+      throw new DecodeError("multi-disk ZIP archives are not supported", "invalid-zip");
     }
     if (endOffset + 22 + commentLength > bytes.byteLength) {
-      throw new DecodeError('ZIP end record is truncated', 'invalid-zip');
+      throw new DecodeError("ZIP end record is truncated", "invalid-zip");
     }
-    if (
-      centralOffset > bytes.byteLength ||
-      centralSize > bytes.byteLength - centralOffset
-    ) {
-      throw new DecodeError(
-        'ZIP central directory is outside the archive',
-        'invalid-zip',
-      );
+    if (centralOffset > bytes.byteLength || centralSize > bytes.byteLength - centralOffset) {
+      throw new DecodeError("ZIP central directory is outside the archive", "invalid-zip");
     }
 
     const result: ZipCentralEntry[] = [];
     let offset = centralOffset;
     for (let index = 0; index < entries; index += 1) {
       if (readUint32(bytes, offset) !== CENTRAL_DIRECTORY_HEADER) {
-        throw new DecodeError(
-          'ZIP central directory entry is malformed',
-          'invalid-zip',
-        );
+        throw new DecodeError("ZIP central directory entry is malformed", "invalid-zip");
       }
       const flags = readUint16(bytes, offset + 8);
       const compression = readUint16(bytes, offset + 10);
@@ -78,26 +64,21 @@ export function inspectZipCentralDirectory(
         localHeaderOffset === ZIP64_SENTINEL
       ) {
         throw new DecodeError(
-          'ZIP64 entries are not supported by the bounded decoder',
-          'invalid-zip',
+          "ZIP64 entries are not supported by the bounded decoder",
+          "invalid-zip",
         );
       }
       const nameStart = offset + 46;
       const recordLength = 46 + nameLength + extraLength + entryCommentLength;
       if (recordLength > bytes.byteLength - offset) {
-        throw new DecodeError(
-          'ZIP central directory entry is truncated',
-          'invalid-zip',
-        );
+        throw new DecodeError("ZIP central directory entry is truncated", "invalid-zip");
       }
-      const name = decodeUtf8(
-        bytes.subarray(nameStart, nameStart + nameLength),
-      );
+      const name = decodeUtf8(bytes.subarray(nameStart, nameStart + nameLength));
       validateEntryName(name);
       if ((flags & 0x1) !== 0) {
         throw new DecodeError(
           `encrypted ZIP entry is not supported: ${name}`,
-          'unsupported-compression',
+          "unsupported-compression",
         );
       }
       result.push({
@@ -110,14 +91,11 @@ export function inspectZipCentralDirectory(
       offset += recordLength;
     }
     if (offset > centralOffset + centralSize) {
-      throw new DecodeError(
-        'ZIP central directory length is inconsistent',
-        'invalid-zip',
-      );
+      throw new DecodeError("ZIP central directory length is inconsistent", "invalid-zip");
     }
     return result;
   } catch (error: unknown) {
-    throw asDecodeError(error, 'invalid-zip', 'ZIP archive is malformed');
+    throw asDecodeError(error, "invalid-zip", "ZIP archive is malformed");
   }
 }
 
@@ -130,18 +108,15 @@ export async function extractZip(
   if (bytes.byteLength > resolved.maxCompressedBytes) {
     throw new DecodeError(
       `compressed input exceeds ${String(resolved.maxCompressedBytes)} bytes`,
-      'compressed-size-exceeded',
+      "compressed-size-exceeded",
     );
   }
   const central = inspectZipCentralDirectory(bytes);
-  const declaredTotal = central.reduce(
-    (total, entry) => total + entry.uncompressedSize,
-    0,
-  );
+  const declaredTotal = central.reduce((total, entry) => total + entry.uncompressedSize, 0);
   if (declaredTotal > resolved.maxDecompressedBytes) {
     throw new DecodeError(
       `ZIP output exceeds ${String(resolved.maxDecompressedBytes)} bytes`,
-      'zip-entry-size-exceeded',
+      "zip-entry-size-exceeded",
     );
   }
 
@@ -154,7 +129,7 @@ export async function extractZip(
     const fail = (error: unknown): void => {
       if (settled) return;
       settled = true;
-      reject(asDecodeError(error, 'invalid-zip', 'ZIP archive is malformed'));
+      reject(asDecodeError(error, "invalid-zip", "ZIP archive is malformed"));
     };
     const completeIfReady = (): void => {
       if (
@@ -173,36 +148,16 @@ export async function extractZip(
       centralIndex += 1;
       if (expected?.name !== file.name) {
         fail(
-          new DecodeError(
-            'ZIP local entries do not match the central directory',
-            'invalid-zip',
-          ),
+          new DecodeError("ZIP local entries do not match the central directory", "invalid-zip"),
         );
         return;
       }
-      if (
-        file.size !== undefined &&
-        file.size >= 0 &&
-        file.size !== expected.compressedSize
-      ) {
-        fail(
-          new DecodeError(
-            `ZIP compressed size mismatch for ${expected.name}`,
-            'invalid-zip',
-          ),
-        );
+      if (file.size !== undefined && file.size >= 0 && file.size !== expected.compressedSize) {
+        fail(new DecodeError(`ZIP compressed size mismatch for ${expected.name}`, "invalid-zip"));
         return;
       }
-      if (
-        file.originalSize !== undefined &&
-        file.originalSize !== expected.uncompressedSize
-      ) {
-        fail(
-          new DecodeError(
-            `ZIP uncompressed size mismatch for ${expected.name}`,
-            'invalid-zip',
-          ),
-        );
+      if (file.originalSize !== undefined && file.originalSize !== expected.uncompressedSize) {
+        fail(new DecodeError(`ZIP uncompressed size mismatch for ${expected.name}`, "invalid-zip"));
         return;
       }
 
@@ -211,19 +166,16 @@ export async function extractZip(
       file.ondata = (error, chunk, final) => {
         if (settled) return;
         if (error !== null) {
-          fail(asDecodeError(error, 'invalid-zip', 'ZIP entry is malformed'));
+          fail(asDecodeError(error, "invalid-zip", "ZIP entry is malformed"));
           return;
         }
         entrySize += chunk.byteLength;
         actualTotal += chunk.byteLength;
-        if (
-          entrySize > expected.uncompressedSize ||
-          actualTotal > resolved.maxDecompressedBytes
-        ) {
+        if (entrySize > expected.uncompressedSize || actualTotal > resolved.maxDecompressedBytes) {
           fail(
             new DecodeError(
               `ZIP output exceeds ${String(resolved.maxDecompressedBytes)} bytes`,
-              'zip-entry-size-exceeded',
+              "zip-entry-size-exceeded",
             ),
           );
           return;
@@ -232,10 +184,7 @@ export async function extractZip(
         if (final) {
           if (entrySize !== expected.uncompressedSize) {
             fail(
-              new DecodeError(
-                `ZIP uncompressed size mismatch for ${expected.name}`,
-                'invalid-zip',
-              ),
+              new DecodeError(`ZIP uncompressed size mismatch for ${expected.name}`, "invalid-zip"),
             );
             return;
           }
@@ -254,15 +203,9 @@ export async function extractZip(
     try {
       unzip.push(bytes, true);
       pushReturned = true;
-      if (
-        centralIndex !== central.length ||
-        extracted.length !== central.length
-      ) {
+      if (centralIndex !== central.length || extracted.length !== central.length) {
         fail(
-          new DecodeError(
-            'ZIP local entries do not match the central directory',
-            'invalid-zip',
-          ),
+          new DecodeError("ZIP local entries do not match the central directory", "invalid-zip"),
         );
         return;
       }
@@ -278,36 +221,25 @@ function findEndRecord(bytes: Uint8Array): number {
   for (let offset = bytes.byteLength - 22; offset >= start; offset -= 1) {
     if (readUint32(bytes, offset) === END_OF_CENTRAL_DIRECTORY) return offset;
   }
-  throw new DecodeError(
-    'ZIP end-of-directory record is missing',
-    'invalid-zip',
-  );
+  throw new DecodeError("ZIP end-of-directory record is missing", "invalid-zip");
 }
 
 function validateEntryName(name: string): void {
   if (
     name.length === 0 ||
-    name.includes('\u0000') ||
-    name.startsWith('/') ||
-    name.startsWith('\\') ||
-    name.split(/[\\/]/u).includes('..')
+    name.includes("\u0000") ||
+    name.startsWith("/") ||
+    name.startsWith("\\") ||
+    name.split(/[\\/]/u).includes("..")
   ) {
-    throw new DecodeError('ZIP entry name is unsafe', 'invalid-zip');
+    throw new DecodeError("ZIP entry name is unsafe", "invalid-zip");
   }
 }
 
 function readUint16(bytes: Uint8Array, offset: number): number {
-  return new DataView(
-    bytes.buffer,
-    bytes.byteOffset,
-    bytes.byteLength,
-  ).getUint16(offset, true);
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(offset, true);
 }
 
 function readUint32(bytes: Uint8Array, offset: number): number {
-  return new DataView(
-    bytes.buffer,
-    bytes.byteOffset,
-    bytes.byteLength,
-  ).getUint32(offset, true);
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset, true);
 }

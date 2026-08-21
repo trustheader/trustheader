@@ -1,34 +1,34 @@
-import { defaultFetch } from './fetcher';
+import { defaultFetch } from "./fetcher";
 /**
  * DNS-over-HTTPS resolver shared by every assessment check. Requests are
  * coalesced before they enter the bounded pool, so a full assessment cannot
  * consume the Worker's six available I/O connections with DNS alone.
  */
 export type RecordType =
-  | 'A'
-  | 'AAAA'
-  | 'CNAME'
-  | 'MX'
-  | 'TXT'
-  | 'NS'
-  | 'PTR'
-  | 'SOA'
-  | 'SRV'
-  | 'CAA'
-  | 'DS'
-  | 'DNSKEY'
-  | 'RRSIG'
-  | 'NSEC'
-  | 'NSEC3'
-  | 'NSEC3PARAM'
-  | 'SPF'
-  | 'TLSA';
+  | "A"
+  | "AAAA"
+  | "CNAME"
+  | "MX"
+  | "TXT"
+  | "NS"
+  | "PTR"
+  | "SOA"
+  | "SRV"
+  | "CAA"
+  | "DS"
+  | "DNSKEY"
+  | "RRSIG"
+  | "NSEC"
+  | "NSEC3"
+  | "NSEC3PARAM"
+  | "SPF"
+  | "TLSA";
 
 export interface ResolveOpts {
   dnssec?: boolean;
   checkingDisabled?: boolean;
-  resolver?: 'primary' | 'secondary';
-  transport?: 'json' | 'wire';
+  resolver?: "primary" | "secondary";
+  transport?: "json" | "wire";
 }
 
 export interface DohJsonQuestion {
@@ -60,22 +60,18 @@ export interface DohJsonMessage {
 
 export type DnsResponse =
   | {
-      transport: 'json';
-      resolver: 'primary' | 'secondary';
+      transport: "json";
+      resolver: "primary" | "secondary";
       message: DohJsonMessage;
     }
   | {
-      transport: 'wire';
-      resolver: 'primary' | 'secondary';
+      transport: "wire";
+      resolver: "primary" | "secondary";
       message: ArrayBuffer;
     };
 
 export interface Resolver {
-  query(
-    name: string,
-    type: RecordType,
-    opts?: ResolveOpts,
-  ): Promise<DnsResponse>;
+  query(name: string, type: RecordType, opts?: ResolveOpts): Promise<DnsResponse>;
 }
 
 export interface ResolverConfig {
@@ -89,15 +85,15 @@ export interface ResolverConfig {
 
 export class ResolverConfigurationError extends Error {
   constructor() {
-    super('DNS resolver configuration is invalid');
-    this.name = 'ResolverConfigurationError';
+    super("DNS resolver configuration is invalid");
+    this.name = "ResolverConfigurationError";
   }
 }
 
 export class DnsResolutionError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'DnsResolutionError';
+    this.name = "DnsResolutionError";
   }
 }
 
@@ -131,28 +127,28 @@ const recordTypeCodes: Readonly<Record<RecordType, number>> = {
 interface NormalizedOpts {
   dnssec: boolean;
   checkingDisabled: boolean;
-  resolver: 'primary' | 'secondary';
-  transport: 'json' | 'wire';
+  resolver: "primary" | "secondary";
+  transport: "json" | "wire";
 }
 
 class RetryableHttpError extends DnsResolutionError {
   constructor(readonly status: number) {
     super(`DNS resolver returned retryable HTTP status ${String(status)}`);
-    this.name = 'RetryableHttpError';
+    this.name = "RetryableHttpError";
   }
 }
 
 class NonRetryableHttpError extends DnsResolutionError {
   constructor(status: number) {
     super(`DNS resolver returned HTTP status ${String(status)}`);
-    this.name = 'NonRetryableHttpError';
+    this.name = "NonRetryableHttpError";
   }
 }
 
 class DnsTimeoutError extends DnsResolutionError {
   constructor() {
-    super('DNS resolver request timed out');
-    this.name = 'DnsTimeoutError';
+    super("DNS resolver request timed out");
+    this.name = "DnsTimeoutError";
   }
 }
 
@@ -174,11 +170,7 @@ class ConcurrencyPool {
               this.complete();
             },
             (error: unknown) => {
-              reject(
-                error instanceof Error
-                  ? error
-                  : new Error('DNS resolver request failed'),
-              );
+              reject(error instanceof Error ? error : new Error("DNS resolver request failed"));
               this.complete();
             },
           );
@@ -219,29 +211,18 @@ export class DohResolver implements Resolver {
   constructor(config: ResolverConfig) {
     this.primaryEndpoint = endpointFromConfig(config.primaryEndpoint);
     this.secondaryEndpoint = endpointFromConfig(config.secondaryEndpoint);
-    this.pool = new ConcurrencyPool(
-      integerConfig(config.concurrency, DEFAULT_CONCURRENCY, 1, 6),
-    );
+    this.pool = new ConcurrencyPool(integerConfig(config.concurrency, DEFAULT_CONCURRENCY, 1, 6));
     this.timeoutMs = integerConfig(
       config.timeoutMs,
       DEFAULT_TIMEOUT_MS,
       1,
       Number.MAX_SAFE_INTEGER,
     );
-    this.retries = integerConfig(
-      config.retries,
-      DEFAULT_RETRIES,
-      0,
-      MAX_RETRIES,
-    );
+    this.retries = integerConfig(config.retries, DEFAULT_RETRIES, 0, MAX_RETRIES);
     this.fetcher = config.fetch ?? defaultFetch;
   }
 
-  query(
-    name: string,
-    type: RecordType,
-    opts: ResolveOpts = {},
-  ): Promise<DnsResponse> {
+  query(name: string, type: RecordType, opts: ResolveOpts = {}): Promise<DnsResponse> {
     let normalizedName: string;
     let normalizedOpts: NormalizedOpts;
     try {
@@ -249,9 +230,7 @@ export class DohResolver implements Resolver {
       normalizedOpts = normalizeOpts(opts);
     } catch (error: unknown) {
       return Promise.reject(
-        error instanceof Error
-          ? error
-          : new DnsResolutionError('DNS query validation failed'),
+        error instanceof Error ? error : new DnsResolutionError("DNS query validation failed"),
       );
     }
     const key = [
@@ -259,9 +238,9 @@ export class DohResolver implements Resolver {
       type,
       normalizedOpts.transport,
       normalizedOpts.resolver,
-      normalizedOpts.dnssec ? 'do=1' : 'do=0',
-      normalizedOpts.checkingDisabled ? 'cd=1' : 'cd=0',
-    ].join('|');
+      normalizedOpts.dnssec ? "do=1" : "do=0",
+      normalizedOpts.checkingDisabled ? "cd=1" : "cd=0",
+    ].join("|");
     const current = this.inFlight.get(key);
     if (current !== undefined) {
       return current;
@@ -306,29 +285,26 @@ export class DohResolver implements Resolver {
     type: RecordType,
     opts: NormalizedOpts,
   ): Promise<DnsResponse> {
-    const endpoint =
-      opts.resolver === 'primary'
-        ? this.primaryEndpoint
-        : this.secondaryEndpoint;
+    const endpoint = opts.resolver === "primary" ? this.primaryEndpoint : this.secondaryEndpoint;
     return this.withTimeout(async (signal) => {
       let response: Response;
-      if (opts.transport === 'json') {
+      if (opts.transport === "json") {
         const url = new URL(endpoint);
-        url.searchParams.set('name', name === '' ? '.' : name);
-        url.searchParams.set('type', type);
-        url.searchParams.set('do', opts.dnssec ? '1' : '0');
-        url.searchParams.set('cd', opts.checkingDisabled ? '1' : '0');
+        url.searchParams.set("name", name === "" ? "." : name);
+        url.searchParams.set("type", type);
+        url.searchParams.set("do", opts.dnssec ? "1" : "0");
+        url.searchParams.set("cd", opts.checkingDisabled ? "1" : "0");
         response = await this.fetcher(url, {
-          method: 'GET',
-          headers: { Accept: 'application/dns-json' },
+          method: "GET",
+          headers: { Accept: "application/dns-json" },
           signal,
         });
       } else {
         response = await this.fetcher(wireEndpoint(endpoint), {
-          method: 'POST',
+          method: "POST",
           headers: {
-            Accept: 'application/dns-message',
-            'Content-Type': 'application/dns-message',
+            Accept: "application/dns-message",
+            "Content-Type": "application/dns-message",
           },
           body: buildWireQuery(name, type, opts),
           signal,
@@ -336,37 +312,29 @@ export class DohResolver implements Resolver {
       }
 
       if (!response.ok) {
-        if (
-          response.status === 408 ||
-          response.status === 429 ||
-          response.status >= 500
-        ) {
+        if (response.status === 408 || response.status === 429 || response.status >= 500) {
           throw new RetryableHttpError(response.status);
         }
         throw new NonRetryableHttpError(response.status);
       }
 
-      if (opts.transport === 'wire') {
+      if (opts.transport === "wire") {
         return {
-          transport: 'wire',
+          transport: "wire",
           resolver: opts.resolver,
           message: await readResponseBytes(response),
         };
       }
 
       return {
-        transport: 'json',
+        transport: "json",
         resolver: opts.resolver,
-        message: parseDohJson(
-          new TextDecoder().decode(await readResponseBytes(response)),
-        ),
+        message: parseDohJson(new TextDecoder().decode(await readResponseBytes(response))),
       };
     });
   }
 
-  private async withTimeout<T>(
-    operation: (signal: AbortSignal) => Promise<T>,
-  ): Promise<T> {
+  private async withTimeout<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -398,11 +366,11 @@ function endpointFromConfig(value: string): URL {
   try {
     const endpoint = new URL(value);
     if (
-      endpoint.protocol !== 'https:' ||
-      endpoint.hostname === '' ||
-      endpoint.username !== '' ||
-      endpoint.password !== '' ||
-      endpoint.hash !== ''
+      endpoint.protocol !== "https:" ||
+      endpoint.hostname === "" ||
+      endpoint.username !== "" ||
+      endpoint.password !== "" ||
+      endpoint.hash !== ""
     ) {
       throw new Error();
     }
@@ -413,12 +381,12 @@ function endpointFromConfig(value: string): URL {
 }
 
 function wireEndpoint(endpoint: URL): URL {
-  if (endpoint.hostname !== 'dns.google' || endpoint.pathname !== '/resolve') {
+  if (endpoint.hostname !== "dns.google" || endpoint.pathname !== "/resolve") {
     return endpoint;
   }
   const wire = new URL(endpoint);
-  wire.pathname = '/dns-query';
-  for (const parameter of ['name', 'type', 'do', 'cd']) {
+  wire.pathname = "/dns-query";
+  for (const parameter of ["name", "type", "do", "cd"]) {
     wire.searchParams.delete(parameter);
   }
   return wire;
@@ -431,11 +399,7 @@ function integerConfig(
   maximum: number,
 ): number {
   const selected = value ?? defaultValue;
-  if (
-    !Number.isSafeInteger(selected) ||
-    selected < minimum ||
-    selected > maximum
-  ) {
+  if (!Number.isSafeInteger(selected) || selected < minimum || selected > maximum) {
     throw new ResolverConfigurationError();
   }
   return selected;
@@ -444,20 +408,16 @@ function integerConfig(
 function normalizeName(value: string): string {
   const trimmed = value.trim();
   if (trimmed !== value) {
-    throw new DnsResolutionError('DNS name is invalid');
+    throw new DnsResolutionError("DNS name is invalid");
   }
-  const withoutRoot = trimmed === '.' ? '' : trimmed.replace(/\.$/, '');
-  if (withoutRoot.length > 253 || withoutRoot.includes('..')) {
-    throw new DnsResolutionError('DNS name is invalid');
+  const withoutRoot = trimmed === "." ? "" : trimmed.replace(/\.$/, "");
+  if (withoutRoot.length > 253 || withoutRoot.includes("..")) {
+    throw new DnsResolutionError("DNS name is invalid");
   }
-  const labels = withoutRoot === '' ? [] : withoutRoot.split('.');
+  const labels = withoutRoot === "" ? [] : withoutRoot.split(".");
   for (const label of labels) {
-    if (
-      label.length === 0 ||
-      label.length > 63 ||
-      !/^[\x21-\x2d\x2f-\x7e]+$/.test(label)
-    ) {
-      throw new DnsResolutionError('DNS name is invalid');
+    if (label.length === 0 || label.length > 63 || !/^[\x21-\x2d\x2f-\x7e]+$/.test(label)) {
+      throw new DnsResolutionError("DNS name is invalid");
     }
   }
   return withoutRoot.toLowerCase();
@@ -467,21 +427,15 @@ function normalizeOpts(opts: ResolveOpts): NormalizedOpts {
   return {
     dnssec: opts.dnssec ?? false,
     checkingDisabled: opts.checkingDisabled ?? false,
-    resolver: opts.resolver ?? 'primary',
-    transport: opts.transport ?? 'json',
+    resolver: opts.resolver ?? "primary",
+    transport: opts.transport ?? "json",
   };
 }
 
-function buildWireQuery(
-  name: string,
-  type: RecordType,
-  opts: NormalizedOpts,
-): ArrayBuffer {
+function buildWireQuery(name: string, type: RecordType, opts: NormalizedOpts): ArrayBuffer {
   const nameBytes = encodeDnsName(name);
   const hasDnssec = opts.dnssec;
-  const message = new Uint8Array(
-    12 + nameBytes.length + 4 + (hasDnssec ? 11 : 0),
-  );
+  const message = new Uint8Array(12 + nameBytes.length + 4 + (hasDnssec ? 11 : 0));
   const view = new DataView(message.buffer);
   view.setUint16(0, 0); // RFC 8484 recommends a constant zero ID.
   view.setUint16(2, 0x0100 | (opts.checkingDisabled ? 0x0010 : 0));
@@ -504,13 +458,11 @@ function buildWireQuery(
 }
 
 function encodeDnsName(name: string): Uint8Array {
-  if (name === '') {
+  if (name === "") {
     return new Uint8Array([0]);
   }
-  const labels = name.split('.');
-  const output = new Uint8Array(
-    labels.reduce((length, label) => length + label.length + 1, 1),
-  );
+  const labels = name.split(".");
+  const output = new Uint8Array(labels.reduce((length, label) => length + label.length + 1, 1));
   let offset = 0;
   for (const label of labels) {
     output[offset] = label.length;
@@ -524,13 +476,13 @@ function encodeDnsName(name: string): Uint8Array {
 }
 
 async function readResponseBytes(response: Response): Promise<ArrayBuffer> {
-  const declaredLength = response.headers.get('content-length');
+  const declaredLength = response.headers.get("content-length");
   if (
     declaredLength !== null &&
     /^\d+$/.test(declaredLength) &&
     Number(declaredLength) > MAX_RESPONSE_BYTES
   ) {
-    throw new DnsResolutionError('DNS resolver response exceeded size limit');
+    throw new DnsResolutionError("DNS resolver response exceeded size limit");
   }
   if (response.body === null) {
     return new ArrayBuffer(0);
@@ -542,20 +494,18 @@ async function readResponseBytes(response: Response): Promise<ArrayBuffer> {
   try {
     for (;;) {
       const result: unknown = await reader.read();
-      if (!isRecord(result) || typeof result.done !== 'boolean') {
-        throw new DnsResolutionError('DNS resolver response could not be read');
+      if (!isRecord(result) || typeof result.done !== "boolean") {
+        throw new DnsResolutionError("DNS resolver response could not be read");
       }
       if (result.done) {
         break;
       }
       if (!isUint8Array(result.value)) {
-        throw new DnsResolutionError('DNS resolver response could not be read');
+        throw new DnsResolutionError("DNS resolver response could not be read");
       }
       total += result.value.byteLength;
       if (total > MAX_RESPONSE_BYTES) {
-        throw new DnsResolutionError(
-          'DNS resolver response exceeded size limit',
-        );
+        throw new DnsResolutionError("DNS resolver response exceeded size limit");
       }
       chunks.push(result.value);
     }
@@ -577,88 +527,84 @@ function parseDohJson(value: string): DohJsonMessage {
   try {
     parsed = JSON.parse(value) as unknown;
   } catch {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
   if (!isRecord(parsed) || !isNumber(parsed.Status)) {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
 
   return {
     Status: parsed.Status,
-    ...optionalBoolean(parsed, 'TC'),
-    ...optionalBoolean(parsed, 'RD'),
-    ...optionalBoolean(parsed, 'RA'),
-    ...optionalBoolean(parsed, 'AD'),
-    ...optionalBoolean(parsed, 'CD'),
+    ...optionalBoolean(parsed, "TC"),
+    ...optionalBoolean(parsed, "RD"),
+    ...optionalBoolean(parsed, "RA"),
+    ...optionalBoolean(parsed, "AD"),
+    ...optionalBoolean(parsed, "CD"),
     ...optionalQuestions(parsed),
-    ...optionalRecords(parsed, 'Answer'),
-    ...optionalRecords(parsed, 'Authority'),
-    ...optionalRecords(parsed, 'Additional'),
-    ...optionalString(parsed, 'Comment'),
+    ...optionalRecords(parsed, "Answer"),
+    ...optionalRecords(parsed, "Authority"),
+    ...optionalRecords(parsed, "Additional"),
+    ...optionalString(parsed, "Comment"),
   };
 }
 
 function optionalBoolean(
   value: Record<string, unknown>,
-  key: 'TC' | 'RD' | 'RA' | 'AD' | 'CD',
-): Partial<Pick<DohJsonMessage, 'TC' | 'RD' | 'RA' | 'AD' | 'CD'>> {
+  key: "TC" | "RD" | "RA" | "AD" | "CD",
+): Partial<Pick<DohJsonMessage, "TC" | "RD" | "RA" | "AD" | "CD">> {
   const field = value[key];
   if (field === undefined) {
     return {};
   }
-  if (typeof field !== 'boolean') {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+  if (typeof field !== "boolean") {
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
   return { [key]: field };
 }
 
 function optionalQuestions(
   value: Record<string, unknown>,
-): Partial<Pick<DohJsonMessage, 'Question'>> {
+): Partial<Pick<DohJsonMessage, "Question">> {
   if (value.Question === undefined) {
     return {};
   }
   if (!Array.isArray(value.Question)) {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
   return { Question: value.Question.map(parseQuestion) };
 }
 
 function optionalRecords(
   value: Record<string, unknown>,
-  key: 'Answer' | 'Authority' | 'Additional',
-): Partial<Pick<DohJsonMessage, 'Answer' | 'Authority' | 'Additional'>> {
+  key: "Answer" | "Authority" | "Additional",
+): Partial<Pick<DohJsonMessage, "Answer" | "Authority" | "Additional">> {
   const field = value[key];
   if (field === undefined) {
     return {};
   }
   if (!Array.isArray(field)) {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
   return { [key]: field.map(parseRecord) };
 }
 
 function optionalString(
   value: Record<string, unknown>,
-  key: 'Comment',
-): Partial<Pick<DohJsonMessage, 'Comment'>> {
+  key: "Comment",
+): Partial<Pick<DohJsonMessage, "Comment">> {
   const field = value[key];
   if (field === undefined) {
     return {};
   }
-  if (typeof field !== 'string') {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+  if (typeof field !== "string") {
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
   return { [key]: field };
 }
 
 function parseQuestion(value: unknown): DohJsonQuestion {
-  if (
-    !isRecord(value) ||
-    typeof value.name !== 'string' ||
-    !isNumber(value.type)
-  ) {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+  if (!isRecord(value) || typeof value.name !== "string" || !isNumber(value.type)) {
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
   return { name: value.name, type: value.type };
 }
@@ -666,12 +612,12 @@ function parseQuestion(value: unknown): DohJsonQuestion {
 function parseRecord(value: unknown): DohJsonRecord {
   if (
     !isRecord(value) ||
-    typeof value.name !== 'string' ||
+    typeof value.name !== "string" ||
     !isNumber(value.type) ||
     !isNumber(value.TTL) ||
-    typeof value.data !== 'string'
+    typeof value.data !== "string"
   ) {
-    throw new DnsResolutionError('DNS resolver returned invalid JSON');
+    throw new DnsResolutionError("DNS resolver returned invalid JSON");
   }
   return {
     name: value.name,
@@ -696,11 +642,11 @@ function isRetryable(error: unknown): boolean {
 }
 
 function isNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {

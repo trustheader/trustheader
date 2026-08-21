@@ -1,4 +1,4 @@
-import { canonicalExportPeriod, validateExportSchedule } from './cadence';
+import { canonicalExportPeriod, validateExportSchedule } from "./cadence";
 import type {
   DownloadableExportArtifact,
   ExportArtifactStore,
@@ -9,8 +9,8 @@ import type {
   ExportRunCursor,
   ExportPeriod,
   StoredExportArtifact,
-} from './types';
-import type { ExportArtifactRow, ExportRunState } from '../../shared/types';
+} from "./types";
+import type { ExportArtifactRow, ExportRunState } from "../../shared/types";
 
 const DEFAULT_CLAIM_TIMEOUT_MS = 15 * 60 * 1_000;
 const MAX_FAILURE_DETAIL_LENGTH = 2_000;
@@ -32,9 +32,7 @@ export interface ExportPersistenceDatabase {
   ): Promise<readonly (readonly Record<string, unknown>[])[]>;
 }
 
-export function createD1ExportPersistenceDatabase(
-  database: D1Database,
-): ExportPersistenceDatabase {
+export function createD1ExportPersistenceDatabase(database: D1Database): ExportPersistenceDatabase {
   return {
     async all(query) {
       const result = await database
@@ -51,23 +49,15 @@ export function createD1ExportPersistenceDatabase(
     },
     async batch(queries) {
       const results = await database.batch(
-        queries.map((query) =>
-          database.prepare(query.sql).bind(...query.params),
-        ),
+        queries.map((query) => database.prepare(query.sql).bind(...query.params)),
       );
-      return results.map(
-        (result) => result.results as Record<string, unknown>[],
-      );
+      return results.map((result) => result.results as Record<string, unknown>[]);
     },
   };
 }
 
-export interface ScheduledExportRepository
-  extends ExportScheduleStore, ExportArtifactStore {
-  getSchedule(
-    tenantId: string,
-    scheduleId: string,
-  ): Promise<ExportSchedule | null>;
+export interface ScheduledExportRepository extends ExportScheduleStore, ExportArtifactStore {
+  getSchedule(tenantId: string, scheduleId: string): Promise<ExportSchedule | null>;
   createSchedule(
     tenantId: string,
     schedule: ExportSchedule,
@@ -100,7 +90,7 @@ export function createD1ScheduledExportRepository(
     claimTimeoutMs < 1_000 ||
     claimTimeoutMs > 24 * 60 * 60 * 1_000
   ) {
-    throw new Error('export claim timeout is invalid');
+    throw new Error("export claim timeout is invalid");
   }
   const now = options.now ?? (() => new Date());
 
@@ -111,7 +101,7 @@ export function createD1ScheduledExportRepository(
       const after =
         page?.after === undefined
           ? undefined
-          : requiredIdentifier(page.after, 'export schedule cursor');
+          : requiredIdentifier(page.after, "export schedule cursor");
       const rows = await database.all({
         sql:
           after === undefined
@@ -144,12 +134,10 @@ export function createD1ScheduledExportRepository(
 
     async claimPeriod(tenantId, scheduleId, periodKey, claimedAt) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const period = periodFromKey(periodKey);
-      const claimedDate = validTimestamp(claimedAt, 'export claimedAt');
-      const staleBefore = new Date(
-        Date.parse(claimedDate) - claimTimeoutMs,
-      ).toISOString();
+      const claimedDate = validTimestamp(claimedAt, "export claimedAt");
+      const staleBefore = new Date(Date.parse(claimedDate) - claimTimeoutMs).toISOString();
 
       const scheduleRow = await database.first({
         sql: `
@@ -159,8 +147,8 @@ export function createD1ScheduledExportRepository(
         `,
         params: [tenant, schedule],
       });
-      if (scheduleRow === null) throw new Error('export schedule not found');
-      assertTenantRow(scheduleRow, tenant, 'export schedule claim');
+      if (scheduleRow === null) throw new Error("export schedule not found");
+      assertTenantRow(scheduleRow, tenant, "export schedule claim");
 
       const claimed = await database.first({
         sql: `
@@ -183,19 +171,11 @@ export function createD1ScheduledExportRepository(
              )
           RETURNING tenant_id, schedule_id, period_key, state
         `,
-        params: [
-          tenant,
-          schedule,
-          period.key,
-          period.start,
-          period.end,
-          claimedDate,
-          staleBefore,
-        ],
+        params: [tenant, schedule, period.key, period.start, period.end, claimedDate, staleBefore],
       });
       if (claimed !== null) {
-        assertTenantRow(claimed, tenant, 'export run claim');
-        return { state: 'claimed' as const };
+        assertTenantRow(claimed, tenant, "export run claim");
+        return { state: "claimed" as const };
       }
 
       const existing = await database.first({
@@ -207,38 +187,30 @@ export function createD1ScheduledExportRepository(
         params: [tenant, schedule, period.key],
       });
       if (existing === null) {
-        throw new Error('export period claim was not persisted');
+        throw new Error("export period claim was not persisted");
       }
-      assertTenantRow(existing, tenant, 'export run claim result');
-      if (existing.state === 'completed') {
-        return { state: 'already-completed' as const };
+      assertTenantRow(existing, tenant, "export run claim result");
+      if (existing.state === "completed") {
+        return { state: "already-completed" as const };
       }
-      if (existing.state === 'running') {
-        return { state: 'already-running' as const };
+      if (existing.state === "running") {
+        return { state: "already-running" as const };
       }
-      throw new Error('export run returned an invalid claim state');
+      throw new Error("export run returned an invalid claim state");
     },
 
-    async completePeriod(
-      tenantId,
-      scheduleId,
-      periodKey,
-      artifacts,
-      completedAt,
-    ) {
+    async completePeriod(tenantId, scheduleId, periodKey, artifacts, completedAt) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const period = periodFromKey(periodKey);
-      const completed = validTimestamp(completedAt, 'export completedAt');
+      const completed = validTimestamp(completedAt, "export completedAt");
       for (const artifact of artifacts) {
         if (
           artifact.tenantId !== tenant ||
           artifact.scheduleId !== schedule ||
           artifact.periodKey !== period.key
         ) {
-          throw new Error(
-            'export artifact crossed its tenant or period boundary',
-          );
+          throw new Error("export artifact crossed its tenant or period boundary");
         }
       }
       const results = await database.batch([
@@ -271,23 +243,21 @@ export function createD1ScheduledExportRepository(
       ]);
       const transitioned = results[0]?.[0];
       if (transitioned === undefined) {
-        throw new Error(
-          'export completion did not transition a running period',
-        );
+        throw new Error("export completion did not transition a running period");
       }
-      assertTenantRow(transitioned, tenant, 'export completion');
+      assertTenantRow(transitioned, tenant, "export completion");
       const updatedSchedule = results[1]?.[0];
       if (updatedSchedule === undefined) {
-        throw new Error('export completion did not update its schedule');
+        throw new Error("export completion did not update its schedule");
       }
-      assertTenantRow(updatedSchedule, tenant, 'export completion schedule');
+      assertTenantRow(updatedSchedule, tenant, "export completion schedule");
     },
 
     async failPeriod(tenantId, scheduleId, periodKey, failedAt, detail) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const period = periodFromKey(periodKey);
-      const failed = validTimestamp(failedAt, 'export failedAt');
+      const failed = validTimestamp(failedAt, "export failedAt");
       const transitioned = await database.first({
         sql: `
           UPDATE export_run
@@ -300,22 +270,16 @@ export function createD1ScheduledExportRepository(
         params: [tenant, schedule, period.key, failed, boundedDetail(detail)],
       });
       if (transitioned === null) {
-        throw new Error('export failure did not transition a running period');
+        throw new Error("export failure did not transition a running period");
       }
-      assertTenantRow(transitioned, tenant, 'export failure');
+      assertTenantRow(transitioned, tenant, "export failure");
     },
 
-    async recordDeliveryFailure(
-      tenantId,
-      scheduleId,
-      periodKey,
-      failedAt,
-      detail,
-    ) {
+    async recordDeliveryFailure(tenantId, scheduleId, periodKey, failedAt, detail) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const period = periodFromKey(periodKey);
-      const failed = validTimestamp(failedAt, 'export delivery failedAt');
+      const failed = validTimestamp(failedAt, "export delivery failedAt");
       const updated = await database.first({
         sql: `
           UPDATE export_run
@@ -336,11 +300,9 @@ export function createD1ScheduledExportRepository(
         ],
       });
       if (updated === null) {
-        throw new Error(
-          'export delivery failure did not update a completed period',
-        );
+        throw new Error("export delivery failure did not update a completed period");
       }
-      assertTenantRow(updated, tenant, 'export delivery failure');
+      assertTenantRow(updated, tenant, "export delivery failure");
     },
   };
 
@@ -348,18 +310,10 @@ export function createD1ScheduledExportRepository(
     async put(tenantId, descriptor, body) {
       const tenant = requiredTenant(tenantId);
       if (descriptor.tenantId !== tenant) {
-        throw new Error(
-          'export artifact descriptor crossed its tenant boundary',
-        );
+        throw new Error("export artifact descriptor crossed its tenant boundary");
       }
-      const scheduleId = requiredIdentifier(
-        descriptor.scheduleId,
-        'export schedule ID',
-      );
-      const createdAt = validTimestamp(
-        descriptor.createdAt,
-        'export artifact createdAt',
-      );
+      const scheduleId = requiredIdentifier(descriptor.scheduleId, "export schedule ID");
+      const createdAt = validTimestamp(descriptor.createdAt, "export artifact createdAt");
       const period = periodFromKey(descriptor.periodKey);
       const normalizedDescriptor = {
         ...descriptor,
@@ -414,7 +368,7 @@ export function createD1ScheduledExportRepository(
           ],
         });
         if (row === null) {
-          throw new Error('export artifact metadata was not stored');
+          throw new Error("export artifact metadata was not stored");
         }
       } catch (error) {
         try {
@@ -430,7 +384,7 @@ export function createD1ScheduledExportRepository(
 
     async get(tenantId, artifactId) {
       const tenant = requiredTenant(tenantId);
-      const id = requiredIdentifier(artifactId, 'export artifact ID');
+      const id = requiredIdentifier(artifactId, "export artifact ID");
       const row = await database.first({
         sql: `
           SELECT tenant_id, artifact_id, schedule_id, period_key, kind, r2_key,
@@ -442,8 +396,8 @@ export function createD1ScheduledExportRepository(
       });
       if (row === null) return null;
       const artifact = artifactFromRow(row, tenant);
-      if (typeof row.r2_key !== 'string' || row.r2_key.trim() === '') {
-        throw new Error('export artifact row has an invalid R2 key');
+      if (typeof row.r2_key !== "string" || row.r2_key.trim() === "") {
+        throw new Error("export artifact row has an invalid R2 key");
       }
       const object = await archive.get(row.r2_key);
       if (object === null) return null;
@@ -457,24 +411,17 @@ export function createD1ScheduledExportRepository(
 
     async list(tenantId, scheduleId, periodKey, page) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
-      const period =
-        periodKey === undefined ? undefined : periodFromKey(periodKey);
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
+      const period = periodKey === undefined ? undefined : periodFromKey(periodKey);
       const limit = exportListLimit(page?.limit);
       const after =
         page?.after === undefined
           ? undefined
           : {
-              createdAt: validTimestamp(
-                page.after.createdAt,
-                'export artifact cursor createdAt',
-              ),
-              artifactId: requiredIdentifier(
-                page.after.artifactId,
-                'export artifact cursor ID',
-              ),
+              createdAt: validTimestamp(page.after.createdAt, "export artifact cursor createdAt"),
+              artifactId: requiredIdentifier(page.after.artifactId, "export artifact cursor ID"),
             };
-      const predicates = ['tenant_id = ?1', 'schedule_id = ?2'];
+      const predicates = ["tenant_id = ?1", "schedule_id = ?2"];
       const params: unknown[] = [tenant, schedule];
       if (period !== undefined) {
         params.push(period.key);
@@ -495,7 +442,7 @@ export function createD1ScheduledExportRepository(
           SELECT tenant_id, artifact_id, schedule_id, period_key, kind,
                  r2_key, filename, content_type, byte_length, created_at
           FROM export_artifact
-          WHERE ${predicates.join(' AND ')}
+          WHERE ${predicates.join(" AND ")}
           ORDER BY created_at DESC, artifact_id DESC
           LIMIT ?${String(params.length)}
         `,
@@ -511,7 +458,7 @@ export function createD1ScheduledExportRepository(
 
     async getSchedule(tenantId, scheduleId) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const row = await database.first({
         sql: `
           SELECT
@@ -530,7 +477,7 @@ export function createD1ScheduledExportRepository(
     async createSchedule(tenantId, schedule, createdAt = now().toISOString()) {
       const tenant = requiredTenant(tenantId);
       const validated = validateScheduleForTenant(schedule, tenant);
-      const created = validTimestamp(createdAt, 'export createdAt');
+      const created = validTimestamp(createdAt, "export createdAt");
       const row = await database.first({
         sql: `
           INSERT INTO export_schedule (
@@ -549,14 +496,14 @@ export function createD1ScheduledExportRepository(
         `,
         params: scheduleParams(tenant, validated, created),
       });
-      if (row === null) throw new Error('export schedule was not stored');
+      if (row === null) throw new Error("export schedule was not stored");
       return scheduleFromRow(row, tenant);
     },
 
     async replaceSchedule(tenantId, schedule, updatedAt = now().toISOString()) {
       const tenant = requiredTenant(tenantId);
       const validated = validateScheduleForTenant(schedule, tenant);
-      const updated = validTimestamp(updatedAt, 'export updatedAt');
+      const updated = validTimestamp(updatedAt, "export updatedAt");
       const row = await database.first({
         sql: `
           UPDATE export_schedule
@@ -578,7 +525,7 @@ export function createD1ScheduledExportRepository(
 
     async removeSchedule(tenantId, scheduleId) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const row = await database.first({
         sql: `
           DELETE FROM export_schedule
@@ -592,16 +539,13 @@ export function createD1ScheduledExportRepository(
 
     async listRuns(tenantId, scheduleId, page) {
       const tenant = requiredTenant(tenantId);
-      const schedule = requiredIdentifier(scheduleId, 'export schedule ID');
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const limit = exportListLimit(page?.limit);
       const after =
         page?.after === undefined
           ? undefined
           : {
-              periodEnd: validTimestamp(
-                page.after.periodEnd,
-                'export run cursor periodEnd',
-              ),
+              periodEnd: validTimestamp(page.after.periodEnd, "export run cursor periodEnd"),
               periodKey: periodFromKey(page.after.periodKey).key,
             };
       const rows = await database.all({
@@ -643,14 +587,12 @@ function scheduleParams(
     tenant,
     schedule.scheduleId,
     schedule.scope.kind,
-    schedule.scope.kind === 'policy-domain'
-      ? schedule.scope.policyDomain
-      : null,
+    schedule.scope.kind === "policy-domain" ? schedule.scope.policyDomain : null,
     schedule.cadence.unit,
     schedule.cadence.interval,
     schedule.cadence.atUtc,
-    schedule.cadence.unit === 'week' ? schedule.cadence.weekday : null,
-    schedule.cadence.unit === 'month' ? schedule.cadence.dayOfMonth : null,
+    schedule.cadence.unit === "week" ? schedule.cadence.weekday : null,
+    schedule.cadence.unit === "month" ? schedule.cadence.dayOfMonth : null,
     schedule.anchorAt,
     schedule.enabled ? 1 : 0,
     schedule.lastCompletedPeriodEnd,
@@ -668,14 +610,12 @@ function replaceScheduleParams(
     tenant,
     schedule.scheduleId,
     schedule.scope.kind,
-    schedule.scope.kind === 'policy-domain'
-      ? schedule.scope.policyDomain
-      : null,
+    schedule.scope.kind === "policy-domain" ? schedule.scope.policyDomain : null,
     schedule.cadence.unit,
     schedule.cadence.interval,
     schedule.cadence.atUtc,
-    schedule.cadence.unit === 'week' ? schedule.cadence.weekday : null,
-    schedule.cadence.unit === 'month' ? schedule.cadence.dayOfMonth : null,
+    schedule.cadence.unit === "week" ? schedule.cadence.weekday : null,
+    schedule.cadence.unit === "month" ? schedule.cadence.dayOfMonth : null,
     schedule.anchorAt,
     schedule.enabled ? 1 : 0,
     schedule.emailChannelId,
@@ -683,22 +623,16 @@ function replaceScheduleParams(
   ];
 }
 
-function validateScheduleForTenant(
-  schedule: ExportSchedule,
-  tenant: string,
-): ExportSchedule {
+function validateScheduleForTenant(schedule: ExportSchedule, tenant: string): ExportSchedule {
   const validated = validateExportSchedule(schedule);
   if (validated.tenantId !== tenant) {
-    throw new Error('export schedule crossed its tenant boundary');
+    throw new Error("export schedule crossed its tenant boundary");
   }
   return validated;
 }
 
-function scheduleFromRow(
-  row: Record<string, unknown>,
-  tenant: string,
-): ExportSchedule {
-  assertTenantRow(row, tenant, 'export schedule');
+function scheduleFromRow(row: Record<string, unknown>, tenant: string): ExportSchedule {
+  assertTenantRow(row, tenant, "export schedule");
   const scheduleId = row.schedule_id;
   const scopeKind = row.scope_kind;
   const policyDomain = row.policy_domain;
@@ -712,51 +646,48 @@ function scheduleFromRow(
   const lastCompletedPeriodEnd = row.last_completed_period_end;
   const emailChannelId = row.email_channel_id;
   if (
-    typeof scheduleId !== 'string' ||
-    (scopeKind !== 'all-domains' && scopeKind !== 'policy-domain') ||
-    (typeof policyDomain !== 'string' && policyDomain !== null) ||
-    (cadenceUnit !== 'day' &&
-      cadenceUnit !== 'week' &&
-      cadenceUnit !== 'month') ||
-    typeof cadenceInterval !== 'number' ||
-    typeof atUtc !== 'string' ||
-    (weekday !== null && typeof weekday !== 'number') ||
-    (dayOfMonth !== null && typeof dayOfMonth !== 'number') ||
-    typeof anchorAt !== 'string' ||
+    typeof scheduleId !== "string" ||
+    (scopeKind !== "all-domains" && scopeKind !== "policy-domain") ||
+    (typeof policyDomain !== "string" && policyDomain !== null) ||
+    (cadenceUnit !== "day" && cadenceUnit !== "week" && cadenceUnit !== "month") ||
+    typeof cadenceInterval !== "number" ||
+    typeof atUtc !== "string" ||
+    (weekday !== null && typeof weekday !== "number") ||
+    (dayOfMonth !== null && typeof dayOfMonth !== "number") ||
+    typeof anchorAt !== "string" ||
     (enabled !== 0 && enabled !== 1) ||
-    (lastCompletedPeriodEnd !== null &&
-      typeof lastCompletedPeriodEnd !== 'string') ||
+    (lastCompletedPeriodEnd !== null && typeof lastCompletedPeriodEnd !== "string") ||
     (emailChannelId !== null &&
-      (typeof emailChannelId !== 'string' || !CHANNEL_ID.test(emailChannelId)))
+      (typeof emailChannelId !== "string" || !CHANNEL_ID.test(emailChannelId)))
   ) {
-    throw new Error('export schedule row is invalid');
+    throw new Error("export schedule row is invalid");
   }
-  const scope: ExportSchedule['scope'] =
-    scopeKind === 'all-domains'
-      ? { kind: 'all-domains' }
-      : typeof policyDomain === 'string'
-        ? { kind: 'policy-domain', policyDomain }
+  const scope: ExportSchedule["scope"] =
+    scopeKind === "all-domains"
+      ? { kind: "all-domains" }
+      : typeof policyDomain === "string"
+        ? { kind: "policy-domain", policyDomain }
         : invalidScheduleRow();
-  let cadence: ExportSchedule['cadence'];
-  if (cadenceUnit === 'day') {
+  let cadence: ExportSchedule["cadence"];
+  if (cadenceUnit === "day") {
     if (weekday !== null || dayOfMonth !== null) invalidScheduleRow();
-    cadence = { unit: 'day', interval: cadenceInterval, atUtc };
-  } else if (cadenceUnit === 'week') {
-    if (typeof weekday !== 'number' || dayOfMonth !== null) {
+    cadence = { unit: "day", interval: cadenceInterval, atUtc };
+  } else if (cadenceUnit === "week") {
+    if (typeof weekday !== "number" || dayOfMonth !== null) {
       invalidScheduleRow();
     }
     cadence = {
-      unit: 'week',
+      unit: "week",
       interval: cadenceInterval,
       atUtc,
       weekday,
     };
   } else {
-    if (weekday !== null || typeof dayOfMonth !== 'number') {
+    if (weekday !== null || typeof dayOfMonth !== "number") {
       invalidScheduleRow();
     }
     cadence = {
-      unit: 'month',
+      unit: "month",
       interval: cadenceInterval,
       atUtc,
       dayOfMonth,
@@ -775,23 +706,23 @@ function scheduleFromRow(
 }
 
 function invalidScheduleRow(): never {
-  throw new Error('export schedule row is invalid');
+  throw new Error("export schedule row is invalid");
 }
 
 function runFromRow(row: Record<string, unknown>, tenant: string): ExportRun {
-  assertTenantRow(row, tenant, 'export run');
+  assertTenantRow(row, tenant, "export run");
   if (
-    typeof row.schedule_id !== 'string' ||
-    typeof row.period_key !== 'string' ||
-    typeof row.period_start !== 'string' ||
-    typeof row.period_end !== 'string' ||
+    typeof row.schedule_id !== "string" ||
+    typeof row.period_key !== "string" ||
+    typeof row.period_start !== "string" ||
+    typeof row.period_end !== "string" ||
     !isRunState(row.state) ||
-    typeof row.claimed_at !== 'string' ||
-    (row.completed_at !== null && typeof row.completed_at !== 'string') ||
-    (row.failed_at !== null && typeof row.failed_at !== 'string') ||
-    (row.failure_detail !== null && typeof row.failure_detail !== 'string')
+    typeof row.claimed_at !== "string" ||
+    (row.completed_at !== null && typeof row.completed_at !== "string") ||
+    (row.failed_at !== null && typeof row.failed_at !== "string") ||
+    (row.failure_detail !== null && typeof row.failure_detail !== "string")
   ) {
-    throw new Error('export run row is invalid');
+    throw new Error("export run row is invalid");
   }
   return {
     tenantId: tenant,
@@ -807,26 +738,22 @@ function runFromRow(row: Record<string, unknown>, tenant: string): ExportRun {
   };
 }
 
-function artifactFromRow(
-  row: Record<string, unknown>,
-  tenant: string,
-): StoredExportArtifact {
-  assertTenantRow(row, tenant, 'export artifact');
+function artifactFromRow(row: Record<string, unknown>, tenant: string): StoredExportArtifact {
+  assertTenantRow(row, tenant, "export artifact");
   const artifactRow = row as unknown as ExportArtifactRow;
   if (
-    typeof artifactRow.artifact_id !== 'string' ||
-    typeof artifactRow.schedule_id !== 'string' ||
-    typeof artifactRow.period_key !== 'string' ||
+    typeof artifactRow.artifact_id !== "string" ||
+    typeof artifactRow.schedule_id !== "string" ||
+    typeof artifactRow.period_key !== "string" ||
     !isArtifactKind(artifactRow.kind) ||
-    typeof artifactRow.r2_key !== 'string' ||
-    typeof artifactRow.filename !== 'string' ||
-    typeof artifactRow.content_type !== 'string' ||
+    typeof artifactRow.r2_key !== "string" ||
+    typeof artifactRow.filename !== "string" ||
+    typeof artifactRow.content_type !== "string" ||
     (artifactRow.byte_length !== null &&
-      (!Number.isSafeInteger(artifactRow.byte_length) ||
-        artifactRow.byte_length < 0)) ||
-    typeof artifactRow.created_at !== 'string'
+      (!Number.isSafeInteger(artifactRow.byte_length) || artifactRow.byte_length < 0)) ||
+    typeof artifactRow.created_at !== "string"
   ) {
-    throw new Error('export artifact row is invalid');
+    throw new Error("export artifact row is invalid");
   }
   return {
     artifactId: artifactRow.artifact_id,
@@ -842,17 +769,16 @@ function artifactFromRow(
 }
 
 function periodFromKey(value: string): ExportPeriod {
-  if (typeof value !== 'string')
-    throw new Error('export period key is invalid');
-  const [start, end, extra] = value.split('/');
+  if (typeof value !== "string") throw new Error("export period key is invalid");
+  const [start, end, extra] = value.split("/");
   if (extra !== undefined || start === undefined || end === undefined) {
-    throw new Error('export period key is invalid');
+    throw new Error("export period key is invalid");
   }
   return canonicalExportPeriod({ key: value, start, end });
 }
 
 function requiredTenant(value: string): string {
-  return requiredIdentifier(value, 'tenant ID');
+  return requiredIdentifier(value, "tenant ID");
 }
 
 function requiredIdentifier(value: string, label: string): string {
@@ -866,7 +792,7 @@ function requiredIdentifier(value: string, label: string): string {
 function exportListLimit(value: number | undefined): number {
   const limit = value ?? DEFAULT_EXPORT_LIST_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1_000) {
-    throw new Error('export list limit is invalid');
+    throw new Error("export list limit is invalid");
   }
   return limit;
 }
@@ -879,12 +805,12 @@ function assertR2CustomMetadataSize(metadata: Record<string, string>): void {
     0,
   );
   if (byteLength > MAX_R2_CUSTOM_METADATA_BYTES) {
-    throw new Error('export artifact custom metadata exceeds the R2 limit');
+    throw new Error("export artifact custom metadata exceeds the R2 limit");
   }
 }
 
 function validTimestamp(value: string, label: string): string {
-  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
     throw new Error(`${label} is invalid`);
   }
   return new Date(Date.parse(value)).toISOString();
@@ -892,33 +818,22 @@ function validTimestamp(value: string, label: string): string {
 
 function boundedDetail(value: string): string {
   const detail = value.trim();
-  if (detail === '') return 'Scheduled export failed.';
+  if (detail === "") return "Scheduled export failed.";
   return detail.slice(0, MAX_FAILURE_DETAIL_LENGTH);
 }
 
-function assertTenantRow(
-  row: Record<string, unknown>,
-  tenant: string,
-  context: string,
-): void {
+function assertTenantRow(row: Record<string, unknown>, tenant: string, context: string): void {
   if (row.tenant_id !== tenant) {
     throw new Error(`${context} crossed its tenant boundary`);
   }
 }
 
 function isRunState(value: unknown): value is ExportRunState {
-  return value === 'running' || value === 'completed' || value === 'failed';
+  return value === "running" || value === "completed" || value === "failed";
 }
 
-function isArtifactKind(
-  value: unknown,
-): value is 'technical' | 'stakeholder' | 'csv' | 'json' {
-  return (
-    value === 'technical' ||
-    value === 'stakeholder' ||
-    value === 'csv' ||
-    value === 'json'
-  );
+function isArtifactKind(value: unknown): value is "technical" | "stakeholder" | "csv" | "json" {
+  return value === "technical" || value === "stakeholder" || value === "csv" || value === "json";
 }
 
 async function stableArtifactId(
@@ -932,10 +847,8 @@ async function stableArtifactId(
   const input = new TextEncoder().encode(
     `${descriptor.tenantId}\u0000${descriptor.scheduleId}\u0000${descriptor.periodKey}\u0000${descriptor.kind}`,
   );
-  const digest = await crypto.subtle.digest('SHA-256', input);
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function artifactKey(
@@ -948,10 +861,10 @@ function artifactKey(
   artifactId: string,
 ): string {
   return [
-    'exports',
+    "exports",
     encodeURIComponent(descriptor.tenantId),
     encodeURIComponent(descriptor.scheduleId),
     encodeURIComponent(descriptor.periodKey),
     `${descriptor.kind}-${artifactId}`,
-  ].join('/');
+  ].join("/");
 }

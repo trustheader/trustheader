@@ -15,9 +15,7 @@ export interface DkimSelectorDatabase {
   all(query: DkimSelectorQuery): Promise<readonly DkimSelectorObservationRow[]>;
 }
 
-export function createD1DkimSelectorDatabase(
-  database: D1Database,
-): DkimSelectorDatabase {
+export function createD1DkimSelectorDatabase(database: D1Database): DkimSelectorDatabase {
   return {
     async all(query: DkimSelectorQuery) {
       const result = await database
@@ -43,9 +41,9 @@ export async function listDkimSelectorObservations(
   domain: string,
 ): Promise<readonly DkimSelectorObservation[]> {
   const requiredTenantId = tenantId.trim();
-  const normalizedDomain = domain.trim().replace(/\.$/, '').toLowerCase();
-  if (requiredTenantId === '' || normalizedDomain === '') {
-    throw new Error('DKIM selector lookup scope is invalid.');
+  const normalizedDomain = domain.trim().replace(/\.$/, "").toLowerCase();
+  if (requiredTenantId === "" || normalizedDomain === "") {
+    throw new Error("DKIM selector lookup scope is invalid.");
   }
 
   const rows = await database.all({

@@ -4,11 +4,11 @@ import {
   type CryptoKey,
   type JWTPayload,
   type JWTVerifyGetKey,
-} from 'jose';
+} from "jose";
 
-export const accessJwtHeader = 'cf-access-jwt-assertion';
+export const accessJwtHeader = "cf-access-jwt-assertion";
 
-export type SecretStoreBinding = Pick<SecretsStoreSecret, 'get'>;
+export type SecretStoreBinding = Pick<SecretsStoreSecret, "get">;
 
 export interface AccessEnvironment {
   ACCESS_TEAM_DOMAIN?: string;
@@ -43,27 +43,26 @@ export interface AccessVerificationOptions {
 
 export class AccessConfigurationError extends Error {
   constructor() {
-    super('Access configuration is missing or invalid');
-    this.name = 'AccessConfigurationError';
+    super("Access configuration is missing or invalid");
+    this.name = "AccessConfigurationError";
   }
 }
 
 export class AccessTokenMissingError extends Error {
   constructor() {
-    super('Access token is missing');
-    this.name = 'AccessTokenMissingError';
+    super("Access token is missing");
+    this.name = "AccessTokenMissingError";
   }
 }
 
 export class AccessTokenInvalidError extends Error {
   constructor() {
-    super('Access token is invalid');
-    this.name = 'AccessTokenInvalidError';
+    super("Access token is invalid");
+    this.name = "AccessTokenInvalidError";
   }
 }
 
-const placeholderPattern =
-  /(?:example\.invalid|replace(?:-at-deploy)?|placeholder|<[^>]+>)/i;
+const placeholderPattern = /(?:example\.invalid|replace(?:-at-deploy)?|placeholder|<[^>]+>)/i;
 const audiencePattern = /^[A-Za-z0-9_-]{32,128}$/;
 const allZeroAudiencePattern = /^0+$/;
 
@@ -84,14 +83,8 @@ export async function resolveAccessEnvironment(
 ): Promise<ResolvedAccessEnvironment> {
   try {
     const [teamDomain, audience] = await Promise.all([
-      resolveStoreFirstSecret(
-        env.ACCESS_TEAM_DOMAIN_STORE,
-        env.ACCESS_TEAM_DOMAIN,
-      ),
-      resolveStoreFirstSecret(
-        env.ACCESS_POLICY_AUD_STORE,
-        env.ACCESS_POLICY_AUD,
-      ),
+      resolveStoreFirstSecret(env.ACCESS_TEAM_DOMAIN_STORE, env.ACCESS_TEAM_DOMAIN),
+      resolveStoreFirstSecret(env.ACCESS_POLICY_AUD_STORE, env.ACCESS_POLICY_AUD),
     ]);
     return {
       ...(teamDomain === undefined ? {} : { ACCESS_TEAM_DOMAIN: teamDomain }),
@@ -105,17 +98,15 @@ export async function resolveAccessEnvironment(
   }
 }
 
-export function accessConfigFromEnv(
-  env: ResolvedAccessEnvironment,
-): AccessConfig {
+export function accessConfigFromEnv(env: ResolvedAccessEnvironment): AccessConfig {
   const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
   const audience = env.ACCESS_POLICY_AUD?.trim();
 
   if (
     teamDomain === undefined ||
-    teamDomain === '' ||
+    teamDomain === "" ||
     audience === undefined ||
-    audience === '' ||
+    audience === "" ||
     placeholderPattern.test(teamDomain) ||
     placeholderPattern.test(audience) ||
     !audiencePattern.test(audience) ||
@@ -132,13 +123,13 @@ export function accessConfigFromEnv(
   }
 
   if (
-    teamUrl.protocol !== 'https:' ||
-    teamUrl.username !== '' ||
-    teamUrl.password !== '' ||
-    teamUrl.search !== '' ||
-    teamUrl.hash !== '' ||
-    (teamUrl.pathname !== '/' && teamUrl.pathname !== '') ||
-    !teamUrl.hostname.endsWith('.cloudflareaccess.com')
+    teamUrl.protocol !== "https:" ||
+    teamUrl.username !== "" ||
+    teamUrl.password !== "" ||
+    teamUrl.search !== "" ||
+    teamUrl.hash !== "" ||
+    (teamUrl.pathname !== "/" && teamUrl.pathname !== "") ||
+    !teamUrl.hostname.endsWith(".cloudflareaccess.com")
   ) {
     return invalidConfiguration();
   }
@@ -147,7 +138,7 @@ export function accessConfigFromEnv(
   return {
     issuer,
     audience,
-    jwksUrl: new URL('/cdn-cgi/access/certs', issuer),
+    jwksUrl: new URL("/cdn-cgi/access/certs", issuer),
   };
 }
 
@@ -173,10 +164,7 @@ export async function verifyAccessJwt(
   keyResolver: AccessKeyResolver = remoteKeyResolver(config),
 ): Promise<JWTPayload> {
   const resolveKeyById: AccessKeyResolver = (protectedHeader, flattenedJwt) => {
-    if (
-      typeof protectedHeader.kid !== 'string' ||
-      protectedHeader.kid.length === 0
-    ) {
+    if (typeof protectedHeader.kid !== "string" || protectedHeader.kid.length === 0) {
       throw new AccessTokenInvalidError();
     }
 
@@ -184,14 +172,14 @@ export async function verifyAccessJwt(
   };
 
   const { payload } = await jwtVerify(token, resolveKeyById, {
-    algorithms: ['RS256'],
+    algorithms: ["RS256"],
     audience: config.audience,
     issuer: config.issuer,
     // nbf is validated whenever it is present, but its presence is not
     // required: a service token JWT carries type, aud, exp, iss, common_name,
     // iat and an empty sub, and no nbf at all. Requiring it would reject every
     // non-identity caller while adding nothing over exp.
-    requiredClaims: ['aud', 'iss', 'exp'],
+    requiredClaims: ["aud", "iss", "exp"],
   });
   return payload;
 }
@@ -203,7 +191,7 @@ export async function authenticateAccessRequest(
 ): Promise<JWTPayload> {
   const config = accessConfigFromEnv(await resolveAccessEnvironment(env));
   const token = request.headers.get(accessJwtHeader);
-  if (token === null || token.trim() === '') {
+  if (token === null || token.trim() === "") {
     throw new AccessTokenMissingError();
   }
 

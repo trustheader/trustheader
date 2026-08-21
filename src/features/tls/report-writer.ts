@@ -1,7 +1,7 @@
-import type { ParsedTlsRptReport } from '../../ingest/parse/tlsrpt';
-import type { TlsRptParseWarning } from '../../ingest/parse/tlsrpt';
-import { MalformedInput } from '../../shared/errors';
-import type { ReportDatabase, SqlCommand } from '../../storage/report-writer';
+import type { ParsedTlsRptReport } from "../../ingest/parse/tlsrpt";
+import type { TlsRptParseWarning } from "../../ingest/parse/tlsrpt";
+import { MalformedInput } from "../../shared/errors";
+import type { ReportDatabase, SqlCommand } from "../../storage/report-writer";
 
 export interface TlsRptReportInput {
   readonly tenantId: string;
@@ -19,32 +19,32 @@ export interface TlsRptReportWriterOptions {
 }
 
 export interface StoredTlsRptReport {
-  readonly status: 'stored';
+  readonly status: "stored";
   readonly reportId: number;
   readonly policyCount: number;
   readonly failureDetailCount: number;
 }
 
 export interface DuplicateTlsRptReport {
-  readonly status: 'duplicate';
+  readonly status: "duplicate";
   readonly reportId: number;
   readonly policyCount: number;
   readonly failureDetailCount: number;
 }
 
 export interface UnmonitoredTlsRptReport {
-  readonly status: 'unmonitored';
+  readonly status: "unmonitored";
   readonly policyDomain: string;
 }
 
 export type TlsRptReportWriteResult =
-  StoredTlsRptReport | DuplicateTlsRptReport | UnmonitoredTlsRptReport;
+  | StoredTlsRptReport
+  | DuplicateTlsRptReport
+  | UnmonitoredTlsRptReport;
 
 const MAX_TLSRPT_POLICIES = 100;
 const MAX_TLSRPT_FAILURE_DETAILS = 1_000;
-const MAX_TLSRPT_SESSION_COUNT = Math.floor(
-  Number.MAX_SAFE_INTEGER / MAX_TLSRPT_FAILURE_DETAILS,
-);
+const MAX_TLSRPT_SESSION_COUNT = Math.floor(Number.MAX_SAFE_INTEGER / MAX_TLSRPT_FAILURE_DETAILS);
 
 const insertReportSql = `
   INSERT INTO report (
@@ -94,10 +94,10 @@ export async function writeTlsRptReport(
     params: [input.tenantId, fields.policyDomain],
   });
   if (monitored !== null && monitored.tenant_id !== input.tenantId) {
-    throw new Error('TLS-RPT writer lookup crossed its tenant boundary');
+    throw new Error("TLS-RPT writer lookup crossed its tenant boundary");
   }
   if (monitored?.is_active !== 1) {
-    return { status: 'unmonitored', policyDomain: fields.policyDomain };
+    return { status: "unmonitored", policyDomain: fields.policyDomain };
   }
 
   const duplicate = await findDuplicate(database, input.tenantId, fields);
@@ -132,14 +132,7 @@ export async function writeTlsRptReport(
   for (const [warningIndex, warning] of input.warnings.entries()) {
     commands.push({
       sql: insertWarningSql,
-      params: [
-        input.tenantId,
-        reportId,
-        warningIndex,
-        warning.code,
-        warning.path,
-        warning.message,
-      ],
+      params: [input.tenantId, reportId, warningIndex, warning.code, warning.path, warning.message],
     });
   }
 
@@ -186,11 +179,7 @@ export async function writeTlsRptReport(
   try {
     await database.batch(commands);
   } catch (error: unknown) {
-    const concurrentDuplicate = await findDuplicate(
-      database,
-      input.tenantId,
-      fields,
-    );
+    const concurrentDuplicate = await findDuplicate(database, input.tenantId, fields);
     if (concurrentDuplicate !== null) {
       return duplicateResult(concurrentDuplicate.id, input.report);
     }
@@ -198,7 +187,7 @@ export async function writeTlsRptReport(
   }
 
   return {
-    status: 'stored',
+    status: "stored",
     reportId,
     policyCount: input.report.policies.length,
     failureDetailCount,
@@ -211,10 +200,7 @@ function validateEvidenceInput(input: TlsRptReportInput): void {
     input.rawSize < 0 ||
     !/^[0-9a-f]{64}$/u.test(input.sha256)
   ) {
-    throw new MalformedInput(
-      'TLS-RPT evidence metadata is invalid',
-      'invalid-payload',
-    );
+    throw new MalformedInput("TLS-RPT evidence metadata is invalid", "invalid-payload");
   }
 }
 
@@ -227,13 +213,11 @@ interface RequiredReportFields {
   readonly periodEnd: number;
 }
 
-function requiredReportFields(
-  report: ParsedTlsRptReport,
-): RequiredReportFields {
+function requiredReportFields(report: ParsedTlsRptReport): RequiredReportFields {
   if (report.policies.length > MAX_TLSRPT_POLICIES) {
     throw new MalformedInput(
       `TLS-RPT report exceeds the ${String(MAX_TLSRPT_POLICIES)} policy limit`,
-      'invalid-payload',
+      "invalid-payload",
     );
   }
   let failureDetailCount = 0;
@@ -244,7 +228,7 @@ function requiredReportFields(
     if (failureDetailCount > MAX_TLSRPT_FAILURE_DETAILS) {
       throw new MalformedInput(
         `TLS-RPT report exceeds the ${String(MAX_TLSRPT_FAILURE_DETAILS)} failure-detail limit`,
-        'invalid-payload',
+        "invalid-payload",
       );
     }
     for (const failure of policy.failureDetails) {
@@ -260,15 +244,9 @@ function requiredReportFields(
     return invalidParsedReport();
   }
   const policyDomains = new Set(
-    report.policies.map(({ policy }) =>
-      policy.policyDomain?.trim().toLowerCase(),
-    ),
+    report.policies.map(({ policy }) => policy.policyDomain?.trim().toLowerCase()),
   );
-  if (
-    policyDomains.size !== 1 ||
-    policyDomains.has(undefined) ||
-    policyDomains.has('')
-  ) {
+  if (policyDomains.size !== 1 || policyDomains.has(undefined) || policyDomains.has("")) {
     return invalidParsedReport();
   }
   const policyDomain = [...policyDomains][0];
@@ -292,18 +270,16 @@ function requireBoundedSessionCount(value: number | null): void {
   if (value === null || value > MAX_TLSRPT_SESSION_COUNT) {
     throw new MalformedInput(
       `TLS-RPT session count exceeds the ${String(MAX_TLSRPT_SESSION_COUNT)} per-field limit`,
-      'invalid-payload',
+      "invalid-payload",
     );
   }
 }
 
 function requiredPolicyFields(
-  policy: ParsedTlsRptReport['policies'][number],
+  policy: ParsedTlsRptReport["policies"][number],
   policyDomain: string,
 ) {
-  const normalizedPolicyDomain = policy.policy.policyDomain
-    ?.trim()
-    .toLowerCase();
+  const normalizedPolicyDomain = policy.policy.policyDomain?.trim().toLowerCase();
   if (
     policy.policy.policyType === null ||
     normalizedPolicyDomain !== policyDomain ||
@@ -320,12 +296,10 @@ function requiredPolicyFields(
   };
 }
 
-function mxHostForStorage(
-  value: string | readonly string[] | null,
-): string | null {
+function mxHostForStorage(value: string | readonly string[] | null): string | null {
   if (value === null) return null;
-  if (typeof value === 'string') return value;
-  return value.length === 0 ? null : value.join(', ');
+  if (typeof value === "string") return value;
+  return value.length === 0 ? null : value.join(", ");
 }
 
 function epochSeconds(value: string): number {
@@ -361,12 +335,12 @@ async function findDuplicate(
   });
   if (existing === null) return null;
   if (existing.tenant_id !== tenantId) {
-    throw new Error('TLS-RPT writer lookup crossed its tenant boundary');
+    throw new Error("TLS-RPT writer lookup crossed its tenant boundary");
   }
-  if (existing.report_type !== 'tlsrpt') {
+  if (existing.report_type !== "tlsrpt") {
     throw new MalformedInput(
-      'TLS-RPT dedupe tuple is already owned by a different report type',
-      'invalid-payload',
+      "TLS-RPT dedupe tuple is already owned by a different report type",
+      "invalid-payload",
     );
   }
   return { id: existing.id };
@@ -378,12 +352,9 @@ function canonicalInstant(value: string): string {
   return new Date(timestamp).toISOString();
 }
 
-function duplicateResult(
-  reportId: number,
-  report: ParsedTlsRptReport,
-): DuplicateTlsRptReport {
+function duplicateResult(reportId: number, report: ParsedTlsRptReport): DuplicateTlsRptReport {
   return {
-    status: 'duplicate',
+    status: "duplicate",
     reportId,
     policyCount: report.policies.length,
     failureDetailCount: report.policies.reduce(
@@ -395,8 +366,8 @@ function duplicateResult(
 
 function invalidParsedReport(): never {
   throw new MalformedInput(
-    'parsed TLS-RPT report is missing or conflicts on a required storage field',
-    'invalid-payload',
+    "parsed TLS-RPT report is missing or conflicts on a required storage field",
+    "invalid-payload",
   );
 }
 

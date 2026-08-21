@@ -1,37 +1,34 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import type { SQLInputValue } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import type { TenantDatabase, TenantStatement } from '../../src/data/tenant';
+import type { TenantDatabase, TenantStatement } from "../../src/data/tenant";
 import {
   claimPendingAuthenticityReplay,
   createD1ReportAuthenticityOverrideStore,
   finishAuthenticityReplay,
-} from '../../src/storage/report-authenticity';
-import type {
-  ReportDatabase,
-  SqlCommand,
-} from '../../src/storage/report-writer';
+} from "../../src/storage/report-authenticity";
+import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
-describe('D1 report authenticity overrides', () => {
-  it('appends an include decision, effective disposition, and replay outbox atomically', async () => {
+describe("D1 report authenticity overrides", () => {
+  it("appends an include decision, effective disposition, and replay outbox atomically", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      const result = await store.apply(mutation('include'));
+      const result = await store.apply(mutation("include"));
 
       expect(result).toEqual({
-        status: 'applied',
+        status: "applied",
         replayReference: {
-          tenantId: 'default',
-          r2Key: 'raw/dmarc-aggregate/2026-08-20/report.xml',
-          reportType: 'dmarc-aggregate',
+          tenantId: "default",
+          r2Key: "raw/dmarc-aggregate/2026-08-20/report.xml",
+          reportType: "dmarc-aggregate",
         },
       });
       expect(
@@ -41,7 +38,7 @@ describe('D1 report authenticity overrides', () => {
              FROM report WHERE tenant_id = 'default' AND id = 41`,
           )
           .get(),
-      ).toEqual({ authenticity_effective_disposition: 'include' });
+      ).toEqual({ authenticity_effective_disposition: "include" });
       expect(
         fixture.sqlite
           .prepare(
@@ -49,7 +46,7 @@ describe('D1 report authenticity overrides', () => {
              WHERE tenant_id = 'default' AND report_id = 41`,
           )
           .all(),
-      ).toEqual([{ decision: 'include', actor: 'operator@example.invalid' }]);
+      ).toEqual([{ decision: "include", actor: "operator@example.invalid" }]);
       expect(
         fixture.sqlite
           .prepare(
@@ -57,21 +54,21 @@ describe('D1 report authenticity overrides', () => {
              WHERE tenant_id = 'default' AND report_id = 41`,
           )
           .get(),
-      ).toEqual({ state: 'pending', failure_detail: null });
+      ).toEqual({ state: "pending", failure_detail: null });
     } finally {
       fixture.sqlite.close();
     }
   });
 
-  it('keeps history append-only when clear restores the stored default', async () => {
+  it("keeps history append-only when clear restores the stored default", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      await store.apply(mutation('include'));
+      await store.apply(mutation("include"));
       await store.apply({
-        ...mutation('clear'),
-        overrideId: 'override-clear',
-        reason: 'Operator cleared the active authenticity override.',
+        ...mutation("clear"),
+        overrideId: "override-clear",
+        reason: "Operator cleared the active authenticity override.",
       });
 
       expect(
@@ -81,7 +78,7 @@ describe('D1 report authenticity overrides', () => {
              WHERE tenant_id = 'default' AND report_id = 41 ORDER BY at, override_id`,
           )
           .all(),
-      ).toEqual([{ decision: 'include' }, { decision: 'clear' }]);
+      ).toEqual([{ decision: "include" }, { decision: "clear" }]);
       expect(
         fixture.sqlite
           .prepare(
@@ -89,37 +86,37 @@ describe('D1 report authenticity overrides', () => {
              FROM report WHERE tenant_id = 'default' AND id = 41`,
           )
           .get(),
-      ).toEqual({ authenticity_effective_disposition: 'exclude' });
+      ).toEqual({ authenticity_effective_disposition: "exclude" });
     } finally {
       fixture.sqlite.close();
     }
   });
 
-  it('rebuilds a pending include from applied-schema detail rows and completes it', async () => {
+  it("rebuilds a pending include from applied-schema detail rows and completes it", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      await store.apply(mutation('include'));
+      await store.apply(mutation("include"));
       const reports = reportDatabase(fixture.sqlite);
 
       const claim = await claimPendingAuthenticityReplay(
         reports,
-        'default',
+        "default",
         41,
-        '2026-08-20T00:03:00.000Z',
+        "2026-08-20T00:03:00.000Z",
       );
-      expect(typeof claim?.claimToken).toBe('string');
+      expect(typeof claim?.claimToken).toBe("string");
       expect(claim?.points).toEqual([
         {
-          tenantId: 'default',
-          reportType: 'dmarc-aggregate',
-          policyDomain: 'example.invalid',
-          sourceIp: '192.0.2.41',
-          disposition: 'reject',
-          dkimEvaluated: 'pass',
-          spfEvaluated: 'fail',
-          reporterOrg: '',
-          providerKey: '',
+          tenantId: "default",
+          reportType: "dmarc-aggregate",
+          policyDomain: "example.invalid",
+          sourceIp: "192.0.2.41",
+          disposition: "reject",
+          dkimEvaluated: "pass",
+          spfEvaluated: "fail",
+          reporterOrg: "",
+          providerKey: "",
           messageCount: 41,
         },
       ]);
@@ -130,14 +127,14 @@ describe('D1 report authenticity overrides', () => {
         )
         .get();
       expect(claimedReplay).toEqual({
-        state: 'in-flight',
+        state: "in-flight",
         failure_detail: null,
         claim_token: claim?.claimToken,
       });
-      await finishAuthenticityReplay(reports, 'default', 41, {
-        state: 'completed',
-        claimToken: claim?.claimToken ?? '',
-        updatedAt: '2026-08-20T00:04:00.000Z',
+      await finishAuthenticityReplay(reports, "default", 41, {
+        state: "completed",
+        claimToken: claim?.claimToken ?? "",
+        updatedAt: "2026-08-20T00:04:00.000Z",
       });
 
       expect(
@@ -147,42 +144,42 @@ describe('D1 report authenticity overrides', () => {
              WHERE tenant_id = 'default' AND report_id = 41`,
           )
           .get(),
-      ).toEqual({ state: 'completed', failure_detail: null });
+      ).toEqual({ state: "completed", failure_detail: null });
     } finally {
       fixture.sqlite.close();
     }
   });
 
-  it('rearms a failed replay through another include override', async () => {
+  it("rearms a failed replay through another include override", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      await store.apply(mutation('include'));
+      await store.apply(mutation("include"));
       const reports = reportDatabase(fixture.sqlite);
       const claim = await claimPendingAuthenticityReplay(
         reports,
-        'default',
+        "default",
         41,
-        '2026-08-20T00:03:00.000Z',
+        "2026-08-20T00:03:00.000Z",
       );
-      await finishAuthenticityReplay(reports, 'default', 41, {
-        state: 'failed',
-        claimToken: claim?.claimToken ?? '',
-        failureDetail: 'One append-only point was written before failure.',
-        updatedAt: '2026-08-20T00:04:00.000Z',
+      await finishAuthenticityReplay(reports, "default", 41, {
+        state: "failed",
+        claimToken: claim?.claimToken ?? "",
+        failureDetail: "One append-only point was written before failure.",
+        updatedAt: "2026-08-20T00:04:00.000Z",
       });
 
       await expect(
         store.apply({
-          ...mutation('include'),
-          overrideId: 'override-include-again',
-          at: '2026-08-20T00:05:00.000Z',
+          ...mutation("include"),
+          overrideId: "override-include-again",
+          at: "2026-08-20T00:05:00.000Z",
         }),
       ).resolves.toMatchObject({
-        status: 'applied',
+        status: "applied",
         replayReference: {
-          tenantId: 'default',
-          r2Key: 'raw/dmarc-aggregate/2026-08-20/report.xml',
+          tenantId: "default",
+          r2Key: "raw/dmarc-aggregate/2026-08-20/report.xml",
         },
       });
       expect(
@@ -193,7 +190,7 @@ describe('D1 report authenticity overrides', () => {
           )
           .get(),
       ).toEqual({
-        state: 'pending',
+        state: "pending",
         failure_detail: null,
       });
     } finally {
@@ -201,26 +198,26 @@ describe('D1 report authenticity overrides', () => {
     }
   });
 
-  it('does not rearm an in-flight replay through another include override', async () => {
+  it("does not rearm an in-flight replay through another include override", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      await store.apply(mutation('include'));
+      await store.apply(mutation("include"));
       const reports = reportDatabase(fixture.sqlite);
       const claim = await claimPendingAuthenticityReplay(
         reports,
-        'default',
+        "default",
         41,
-        '2026-08-20T00:03:00.000Z',
+        "2026-08-20T00:03:00.000Z",
       );
 
       await expect(
         store.apply({
-          ...mutation('include'),
-          overrideId: 'override-include-in-flight',
-          at: '2026-08-20T00:04:00.000Z',
+          ...mutation("include"),
+          overrideId: "override-include-in-flight",
+          at: "2026-08-20T00:04:00.000Z",
         }),
-      ).resolves.toMatchObject({ status: 'applied', replayReference: null });
+      ).resolves.toMatchObject({ status: "applied", replayReference: null });
       expect(
         fixture.sqlite
           .prepare(
@@ -228,28 +225,28 @@ describe('D1 report authenticity overrides', () => {
              WHERE tenant_id = 'default' AND report_id = 41`,
           )
           .get(),
-      ).toEqual({ state: 'in-flight', claim_token: claim?.claimToken });
+      ).toEqual({ state: "in-flight", claim_token: claim?.claimToken });
     } finally {
       fixture.sqlite.close();
     }
   });
 
-  it('cancels an in-flight replay when exclusion wins and rejects its finish', async () => {
+  it("cancels an in-flight replay when exclusion wins and rejects its finish", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      await store.apply(mutation('include'));
+      await store.apply(mutation("include"));
       const reports = reportDatabase(fixture.sqlite);
       const claim = await claimPendingAuthenticityReplay(
         reports,
-        'default',
+        "default",
         41,
-        '2026-08-20T00:03:00.000Z',
+        "2026-08-20T00:03:00.000Z",
       );
       await store.apply({
-        ...mutation('exclude'),
-        overrideId: 'override-exclude-in-flight',
-        at: '2026-08-20T00:04:00.000Z',
+        ...mutation("exclude"),
+        overrideId: "override-exclude-in-flight",
+        at: "2026-08-20T00:04:00.000Z",
       });
 
       expect(
@@ -261,29 +258,29 @@ describe('D1 report authenticity overrides', () => {
           )
           .get(),
       ).toEqual({
-        state: 'failed',
-        failure_detail: 'Replay cancelled by an effective exclusion.',
+        state: "failed",
+        failure_detail: "Replay cancelled by an effective exclusion.",
         claim_token: null,
       });
       await expect(
-        finishAuthenticityReplay(reports, 'default', 41, {
-          state: 'completed',
-          claimToken: claim?.claimToken ?? '',
-          updatedAt: '2026-08-20T00:05:00.000Z',
+        finishAuthenticityReplay(reports, "default", 41, {
+          state: "completed",
+          claimToken: claim?.claimToken ?? "",
+          updatedAt: "2026-08-20T00:05:00.000Z",
         }),
-      ).rejects.toThrow('claim was lost or cancelled');
+      ).rejects.toThrow("claim was lost or cancelled");
     } finally {
       fixture.sqlite.close();
     }
   });
 
-  it('orders same-millisecond decisions by commit order', async () => {
+  it("orders same-millisecond decisions by commit order", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      const at = '2026-08-20T00:02:00.000Z';
-      await store.apply({ ...mutation('include'), overrideId: 'z-first', at });
-      await store.apply({ ...mutation('exclude'), overrideId: 'a-second', at });
+      const at = "2026-08-20T00:02:00.000Z";
+      await store.apply({ ...mutation("include"), overrideId: "z-first", at });
+      await store.apply({ ...mutation("exclude"), overrideId: "a-second", at });
 
       expect(
         fixture.sqlite
@@ -295,15 +292,15 @@ describe('D1 report authenticity overrides', () => {
           )
           .all(),
       ).toEqual([
-        { override_id: 'a-second', commit_order: 2 },
-        { override_id: 'z-first', commit_order: 1 },
+        { override_id: "a-second", commit_order: 2 },
+        { override_id: "z-first", commit_order: 1 },
       ]);
     } finally {
       fixture.sqlite.close();
     }
   });
 
-  it('returns a conflict when disposition changes after the guarded read', async () => {
+  it("returns a conflict when disposition changes after the guarded read", async () => {
     const fixture = databaseFixture();
     try {
       const base = fixture.database;
@@ -319,20 +316,18 @@ describe('D1 report authenticity overrides', () => {
       };
       const store = createD1ReportAuthenticityOverrideStore(racingDatabase);
 
-      await expect(store.apply(mutation('include'))).resolves.toEqual({
-        status: 'conflict',
+      await expect(store.apply(mutation("include"))).resolves.toEqual({
+        status: "conflict",
       });
       expect(
-        fixture.sqlite
-          .prepare('SELECT COUNT(*) AS count FROM report_authenticity_override')
-          .get(),
+        fixture.sqlite.prepare("SELECT COUNT(*) AS count FROM report_authenticity_override").get(),
       ).toEqual({ count: 0 });
     } finally {
       fixture.sqlite.close();
     }
   });
 
-  it('releases a claimed row when its stored rollup detail disappears', async () => {
+  it("releases a claimed row when its stored rollup detail disappears", async () => {
     let released = false;
     const database: ReportDatabase = {
       first: () => Promise.resolve(null),
@@ -340,7 +335,7 @@ describe('D1 report authenticity overrides', () => {
         if (command.sql.includes("SET state = 'in-flight'")) {
           return Promise.resolve([
             {
-              tenant_id: 'default',
+              tenant_id: "default",
               report_id: 41,
               claim_token: command.params[0],
             },
@@ -353,41 +348,34 @@ describe('D1 report authenticity overrides', () => {
     };
 
     await expect(
-      claimPendingAuthenticityReplay(
-        database,
-        'default',
-        41,
-        '2026-08-20T00:03:00.000Z',
-      ),
+      claimPendingAuthenticityReplay(database, "default", 41, "2026-08-20T00:03:00.000Z"),
     ).resolves.toBeNull();
     expect(released).toBe(true);
   });
 
-  it('requires an atomic database capability before claiming replay work', async () => {
+  it("requires an atomic database capability before claiming replay work", async () => {
     await expect(
       claimPendingAuthenticityReplay(
         {
           first: () => Promise.resolve(null),
           batch: () => Promise.resolve(),
         },
-        'default',
+        "default",
         41,
-        '2026-08-20T00:03:00.000Z',
+        "2026-08-20T00:03:00.000Z",
       ),
-    ).rejects.toThrow('Atomic authenticity replay claiming is required');
+    ).rejects.toThrow("Atomic authenticity replay claiming is required");
   });
 
-  it('returns not-found without writing for a foreign tenant', async () => {
+  it("returns not-found without writing for a foreign tenant", async () => {
     const fixture = databaseFixture();
     try {
       const store = createD1ReportAuthenticityOverrideStore(fixture.database);
-      await expect(
-        store.apply({ ...mutation('include'), tenantId: 'tenant-b' }),
-      ).resolves.toEqual({ status: 'not-found' });
+      await expect(store.apply({ ...mutation("include"), tenantId: "tenant-b" })).resolves.toEqual({
+        status: "not-found",
+      });
       expect(
-        fixture.sqlite
-          .prepare('SELECT COUNT(*) AS count FROM report_authenticity_override')
-          .get(),
+        fixture.sqlite.prepare("SELECT COUNT(*) AS count FROM report_authenticity_override").get(),
       ).toEqual({ count: 0 });
     } finally {
       fixture.sqlite.close();
@@ -395,27 +383,25 @@ describe('D1 report authenticity overrides', () => {
   });
 });
 
-function mutation(decision: 'include' | 'exclude' | 'clear') {
+function mutation(decision: "include" | "exclude" | "clear") {
   return {
-    tenantId: 'default',
+    tenantId: "default",
     reportId: 41,
     overrideId: `override-${decision}`,
     decision,
-    reason: 'Reviewed stored evidence.',
-    actor: 'operator@example.invalid',
-    at: `2026-08-20T00:0${decision === 'clear' ? '3' : '2'}:00.000Z`,
+    reason: "Reviewed stored evidence.",
+    actor: "operator@example.invalid",
+    at: `2026-08-20T00:0${decision === "clear" ? "3" : "2"}:00.000Z`,
   };
 }
 
 function databaseFixture() {
-  const sqlite = new DatabaseSync(':memory:');
-  const migrations = readdirSync(join(repositoryRoot, 'migrations'))
-    .filter((name) => name.endsWith('.sql'))
+  const sqlite = new DatabaseSync(":memory:");
+  const migrations = readdirSync(join(repositoryRoot, "migrations"))
+    .filter((name) => name.endsWith(".sql"))
     .sort();
   for (const migration of migrations) {
-    sqlite.exec(
-      readFileSync(join(repositoryRoot, 'migrations', migration), 'utf8'),
-    );
+    sqlite.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
   }
   sqlite.exec(`
     INSERT INTO report (
@@ -442,30 +428,26 @@ function databaseFixture() {
 }
 
 function reportDatabase(sqlite: DatabaseSync): ReportDatabase {
-  const values = (params: readonly unknown[]) =>
-    params as readonly SQLInputValue[];
+  const values = (params: readonly unknown[]) => params as readonly SQLInputValue[];
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
       return Promise.resolve(
-        (sqlite.prepare(command.sql).get(...values(command.params)) ??
-          null) as T | null,
+        (sqlite.prepare(command.sql).get(...values(command.params)) ?? null) as T | null,
       );
     },
     all<T>(command: SqlCommand): Promise<readonly T[]> {
-      return Promise.resolve(
-        sqlite.prepare(command.sql).all(...values(command.params)) as T[],
-      );
+      return Promise.resolve(sqlite.prepare(command.sql).all(...values(command.params)) as T[]);
     },
     batch(commands: readonly SqlCommand[]): Promise<void> {
-      sqlite.exec('BEGIN');
+      sqlite.exec("BEGIN");
       try {
         for (const command of commands) {
           sqlite.prepare(command.sql).run(...values(command.params));
         }
-        sqlite.exec('COMMIT');
+        sqlite.exec("COMMIT");
         return Promise.resolve();
       } catch (error) {
-        sqlite.exec('ROLLBACK');
+        sqlite.exec("ROLLBACK");
         throw error;
       }
     },
@@ -478,16 +460,16 @@ function asyncDatabase(sqlite: DatabaseSync): TenantDatabase {
       return statement(sqlite, query, []);
     },
     batch(statements: readonly TenantStatement[]) {
-      sqlite.exec('BEGIN');
+      sqlite.exec("BEGIN");
       try {
         const results = [];
         for (const item of statements as readonly TestStatement[]) {
           results.push(item.execute());
         }
-        sqlite.exec('COMMIT');
+        sqlite.exec("COMMIT");
         return Promise.resolve(results);
       } catch (error) {
-        sqlite.exec('ROLLBACK');
+        sqlite.exec("ROLLBACK");
         throw error;
       }
     },
@@ -498,11 +480,7 @@ interface TestStatement extends TenantStatement {
   execute(): unknown;
 }
 
-function statement(
-  sqlite: DatabaseSync,
-  query: string,
-  values: readonly unknown[],
-): TestStatement {
+function statement(sqlite: DatabaseSync, query: string, values: readonly unknown[]): TestStatement {
   const sqlValues = values as readonly SQLInputValue[];
   return {
     bind(...next: unknown[]) {

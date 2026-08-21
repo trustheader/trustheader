@@ -5,8 +5,8 @@ import {
   SignJWT,
   type JSONWebKeySet,
   type JWTPayload,
-} from 'jose';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+} from "jose";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   AccessConfigurationError,
@@ -14,28 +14,27 @@ import {
   authenticateAccessRequest,
   type AccessKeyResolver,
   verifyAccessJwt,
-} from '../../src/security/access';
-import { handleAppRequest } from '../../src/workers/app';
+} from "../../src/security/access";
+import { handleAppRequest } from "../../src/workers/app";
 
-const issuer = 'https://example-team.cloudflareaccess.com';
-const audience =
-  '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-const activeKeyId = 'active-key';
+const issuer = "https://example-team.cloudflareaccess.com";
+const audience = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const activeKeyId = "active-key";
 
 let activePrivateKey: CryptoKey;
 let localKeyResolver: AccessKeyResolver;
 
 beforeAll(async () => {
-  const retired = await generateKeyPair('RS256', { extractable: true });
-  const active = await generateKeyPair('RS256', { extractable: true });
+  const retired = await generateKeyPair("RS256", { extractable: true });
+  const active = await generateKeyPair("RS256", { extractable: true });
   activePrivateKey = active.privateKey;
 
   const retiredJwk = await exportJWK(retired.publicKey);
   const activeJwk = await exportJWK(active.publicKey);
   const jwks: JSONWebKeySet = {
     keys: [
-      { ...retiredJwk, alg: 'RS256', kid: 'retired-key', use: 'sig' },
-      { ...activeJwk, alg: 'RS256', kid: activeKeyId, use: 'sig' },
+      { ...retiredJwk, alg: "RS256", kid: "retired-key", use: "sig" },
+      { ...activeJwk, alg: "RS256", kid: activeKeyId, use: "sig" },
     ],
   };
   localKeyResolver = createLocalJWKSet(jwks);
@@ -43,31 +42,31 @@ beforeAll(async () => {
 
 async function signAccessToken(
   overrides: JWTPayload = {},
-  options: { kid?: string; omit?: 'exp' | 'nbf' } = {},
+  options: { kid?: string; omit?: "exp" | "nbf" } = {},
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const payload: JWTPayload = {
     aud: audience,
     iss: issuer,
-    ...(options.omit === 'exp' ? {} : { exp: now + 300 }),
-    ...(options.omit === 'nbf' ? {} : { nbf: now - 10 }),
+    ...(options.omit === "exp" ? {} : { exp: now + 300 }),
+    ...(options.omit === "nbf" ? {} : { nbf: now - 10 }),
     ...overrides,
   };
 
   return new SignJWT(payload)
     .setProtectedHeader({
-      alg: 'RS256',
+      alg: "RS256",
       ...(options.kid === undefined ? {} : { kid: options.kid }),
     })
     .sign(activePrivateKey);
 }
 
-describe('Access configuration', () => {
-  it('accepts a service token JWT, which carries no nbf claim', async () => {
+describe("Access configuration", () => {
+  it("accepts a service token JWT, which carries no nbf claim", async () => {
     // A service token payload is type, aud, exp, iss, common_name, iat and an
     // empty sub. Requiring nbf to be present would reject every non-identity
     // caller while adding nothing over exp.
-    const token = await signAccessToken({}, { kid: activeKeyId, omit: 'nbf' });
+    const token = await signAccessToken({}, { kid: activeKeyId, omit: "nbf" });
 
     await expect(
       verifyAccessJwt(
@@ -83,43 +82,38 @@ describe('Access configuration', () => {
 
   it.each([
     {},
-    { ACCESS_TEAM_DOMAIN: '', ACCESS_POLICY_AUD: audience },
+    { ACCESS_TEAM_DOMAIN: "", ACCESS_POLICY_AUD: audience },
     {
-      ACCESS_TEAM_DOMAIN: 'https://access.example.invalid',
+      ACCESS_TEAM_DOMAIN: "https://access.example.invalid",
       ACCESS_POLICY_AUD: audience,
     },
     {
       ACCESS_TEAM_DOMAIN: issuer,
-      ACCESS_POLICY_AUD: 'replace-at-deploy',
+      ACCESS_POLICY_AUD: "replace-at-deploy",
     },
     {
       ACCESS_TEAM_DOMAIN: issuer,
-      ACCESS_POLICY_AUD: '0'.repeat(64),
+      ACCESS_POLICY_AUD: "0".repeat(64),
     },
-  ])(
-    'rejects missing or placeholder configuration before fetching',
-    async (env) => {
-      const fetchSpy = vi.spyOn(globalThis, 'fetch');
-      const verifyToken = vi.fn(() => Promise.resolve({}));
-      const response = await handleAppRequest(
-        new Request('https://dashboard.example.invalid/api/health', {
-          headers: { 'cf-access-jwt-assertion': 'not-a-jwt' },
-        }),
-        env,
-        { verifyToken },
-      );
+  ])("rejects missing or placeholder configuration before fetching", async (env) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const verifyToken = vi.fn(() => Promise.resolve({}));
+    const response = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/api/health", {
+        headers: { "cf-access-jwt-assertion": "not-a-jwt" },
+      }),
+      env,
+      { verifyToken },
+    );
 
-      expect(response.status).toBe(500);
-      await expect(response.text()).resolves.toBe(
-        'Internal configuration error',
-      );
-      expect(fetchSpy).not.toHaveBeenCalled();
-      expect(verifyToken).not.toHaveBeenCalled();
-      fetchSpy.mockRestore();
-    },
-  );
+    expect(response.status).toBe(500);
+    await expect(response.text()).resolves.toBe("Internal configuration error");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(verifyToken).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
 
-  it('derives the immutable team JWKS endpoint', () => {
+  it("derives the immutable team JWKS endpoint", () => {
     expect(
       accessConfigFromEnv({
         ACCESS_TEAM_DOMAIN: issuer,
@@ -133,8 +127,8 @@ describe('Access configuration', () => {
   });
 });
 
-describe('Access JWT verification', () => {
-  it('selects the active key by kid and accepts a valid token', async () => {
+describe("Access JWT verification", () => {
+  it("selects the active key by kid and accepts a valid token", async () => {
     const token = await signAccessToken({}, { kid: activeKeyId });
 
     await expect(
@@ -150,12 +144,12 @@ describe('Access JWT verification', () => {
   });
 
   it.each([
-    ['aud', { aud: 'wrong-audience' }, undefined],
-    ['iss', { iss: 'https://wrong-team.cloudflareaccess.com' }, undefined],
-    ['exp', { exp: 1 }, undefined],
-    ['nbf', { nbf: Math.floor(Date.now() / 1000) + 300 }, undefined],
-    ['required exp', {}, 'exp'],
-  ] as const)('rejects an invalid %s claim', async (_name, overrides, omit) => {
+    ["aud", { aud: "wrong-audience" }, undefined],
+    ["iss", { iss: "https://wrong-team.cloudflareaccess.com" }, undefined],
+    ["exp", { exp: 1 }, undefined],
+    ["nbf", { nbf: Math.floor(Date.now() / 1000) + 300 }, undefined],
+    ["required exp", {}, "exp"],
+  ] as const)("rejects an invalid %s claim", async (_name, overrides, omit) => {
     const token = await signAccessToken(overrides, {
       kid: activeKeyId,
       ...(omit === undefined ? {} : { omit }),
@@ -173,7 +167,7 @@ describe('Access JWT verification', () => {
     ).rejects.toThrow();
   });
 
-  it('requires a kid before attempting key resolution', async () => {
+  it("requires a kid before attempting key resolution", async () => {
     const token = await signAccessToken();
     const resolver = vi.fn(localKeyResolver);
 
@@ -190,8 +184,8 @@ describe('Access JWT verification', () => {
     expect(resolver).not.toHaveBeenCalled();
   });
 
-  it('does not fall back to an unrelated key when kid is unknown', async () => {
-    const token = await signAccessToken({}, { kid: 'unknown-key' });
+  it("does not fall back to an unrelated key when kid is unknown", async () => {
+    const token = await signAccessToken({}, { kid: "unknown-key" });
 
     await expect(
       verifyAccessJwt(
@@ -206,20 +200,20 @@ describe('Access JWT verification', () => {
   });
 });
 
-describe('Access-only authentication', () => {
-  it('prefers request-context Secrets Store values over direct bindings', async () => {
+describe("Access-only authentication", () => {
+  it("prefers request-context Secrets Store values over direct bindings", async () => {
     const teamStore = { get: vi.fn(() => Promise.resolve(issuer)) };
     const audienceStore = { get: vi.fn(() => Promise.resolve(audience)) };
     const verifyToken = vi.fn((_token, config) => Promise.resolve(config));
 
     await expect(
       authenticateAccessRequest(
-        new Request('https://dashboard.example.invalid/api/health', {
-          headers: { 'cf-access-jwt-assertion': 'signed-access-token' },
+        new Request("https://dashboard.example.invalid/api/health", {
+          headers: { "cf-access-jwt-assertion": "signed-access-token" },
         }),
         {
-          ACCESS_TEAM_DOMAIN: 'direct-value-must-not-win',
-          ACCESS_POLICY_AUD: 'direct-value-must-not-win',
+          ACCESS_TEAM_DOMAIN: "direct-value-must-not-win",
+          ACCESS_POLICY_AUD: "direct-value-must-not-win",
           ACCESS_TEAM_DOMAIN_STORE: teamStore,
           ACCESS_POLICY_AUD_STORE: audienceStore,
         },
@@ -230,13 +224,13 @@ describe('Access-only authentication', () => {
     expect(audienceStore.get).toHaveBeenCalledOnce();
   });
 
-  it('uses direct Access bindings when Store aliases are absent', async () => {
-    const verifyToken = vi.fn(() => Promise.resolve({ source: 'direct' }));
+  it("uses direct Access bindings when Store aliases are absent", async () => {
+    const verifyToken = vi.fn(() => Promise.resolve({ source: "direct" }));
 
     await expect(
       authenticateAccessRequest(
-        new Request('https://dashboard.example.invalid/api/health', {
-          headers: { 'cf-access-jwt-assertion': 'signed-access-token' },
+        new Request("https://dashboard.example.invalid/api/health", {
+          headers: { "cf-access-jwt-assertion": "signed-access-token" },
         }),
         {
           ACCESS_TEAM_DOMAIN: issuer,
@@ -244,27 +238,27 @@ describe('Access-only authentication', () => {
         },
         { verifyToken },
       ),
-    ).resolves.toEqual({ source: 'direct' });
+    ).resolves.toEqual({ source: "direct" });
     expect(verifyToken).toHaveBeenCalledWith(
-      'signed-access-token',
+      "signed-access-token",
       expect.objectContaining({ issuer, audience }),
       undefined,
     );
   });
 
-  it('fails closed when a configured Access Store binding cannot be read', async () => {
+  it("fails closed when a configured Access Store binding cannot be read", async () => {
     const verifyToken = vi.fn(() => Promise.resolve({}));
 
     await expect(
       authenticateAccessRequest(
-        new Request('https://dashboard.example.invalid/api/health', {
-          headers: { 'cf-access-jwt-assertion': 'signed-access-token' },
+        new Request("https://dashboard.example.invalid/api/health", {
+          headers: { "cf-access-jwt-assertion": "signed-access-token" },
         }),
         {
           ACCESS_TEAM_DOMAIN: issuer,
           ACCESS_POLICY_AUD: audience,
           ACCESS_TEAM_DOMAIN_STORE: {
-            get: () => Promise.reject(new Error('store unavailable')),
+            get: () => Promise.reject(new Error("store unavailable")),
           },
         },
         { verifyToken },
@@ -273,11 +267,11 @@ describe('Access-only authentication', () => {
     expect(verifyToken).not.toHaveBeenCalled();
   });
 
-  it('rejects an Authorization bearer without a Cloudflare Access JWT', async () => {
-    const verifyToken = vi.fn(() => Promise.reject(new Error('unexpected')));
+  it("rejects an Authorization bearer without a Cloudflare Access JWT", async () => {
+    const verifyToken = vi.fn(() => Promise.reject(new Error("unexpected")));
     const response = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/health', {
-        headers: { authorization: 'Bearer retired-credential' },
+      new Request("https://dashboard.example.invalid/api/health", {
+        headers: { authorization: "Bearer retired-credential" },
       }),
       {
         ACCESS_TEAM_DOMAIN: issuer,
@@ -287,20 +281,20 @@ describe('Access-only authentication', () => {
     );
 
     expect(response.status).toBe(401);
-    expect(await response.text()).toBe('Access denied');
+    expect(await response.text()).toBe("Access denied");
     expect(verifyToken).not.toHaveBeenCalled();
   });
 
-  it('uses the Access JWT even when an unrelated Authorization header exists', async () => {
+  it("uses the Access JWT even when an unrelated Authorization header exists", async () => {
     const jwtPayload = { aud: audience, iss: issuer };
     const verifyToken = vi.fn(() => Promise.resolve(jwtPayload));
 
     await expect(
       authenticateAccessRequest(
-        new Request('https://dashboard.example.invalid/api/health', {
+        new Request("https://dashboard.example.invalid/api/health", {
           headers: {
-            authorization: 'Bearer unrelated-credential',
-            'cf-access-jwt-assertion': 'signed-access-token',
+            authorization: "Bearer unrelated-credential",
+            "cf-access-jwt-assertion": "signed-access-token",
           },
         }),
         {

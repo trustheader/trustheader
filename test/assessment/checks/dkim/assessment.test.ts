@@ -1,150 +1,138 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import { assessDkimSelectors } from '../../../../src/assessment/checks/dkim/assessment';
-import observedSelectorCheck from '../../../../src/assessment/checks/dkim/observed';
-import type { DnsResponse, Resolver } from '../../../../src/shared/resolver';
-import type { DkimSelectorObservation } from '../../../../src/storage/dkim-selectors';
+import { assessDkimSelectors } from "../../../../src/assessment/checks/dkim/assessment";
+import observedSelectorCheck from "../../../../src/assessment/checks/dkim/observed";
+import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
+import type { DkimSelectorObservation } from "../../../../src/storage/dkim-selectors";
 
-describe('DKIM selector assessment', () => {
-  it('classifies an observed selector with no DNS record as missing', async () => {
+describe("DKIM selector assessment", () => {
+  it("classifies an observed selector with no DNS record as missing", async () => {
     const resolver = resolverReturning(dnsResponse());
 
-    await expect(
-      assessDkimSelectors(observations(), resolver),
-    ).resolves.toEqual([
+    await expect(assessDkimSelectors(observations(), resolver)).resolves.toEqual([
       expect.objectContaining({
-        domain: 'example.invalid',
-        selector: 'rotating-2026',
-        sourceIps: ['192.0.2.10', '2001:db8::10'],
+        domain: "example.invalid",
+        selector: "rotating-2026",
+        sourceIps: ["192.0.2.10", "2001:db8::10"],
         firstSeen: 1_735_689_600,
         lastSeen: 1_767_225_600,
-        dnsName: 'rotating-2026._domainkey.example.invalid',
-        posture: 'missing',
+        dnsName: "rotating-2026._domainkey.example.invalid",
+        posture: "missing",
       }),
     ]);
-    expect(resolver.queries).toEqual([
-      'rotating-2026._domainkey.example.invalid',
-    ]);
+    expect(resolver.queries).toEqual(["rotating-2026._domainkey.example.invalid"]);
   });
 
-  it('classifies an empty public-key value as revoked', async () => {
+  it("classifies an empty public-key value as revoked", async () => {
     const result = await assessDkimSelectors(
       observations(),
-      resolverReturning(dnsResponse('v=DKIM1; p=')),
+      resolverReturning(dnsResponse("v=DKIM1; p=")),
     );
 
     expect(result[0]).toMatchObject({
-      posture: 'revoked',
+      posture: "revoked",
       record: { valid: true, revoked: true },
-      key: { status: 'revoked', keyType: 'rsa', bits: null },
+      key: { status: "revoked", keyType: "rsa", bits: null },
     });
-    expect(result[0]?.detail).toContain('explicitly revoked');
+    expect(result[0]?.detail).toContain("explicitly revoked");
   });
 
-  it('flags a testing-mode key that verifiers cannot enforce', async () => {
+  it("flags a testing-mode key that verifiers cannot enforce", async () => {
     const result = await assessDkimSelectors(
       observations(),
       resolverReturning(
-        dnsResponse(
-          'v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=; t=y',
-        ),
+        dnsResponse("v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=; t=y"),
       ),
     );
 
     expect(result[0]).toMatchObject({
-      posture: 'testing',
-      record: { tags: { t: ['y'] } },
-      key: { status: 'valid', keyType: 'ed25519', bits: 256 },
+      posture: "testing",
+      record: { tags: { t: ["y"] } },
+      key: { status: "valid", keyType: "ed25519", bits: 256 },
     });
-    expect(result[0]?.detail).toContain('unsigned mail');
+    expect(result[0]?.detail).toContain("unsigned mail");
   });
 
   it.each([
-    [512, 'critical', 'below the 1024-bit protocol floor'],
-    [1_024, 'weak', 'below the current 2048-bit operational minimum'],
-    [2_048, 'pass', 'meets the current operational minimum'],
-  ] as const)(
-    'grades a %i-bit RSA key as %s',
-    async (bits, posture, detail) => {
-      const result = await assessDkimSelectors(
-        observations(),
-        resolverReturning(dnsResponse(`v=DKIM1; p=${rsaKey(bits)}`)),
-      );
+    [512, "critical", "below the 1024-bit protocol floor"],
+    [1_024, "weak", "below the current 2048-bit operational minimum"],
+    [2_048, "pass", "meets the current operational minimum"],
+  ] as const)("grades a %i-bit RSA key as %s", async (bits, posture, detail) => {
+    const result = await assessDkimSelectors(
+      observations(),
+      resolverReturning(dnsResponse(`v=DKIM1; p=${rsaKey(bits)}`)),
+    );
 
-      expect(result[0]).toMatchObject({
-        posture,
-        key: { status: 'valid', keyType: 'rsa', bits },
-        stale: true,
-      });
-      expect(result[0]?.detail).toContain(detail);
-      expect(result[0]?.detail).toContain('absent rotation policy');
-      expect(result[0]?.remediation).toContain(
-        'Keep the previous key published during an overlap window',
-      );
-    },
-  );
+    expect(result[0]).toMatchObject({
+      posture,
+      key: { status: "valid", keyType: "rsa", bits },
+      stale: true,
+    });
+    expect(result[0]?.detail).toContain(detail);
+    expect(result[0]?.detail).toContain("absent rotation policy");
+    expect(result[0]?.remediation).toContain(
+      "Keep the previous key published during an overlap window",
+    );
+  });
 
-  it('passes a valid Ed25519 key', async () => {
+  it("passes a valid Ed25519 key", async () => {
     const result = await assessDkimSelectors(
       observations(),
       resolverReturning(
-        dnsResponse(
-          'v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=',
-        ),
+        dnsResponse("v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="),
       ),
     );
 
     expect(result[0]).toMatchObject({
-      posture: 'pass',
-      key: { status: 'valid', keyType: 'ed25519', bits: 256 },
+      posture: "pass",
+      key: { status: "valid", keyType: "ed25519", bits: 256 },
     });
   });
 });
 
-describe('report-observed DKIM selector check', () => {
-  it('emits a failing critical finding for an observed selector missing from DNS', async () => {
-    expect(observedSelectorCheck.check.severity).toBe('critical');
+describe("report-observed DKIM selector check", () => {
+  it("emits a failing critical finding for an observed selector missing from DNS", async () => {
+    expect(observedSelectorCheck.check.severity).toBe("critical");
 
     const finding = await observedSelectorCheck.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver: resolverReturning(dnsResponse()),
       dkimSelectorObservations: observations(),
     });
 
     expect(finding).toMatchObject({
-      checkId: 'dkim-observed-selector-records',
-      status: 'fail',
-      expected:
-        'Every report-observed selector publishes a valid, non-revoked DKIM key',
+      checkId: "dkim-observed-selector-records",
+      status: "fail",
+      expected: "Every report-observed selector publishes a valid, non-revoked DKIM key",
     });
-    expect(finding.observed).toContain('rotating-2026: missing');
-    expect(finding.detail).toContain('broken rotation');
+    expect(finding.observed).toContain("rotating-2026: missing");
+    expect(finding.detail).toContain("broken rotation");
   });
 
-  it('emits a failing critical finding for an observed revoked selector', async () => {
+  it("emits a failing critical finding for an observed revoked selector", async () => {
     const finding = await observedSelectorCheck.check.run({
-      domain: 'example.invalid',
-      resolver: resolverReturning(dnsResponse('v=DKIM1; p=')),
+      domain: "example.invalid",
+      resolver: resolverReturning(dnsResponse("v=DKIM1; p=")),
       dkimSelectorObservations: observations(),
     });
 
     expect(finding).toMatchObject({
-      checkId: 'dkim-observed-selector-records',
-      status: 'fail',
+      checkId: "dkim-observed-selector-records",
+      status: "fail",
     });
-    expect(finding.observed).toContain('rotating-2026: revoked');
-    expect(finding.detail).toContain('explicitly revoked');
+    expect(finding.observed).toContain("rotating-2026: revoked");
+    expect(finding.detail).toContain("explicitly revoked");
   });
 
-  it('reports malformed stored observations as an error rather than a context skip', async () => {
+  it("reports malformed stored observations as an error rather than a context skip", async () => {
     const finding = await observedSelectorCheck.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver: resolverReturning(dnsResponse()),
       dkimSelectorObservations: [
         {
-          domain: 'example.invalid',
-          selector: 'broken-window',
-          sourceIp: '192.0.2.10',
+          domain: "example.invalid",
+          selector: "broken-window",
+          sourceIp: "192.0.2.10",
           firstSeen: 2,
           lastSeen: 1,
         },
@@ -152,8 +140,8 @@ describe('report-observed DKIM selector check', () => {
     });
 
     expect(finding).toMatchObject({
-      status: 'error',
-      observed: 'Invalid selector observation input',
+      status: "error",
+      observed: "Invalid selector observation input",
     });
   });
 });
@@ -161,16 +149,16 @@ describe('report-observed DKIM selector check', () => {
 function observations(): DkimSelectorObservation[] {
   return [
     {
-      domain: 'example.invalid',
-      selector: 'rotating-2026',
-      sourceIp: '192.0.2.10',
+      domain: "example.invalid",
+      selector: "rotating-2026",
+      sourceIp: "192.0.2.10",
       firstSeen: 1_735_689_600,
       lastSeen: 1_767_225_600,
     },
     {
-      domain: 'example.invalid',
-      selector: 'rotating-2026',
-      sourceIp: '2001:db8::10',
+      domain: "example.invalid",
+      selector: "rotating-2026",
+      sourceIp: "2001:db8::10",
       firstSeen: 1_751_328_000,
       lastSeen: 1_767_225_600,
     },
@@ -179,12 +167,12 @@ function observations(): DkimSelectorObservation[] {
 
 function dnsResponse(...records: string[]): DnsResponse {
   return {
-    transport: 'json',
-    resolver: 'primary',
+    transport: "json",
+    resolver: "primary",
     message: {
       Status: 0,
       Answer: records.map((data) => ({
-        name: 'rotating-2026._domainkey.example.invalid.',
+        name: "rotating-2026._domainkey.example.invalid.",
         type: 16,
         TTL: 300,
         data: `"${data}"`,
@@ -214,14 +202,13 @@ function rsaKey(modulusBits: number): string {
     der(0x02, [new Uint8Array([0x01, 0x00, 0x01])]),
   ]);
   const rsaAlgorithm = new Uint8Array([
-    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01,
-    0x01, 0x05, 0x00,
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
   ]);
   const subjectPublicKeyInfo = der(0x30, [
     rsaAlgorithm,
     der(0x03, [new Uint8Array([0]), rsaPublicKey]),
   ]);
-  let binary = '';
+  let binary = "";
   for (const byte of subjectPublicKeyInfo) binary += String.fromCharCode(byte);
   return btoa(binary);
 }

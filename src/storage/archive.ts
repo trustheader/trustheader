@@ -1,8 +1,8 @@
-import { monotonicFactory } from 'ulid';
+import { monotonicFactory } from "ulid";
 
-import type { IngestMessage, ReportType } from '../shared/types';
+import type { IngestMessage, ReportType } from "../shared/types";
 
-type IngestOrigin = NonNullable<IngestMessage['ingestOrigin']>;
+type IngestOrigin = NonNullable<IngestMessage["ingestOrigin"]>;
 
 /**
  * Objects under raw/ are immutable system-of-record data. Aggregate, TLS and
@@ -13,7 +13,7 @@ type IngestOrigin = NonNullable<IngestMessage['ingestOrigin']>;
 export interface ArchiveKeyInput {
   reportType: ReportType;
   receivedAt: string;
-  extension: 'gz' | 'zip' | 'xml' | 'json' | 'eml';
+  extension: "gz" | "zip" | "xml" | "json" | "eml";
 }
 
 export interface ArchiveMetadataInput {
@@ -28,13 +28,7 @@ export interface ArchiveMetadataInput {
 
 export type ArchivedIngestMetadata = Pick<
   IngestMessage,
-  | 'envelopeFrom'
-  | 'envelopeTo'
-  | 'messageId'
-  | 'receivedAt'
-  | 'rawSize'
-  | 'sha256'
-  | 'ingestOrigin'
+  "envelopeFrom" | "envelopeTo" | "messageId" | "receivedAt" | "rawSize" | "sha256" | "ingestOrigin"
 >;
 
 export interface ArchiveBucket {
@@ -53,10 +47,10 @@ export interface ArchiveBucket {
   delete(key: string): Promise<void>;
 }
 
-export interface ArchiveRawInput extends Omit<ArchiveKeyInput, 'extension'> {
+export interface ArchiveRawInput extends Omit<ArchiveKeyInput, "extension"> {
   bucket: ArchiveBucket;
   raw: ReadableStream<Uint8Array>;
-  extension: ArchiveKeyInput['extension'];
+  extension: ArchiveKeyInput["extension"];
   envelopeFrom: string;
   envelopeTo: string;
   messageId: string | null;
@@ -71,9 +65,7 @@ export interface FixedLengthStreamPair {
   writable: WritableStream<Uint8Array>;
 }
 
-export type FixedLengthStreamFactory = (
-  expectedLength: number,
-) => FixedLengthStreamPair;
+export type FixedLengthStreamFactory = (expectedLength: number) => FixedLengthStreamPair;
 
 export interface ArchivedRaw {
   r2Key: string;
@@ -82,14 +74,12 @@ export interface ArchivedRaw {
 
 export class ArchiveSizeMismatchError extends Error {
   constructor(options?: ErrorOptions) {
-    super('raw stream size did not match message metadata', options);
-    this.name = 'ArchiveSizeMismatchError';
+    super("raw stream size did not match message metadata", options);
+    this.name = "ArchiveSizeMismatchError";
   }
 }
 
-export function createArchiveKeyGenerator(): (
-  input: ArchiveKeyInput,
-) => string {
+export function createArchiveKeyGenerator(): (input: ArchiveKeyInput) => string {
   const nextId = monotonicFactory();
 
   return ({ reportType, receivedAt, extension }: ArchiveKeyInput): string => {
@@ -105,15 +95,15 @@ export function createArchiveMetadata({
   receivedAt,
   rawSize,
   sha256,
-  ingestOrigin = 'smtp',
+  ingestOrigin = "smtp",
 }: ArchiveMetadataInput): Record<string, string> {
   return {
-    'envelope-from': envelopeFrom,
-    'envelope-to': envelopeTo,
-    'ingest-origin': ingestOrigin,
-    'message-id': messageId ?? '',
-    'received-at': receivedAt,
-    'raw-size': String(rawSize),
+    "envelope-from": envelopeFrom,
+    "envelope-to": envelopeTo,
+    "ingest-origin": ingestOrigin,
+    "message-id": messageId ?? "",
+    "received-at": receivedAt,
+    "raw-size": String(rawSize),
     sha256,
   };
 }
@@ -121,11 +111,11 @@ export function createArchiveMetadata({
 export function decodeArchiveMetadata(
   metadata: Record<string, string> | undefined,
 ): ArchivedIngestMetadata | null {
-  const rawSize = Number(metadata?.['raw-size']);
-  const receivedAt = metadata?.['received-at'];
+  const rawSize = Number(metadata?.["raw-size"]);
+  const receivedAt = metadata?.["received-at"];
   const sha256 = metadata?.sha256;
-  const envelopeFrom = metadata?.['envelope-from'];
-  const envelopeTo = metadata?.['envelope-to'];
+  const envelopeFrom = metadata?.["envelope-from"];
+  const envelopeTo = metadata?.["envelope-to"];
   if (
     !Number.isSafeInteger(rawSize) ||
     rawSize < 0 ||
@@ -138,18 +128,15 @@ export function decodeArchiveMetadata(
   ) {
     return null;
   }
-  const messageId = metadata?.['message-id'];
+  const messageId = metadata?.["message-id"];
   return {
     envelopeFrom,
     envelopeTo,
-    messageId: messageId === undefined || messageId === '' ? null : messageId,
+    messageId: messageId === undefined || messageId === "" ? null : messageId,
     receivedAt,
     rawSize,
     sha256,
-    ingestOrigin:
-      metadata?.['ingest-origin'] === 'operator-upload'
-        ? 'operator-upload'
-        : 'smtp',
+    ingestOrigin: metadata?.["ingest-origin"] === "operator-upload" ? "operator-upload" : "smtp",
   };
 }
 
@@ -163,14 +150,14 @@ export async function archiveRaw({
   envelopeTo,
   messageId,
   rawSize,
-  ingestOrigin = 'smtp',
+  ingestOrigin = "smtp",
   keyGenerator,
   fixedLengthStreamFactory = createRuntimeFixedLengthStream,
 }: ArchiveRawInput): Promise<ArchivedRaw> {
   const r2Key = keyGenerator({ reportType, receivedAt, extension });
-  const filename = r2Key.split('/').at(-1);
+  const filename = r2Key.split("/").at(-1);
   if (filename === undefined) {
-    throw new Error('archive key must contain a filename');
+    throw new Error("archive key must contain a filename");
   }
   const stagingKey = `staging/${filename}`;
   const hashingStream = createHashingStream(raw);
@@ -195,7 +182,7 @@ export async function archiveRaw({
     }
     const staged = await bucket.get(stagingKey);
     if (staged === null) {
-      throw new Error('staged archive object was not available');
+      throw new Error("staged archive object was not available");
     }
 
     const result = await bucket.put(r2Key, staged.body, {
@@ -208,10 +195,10 @@ export async function archiveRaw({
         sha256,
         ingestOrigin,
       }),
-      onlyIf: { etagDoesNotMatch: '*' },
+      onlyIf: { etagDoesNotMatch: "*" },
     });
     if (result === null) {
-      throw new Error('archive key collision');
+      throw new Error("archive key collision");
     }
 
     return { r2Key, sha256 };
@@ -224,9 +211,7 @@ export async function archiveRaw({
   }
 }
 
-function createRuntimeFixedLengthStream(
-  expectedLength: number,
-): FixedLengthStreamPair {
+function createRuntimeFixedLengthStream(expectedLength: number): FixedLengthStreamPair {
   return new FixedLengthStream(expectedLength);
 }
 
@@ -256,8 +241,7 @@ function createHashingStream(raw: ReadableStream<Uint8Array>): {
 
 class Sha256 {
   readonly #hash = new Uint32Array([
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
-    0x1f83d9ab, 0x5be0cd19,
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]);
   readonly #buffer = new Uint8Array(64);
   #bufferLength = 0;
@@ -310,9 +294,7 @@ class Sha256 {
     length[7] = low;
     this.update(length);
 
-    return Array.from(this.#hash, (word) =>
-      word.toString(16).padStart(8, '0'),
-    ).join('');
+    return Array.from(this.#hash, (word) => word.toString(16).padStart(8, "0")).join("");
   }
 
   #processBlock(block: Uint8Array): void {
@@ -347,12 +329,7 @@ class Sha256 {
       const s1 = rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25);
       const choice = (e & f) ^ (~e & g);
       const temp1 =
-        (h +
-          s1 +
-          choice +
-          wordAt(SHA256_CONSTANTS, index) +
-          wordAt(words, index)) >>>
-        0;
+        (h + s1 + choice + wordAt(SHA256_CONSTANTS, index) + wordAt(words, index)) >>> 0;
       const s0 = rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22);
       const majority = (a & b) ^ (a & c) ^ (b & c);
       const temp2 = (s0 + majority) >>> 0;
@@ -386,15 +363,12 @@ function wordAt(values: Uint8Array | Uint32Array, index: number): number {
 }
 
 const SHA256_CONSTANTS = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-  0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-  0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-  0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-  0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);

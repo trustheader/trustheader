@@ -1,16 +1,16 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('wave 9 migration 0012', () => {
-  it('applies every frozen schema and preserves the applied foreign keys', () => {
-    const database = databaseThrough('0012_wave9.sql');
+describe("wave 9 migration 0012", () => {
+  it("applies every frozen schema and preserves the applied foreign keys", () => {
+    const database = databaseThrough("0012_wave9.sql");
     try {
       const tables = database
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -18,67 +18,59 @@ describe('wave 9 migration 0012', () => {
         .map((row) => row.name);
       expect(tables).toEqual(
         expect.arrayContaining([
-          'ingest_address',
-          'domain_change',
-          'dkim_selector_provenance',
-          'report_authenticity_reason',
-          'report_authenticity_override',
-          'report_authenticity_replay',
-          'alert_event_channel',
+          "ingest_address",
+          "domain_change",
+          "dkim_selector_provenance",
+          "report_authenticity_reason",
+          "report_authenticity_override",
+          "report_authenticity_replay",
+          "alert_event_channel",
         ]),
       );
-      expect(column(database, 'alert_digest', 'period_end')).toMatchObject({
+      expect(column(database, "alert_digest", "period_end")).toMatchObject({
         notnull: 0,
       });
-      expect(column(database, 'alert_rule_evaluation', 'domain')).toMatchObject(
-        {
-          notnull: 0,
-        },
-      );
-      expect(
-        column(database, 'alert_rule_evaluation', 'scope_kind'),
-      ).toMatchObject({
+      expect(column(database, "alert_rule_evaluation", "domain")).toMatchObject({
+        notnull: 0,
+      });
+      expect(column(database, "alert_rule_evaluation", "scope_kind")).toMatchObject({
         notnull: 1,
       });
       for (const name of [
-        'authenticity_provenance_source',
-        'authenticity_provenance_observed_at',
-        'authenticity_source_event_id',
-        'authenticity_confidence_score',
-        'authenticity_flagged',
-        'authenticity_excluded_by_default',
-        'authenticity_effective_disposition',
+        "authenticity_provenance_source",
+        "authenticity_provenance_observed_at",
+        "authenticity_source_event_id",
+        "authenticity_confidence_score",
+        "authenticity_flagged",
+        "authenticity_excluded_by_default",
+        "authenticity_effective_disposition",
       ]) {
-        expect(column(database, 'report', name)).toMatchObject({ notnull: 0 });
+        expect(column(database, "report", name)).toMatchObject({ notnull: 0 });
       }
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-      expect(foreignKeyTargets(database, 'alert_digest_member')).toContain(
-        'alert_digest',
-      );
-      expect(foreignKeyTargets(database, 'alert_delivery_attempt')).toContain(
-        'alert_digest',
-      );
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      expect(foreignKeyTargets(database, "alert_digest_member")).toContain("alert_digest");
+      expect(foreignKeyTargets(database, "alert_delivery_attempt")).toContain("alert_digest");
       expect(
-        foreignKeys(database, 'alert_digest_member')
-          .filter((item) => item.table === 'alert_digest')
+        foreignKeys(database, "alert_digest_member")
+          .filter((item) => item.table === "alert_digest")
           .map((item) => ({ from: item.from, to: item.to })),
       ).toEqual(
         expect.arrayContaining([
-          { from: 'tenant_id', to: 'tenant_id' },
-          { from: 'digest_id', to: 'digest_id' },
-          { from: 'channel_id', to: 'channel_id' },
+          { from: "tenant_id", to: "tenant_id" },
+          { from: "digest_id", to: "digest_id" },
+          { from: "channel_id", to: "channel_id" },
         ]),
       );
       expect(
         database
-          .prepare('PRAGMA index_list(report)')
+          .prepare("PRAGMA index_list(report)")
           .all()
           .map((item) => item.name),
       ).toEqual(
         expect.arrayContaining([
-          'report_by_tenant_domain_received_at',
-          'report_by_tenant_received_at',
-          'report_by_tenant_receiver_discovery_method',
+          "report_by_tenant_domain_received_at",
+          "report_by_tenant_received_at",
+          "report_by_tenant_receiver_discovery_method",
         ]),
       );
     } finally {
@@ -86,8 +78,8 @@ describe('wave 9 migration 0012', () => {
     }
   });
 
-  it('backfills address identities and retains tombstones outside monitored_domain', () => {
-    const database = databaseThrough('0011_report_evidence.sql');
+  it("backfills address identities and retains tombstones outside monitored_domain", () => {
+    const database = databaseThrough("0011_report_evidence.sql");
     try {
       database.exec(`
         INSERT INTO monitored_domain
@@ -98,7 +90,7 @@ describe('wave 9 migration 0012', () => {
           ('default', 'inactive.example.invalid', '2026-08-19T00:00:00Z',
            'per-zone', '222222222222222222222222222222222222222222222222', 0);
       `);
-      database.exec(readMigration('0012_wave9.sql'));
+      database.exec(readMigration("0012_wave9.sql"));
 
       expect(
         database
@@ -109,16 +101,16 @@ describe('wave 9 migration 0012', () => {
           .all(),
       ).toEqual([
         {
-          policy_domain: 'active.example.invalid',
-          address_kind: 'central-token',
-          address_key: '111111111111111111111111111111111111111111111111',
-          state: 'active',
+          policy_domain: "active.example.invalid",
+          address_kind: "central-token",
+          address_key: "111111111111111111111111111111111111111111111111",
+          state: "active",
         },
         {
-          policy_domain: 'inactive.example.invalid',
-          address_kind: 'per-zone-domain',
-          address_key: 'inactive.example.invalid',
-          state: 'inactive',
+          policy_domain: "inactive.example.invalid",
+          address_kind: "per-zone-domain",
+          address_key: "inactive.example.invalid",
+          state: "inactive",
         },
       ]);
       database.exec(`
@@ -134,15 +126,15 @@ describe('wave 9 migration 0012', () => {
              WHERE policy_domain = 'active.example.invalid'`,
           )
           .get(),
-      ).toEqual({ state: 'removed' });
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      ).toEqual({ state: "removed" });
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('enforces active address uniqueness without merging inactive history', () => {
-    const database = databaseThrough('0012_wave9.sql');
+  it("enforces active address uniqueness without merging inactive history", () => {
+    const database = databaseThrough("0012_wave9.sql");
     try {
       database.exec(`
         INSERT INTO tenant (tenant_id, name, created_at)
@@ -169,8 +161,8 @@ describe('wave 9 migration 0012', () => {
     }
   });
 
-  it('uses partial indexes for domain and tenant evaluation identities', () => {
-    const database = databaseThrough('0012_wave9.sql');
+  it("uses partial indexes for domain and tenant evaluation identities", () => {
+    const database = databaseThrough("0012_wave9.sql");
     try {
       database.exec(`
         INSERT INTO alert_rule_evaluation
@@ -216,8 +208,8 @@ describe('wave 9 migration 0012', () => {
     }
   });
 
-  it('enforces one open digest and keeps its child foreign keys valid', () => {
-    const database = databaseThrough('0012_wave9.sql');
+  it("enforces one open digest and keeps its child foreign keys valid", () => {
+    const database = databaseThrough("0012_wave9.sql");
     try {
       const ruleId = database
         .prepare("SELECT id FROM alert_rule WHERE rule_type = 'new-sender'")
@@ -275,18 +267,16 @@ describe('wave 9 migration 0012', () => {
         `DELETE FROM alert_digest_member
          WHERE tenant_id = 'default' AND digest_id = 'open-1'`,
       ]) {
-        expect(() => database.exec(statement)).toThrow(
-          'digest membership is frozen after close',
-        );
+        expect(() => database.exec(statement)).toThrow("digest membership is frozen after close");
       }
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('retains event obligations after a channel is deleted', () => {
-    const database = databaseThrough('0012_wave9.sql');
+  it("retains event obligations after a channel is deleted", () => {
+    const database = databaseThrough("0012_wave9.sql");
     try {
       const ruleId = database
         .prepare("SELECT id FROM alert_rule WHERE rule_type = 'new-sender'")
@@ -314,17 +304,17 @@ describe('wave 9 migration 0012', () => {
         DELETE FROM alert_channel
         WHERE tenant_id = 'default' AND channel_id = 'operations';
       `);
-      expect(
-        database.prepare('SELECT channel_id FROM alert_event_channel').all(),
-      ).toEqual([{ channel_id: 'operations' }]);
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("SELECT channel_id FROM alert_event_channel").all()).toEqual([
+        { channel_id: "operations" },
+      ]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('keeps legacy reports nullable and rejects cross-tenant authenticity children', () => {
-    const database = databaseThrough('0012_wave9.sql');
+  it("keeps legacy reports nullable and rejects cross-tenant authenticity children", () => {
+    const database = databaseThrough("0012_wave9.sql");
     try {
       database.exec(`
         INSERT INTO tenant (tenant_id, name, created_at)
@@ -367,14 +357,14 @@ describe('wave 9 migration 0012', () => {
       ]) {
         expect(() => database.exec(statement)).toThrow();
       }
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('rejects partial and source-inconsistent authenticity rows', () => {
-    const database = databaseThrough('0012_wave9.sql');
+  it("rejects partial and source-inconsistent authenticity rows", () => {
+    const database = databaseThrough("0012_wave9.sql");
     try {
       database.exec(`
         INSERT INTO report
@@ -392,7 +382,7 @@ describe('wave 9 migration 0012', () => {
           SET authenticity_provenance_source = 'email-routing-activity'
           WHERE id = 12004;
         `),
-      ).toThrow('partial report authenticity shape');
+      ).toThrow("partial report authenticity shape");
       expect(() =>
         database.exec(`
           UPDATE report
@@ -405,7 +395,7 @@ describe('wave 9 migration 0012', () => {
               authenticity_effective_disposition = 'include'
           WHERE id = 12004;
         `),
-      ).toThrow('partial report authenticity shape');
+      ).toThrow("partial report authenticity shape");
       database.exec(`
         UPDATE report
         SET authenticity_provenance_source = 'email-routing-activity',
@@ -433,7 +423,7 @@ describe('wave 9 migration 0012', () => {
          WHERE override_id = 'override-include'`,
       ]) {
         expect(() => database.exec(statement)).toThrow(
-          'report authenticity overrides are append-only',
+          "report authenticity overrides are append-only",
         );
       }
       for (const statement of [
@@ -448,14 +438,14 @@ describe('wave 9 migration 0012', () => {
       ]) {
         expect(() => database.exec(statement)).toThrow();
       }
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('rejects an invalid legacy active value without leaving guard state', () => {
-    const database = databaseThrough('0011_report_evidence.sql');
+  it("rejects an invalid legacy active value without leaving guard state", () => {
+    const database = databaseThrough("0011_report_evidence.sql");
     try {
       database.exec(`
         INSERT INTO monitored_domain
@@ -464,9 +454,7 @@ describe('wave 9 migration 0012', () => {
                 '2026-08-19T00:00:00Z', 'central',
                 '333333333333333333333333333333333333333333333333', 2);
       `);
-      expect(() =>
-        applyMigrationAtomically(database, '0012_wave9.sql'),
-      ).toThrow();
+      expect(() => applyMigrationAtomically(database, "0012_wave9.sql")).toThrow();
       expect(
         database
           .prepare(
@@ -476,16 +464,14 @@ describe('wave 9 migration 0012', () => {
           )
           .get(),
       ).toBeUndefined();
-      expect(column(database, 'report', 'authenticity_provenance_source')).toBe(
-        undefined,
-      );
+      expect(column(database, "report", "authenticity_provenance_source")).toBe(undefined);
     } finally {
       database.close();
     }
   });
 
-  it('fails visibly when an unexpected legacy digest exists', () => {
-    const database = databaseThrough('0011_report_evidence.sql');
+  it("fails visibly when an unexpected legacy digest exists", () => {
+    const database = databaseThrough("0011_report_evidence.sql");
     try {
       database.exec(`
         INSERT INTO alert_digest
@@ -493,9 +479,7 @@ describe('wave 9 migration 0012', () => {
         VALUES ('default', 'unexpected', 'operations',
                 '2026-08-18T00:00:00Z', '2026-08-19T00:00:00Z', 'pending');
       `);
-      expect(() =>
-        applyMigrationAtomically(database, '0012_wave9.sql'),
-      ).toThrow();
+      expect(() => applyMigrationAtomically(database, "0012_wave9.sql")).toThrow();
       expect(
         database
           .prepare(
@@ -504,9 +488,7 @@ describe('wave 9 migration 0012', () => {
           )
           .get(),
       ).toBeUndefined();
-      expect(column(database, 'report', 'authenticity_provenance_source')).toBe(
-        undefined,
-      );
+      expect(column(database, "report", "authenticity_provenance_source")).toBe(undefined);
     } finally {
       database.close();
     }
@@ -514,29 +496,29 @@ describe('wave 9 migration 0012', () => {
 });
 
 function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith('.sql') && name <= lastMigration)
+    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
     .sort()) {
     database.exec(readMigration(migration));
   }
-  expect(database.prepare('PRAGMA foreign_keys').get()).toEqual({
+  expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });
   return database;
 }
 
 function readMigration(name) {
-  return readFileSync(join(migrationsDirectory, name), 'utf8');
+  return readFileSync(join(migrationsDirectory, name), "utf8");
 }
 
 function applyMigrationAtomically(database, name) {
-  database.exec('BEGIN');
+  database.exec("BEGIN");
   try {
     database.exec(readMigration(name));
-    database.exec('COMMIT');
+    database.exec("COMMIT");
   } catch (error) {
-    database.exec('ROLLBACK');
+    database.exec("ROLLBACK");
     throw error;
   }
 }

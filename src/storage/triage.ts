@@ -1,15 +1,15 @@
-import type { IngestMessage, ReportType } from '../shared/types';
+import type { IngestMessage, ReportType } from "../shared/types";
 
 export type TriageKind =
-  | 'unknown'
-  | 'malformed'
-  | 'unmonitored'
-  | 'unsupported'
-  | 'duplicate'
-  | 'archive-missing'
-  | 'rollup-overflow'
-  | 'rollup-failed'
-  | 'dead-letter';
+  | "unknown"
+  | "malformed"
+  | "unmonitored"
+  | "unsupported"
+  | "duplicate"
+  | "archive-missing"
+  | "rollup-overflow"
+  | "rollup-failed"
+  | "dead-letter";
 
 export interface TriageSqlCommand {
   readonly sql: string;
@@ -80,33 +80,29 @@ export interface TriageRow {
   readonly error_code: string;
   readonly error_detail: string;
   readonly attempt_count: number;
-  readonly reprocess_status:
-    'pending' | 'requested' | 'processing' | 'resolved';
+  readonly reprocess_status: "pending" | "requested" | "processing" | "resolved";
   readonly first_seen_at: string;
   readonly last_seen_at: string;
   readonly resolved_at: string | null;
 }
 
-export async function recordTriage(
-  db: TriageDatabase,
-  input: RecordTriageInput,
-): Promise<void> {
-  await db.run(recordTriageCommand(input, 'pending'));
+export async function recordTriage(db: TriageDatabase, input: RecordTriageInput): Promise<void> {
+  await db.run(recordTriageCommand(input, "pending"));
 }
 
 export async function recordResolvedTriage(
   db: TriageDatabase,
   input: RecordTriageInput,
 ): Promise<void> {
-  await db.run(recordTriageCommand(input, 'resolved'));
+  await db.run(recordTriageCommand(input, "resolved"));
 }
 
 function recordTriageCommand(
   input: RecordTriageInput,
-  status: 'pending' | 'resolved',
+  status: "pending" | "resolved",
 ): TriageSqlCommand {
   const { message } = input;
-  const resolved = status === 'resolved';
+  const resolved = status === "resolved";
   return {
     sql: `INSERT INTO ingest_triage (
       tenant_id, r2_key, kind, report_type_hint, detected_report_type,
@@ -115,7 +111,7 @@ function recordTriageCommand(
       received_at, raw_size, sha256, error_code, error_detail, attempt_count,
       reprocess_status, first_seen_at, last_seen_at, resolved_at
     ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-      '${status}', ?, ?, ${resolved ? '?' : 'NULL'})
+      '${status}', ?, ?, ${resolved ? "?" : "NULL"})
     ON CONFLICT (tenant_id, r2_key, kind, attachment_index) DO UPDATE SET
       detected_report_type = excluded.detected_report_type,
       attachment_filename = excluded.attachment_filename,
@@ -125,7 +121,7 @@ function recordTriageCommand(
       attempt_count = MAX(ingest_triage.attempt_count, excluded.attempt_count),
       reprocess_status = '${status}',
       last_seen_at = excluded.last_seen_at,
-      resolved_at = ${resolved ? 'excluded.resolved_at' : 'NULL'}`,
+      resolved_at = ${resolved ? "excluded.resolved_at" : "NULL"}`,
     params: [
       message.tenantId,
       message.r2Key,
@@ -165,10 +161,7 @@ export function listTriage(
   });
 }
 
-export async function countUnknownTriage(
-  db: TriageDatabase,
-  tenantId: string,
-): Promise<number> {
+export async function countUnknownTriage(db: TriageDatabase, tenantId: string): Promise<number> {
   const row = await db.first<{ count: number }>({
     sql: `SELECT COUNT(*) AS count FROM ingest_triage
       WHERE tenant_id = ? AND kind = 'unknown'`,
@@ -182,7 +175,7 @@ export async function requestTriageReprocess(
   input: {
     readonly tenantId: string;
     readonly id: number;
-    readonly reportType: Exclude<ReportType, 'unknown'>;
+    readonly reportType: Exclude<ReportType, "unknown">;
     readonly requestedAt: string;
   },
 ): Promise<boolean> {
@@ -218,12 +211,7 @@ export async function resolveClassifiedTriage(
         AND attachment_index = (SELECT attachment_index FROM input)
         AND kind IN ('unknown', 'malformed', 'unmonitored', 'unsupported')
         AND reprocess_status != 'resolved'`,
-    params: [
-      input.tenantId,
-      input.r2Key,
-      input.attachmentIndex,
-      input.resolvedAt,
-    ],
+    params: [input.tenantId, input.r2Key, input.attachmentIndex, input.resolvedAt],
   });
   return result.changes;
 }

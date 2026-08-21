@@ -1,9 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from "@playwright/test";
 
-import { navigateToAppReadyState } from './app-ready.mjs';
-import { readHarnessEnvironment } from './harness-environment.mjs';
+import { navigateToAppReadyState } from "./app-ready.mjs";
+import { readHarnessEnvironment } from "./harness-environment.mjs";
 
-test('authenticated application root reaches its browser-observed ready state', async ({
+test("authenticated application root reaches its browser-observed ready state", async ({
   page,
 }) => {
   const response = await navigateToAppReadyState(page);
@@ -12,23 +12,18 @@ test('authenticated application root reaches its browser-observed ready state', 
   expect(response?.ok()).toBe(true);
 });
 
-test('every mounted authenticated route reaches its named live-data screen', async ({
-  page,
-}) => {
+test("every mounted authenticated route reaches its named live-data screen", async ({ page }) => {
   const policyDomain = await firstMonitoredDomain(page);
   const surfaces = [
-    ['/', 'overview'],
-    ['/domains', 'domains'],
-    [`/reports?policyDomain=${encodeURIComponent(policyDomain)}`, 'reports'],
-    [
-      `/assessments?policyDomain=${encodeURIComponent(policyDomain)}`,
-      'assessments',
-    ],
-    ['/sources', 'sources'],
-    [`/tls?policyDomain=${encodeURIComponent(policyDomain)}`, 'tls'],
-    ['/alerts', 'alerts'],
-    ['/rollout', 'rollout'],
-    ['/diagnostics', 'diagnostics'],
+    ["/", "overview"],
+    ["/domains", "domains"],
+    [`/reports?policyDomain=${encodeURIComponent(policyDomain)}`, "reports"],
+    [`/assessments?policyDomain=${encodeURIComponent(policyDomain)}`, "assessments"],
+    ["/sources", "sources"],
+    [`/tls?policyDomain=${encodeURIComponent(policyDomain)}`, "tls"],
+    ["/alerts", "alerts"],
+    ["/rollout", "rollout"],
+    ["/diagnostics", "diagnostics"],
   ];
 
   for (const [path, screen] of surfaces) {
@@ -42,8 +37,8 @@ test('every mounted authenticated route reaches its named live-data screen', asy
 /** @param {import('@playwright/test').Page} page */
 async function firstMonitoredDomain(page) {
   const environment = readHarnessEnvironment();
-  const response = await page.request.get('/api/v1/domains', {
-    headers: { accept: 'application/json', ...environment.accessHeaders },
+  const response = await page.request.get("/api/v1/domains", {
+    headers: { accept: "application/json", ...environment.accessHeaders },
   });
   expect(response.ok()).toBe(true);
 
@@ -51,26 +46,24 @@ async function firstMonitoredDomain(page) {
   const body = await response.json();
   if (
     body === null ||
-    typeof body !== 'object' ||
+    typeof body !== "object" ||
     Array.isArray(body) ||
     body.data === null ||
-    typeof body.data !== 'object' ||
+    typeof body.data !== "object" ||
     Array.isArray(body.data) ||
     !Array.isArray(body.data.domains)
   ) {
-    throw new Error('The live domain inventory response is malformed.');
+    throw new Error("The live domain inventory response is malformed.");
   }
   const domain = body.data.domains[0];
   if (
     domain === null ||
-    typeof domain !== 'object' ||
+    typeof domain !== "object" ||
     Array.isArray(domain) ||
-    typeof domain.domain !== 'string' ||
-    domain.domain === ''
+    typeof domain.domain !== "string" ||
+    domain.domain === ""
   ) {
-    throw new Error(
-      'The live tenant has no monitored domain for screen proof.',
-    );
+    throw new Error("The live tenant has no monitored domain for screen proof.");
   }
   return domain.domain;
 }

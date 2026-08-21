@@ -1,4 +1,4 @@
-import { defaultFetch } from '../shared/fetcher';
+import { defaultFetch } from "../shared/fetcher";
 /**
  * Publishes external reporting authorization records into the zone the
  * platform operates. The record lives in the reporting infrastructure zone,
@@ -14,14 +14,14 @@ export interface AuthorizationPublisherConfig {
 }
 
 export type PublishOutcome =
-  | { readonly status: 'created' }
-  | { readonly status: 'already-present' }
-  | { readonly status: 'failed'; readonly detail: string };
+  | { readonly status: "created" }
+  | { readonly status: "already-present" }
+  | { readonly status: "failed"; readonly detail: string };
 
 export type RemoveOutcome =
-  | { readonly status: 'deleted' }
-  | { readonly status: 'already-absent' }
-  | { readonly status: 'failed'; readonly detail: string };
+  | { readonly status: "deleted" }
+  | { readonly status: "already-absent" }
+  | { readonly status: "failed"; readonly detail: string };
 
 export interface AuthorizationPublisher {
   publish(name: string, value: string): Promise<PublishOutcome>;
@@ -38,7 +38,7 @@ interface CloudflareListResponse {
   readonly result?: unknown;
 }
 
-const DEFAULT_API_BASE = 'https://api.cloudflare.com/client/v4';
+const DEFAULT_API_BASE = "https://api.cloudflare.com/client/v4";
 /** A hung provider call must not hold the add-domain request open. */
 const REQUEST_TIMEOUT_MS = 5_000;
 
@@ -47,16 +47,14 @@ export function createAuthorizationPublisher(
 ): AuthorizationPublisher {
   const apiToken = config.apiToken.trim();
   const zoneId = config.zoneId.trim();
-  if (apiToken === '' || zoneId === '') {
-    throw new Error(
-      'authorization publisher requires an API token and zone id',
-    );
+  if (apiToken === "" || zoneId === "") {
+    throw new Error("authorization publisher requires an API token and zone id");
   }
   const doFetch = config.fetch ?? defaultFetch;
-  const apiBase = (config.apiBase ?? DEFAULT_API_BASE).replace(/\/$/u, '');
+  const apiBase = (config.apiBase ?? DEFAULT_API_BASE).replace(/\/$/u, "");
   const headers = {
     authorization: `Bearer ${apiToken}`,
-    'content-type': 'application/json',
+    "content-type": "application/json",
   } as const;
 
   return {
@@ -68,44 +66,39 @@ export function createAuthorizationPublisher(
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (!listResponse.ok) {
-          return failed(
-            `DNS record lookup returned ${String(listResponse.status)}`,
-          );
+          return failed(`DNS record lookup returned ${String(listResponse.status)}`);
         }
         const listBody: CloudflareListResponse = await listResponse.json();
         if (listBody.success !== true || !Array.isArray(listBody.result)) {
-          return failed('DNS record lookup was rejected');
+          return failed("DNS record lookup was rejected");
         }
         const existing = (listBody.result as CloudflareDnsRecord[]).some(
           (record) =>
-            typeof record.content === 'string' &&
-            unquote(record.content) === unquote(value),
+            typeof record.content === "string" && unquote(record.content) === unquote(value),
         );
-        if (existing) return { status: 'already-present' };
+        if (existing) return { status: "already-present" };
 
         const createResponse = await doFetch(
           `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records`,
           {
-            method: 'POST',
+            method: "POST",
             headers,
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             body: JSON.stringify({
-              type: 'TXT',
+              type: "TXT",
               name,
               content: quoteForZone(value),
               ttl: 3600,
-              comment: 'DMARC external reporting authorization',
+              comment: "DMARC external reporting authorization",
             }),
           },
         );
         if (!createResponse.ok) {
-          return failed(
-            `DNS record creation returned ${String(createResponse.status)}`,
-          );
+          return failed(`DNS record creation returned ${String(createResponse.status)}`);
         }
         const createBody: { success?: unknown } = await createResponse.json();
         if (createBody.success !== true) {
-          return failed('DNS record creation was rejected');
+          return failed("DNS record creation was rejected");
         }
 
         const readBackResponse = await doFetch(listUrl, {
@@ -113,28 +106,21 @@ export function createAuthorizationPublisher(
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (!readBackResponse.ok) {
-          return failed(
-            `DNS record read-back returned ${String(readBackResponse.status)}`,
-          );
+          return failed(`DNS record read-back returned ${String(readBackResponse.status)}`);
         }
-        const readBackBody: CloudflareListResponse =
-          await readBackResponse.json();
-        if (
-          readBackBody.success !== true ||
-          !Array.isArray(readBackBody.result)
-        ) {
-          return failed('DNS record read-back was rejected');
+        const readBackBody: CloudflareListResponse = await readBackResponse.json();
+        if (readBackBody.success !== true || !Array.isArray(readBackBody.result)) {
+          return failed("DNS record read-back was rejected");
         }
         const verified = (readBackBody.result as CloudflareDnsRecord[]).some(
           (record) =>
-            typeof record.content === 'string' &&
-            unquote(record.content) === unquote(value),
+            typeof record.content === "string" && unquote(record.content) === unquote(value),
         );
         return verified
-          ? { status: 'created' }
-          : failed('DNS record creation could not be verified');
+          ? { status: "created" }
+          : failed("DNS record creation could not be verified");
       } catch {
-        return failed('The DNS provider could not be reached');
+        return failed("The DNS provider could not be reached");
       }
     },
     async remove(name, value) {
@@ -145,53 +131,41 @@ export function createAuthorizationPublisher(
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (!listResponse.ok) {
-          return removeFailed(
-            `DNS record lookup returned ${String(listResponse.status)}`,
-          );
+          return removeFailed(`DNS record lookup returned ${String(listResponse.status)}`);
         }
         const listBody: CloudflareListResponse = await listResponse.json();
         if (listBody.success !== true || !Array.isArray(listBody.result)) {
-          return removeFailed('DNS record lookup was rejected');
+          return removeFailed("DNS record lookup was rejected");
         }
         const matches = (listBody.result as CloudflareDnsRecord[]).filter(
           (record) =>
-            typeof record.content === 'string' &&
-            unquote(record.content) === unquote(value),
+            typeof record.content === "string" && unquote(record.content) === unquote(value),
         );
-        if (
-          matches.some(
-            (record) =>
-              typeof record.id !== 'string' || record.id.trim() === '',
-          )
-        ) {
-          return removeFailed(
-            'DNS record deletion could not identify a matching record',
-          );
+        if (matches.some((record) => typeof record.id !== "string" || record.id.trim() === "")) {
+          return removeFailed("DNS record deletion could not identify a matching record");
         }
         const matchingIds = matches.map((record) => record.id as string);
-        if (matchingIds.length === 0) return { status: 'already-absent' };
+        if (matchingIds.length === 0) return { status: "already-absent" };
         for (const id of matchingIds) {
           const deleteResponse = await doFetch(
             `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(id)}`,
             {
-              method: 'DELETE',
+              method: "DELETE",
               headers,
               signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             },
           );
           if (!deleteResponse.ok) {
-            return removeFailed(
-              `DNS record deletion returned ${String(deleteResponse.status)}`,
-            );
+            return removeFailed(`DNS record deletion returned ${String(deleteResponse.status)}`);
           }
           const deleteBody: { success?: unknown } = await deleteResponse.json();
           if (deleteBody.success !== true) {
-            return removeFailed('DNS record deletion was rejected');
+            return removeFailed("DNS record deletion was rejected");
           }
         }
-        return { status: 'deleted' };
+        return { status: "deleted" };
       } catch {
-        return removeFailed('The DNS provider could not be reached');
+        return removeFailed("The DNS provider could not be reached");
       }
     },
   };
@@ -199,11 +173,11 @@ export function createAuthorizationPublisher(
 
 /** Never surfaces provider detail that could carry credential material. */
 function failed(detail: string): PublishOutcome {
-  return { status: 'failed', detail };
+  return { status: "failed", detail };
 }
 
 function removeFailed(detail: string): RemoveOutcome {
-  return { status: 'failed', detail };
+  return { status: "failed", detail };
 }
 
 /**
@@ -214,9 +188,7 @@ function removeFailed(detail: string): RemoveOutcome {
  */
 function quoteForZone(value: string): string {
   const trimmed = value.trim();
-  return trimmed.startsWith('"') && trimmed.endsWith('"')
-    ? trimmed
-    : `"${trimmed}"`;
+  return trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed : `"${trimmed}"`;
 }
 
 function unquote(value: string): string {

@@ -1,39 +1,37 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import { createExportDownloadResponse } from '../../../src/features/exports/download';
-import type { DownloadableExportArtifact } from '../../../src/features/exports/types';
+import { createExportDownloadResponse } from "../../../src/features/exports/download";
+import type { DownloadableExportArtifact } from "../../../src/features/exports/types";
 
 const artifact: DownloadableExportArtifact = {
-  artifactId: 'artifact-1',
-  tenantId: 'tenant-a',
-  scheduleId: 'schedule-1',
-  periodKey: '2026-08-01T09:00:00.000Z/2026-08-02T09:00:00.000Z',
-  kind: 'json',
-  filename: 'scheduled-report.json',
-  contentType: 'application/json; charset=utf-8',
-  createdAt: '2026-08-02T09:01:00.000Z',
+  artifactId: "artifact-1",
+  tenantId: "tenant-a",
+  scheduleId: "schedule-1",
+  periodKey: "2026-08-01T09:00:00.000Z/2026-08-02T09:00:00.000Z",
+  kind: "json",
+  filename: "scheduled-report.json",
+  contentType: "application/json; charset=utf-8",
+  createdAt: "2026-08-02T09:01:00.000Z",
   byteLength: 2,
   body: new ReadableStream({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode('{}'));
+      controller.enqueue(new TextEncoder().encode("{}"));
       controller.close();
     },
   }),
 };
 
-describe('scheduled export downloads', () => {
-  it('returns a no-store attachment with nosniff protection', async () => {
+describe("scheduled export downloads", () => {
+  it("returns a no-store attachment with nosniff protection", async () => {
     const response = createExportDownloadResponse(artifact);
 
     expect(response.status).toBe(200);
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(response.headers.get('content-type')).toBe(
-      'application/json; charset=utf-8',
-    );
-    expect(response.headers.get('content-disposition')).toBe(
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(response.headers.get("content-disposition")).toBe(
       'attachment; filename="scheduled-report.json"',
     );
-    await expect(response.text()).resolves.toBe('{}');
+    await expect(response.text()).resolves.toBe("{}");
   });
 });

@@ -5,11 +5,11 @@ import {
   DEFAULT_MAX_COMPRESSED_BYTES,
   unwrapPayload,
   type UnwrappedPayload,
-} from '../../ingest/decode';
+} from "../../ingest/decode";
 
 export type ArchivedTlsRptPayload =
-  | { readonly kind: 'direct'; readonly payload: UnwrappedPayload }
-  | { readonly kind: 'mime'; readonly bytes: Uint8Array };
+  | { readonly kind: "direct"; readonly payload: UnwrappedPayload }
+  | { readonly kind: "mime"; readonly bytes: Uint8Array };
 
 /**
  * HTTPS TLS-RPT archives contain the request body, while email archives
@@ -22,19 +22,19 @@ export async function readArchivedTlsRptPayload(
 ): Promise<ArchivedTlsRptPayload> {
   const bytes = await readBounded(body, DEFAULT_MAX_COMPRESSED_BYTES);
   const format = detectFormat(bytes);
-  if (format !== 'json' && format !== 'gzip') {
-    return { kind: 'mime', bytes };
+  if (format !== "json" && format !== "gzip") {
+    return { kind: "mime", bytes };
   }
 
   const payloads = await unwrapPayload(bytes, { maxDecompressedBytes });
   const payload = payloads[0];
-  if (payloads.length !== 1 || payload?.format !== 'json') {
+  if (payloads.length !== 1 || payload?.format !== "json") {
     throw new DecodeError(
-      'HTTPS TLS-RPT archive must contain exactly one JSON report',
-      'unsupported-compression',
+      "HTTPS TLS-RPT archive must contain exactly one JSON report",
+      "unsupported-compression",
     );
   }
-  return { kind: 'direct', payload };
+  return { kind: "direct", payload };
 }
 
 async function readBounded(
@@ -52,7 +52,7 @@ async function readBounded(
       if (total > maxBytes) {
         throw new DecodeError(
           `archived TLS-RPT input exceeds ${String(maxBytes)} bytes`,
-          'compressed-size-exceeded',
+          "compressed-size-exceeded",
         );
       }
       chunks.push(new Uint8Array(next.value));

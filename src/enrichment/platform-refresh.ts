@@ -2,11 +2,11 @@ import {
   VersionedDatasetCache,
   VersionedR2Dataset,
   type VersionedR2Bucket,
-} from '../reference-data/versioned-r2';
-import { parseIpv4, parseIpv6 } from '../shared/ip';
-import type { Resolver } from '../shared/resolver';
+} from "../reference-data/versioned-r2";
+import { parseIpv4, parseIpv6 } from "../shared/ip";
+import type { Resolver } from "../shared/resolver";
 
-import { PLATFORM_SEEDS } from './platform-seeds';
+import { PLATFORM_SEEDS } from "./platform-seeds";
 import {
   expandPlatformSpf,
   matchPlatformPrefix,
@@ -15,19 +15,19 @@ import {
   type PlatformPrefix,
   type PlatformSeed,
   type PlatformSpfExpansion,
-} from './sending-platforms';
+} from "./sending-platforms";
 
 /**
  * One shared R2 dataset holds every verified platform tree. There is
  * deliberately no tenant component in this prefix: SPF ranges identify a
  * platform, not an account, and the snapshot is shared by every tenant.
  */
-export const PLATFORM_SPF_DATASET_PREFIX = 'sending-platform-spf';
-export const PLATFORM_SPF_DATASET_FORMAT = 'platform-spf-v1';
+export const PLATFORM_SPF_DATASET_PREFIX = "sending-platform-spf";
+export const PLATFORM_SPF_DATASET_FORMAT = "platform-spf-v1";
 
 const moduleCache = new VersionedDatasetCache<PlatformSpfDataset>();
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
 export interface PlatformSpfDatasetEntry {
   readonly key: string;
@@ -56,7 +56,7 @@ export interface PlatformSourceIntelligenceRefreshOptions {
 }
 
 export interface PlatformSourceIntelligenceRefreshResult {
-  readonly status: 'created' | 'promoted' | 'unchanged' | 'retained';
+  readonly status: "created" | "promoted" | "unchanged" | "retained";
   readonly platformCount: number;
   readonly candidateRejected: boolean;
   readonly snapshot: PlatformSpfDataset | null;
@@ -70,7 +70,7 @@ export interface PlatformSpfDatasetLoadOptions {
 export interface KnownForwarderInfrastructureMatch {
   readonly platformKey: string;
   readonly platformName: string;
-  readonly category: 'security-gateway';
+  readonly category: "security-gateway";
   readonly matchedCidr: string;
   readonly prefixLength: number;
   readonly provenance: readonly string[];
@@ -80,17 +80,17 @@ export interface KnownForwarderInfrastructureMatch {
 
 export type KnownForwarderInfrastructureRecognition =
   | {
-      readonly status: 'matched';
+      readonly status: "matched";
       readonly snapshotRefreshedAt: string;
       readonly matches: readonly KnownForwarderInfrastructureMatch[];
     }
   | {
-      readonly status: 'not-matched';
+      readonly status: "not-matched";
       readonly snapshotRefreshedAt: string;
       readonly matches: readonly KnownForwarderInfrastructureMatch[];
     }
   | {
-      readonly status: 'unavailable';
+      readonly status: "unavailable";
       readonly snapshotRefreshedAt: null;
       readonly matches: readonly KnownForwarderInfrastructureMatch[];
     };
@@ -126,7 +126,7 @@ export async function recognizeKnownForwarderInfrastructure(
   const snapshot = await loadPlatformSourceIntelligence(options);
   if (snapshot === null) {
     return Object.freeze({
-      status: 'unavailable',
+      status: "unavailable",
       snapshotRefreshedAt: null,
       matches: Object.freeze([]),
     });
@@ -137,8 +137,8 @@ export async function recognizeKnownForwarderInfrastructure(
       (
         entry,
       ): entry is PlatformSpfDatasetEntry & {
-        readonly category: 'security-gateway';
-      } => entry.category === 'security-gateway',
+        readonly category: "security-gateway";
+      } => entry.category === "security-gateway",
     )
     .flatMap((entry): readonly KnownForwarderInfrastructureMatch[] => {
       const match = matchPlatformPrefix(address, entry.expansion.prefixes);
@@ -158,19 +158,18 @@ export async function recognizeKnownForwarderInfrastructure(
     })
     .sort(
       (left, right) =>
-        right.prefixLength - left.prefixLength ||
-        left.platformKey.localeCompare(right.platformKey),
+        right.prefixLength - left.prefixLength || left.platformKey.localeCompare(right.platformKey),
     );
 
   if (matches.length === 0) {
     return Object.freeze({
-      status: 'not-matched',
+      status: "not-matched",
       snapshotRefreshedAt: snapshot.refreshedAt,
       matches: Object.freeze([]),
     });
   }
   return Object.freeze({
-    status: 'matched',
+    status: "matched",
     snapshotRefreshedAt: snapshot.refreshedAt,
     matches: Object.freeze(matches),
   });
@@ -193,7 +192,7 @@ export async function refreshPlatformSourceIntelligence(
   if (candidate === null) {
     const retained = await loadPlatformSourceIntelligence(options);
     return Object.freeze({
-      status: 'retained',
+      status: "retained",
       platformCount: retained?.entries.length ?? 0,
       candidateRejected: true,
       snapshot: retained,
@@ -218,22 +217,18 @@ export async function refreshPlatformSourceIntelligence(
  * on-disk format testable without exposing an R2 binding or introducing a
  * second storage contract.
  */
-export function encodePlatformSpfDataset(
-  value: PlatformSpfDataset,
-): Uint8Array {
+export function encodePlatformSpfDataset(value: PlatformSpfDataset): Uint8Array {
   validateDataset(value);
   return encoder.encode(JSON.stringify(value));
 }
 
 /** Decodes and validates a promoted global snapshot from R2. */
-export function decodePlatformSpfDataset(
-  bytes: Uint8Array,
-): PlatformSpfDataset {
+export function decodePlatformSpfDataset(bytes: Uint8Array): PlatformSpfDataset {
   let parsed: unknown;
   try {
     parsed = JSON.parse(decoder.decode(bytes)) as unknown;
   } catch {
-    throw new Error('The platform SPF dataset is not valid JSON.');
+    throw new Error("The platform SPF dataset is not valid JSON.");
   }
   const datasetValue = parseDataset(parsed);
   validateDataset(datasetValue);
@@ -263,9 +258,7 @@ async function buildCandidateAsync(
     const expansion = await expandPlatformSpf(seed, {
       resolver: options.resolver,
       now: () => new Date(refreshedAt),
-      ...(options.lookupBudget === undefined
-        ? {}
-        : { lookupBudget: options.lookupBudget }),
+      ...(options.lookupBudget === undefined ? {} : { lookupBudget: options.lookupBudget }),
       ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }),
     });
     entries.push({
@@ -290,8 +283,7 @@ async function buildCandidateAsync(
 }
 
 function dataset(
-  options:
-    PlatformSpfDatasetLoadOptions | PlatformSourceIntelligenceRefreshOptions,
+  options: PlatformSpfDatasetLoadOptions | PlatformSourceIntelligenceRefreshOptions,
 ): VersionedR2Dataset<PlatformSpfDataset> {
   return new VersionedR2Dataset({
     bucket: options.bucket,
@@ -303,19 +295,16 @@ function dataset(
 
 function parseDataset(value: unknown): PlatformSpfDataset {
   if (!isRecord(value)) {
-    throw new Error('The platform SPF dataset must be an object.');
+    throw new Error("The platform SPF dataset must be an object.");
   }
   if (value.format !== PLATFORM_SPF_DATASET_FORMAT) {
-    throw new Error('The platform SPF dataset format is unsupported.');
+    throw new Error("The platform SPF dataset format is unsupported.");
   }
-  if (
-    typeof value.refreshedAt !== 'string' ||
-    !isTimestamp(value.refreshedAt)
-  ) {
-    throw new Error('The platform SPF dataset timestamp is invalid.');
+  if (typeof value.refreshedAt !== "string" || !isTimestamp(value.refreshedAt)) {
+    throw new Error("The platform SPF dataset timestamp is invalid.");
   }
   if (!Array.isArray(value.entries)) {
-    throw new Error('The platform SPF dataset entries are invalid.');
+    throw new Error("The platform SPF dataset entries are invalid.");
   }
 
   const entries = value.entries.map(parseEntry);
@@ -328,19 +317,19 @@ function parseDataset(value: unknown): PlatformSpfDataset {
 
 function parseEntry(value: unknown): PlatformSpfDatasetEntry {
   if (!isRecord(value)) {
-    throw new Error('A platform SPF dataset entry is not an object.');
+    throw new Error("A platform SPF dataset entry is not an object.");
   }
   if (
-    typeof value.key !== 'string' ||
-    typeof value.name !== 'string' ||
+    typeof value.key !== "string" ||
+    typeof value.name !== "string" ||
     !isCategory(value.category) ||
-    (value.spfInclude !== null && typeof value.spfInclude !== 'string') ||
+    (value.spfInclude !== null && typeof value.spfInclude !== "string") ||
     (value.guidanceUrl !== undefined &&
       value.guidanceUrl !== null &&
-      typeof value.guidanceUrl !== 'string') ||
+      typeof value.guidanceUrl !== "string") ||
     value.verifiedAtRuntime !== true
   ) {
-    throw new Error('A platform SPF dataset entry has invalid metadata.');
+    throw new Error("A platform SPF dataset entry has invalid metadata.");
   }
   const expansion = parseExpansion(value.expansion);
   const entry: PlatformSpfDatasetEntry = {
@@ -359,20 +348,20 @@ function parseEntry(value: unknown): PlatformSpfDatasetEntry {
 
 function parseExpansion(value: unknown): PlatformSpfExpansion {
   if (!isRecord(value)) {
-    throw new Error('A platform SPF expansion is not an object.');
+    throw new Error("A platform SPF expansion is not an object.");
   }
   if (
-    typeof value.platformKey !== 'string' ||
-    typeof value.refreshedAt !== 'string' ||
+    typeof value.platformKey !== "string" ||
+    typeof value.refreshedAt !== "string" ||
     !isTimestamp(value.refreshedAt) ||
     !Array.isArray(value.prefixes) ||
-    typeof value.dynamic !== 'boolean' ||
+    typeof value.dynamic !== "boolean" ||
     !Array.isArray(value.truncated) ||
     !value.truncated.every(isTruncation) ||
-    typeof value.macroOracleRequired !== 'boolean' ||
-    typeof value.intentionalNoRanges !== 'boolean'
+    typeof value.macroOracleRequired !== "boolean" ||
+    typeof value.intentionalNoRanges !== "boolean"
   ) {
-    throw new Error('A platform SPF expansion has invalid fields.');
+    throw new Error("A platform SPF expansion has invalid fields.");
   }
   const prefixes = value.prefixes.map(parsePrefix);
   return Object.freeze({
@@ -388,18 +377,16 @@ function parseExpansion(value: unknown): PlatformSpfExpansion {
 
 function parsePrefix(value: unknown): PlatformPrefix {
   if (!isRecord(value)) {
-    throw new Error('A platform SPF prefix is not an object.');
+    throw new Error("A platform SPF prefix is not an object.");
   }
   if (
-    typeof value.cidr !== 'string' ||
+    typeof value.cidr !== "string" ||
     !Array.isArray(value.provenance) ||
-    !value.provenance.every(
-      (item): item is string => typeof item === 'string',
-    ) ||
-    typeof value.dynamic !== 'boolean' ||
+    !value.provenance.every((item): item is string => typeof item === "string") ||
+    typeof value.dynamic !== "boolean" ||
     !isCidr(value.cidr)
   ) {
-    throw new Error('A platform SPF prefix has invalid fields.');
+    throw new Error("A platform SPF prefix has invalid fields.");
   }
   return Object.freeze({
     cidr: value.cidr,
@@ -410,12 +397,12 @@ function parsePrefix(value: unknown): PlatformPrefix {
 
 function validateDataset(value: PlatformSpfDataset): void {
   if (!isTimestamp(value.refreshedAt) || value.entries.length === 0) {
-    throw new Error('The platform SPF dataset candidate is invalid.');
+    throw new Error("The platform SPF dataset candidate is invalid.");
   }
   const keys = new Set<string>();
   for (const entry of value.entries) {
     if (keys.has(entry.key)) {
-      throw new Error('The platform SPF dataset contains duplicate keys.');
+      throw new Error("The platform SPF dataset contains duplicate keys.");
     }
     keys.add(entry.key);
     validateEntry(entry);
@@ -425,33 +412,28 @@ function validateDataset(value: PlatformSpfDataset): void {
 function validateEntry(entry: PlatformSpfDatasetEntry): void {
   if (
     !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(entry.key) ||
-    entry.name.trim() === '' ||
+    entry.name.trim() === "" ||
     !isCategory(entry.category) ||
     (entry.spfInclude !== null && !isDomain(entry.spfInclude)) ||
     (entry.guidanceUrl !== null && !isCanonicalHttpsUrl(entry.guidanceUrl)) ||
     entry.expansion.platformKey !== entry.key ||
     !isTimestamp(entry.expansion.refreshedAt) ||
     entry.expansion.truncated.length > 0 ||
-    (!entry.expansion.intentionalNoRanges &&
-      entry.expansion.prefixes.length === 0) ||
+    (!entry.expansion.intentionalNoRanges && entry.expansion.prefixes.length === 0) ||
     (entry.spfInclude === null &&
-      (!entry.expansion.intentionalNoRanges ||
-        entry.expansion.prefixes.length !== 0)) ||
+      (!entry.expansion.intentionalNoRanges || entry.expansion.prefixes.length !== 0)) ||
     (entry.spfInclude !== null && entry.expansion.intentionalNoRanges)
   ) {
-    throw new Error('The platform SPF dataset entry is not promotable.');
+    throw new Error("The platform SPF dataset entry is not promotable.");
   }
   const prefixes = new Set<string>();
   for (const prefix of entry.expansion.prefixes) {
     if (!isCidr(prefix.cidr) || prefixes.has(prefix.cidr)) {
-      throw new Error('The platform SPF dataset contains an invalid prefix.');
+      throw new Error("The platform SPF dataset contains an invalid prefix.");
     }
     prefixes.add(prefix.cidr);
-    if (
-      prefix.provenance.length === 0 ||
-      prefix.provenance.some((domain) => !isDomain(domain))
-    ) {
-      throw new Error('The platform SPF dataset prefix provenance is invalid.');
+    if (prefix.provenance.length === 0 || prefix.provenance.some((domain) => !isDomain(domain))) {
+      throw new Error("The platform SPF dataset prefix provenance is invalid.");
     }
   }
 }
@@ -471,19 +453,16 @@ function isValidSeed(seed: PlatformSeed): boolean {
   // compile-time guard for the bundled catalogue.
   const infrastructureRanges: string = seed.generalInfrastructureRanges;
   const publishedRangeScope: string =
-    seed.publishedRangeSource === null
-      ? 'none'
-      : seed.publishedRangeSource.scope;
+    seed.publishedRangeSource === null ? "none" : seed.publishedRangeSource.scope;
   return (
     /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(seed.key) &&
-    seed.name.trim() !== '' &&
+    seed.name.trim() !== "" &&
     isCategory(seed.category) &&
     (seed.spfInclude === null || isDomain(seed.spfInclude)) &&
     (seed.guidanceUrl === null || isCanonicalHttpsUrl(seed.guidanceUrl)) &&
-    infrastructureRanges === 'excluded' &&
-    (publishedRangeScope === 'none' ||
-      publishedRangeScope === 'email-egress') &&
-    seed.sourceMetadata.licence.trim() !== '' &&
+    infrastructureRanges === "excluded" &&
+    (publishedRangeScope === "none" || publishedRangeScope === "email-egress") &&
+    seed.sourceMetadata.licence.trim() !== "" &&
     seed.sourceMetadata.licenceCompatible
   );
 }
@@ -492,11 +471,11 @@ function isCanonicalHttpsUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
     return (
-      parsed.protocol === 'https:' &&
-      parsed.username === '' &&
-      parsed.password === '' &&
-      parsed.hash === '' &&
-      parsed.hostname !== '' &&
+      parsed.protocol === "https:" &&
+      parsed.username === "" &&
+      parsed.password === "" &&
+      parsed.hash === "" &&
+      parsed.hostname !== "" &&
       parsed.toString() === value
     );
   } catch {
@@ -505,17 +484,17 @@ function isCanonicalHttpsUrl(value: string): boolean {
 }
 
 function isCategory(value: unknown): value is PlatformCategory {
-  return value === 'originating-platform' || value === 'security-gateway';
+  return value === "originating-platform" || value === "security-gateway";
 }
 
 function isTruncation(value: unknown): value is ExpansionTruncation {
   return (
-    value === 'lookup-budget' ||
-    value === 'depth-limit' ||
-    value === 'cycle' ||
-    value === 'dns-error' ||
-    value === 'no-record' ||
-    value === 'invalid-record'
+    value === "lookup-budget" ||
+    value === "depth-limit" ||
+    value === "cycle" ||
+    value === "dns-error" ||
+    value === "no-record" ||
+    value === "invalid-record"
   );
 }
 
@@ -528,13 +507,13 @@ function isTimestamp(value: string): boolean {
 }
 
 function isDomain(value: string): boolean {
-  const normalized = value.trim().replace(/\.$/u, '').toLowerCase();
+  const normalized = value.trim().replace(/\.$/u, "").toLowerCase();
   return (
-    normalized !== '' &&
+    normalized !== "" &&
     normalized.length <= 253 &&
-    !normalized.includes('..') &&
+    !normalized.includes("..") &&
     normalized
-      .split('.')
+      .split(".")
       .every(
         (label) =>
           label.length > 0 &&
@@ -545,23 +524,18 @@ function isDomain(value: string): boolean {
 }
 
 function isCidr(value: string): boolean {
-  const slash = value.lastIndexOf('/');
-  if (
-    slash <= 0 ||
-    slash === value.length - 1 ||
-    value.slice(slash + 1).includes('/')
-  ) {
+  const slash = value.lastIndexOf("/");
+  if (slash <= 0 || slash === value.length - 1 || value.slice(slash + 1).includes("/")) {
     return false;
   }
   const address = value.slice(0, slash);
   const lengthText = value.slice(slash + 1);
   if (!/^(?:0|[1-9]\d*)$/u.test(lengthText)) return false;
   const length = Number(lengthText);
-  if (address.includes(':'))
-    return length <= 128 && parseIpv6(address) !== null;
+  if (address.includes(":")) return length <= 128 && parseIpv6(address) !== null;
   return length <= 32 && parseIpv4(address) !== null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

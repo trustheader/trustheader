@@ -3,28 +3,25 @@ import {
   type CtIssuance,
   type PrimaryCtClient,
   type QueryCtCandidatesOptions,
-} from './ct';
-import {
-  type LookalikeDismissalIdentity,
-  type LookalikeDismissalStore,
-} from './dismissals';
+} from "./ct";
+import type { LookalikeDismissalIdentity, LookalikeDismissalStore } from "./dismissals";
 import {
   generateLookalikePermutations,
   type LookalikePermutation,
   type LookalikeTechnique,
-} from './permutations';
+} from "./permutations";
 import {
   refreshCommunitySupplement,
   type CommunitySupplementCache,
   type CommunitySupplementResult,
-} from './supplement';
-import type { PublicSuffixIndex } from '../dmarc/public-suffix';
+} from "./supplement";
+import type { PublicSuffixIndex } from "../dmarc/public-suffix";
 
 export interface LookalikeFindingInput {
   readonly candidate: string;
   readonly techniques: readonly LookalikeTechnique[];
   readonly issuance: CtIssuance;
-  readonly source: 'primary' | 'community';
+  readonly source: "primary" | "community";
 }
 
 export interface LookalikeFinding {
@@ -32,11 +29,11 @@ export interface LookalikeFinding {
   readonly candidates: readonly string[];
   readonly techniques: readonly LookalikeTechnique[];
   readonly issuance: CtIssuance;
-  readonly source: 'primary' | 'community' | 'mixed';
+  readonly source: "primary" | "community" | "mixed";
 }
 
 export interface LookalikeCronOptions {
-  readonly trigger: 'cron' | 'request';
+  readonly trigger: "cron" | "request";
   readonly domain: string;
   readonly primary: PrimaryCtClient;
   readonly candidates?: readonly string[];
@@ -73,7 +70,7 @@ export function deduplicateLookalikeFindings(
       candidates: Set<string>;
       techniques: Set<LookalikeTechnique>;
       issuance: CtIssuance;
-      sources: Set<'primary' | 'community'>;
+      sources: Set<"primary" | "community">;
     }
   >();
   for (const input of inputs) {
@@ -89,8 +86,7 @@ export function deduplicateLookalikeFindings(
       continue;
     }
     existing.candidates.add(input.candidate);
-    for (const technique of input.techniques)
-      existing.techniques.add(technique);
+    for (const technique of input.techniques) existing.techniques.add(technique);
     existing.sources.add(input.source);
   }
   const result = [...byKey.entries()]
@@ -100,15 +96,10 @@ export function deduplicateLookalikeFindings(
         key,
         candidates: Object.freeze([...value.candidates].sort()),
         techniques: Object.freeze(
-          [...value.techniques].sort((left, right) =>
-            left.localeCompare(right),
-          ),
+          [...value.techniques].sort((left, right) => left.localeCompare(right)),
         ),
         issuance: value.issuance,
-        source:
-          value.sources.size > 1
-            ? ('mixed' as const)
-            : ([...value.sources][0] ?? 'primary'),
+        source: value.sources.size > 1 ? ("mixed" as const) : ([...value.sources][0] ?? "primary"),
       }),
     );
   return Object.freeze(result);
@@ -117,8 +108,8 @@ export function deduplicateLookalikeFindings(
 export async function runLookalikeCron(
   options: LookalikeCronOptions,
 ): Promise<LookalikeCronResult> {
-  if (options.trigger !== 'cron') {
-    throw new Error('Lookalike monitoring is cron-only.');
+  if (options.trigger !== "cron") {
+    throw new Error("Lookalike monitoring is cron-only.");
   }
   const generated = generateLookalikePermutations(options.domain, {
     ...(options.publicSuffixIndex === undefined
@@ -129,27 +120,19 @@ export async function runLookalikeCron(
     options.candidates?.map((candidate) => ({
       candidate,
       techniques:
-        generated.find(({ candidate: value }) => value === candidate)
-          ?.techniques ?? Object.freeze([]),
+        generated.find(({ candidate: value }) => value === candidate)?.techniques ??
+        Object.freeze([]),
     })) ?? generated;
   const queryOptions: QueryCtCandidatesOptions = {
-    ...(options.concurrency === undefined
-      ? {}
-      : { concurrency: options.concurrency }),
-    ...(options.maxQueries === undefined
-      ? {}
-      : { maxQueries: options.maxQueries }),
+    ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
+    ...(options.maxQueries === undefined ? {} : { maxQueries: options.maxQueries }),
     ...(options.startAt === undefined ? {} : { startAt: options.startAt }),
   };
-  const queried = await queryCtCandidates(
-    options.primary,
-    candidates,
-    queryOptions,
-  );
+  const queried = await queryCtCandidates(options.primary, candidates, queryOptions);
   const inputs: LookalikeFindingInput[] = [];
   let unavailableQueries = 0;
   for (const result of queried.results) {
-    if (result.status === 'unavailable') {
+    if (result.status === "unavailable") {
       unavailableQueries += 1;
       continue;
     }
@@ -160,7 +143,7 @@ export async function runLookalikeCron(
         candidate: result.candidate,
         techniques,
         issuance,
-        source: 'primary',
+        source: "primary",
       });
     }
   }
@@ -168,18 +151,14 @@ export async function runLookalikeCron(
   let community: CommunitySupplementResult | null = null;
   if (options.community !== undefined) {
     community = await refreshCommunitySupplement({
-      trigger: 'cron',
+      trigger: "cron",
       search: options.domain,
       ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }),
       endpoint: options.community.endpoint,
       cache: options.community.cache,
-      ...(options.community.fetcher === undefined
-        ? {}
-        : { fetcher: options.community.fetcher }),
+      ...(options.community.fetcher === undefined ? {} : { fetcher: options.community.fetcher }),
       ...(options.now === undefined ? {} : { now: options.now }),
-      ...(options.community.maxAgeMs === undefined
-        ? {}
-        : { maxAgeMs: options.community.maxAgeMs }),
+      ...(options.community.maxAgeMs === undefined ? {} : { maxAgeMs: options.community.maxAgeMs }),
     });
     const candidateSet = new Set(candidates.map(({ candidate }) => candidate));
     for (const issuance of community.issuances) {
@@ -189,7 +168,7 @@ export async function runLookalikeCron(
           candidate: name,
           techniques: techniquesFor(candidates, name),
           issuance,
-          source: 'community',
+          source: "community",
         });
       }
     }
@@ -199,11 +178,7 @@ export async function runLookalikeCron(
   const filtered =
     options.dismissalStore === undefined
       ? deduplicated
-      : await filterDismissed(
-          deduplicated,
-          options.dismissalStore,
-          options.tenantId ?? 'default',
-        );
+      : await filterDismissed(deduplicated, options.dismissalStore, options.tenantId ?? "default");
   return {
     candidates: Object.freeze(candidates),
     findings: filtered,
@@ -216,9 +191,7 @@ export async function runLookalikeCron(
 
 function findingKey(input: LookalikeFindingInput): string {
   return (
-    input.issuance.tbsSha256 ??
-    input.issuance.certSha256 ??
-    `${input.source}:${input.issuance.id}`
+    input.issuance.tbsSha256 ?? input.issuance.certSha256 ?? `${input.source}:${input.issuance.id}`
   );
 }
 
@@ -227,8 +200,7 @@ function techniquesFor(
   candidate: string,
 ): readonly LookalikeTechnique[] {
   return (
-    candidates.find(({ candidate: value }) => value === candidate)
-      ?.techniques ?? Object.freeze([])
+    candidates.find(({ candidate: value }) => value === candidate)?.techniques ?? Object.freeze([])
   );
 }
 
@@ -237,7 +209,7 @@ function matchesCandidate(issuance: CtIssuance, candidate: string): boolean {
   return (
     issuance.dnsNames.length === 0 ||
     issuance.dnsNames.some((name) => {
-      const value = name.toLowerCase().replace(/^\*\./u, '');
+      const value = name.toLowerCase().replace(/^\*\./u, "");
       return value === normalised;
     })
   );

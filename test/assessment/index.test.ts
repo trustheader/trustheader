@@ -1,44 +1,41 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import registry, { assessmentRegistry } from '../../src/assessment/index';
+import registry, { assessmentRegistry } from "../../src/assessment/index";
 
 const EXPECTED_PREREQUISITES = {
-  'bimi-certificate': ['bimi-record-logo'],
-  'bimi-record-logo': ['dmarc-policy'],
-  'dkim-observed-selector-records': [],
-  'dkim-selector-catalogue': [],
-  'dmarc-external-destination': ['dmarc-policy'],
-  'dmarc-organisational-domain': [],
-  'dmarc-policy': [],
-  'dnssec-algorithm': ['dnssec-records'],
-  'dnssec-chain-broken': ['dnssec-records'],
-  'dnssec-records': [],
-  'hygiene-blocklist': [],
-  'hygiene-bulk-sender': ['spf-record', 'dmarc-policy'],
-  'mx-hygiene': [],
-  'mx-null': ['mx-hygiene'],
-  'tls-mta-sts': ['mx-hygiene'],
-  'spf-address-space': ['spf-record', 'spf-lookup-count'],
-  'spf-lookup-count': ['spf-record'],
-  'spf-policy-strength': ['spf-record'],
-  'spf-record': [],
-  'tls-dane': ['mx-hygiene', 'dnssec-records'],
-  'tls-reporting': [],
+  "bimi-certificate": ["bimi-record-logo"],
+  "bimi-record-logo": ["dmarc-policy"],
+  "dkim-observed-selector-records": [],
+  "dkim-selector-catalogue": [],
+  "dmarc-external-destination": ["dmarc-policy"],
+  "dmarc-organisational-domain": [],
+  "dmarc-policy": [],
+  "dnssec-algorithm": ["dnssec-records"],
+  "dnssec-chain-broken": ["dnssec-records"],
+  "dnssec-records": [],
+  "hygiene-blocklist": [],
+  "hygiene-bulk-sender": ["spf-record", "dmarc-policy"],
+  "mx-hygiene": [],
+  "mx-null": ["mx-hygiene"],
+  "tls-mta-sts": ["mx-hygiene"],
+  "spf-address-space": ["spf-record", "spf-lookup-count"],
+  "spf-lookup-count": ["spf-record"],
+  "spf-policy-strength": ["spf-record"],
+  "spf-record": [],
+  "tls-dane": ["mx-hygiene", "dnssec-records"],
+  "tls-reporting": [],
 } as const;
 
-describe('default assessment registry', () => {
-  it('statically registers the frozen check IDs and prerequisite graph', () => {
+describe("default assessment registry", () => {
+  it("statically registers the frozen check IDs and prerequisite graph", () => {
     expect(
       Object.fromEntries(
-        assessmentRegistry.plugins.map(({ check, prerequisites }) => [
-          check.id,
-          prerequisites,
-        ]),
+        assessmentRegistry.plugins.map(({ check, prerequisites }) => [check.id, prerequisites]),
       ),
     ).toEqual(EXPECTED_PREREQUISITES);
   });
 
-  it('exports one registry instance for all consumers', () => {
+  it("exports one registry instance for all consumers", () => {
     expect(registry).toBe(assessmentRegistry);
   });
 });

@@ -1,4 +1,4 @@
-import type { ClaimResult } from '../../shared/types';
+import type { ClaimResult } from "../../shared/types";
 
 /** The existing per-tenant coordinator is the durable chat ceiling authority. */
 export interface ChatCeilingCoordinator {
@@ -12,7 +12,7 @@ export interface ChatChannelCeiling {
   reserve(channelId: string, withinMs: number): Promise<boolean>;
 }
 
-const CHANNEL_CEILING_KEY_PREFIX = 'alert-chat-ceiling:v1:';
+const CHANNEL_CEILING_KEY_PREFIX = "alert-chat-ceiling:v1:";
 
 /**
  * The tenant is already the Durable Object identity, so the event key only
@@ -21,8 +21,8 @@ const CHANNEL_CEILING_KEY_PREFIX = 'alert-chat-ceiling:v1:';
  * representation in the coordinator's event_claim table.
  */
 export function channelCeilingKey(channelId: string): string {
-  if (channelId.trim() === '') {
-    throw new Error('chat channel ID is required');
+  if (channelId.trim() === "") {
+    throw new Error("chat channel ID is required");
   }
   return `${CHANNEL_CEILING_KEY_PREFIX}${String(channelId.length)}:${channelId}`;
 }
@@ -36,7 +36,7 @@ export function createDurableChatChannelCeiling(
       const claim = await coordinator.claimEvent(key, withinMs);
       if (!claim.claimed) return false;
       if (claim.claimToken === null) {
-        throw new Error('chat channel ceiling claim has no token');
+        throw new Error("chat channel ceiling claim has no token");
       }
 
       // Confirm before the network request. The claimEvent primitive is
@@ -46,7 +46,7 @@ export function createDurableChatChannelCeiling(
       if (confirmed) return true;
 
       await coordinator.releaseClaim(key, claim.claimToken);
-      throw new Error('chat channel ceiling claim could not be confirmed');
+      throw new Error("chat channel ceiling claim could not be confirmed");
     },
   };
 }

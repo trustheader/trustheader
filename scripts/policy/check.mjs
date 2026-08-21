@@ -1,28 +1,28 @@
 #!/usr/bin/env node
 /* global console */
 
-import { readFile, readdir, stat } from 'node:fs/promises';
-import path from 'node:path';
-import process from 'node:process';
+import { readFile, readdir, stat } from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
 
-import ts from 'typescript';
+import ts from "typescript";
 
 const root = path.resolve(process.argv[2] ?? process.cwd());
-const sourceRoot = path.join(root, 'src');
-const migrationRoot = path.join(root, 'migrations');
-const wranglerPath = path.join(root, 'wrangler.jsonc');
-const workerNames = ['ingest', 'processor', 'app', 'public'];
+const sourceRoot = path.join(root, "src");
+const migrationRoot = path.join(root, "migrations");
+const wranglerPath = path.join(root, "wrangler.jsonc");
+const workerNames = ["ingest", "processor", "app", "public"];
 const REVIEW_CONCERNS = [
-  'Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.',
-  'Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.',
-  'Design rule 10: review each failure mode for the correct fail-open (enrichment) or fail-closed (security) policy.',
+  "Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.",
+  "Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.",
+  "Design rule 10: review each failure mode for the correct fail-open (enrichment) or fail-closed (security) policy.",
 ];
 
 /**
  * Parse the JSONC subset used by Wrangler without corrupting comment-like text in string literals.
  */
 function parseJsonc(text, label) {
-  let result = '';
+  let result = "";
   let quote = false;
   let escaped = false;
 
@@ -34,7 +34,7 @@ function parseJsonc(text, label) {
       result += character;
       if (escaped) {
         escaped = false;
-      } else if (character === '\\') {
+      } else if (character === "\\") {
         escaped = true;
       } else if (character === '"') {
         quote = false;
@@ -48,20 +48,16 @@ function parseJsonc(text, label) {
       continue;
     }
 
-    if (character === '/' && next === '/') {
+    if (character === "/" && next === "/") {
       index += 1;
-      while (
-        index + 1 < text.length &&
-        text[index + 1] !== '\n' &&
-        text[index + 1] !== '\r'
-      ) {
+      while (index + 1 < text.length && text[index + 1] !== "\n" && text[index + 1] !== "\r") {
         index += 1;
       }
       continue;
     }
 
-    if (character === '/' && next === '*') {
-      const closing = text.indexOf('*/', index + 2);
+    if (character === "/" && next === "*") {
+      const closing = text.indexOf("*/", index + 2);
       if (closing === -1) {
         throw new Error(`${label} contains an unterminated block comment`);
       }
@@ -72,7 +68,7 @@ function parseJsonc(text, label) {
     result += character;
   }
 
-  return JSON.parse(result.replace(/,(\s*[}\]])/g, '$1'));
+  return JSON.parse(result.replace(/,(\s*[}\]])/g, "$1"));
 }
 
 async function fileExists(candidate) {
@@ -80,17 +76,14 @@ async function fileExists(candidate) {
     await stat(candidate);
     return true;
   } catch (error) {
-    if (error && typeof error === 'object' && error.code === 'ENOENT')
-      return false;
+    if (error && typeof error === "object" && error.code === "ENOENT") return false;
     throw error;
   }
 }
 
 async function filesBelow(directory, extension, requireMatch = true) {
   if (!(await fileExists(directory))) {
-    throw new Error(
-      `required input is missing: ${path.relative(root, directory)}/`,
-    );
+    throw new Error(`required input is missing: ${path.relative(root, directory)}/`);
   }
 
   const result = [];
@@ -119,8 +112,8 @@ function checkObservability(config, failures) {
     }
 
     for (const [signal, destination] of [
-      ['logs', 'grafana-logs'],
-      ['traces', 'grafana-traces'],
+      ["logs", "grafana-logs"],
+      ["traces", "grafana-traces"],
     ]) {
       const signalConfig = worker.observability?.[signal];
       const prefix = `Design rule 11: ${workerName} observability.${signal}`;
@@ -132,20 +125,16 @@ function checkObservability(config, failures) {
         signalConfig.destinations.length !== 1 ||
         signalConfig.destinations[0] !== destination
       ) {
-        failures.push(
-          `${prefix}.destinations must be exactly ["${destination}"].`,
-        );
+        failures.push(`${prefix}.destinations must be exactly ["${destination}"].`);
       }
       if (
-        typeof signalConfig?.head_sampling_rate !== 'number' ||
+        typeof signalConfig?.head_sampling_rate !== "number" ||
         signalConfig.head_sampling_rate < 0 ||
         signalConfig.head_sampling_rate > 1
       ) {
-        failures.push(
-          `${prefix}.head_sampling_rate must be an explicit number from 0 through 1.`,
-        );
+        failures.push(`${prefix}.head_sampling_rate must be an explicit number from 0 through 1.`);
       }
-      if (typeof signalConfig?.persist !== 'boolean') {
+      if (typeof signalConfig?.persist !== "boolean") {
         failures.push(`${prefix}.persist must be explicitly true or false.`);
       }
     }
@@ -155,7 +144,7 @@ function checkObservability(config, failures) {
 function checkAppAssetAuthentication(config, failures) {
   if (config.env?.app?.assets?.run_worker_first !== true) {
     failures.push(
-      'Domain contract §6: app assets must set run_worker_first to true so every dashboard request traverses Worker authentication.',
+      "Domain contract §6: app assets must set run_worker_first to true so every dashboard request traverses Worker authentication.",
     );
   }
 }
@@ -170,7 +159,7 @@ function checkUnboundedIo(relativePath, source, failures) {
 }
 
 function checkDetachedGlobalFetch(relativePath, source, failures) {
-  if (relativePath.endsWith('src/shared/fetcher.ts')) return;
+  if (relativePath.endsWith("src/shared/fetcher.ts")) return;
   // The global fetch loses its receiver when it is stored, destructured or
   // called through a parenthesised expression, and workerd then rejects the
   // call with "Illegal invocation". Tests never catch it because they inject
@@ -190,10 +179,7 @@ function checkDetachedGlobalFetch(relativePath, source, failures) {
 }
 
 function unwrapped(expression) {
-  if (
-    ts.isParenthesizedExpression(expression) ||
-    ts.isAsExpression(expression)
-  ) {
+  if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression)) {
     return unwrapped(expression.expression);
   }
   return expression;
@@ -206,14 +192,14 @@ function isResolverUrl(value) {
 function resolverVariableName(expression) {
   const candidate = unwrapped(expression);
   if (ts.isPropertyAccessExpression(candidate)) {
-    return candidate.name.text.startsWith('DNS_RESOLVER_');
+    return candidate.name.text.startsWith("DNS_RESOLVER_");
   }
   if (
     ts.isElementAccessExpression(candidate) &&
     candidate.argumentExpression !== undefined &&
     ts.isStringLiteral(candidate.argumentExpression)
   ) {
-    return candidate.argumentExpression.text.startsWith('DNS_RESOLVER_');
+    return candidate.argumentExpression.text.startsWith("DNS_RESOLVER_");
   }
   return false;
 }
@@ -223,24 +209,20 @@ function isResolverExpression(expression, aliases) {
   if (
     resolverVariableName(candidate) ||
     (ts.isStringLiteral(candidate) && isResolverUrl(candidate.text)) ||
-    (ts.isNoSubstitutionTemplateLiteral(candidate) &&
-      isResolverUrl(candidate.text)) ||
+    (ts.isNoSubstitutionTemplateLiteral(candidate) && isResolverUrl(candidate.text)) ||
     (ts.isIdentifier(candidate) && aliases.has(candidate.text))
   ) {
     return true;
   }
   if (ts.isNewExpression(candidate)) {
-    return candidate.arguments?.some((argument) =>
-      isResolverExpression(argument, aliases),
-    );
+    return candidate.arguments?.some((argument) => isResolverExpression(argument, aliases));
   }
   if (ts.isTemplateExpression(candidate)) {
     return (
       isResolverUrl(candidate.head.text) ||
       candidate.templateSpans.some(
         (span) =>
-          isResolverExpression(span.expression, aliases) ||
-          isResolverUrl(span.literal.text),
+          isResolverExpression(span.expression, aliases) || isResolverUrl(span.literal.text),
       )
     );
   }
@@ -277,21 +259,13 @@ function resolverAliases(sourceFile) {
 }
 
 function isFetchCall(node) {
-  return ts.isIdentifier(node.expression) && node.expression.text === 'fetch';
+  return ts.isIdentifier(node.expression) && node.expression.text === "fetch";
 }
 
 function checkResolverBypass(relativePath, source, failures) {
-  if (
-    relativePath === 'src/shared/resolver.ts' ||
-    relativePath.startsWith('src/shared/resolver/')
-  )
+  if (relativePath === "src/shared/resolver.ts" || relativePath.startsWith("src/shared/resolver/"))
     return;
-  const sourceFile = ts.createSourceFile(
-    relativePath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-  );
+  const sourceFile = ts.createSourceFile(relativePath, source, ts.ScriptTarget.Latest, true);
   const aliases = resolverAliases(sourceFile);
   let bypassed = false;
   const visit = (node) => {
@@ -313,8 +287,7 @@ function checkResolverBypass(relativePath, source, failures) {
 }
 
 function checkTenantScoping(relativePath, source, failures) {
-  const createTable =
-    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*;/gi;
+  const createTable = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*;/gi;
   for (const match of source.matchAll(createTable)) {
     if (/^migration_/i.test(match[1])) continue;
     if (!/\btenant_id\s+(?:TEXT\s+)?NOT\s+NULL\b/i.test(match[2])) {
@@ -329,11 +302,9 @@ async function main() {
   const failures = [];
   let config;
   try {
-    config = parseJsonc(await readFile(wranglerPath, 'utf8'), 'wrangler.jsonc');
+    config = parseJsonc(await readFile(wranglerPath, "utf8"), "wrangler.jsonc");
   } catch (error) {
-    failures.push(
-      `Design rule 11: unable to read required wrangler.jsonc: ${error.message}`,
-    );
+    failures.push(`Design rule 11: unable to read required wrangler.jsonc: ${error.message}`);
   }
   if (config) {
     checkObservability(config, failures);
@@ -341,8 +312,8 @@ async function main() {
   }
 
   try {
-    for (const sourcePath of await filesBelow(sourceRoot, '.ts')) {
-      const source = await readFile(sourcePath, 'utf8');
+    for (const sourcePath of await filesBelow(sourceRoot, ".ts")) {
+      const source = await readFile(sourcePath, "utf8");
       const relativePath = path.relative(root, sourcePath);
       checkUnboundedIo(relativePath, source, failures);
       checkDetachedGlobalFetch(relativePath, source, failures);
@@ -353,10 +324,10 @@ async function main() {
   }
 
   try {
-    for (const migrationPath of await filesBelow(migrationRoot, '.sql')) {
+    for (const migrationPath of await filesBelow(migrationRoot, ".sql")) {
       checkTenantScoping(
         path.relative(root, migrationPath),
-        await readFile(migrationPath, 'utf8'),
+        await readFile(migrationPath, "utf8"),
         failures,
       );
     }
@@ -365,14 +336,14 @@ async function main() {
   }
 
   if (failures.length > 0) {
-    console.error('Workers policy check failed:');
+    console.error("Workers policy check failed:");
     for (const failure of failures) console.error(`- ${failure}`);
     process.exitCode = 1;
     return;
   }
 
-  console.log('Workers policy check passed.');
-  console.log('Review concerns not automated:');
+  console.log("Workers policy check passed.");
+  console.log("Review concerns not automated:");
   for (const concern of REVIEW_CONCERNS) console.log(`- ${concern}`);
 }
 

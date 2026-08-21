@@ -1,16 +1,16 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('alerting migration 0008', () => {
-  it('adds the frozen tenant-scoped delivery schema and seeded rules', () => {
-    const database = databaseThrough('0008_alerting.sql');
+describe("alerting migration 0008", () => {
+  it("adds the frozen tenant-scoped delivery schema and seeded rules", () => {
+    const database = databaseThrough("0008_alerting.sql");
     try {
       const tables = database
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -18,30 +18,30 @@ describe('alerting migration 0008', () => {
         .map((row) => row.name);
       expect(tables).toEqual(
         expect.arrayContaining([
-          'alert_channel',
-          'alert_delivery_attempt',
-          'alert_digest',
-          'alert_digest_member',
+          "alert_channel",
+          "alert_delivery_attempt",
+          "alert_digest",
+          "alert_digest_member",
         ]),
       );
       for (const table of [
-        'alert_channel',
-        'alert_delivery_attempt',
-        'alert_digest',
-        'alert_digest_member',
+        "alert_channel",
+        "alert_delivery_attempt",
+        "alert_digest",
+        "alert_digest_member",
       ]) {
         expect(
           database
             .prepare(`PRAGMA table_info(${table})`)
             .all()
-            .find((column) => column.name === 'tenant_id'),
+            .find((column) => column.name === "tenant_id"),
         ).toMatchObject({ notnull: 1 });
       }
       expect(
         database
-          .prepare('PRAGMA table_info(alert_event)')
+          .prepare("PRAGMA table_info(alert_event)")
           .all()
-          .find((column) => column.name === 'delivery_state'),
+          .find((column) => column.name === "delivery_state"),
       ).toMatchObject({ notnull: 0 });
 
       const rules = database
@@ -56,18 +56,18 @@ describe('alerting migration 0008', () => {
         expect(rule.is_enabled).toBe(1);
         expect(config).toMatchObject({
           configVersion: 1,
-          scope: 'all',
+          scope: "all",
           channelIds: [],
         });
-        expect(['immediate', 'digest']).toContain(config.delivery);
+        expect(["immediate", "digest"]).toContain(config.delivery);
       }
     } finally {
       database.close();
     }
   });
 
-  it('keeps legacy events nullable and enforces tenant-inclusive delivery references', () => {
-    const database = databaseThrough('0006_dns_authorization_cleanup.sql');
+  it("keeps legacy events nullable and enforces tenant-inclusive delivery references", () => {
+    const database = databaseThrough("0006_dns_authorization_cleanup.sql");
     try {
       database.exec(`
         INSERT INTO alert_rule
@@ -83,14 +83,10 @@ describe('alerting migration 0008', () => {
           (7002, 'default', 7001, 'example.invalid', 'legacy-event', 'warn',
            NULL, '2026-08-18T01:00:00.000Z', NULL, NULL);
       `);
-      database.exec(readMigration('0008_alerting.sql'));
+      database.exec(readMigration("0008_alerting.sql"));
 
       expect(
-        database
-          .prepare(
-            `SELECT event_key, delivery_state FROM alert_event WHERE id = 7002`,
-          )
-          .get(),
+        database.prepare(`SELECT event_key, delivery_state FROM alert_event WHERE id = 7002`).get(),
       ).toEqual({ event_key: null, delivery_state: null });
 
       database.exec(`
@@ -124,8 +120,8 @@ describe('alerting migration 0008', () => {
           )
           .get(),
       ).toEqual({
-        channel_id: 'removed-channel',
-        outcome: 'permanent-failure',
+        channel_id: "removed-channel",
+        outcome: "permanent-failure",
       });
 
       expect(() =>
@@ -145,19 +141,19 @@ describe('alerting migration 0008', () => {
 });
 
 function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   const migrations = readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith('.sql') && name <= lastMigration)
+    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
     .sort();
   for (const migration of migrations) {
     database.exec(readMigration(migration));
   }
-  expect(database.prepare('PRAGMA foreign_keys').get()).toEqual({
+  expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });
   return database;
 }
 
 function readMigration(name) {
-  return readFileSync(join(migrationsDirectory, name), 'utf8');
+  return readFileSync(join(migrationsDirectory, name), "utf8");
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   handleAssessmentSurface,
@@ -8,23 +8,20 @@ import {
   handleSourceObservations,
   handleTlsSurface,
   type ProductSurfaceDependencies,
-} from '../../src/api/product-surfaces';
-import type { AssessmentFeatureRepository } from '../../src/features/assessments';
-import type { ReportsFeatureRepository } from '../../src/features/reports';
-import type {
-  SourceDatabase,
-  SourceQuery,
-} from '../../src/features/sources/repository';
-import type { TlsRptAnalyticsRepository } from '../../src/features/tls/analytics-model';
+} from "../../src/api/product-surfaces";
+import type { AssessmentFeatureRepository } from "../../src/features/assessments";
+import type { ReportsFeatureRepository } from "../../src/features/reports";
+import type { SourceDatabase, SourceQuery } from "../../src/features/sources/repository";
+import type { TlsRptAnalyticsRepository } from "../../src/features/tls/analytics-model";
 
 const accessEnvironment = {
-  ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
-  ACCESS_POLICY_AUD: 'a'.repeat(32),
+  ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+  ACCESS_POLICY_AUD: "a".repeat(32),
 };
 
 function request(path: string): Request {
   return new Request(`https://dashboard.example.invalid${path}`, {
-    headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+    headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
   });
 }
 
@@ -32,18 +29,18 @@ function baseDependencies(): ProductSurfaceDependencies {
   return {
     accessEnvironment,
     accessVerification: {
-      verifyToken: vi.fn(() => Promise.resolve({ sub: 'user-1' })),
+      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
     },
-    tenantId: 'tenant-a',
+    tenantId: "tenant-a",
   };
 }
 
-describe('authenticated product surface routes', () => {
-  it('authenticates before touching a product repository', async () => {
+describe("authenticated product surface routes", () => {
+  it("authenticates before touching a product repository", async () => {
     const getSourceVolume = vi.fn();
     const response = await handleReportSurface(
       new Request(
-        'https://dashboard.example.invalid/api/v1/report-surface?policyDomain=example.invalid',
+        "https://dashboard.example.invalid/api/v1/report-surface?policyDomain=example.invalid",
       ),
       {
         ...baseDependencies(),
@@ -57,15 +54,15 @@ describe('authenticated product surface routes', () => {
     expect(getSourceVolume).not.toHaveBeenCalled();
   });
 
-  it('returns one complete report view model and reachable source links', async () => {
+  it("returns one complete report view model and reachable source links", async () => {
     const events: string[] = [];
     const reportSurfaces: ReportsFeatureRepository = {
       getSourceVolume() {
-        events.push('volume');
+        events.push("volume");
         return Promise.resolve({
           rows: [
             {
-              sourceIp: '192.0.2.8',
+              sourceIp: "192.0.2.8",
               providerName: null,
               totalMessages: 4,
               passMessages: 3,
@@ -79,40 +76,36 @@ describe('authenticated product surface routes', () => {
         });
       },
       listAlignmentObservations() {
-        events.push('alignment');
+        events.push("alignment");
         return Promise.resolve([]);
       },
       listReportBrowserItems(tenantId, query) {
-        events.push('reports');
-        expect(tenantId).toBe('tenant-a');
+        events.push("reports");
+        expect(tenantId).toBe("tenant-a");
         expect(query).toEqual({
-          policyDomain: 'example.invalid',
+          policyDomain: "example.invalid",
           limit: 25,
-          reporter: 'Receiver',
-          reportType: 'tlsrpt',
+          reporter: "Receiver",
+          reportType: "tlsrpt",
           periodStart: 1_787_011_200,
           periodEnd: 1_787_097_600,
         });
         return Promise.resolve([]);
       },
       listTriageBrowserItems() {
-        events.push('triage');
+        events.push("triage");
         return Promise.resolve([]);
       },
       findReportArchiveReference() {
-        throw new Error('not used');
+        throw new Error("not used");
       },
     };
     const failureReports = {
-      listFailureReports(
-        tenantId: string,
-        policyDomain: string,
-        limit: number,
-      ) {
-        events.push('failure-reports');
+      listFailureReports(tenantId: string, policyDomain: string, limit: number) {
+        events.push("failure-reports");
         expect({ tenantId, policyDomain, limit }).toEqual({
-          tenantId: 'tenant-a',
-          policyDomain: 'example.invalid',
+          tenantId: "tenant-a",
+          policyDomain: "example.invalid",
           limit: 25,
         });
         return Promise.resolve([]);
@@ -123,28 +116,22 @@ describe('authenticated product surface routes', () => {
     };
     const response = await handleReportSurface(
       request(
-        '/api/v1/report-surface?policyDomain=example.invalid&limit=25&reporter=Receiver&reportType=tlsrpt&periodStart=1787011200&periodEnd=1787097600',
+        "/api/v1/report-surface?policyDomain=example.invalid&limit=25&reporter=Receiver&reportType=tlsrpt&periodStart=1787011200&periodEnd=1787097600",
       ),
       { ...baseDependencies(), reportSurfaces, failureReports },
     );
 
     expect(response.status).toBe(200);
-    expect(events).toEqual([
-      'volume',
-      'alignment',
-      'reports',
-      'triage',
-      'failure-reports',
-    ]);
+    expect(events).toEqual(["volume", "alignment", "reports", "triage", "failure-reports"]);
     const body: unknown = await response.json();
     expect(body).toMatchObject({
-      status: 'ok',
+      status: "ok",
       data: {
         sourceVolume: {
           rows: [
             {
-              sourceIp: '192.0.2.8',
-              sourceHref: '/sources/192.0.2.8',
+              sourceIp: "192.0.2.8",
+              sourceHref: "/sources/192.0.2.8",
             },
           ],
         },
@@ -153,10 +140,10 @@ describe('authenticated product surface routes', () => {
         failureReportPrivacy: {},
       },
     });
-    expect(JSON.stringify(body)).toContain('local-part');
+    expect(JSON.stringify(body)).toContain("local-part");
   });
 
-  it('returns explicit empty selector coverage and compliance gaps', async () => {
+  it("returns explicit empty selector coverage and compliance gaps", async () => {
     const assessmentSurfaces: AssessmentFeatureRepository = {
       listAssessmentRuns: () => Promise.resolve([]),
       findAssessmentRun: () => Promise.resolve(null),
@@ -164,13 +151,11 @@ describe('authenticated product surface routes', () => {
       listComplianceTrendRows: () => Promise.resolve([]),
     };
     const response = await handleAssessmentSurface(
-      request(
-        '/api/v1/assessment-surface?policyDomain=example.invalid&rangeDays=7',
-      ),
+      request("/api/v1/assessment-surface?policyDomain=example.invalid&rangeDays=7"),
       {
         ...baseDependencies(),
         assessmentSurfaces,
-        now: () => new Date('2026-08-18T12:00:00.000Z'),
+        now: () => new Date("2026-08-18T12:00:00.000Z"),
       },
     );
 
@@ -180,31 +165,31 @@ describe('authenticated product surface routes', () => {
         history: [],
         detail: null,
         selectorHealth: {
-          policyDomain: 'example.invalid',
+          policyDomain: "example.invalid",
           catalogueCoverage: { bestEffort: true, complete: false },
           selectors: [],
         },
         complianceTrend: {
-          policyDomain: 'example.invalid',
+          policyDomain: "example.invalid",
           rangeDays: 7,
-          endDate: '2026-08-18',
+          endDate: "2026-08-18",
         },
       },
     });
   });
 
-  it('does not mix a selected run from another policy domain into the surface', async () => {
+  it("does not mix a selected run from another policy domain into the surface", async () => {
     const assessmentSurfaces: AssessmentFeatureRepository = {
       listAssessmentRuns: () => Promise.resolve([]),
       findAssessmentRun: () =>
         Promise.resolve({
           id: 41,
-          policyDomain: 'other.example.invalid',
-          startedAt: '2026-08-18T00:00:00.000Z',
-          finishedAt: '2026-08-18T00:00:01.000Z',
+          policyDomain: "other.example.invalid",
+          startedAt: "2026-08-18T00:00:00.000Z",
+          finishedAt: "2026-08-18T00:00:01.000Z",
           score: 100,
-          grade: 'A',
-          outcome: 'complete',
+          grade: "A",
+          outcome: "complete",
           errorCode: null,
           findings: [],
         }),
@@ -212,9 +197,7 @@ describe('authenticated product surface routes', () => {
       listComplianceTrendRows: () => Promise.resolve([]),
     };
     const response = await handleAssessmentSurface(
-      request(
-        '/api/v1/assessment-surface?policyDomain=example.invalid&runId=41',
-      ),
+      request("/api/v1/assessment-surface?policyDomain=example.invalid&runId=41"),
       { ...baseDependencies(), assessmentSurfaces },
     );
 
@@ -224,7 +207,7 @@ describe('authenticated product surface routes', () => {
     });
   });
 
-  it('decodes a source address only after authentication and scopes the lookup', async () => {
+  it("decodes a source address only after authentication and scopes the lookup", async () => {
     const queries: unknown[] = [];
     const sourceSurfaces: SourceDatabase = {
       first<T>(query: SourceQuery): Promise<T | null> {
@@ -238,18 +221,16 @@ describe('authenticated product surface routes', () => {
         return Promise.resolve();
       },
     };
-    const response = await handleSourceDetail(
-      request('/api/v1/sources/2001%3Adb8%3A%3A1'),
-      { ...baseDependencies(), sourceSurfaces },
-    );
+    const response = await handleSourceDetail(request("/api/v1/sources/2001%3Adb8%3A%3A1"), {
+      ...baseDependencies(),
+      sourceSurfaces,
+    });
 
     expect(response.status).toBe(404);
-    expect(queries).toEqual([
-      expect.objectContaining({ params: ['tenant-a', '2001:db8::1'] }),
-    ]);
+    expect(queries).toEqual([expect.objectContaining({ params: ["tenant-a", "2001:db8::1"] })]);
   });
 
-  it('returns the bounded source inventory and its truncation state', async () => {
+  it("returns the bounded source inventory and its truncation state", async () => {
     const sourceSurfaces: SourceDatabase = {
       first<T>(): Promise<T | null> {
         return Promise.resolve(null);
@@ -257,16 +238,16 @@ describe('authenticated product surface routes', () => {
       all<T>(): Promise<readonly T[]> {
         return Promise.resolve([
           {
-            tenant_id: 'tenant-a',
-            ip: '192.0.2.8',
+            tenant_id: "tenant-a",
+            ip: "192.0.2.8",
             ptr: null,
             fcrdns_ok: null,
             asn: null,
             as_org: null,
             provider_key: null,
             classification: null,
-            first_seen: '2026-08-18T00:00:00.000Z',
-            last_seen: '2026-08-18T01:00:00.000Z',
+            first_seen: "2026-08-18T00:00:00.000Z",
+            last_seen: "2026-08-18T01:00:00.000Z",
             message_count: 4,
           },
         ] as T[]);
@@ -276,7 +257,7 @@ describe('authenticated product surface routes', () => {
       },
     };
 
-    const response = await handleSourceCollection(request('/api/v1/sources'), {
+    const response = await handleSourceCollection(request("/api/v1/sources"), {
       ...baseDependencies(),
       sourceSurfaces,
     });
@@ -285,18 +266,18 @@ describe('authenticated product surface routes', () => {
     await expect(response.json()).resolves.toMatchObject({
       data: {
         truncated: false,
-        sources: [{ ip: '192.0.2.8', messageCount: 4 }],
+        sources: [{ ip: "192.0.2.8", messageCount: 4 }],
       },
     });
   });
 
-  it('returns opaque source-observation cursors and rejects a changed page limit', async () => {
+  it("returns opaque source-observation cursors and rejects a changed page limit", async () => {
     const sourceSurfaces: SourceDatabase = {
       first<T>(): Promise<T | null> {
-        return Promise.resolve({ tenant_id: 'tenant-a' } as T);
+        return Promise.resolve({ tenant_id: "tenant-a" } as T);
       },
       all<T>(query: SourceQuery): Promise<readonly T[]> {
-        if (query.sql.includes('row.count AS message_count')) {
+        if (query.sql.includes("row.count AS message_count")) {
           return Promise.resolve([
             observationRow(12, 1_787_097_600),
             observationRow(11, 1_787_011_200),
@@ -309,7 +290,7 @@ describe('authenticated product surface routes', () => {
       },
     };
     const first = await handleSourceObservations(
-      request('/api/v1/sources/192.0.2.8/observations?limit=1'),
+      request("/api/v1/sources/192.0.2.8/observations?limit=1"),
       { ...baseDependencies(), sourceSurfaces },
     );
     const firstBody: {
@@ -329,48 +310,47 @@ describe('authenticated product surface routes', () => {
     expect(changedLimit.status).toBe(400);
   });
 
-  it('bounds TLS analytics by a validated range and tenant', async () => {
-    const getDomainAnalytics = vi.fn<
-      TlsRptAnalyticsRepository['getDomainAnalytics']
-    >((tenantId, query) =>
-      Promise.resolve({
-        policyDomain: query.policyDomain,
-        receivedSince: query.receivedSince,
-        totals: { successfulSessions: 0, failedSessions: 0 },
-        timeSeries: [],
-        failureTypes: [],
-        failingMxHosts: [],
-        reporters: [],
-      }),
+  it("bounds TLS analytics by a validated range and tenant", async () => {
+    const getDomainAnalytics = vi.fn<TlsRptAnalyticsRepository["getDomainAnalytics"]>(
+      (_tenantId, query) =>
+        Promise.resolve({
+          policyDomain: query.policyDomain,
+          receivedSince: query.receivedSince,
+          totals: { successfulSessions: 0, failedSessions: 0 },
+          timeSeries: [],
+          failureTypes: [],
+          failingMxHosts: [],
+          reporters: [],
+        }),
     );
     const response = await handleTlsSurface(
-      request('/api/v1/tls?policyDomain=example.invalid&rangeDays=7'),
+      request("/api/v1/tls?policyDomain=example.invalid&rangeDays=7"),
       {
         ...baseDependencies(),
         tlsSurfaces: { getDomainAnalytics },
-        now: () => new Date('2026-08-18T12:00:00.000Z'),
+        now: () => new Date("2026-08-18T12:00:00.000Z"),
       },
     );
 
     expect(response.status).toBe(200);
-    expect(getDomainAnalytics).toHaveBeenCalledWith('tenant-a', {
-      policyDomain: 'example.invalid',
-      receivedSince: '2026-08-11T12:00:00.000Z',
+    expect(getDomainAnalytics).toHaveBeenCalledWith("tenant-a", {
+      policyDomain: "example.invalid",
+      receivedSince: "2026-08-11T12:00:00.000Z",
     });
   });
 });
 
 function observationRow(rowId: number, periodEnd: number) {
   return {
-    tenant_id: 'tenant-a',
+    tenant_id: "tenant-a",
     row_id: rowId,
     report_id: rowId,
-    policy_domain: 'example.invalid',
+    policy_domain: "example.invalid",
     period_start: periodEnd - 86_400,
     period_end: periodEnd,
     message_count: 1,
-    disposition: 'none',
-    dkim_evaluated: 'pass',
-    spf_evaluated: 'pass',
+    disposition: "none",
+    dkim_evaluated: "pass",
+    spf_evaluated: "pass",
   };
 }

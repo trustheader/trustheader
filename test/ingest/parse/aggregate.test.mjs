@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   parseAggregateReport,
   parseAggregateReportStream,
   stringChunks,
-} from '../../../src/ingest/parse/aggregate';
+} from "../../../src/ingest/parse/aggregate";
 
 const CURRENT_XML = `<?xml version="1.0"?>
 <feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">
@@ -59,47 +59,41 @@ const LEGACY_XML = `<?xml version="1.0"?>
   </record>
 </feedback>`;
 
-describe('DMARC aggregate parser', () => {
-  it('parses current-schema fields and keeps disposition pass distinct', () => {
+describe("DMARC aggregate parser", () => {
+  it("parses current-schema fields and keeps disposition pass distinct", () => {
     const result = parseAggregateReport(CURRENT_XML);
 
     expect(result.ok).toBe(true);
     expect(result.error).toBeNull();
-    expect(result.schemaGeneration).toBe('rfc9990');
-    expect(result.data?.reportMetadata.generator).toBe(
-      'Synthetic Parser Fixture',
-    );
+    expect(result.schemaGeneration).toBe("rfc9990");
+    expect(result.data?.reportMetadata.generator).toBe("Synthetic Parser Fixture");
     expect(result.data?.policyPublished).toMatchObject({
-      p: 'none',
-      sp: 'quarantine',
-      np: 'reject',
-      psd: 'n',
-      discoveryMethod: 'treewalk',
-      testing: 'y',
-      fo: '1:d',
+      p: "none",
+      sp: "quarantine",
+      np: "reject",
+      psd: "n",
+      discoveryMethod: "treewalk",
+      testing: "y",
+      fo: "1:d",
       pct: null,
     });
-    expect(result.data?.records[0]?.row.policyEvaluated.disposition).toBe(
-      'pass',
-    );
+    expect(result.data?.records[0]?.row.policyEvaluated.disposition).toBe("pass");
     expect(result.data?.records[0]?.authResults.dkim).toHaveLength(2);
     expect(result.data?.records[0]?.authResults.spf).toHaveLength(1);
   });
 
-  it('parses unnamespaced legacy reports with optional selectors and repeated SPF', () => {
+  it("parses unnamespaced legacy reports with optional selectors and repeated SPF", () => {
     const result = parseAggregateReport(LEGACY_XML);
 
     expect(result.ok).toBe(true);
-    expect(result.schemaGeneration).toBe('rfc7489');
+    expect(result.schemaGeneration).toBe("rfc7489");
     expect(result.data?.policyPublished.pct).toBe(50);
     expect(result.data?.records[0]?.authResults.dkim[0]?.selector).toBeNull();
     expect(result.data?.records[0]?.authResults.spf).toHaveLength(2);
-    expect(
-      result.warnings.some((warning) => warning.code === 'missing-selector'),
-    ).toBe(true);
+    expect(result.warnings.some((warning) => warning.code === "missing-selector")).toBe(true);
   });
 
-  it('normalises IPv6, language attributes, empty elements, enums, and open reason types', () => {
+  it("normalises IPv6, language attributes, empty elements, enums, and open reason types", () => {
     const result = parseAggregateReport(`
       <feedback>
         <report_metadata>
@@ -121,43 +115,39 @@ describe('DMARC aggregate parser', () => {
       </feedback>`);
 
     expect(result.ok).toBe(true);
-    expect(result.data?.reportMetadata.orgName).toBe('Synthetic Mail Desk');
-    expect(result.data?.records[0]?.row.sourceIp).toBe('::ffff:192.0.2.1');
+    expect(result.data?.reportMetadata.orgName).toBe("Synthetic Mail Desk");
+    expect(result.data?.records[0]?.row.sourceIp).toBe("::ffff:192.0.2.1");
     expect(result.data?.records[0]?.identifiers.envelopeFrom).toBeNull();
     expect(result.data?.records[0]?.authResults.dkim[0]?.selector).toBeNull();
-    expect(
-      result.data?.records[0]?.row.policyEvaluated.reasons[0],
-    ).toMatchObject({
-      type: 'arc',
-      comment: 'note',
+    expect(result.data?.records[0]?.row.policyEvaluated.reasons[0]).toMatchObject({
+      type: "arc",
+      comment: "note",
     });
     expect(result.warnings.map((warning) => warning.code)).toEqual(
       expect.arrayContaining([
-        'lang-attribute-unwrapped',
-        'ipv6-normalized',
-        'empty-element',
-        'unknown-reason-type',
+        "lang-attribute-unwrapped",
+        "ipv6-normalized",
+        "empty-element",
+        "unknown-reason-type",
       ]),
     );
   });
 
-  it('returns a non-throwing structured result for an empty body', () => {
-    const result = parseAggregateReport('');
+  it("returns a non-throwing structured result for an empty body", () => {
+    const result = parseAggregateReport("");
 
     expect(result.ok).toBe(false);
     expect(result.data).toBeNull();
     expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'empty-document' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "empty-document" })]),
     );
   });
 
-  it('retains bounded period values and warns when the range is inverted', () => {
+  it("retains bounded period values and warns when the range is inverted", () => {
     const result = parseAggregateReport(
       CURRENT_XML.replace(
-        '<begin>1786924800</begin><end>1787011200</end>',
-        '<begin>1787011200</begin><end>1786924800</end>',
+        "<begin>1786924800</begin><end>1787011200</end>",
+        "<begin>1787011200</begin><end>1786924800</end>",
       ),
     );
 
@@ -167,39 +157,33 @@ describe('DMARC aggregate parser', () => {
       end: 1786924800,
     });
     expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'invalid-period' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "invalid-period" })]),
     );
   });
 
-  it('does not process DTD entities', () => {
+  it("does not process DTD entities", () => {
     const result = parseAggregateReport(
       '<!DOCTYPE feedback [<!ENTITY x "expanded">]><feedback><report_metadata><org_name>&x;</org_name></report_metadata></feedback>',
     );
 
     expect(result.ok).toBe(false);
     expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'xml-parse-error' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "xml-parse-error" })]),
     );
   });
 
-  it('rejects a feedback-shaped root in an unrelated namespace', () => {
+  it("rejects a feedback-shaped root in an unrelated namespace", () => {
     const result = parseAggregateReport(
       '<x:feedback xmlns:x="urn:example:unrelated"><x:report_metadata/><x:policy_published/></x:feedback>',
     );
 
     expect(result.ok).toBe(false);
     expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'xml-root-namespace' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "xml-root-namespace" })]),
     );
   });
 
-  it('accepts async chunks without requiring a full-document parser buffer', async () => {
+  it("accepts async chunks without requiring a full-document parser buffer", async () => {
     const result = await parseAggregateReportStream(
       (async function* () {
         yield CURRENT_XML.slice(0, 90);
@@ -209,47 +193,45 @@ describe('DMARC aggregate parser', () => {
     );
 
     expect(result.ok).toBe(true);
-    expect(result.data?.reportMetadata.reportId).toBe('synthetic-current-001');
+    expect(result.data?.reportMetadata.reportId).toBe("synthetic-current-001");
   });
 
-  it('retains the current schema generation when a stream fails mid-report', async () => {
+  it("retains the current schema generation when a stream fails mid-report", async () => {
     const result = await parseAggregateReportStream(
       (async function* () {
         yield '<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">';
-        throw new Error('synthetic stream failure');
+        throw new Error("synthetic stream failure");
       })(),
     );
 
     expect(result.ok).toBe(false);
-    expect(result.schemaGeneration).toBe('rfc9990');
-    expect(result.error).toContain('synthetic stream failure');
+    expect(result.schemaGeneration).toBe("rfc9990");
+    expect(result.error).toContain("synthetic stream failure");
   });
 
-  it('does not split a surrogate pair between string chunks', () => {
-    const chunks = [...stringChunks(`${'x'.repeat(16_383)}😀`)];
+  it("does not split a surrogate pair between string chunks", () => {
+    const chunks = [...stringChunks(`${"x".repeat(16_383)}😀`)];
 
-    expect(chunks).toEqual(['x'.repeat(16_383), '😀']);
+    expect(chunks).toEqual(["x".repeat(16_383), "😀"]);
   });
 
-  it('fails closed when XML nesting exceeds the parser ceiling', () => {
+  it("fails closed when XML nesting exceeds the parser ceiling", () => {
     const depth = 80;
-    const nested = `${'<x>'.repeat(depth)}value${'</x>'.repeat(depth)}`;
+    const nested = `${"<x>".repeat(depth)}value${"</x>".repeat(depth)}`;
     const result = parseAggregateReport(`<feedback>${nested}</feedback>`);
 
     expect(result.ok).toBe(false);
     expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'xml-depth-exceeded' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "xml-depth-exceeded" })]),
     );
   });
 
-  it('stops consuming input as soon as the XML nesting ceiling is crossed', () => {
+  it("stops consuming input as soon as the XML nesting ceiling is crossed", () => {
     let consumedAfterBoundary = false;
     const source = (function* () {
-      yield `<feedback>${'<x>'.repeat(65)}`;
+      yield `<feedback>${"<x>".repeat(65)}`;
       consumedAfterBoundary = true;
-      yield `${'</x>'.repeat(65)}</feedback>`;
+      yield `${"</x>".repeat(65)}</feedback>`;
     })();
 
     const result = parseAggregateReport(source);
@@ -257,9 +239,7 @@ describe('DMARC aggregate parser', () => {
     expect(result.ok).toBe(false);
     expect(consumedAfterBoundary).toBe(false);
     expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'xml-depth-exceeded' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "xml-depth-exceeded" })]),
     );
   });
 });

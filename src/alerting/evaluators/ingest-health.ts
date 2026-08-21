@@ -1,8 +1,5 @@
-import type {
-  AlertRuleEvaluationContext,
-  AlertRuleEvaluatorV1,
-} from '../evaluation';
-import type { TriageDatabase } from '../../storage/triage';
+import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
+import type { TriageDatabase } from "../../storage/triage";
 
 export interface IngestHealthVolume {
   readonly baselineCount: number;
@@ -31,31 +28,29 @@ export function createIngestHealthEvaluator(
 ): AlertRuleEvaluatorV1 {
   const defaultBaselineWindowDays = positiveInteger(
     options.defaultBaselineWindowDays ?? 7,
-    'default baseline window',
+    "default baseline window",
   );
   const defaultComparisonWindowDays = positiveInteger(
     options.defaultComparisonWindowDays ?? 1,
-    'default comparison window',
+    "default comparison window",
   );
   const defaultSpikeMultiplier = finiteAtLeastOne(
     options.defaultSpikeMultiplier ?? 2,
-    'default spike multiplier',
+    "default spike multiplier",
   );
   const minimumBaselineWindowDays = positiveInteger(
     options.minimumBaselineWindowDays ?? 3,
-    'minimum baseline window',
+    "minimum baseline window",
   );
   return {
-    ruleType: 'ingest-pipeline-health',
-    scopeKind: 'tenant',
+    ruleType: "ingest-pipeline-health",
+    scopeKind: "tenant",
     async evaluate(context: AlertRuleEvaluationContext) {
       if (context.policyDomain !== null) {
-        throw new Error('ingest health evaluation must be tenant-wide');
+        throw new Error("ingest health evaluation must be tenant-wide");
       }
-      const baselineDays =
-        context.config.baselineWindowDays ?? defaultBaselineWindowDays;
-      const comparisonDays =
-        context.config.comparisonWindowDays ?? defaultComparisonWindowDays;
+      const baselineDays = context.config.baselineWindowDays ?? defaultBaselineWindowDays;
+      const comparisonDays = context.config.comparisonWindowDays ?? defaultComparisonWindowDays;
       if (baselineDays < minimumBaselineWindowDays || comparisonDays < 1) {
         return null;
       }
@@ -64,18 +59,15 @@ export function createIngestHealthEvaluator(
         defaultSpikeMultiplier,
       );
       const comparisonStartsAt = daysBefore(context.now, comparisonDays);
-      const baselineStartsAt = daysBefore(
-        context.now,
-        baselineDays + comparisonDays,
-      );
+      const baselineStartsAt = daysBefore(context.now, baselineDays + comparisonDays);
       const volume = await provider.measure({
         tenantId: context.tenantId,
         baselineStartsAt: baselineStartsAt.toISOString(),
         comparisonStartsAt: comparisonStartsAt.toISOString(),
         endsAt: context.now.toISOString(),
       });
-      validCount(volume.baselineCount, 'baseline');
-      validCount(volume.comparisonCount, 'comparison');
+      validCount(volume.baselineCount, "baseline");
+      validCount(volume.comparisonCount, "comparison");
       const baselineDaily = volume.baselineCount / baselineDays;
       const comparisonDaily = volume.comparisonCount / comparisonDays;
       if (
@@ -87,7 +79,7 @@ export function createIngestHealthEvaluator(
       }
       return {
         value: volume.comparisonCount,
-        eventType: 'unknown-payload-volume-spike',
+        eventType: "unknown-payload-volume-spike",
         severity: context.rule.severity,
         detail: JSON.stringify({
           baselineCount: volume.baselineCount,
@@ -102,12 +94,12 @@ export function createIngestHealthEvaluator(
 }
 
 export function createD1IngestHealthVolumeProvider(
-  database: Pick<TriageDatabase, 'first'>,
+  database: Pick<TriageDatabase, "first">,
 ): IngestHealthVolumeProvider {
   return {
     async measure(input) {
-      if (input.tenantId.trim() === '') {
-        throw new Error('tenantId must not be empty');
+      if (input.tenantId.trim() === "") {
+        throw new Error("tenantId must not be empty");
       }
       const row = await database.first<{
         baseline_count: number;
@@ -130,17 +122,12 @@ export function createD1IngestHealthVolumeProvider(
         FROM ingest_triage
         WHERE tenant_id = (SELECT tenant_id FROM input)
           AND kind IN ('unknown', 'malformed')`,
-        params: [
-          input.tenantId,
-          input.baselineStartsAt,
-          input.comparisonStartsAt,
-          input.endsAt,
-        ],
+        params: [input.tenantId, input.baselineStartsAt, input.comparisonStartsAt, input.endsAt],
       });
       const baselineCount = row?.baseline_count ?? 0;
       const comparisonCount = row?.comparison_count ?? 0;
-      validCount(baselineCount, 'baseline');
-      validCount(comparisonCount, 'comparison');
+      validCount(baselineCount, "baseline");
+      validCount(comparisonCount, "comparison");
       return { baselineCount, comparisonCount };
     },
   };
@@ -154,11 +141,11 @@ function daysBefore(now: Date, days: number): Date {
 
 function parameterMultiplier(value: unknown, fallback: number): number {
   if (value === undefined) return fallback;
-  return finiteAtLeastOne(value, 'spikeMultiplier');
+  return finiteAtLeastOne(value, "spikeMultiplier");
 }
 
 function finiteAtLeastOne(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1) {
     throw new Error(`${name} must be a finite number of at least one`);
   }
   return value;

@@ -1,11 +1,11 @@
-import { prepareTenantScoped, type TenantDatabase } from '../../data/tenant';
-import type { AlertRuleEvaluatorV1 } from '../evaluation';
+import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import type { AlertRuleEvaluatorV1 } from "../evaluation";
 import {
   detectComplianceOrPostureRegression,
   type ComplianceRegressionInput,
   type ReporterMeasurement,
   type ReporterPeriod,
-} from '../rules';
+} from "../rules";
 
 /**
  * Two completed weeks smooth weekday/reporting cadence, while one completed
@@ -22,12 +22,12 @@ export const COMPLIANCE_REGRESSION_DEFAULTS = {
 
 export type ComplianceRegressionData = Pick<
   ComplianceRegressionInput,
-  | 'baseline'
-  | 'comparison'
-  | 'previousAssessmentScore'
-  | 'currentAssessmentScore'
-  | 'responsibleSources'
-  | 'responsibleFindings'
+  | "baseline"
+  | "comparison"
+  | "previousAssessmentScore"
+  | "currentAssessmentScore"
+  | "responsibleSources"
+  | "responsibleFindings"
 >;
 
 export interface ComplianceRegressionRange {
@@ -48,31 +48,31 @@ export function createComplianceRegressionEvaluator(
   provider: ComplianceRegressionProvider,
 ): AlertRuleEvaluatorV1 {
   return {
-    ruleType: 'compliance-posture-regression',
-    scopeKind: 'domain',
+    ruleType: "compliance-posture-regression",
+    scopeKind: "domain",
     async evaluate(context) {
       if (context.policyDomain === null) return null;
       const baselineWindowDays = windowDays(
         context.config.baselineWindowDays,
         COMPLIANCE_REGRESSION_DEFAULTS.baselineWindowDays,
-        'baselineWindowDays',
+        "baselineWindowDays",
       );
       const comparisonWindowDays = windowDays(
         context.config.comparisonWindowDays,
         COMPLIANCE_REGRESSION_DEFAULTS.comparisonWindowDays,
-        'comparisonWindowDays',
+        "comparisonWindowDays",
       );
       const minimumDropPercentagePoints = finiteParameter(
         context.config.parameters.minimumDropPercentagePoints,
         context.config.threshold > 0
           ? context.config.threshold
           : COMPLIANCE_REGRESSION_DEFAULTS.minimumDropPercentagePoints,
-        'minimumDropPercentagePoints',
+        "minimumDropPercentagePoints",
       );
       const minimumComparedMessages = integerParameter(
         context.config.parameters.minimumComparedMessages,
         COMPLIANCE_REGRESSION_DEFAULTS.minimumComparedMessages,
-        'minimumComparedMessages',
+        "minimumComparedMessages",
       );
       const endEpoch = Math.floor(
         Date.UTC(
@@ -82,13 +82,12 @@ export function createComplianceRegressionEvaluator(
         ) / 1_000,
       );
       const comparisonStartEpoch = endEpoch - comparisonWindowDays * 86_400;
-      const baselineStartEpoch =
-        comparisonStartEpoch - baselineWindowDays * 86_400;
-      const input = await provider.load(
-        context.tenantId,
-        context.policyDomain,
-        { baselineStartEpoch, comparisonStartEpoch, endEpoch },
-      );
+      const baselineStartEpoch = comparisonStartEpoch - baselineWindowDays * 86_400;
+      const input = await provider.load(context.tenantId, context.policyDomain, {
+        baselineStartEpoch,
+        comparisonStartEpoch,
+        endEpoch,
+      });
       return detectComplianceOrPostureRegression({
         ...input,
         minimumDropPercentagePoints,
@@ -150,15 +149,10 @@ export function createD1ComplianceRegressionProvider(
          GROUP BY tenant_id, period_kind, reporter_key
          ORDER BY period_kind, reporter_key
          LIMIT 1001`,
-        [
-          domain,
-          range.baselineStartEpoch,
-          range.endEpoch,
-          range.comparisonStartEpoch,
-        ],
+        [domain, range.baselineStartEpoch, range.endEpoch, range.comparisonStartEpoch],
       ).all();
       if (reporterRows.results.length > 1_000) {
-        throw new Error('compliance regression reporter limit exceeded');
+        throw new Error("compliance regression reporter limit exceeded");
       }
 
       const sourceRows = await prepareTenantScoped(
@@ -218,12 +212,7 @@ export function createD1ComplianceRegressionProvider(
          FROM ranked
          WHERE period_rank = 1
          ORDER BY CASE period_kind WHEN 'current' THEN 0 ELSE 1 END`,
-        [
-          domain,
-          range.comparisonStartEpoch,
-          range.baselineStartEpoch,
-          range.endEpoch,
-        ],
+        [domain, range.comparisonStartEpoch, range.baselineStartEpoch, range.endEpoch],
       ).all();
 
       const findingRows = await prepareTenantScoped(
@@ -262,14 +251,14 @@ export function createD1ComplianceRegressionProvider(
         responsibleSources: uniqueStrings(
           sourceRows.results,
           tenantId,
-          'source_ip',
-          'compliance regression source',
+          "source_ip",
+          "compliance regression source",
         ),
         responsibleFindings: uniqueStrings(
           findingRows.results,
           tenantId,
-          'check_id',
-          'compliance regression finding',
+          "check_id",
+          "compliance regression finding",
         ),
       };
     },
@@ -279,28 +268,22 @@ export function createD1ComplianceRegressionProvider(
 function reporterPeriods(
   values: readonly unknown[],
   tenantId: string,
-): Pick<ComplianceRegressionData, 'baseline' | 'comparison'> {
+): Pick<ComplianceRegressionData, "baseline" | "comparison"> {
   const baseline: ReporterMeasurement[] = [];
   const comparison: ReporterMeasurement[] = [];
   for (const value of values) {
-    const row = tenantRow(value, tenantId, 'compliance regression reporter');
+    const row = tenantRow(value, tenantId, "compliance regression reporter");
     const measurement = {
-      reporterKey: nonemptyString(row.reporter_key, 'reporter key'),
-      alignedMessages: nonnegativeInteger(
-        row.aligned_messages,
-        'aligned messages',
-      ),
-      evaluatedMessages: nonnegativeInteger(
-        row.evaluated_messages,
-        'evaluated messages',
-      ),
+      reporterKey: nonemptyString(row.reporter_key, "reporter key"),
+      alignedMessages: nonnegativeInteger(row.aligned_messages, "aligned messages"),
+      evaluatedMessages: nonnegativeInteger(row.evaluated_messages, "evaluated messages"),
     };
     if (measurement.alignedMessages > measurement.evaluatedMessages) {
-      throw new Error('compliance regression reporter count is invalid');
+      throw new Error("compliance regression reporter count is invalid");
     }
-    if (row.period_kind === 'baseline') baseline.push(measurement);
-    else if (row.period_kind === 'comparison') comparison.push(measurement);
-    else throw new Error('compliance regression period kind is invalid');
+    if (row.period_kind === "baseline") baseline.push(measurement);
+    else if (row.period_kind === "comparison") comparison.push(measurement);
+    else throw new Error("compliance regression period kind is invalid");
   }
   return {
     baseline: asPeriod(baseline),
@@ -308,26 +291,16 @@ function reporterPeriods(
   };
 }
 
-function asPeriod(
-  reporters: readonly ReporterMeasurement[],
-): ReporterPeriod | null {
+function asPeriod(reporters: readonly ReporterMeasurement[]): ReporterPeriod | null {
   return reporters.length === 0 ? null : { reporters };
 }
 
-function assessmentScores(
-  values: readonly unknown[],
-  tenantId: string,
-): number[] {
+function assessmentScores(values: readonly unknown[], tenantId: string): number[] {
   return values.map((value) => {
-    const row = tenantRow(value, tenantId, 'compliance regression assessment');
+    const row = tenantRow(value, tenantId, "compliance regression assessment");
     const score = row.score;
-    if (
-      typeof score !== 'number' ||
-      !Number.isFinite(score) ||
-      score < 0 ||
-      score > 100
-    ) {
-      throw new Error('compliance regression assessment score is invalid');
+    if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 100) {
+      throw new Error("compliance regression assessment score is invalid");
     }
     return score;
   });
@@ -341,21 +314,15 @@ function uniqueStrings(
 ): readonly string[] {
   return [
     ...new Set(
-      values.map((value) =>
-        nonemptyString(tenantRow(value, tenantId, label)[key], label),
-      ),
+      values.map((value) => nonemptyString(tenantRow(value, tenantId, label)[key], label)),
     ),
   ];
 }
 
-function tenantRow(
-  value: unknown,
-  tenantId: string,
-  label: string,
-): Record<string, unknown> {
+function tenantRow(value: unknown, tenantId: string, label: string): Record<string, unknown> {
   if (
     value === null ||
-    typeof value !== 'object' ||
+    typeof value !== "object" ||
     Array.isArray(value) ||
     (value as Record<string, unknown>).tenant_id !== tenantId
   ) {
@@ -366,8 +333,7 @@ function tenantRow(
 
 function requiredDomain(value: string): string {
   const domain = value.trim().toLowerCase();
-  if (domain === '')
-    throw new Error('compliance regression domain is required');
+  if (domain === "") throw new Error("compliance regression domain is required");
   return domain;
 }
 
@@ -379,15 +345,11 @@ function validRange(range: ComplianceRegressionRange): void {
     range.baselineStartEpoch >= range.comparisonStartEpoch ||
     range.comparisonStartEpoch >= range.endEpoch
   ) {
-    throw new Error('compliance regression range is invalid');
+    throw new Error("compliance regression range is invalid");
   }
 }
 
-function windowDays(
-  value: number | null,
-  fallback: number,
-  label: string,
-): number {
+function windowDays(value: number | null, fallback: number, label: string): number {
   const days = value ?? fallback;
   if (!Number.isSafeInteger(days) || days < 1 || days > 90) {
     throw new Error(`${label} must be an integer between 1 and 90`);
@@ -401,11 +363,7 @@ function finiteParameter(
   label: string,
 ): number {
   const selected = value ?? fallback;
-  if (
-    typeof selected !== 'number' ||
-    !Number.isFinite(selected) ||
-    selected < 0
-  ) {
+  if (typeof selected !== "number" || !Number.isFinite(selected) || selected < 0) {
     throw new Error(`${label} must be a nonnegative number`);
   }
   return selected;
@@ -424,7 +382,7 @@ function integerParameter(
 }
 
 function nonemptyString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.trim() === '') {
+  if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`${label} is invalid`);
   }
   return value;

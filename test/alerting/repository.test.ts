@@ -1,54 +1,54 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   createAlertRepository,
   type AlertDatabase,
   type AlertQuery,
-} from '../../src/alerting/repository';
+} from "../../src/alerting/repository";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
-describe('alert repository', () => {
-  it('rejects a non-canonical attempt timestamp before issuing SQL', async () => {
+describe("alert repository", () => {
+  it("rejects a non-canonical attempt timestamp before issuing SQL", async () => {
     let calls = 0;
     const database: AlertDatabase = {
       all: () => {
         calls += 1;
-        return Promise.reject(new Error('database must not be called'));
+        return Promise.reject(new Error("database must not be called"));
       },
       first: () => {
         calls += 1;
-        return Promise.reject(new Error('database must not be called'));
+        return Promise.reject(new Error("database must not be called"));
       },
       batch: () => {
         calls += 1;
-        return Promise.reject(new Error('database must not be called'));
+        return Promise.reject(new Error("database must not be called"));
       },
     };
     const repository = createAlertRepository(database);
 
     await expect(
-      repository.appendAttempt('default', {
-        attemptId: 'attempt-noncanonical-time',
+      repository.appendAttempt("default", {
+        attemptId: "attempt-noncanonical-time",
         eventId: 1,
         digestId: null,
-        channelId: 'primary',
+        channelId: "primary",
         attemptNumber: 1,
-        at: '2026-08-19T03:01:00Z',
-        outcome: 'delivered',
+        at: "2026-08-19T03:01:00Z",
+        outcome: "delivered",
         statusCode: 200,
         detail: null,
       }),
-    ).rejects.toThrow('alert attempt is invalid');
+    ).rejects.toThrow("alert attempt is invalid");
     expect(calls).toBe(0);
   });
 
-  it('lists only the requested tenant rules with parsed frozen configuration', async () => {
+  it("lists only the requested tenant rules with parsed frozen configuration", async () => {
     const database = migratedDatabase();
     try {
       database.exec(`
@@ -63,22 +63,20 @@ describe('alert repository', () => {
       `);
 
       const repository = createAlertRepository(sqliteAlertDatabase(database));
-      const rules = await repository.listRules('default');
+      const rules = await repository.listRules("default");
 
       expect(rules).toHaveLength(5);
-      expect(rules.every((rule) => rule.config.channelIds.length === 0)).toBe(
-        true,
-      );
-      expect(rules.map((rule) => rule.ruleType)).not.toContain('foreign-rule');
+      expect(rules.every((rule) => rule.config.channelIds.length === 0)).toBe(true);
+      expect(rules.map((rule) => rule.ruleType)).not.toContain("foreign-rule");
       expect(rules.map((rule) => rule.severity)).toEqual(
-        expect.arrayContaining(['critical', 'warn']),
+        expect.arrayContaining(["critical", "warn"]),
       );
     } finally {
       database.close();
     }
   });
 
-  it('maps legacy event delivery state from delivered_at without rewriting rows', async () => {
+  it("maps legacy event delivery state from delivered_at without rewriting rows", async () => {
     const database = migratedDatabase();
     try {
       const ruleId = database
@@ -87,7 +85,7 @@ describe('alert repository', () => {
            WHERE tenant_id = 'default' ORDER BY id LIMIT 1`,
         )
         .get()?.id;
-      if (typeof ruleId !== 'number') throw new Error('seeded rule missing');
+      if (typeof ruleId !== "number") throw new Error("seeded rule missing");
       database
         .prepare(
           `INSERT INTO alert_event
@@ -103,7 +101,7 @@ describe('alert repository', () => {
         .run(ruleId, ruleId);
 
       const repository = createAlertRepository(sqliteAlertDatabase(database));
-      const history = await repository.listHistory('default', { limit: 10 });
+      const history = await repository.listHistory("default", { limit: 10 });
 
       expect(
         history.map(({ eventType, deliveryState }) => ({
@@ -111,10 +109,10 @@ describe('alert repository', () => {
           deliveryState,
         })),
       ).toEqual([
-        { eventType: 'delivered-event', deliveryState: 'delivered' },
-        { eventType: 'pending-event', deliveryState: 'pending' },
+        { eventType: "delivered-event", deliveryState: "delivered" },
+        { eventType: "pending-event", deliveryState: "pending" },
       ]);
-      expect(history[0]?.eventKey).toBe('stable-key');
+      expect(history[0]?.eventKey).toBe("stable-key");
       expect(history[1]?.eventKey).toBeNull();
       expect(history.every((event) => event.attempts.length === 0)).toBe(true);
     } finally {
@@ -122,44 +120,44 @@ describe('alert repository', () => {
     }
   });
 
-  it('returns append-only delivery attempts with their tenant event', async () => {
+  it("returns append-only delivery attempts with their tenant event", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
-      const event = await repository.createEvent('default', {
+      const event = await repository.createEvent("default", {
         ruleId: seededRuleId(database),
-        eventKey: 'delivery-key',
-        policyDomain: 'example.invalid',
-        eventType: 'delivery-event',
-        severity: 'critical',
-        detail: 'Synthetic event.',
-        createdAt: '2026-08-19T03:00:00.000Z',
-        deliveryState: 'pending',
+        eventKey: "delivery-key",
+        policyDomain: "example.invalid",
+        eventType: "delivery-event",
+        severity: "critical",
+        detail: "Synthetic event.",
+        createdAt: "2026-08-19T03:00:00.000Z",
+        deliveryState: "pending",
       });
-      await repository.appendAttempt('default', {
-        attemptId: 'attempt-1',
+      await repository.appendAttempt("default", {
+        attemptId: "attempt-1",
         eventId: event.eventId,
         digestId: null,
-        channelId: 'operations',
+        channelId: "operations",
         attemptNumber: 1,
-        at: '2026-08-19T03:01:00.000Z',
-        outcome: 'retryable-failure',
+        at: "2026-08-19T03:01:00.000Z",
+        outcome: "retryable-failure",
         statusCode: 503,
-        detail: 'Endpoint returned a retryable status.',
+        detail: "Endpoint returned a retryable status.",
       });
-      const history = await repository.listHistory('default', { limit: 10 });
+      const history = await repository.listHistory("default", { limit: 10 });
 
       expect(history[0]?.attempts).toEqual([
         {
-          attemptId: 'attempt-1',
+          attemptId: "attempt-1",
           eventId: event.eventId,
           digestId: null,
-          channelId: 'operations',
+          channelId: "operations",
           attemptNumber: 1,
-          at: '2026-08-19T03:01:00.000Z',
-          outcome: 'retryable-failure',
+          at: "2026-08-19T03:01:00.000Z",
+          outcome: "retryable-failure",
           statusCode: 503,
-          detail: 'Endpoint returned a retryable status.',
+          detail: "Endpoint returned a retryable status.",
         },
       ]);
     } finally {
@@ -167,50 +165,48 @@ describe('alert repository', () => {
     }
   });
 
-  it('persists an alert event before it becomes visible in history', async () => {
+  it("persists an alert event before it becomes visible in history", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
 
-      const created = await repository.createEvent('default', {
+      const created = await repository.createEvent("default", {
         ruleId: seededRuleId(database),
         eventKey: null,
-        policyDomain: 'example.invalid',
-        eventType: 'new-condition',
-        severity: 'warn',
-        detail: 'Synthetic event detail.',
-        createdAt: '2026-08-19T04:00:00.000Z',
-        deliveryState: 'pending',
+        policyDomain: "example.invalid",
+        eventType: "new-condition",
+        severity: "warn",
+        detail: "Synthetic event detail.",
+        createdAt: "2026-08-19T04:00:00.000Z",
+        deliveryState: "pending",
       });
 
       expect(created).toMatchObject({
         eventKey: null,
-        eventType: 'new-condition',
-        deliveryState: 'pending',
+        eventType: "new-condition",
+        deliveryState: "pending",
       });
-      await expect(
-        repository.listHistory('default', { limit: 10 }),
-      ).resolves.toEqual([created]);
+      await expect(repository.listHistory("default", { limit: 10 })).resolves.toEqual([created]);
     } finally {
       database.close();
     }
   });
 
-  it('persists a tenant-wide event and its claim token atomically', async () => {
+  it("persists a tenant-wide event and its claim token atomically", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
 
-      const created = await repository.createEvent('default', {
+      const created = await repository.createEvent("default", {
         ruleId: seededRuleId(database),
-        eventKey: 'tenant-health',
-        claimToken: 'claim-1',
+        eventKey: "tenant-health",
+        claimToken: "claim-1",
         policyDomain: null,
-        eventType: 'ingest-pipeline-health',
-        severity: 'critical',
+        eventType: "ingest-pipeline-health",
+        severity: "critical",
         detail: null,
-        createdAt: '2026-08-19T04:30:00.000Z',
-        deliveryState: 'pending',
+        createdAt: "2026-08-19T04:30:00.000Z",
+        deliveryState: "pending",
       });
 
       expect(created).toMatchObject({
@@ -223,13 +219,13 @@ describe('alert repository', () => {
              WHERE tenant_id = 'default' AND id = ?`,
           )
           .get(created.eventId),
-      ).toEqual({ domain: null, claim_token: 'claim-1' });
+      ).toEqual({ domain: null, claim_token: "claim-1" });
     } finally {
       database.close();
     }
   });
 
-  it('stores per-rule per-domain evaluation cadence without crossing tenants', async () => {
+  it("stores per-rule per-domain evaluation cadence without crossing tenants", async () => {
     const database = migratedDatabase();
     try {
       database.exec(`
@@ -240,26 +236,26 @@ describe('alert repository', () => {
       const ruleId = seededRuleId(database);
 
       await expect(
-        repository.lastEvaluatedAt('default', ruleId, 'example.invalid'),
+        repository.lastEvaluatedAt("default", ruleId, "example.invalid"),
       ).resolves.toBeNull();
       await repository.markEvaluated(
-        'default',
+        "default",
         ruleId,
-        'example.invalid',
-        '2026-08-19T05:00:00.000Z',
+        "example.invalid",
+        "2026-08-19T05:00:00.000Z",
+      );
+      await expect(repository.lastEvaluatedAt("default", ruleId, "example.invalid")).resolves.toBe(
+        "2026-08-19T05:00:00.000Z",
       );
       await expect(
-        repository.lastEvaluatedAt('default', ruleId, 'example.invalid'),
-      ).resolves.toBe('2026-08-19T05:00:00.000Z');
-      await expect(
-        repository.lastEvaluatedAt('tenant-b', ruleId, 'example.invalid'),
+        repository.lastEvaluatedAt("tenant-b", ruleId, "example.invalid"),
       ).resolves.toBeNull();
     } finally {
       database.close();
     }
   });
 
-  it('records a channel test attempt without creating alert history', async () => {
+  it("records a channel test attempt without creating alert history", async () => {
     const database = migratedDatabase();
     try {
       database.exec(`
@@ -275,58 +271,58 @@ describe('alert repository', () => {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
 
       await expect(
-        repository.appendAttempt('default', {
-          attemptId: 'test-attempt-1',
+        repository.appendAttempt("default", {
+          attemptId: "test-attempt-1",
           eventId: null,
           digestId: null,
-          channelId: 'operations',
+          channelId: "operations",
           attemptNumber: 1,
-          at: '2026-08-19T05:30:00.000Z',
-          outcome: 'delivered',
+          at: "2026-08-19T05:30:00.000Z",
+          outcome: "delivered",
           statusCode: null,
           detail: null,
         }),
       ).resolves.toMatchObject({ eventId: null, digestId: null });
-      expect(
-        database.prepare('SELECT COUNT(*) AS count FROM alert_event').get(),
-      ).toEqual({ count: 0 });
+      expect(database.prepare("SELECT COUNT(*) AS count FROM alert_event").get()).toEqual({
+        count: 0,
+      });
     } finally {
       database.close();
     }
   });
 
-  it('does not persist a parentless attempt after its channel is deleted', async () => {
+  it("does not persist a parentless attempt after its channel is deleted", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
 
       await expect(
-        repository.appendAttempt('default', {
-          attemptId: 'test-attempt-deleted-channel',
+        repository.appendAttempt("default", {
+          attemptId: "test-attempt-deleted-channel",
           eventId: null,
           digestId: null,
-          channelId: 'deleted',
+          channelId: "deleted",
           attemptNumber: 1,
-          at: '2026-08-19T05:30:00.000Z',
-          outcome: 'permanent-failure',
+          at: "2026-08-19T05:30:00.000Z",
+          outcome: "permanent-failure",
           statusCode: null,
-          detail: 'Channel was deleted.',
+          detail: "Channel was deleted.",
         }),
-      ).rejects.toThrow('alert test attempt channel does not exist');
+      ).rejects.toThrow("alert test attempt channel does not exist");
       expect(
         database
           .prepare(
             `SELECT COUNT(*) AS count FROM alert_delivery_attempt
              WHERE tenant_id = 'default' AND attempt_id = ?`,
           )
-          .get('test-attempt-deleted-channel'),
+          .get("test-attempt-deleted-channel"),
       ).toEqual({ count: 0 });
     } finally {
       database.close();
     }
   });
 
-  it('keeps the newest channel attempt summary when completions arrive out of order', async () => {
+  it("keeps the newest channel attempt summary when completions arrive out of order", async () => {
     const database = migratedDatabase();
     try {
       database.exec(`
@@ -340,25 +336,25 @@ describe('alert repository', () => {
         );
       `);
       const repository = createAlertRepository(sqliteAlertDatabase(database));
-      await repository.appendAttempt('default', {
-        attemptId: 'newer-attempt',
+      await repository.appendAttempt("default", {
+        attemptId: "newer-attempt",
         eventId: null,
         digestId: null,
-        channelId: 'primary',
+        channelId: "primary",
         attemptNumber: 1,
-        at: '2026-08-19T05:32:00.000Z',
-        outcome: 'delivered',
+        at: "2026-08-19T05:32:00.000Z",
+        outcome: "delivered",
         statusCode: 200,
         detail: null,
       });
-      await repository.appendAttempt('default', {
-        attemptId: 'older-attempt',
+      await repository.appendAttempt("default", {
+        attemptId: "older-attempt",
         eventId: null,
         digestId: null,
-        channelId: 'primary',
+        channelId: "primary",
         attemptNumber: 1,
-        at: '2026-08-19T05:31:00.000Z',
-        outcome: 'retryable-failure',
+        at: "2026-08-19T05:31:00.000Z",
+        outcome: "retryable-failure",
         statusCode: 503,
         detail: null,
       });
@@ -371,43 +367,43 @@ describe('alert repository', () => {
           )
           .get(),
       ).toEqual({
-        last_attempt_at: '2026-08-19T05:32:00.000Z',
-        last_outcome: 'delivered',
+        last_attempt_at: "2026-08-19T05:32:00.000Z",
+        last_outcome: "delivered",
       });
     } finally {
       database.close();
     }
   });
 
-  it('snapshots each digest channel at enrolment and reuses its pending digest', async () => {
+  it("snapshots each digest channel at enrolment and reuses its pending digest", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
       const ruleId = seededRuleId(database);
 
-      const first = await repository.createDigestedEvent('default', {
+      const first = await repository.createDigestedEvent("default", {
         ruleId,
-        eventKey: 'digest-first',
-        claimToken: 'claim-first',
-        policyDomain: 'example.invalid',
-        eventType: 'digest-condition',
-        severity: 'warn',
+        eventKey: "digest-first",
+        claimToken: "claim-first",
+        policyDomain: "example.invalid",
+        eventType: "digest-condition",
+        severity: "warn",
         detail: null,
-        createdAt: '2026-08-19T06:00:00.000Z',
-        deliveryState: 'digested',
-        channelIds: ['email-primary', 'webhook-primary'],
+        createdAt: "2026-08-19T06:00:00.000Z",
+        deliveryState: "digested",
+        channelIds: ["email-primary", "webhook-primary"],
       });
-      const second = await repository.createDigestedEvent('default', {
+      const second = await repository.createDigestedEvent("default", {
         ruleId,
-        eventKey: 'digest-second',
-        claimToken: 'claim-second',
-        policyDomain: 'example.invalid',
-        eventType: 'digest-condition',
-        severity: 'info',
+        eventKey: "digest-second",
+        claimToken: "claim-second",
+        policyDomain: "example.invalid",
+        eventType: "digest-condition",
+        severity: "info",
         detail: null,
-        createdAt: '2026-08-19T06:05:00.000Z',
-        deliveryState: 'digested',
-        channelIds: ['email-primary', 'webhook-primary'],
+        createdAt: "2026-08-19T06:05:00.000Z",
+        deliveryState: "digested",
+        channelIds: ["email-primary", "webhook-primary"],
       });
 
       expect(first.eventId).not.toBe(second.eventId);
@@ -420,16 +416,16 @@ describe('alert repository', () => {
           .all(),
       ).toEqual([
         {
-          channel_id: 'email-primary',
-          period_start: '2026-08-19T06:00:00.000Z',
+          channel_id: "email-primary",
+          period_start: "2026-08-19T06:00:00.000Z",
           period_end: null,
-          state: 'open',
+          state: "open",
         },
         {
-          channel_id: 'webhook-primary',
-          period_start: '2026-08-19T06:00:00.000Z',
+          channel_id: "webhook-primary",
+          period_start: "2026-08-19T06:00:00.000Z",
           period_end: null,
-          state: 'open',
+          state: "open",
         },
       ]);
       expect(
@@ -441,10 +437,10 @@ describe('alert repository', () => {
           .all(),
       ).toEqual(
         expect.arrayContaining([
-          { channel_id: 'email-primary', event_id: first.eventId },
-          { channel_id: 'email-primary', event_id: second.eventId },
-          { channel_id: 'webhook-primary', event_id: first.eventId },
-          { channel_id: 'webhook-primary', event_id: second.eventId },
+          { channel_id: "email-primary", event_id: first.eventId },
+          { channel_id: "email-primary", event_id: second.eventId },
+          { channel_id: "webhook-primary", event_id: first.eventId },
+          { channel_id: "webhook-primary", event_id: second.eventId },
         ]),
       );
     } finally {
@@ -452,55 +448,53 @@ describe('alert repository', () => {
     }
   });
 
-  it('rejects digest enrolment without a channel before writing an event', async () => {
+  it("rejects digest enrolment without a channel before writing an event", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
       await expect(
-        repository.createDigestedEvent('default', {
+        repository.createDigestedEvent("default", {
           ruleId: seededRuleId(database),
-          eventKey: 'digest-without-channel',
-          claimToken: 'claim-1',
-          policyDomain: 'example.invalid',
-          eventType: 'digest-condition',
-          severity: 'warn',
+          eventKey: "digest-without-channel",
+          claimToken: "claim-1",
+          policyDomain: "example.invalid",
+          eventType: "digest-condition",
+          severity: "warn",
           detail: null,
-          createdAt: '2026-08-19T06:00:00.000Z',
-          deliveryState: 'digested',
+          createdAt: "2026-08-19T06:00:00.000Z",
+          deliveryState: "digested",
           channelIds: [],
         }),
-      ).rejects.toThrow('digest channel IDs must be nonempty');
-      expect(
-        database.prepare('SELECT COUNT(*) AS count FROM alert_event').get(),
-      ).toEqual({ count: 0 });
+      ).rejects.toThrow("digest channel IDs must be nonempty");
+      expect(database.prepare("SELECT COUNT(*) AS count FROM alert_event").get()).toEqual({
+        count: 0,
+      });
     } finally {
       database.close();
     }
   });
 
-  it('atomically reuses one open digest when enrolments race', async () => {
+  it("atomically reuses one open digest when enrolments race", async () => {
     const database = migratedDatabase();
     try {
-      const repository = createAlertRepository(
-        racingAlertDatabase(sqliteAlertDatabase(database)),
-      );
+      const repository = createAlertRepository(racingAlertDatabase(sqliteAlertDatabase(database)));
       const ruleId = seededRuleId(database);
       const event = (suffix: string) => ({
         ruleId,
         eventKey: `digest-${suffix}`,
         claimToken: `claim-${suffix}`,
-        policyDomain: 'example.invalid',
-        eventType: 'digest-condition',
-        severity: 'warn' as const,
+        policyDomain: "example.invalid",
+        eventType: "digest-condition",
+        severity: "warn" as const,
         detail: null,
-        createdAt: '2026-08-19T06:00:00.000Z',
-        deliveryState: 'digested' as const,
-        channelIds: ['email-primary'],
+        createdAt: "2026-08-19T06:00:00.000Z",
+        deliveryState: "digested" as const,
+        channelIds: ["email-primary"],
       });
 
       await Promise.all([
-        repository.createDigestedEvent('default', event('first')),
-        repository.createDigestedEvent('default', event('second')),
+        repository.createDigestedEvent("default", event("first")),
+        repository.createDigestedEvent("default", event("second")),
       ]);
 
       expect(
@@ -525,31 +519,31 @@ describe('alert repository', () => {
     }
   });
 
-  it('rejects non-canonical policy domains before writing alert history', async () => {
+  it("rejects non-canonical policy domains before writing alert history", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
       await expect(
-        repository.createEvent('default', {
+        repository.createEvent("default", {
           ruleId: seededRuleId(database),
           eventKey: null,
-          policyDomain: 'Example.INVALID',
-          eventType: 'new-condition',
-          severity: 'warn',
+          policyDomain: "Example.INVALID",
+          eventType: "new-condition",
+          severity: "warn",
           detail: null,
-          createdAt: '2026-08-19T04:00:00.000Z',
-          deliveryState: 'pending',
+          createdAt: "2026-08-19T04:00:00.000Z",
+          deliveryState: "pending",
         }),
-      ).rejects.toThrow('alert event is invalid');
-      expect(
-        database.prepare('SELECT COUNT(*) AS count FROM alert_event').get(),
-      ).toEqual({ count: 0 });
+      ).rejects.toThrow("alert event is invalid");
+      expect(database.prepare("SELECT COUNT(*) AS count FROM alert_event").get()).toEqual({
+        count: 0,
+      });
     } finally {
       database.close();
     }
   });
 
-  it('marks one tenant event delivered without crossing the tenant boundary', async () => {
+  it("marks one tenant event delivered without crossing the tenant boundary", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
@@ -557,30 +551,28 @@ describe('alert repository', () => {
         INSERT INTO tenant (tenant_id, name, created_at)
         VALUES ('tenant-b', 'Tenant B', '2026-08-19T00:00:00.000Z');
       `);
-      const event = await repository.createEvent('default', {
+      const event = await repository.createEvent("default", {
         ruleId: seededRuleId(database),
-        eventKey: 'delivered-key',
-        policyDomain: 'example.invalid',
-        eventType: 'delivered-condition',
-        severity: 'critical',
+        eventKey: "delivered-key",
+        policyDomain: "example.invalid",
+        eventType: "delivered-condition",
+        severity: "critical",
         detail: null,
-        createdAt: '2026-08-19T05:00:00.000Z',
-        deliveryState: 'pending',
+        createdAt: "2026-08-19T05:00:00.000Z",
+        deliveryState: "pending",
       });
 
       await repository.setEventDeliveryState(
-        'default',
+        "default",
         event.eventId,
-        'delivered',
-        '2026-08-19T05:01:00.000Z',
+        "delivered",
+        "2026-08-19T05:01:00.000Z",
       );
 
-      await expect(
-        repository.listHistory('default', { limit: 10 }),
-      ).resolves.toEqual([
+      await expect(repository.listHistory("default", { limit: 10 })).resolves.toEqual([
         expect.objectContaining({
           eventId: event.eventId,
-          deliveryState: 'delivered',
+          deliveryState: "delivered",
         }),
       ]);
       expect(
@@ -590,15 +582,15 @@ describe('alert repository', () => {
              WHERE tenant_id = 'default' AND id = ?`,
           )
           .get(event.eventId),
-      ).toEqual({ delivered_at: '2026-08-19T05:01:00.000Z' });
+      ).toEqual({ delivered_at: "2026-08-19T05:01:00.000Z" });
       await expect(
         repository.setEventDeliveryState(
-          'tenant-b',
+          "tenant-b",
           event.eventId,
-          'failed',
-          '2026-08-19T05:02:00.000Z',
+          "failed",
+          "2026-08-19T05:02:00.000Z",
         ),
-      ).rejects.toThrow('not found');
+      ).rejects.toThrow("not found");
       expect(
         database
           .prepare(
@@ -607,57 +599,55 @@ describe('alert repository', () => {
           )
           .get(event.eventId),
       ).toEqual({
-        delivery_state: 'delivered',
-        delivered_at: '2026-08-19T05:01:00.000Z',
+        delivery_state: "delivered",
+        delivered_at: "2026-08-19T05:01:00.000Z",
       });
     } finally {
       database.close();
     }
   });
 
-  it('filters history by policy domain and severity before applying the limit', async () => {
+  it("filters history by policy domain and severity before applying the limit", async () => {
     const database = migratedDatabase();
     try {
       const repository = createAlertRepository(sqliteAlertDatabase(database));
       const ruleId = seededRuleId(database);
       for (const event of [
         {
-          policyDomain: 'other.example.invalid',
-          eventType: 'newest-unmatched',
-          severity: 'critical' as const,
-          createdAt: '2026-08-19T06:03:00.000Z',
+          policyDomain: "other.example.invalid",
+          eventType: "newest-unmatched",
+          severity: "critical" as const,
+          createdAt: "2026-08-19T06:03:00.000Z",
         },
         {
-          policyDomain: 'example.invalid',
-          eventType: 'matching',
-          severity: 'warn' as const,
-          createdAt: '2026-08-19T06:02:00.000Z',
+          policyDomain: "example.invalid",
+          eventType: "matching",
+          severity: "warn" as const,
+          createdAt: "2026-08-19T06:02:00.000Z",
         },
         {
-          policyDomain: 'example.invalid',
-          eventType: 'wrong-severity',
-          severity: 'info' as const,
-          createdAt: '2026-08-19T06:01:00.000Z',
+          policyDomain: "example.invalid",
+          eventType: "wrong-severity",
+          severity: "info" as const,
+          createdAt: "2026-08-19T06:01:00.000Z",
         },
       ]) {
-        await repository.createEvent('default', {
+        await repository.createEvent("default", {
           ruleId,
           eventKey: null,
           detail: null,
-          deliveryState: 'pending',
+          deliveryState: "pending",
           ...event,
         });
       }
 
       await expect(
-        repository.listHistory('default', {
-          policyDomain: 'example.invalid',
-          severity: 'warn',
+        repository.listHistory("default", {
+          policyDomain: "example.invalid",
+          severity: "warn",
           limit: 1,
         }),
-      ).resolves.toEqual([
-        expect.objectContaining({ eventType: 'matching', severity: 'warn' }),
-      ]);
+      ).resolves.toEqual([expect.objectContaining({ eventType: "matching", severity: "warn" })]);
     } finally {
       database.close();
     }
@@ -671,18 +661,16 @@ function seededRuleId(database: DatabaseSync): number {
        WHERE tenant_id = 'default' ORDER BY id LIMIT 1`,
     )
     .get()?.id;
-  if (typeof value !== 'number') throw new Error('seeded rule missing');
+  if (typeof value !== "number") throw new Error("seeded rule missing");
   return value;
 }
 
 function migratedDatabase(): DatabaseSync {
-  const database = new DatabaseSync(':memory:');
-  for (const migration of readdirSync(join(repositoryRoot, 'migrations'))
-    .filter((name) => name.endsWith('.sql'))
+  const database = new DatabaseSync(":memory:");
+  for (const migration of readdirSync(join(repositoryRoot, "migrations"))
+    .filter((name) => name.endsWith(".sql"))
     .sort()) {
-    database.exec(
-      readFileSync(join(repositoryRoot, 'migrations', migration), 'utf8'),
-    );
+    database.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
   }
   return database;
 }
@@ -693,23 +681,17 @@ function sqliteAlertDatabase(database: DatabaseSync): AlertDatabase {
       return Promise.resolve(database.prepare(query.sql).all(...query.params));
     },
     first(query: AlertQuery): Promise<Record<string, unknown> | null> {
-      return Promise.resolve(
-        database.prepare(query.sql).get(...query.params) ?? null,
-      );
+      return Promise.resolve(database.prepare(query.sql).get(...query.params) ?? null);
     },
     batch(queries) {
-      database.exec('BEGIN');
+      database.exec("BEGIN");
       try {
-        const results = queries.map((query) =>
-          database.prepare(query.sql).all(...query.params),
-        );
-        database.exec('COMMIT');
+        const results = queries.map((query) => database.prepare(query.sql).all(...query.params));
+        database.exec("COMMIT");
         return Promise.resolve(results);
       } catch (error: unknown) {
-        database.exec('ROLLBACK');
-        return Promise.reject(
-          error instanceof Error ? error : new Error('batch failed'),
-        );
+        database.exec("ROLLBACK");
+        return Promise.reject(error instanceof Error ? error : new Error("batch failed"));
       }
     },
   };
@@ -724,7 +706,7 @@ function racingAlertDatabase(database: AlertDatabase): AlertDatabase {
   return {
     all: (query) => database.all(query),
     async first(query) {
-      if (query.sql.includes('FROM alert_rule')) {
+      if (query.sql.includes("FROM alert_rule")) {
         ruleLookups += 1;
         if (ruleLookups === 2) release?.();
         await bothAtRuleLookup;

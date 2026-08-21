@@ -1,4 +1,4 @@
-import type { SqlCommand } from './report-writer';
+import type { SqlCommand } from "./report-writer";
 
 export const DEFAULT_FAILURE_REPORT_RETENTION_DAYS = 7;
 const MAX_FAILURE_REPORT_RETENTION_DAYS = 365;
@@ -10,11 +10,11 @@ const DEFAULT_MAX_EXPIRY_BATCHES = 100;
 
 export const FAILURE_REPORT_PRIVACY_NOTICE = {
   retained:
-    'Authentication, alignment, source, timing, and domain fields are retained for analysis.',
+    "Authentication, alignment, source, timing, and domain fields are retained for analysis.",
   discarded:
-    'Message content, subjects, unnamed headers, and every address local-part are discarded on receipt.',
+    "Message content, subjects, unnamed headers, and every address local-part are discarded on receipt.",
   rawArchive:
-    'Raw failure reports are an exception to permanent archival: they expire with derived failure-report data because they can contain somebody’s complete message.',
+    "Raw failure reports are an exception to permanent archival: they expire with derived failure-report data because they can contain somebody’s complete message.",
 } as const;
 
 export interface FailureRetentionDatabase {
@@ -54,9 +54,7 @@ interface PurgeDependencies {
   readonly tenantId: string;
 }
 
-export function createD1FailureRetentionDatabase(
-  db: D1Database,
-): FailureRetentionDatabase {
+export function createD1FailureRetentionDatabase(db: D1Database): FailureRetentionDatabase {
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
       return db
@@ -72,11 +70,7 @@ export function createD1FailureRetentionDatabase(
       return result.results;
     },
     async batch(commands: readonly SqlCommand[]): Promise<void> {
-      await db.batch(
-        commands.map((command) =>
-          db.prepare(command.sql).bind(...command.params),
-        ),
-      );
+      await db.batch(commands.map((command) => db.prepare(command.sql).bind(...command.params)));
     },
   };
 }
@@ -84,14 +78,13 @@ export function createD1FailureRetentionDatabase(
 export function resolveFailureRetentionPolicy(
   input: { readonly retentionDays?: number } = {},
 ): FailureRetentionPolicy {
-  const retentionDays =
-    input.retentionDays ?? DEFAULT_FAILURE_REPORT_RETENTION_DAYS;
+  const retentionDays = input.retentionDays ?? DEFAULT_FAILURE_REPORT_RETENTION_DAYS;
   if (
     !Number.isSafeInteger(retentionDays) ||
     retentionDays < 1 ||
     retentionDays > MAX_FAILURE_REPORT_RETENTION_DAYS
   ) {
-    throw new Error('retentionDays must be a safe integer from 1 through 365');
+    throw new Error("retentionDays must be a safe integer from 1 through 365");
   }
   return {
     retentionDays,
@@ -102,8 +95,8 @@ export function resolveFailureRetentionPolicy(
 export async function purgeFailureReport(
   input: PurgeDependencies & { readonly reportId: number },
 ): Promise<
-  | { readonly status: 'purged'; readonly reportId: number }
-  | { readonly status: 'not-found'; readonly reportId: number }
+  | { readonly status: "purged"; readonly reportId: number }
+  | { readonly status: "not-found"; readonly reportId: number }
 > {
   const tenantId = requiredTenant(input.tenantId);
   const reportId = requiredReportId(input.reportId);
@@ -118,11 +111,11 @@ export async function purgeFailureReport(
       LIMIT 1`,
     params: [tenantId, reportId],
   });
-  if (row === null) return { status: 'not-found', reportId };
+  if (row === null) return { status: "not-found", reportId };
   const target = failureTarget(row, tenantId);
 
   await purgeFailureTarget(input, target);
-  return { status: 'purged', reportId };
+  return { status: "purged", reportId };
 }
 
 async function purgeFailureTarget(
@@ -132,9 +125,7 @@ async function purgeFailureTarget(
   // The durable tombstone closes the race with delayed or in-flight processing.
   // INSERT OR IGNORE and the still-present report row preserve an idempotent
   // retry path if either R2 or the derived-store deletion then fails.
-  await input.database.batch([
-    tombstoneCommand(target.tenant_id, target.r2_key),
-  ]);
+  await input.database.batch([tombstoneCommand(target.tenant_id, target.r2_key)]);
   await input.archive.delete(target.r2_key);
   await input.database.batch(deletionCommands(target));
 }
@@ -179,12 +170,10 @@ export async function expireFailureReports(
 }> {
   const tenantId = requiredTenant(input.tenantId);
   const policy = resolveFailureRetentionPolicy({
-    ...(input.retentionDays === undefined
-      ? {}
-      : { retentionDays: input.retentionDays }),
+    ...(input.retentionDays === undefined ? {} : { retentionDays: input.retentionDays }),
   });
   const now = input.now.getTime();
-  if (!Number.isFinite(now)) throw new Error('now must be a valid date');
+  if (!Number.isFinite(now)) throw new Error("now must be a valid date");
   const cutoff = new Date(now - policy.maxAgeSeconds * 1000).toISOString();
   const limit = requiredLimit(input.limit ?? DEFAULT_PURGE_LIMIT);
   const rows = await input.database.all<FailureTargetRow>({
@@ -230,13 +219,11 @@ export async function expireFailureReports(
     .slice(0, limit)
     .map((row) => failureTriageArchiveTarget(row, tenantId));
   for (const target of triageArchiveTargets) {
-    await input.database.batch([
-      tombstoneCommand(target.tenantId, target.r2Key),
-    ]);
+    await input.database.batch([tombstoneCommand(target.tenantId, target.r2Key)]);
     await input.archive.delete(target.r2Key);
     await input.database.batch([
       {
-        sql: 'DELETE FROM ingest_triage WHERE tenant_id = ? AND r2_key = ?',
+        sql: "DELETE FROM ingest_triage WHERE tenant_id = ? AND r2_key = ?",
         params: [target.tenantId, target.r2Key],
       },
     ]);
@@ -267,7 +254,7 @@ export async function drainExpiredFailureReports(
     maxBatches < 1 ||
     maxBatches > DEFAULT_MAX_EXPIRY_BATCHES
   ) {
-    throw new Error('maxBatches must be a safe integer from 1 through 100');
+    throw new Error("maxBatches must be a safe integer from 1 through 100");
   }
   let purgedReportCount = 0;
   let purgedTriageArchiveCount = 0;
@@ -297,9 +284,7 @@ async function purgeTargets(
   readonly hasMore: boolean;
 }> {
   const tenantId = requiredTenant(input.tenantId);
-  const selected = rows
-    .slice(0, limit)
-    .map((row) => failureTarget(row, tenantId));
+  const selected = rows.slice(0, limit).map((row) => failureTarget(row, tenantId));
   const purgedReportIds: number[] = [];
   for (const target of selected) {
     await purgeFailureTarget(input, target);
@@ -320,23 +305,23 @@ function deletionCommands(target: FailureTargetRow): readonly SqlCommand[] {
   const scope = [target.tenant_id, target.report_id] as const;
   return [
     {
-      sql: 'DELETE FROM report_authenticity_replay WHERE tenant_id = ? AND report_id = ?',
+      sql: "DELETE FROM report_authenticity_replay WHERE tenant_id = ? AND report_id = ?",
       params: scope,
     },
     {
-      sql: 'DELETE FROM report_authenticity_reason WHERE tenant_id = ? AND report_id = ?',
+      sql: "DELETE FROM report_authenticity_reason WHERE tenant_id = ? AND report_id = ?",
       params: scope,
     },
     {
-      sql: 'DELETE FROM report_warning WHERE tenant_id = ? AND report_id = ?',
+      sql: "DELETE FROM report_warning WHERE tenant_id = ? AND report_id = ?",
       params: scope,
     },
     {
-      sql: 'DELETE FROM dmarc_failure_report WHERE tenant_id = ? AND report_id = ?',
+      sql: "DELETE FROM dmarc_failure_report WHERE tenant_id = ? AND report_id = ?",
       params: scope,
     },
     {
-      sql: 'DELETE FROM ingest_triage WHERE tenant_id = ? AND r2_key = ?',
+      sql: "DELETE FROM ingest_triage WHERE tenant_id = ? AND r2_key = ?",
       params: [target.tenant_id, target.r2_key],
     },
     {
@@ -347,18 +332,15 @@ function deletionCommands(target: FailureTargetRow): readonly SqlCommand[] {
   ];
 }
 
-function failureTarget(
-  row: FailureTargetRow,
-  tenantId: string,
-): FailureTargetRow {
+function failureTarget(row: FailureTargetRow, tenantId: string): FailureTargetRow {
   if (
     row.tenant_id !== tenantId ||
     !Number.isSafeInteger(row.report_id) ||
     row.report_id < 1 ||
-    typeof row.r2_key !== 'string' ||
+    typeof row.r2_key !== "string" ||
     !isFailureArchiveKey(row.r2_key)
   ) {
-    throw new Error('Failure purge target crossed its storage boundary');
+    throw new Error("Failure purge target crossed its storage boundary");
   }
   return row;
 }
@@ -369,57 +351,53 @@ function failureTriageArchiveTarget(
 ): FailureTriageArchiveTarget {
   if (
     row.tenant_id !== tenantId ||
-    typeof row.r2_key !== 'string' ||
+    typeof row.r2_key !== "string" ||
     !isFailureArchiveKey(row.r2_key)
   ) {
-    throw new Error('Failure triage target crossed its storage boundary');
+    throw new Error("Failure triage target crossed its storage boundary");
   }
   return { tenantId: row.tenant_id, r2Key: row.r2_key };
 }
 
 function isFailureArchiveKey(value: string): boolean {
-  const parts = value.split('/');
+  const parts = value.split("/");
   if (parts.length !== 4) return false;
   const [root, reportType, receivedDate, filename] = parts;
   return (
-    root === 'raw' &&
-    (reportType === 'dmarc-failure' || reportType === 'unknown') &&
-    /^\d{4}-\d{2}-\d{2}$/u.test(receivedDate ?? '') &&
+    root === "raw" &&
+    (reportType === "dmarc-failure" || reportType === "unknown") &&
+    /^\d{4}-\d{2}-\d{2}$/u.test(receivedDate ?? "") &&
     filename !== undefined &&
-    filename !== '.' &&
-    filename !== '..' &&
+    filename !== "." &&
+    filename !== ".." &&
     /^[A-Za-z0-9._-]+\.(?:eml|gz|zip|xml|json)$/u.test(filename)
   );
 }
 
 function requiredTenant(value: string): string {
   const tenantId = value.trim();
-  if (tenantId.length === 0) throw new Error('tenantId is required');
+  if (tenantId.length === 0) throw new Error("tenantId is required");
   return tenantId;
 }
 
 function requiredReportId(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1) {
-    throw new Error('reportId must be a positive safe integer');
+    throw new Error("reportId must be a positive safe integer");
   }
   return value;
 }
 
 function requiredDomain(value: string): string {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, '');
+  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
   if (domain.length === 0 || domain.length > 253 || /[\s@<>]/u.test(domain)) {
-    throw new Error('policyDomain is invalid');
+    throw new Error("policyDomain is invalid");
   }
   return domain;
 }
 
 function requiredLimit(value: number): number {
-  if (
-    !Number.isSafeInteger(value) ||
-    value < 1 ||
-    value > MAX_FAILURE_PURGE_TARGETS_PER_PAGE
-  ) {
-    throw new Error('limit must be a safe integer from 1 through 16');
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_FAILURE_PURGE_TARGETS_PER_PAGE) {
+    throw new Error("limit must be a safe integer from 1 through 16");
   }
   return value;
 }

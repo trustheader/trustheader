@@ -1,22 +1,26 @@
-import { narrowAssessmentContext } from '../../context';
-import { defineCheck } from '../../registry';
-import type { Resolver } from '../../../shared/resolver';
-import type { Finding } from '../../../shared/types';
-import { lookupTxt, normalizeDnsQueryName } from './dns';
-import { walkDmarcTree } from './discovery';
+import { narrowAssessmentContext } from "../../context";
+import { defineCheck } from "../../registry";
+import type { Resolver } from "../../../shared/resolver";
+import type { Finding } from "../../../shared/types";
+import { lookupTxt, normalizeDnsQueryName } from "./dns";
+import { walkDmarcTree } from "./discovery";
 import {
   isBasicDmarcRecord,
   normalizeDomain,
   type DmarcReportingUri,
   type ParsedDmarcRecord,
-} from './record';
+} from "./record";
 
 export type ExternalDestinationStatus =
-  'internal' | 'self-hosted' | 'authorized' | 'unauthorized' | 'inconclusive';
+  | "internal"
+  | "self-hosted"
+  | "authorized"
+  | "unauthorized"
+  | "inconclusive";
 
 export interface ExternalDestinationResult {
   readonly destinationDomain: string;
-  readonly tags: readonly ('rua' | 'ruf')[];
+  readonly tags: readonly ("rua" | "ruf")[];
   readonly uris: readonly string[];
   readonly status: ExternalDestinationStatus;
   readonly authorizationName: string | null;
@@ -32,7 +36,7 @@ export interface ExternalDestinationAssessment {
 
 const MAX_DESTINATION_DOMAINS = 16;
 const ENFORCEMENT_UNCERTAINTY =
-  'Individual receiver enforcement has not been independently verified; some receivers may ignore reports to an unauthorized destination.';
+  "Individual receiver enforcement has not been independently verified; some receivers may ignore reports to an unauthorized destination.";
 
 export async function assessExternalDestinations(
   policyDomain: string,
@@ -42,12 +46,9 @@ export async function assessExternalDestinations(
   reportingDomain?: string,
 ): Promise<ExternalDestinationAssessment> {
   const normalizedPolicyDomain = normalizeRequiredDomain(policyDomain);
-  const normalizedOrganisationalDomain =
-    normalizeRequiredDomain(organisationalDomain);
+  const normalizedOrganisationalDomain = normalizeRequiredDomain(organisationalDomain);
   const normalizedReportingDomain =
-    reportingDomain === undefined
-      ? null
-      : normalizeRequiredDomain(reportingDomain);
+    reportingDomain === undefined ? null : normalizeRequiredDomain(reportingDomain);
   const grouped = groupDestinations(record);
   const entries = [...grouped.values()];
   const selected = entries.slice(0, MAX_DESTINATION_DOMAINS);
@@ -56,22 +57,16 @@ export async function assessExternalDestinations(
 
   for (const destination of selected) {
     if (
-      isWithinOrganisationalDomain(
-        destination.destinationDomain,
-        normalizedOrganisationalDomain,
-      )
+      isWithinOrganisationalDomain(destination.destinationDomain, normalizedOrganisationalDomain)
     ) {
-      results.push(destinationResult(destination, 'internal', null));
+      results.push(destinationResult(destination, "internal", null));
       continue;
     }
     if (
       normalizedReportingDomain !== null &&
-      isWithinOrganisationalDomain(
-        destination.destinationDomain,
-        normalizedReportingDomain,
-      )
+      isWithinOrganisationalDomain(destination.destinationDomain, normalizedReportingDomain)
     ) {
-      results.push(destinationResult(destination, 'self-hosted', null));
+      results.push(destinationResult(destination, "self-hosted", null));
       continue;
     }
 
@@ -80,9 +75,9 @@ export async function assessExternalDestinations(
       results.push(
         destinationResult(
           destination,
-          'inconclusive',
+          "inconclusive",
           null,
-          'The required authorization name exceeds DNS limits or is invalid, so no safe publication instruction can be generated.',
+          "The required authorization name exceeds DNS limits or is invalid, so no safe publication instruction can be generated.",
         ),
       );
       continue;
@@ -94,9 +89,9 @@ export async function assessExternalDestinations(
       results.push(
         destinationResult(
           destination,
-          'inconclusive',
+          "inconclusive",
           authorizationName,
-          'The authorization TXT lookup did not return a conclusive DNS response.',
+          "The authorization TXT lookup did not return a conclusive DNS response.",
         ),
       );
       continue;
@@ -104,11 +99,7 @@ export async function assessExternalDestinations(
     checkedAuthorizationRecords += 1;
     const authorized = lookup.records.some(isBasicDmarcRecord);
     results.push(
-      destinationResult(
-        destination,
-        authorized ? 'authorized' : 'unauthorized',
-        authorizationName,
-      ),
+      destinationResult(destination, authorized ? "authorized" : "unauthorized", authorizationName),
     );
   }
 
@@ -125,36 +116,32 @@ export function isWithinOrganisationalDomain(
 ): boolean {
   const candidate = normalizeRequiredDomain(candidateDomain);
   const organisational = normalizeRequiredDomain(organisationalDomain);
-  return (
-    candidate === organisational || candidate.endsWith(`.${organisational}`)
-  );
+  return candidate === organisational || candidate.endsWith(`.${organisational}`);
 }
 
 interface GroupedDestination {
   readonly destinationDomain: string;
-  readonly tags: Set<'rua' | 'ruf'>;
+  readonly tags: Set<"rua" | "ruf">;
   readonly uris: Set<string>;
 }
 
-function groupDestinations(
-  record: ParsedDmarcRecord,
-): Map<string, GroupedDestination> {
+function groupDestinations(record: ParsedDmarcRecord): Map<string, GroupedDestination> {
   const grouped = new Map<string, GroupedDestination>();
-  addDestinations(grouped, record.tags.rua ?? [], 'rua');
-  addDestinations(grouped, record.tags.ruf ?? [], 'ruf');
+  addDestinations(grouped, record.tags.rua ?? [], "rua");
+  addDestinations(grouped, record.tags.ruf ?? [], "ruf");
   return grouped;
 }
 
 function addDestinations(
   grouped: Map<string, GroupedDestination>,
   uris: readonly DmarcReportingUri[],
-  tag: 'rua' | 'ruf',
+  tag: "rua" | "ruf",
 ): void {
   for (const uri of uris) {
     if (uri.destinationDomain === null) continue;
     const current = grouped.get(uri.destinationDomain) ?? {
       destinationDomain: uri.destinationDomain,
-      tags: new Set<'rua' | 'ruf'>(),
+      tags: new Set<"rua" | "ruf">(),
       uris: new Set<string>(),
     };
     current.tags.add(tag);
@@ -170,7 +157,7 @@ function destinationResult(
   detail: string | null = null,
 ): ExternalDestinationResult {
   const remediation =
-    status === 'unauthorized' && authorizationName !== null
+    status === "unauthorized" && authorizationName !== null
       ? `Publish TXT ${authorizationName} with value "v=DMARC1;". ${ENFORCEMENT_UNCERTAINTY}`
       : null;
   return Object.freeze({
@@ -186,32 +173,31 @@ function destinationResult(
 
 function normalizeRequiredDomain(domain: string): string {
   const normalized = normalizeDomain(domain);
-  if (normalized === null) throw new Error('DMARC domain is invalid.');
+  if (normalized === null) throw new Error("DMARC domain is invalid.");
   return normalized;
 }
 
 const externalDestinationCheck = defineCheck(
   {
-    id: 'dmarc-external-destination',
-    category: 'dmarc',
-    severity: 'warn',
-    title: 'DMARC external report destinations',
+    id: "dmarc-external-destination",
+    category: "dmarc",
+    severity: "warn",
+    title: "DMARC external report destinations",
     rationale:
-      'External report consumers must authorize the policy domain before receivers can send aggregate or failure reports.',
+      "External report consumers must authorize the policy domain before receivers can send aggregate or failure reports.",
     remediation:
-      'Publish the exact per-policy authorization TXT record at each external destination.',
+      "Publish the exact per-policy authorization TXT record at each external destination.",
     async run(context): Promise<Finding> {
       let narrowed;
       try {
         narrowed = narrowAssessmentContext(context);
       } catch {
         return {
-          checkId: 'dmarc-external-destination',
-          status: 'skipped',
+          checkId: "dmarc-external-destination",
+          status: "skipped",
           observed: null,
-          expected: 'A domain and DNS resolver',
-          detail:
-            'External destination assessment requires a valid domain and resolver.',
+          expected: "A domain and DNS resolver",
+          detail: "External destination assessment requires a valid domain and resolver.",
         };
       }
       let discovery;
@@ -219,23 +205,23 @@ const externalDestinationCheck = defineCheck(
         discovery = await walkDmarcTree(narrowed.domain, narrowed.resolver);
       } catch {
         return {
-          checkId: 'dmarc-external-destination',
-          status: 'error',
-          observed: 'DNS tree walk failed',
-          expected: 'A conclusive DMARC policy discovery result',
+          checkId: "dmarc-external-destination",
+          status: "error",
+          observed: "DNS tree walk failed",
+          expected: "A conclusive DMARC policy discovery result",
           detail:
-            'A DNS error prevented external destination assessment; it is not treated as absent authorization.',
+            "A DNS error prevented external destination assessment; it is not treated as absent authorization.",
         };
       }
       if (discovery.policyDomain === null || discovery.policyRecord === null) {
         return {
-          checkId: 'dmarc-external-destination',
-          status: discovery.conclusive ? 'skipped' : 'error',
+          checkId: "dmarc-external-destination",
+          status: discovery.conclusive ? "skipped" : "error",
           observed: null,
-          expected: 'An applicable DMARC policy containing rua or ruf',
+          expected: "An applicable DMARC policy containing rua or ruf",
           detail: discovery.conclusive
-            ? 'No applicable DMARC policy was available for destination authorization checks.'
-            : `Policy discovery was partial because DNS failed at ${discovery.failures.map(({ queryName }) => queryName).join(', ')}; absence cannot be concluded.`,
+            ? "No applicable DMARC policy was available for destination authorization checks."
+            : `Policy discovery was partial because DNS failed at ${discovery.failures.map(({ queryName }) => queryName).join(", ")}; absence cannot be concluded.`,
         };
       }
 
@@ -250,30 +236,29 @@ const externalDestinationCheck = defineCheck(
         );
       } catch {
         return {
-          checkId: 'dmarc-external-destination',
-          status: 'error',
-          observed: 'Authorization lookup failed',
-          expected: 'Conclusive authorization TXT responses',
+          checkId: "dmarc-external-destination",
+          status: "error",
+          observed: "Authorization lookup failed",
+          expected: "Conclusive authorization TXT responses",
           detail:
-            'A DNS error prevented authorization assessment; it is not reported as missing authorization.',
+            "A DNS error prevented authorization assessment; it is not reported as missing authorization.",
         };
       }
       if (assessment.destinations.length === 0) {
         return {
-          checkId: 'dmarc-external-destination',
-          status: 'skipped',
-          observed: 'No report destination domains',
-          expected: 'Reporting destinations to assess',
-          detail:
-            'Neither rua nor ruf provided a destination requiring authorization assessment.',
+          checkId: "dmarc-external-destination",
+          status: "skipped",
+          observed: "No report destination domains",
+          expected: "Reporting destinations to assess",
+          detail: "Neither rua nor ruf provided a destination requiring authorization assessment.",
         };
       }
 
       const unauthorized = assessment.destinations.filter(
-        ({ status }) => status === 'unauthorized',
+        ({ status }) => status === "unauthorized",
       );
       const inconclusive = assessment.destinations.filter(
-        ({ status }) => status === 'inconclusive',
+        ({ status }) => status === "inconclusive",
       );
       const details = unauthorized
         .map(({ remediation }) => remediation)
@@ -287,7 +272,7 @@ const externalDestinationCheck = defineCheck(
       );
       if (!discovery.conclusive) {
         details.push(
-          `Policy discovery was partial at ${discovery.failures.map(({ queryName }) => queryName).join(', ')}; successful ancestor evidence was retained.`,
+          `Policy discovery was partial at ${discovery.failures.map(({ queryName }) => queryName).join(", ")}; successful ancestor evidence was retained.`,
         );
       }
       if (assessment.truncated) {
@@ -298,34 +283,34 @@ const externalDestinationCheck = defineCheck(
       if (details.length === 0) {
         details.push(
           narrowed.reportingDomain === undefined
-            ? 'The configured reporting domain was unavailable, so self-hosted destination recognition was not assessable and this result is not reported as a pass.'
-            : 'Every destination was internal, self-hosted, or had a valid authorization record.',
+            ? "The configured reporting domain was unavailable, so self-hosted destination recognition was not assessable and this result is not reported as a pass."
+            : "Every destination was internal, self-hosted, or had a valid authorization record.",
         );
       }
 
       return {
-        checkId: 'dmarc-external-destination',
+        checkId: "dmarc-external-destination",
         status:
           inconclusive.length > 0 || !discovery.conclusive
-            ? 'error'
+            ? "error"
             : unauthorized.length > 0 || assessment.truncated
-              ? 'warn'
+              ? "warn"
               : narrowed.reportingDomain === undefined
-                ? 'skipped'
-                : 'pass',
+                ? "skipped"
+                : "pass",
         observed: assessment.destinations
           .map(
             ({ destinationDomain, status, tags }) =>
-              `${tags.join('+')}:${destinationDomain}=${status}`,
+              `${tags.join("+")}:${destinationDomain}=${status}`,
           )
-          .join(', '),
+          .join(", "),
         expected:
-          'Every external destination authorizes the policy domain, with self-hosted reporting recognized',
-        detail: details.join(' '),
+          "Every external destination authorizes the policy domain, with self-hosted reporting recognized",
+        detail: details.join(" "),
       };
     },
   },
-  ['dmarc-policy'],
+  ["dmarc-policy"],
 );
 
 export default externalDestinationCheck;

@@ -1,53 +1,47 @@
-import { createLogger, createOperationContext } from '../shared/logging';
-import { apiError } from '../api/http';
+import { createLogger, createOperationContext } from "../shared/logging";
+import { apiError } from "../api/http";
 import {
   createApiAssessmentRepository,
   createApiReportRepository,
   createD1TenantAssessmentStore,
   createD1TenantReportStore,
-} from '../api/repository';
-import { createD1ExportRepository } from '../features/export/d1-repository';
-import { createD1MonitoredDomainStore } from '../data/domains';
-import { createD1DomainSnapshotStore } from '../data/domain-snapshots';
+} from "../api/repository";
+import { createD1ExportRepository } from "../features/export/d1-repository";
+import { createD1MonitoredDomainStore } from "../data/domains";
+import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import {
   createD1DomainCleanupStore,
   processCleanupCandidate,
   type DomainCleanupStore,
-} from '../data/domain-cleanup';
-import { createAuthorizationPublisher } from '../dns/authorization-publisher';
-import type { AuthorizationPublisher } from '../dns/authorization-publisher';
-import { createResolver } from '../shared/resolver';
-import { createD1ReportsFeatureRepository } from '../features/reports';
-import { createD1SourceDatabase } from '../features/sources/repository';
-import { createAssessmentFeatureRepository } from '../features/assessments';
-import { createD1TlsRptAnalyticsRepository } from '../features/tls/analytics-repository';
+} from "../data/domain-cleanup";
+import { createAuthorizationPublisher } from "../dns/authorization-publisher";
+import type { AuthorizationPublisher } from "../dns/authorization-publisher";
+import { createResolver } from "../shared/resolver";
+import { createD1ReportsFeatureRepository } from "../features/reports";
+import { createD1SourceDatabase } from "../features/sources/repository";
+import { createAssessmentFeatureRepository } from "../features/assessments";
+import { createD1TlsRptAnalyticsRepository } from "../features/tls/analytics-repository";
 import {
   createAlertApiStore,
   createAlertChannelTestAttemptStore,
   createD1AlertStoreDatabase,
   type AlertChannelTestDelivery,
-} from '../api/alert-store';
+} from "../api/alert-store";
 import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
   createAlertChannelTestDelivery,
   createD1AlertChannelDatabase,
-} from '../alerting/channels';
-import { createDurableChatChannelCeiling } from '../alerting/channels/channel-ceiling';
-import {
-  createAlertRepository,
-  createD1AlertDatabase,
-} from '../alerting/repository';
+} from "../alerting/channels";
+import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
+import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import {
   apiAccessErrorResponse,
   routeApiV1Request,
   type ApiHandlerDependencies,
-} from '../api/routes';
-import { resolveDefaultTenantId, type TenantDatabase } from '../data/tenant';
-import {
-  isSourceAvailabilityPath,
-  sourceAvailabilityResponse,
-} from '../legal/source-availability';
+} from "../api/routes";
+import { resolveDefaultTenantId, type TenantDatabase } from "../data/tenant";
+import { isSourceAvailabilityPath, sourceAvailabilityResponse } from "../legal/source-availability";
 import {
   AccessConfigurationError,
   AccessTokenMissingError,
@@ -56,32 +50,32 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
   type SecretStoreBinding,
-} from '../security/access';
-import type { TenantCoordinator } from '../coordination/tenant-coordinator';
-import type { ArchiveBucket } from '../storage/archive';
-import type { IngestMessage } from '../shared/types';
-import type { VersionedR2Bucket } from '../reference-data/versioned-r2';
-import { createD1OverviewRepository } from '../features/overview';
-import { createD1RolloutRepository } from '../features/rollout';
+} from "../security/access";
+import type { TenantCoordinator } from "../coordination/tenant-coordinator";
+import type { ArchiveBucket } from "../storage/archive";
+import type { IngestMessage } from "../shared/types";
+import type { VersionedR2Bucket } from "../reference-data/versioned-r2";
+import { createD1OverviewRepository } from "../features/overview";
+import { createD1RolloutRepository } from "../features/rollout";
 import {
   createD1FailureRetentionDatabase,
   purgeFailureReport,
   purgeFailureReportsForDomain,
-} from '../storage/failure-retention';
-import { enforceAuthenticatedApiRateLimit } from '../api/rate-limit';
-import { createD1MtaStsPolicyRepository } from '../mta-sts/repository';
-import { createDelegationExitBundle } from '../onboarding/delegation-exit';
+} from "../storage/failure-retention";
+import { enforceAuthenticatedApiRateLimit } from "../api/rate-limit";
+import { createD1MtaStsPolicyRepository } from "../mta-sts/repository";
+import { createDelegationExitBundle } from "../onboarding/delegation-exit";
 import {
   createD1ExportPersistenceDatabase,
   createD1ScheduledExportRepository,
-} from '../features/exports/persistence';
+} from "../features/exports/persistence";
 
-export type { Finding, ReportType } from '../shared/types';
+export type { Finding, ReportType } from "../shared/types";
 
-const logger = createLogger('app');
+const logger = createLogger("app");
 
 interface AppEnvironment extends AccessEnvironment {
-  ASSETS?: Pick<Fetcher, 'fetch'>;
+  ASSETS?: Pick<Fetcher, "fetch">;
   DB?: TenantDatabase;
   DEFAULT_TENANT_ID?: string;
   REPORTING_DOMAIN?: string;
@@ -118,13 +112,10 @@ export async function handleAppScheduled(
 ): Promise<void> {
   const cleanup =
     dependencies.cleanup ??
-    (env.DB === undefined
-      ? undefined
-      : createD1DomainCleanupStore(env.DB as D1Database));
-  const publisher =
-    dependencies.publisher ?? (await authorizationPublisherFor(env));
+    (env.DB === undefined ? undefined : createD1DomainCleanupStore(env.DB as D1Database));
+  const publisher = dependencies.publisher ?? (await authorizationPublisherFor(env));
   if (cleanup === undefined || publisher === null) {
-    throw new Error('Authorization cleanup schedule is not configured.');
+    throw new Error("Authorization cleanup schedule is not configured.");
   }
   const now = (dependencies.now?.() ?? new Date()).toISOString();
   const candidates = await cleanup.due(now, CLEANUP_BATCH_SIZE);
@@ -137,9 +128,9 @@ export async function handleAppScheduled(
       console.error(
         JSON.stringify({
           timestamp: now,
-          level: 'error',
-          event: 'authorization-cleanup-failed',
-          worker: 'app',
+          level: "error",
+          event: "authorization-cleanup-failed",
+          worker: "app",
         }),
       );
     }
@@ -151,12 +142,10 @@ export async function handleAppRequest(
   env: AppEnvironment,
   verification: AccessVerificationOptions = {},
 ): Promise<Response> {
-  const context = createOperationContext(
-    request.headers.get('x-correlation-id') ?? undefined,
-  );
+  const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
 
-  if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) {
+  if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
     let identity;
     try {
       identity = await authenticateAccessRequest(request, env, verification);
@@ -169,21 +158,14 @@ export async function handleAppRequest(
     );
     if (rateLimitRejection !== null) return rateLimitRejection;
     if (env.DB === undefined) {
-      return apiError(
-        500,
-        'configuration-error',
-        'Internal configuration error',
-      );
+      return apiError(500, "configuration-error", "Internal configuration error");
     }
     const tenantId = resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
-    const coordinator =
-      env.TENANT_COORDINATOR?.getByName(tenantId) ?? undefined;
+    const coordinator = env.TENANT_COORDINATOR?.getByName(tenantId) ?? undefined;
     const assessmentRepository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(env.DB),
     );
-    const alertRepository = createAlertRepository(
-      createD1AlertDatabase(env.DB as D1Database),
-    );
+    const alertRepository = createAlertRepository(createD1AlertDatabase(env.DB as D1Database));
     const domains = createD1MonitoredDomainStore(env.DB);
     const snapshots = createD1DomainSnapshotStore(env.DB as D1Database);
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
@@ -196,11 +178,7 @@ export async function handleAppRequest(
         alertApiStore(env, alertRepository, coordinator),
       ]);
     } catch {
-      return apiError(
-        500,
-        'configuration-error',
-        'Internal configuration error',
-      );
+      return apiError(500, "configuration-error", "Internal configuration error");
     }
     const reportImport = reportImportFor(env);
     const reportSurfaces = createD1ReportsFeatureRepository(env.DB);
@@ -230,22 +208,14 @@ export async function handleAppRequest(
         : {
             purgeReport: (scopeTenantId: string, reportId: number) =>
               purgeFailureReport({
-                database: createD1FailureRetentionDatabase(
-                  env.DB as D1Database,
-                ),
+                database: createD1FailureRetentionDatabase(env.DB as D1Database),
                 archive,
                 tenantId: scopeTenantId,
                 reportId,
               }),
-            purgeDomain: (
-              scopeTenantId: string,
-              policyDomain: string,
-              limit: number,
-            ) =>
+            purgeDomain: (scopeTenantId: string, policyDomain: string, limit: number) =>
               purgeFailureReportsForDomain({
-                database: createD1FailureRetentionDatabase(
-                  env.DB as D1Database,
-                ),
+                database: createD1FailureRetentionDatabase(env.DB as D1Database),
                 archive,
                 tenantId: scopeTenantId,
                 policyDomain,
@@ -255,17 +225,11 @@ export async function handleAppRequest(
       reportEvidence: reportSurfaces,
       ...(archive === undefined ? {} : { archive }),
       sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
-      assessmentSurfaces: createAssessmentFeatureRepository(
-        assessmentRepository,
-        env.DB,
-      ),
+      assessmentSurfaces: createAssessmentFeatureRepository(assessmentRepository, env.DB),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
-      rollout: createD1RolloutRepository(
-        env.DB as D1Database,
-        env.REFERENCE_DATA,
-      ),
+      rollout: createD1RolloutRepository(env.DB as D1Database, env.REFERENCE_DATA),
       alerts,
-      ...(reportingDomain === undefined || reportingDomain === ''
+      ...(reportingDomain === undefined || reportingDomain === ""
         ? {}
         : {
             overview: createD1OverviewRepository({
@@ -282,22 +246,17 @@ export async function handleAppRequest(
       domains,
       snapshots,
       cleanup: createD1DomainCleanupStore(env.DB as D1Database),
-      loadDelegationExitBundle: async (
-        scopeTenantId,
-        policyDomain,
-        records,
-      ) => {
-        const current = await createD1MtaStsPolicyRepository(
-          env.DB as D1Database,
-        ).findCurrent(scopeTenantId, policyDomain);
+      loadDelegationExitBundle: async (scopeTenantId, policyDomain, records) => {
+        const current = await createD1MtaStsPolicyRepository(env.DB as D1Database).findCurrent(
+          scopeTenantId,
+          policyDomain,
+        );
         const publishedAt = current?.publishedAt;
         if (
           current === null ||
           publishedAt === undefined ||
           publishedAt === null ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(
-            publishedAt,
-          )
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(publishedAt)
         ) {
           return null;
         }
@@ -314,16 +273,14 @@ export async function handleAppRequest(
           changeHistory: [
             {
               at: publishedAt,
-              kind: 'mta-sts-policy',
-              action: 'published',
-              summary: 'Current published MTA-STS policy exported.',
+              kind: "mta-sts-policy",
+              action: "published",
+              summary: "Current published MTA-STS policy exported.",
             },
           ],
         });
       },
-      ...(reportingDomain === undefined || reportingDomain === ''
-        ? {}
-        : { reportingDomain }),
+      ...(reportingDomain === undefined || reportingDomain === "" ? {} : { reportingDomain }),
       ...(resolverEndpoints === null
         ? {}
         : {
@@ -337,7 +294,7 @@ export async function handleAppRequest(
           }),
       ...(coordinator === undefined ? {} : { coordinator }),
     });
-    response.headers.set('x-correlation-id', context.correlationId);
+    response.headers.set("x-correlation-id", context.correlationId);
     return response;
   }
 
@@ -345,62 +302,62 @@ export async function handleAppRequest(
     await authenticateAccessRequest(request, env, verification);
   } catch (error) {
     if (error instanceof AccessConfigurationError) {
-      logger.error('operation-failed', context, error, {
-        outcome: 'rejected',
+      logger.error("operation-failed", context, error, {
+        outcome: "rejected",
         httpStatus: 500,
       });
-      return new Response('Internal configuration error', {
+      return new Response("Internal configuration error", {
         status: 500,
-        headers: { 'x-correlation-id': context.correlationId },
+        headers: { "x-correlation-id": context.correlationId },
       });
     }
 
     const status = error instanceof AccessTokenMissingError ? 401 : 403;
-    logger.warn('request-rejected', context, {
-      outcome: 'rejected',
+    logger.warn("request-rejected", context, {
+      outcome: "rejected",
       httpStatus: status,
     });
-    return new Response('Access denied', {
+    return new Response("Access denied", {
       status,
-      headers: { 'x-correlation-id': context.correlationId },
+      headers: { "x-correlation-id": context.correlationId },
     });
   }
 
   if (isSourceAvailabilityPath(url.pathname)) {
-    logger.info('request-received', context, {
-      outcome: 'accepted',
+    logger.info("request-received", context, {
+      outcome: "accepted",
       httpStatus: 200,
     });
     return sourceAvailabilityResponse();
   }
 
-  if (url.pathname === '/api/health') {
-    logger.info('request-received', context, {
-      outcome: 'accepted',
+  if (url.pathname === "/api/health") {
+    logger.info("request-received", context, {
+      outcome: "accepted",
       httpStatus: 200,
     });
     return Response.json(
-      { status: 'ok' },
-      { headers: { 'x-correlation-id': context.correlationId } },
+      { status: "ok" },
+      { headers: { "x-correlation-id": context.correlationId } },
     );
   }
 
   if (env.ASSETS !== undefined) {
     const response = await env.ASSETS.fetch(request);
-    logger.info('request-received', context, {
-      outcome: 'accepted',
+    logger.info("request-received", context, {
+      outcome: "accepted",
       httpStatus: response.status,
     });
     return response;
   }
 
-  logger.info('request-rejected', context, {
-    outcome: 'rejected',
+  logger.info("request-rejected", context, {
+    outcome: "rejected",
     httpStatus: 404,
   });
-  return new Response('Not found', {
+  return new Response("Not found", {
     status: 404,
-    headers: { 'x-correlation-id': context.correlationId },
+    headers: { "x-correlation-id": context.correlationId },
   });
 }
 
@@ -413,10 +370,7 @@ async function alertApiStore(
   const alertHref = canonicalAlertHref(env.APPLICATION_BASE_URL);
   if (alertHref === null) {
     const unavailable: AlertChannelTestDelivery = {
-      test: () =>
-        Promise.reject(
-          new Error('Application base URL is not configured safely.'),
-        ),
+      test: () => Promise.reject(new Error("Application base URL is not configured safely.")),
     };
     return createAlertApiStore(database, repository, unavailable);
   }
@@ -425,23 +379,18 @@ async function alertApiStore(
     env.WEBHOOK_SIGNING_SECRET,
   );
   const delivery = createAlertChannelDelivery({
-    channels: createAlertChannelTargetStore(
-      createD1AlertChannelDatabase(env.DB as D1Database),
-    ),
+    channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB as D1Database)),
     email:
       env.EMAIL ??
       ({
-        send: () => Promise.reject(new Error('Email delivery is unavailable.')),
-      } satisfies Pick<SendEmail, 'send'>),
-    emailFrom: notificationSender(
-      env.NOTIFICATION_FROM_ADDRESS,
-      env.REPORTING_DOMAIN,
-    ),
+        send: () => Promise.reject(new Error("Email delivery is unavailable.")),
+      } satisfies Pick<SendEmail, "send">),
+    emailFrom: notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN),
     alertHref,
     ...(coordinator === undefined
       ? {}
       : { chatCeiling: createDurableChatChannelCeiling(coordinator) }),
-    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
   });
@@ -459,19 +408,15 @@ function notificationSender(
   value: string | undefined,
   reportingDomain: string | undefined,
 ): string {
-  const sender = value?.trim() ?? '';
-  const domain = reportingDomain?.trim().toLowerCase() ?? '';
-  const at = sender.lastIndexOf('@');
+  const sender = value?.trim() ?? "";
+  const domain = reportingDomain?.trim().toLowerCase() ?? "";
+  const at = sender.lastIndexOf("@");
   const localPart = sender.slice(0, at);
   const safeLocalPart = Array.from(localPart).every((character) => {
     const codePoint = character.codePointAt(0) ?? 0;
-    return codePoint > 0x20 && codePoint !== 0x7f && character !== '@';
+    return codePoint > 0x20 && codePoint !== 0x7f && character !== "@";
   });
-  return at > 0 &&
-    safeLocalPart &&
-    sender.slice(at + 1).toLowerCase() === domain
-    ? sender
-    : '';
+  return at > 0 && safeLocalPart && sender.slice(at + 1).toLowerCase() === domain ? sender : "";
 }
 
 function canonicalAlertHref(value: string | undefined): string | null {
@@ -479,16 +424,16 @@ function canonicalAlertHref(value: string | undefined): string | null {
   try {
     const base = new URL(value);
     if (
-      base.protocol !== 'https:' ||
-      base.username !== '' ||
-      base.password !== '' ||
-      base.pathname !== '/' ||
-      base.search !== '' ||
-      base.hash !== ''
+      base.protocol !== "https:" ||
+      base.username !== "" ||
+      base.password !== "" ||
+      base.pathname !== "/" ||
+      base.search !== "" ||
+      base.hash !== ""
     ) {
       return null;
     }
-    return new URL('/alerts', base).toString();
+    return new URL("/alerts", base).toString();
   } catch {
     return null;
   }
@@ -498,40 +443,27 @@ async function authorizationPublisherFor(
   env: AppEnvironment,
 ): Promise<AuthorizationPublisher | null> {
   const [apiTokenValue, zoneIdValue] = await Promise.all([
-    resolveStoreFirstSecret(
-      env.REPORT_AUTH_DNS_TOKEN_STORE,
-      env.REPORT_AUTH_DNS_TOKEN,
-    ),
-    resolveStoreFirstSecret(
-      env.REPORT_AUTH_ZONE_ID_STORE,
-      env.REPORT_AUTH_ZONE_ID,
-    ),
+    resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN),
+    resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID),
   ]);
   const apiToken = apiTokenValue?.trim();
   const zoneId = zoneIdValue?.trim();
   // An empty secret must read as absent; construction would otherwise throw
   // outside the v1 error envelope.
-  if (
-    apiToken === undefined ||
-    apiToken === '' ||
-    zoneId === undefined ||
-    zoneId === ''
-  ) {
+  if (apiToken === undefined || apiToken === "" || zoneId === undefined || zoneId === "") {
     return null;
   }
   return createAuthorizationPublisher({ apiToken, zoneId });
 }
 
-function reportImportFor(
-  env: AppEnvironment,
-): ApiHandlerDependencies['reportImport'] {
+function reportImportFor(env: AppEnvironment): ApiHandlerDependencies["reportImport"] {
   const reportingDomain = env.REPORTING_DOMAIN?.trim();
   if (
     env.DB === undefined ||
     env.ARCHIVE === undefined ||
     env.INGEST_QUEUE === undefined ||
     reportingDomain === undefined ||
-    reportingDomain === '' ||
+    reportingDomain === "" ||
     env.MAX_RAW_REPORT_BYTES === undefined
   ) {
     return undefined;
@@ -557,15 +489,13 @@ export default {
   fetch(request, env): Promise<Response> {
     return handleAppRequest(request, {
       ...env,
-      TENANT_COORDINATOR:
-        env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+      TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
     });
   },
   scheduled(_controller, env): Promise<void> {
     return handleAppScheduled({
       ...env,
-      TENANT_COORDINATOR:
-        env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+      TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
     });
   },
 } satisfies ExportedHandler<Cloudflare.AppEnv>;

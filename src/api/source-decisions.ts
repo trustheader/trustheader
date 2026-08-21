@@ -1,27 +1,24 @@
-import type { JWTPayload } from 'jose';
+import type { JWTPayload } from "jose";
 
 import {
   applySourceDecision,
   loadSourceDecisionHistory,
   type SourceDatabase,
   type SourceDecisionPatch,
-} from '../features/sources/repository';
+} from "../features/sources/repository";
 import {
   applySenderOnboardingResolution,
   loadSenderOnboardingQueue,
-} from '../features/sources/onboarding-repository';
-import type { SenderOnboardingResolution } from '../features/sources/onboarding';
-import type {
-  ForwardingVerdict,
-  SourceDecision,
-} from '../features/sources/model';
+} from "../features/sources/onboarding-repository";
+import type { SenderOnboardingResolution } from "../features/sources/onboarding";
+import type { ForwardingVerdict, SourceDecision } from "../features/sources/model";
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import { parseIpv4, parseIpv6 } from '../shared/ip';
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+} from "../security/access";
+import { parseIpv4, parseIpv6 } from "../shared/ip";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export interface SourceDecisionDependencies {
   readonly accessEnvironment: AccessEnvironment;
@@ -31,37 +28,23 @@ export interface SourceDecisionDependencies {
   readonly now?: () => Date;
 }
 
-const collectionPath = '/api/v1/sources/decisions';
-const onboardingPath = '/api/v1/sources/onboarding';
-const onboardingSuffix = '/onboarding';
-const sourcePrefix = '/api/v1/sources/';
-const decisions = new Set([
-  'unreviewed',
-  'approved',
-  'third-party',
-  'unauthorized',
-]);
-const forwardingVerdicts = new Set(['confirmed', 'rejected']);
-const patchKeys = new Set([
-  'decision',
-  'tags',
-  'note',
-  'mutedUntil',
-  'forwardingVerdict',
-]);
-const bulkKeys = new Set(['sourceIps', 'decision', 'tags', 'mutedUntil']);
+const collectionPath = "/api/v1/sources/decisions";
+const onboardingPath = "/api/v1/sources/onboarding";
+const onboardingSuffix = "/onboarding";
+const sourcePrefix = "/api/v1/sources/";
+const decisions = new Set(["unreviewed", "approved", "third-party", "unauthorized"]);
+const forwardingVerdicts = new Set(["confirmed", "rejected"]);
+const patchKeys = new Set(["decision", "tags", "note", "mutedUntil", "forwardingVerdict"]);
+const bulkKeys = new Set(["sourceIps", "decision", "tags", "mutedUntil"]);
 
-export function isSourceDecisionPath(
-  pathname: string,
-  method: string,
-): boolean {
+export function isSourceDecisionPath(pathname: string, method: string): boolean {
   return (
     pathname === collectionPath ||
     pathname === onboardingPath ||
-    (pathname.startsWith(sourcePrefix) && pathname.endsWith('/history')) ||
-    (method === 'PATCH' &&
+    (pathname.startsWith(sourcePrefix) && pathname.endsWith("/history")) ||
+    (method === "PATCH" &&
       pathname.startsWith(sourcePrefix) &&
-      !pathname.endsWith('/observations') &&
+      !pathname.endsWith("/observations") &&
       pathname !== sourcePrefix)
   );
 }
@@ -95,7 +78,7 @@ export async function handleSourceDecisionRequest(
   if (url.pathname === collectionPath) {
     return handleBulk(request, readyDependencies, payload, url);
   }
-  if (url.pathname.endsWith('/history')) {
+  if (url.pathname.endsWith("/history")) {
     return handleHistory(request, readyDependencies, url);
   }
   return handlePatch(request, readyDependencies, payload, url);
@@ -109,31 +92,26 @@ async function handleOnboardingResolution(
   identityPayload: JWTPayload,
   url: URL,
 ): Promise<Response> {
-  if (request.method !== 'PATCH') return methodNotAllowed('PATCH');
+  if (request.method !== "PATCH") return methodNotAllowed("PATCH");
   if ([...url.searchParams].length !== 0 || !isJson(request)) {
     return invalidRequest();
   }
-  const sourceIp = sourceIpFromPath(
-    url.pathname.slice(0, -onboardingSuffix.length),
-  );
+  const sourceIp = sourceIpFromPath(url.pathname.slice(0, -onboardingSuffix.length));
   const resolution = onboardingResolution(await readObject(request));
   const identity = accessIdentity(identityPayload);
   if (sourceIp === null || resolution === null || identity === null) {
     return invalidRequest();
   }
   try {
-    const source = await applySenderOnboardingResolution(
-      dependencies.sourceSurfaces,
-      {
-        tenantId: requiredTenantId(dependencies.tenantId),
-        sourceIp,
-        resolution,
-        decidedAt: (dependencies.now ?? (() => new Date()))().toISOString(),
-        decidedBy: identity,
-      },
-    );
+    const source = await applySenderOnboardingResolution(dependencies.sourceSurfaces, {
+      tenantId: requiredTenantId(dependencies.tenantId),
+      sourceIp,
+      resolution,
+      decidedAt: (dependencies.now ?? (() => new Date()))().toISOString(),
+      decidedBy: identity,
+    });
     return source === null
-      ? apiError(404, 'resource-not-found', 'Source not found')
+      ? apiError(404, "resource-not-found", "Source not found")
       : apiSuccess({ source });
   } catch {
     return internalError();
@@ -147,7 +125,7 @@ async function handleOnboardingQueue(
   },
   url: URL,
 ): Promise<Response> {
-  if (request.method !== 'GET') return methodNotAllowed('GET');
+  if (request.method !== "GET") return methodNotAllowed("GET");
   if (request.body !== null || [...url.searchParams].length !== 0) {
     return invalidRequest();
   }
@@ -171,7 +149,7 @@ async function handlePatch(
   identityPayload: JWTPayload,
   url: URL,
 ): Promise<Response> {
-  if (request.method !== 'PATCH') return methodNotAllowed('PATCH');
+  if (request.method !== "PATCH") return methodNotAllowed("PATCH");
   if ([...url.searchParams].length !== 0 || !isJson(request)) {
     return invalidRequest();
   }
@@ -191,7 +169,7 @@ async function handlePatch(
       decidedBy: identity,
     });
     return source === null
-      ? apiError(404, 'resource-not-found', 'Source not found')
+      ? apiError(404, "resource-not-found", "Source not found")
       : apiSuccess({ source });
   } catch {
     return internalError();
@@ -206,7 +184,7 @@ async function handleBulk(
   identityPayload: JWTPayload,
   url: URL,
 ): Promise<Response> {
-  if (request.method !== 'POST') return methodNotAllowed('POST');
+  if (request.method !== "POST") return methodNotAllowed("POST");
   if ([...url.searchParams].length !== 0 || !isJson(request)) {
     return invalidRequest();
   }
@@ -225,10 +203,7 @@ async function handleBulk(
     return invalidRequest();
   }
   const { sourceIps, ...patchBody } = body;
-  const patch = sourcePatch(
-    patchBody,
-    new Set([...bulkKeys].filter((key) => key !== 'sourceIps')),
-  );
+  const patch = sourcePatch(patchBody, new Set([...bulkKeys].filter((key) => key !== "sourceIps")));
   if (patch === null) return invalidRequest();
   const applied = [];
   const rejected = [];
@@ -243,12 +218,12 @@ async function handleBulk(
         decidedBy: identity,
       });
       if (result === null) {
-        rejected.push({ sourceIp, reason: 'Source not found.' });
+        rejected.push({ sourceIp, reason: "Source not found." });
       } else {
         applied.push(result.decision);
       }
     } catch {
-      rejected.push({ sourceIp, reason: 'Decision could not be stored.' });
+      rejected.push({ sourceIp, reason: "Decision could not be stored." });
     }
   }
   return apiSuccess({ applied, rejected });
@@ -261,10 +236,10 @@ async function handleHistory(
   },
   url: URL,
 ): Promise<Response> {
-  if (request.method !== 'GET') return methodNotAllowed('GET');
+  if (request.method !== "GET") return methodNotAllowed("GET");
   if (request.body !== null) return invalidRequest();
-  const sourceIp = sourceIpFromPath(url.pathname.slice(0, -'/history'.length));
-  const limit = integerQuery(url, 'limit', 100);
+  const sourceIp = sourceIpFromPath(url.pathname.slice(0, -"/history".length));
+  const limit = integerQuery(url, "limit", 100);
   if (sourceIp === null || limit === null) return invalidRequest();
   try {
     const history = await loadSourceDecisionHistory(
@@ -274,7 +249,7 @@ async function handleHistory(
       limit,
     );
     return history === null
-      ? apiError(404, 'resource-not-found', 'Source not found')
+      ? apiError(404, "resource-not-found", "Source not found")
       : apiSuccess({ history });
   } catch {
     return internalError();
@@ -287,8 +262,7 @@ function sourcePatch(
 ): SourceDecisionPatch | null {
   if (body === null || !exactKeys(body, allowed)) return null;
   const keys = Object.keys(body);
-  if (keys.length === 0 || keys.every((key) => key === 'sourceIps'))
-    return null;
+  if (keys.length === 0 || keys.every((key) => key === "sourceIps")) return null;
   const decision = body.decision;
   const tags = body.tags;
   const note = body.note;
@@ -303,8 +277,8 @@ function sourcePatch(
       tags.length > 16 ||
       !tags.every(
         (tag) =>
-          typeof tag === 'string' &&
-          tag.trim() !== '' &&
+          typeof tag === "string" &&
+          tag.trim() !== "" &&
           tag === tag.trim() &&
           tag === tag.toLowerCase(),
       ) ||
@@ -312,17 +286,13 @@ function sourcePatch(
   ) {
     return null;
   }
-  if (
-    note !== undefined &&
-    note !== null &&
-    (typeof note !== 'string' || note.length > 1000)
-  ) {
+  if (note !== undefined && note !== null && (typeof note !== "string" || note.length > 1000)) {
     return null;
   }
   if (
     mutedUntil !== undefined &&
     mutedUntil !== null &&
-    (typeof mutedUntil !== 'string' || Number.isNaN(Date.parse(mutedUntil)))
+    (typeof mutedUntil !== "string" || Number.isNaN(Date.parse(mutedUntil)))
   ) {
     return null;
   }
@@ -336,10 +306,8 @@ function sourcePatch(
   return {
     ...(isSourceDecision(decision) ? { decision } : {}),
     ...(validTags(tags) ? { tags } : {}),
-    ...(typeof note === 'string' || note === null ? { note } : {}),
-    ...(typeof mutedUntil === 'string' || mutedUntil === null
-      ? { mutedUntil }
-      : {}),
+    ...(typeof note === "string" || note === null ? { note } : {}),
+    ...(typeof mutedUntil === "string" || mutedUntil === null ? { mutedUntil } : {}),
     ...(isForwardingVerdict(forwardingVerdict) || forwardingVerdict === null
       ? { forwardingVerdict }
       : {}),
@@ -347,11 +315,11 @@ function sourcePatch(
 }
 
 function isSourceDecision(value: unknown): value is SourceDecision {
-  return typeof value === 'string' && decisions.has(value);
+  return typeof value === "string" && decisions.has(value);
 }
 
 function isForwardingVerdict(value: unknown): value is ForwardingVerdict {
-  return typeof value === 'string' && forwardingVerdicts.has(value);
+  return typeof value === "string" && forwardingVerdicts.has(value);
 }
 
 function validTags(value: unknown): value is string[] {
@@ -360,8 +328,8 @@ function validTags(value: unknown): value is string[] {
     value.length <= 16 &&
     value.every(
       (tag) =>
-        typeof tag === 'string' &&
-        tag.trim() !== '' &&
+        typeof tag === "string" &&
+        tag.trim() !== "" &&
         tag === tag.trim() &&
         tag === tag.toLowerCase(),
     ) &&
@@ -374,21 +342,21 @@ function onboardingResolution(
 ): SenderOnboardingResolution | null {
   if (body === null) return null;
   const keys = Object.keys(body);
-  if (body.kind === 'authorise') {
+  if (body.kind === "authorise") {
     if (
-      keys.some((key) => key !== 'kind' && key !== 'spfInclude') ||
-      !Object.hasOwn(body, 'spfInclude') ||
+      keys.some((key) => key !== "kind" && key !== "spfInclude") ||
+      !Object.hasOwn(body, "spfInclude") ||
       !validSpfInclude(body.spfInclude)
     ) {
       return null;
     }
-    return { kind: 'authorise', spfInclude: body.spfInclude };
+    return { kind: "authorise", spfInclude: body.spfInclude };
   }
   if (
     keys.length === 1 &&
-    (body.kind === 'reject' ||
-      body.kind === 'mark-forwarder' ||
-      body.kind === 'needs-investigation')
+    (body.kind === "reject" ||
+      body.kind === "mark-forwarder" ||
+      body.kind === "needs-investigation")
   ) {
     return { kind: body.kind };
   }
@@ -397,7 +365,7 @@ function onboardingResolution(
 
 function validSpfInclude(value: unknown): value is string | null {
   if (value === null) return true;
-  if (typeof value !== 'string' || value !== value.trim()) return false;
+  if (typeof value !== "string" || value !== value.trim()) return false;
   return /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u.test(
     value.toLowerCase(),
   );
@@ -405,7 +373,7 @@ function validSpfInclude(value: unknown): value is string | null {
 
 function sourceIpFromPath(pathname: string): string | null {
   const encoded = pathname.slice(sourcePrefix.length);
-  if (encoded === '' || encoded.includes('/')) return null;
+  if (encoded === "" || encoded.includes("/")) return null;
   try {
     const sourceIp = decodeURIComponent(encoded);
     return validSourceIp(sourceIp) ? sourceIp : null;
@@ -416,16 +384,16 @@ function sourceIpFromPath(pathname: string): string | null {
 
 function validSourceIp(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
+    typeof value === "string" &&
     value.length <= 45 &&
     (parseIpv4(value) !== null || parseIpv6(value) !== null)
   );
 }
 
 function accessIdentity(payload: JWTPayload): string | null {
-  for (const key of ['email', 'common_name', 'sub']) {
+  for (const key of ["email", "common_name", "sub"]) {
     const value = payload[key];
-    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
   }
   return null;
 }
@@ -441,19 +409,14 @@ function integerQuery(url: URL, key: string, fallback: number): number | null {
   return value <= 100 ? value : null;
 }
 
-function exactKeys(
-  body: Record<string, unknown>,
-  allowed: ReadonlySet<string>,
-): boolean {
+function exactKeys(body: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
   return Object.keys(body).every((key) => allowed.has(key));
 }
 
-async function readObject(
-  request: Request,
-): Promise<Record<string, unknown> | null> {
+async function readObject(request: Request): Promise<Record<string, unknown> | null> {
   try {
     const body: unknown = await request.json();
-    return body !== null && typeof body === 'object' && !Array.isArray(body)
+    return body !== null && typeof body === "object" && !Array.isArray(body)
       ? (body as Record<string, unknown>)
       : null;
   } catch {
@@ -462,32 +425,27 @@ async function readObject(
 }
 
 function isJson(request: Request): boolean {
-  return (
-    request.headers
-      .get('content-type')
-      ?.toLowerCase()
-      .startsWith('application/json') === true
-  );
+  return request.headers.get("content-type")?.toLowerCase().startsWith("application/json") === true;
 }
 
 function requiredTenantId(value: string): string {
   const tenantId = value.trim();
-  if (tenantId === '') throw new Error('Tenant ID is required.');
+  if (tenantId === "") throw new Error("Tenant ID is required.");
   return tenantId;
 }
 
 function invalidRequest(): Response {
-  return apiError(400, 'invalid-request', 'Request is invalid');
+  return apiError(400, "invalid-request", "Request is invalid");
 }
 
 function configurationError(): Response {
-  return apiError(500, 'configuration-error', 'Internal configuration error');
+  return apiError(500, "configuration-error", "Internal configuration error");
 }
 
 function internalError(): Response {
-  return apiError(500, 'internal-error', 'Internal server error');
+  return apiError(500, "internal-error", "Internal server error");
 }
 
 function methodNotAllowed(allow: string): Response {
-  return apiError(405, 'method-not-allowed', 'Method not allowed', { allow });
+  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }

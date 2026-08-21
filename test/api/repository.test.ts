@@ -1,12 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import type { TenantDatabase } from '../../src/data/tenant';
+import type { TenantDatabase } from "../../src/data/tenant";
 import {
   createApiAssessmentRepository,
   createApiReportRepository,
   createD1TenantAssessmentStore,
   createD1TenantReportStore,
-} from '../../src/api/repository';
+} from "../../src/api/repository";
 
 interface CapturedQuery {
   sql: string;
@@ -47,92 +47,80 @@ function reportRow(tenantId: string, id: number): Record<string, unknown> {
   return {
     id,
     tenant_id: tenantId,
-    report_type: 'dmarc-aggregate',
-    policy_domain: 'example.invalid',
+    report_type: "dmarc-aggregate",
+    policy_domain: "example.invalid",
     period_start: 1_787_011_200,
     period_end: 1_787_097_600,
-    received_at: '2026-08-18T00:00:00.000Z',
+    received_at: "2026-08-18T00:00:00.000Z",
     record_count: 3,
   };
 }
 
-describe('tenant-scoped API repository', () => {
-  it('requires tenantId at both repository and storage query boundaries', async () => {
+describe("tenant-scoped API repository", () => {
+  it("requires tenantId at both repository and storage query boundaries", async () => {
     const captures: CapturedQuery[] = [];
-    const store = createD1TenantReportStore(
-      database([reportRow('tenant-a', 41)], captures),
-    );
+    const store = createD1TenantReportStore(database([reportRow("tenant-a", 41)], captures));
     const repository = createApiReportRepository(store);
 
-    const reports = await repository.listReports('tenant-a', {
-      policyDomain: 'example.invalid',
+    const reports = await repository.listReports("tenant-a", {
+      policyDomain: "example.invalid",
       limit: 25,
     });
 
     expect(reports).toHaveLength(1);
     expect(captures).toHaveLength(1);
     expect(captures[0]?.sql).toMatch(/WHERE\s+tenant_id\s*=\s*\?/iu);
-    expect(captures[0]?.sql).not.toContain('tenant-a');
-    expect(captures[0]?.bindings).toEqual(['tenant-a', 'example.invalid', 25]);
+    expect(captures[0]?.sql).not.toContain("tenant-a");
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 25]);
   });
 
-  it('fails closed if a storage result crosses the requested tenant', async () => {
-    const store = createD1TenantReportStore(
-      database([reportRow('tenant-b', 41)], []),
-    );
+  it("fails closed if a storage result crosses the requested tenant", async () => {
+    const store = createD1TenantReportStore(database([reportRow("tenant-b", 41)], []));
     const repository = createApiReportRepository(store);
 
-    await expect(repository.findReport('tenant-a', 41)).rejects.toThrow(
-      'tenant boundary',
-    );
+    await expect(repository.findReport("tenant-a", 41)).rejects.toThrow("tenant boundary");
   });
 
-  it('binds report cursor positions into stable timestamp and id keysets', async () => {
+  it("binds report cursor positions into stable timestamp and id keysets", async () => {
     const captures: CapturedQuery[] = [];
-    const repository = createApiReportRepository(
-      createD1TenantReportStore(database([], captures)),
-    );
+    const repository = createApiReportRepository(createD1TenantReportStore(database([], captures)));
 
-    await repository.listReports('tenant-a', {
-      policyDomain: 'example.invalid',
+    await repository.listReports("tenant-a", {
+      policyDomain: "example.invalid",
       limit: 26,
-      cursor: { receivedAt: '2026-08-18T00:00:00.000Z', id: 41 },
+      cursor: { receivedAt: "2026-08-18T00:00:00.000Z", id: 41 },
     });
 
     expect(captures[0]?.sql).toMatch(
       /received_at\s*<\s*\?[\s\S]*received_at\s*=\s*\?[\s\S]*id\s*<\s*\?/iu,
     );
-    expect(captures[0]?.sql).toMatch(
-      /ORDER BY\s+received_at\s+DESC,\s*id\s+DESC/iu,
-    );
+    expect(captures[0]?.sql).toMatch(/ORDER BY\s+received_at\s+DESC,\s*id\s+DESC/iu);
     expect(captures[0]?.bindings).toEqual([
-      'tenant-a',
-      'example.invalid',
-      '2026-08-18T00:00:00.000Z',
-      '2026-08-18T00:00:00.000Z',
+      "tenant-a",
+      "example.invalid",
+      "2026-08-18T00:00:00.000Z",
+      "2026-08-18T00:00:00.000Z",
       41,
       26,
     ]);
   });
 
-  it('rejects an empty tenant before preparing a query', async () => {
+  it("rejects an empty tenant before preparing a query", async () => {
     const captures: CapturedQuery[] = [];
-    const repository = createApiReportRepository(
-      createD1TenantReportStore(database([], captures)),
-    );
+    const repository = createApiReportRepository(createD1TenantReportStore(database([], captures)));
 
     await expect(
-      repository.listReports('   ', {
-        policyDomain: 'example.invalid',
+      repository.listReports("   ", {
+        policyDomain: "example.invalid",
         limit: 25,
       }),
-    ).rejects.toThrow('tenantId');
+    ).rejects.toThrow("tenantId");
     expect(captures).toHaveLength(0);
   });
 });
 
-describe('tenant-scoped assessment history repository', () => {
-  it('renders a legacy NULL outcome as unknown and binds tenant first', async () => {
+describe("tenant-scoped assessment history repository", () => {
+  it("renders a legacy NULL outcome as unknown and binds tenant first", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(
@@ -140,9 +128,9 @@ describe('tenant-scoped assessment history repository', () => {
           [
             {
               id: 91,
-              tenant_id: 'tenant-a',
-              domain: 'example.invalid',
-              started_at: '2026-08-18T00:00:00.000Z',
+              tenant_id: "tenant-a",
+              domain: "example.invalid",
+              started_at: "2026-08-18T00:00:00.000Z",
               finished_at: null,
               score: null,
               grade: null,
@@ -156,45 +144,45 @@ describe('tenant-scoped assessment history repository', () => {
     );
 
     await expect(
-      repository.listAssessmentRuns('tenant-a', {
-        policyDomain: 'example.invalid',
+      repository.listAssessmentRuns("tenant-a", {
+        policyDomain: "example.invalid",
         limit: 10,
       }),
     ).resolves.toEqual([
       {
         id: 91,
-        policyDomain: 'example.invalid',
-        startedAt: '2026-08-18T00:00:00.000Z',
+        policyDomain: "example.invalid",
+        startedAt: "2026-08-18T00:00:00.000Z",
         finishedAt: null,
         score: null,
         grade: null,
-        outcome: 'unknown',
+        outcome: "unknown",
         errorCode: null,
       },
     ]);
-    expect(captures[0]?.bindings).toEqual(['tenant-a', 'example.invalid', 10]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 10]);
   });
 
-  it('binds assessment cursor positions into stable timestamp and id keysets', async () => {
+  it("binds assessment cursor positions into stable timestamp and id keysets", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(database([], captures)),
     );
 
-    await repository.listAssessmentRuns('tenant-a', {
-      policyDomain: 'example.invalid',
+    await repository.listAssessmentRuns("tenant-a", {
+      policyDomain: "example.invalid",
       limit: 11,
-      cursor: { startedAt: '2026-08-18T00:00:00.000Z', id: 91 },
+      cursor: { startedAt: "2026-08-18T00:00:00.000Z", id: 91 },
     });
 
     expect(captures[0]?.sql).toMatch(
       /started_at\s*<\s*\?[\s\S]*started_at\s*=\s*\?[\s\S]*id\s*<\s*\?/iu,
     );
     expect(captures[0]?.bindings).toEqual([
-      'tenant-a',
-      'example.invalid',
-      '2026-08-18T00:00:00.000Z',
-      '2026-08-18T00:00:00.000Z',
+      "tenant-a",
+      "example.invalid",
+      "2026-08-18T00:00:00.000Z",
+      "2026-08-18T00:00:00.000Z",
       91,
       11,
     ]);

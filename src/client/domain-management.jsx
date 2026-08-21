@@ -1,55 +1,55 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Network, Plus, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useState } from "react";
+import { Network, Plus, RefreshCw } from "lucide-react";
 
-import { defaultFetch } from '../shared/fetcher.ts';
-import { Button, EmptyState, Panel } from './design-system.jsx';
+import { defaultFetch } from "../shared/fetcher.ts";
+import { Button, EmptyState, Panel } from "./design-system.jsx";
 
 const modeDetails = {
   central: {
-    name: 'Central routing',
+    name: "Central routing",
     detail:
-      'Uses a per-domain report token at the reporting domain. It centralises routing while keeping each monitored domain distinct.',
+      "Uses a per-domain report token at the reporting domain. It centralises routing while keeping each monitored domain distinct.",
   },
-  'per-zone': {
-    name: 'Per-domain routing',
+  "per-zone": {
+    name: "Per-domain routing",
     detail:
-      'Uses an address at the monitored domain itself. You must operate inbound mail for that domain; the platform publishes no routing record for you.',
+      "Uses an address at the monitored domain itself. You must operate inbound mail for that domain; the platform publishes no routing record for you.",
   },
 };
 
 const statusCopy = {
-  published: 'Published',
-  missing: 'Missing',
-  mismatch: 'Does not match',
-  unverifiable: 'Could not be checked',
+  published: "Published",
+  missing: "Missing",
+  mismatch: "Does not match",
+  unverifiable: "Could not be checked",
 };
 
 const externalAuthorizationCopy = {
-  'not-required': 'Not required',
-  published: 'Published',
-  missing: 'Missing',
-  mismatch: 'Does not match',
-  unverifiable: 'Could not be checked',
+  "not-required": "Not required",
+  published: "Published",
+  missing: "Missing",
+  mismatch: "Does not match",
+  unverifiable: "Could not be checked",
 };
 
 const verificationCopy = {
-  verified: 'Verified',
-  incomplete: 'Action needed',
-  unverifiable: 'Could not be checked',
+  verified: "Verified",
+  incomplete: "Action needed",
+  unverifiable: "Could not be checked",
 };
 
 const healthGlyph = {
-  verified: '✓',
-  incomplete: '!',
-  unverifiable: '?',
-  unchecked: '◇',
+  verified: "✓",
+  incomplete: "!",
+  unverifiable: "?",
+  unchecked: "◇",
 };
 
 const healthTone = {
-  verified: 'success',
-  incomplete: 'ember',
-  unverifiable: 'warn',
-  unchecked: 'neutral',
+  verified: "success",
+  incomplete: "ember",
+  unverifiable: "warn",
+  unchecked: "neutral",
 };
 
 const healthCountCopy = (count, singular, plural = `${singular}s`) =>
@@ -93,9 +93,7 @@ export function buildDomainMutationBody(
   if (requested.isActive !== currentDomain.isActive) {
     body.isActive = requested.isActive;
   }
-  if (
-    requested.intentionallyNonSending !== currentDomain.intentionallyNonSending
-  ) {
+  if (requested.intentionallyNonSending !== currentDomain.intentionallyNonSending) {
     body.intentionallyNonSending = requested.intentionallyNonSending;
   }
   if (preview) body.preview = true;
@@ -111,12 +109,7 @@ export function hasDomainChanges(currentDomain, requested) {
   );
 }
 
-export function canApplyDomainChange(
-  currentDomain,
-  requested,
-  preview,
-  acknowledged,
-) {
+export function canApplyDomainChange(currentDomain, requested, preview, acknowledged) {
   const modeChanged = requested.ingestMode !== currentDomain.ingestMode;
   return (
     hasDomainChanges(currentDomain, requested) &&
@@ -127,16 +120,14 @@ export function canApplyDomainChange(
 }
 
 export function copyValueForRecord(record, verification) {
-  if (record.kind !== 'dmarc-policy') return record.value;
-  if (verification?.status === 'missing') return record.value;
-  return typeof verification?.suggestedValue === 'string'
-    ? verification.suggestedValue
-    : null;
+  if (record.kind !== "dmarc-policy") return record.value;
+  if (verification?.status === "missing") return record.value;
+  return typeof verification?.suggestedValue === "string" ? verification.suggestedValue : null;
 }
 
 export function IngestModeDisclosure({ domain, open, onDismiss }) {
   const label = normalizedExampleDomain(domain);
-  const centralAddress = `r-${label.replaceAll('.', '-')}@reports.trustheader.example`;
+  const centralAddress = `r-${label.replaceAll(".", "-")}@reports.trustheader.example`;
   const perDomainAddress = `reports@${label}`;
 
   if (!open) return null;
@@ -150,15 +141,11 @@ export function IngestModeDisclosure({ domain, open, onDismiss }) {
         <div>
           <h3 id="ingest-mode-explanation-heading">Where report mail lands</h3>
           <p className="muted">
-            These are address patterns for the entered domain, not DNS changes
-            or an address reserved before you add it.
+            These are address patterns for the entered domain, not DNS changes or an address
+            reserved before you add it.
           </p>
         </div>
-        <Button
-          intent="ghost"
-          aria-label="Dismiss ingest mode explanation"
-          onClick={onDismiss}
-        >
+        <Button intent="ghost" aria-label="Dismiss ingest mode explanation" onClick={onDismiss}>
           Close
         </Button>
       </div>
@@ -168,10 +155,7 @@ export function IngestModeDisclosure({ domain, open, onDismiss }) {
           <code>{centralAddress}</code>
           <p>Report mail lands at TrustHeader reporting mail.</p>
           <p>Central routing does not require you to operate inbound mail.</p>
-          <div
-            className="ingest-mode-diagram"
-            aria-label="Receiver to TrustHeader reporting mail"
-          >
+          <div className="ingest-mode-diagram" aria-label="Receiver to TrustHeader reporting mail">
             <span>Receiver</span>
             <span aria-hidden="true">→</span>
             <span>TrustHeader mail</span>
@@ -181,13 +165,8 @@ export function IngestModeDisclosure({ domain, open, onDismiss }) {
           <h4>Per-domain routing</h4>
           <code>{perDomainAddress}</code>
           <p>Report mail lands in your inbound mail at {label}.</p>
-          <p>
-            Per-domain routing requires you to operate inbound mail for {label}.
-          </p>
-          <div
-            className="ingest-mode-diagram"
-            aria-label="Receiver to your domain inbound mail"
-          >
+          <p>Per-domain routing requires you to operate inbound mail for {label}.</p>
+          <div className="ingest-mode-diagram" aria-label="Receiver to your domain inbound mail">
             <span>Receiver</span>
             <span aria-hidden="true">→</span>
             <span>{label} mail</span>
@@ -200,7 +179,7 @@ export function IngestModeDisclosure({ domain, open, onDismiss }) {
 
 function normalizedExampleDomain(value) {
   const trimmed = value.trim().toLowerCase();
-  return trimmed === '' ? 'your-domain.example' : trimmed;
+  return trimmed === "" ? "your-domain.example" : trimmed;
 }
 
 export function DomainHealthIndicator({ health }) {
@@ -218,8 +197,8 @@ export function DomainHealthIndicator({ health }) {
     );
   }
 
-  const status = verificationCopy[health.status] ?? 'Unknown';
-  const freshness = health.isStale ? 'Stale' : 'Current';
+  const status = verificationCopy[health.status] ?? "Unknown";
+  const freshness = health.isStale ? "Stale" : "Current";
   const observedAt = formatObservationTime(health.observedAt);
   const externalAuthorizationStatus =
     externalAuthorizationCopy[health.externalAuthorization?.status] ?? null;
@@ -232,33 +211,27 @@ export function DomainHealthIndicator({ health }) {
       : `External authorisation: ${externalAuthorizationStatus}`,
   ]
     .filter(Boolean)
-    .join('; ');
+    .join("; ");
   return (
     <span
-      className={`domain-health domain-health-${health.status} status-pill status-pill-${healthTone[health.status] ?? 'neutral'}`}
+      className={`domain-health domain-health-${health.status} status-pill status-pill-${healthTone[health.status] ?? "neutral"}`}
       aria-label={ariaLabel}
     >
       <span className="health-glyph" aria-hidden="true">
-        {healthGlyph[health.status] ?? '?'}
+        {healthGlyph[health.status] ?? "?"}
       </span>
       <span className="health-status-text">{status}</span>
-      <span
-        className={`health-freshness${health.isStale ? ' health-freshness-stale' : ''}`}
-      >
+      <span className={`health-freshness${health.isStale ? " health-freshness-stale" : ""}`}>
         {freshness}
       </span>
       <span className="health-observation">Observed {observedAt}</span>
       <span className="health-counts">
-        {healthCountCopy(
-          health.actionNeededCount,
-          'record needs action',
-          'records need action',
-        )}
-        {' · '}
+        {healthCountCopy(health.actionNeededCount, "record needs action", "records need action")}
+        {" · "}
         {healthCountCopy(
           health.uncheckedCount,
-          'record could not be checked',
-          'records could not be checked',
+          "record could not be checked",
+          "records could not be checked",
         )}
       </span>
       {externalAuthorizationStatus === null ? null : (
@@ -278,37 +251,34 @@ export function ExternalAuthorizationNotice({
   const authorization = health?.externalAuthorization;
   if (
     authorization === undefined ||
-    authorization.status === 'not-required' ||
-    authorization.status === 'published'
+    authorization.status === "not-required" ||
+    authorization.status === "published"
   ) {
     return null;
   }
 
-  const record = requiredRecords.find(
-    (candidate) => candidate.kind === 'external-authorization',
-  );
+  const record = requiredRecords.find((candidate) => candidate.kind === "external-authorization");
   const status = externalAuthorizationCopy[authorization.status];
-  const actionNeeded =
-    authorization.status === 'missing' || authorization.status === 'mismatch';
+  const actionNeeded = authorization.status === "missing" || authorization.status === "mismatch";
   const heading = actionNeeded
-    ? authorization.status === 'missing'
-      ? 'External report authorisation is missing'
-      : 'External report authorisation does not match'
-    : 'External report authorisation could not be checked';
+    ? authorization.status === "missing"
+      ? "External report authorisation is missing"
+      : "External report authorisation does not match"
+    : "External report authorisation could not be checked";
   const volumeMessage = actionNeeded
     ? observedMessageCount === 0
-      ? 'No report volume has been observed. Check this record first; zero volume alone does not prove a failure.'
-      : typeof observedMessageCount === 'number' && observedMessageCount > 0
-        ? 'Report volume has been observed, but this record still needs attention.'
-        : 'If reports are not arriving, check this record first. Zero volume alone does not prove a failure.'
+      ? "No report volume has been observed. Check this record first; zero volume alone does not prove a failure."
+      : typeof observedMessageCount === "number" && observedMessageCount > 0
+        ? "Report volume has been observed, but this record still needs attention."
+        : "If reports are not arriving, check this record first. Zero volume alone does not prove a failure."
     : observedMessageCount === 0
-      ? 'No report volume has been observed, but DNS could not be checked. Retry verification; zero volume does not prove this record is missing.'
-      : 'DNS could not be checked. Retry verification before treating this record as missing; zero volume would not prove that conclusion.';
+      ? "No report volume has been observed, but DNS could not be checked. Retry verification; zero volume does not prove this record is missing."
+      : "DNS could not be checked. Retry verification before treating this record as missing; zero volume would not prove that conclusion.";
 
   return (
     <section
-      className={`state-card ${actionNeeded ? 'state-problem' : 'state-backfill'} external-authorization-notice external-authorization-${authorization.status}`}
-      role={actionNeeded ? 'alert' : 'status'}
+      className={`state-card ${actionNeeded ? "state-problem" : "state-backfill"} external-authorization-notice external-authorization-${authorization.status}`}
+      role={actionNeeded ? "alert" : "status"}
       aria-labelledby="external-authorization-notice-heading"
     >
       <h3 id="external-authorization-notice-heading">{heading}</h3>
@@ -316,22 +286,19 @@ export function ExternalAuthorizationNotice({
         Status: <strong>{status}</strong>.
         {record ? (
           <>
-            {' '}
-            The required record is <code>{record.name}</code> with value{' '}
-            <code>{record.value}</code>.
+            {" "}
+            The required record is <code>{record.name}</code> with value <code>{record.value}</code>
+            .
           </>
         ) : null}
       </p>
       <p>{volumeMessage}</p>
       {actionNeeded ? (
-        <p>
-          Publish or correct the platform-provided TXT record, then verify DNS
-          again.
-        </p>
+        <p>Publish or correct the platform-provided TXT record, then verify DNS again.</p>
       ) : (
         <p>
-          Retry DNS verification before taking remediation action; an
-          unverifiable lookup is not evidence that the record is missing.
+          Retry DNS verification before taking remediation action; an unverifiable lookup is not
+          evidence that the record is missing.
         </p>
       )}
     </section>
@@ -339,8 +306,8 @@ export function ExternalAuthorizationNotice({
 }
 
 function VerificationStatusPill({ verification }) {
-  const status = verificationCopy[verification.status] ?? 'Unknown';
-  const tone = healthTone[verification.status] ?? 'neutral';
+  const status = verificationCopy[verification.status] ?? "Unknown";
+  const tone = healthTone[verification.status] ?? "neutral";
   const checkedAt = formatObservationTime(verification.checkedAt);
   return (
     <span
@@ -348,7 +315,7 @@ function VerificationStatusPill({ verification }) {
       aria-label={`Health: ${status}; checked ${checkedAt}`}
     >
       <span className="status-pill-glyph" aria-hidden="true">
-        {healthGlyph[verification.status] ?? '?'}
+        {healthGlyph[verification.status] ?? "?"}
       </span>
       <span>{status}</span>
       <span className="health-observation">checked {checkedAt}</span>
@@ -357,22 +324,16 @@ function VerificationStatusPill({ verification }) {
 }
 
 export function MtastsPreview({ state }) {
-  if (state === null || state.status === 'loading') {
+  if (state === null || state.status === "loading") {
     return (
-      <section
-        className="mtasts-preview"
-        aria-labelledby="mtasts-preview-heading"
-        aria-busy="true"
-      >
+      <section className="mtasts-preview" aria-labelledby="mtasts-preview-heading" aria-busy="true">
         <h3 id="mtasts-preview-heading">MTA-STS policy preview</h3>
-        <p className="muted">
-          Loading the policy preview from live MX records…
-        </p>
+        <p className="muted">Loading the policy preview from live MX records…</p>
       </section>
     );
   }
 
-  if (state.status === 'error') {
+  if (state.status === "error") {
     return (
       <section
         className="mtasts-preview mtasts-preview-error"
@@ -386,7 +347,7 @@ export function MtastsPreview({ state }) {
     );
   }
 
-  if (state.status !== 'ready' || !isMtastsPreview(state.preview)) {
+  if (state.status !== "ready" || !isMtastsPreview(state.preview)) {
     return (
       <section
         className="mtasts-preview mtasts-preview-error"
@@ -402,16 +363,13 @@ export function MtastsPreview({ state }) {
 
   const preview = state.preview;
   return (
-    <section
-      className="mtasts-preview"
-      aria-labelledby="mtasts-preview-heading"
-    >
+    <section className="mtasts-preview" aria-labelledby="mtasts-preview-heading">
       <div className="mtasts-preview-heading">
         <div>
           <h3 id="mtasts-preview-heading">MTA-STS policy preview</h3>
           <p className="muted">
-            Review the policy generated from this domain&apos;s live MX records.
-            This preview has no publication side effect.
+            Review the policy generated from this domain&apos;s live MX records. This preview has no
+            publication side effect.
           </p>
         </div>
         <span className="status-pill status-pill-neutral">
@@ -460,37 +418,33 @@ export function MtastsPreview({ state }) {
 function isMtastsPreview(preview) {
   return (
     preview !== null &&
-    typeof preview === 'object' &&
-    typeof preview.mode === 'string' &&
+    typeof preview === "object" &&
+    typeof preview.mode === "string" &&
     Array.isArray(preview.mx) &&
-    preview.mx.every((record) => typeof record === 'string') &&
-    typeof preview.dnsRecord === 'string' &&
-    typeof preview.body === 'string'
+    preview.mx.every((record) => typeof record === "string") &&
+    typeof preview.dnsRecord === "string" &&
+    typeof preview.body === "string"
   );
 }
 
 async function apiRequest(path, options = {}) {
   const response = await defaultFetch(path, {
     headers: {
-      accept: 'application/json',
-      ...(options.body === undefined
-        ? {}
-        : { 'content-type': 'application/json' }),
+      accept: "application/json",
+      ...(options.body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...options,
   });
   const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== 'ok') {
-    throw new Error(
-      body?.error?.message ?? `The request failed with ${response.status}.`,
-    );
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
   }
   return body.data;
 }
 
-export default function DomainManagement({ pathname = '/domains' }) {
+export default function DomainManagement({ pathname = "/domains" }) {
   const [domains, setDomains] = useState(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
   // Carries a tone as well as text: a success and a problem must not be
   // styled identically.
   const [notice, setNotice] = useState(null);
@@ -499,15 +453,15 @@ export default function DomainManagement({ pathname = '/domains' }) {
   // render under another's detail panel.
   const [verified, setVerified] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [draftDomain, setDraftDomain] = useState('');
-  const [ingestMode, setIngestMode] = useState('central');
+  const [draftDomain, setDraftDomain] = useState("");
+  const [ingestMode, setIngestMode] = useState("central");
   const [ingestModeHelpOpen, setIngestModeHelpOpen] = useState(false);
   const [changeDraft, setChangeDraft] = useState(null);
   const [mtastsPreview, setMtastsPreview] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
-      const data = await apiRequest('/api/v1/domains');
+      const data = await apiRequest("/api/v1/domains");
       setDomains(data.domains);
     } catch (cause) {
       setError(cause.message);
@@ -516,15 +470,11 @@ export default function DomainManagement({ pathname = '/domains' }) {
   }, []);
 
   const openDomain = useCallback(async (domain) => {
-    const data = await apiRequest(
-      `/api/v1/domains/${encodeURIComponent(domain)}`,
-    );
+    const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`);
     setDetail(data.domain);
     setChangeDraft(null);
     setVerified(
-      data.domain.verification === null
-        ? null
-        : { domain, verification: data.domain.verification },
+      data.domain.verification === null ? null : { domain, verification: data.domain.verification },
     );
   }, []);
 
@@ -533,10 +483,8 @@ export default function DomainManagement({ pathname = '/domains' }) {
   }, [refresh]);
 
   useEffect(() => {
-    const requested = pathname.startsWith('/domains/')
-      ? pathname.slice('/domains/'.length)
-      : '';
-    if (requested === '' || requested === 'new') return;
+    const requested = pathname.startsWith("/domains/") ? pathname.slice("/domains/".length) : "";
+    if (requested === "" || requested === "new") return;
     void openDomain(decodeURIComponent(requested)).catch((cause) => {
       setError(cause.message);
     });
@@ -550,23 +498,21 @@ export default function DomainManagement({ pathname = '/domains' }) {
     }
 
     let cancelled = false;
-    setMtastsPreview({ domain, status: 'loading' });
-    void apiRequest(
-      `/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`,
-    )
+    setMtastsPreview({ domain, status: "loading" });
+    void apiRequest(`/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`)
       .then((data) => {
         if (cancelled) return;
         if (!isMtastsPreview(data?.preview)) {
-          throw new Error('The MTA-STS preview was not returned.');
+          throw new Error("The MTA-STS preview was not returned.");
         }
-        setMtastsPreview({ domain, status: 'ready', preview: data.preview });
+        setMtastsPreview({ domain, status: "ready", preview: data.preview });
       })
       .catch((cause) => {
         if (cancelled) return;
         setMtastsPreview({
           domain,
-          status: 'error',
-          error: cause instanceof Error ? cause.message : 'The preview failed.',
+          status: "error",
+          error: cause instanceof Error ? cause.message : "The preview failed.",
         });
       });
 
@@ -577,7 +523,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
 
   async function run(action) {
     setBusy(true);
-    setError('');
+    setError("");
     setNotice(null);
     try {
       await action();
@@ -591,16 +537,16 @@ export default function DomainManagement({ pathname = '/domains' }) {
   const addDomain = (event) => {
     event.preventDefault();
     void run(async () => {
-      const data = await apiRequest('/api/v1/domains', {
-        method: 'POST',
+      const data = await apiRequest("/api/v1/domains", {
+        method: "POST",
         body: JSON.stringify({ domain: draftDomain, ingestMode }),
       });
       setDetail(data.domain);
       setChangeDraft(null);
       setVerified(null);
-      setDraftDomain('');
+      setDraftDomain("");
       setNotice({
-        tone: 'success',
+        tone: "success",
         text: `${data.domain.domain} is now monitored. Publish the records below, then verify.`,
       });
       await refresh();
@@ -609,20 +555,19 @@ export default function DomainManagement({ pathname = '/domains' }) {
 
   const verifyDomain = (domain) =>
     void run(async () => {
-      const data = await apiRequest(
-        `/api/v1/domains/${encodeURIComponent(domain)}/verify`,
-        { method: 'POST' },
-      );
+      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}/verify`, {
+        method: "POST",
+      });
       if (detail?.domain !== domain) await openDomain(domain);
       setVerified({ domain, verification: data.verification });
       setNotice(
-        data.verification.status === 'verified'
+        data.verification.status === "verified"
           ? {
-              tone: 'success',
+              tone: "success",
               text: `${domain} is verified. Reports will arrive on the receivers' own schedule, typically within a day.`,
             }
           : {
-              tone: 'warning',
+              tone: "warning",
               text: `${domain} is not fully verified yet. The exact records still needed are listed below.`,
             },
       );
@@ -631,14 +576,13 @@ export default function DomainManagement({ pathname = '/domains' }) {
   const removeDomain = (domain, summary) =>
     void run(async () => {
       if (!globalThis.confirm(`${summary}\n\nRemove ${domain}?`)) return;
-      const data = await apiRequest(
-        `/api/v1/domains/${encodeURIComponent(domain)}`,
-        { method: 'DELETE' },
-      );
+      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
+        method: "DELETE",
+      });
       setDetail(null);
       setChangeDraft(null);
       setVerified(null);
-      setNotice({ tone: 'info', text: data.removal.summary });
+      setNotice({ tone: "info", text: data.removal.summary });
       await refresh();
     });
 
@@ -670,7 +614,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
               preview: null,
               acknowledged: false,
             };
-      const isAcknowledgement = field === 'acknowledged';
+      const isAcknowledgement = field === "acknowledged";
       return {
         ...base,
         [field]: value,
@@ -682,15 +626,10 @@ export default function DomainManagement({ pathname = '/domains' }) {
 
   const previewDomainChange = (domain, requested) =>
     void run(async () => {
-      const data = await apiRequest(
-        `/api/v1/domains/${encodeURIComponent(domain)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify(
-            buildDomainMutationBody(detail, requested, { preview: true }),
-          ),
-        },
-      );
+      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
+        method: "PATCH",
+        body: JSON.stringify(buildDomainMutationBody(detail, requested, { preview: true })),
+      });
       setChangeDraft({
         domain,
         ingestMode: requested.ingestMode,
@@ -705,27 +644,17 @@ export default function DomainManagement({ pathname = '/domains' }) {
     void run(async () => {
       if (detail === null || detail.domain !== domain) return;
       const modeChanged = requested.ingestMode !== detail.ingestMode;
-      if (
-        !canApplyDomainChange(
-          detail,
-          requested,
-          requested.preview,
-          requested.acknowledged,
-        )
-      ) {
+      if (!canApplyDomainChange(detail, requested, requested.preview, requested.acknowledged)) {
         return;
       }
-      const data = await apiRequest(
-        `/api/v1/domains/${encodeURIComponent(domain)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify(
-            buildDomainMutationBody(detail, requested, {
-              acknowledgeAddressChange: modeChanged,
-            }),
-          ),
-        },
-      );
+      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
+        method: "PATCH",
+        body: JSON.stringify(
+          buildDomainMutationBody(detail, requested, {
+            acknowledgeAddressChange: modeChanged,
+          }),
+        ),
+      });
       setDetail(data.domain);
       setChangeDraft(null);
       setVerified(
@@ -734,7 +663,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
           : { domain, verification: data.domain.verification },
       );
       setNotice({
-        tone: 'success',
+        tone: "success",
         text: modeChanged
           ? `${domain} was updated. The report address changed; publish the DNS changes shown in the preview.`
           : requested.isActive
@@ -749,10 +678,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
       <header className="page-heading page-heading-with-action">
         <div>
           <h1>Monitored domains</h1>
-          <p>
-            Add a domain, publish the records it needs, then verify what's
-            actually in DNS.
-          </p>
+          <p>Add a domain, publish the records it needs, then verify what's actually in DNS.</p>
         </div>
         <Button
           intent="ghost"
@@ -776,10 +702,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
         </p>
       ) : null}
 
-      <section
-        className="setup-grid domain-setup-grid"
-        aria-label="Domain setup"
-      >
+      <section className="setup-grid domain-setup-grid" aria-label="Domain setup">
         <Panel as="form" className="domain-add-panel" onSubmit={addDomain}>
           <h2>Add a domain</h2>
           <label className="field" htmlFor="monitored-domain">
@@ -799,7 +722,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
             <legend>Ingest mode</legend>
             {Object.entries(modeDetails).map(([value, option]) => (
               <label
-                className={`choice ingest-mode-card${ingestMode === value ? ' ingest-mode-card-selected' : ''}`}
+                className={`choice ingest-mode-card${ingestMode === value ? " ingest-mode-card-selected" : ""}`}
                 key={value}
               >
                 <input
@@ -835,7 +758,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
             type="submit"
             intent="primary"
             className="button-full"
-            style={{ width: '100%' }}
+            style={{ width: "100%" }}
             disabled={busy}
           >
             <Plus aria-hidden="true" size={16} />
@@ -843,11 +766,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
           </Button>
         </Panel>
 
-        <Panel
-          variant="flush"
-          className="domain-list-panel"
-          aria-labelledby="monitored-heading"
-        >
+        <Panel variant="flush" className="domain-list-panel" aria-labelledby="monitored-heading">
           <div className="panel-heading-row domain-list-heading">
             <h2 id="monitored-heading">Monitored domains</h2>
           </div>
@@ -855,14 +774,13 @@ export default function DomainManagement({ pathname = '/domains' }) {
             <p className="muted domain-list-loading">Loading…</p>
           ) : domains.length === 0 ? (
             <EmptyState title="No monitored domains yet">
-              Adding one is the first step. Nothing is collected until its
-              records are published.
+              Adding one is the first step. Nothing is collected until its records are published.
             </EmptyState>
           ) : (
             <ul className="domain-list">
               {domains.map((domain) => (
                 <li
-                  className={`domain-list-row${detail?.domain === domain.domain ? ' domain-list-row-selected' : ''}`}
+                  className={`domain-list-row${detail?.domain === domain.domain ? " domain-list-row-selected" : ""}`}
                   key={domain.domain}
                 >
                   <button
@@ -879,12 +797,10 @@ export default function DomainManagement({ pathname = '/domains' }) {
                       <strong>{domain.domain}</strong>
                       <small>
                         {modeDetails[domain.ingestMode]?.name}
-                        {detail?.domain === domain.domain
-                          ? ' · viewing below'
-                          : ''}
+                        {detail?.domain === domain.domain ? " · viewing below" : ""}
                       </small>
                       <small className="domain-list-active-state">
-                        {domain.isActive ? 'Active' : 'Inactive'}
+                        {domain.isActive ? "Active" : "Inactive"}
                       </small>
                     </span>
                   </button>
@@ -919,9 +835,7 @@ export default function DomainManagement({ pathname = '/domains' }) {
       {detail === null ? null : (
         <DomainDetail
           detail={detail}
-          verification={
-            verified?.domain === detail.domain ? verified.verification : null
-          }
+          verification={verified?.domain === detail.domain ? verified.verification : null}
           busy={busy}
           onVerify={() => verifyDomain(detail.domain)}
           onRemove={() => removeDomain(detail.domain, detail.removal.summary)}
@@ -929,12 +843,8 @@ export default function DomainManagement({ pathname = '/domains' }) {
           onEditChange={updateEditDraft}
           onPreviewChange={() => previewDomainChange(detail.domain, editDraft)}
           onApplyChange={() => applyDomainChange(detail.domain, editDraft)}
-          mtastsPreview={
-            mtastsPreview?.domain === detail.domain ? mtastsPreview : null
-          }
-          onAcknowledge={(acknowledged) =>
-            updateEditDraft('acknowledged', acknowledged)
-          }
+          mtastsPreview={mtastsPreview?.domain === detail.domain ? mtastsPreview : null}
+          onAcknowledge={(acknowledged) => updateEditDraft("acknowledged", acknowledged)}
         />
       )}
     </div>
@@ -954,9 +864,7 @@ function DomainDetail({
   mtastsPreview,
   onAcknowledge,
 }) {
-  const byName = new Map(
-    (verification?.records ?? []).map((record) => [record.name, record]),
-  );
+  const byName = new Map((verification?.records ?? []).map((record) => [record.name, record]));
   const hasChanges = hasDomainChanges(detail, editDraft);
   const modeChanged = editDraft.ingestMode !== detail.ingestMode;
   const canApply = canApplyDomainChange(
@@ -968,10 +876,7 @@ function DomainDetail({
 
   return (
     <>
-      <section
-        className="panel domain-detail-panel"
-        aria-labelledby="records-heading"
-      >
+      <section className="panel domain-detail-panel" aria-labelledby="records-heading">
         <div className="domain-detail-heading">
           <div>
             <h2 id="records-heading">DNS records for {detail.domain}</h2>
@@ -995,20 +900,17 @@ function DomainDetail({
           observedMessageCount={detail.observedMessageCount}
         />
 
-        <section
-          className="domain-editor"
-          aria-labelledby="domain-editor-heading"
-        >
+        <section className="domain-editor" aria-labelledby="domain-editor-heading">
           <h3 id="domain-editor-heading">Edit monitored domain</h3>
           <p className="muted">
-            Change how reports are routed or pause attribution without removing
-            the domain and its history.
+            Change how reports are routed or pause attribution without removing the domain and its
+            history.
           </p>
           <label htmlFor="edit-ingest-mode">Ingest mode</label>
           <select
             id="edit-ingest-mode"
             value={editDraft.ingestMode}
-            onChange={(event) => onEditChange('ingestMode', event.target.value)}
+            onChange={(event) => onEditChange("ingestMode", event.target.value)}
             disabled={busy}
           >
             {Object.entries(modeDetails).map(([value, option]) => (
@@ -1021,16 +923,14 @@ function DomainDetail({
             <input
               type="checkbox"
               checked={editDraft.isActive}
-              onChange={(event) =>
-                onEditChange('isActive', event.target.checked)
-              }
+              onChange={(event) => onEditChange("isActive", event.target.checked)}
               disabled={busy}
             />
             <span>
               <strong>Active</strong>
               <small>
-                Deactivation stops attribution here but does not change DNS or
-                withdraw the published report address.
+                Deactivation stops attribution here but does not change DNS or withdraw the
+                published report address.
               </small>
             </span>
           </label>
@@ -1039,17 +939,15 @@ function DomainDetail({
             id="edit-sending-intent"
             value={
               editDraft.intentionallyNonSending === null
-                ? 'unknown'
+                ? "unknown"
                 : editDraft.intentionallyNonSending
-                  ? 'non-sending'
-                  : 'sending'
+                  ? "non-sending"
+                  : "sending"
             }
             onChange={(event) =>
               onEditChange(
-                'intentionallyNonSending',
-                event.target.value === 'unknown'
-                  ? null
-                  : event.target.value === 'non-sending',
+                "intentionallyNonSending",
+                event.target.value === "unknown" ? null : event.target.value === "non-sending",
               )
             }
             disabled={busy}
@@ -1059,8 +957,7 @@ function DomainDetail({
             <option value="non-sending">Intentionally non-sending</option>
           </select>
           <p className="muted">
-            This is an operator assertion. Unknown never means that the domain
-            sends mail.
+            This is an operator assertion. Unknown never means that the domain sends mail.
           </p>
           <Button
             type="button"
@@ -1089,11 +986,8 @@ function DomainDetail({
         <MtastsPreview key={detail.domain} state={mtastsPreview} />
 
         {verification === null ? null : (
-          <p
-            className={`verification verification-${verification.status}`}
-            role="status"
-          >
-            {verificationCopy[verification.status]} · checked{' '}
+          <p className={`verification verification-${verification.status}`} role="status">
+            {verificationCopy[verification.status]} · checked{" "}
             {new Date(verification.checkedAt).toLocaleString()}
           </p>
         )}
@@ -1133,24 +1027,21 @@ function DomainDetail({
                   <div>
                     <dt>Published by</dt>
                     <dd>
-                      {record.publishedBy === 'platform'
-                        ? 'This platform, automatically'
-                        : 'You, in your DNS provider'}
+                      {record.publishedBy === "platform"
+                        ? "This platform, automatically"
+                        : "You, in your DNS provider"}
                     </dd>
                   </div>
                 </dl>
                 {copyValue === null ? (
                   <p className="muted">
-                    Correct or consolidate the published DMARC record before
-                    copying a merged value.
+                    Correct or consolidate the published DMARC record before copying a merged value.
                   </p>
                 ) : (
                   <CopyButton value={copyValue} name={record.name} />
                 )}
                 {result?.detail ? (
-                  <p className={`record-detail record-detail-${result.status}`}>
-                    {result.detail}
-                  </p>
+                  <p className={`record-detail record-detail-${result.status}`}>{result.detail}</p>
                 ) : null}
                 {result && result.observed.length > 0 ? (
                   <details>
@@ -1175,20 +1066,15 @@ function DomainDetail({
             <ul>
               {verification.missingRecords.map((record) => {
                 const recordVerification = byName.get(record.name);
-                const copyValue = copyValueForRecord(
-                  record,
-                  recordVerification,
-                );
+                const copyValue = copyValueForRecord(record, recordVerification);
                 return (
                   <li key={record.name}>
                     <code>{record.name}</code> — <code>{record.value}</code>
-                    {recordVerification?.detail ? (
-                      <p>{recordVerification.detail}</p>
-                    ) : null}
+                    {recordVerification?.detail ? <p>{recordVerification.detail}</p> : null}
                     {copyValue === null ? (
                       <p className="muted">
-                        Correct or consolidate the published DMARC record before
-                        copying a merged value.
+                        Correct or consolidate the published DMARC record before copying a merged
+                        value.
                       </p>
                     ) : (
                       <CopyButton value={copyValue} name={record.name} />
@@ -1205,12 +1091,7 @@ function DomainDetail({
             <RefreshCw aria-hidden="true" size={16} />
             Verify DNS now
           </Button>
-          <Button
-            type="button"
-            intent="destructive"
-            onClick={onRemove}
-            disabled={busy}
-          >
+          <Button type="button" intent="destructive" onClick={onRemove} disabled={busy}>
             <span aria-hidden="true">×</span>
             Remove domain
           </Button>
@@ -1224,19 +1105,14 @@ function DomainDetail({
 export function DomainRecommendation({ recommendation }) {
   if (recommendation === null || recommendation === undefined) return null;
   return (
-    <section
-      className="domain-recommendation"
-      aria-labelledby="domain-recommendation-heading"
-    >
+    <section className="domain-recommendation" aria-labelledby="domain-recommendation-heading">
       <h3 id="domain-recommendation-heading">Policy recommendation</h3>
       <h4>{recommendation.group.title}</h4>
       <p>{recommendation.group.reason}</p>
-      <p
-        className={`notice notice-${recommendation.complete ? 'info' : 'warning'}`}
-      >
+      <p className={`notice notice-${recommendation.complete ? "info" : "warning"}`}>
         {recommendation.complete
-          ? 'The evidence needed for this recommendation is complete.'
-          : 'Recommendation evidence is incomplete. Review the unavailable evidence before publishing anything.'}
+          ? "The evidence needed for this recommendation is complete."
+          : "Recommendation evidence is incomplete. Review the unavailable evidence before publishing anything."}
       </p>
       <ul className="record-list">
         {recommendation.group.records.map((record) => (
@@ -1250,10 +1126,7 @@ export function DomainRecommendation({ recommendation }) {
               <>
                 <code>{record.recommendedValue}</code>
                 {recommendation.complete ? (
-                  <CopyButton
-                    value={record.recommendedValue}
-                    name={record.name}
-                  />
+                  <CopyButton value={record.recommendedValue} name={record.name} />
                 ) : null}
               </>
             )}
@@ -1274,10 +1147,7 @@ export function DomainChangePreviewPanel({
   onApply,
 }) {
   return (
-    <section
-      className="domain-change-preview"
-      aria-labelledby="domain-change-preview-heading"
-    >
+    <section className="domain-change-preview" aria-labelledby="domain-change-preview-heading">
       <h4 id="domain-change-preview-heading">Review before applying</h4>
       <p className="change-consequence">{preview.consequence}</p>
       <dl className="change-preview-fields">
@@ -1291,11 +1161,11 @@ export function DomainChangePreviewPanel({
         </div>
         <div>
           <dt>Current active state</dt>
-          <dd>{preview.currentIsActive ? 'Active' : 'Inactive'}</dd>
+          <dd>{preview.currentIsActive ? "Active" : "Inactive"}</dd>
         </div>
         <div>
           <dt>Requested active state</dt>
-          <dd>{preview.requestedIsActive ? 'Active' : 'Inactive'}</dd>
+          <dd>{preview.requestedIsActive ? "Active" : "Inactive"}</dd>
         </div>
         <div>
           <dt>Current report address</dt>
@@ -1312,9 +1182,9 @@ export function DomainChangePreviewPanel({
         <div>
           <dt>Address effect</dt>
           <dd>
-            {preview.effect === 'report-address-changed'
-              ? 'Report address changes'
-              : 'Report address unchanged'}
+            {preview.effect === "report-address-changed"
+              ? "Report address changes"
+              : "Report address unchanged"}
           </dd>
         </div>
         <div>
@@ -1353,11 +1223,7 @@ export function DomainChangePreviewPanel({
                 <div>
                   <dt>Previous value</dt>
                   <dd>
-                    {change.previousValue === null ? (
-                      'None'
-                    ) : (
-                      <code>{change.previousValue}</code>
-                    )}
+                    {change.previousValue === null ? "None" : <code>{change.previousValue}</code>}
                   </dd>
                 </div>
               </dl>
@@ -1375,8 +1241,8 @@ export function DomainChangePreviewPanel({
             disabled={busy}
           />
           <span>
-            I understand that changing ingest mode changes the report address
-            and requires the DNS changes shown above.
+            I understand that changing ingest mode changes the report address and requires the DNS
+            changes shown above.
           </span>
         </label>
       ) : null}
@@ -1400,7 +1266,7 @@ function CopyButton({ value, name }) {
       }}
       aria-label={`Copy the value for ${name}`}
     >
-      {copied ? 'Copied' : 'Copy value'}
+      {copied ? "Copied" : "Copy value"}
     </button>
   );
 }

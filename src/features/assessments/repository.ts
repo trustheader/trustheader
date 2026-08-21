@@ -3,13 +3,10 @@ import type {
   ApiAssessmentRun,
   ApiAssessmentRunSummary,
   AssessmentListQuery,
-} from '../../api/repository';
-import type { ComplianceTrendRow } from '../../analytics/compliance-trend';
-import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
-import type {
-  SelectorDiscoveryClaim,
-  SelectorSnapshotInput,
-} from './selector-health';
+} from "../../api/repository";
+import type { ComplianceTrendRow } from "../../analytics/compliance-trend";
+import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
+import type { SelectorDiscoveryClaim, SelectorSnapshotInput } from "./selector-health";
 
 export interface SelectorPassRateBucketRow {
   readonly tenantId: string;
@@ -33,10 +30,7 @@ export interface AssessmentFeatureRepository {
     tenantId: string,
     query: AssessmentListQuery,
   ): Promise<readonly ApiAssessmentRunSummary[]>;
-  findAssessmentRun(
-    tenantId: string,
-    runId: number,
-  ): Promise<ApiAssessmentRun | null>;
+  findAssessmentRun(tenantId: string, runId: number): Promise<ApiAssessmentRun | null>;
   listSelectorPassRateBuckets(
     tenantId: string,
     query: AssessmentFeatureRangeQuery,
@@ -216,9 +210,7 @@ export function createAssessmentFeatureRepository(
         range.startEpoch,
         range.endEpoch,
       ).all();
-      return Object.freeze(
-        result.results.map((row) => selectorBucketFromRow(row, scopedTenantId)),
-      );
+      return Object.freeze(result.results.map((row) => selectorBucketFromRow(row, scopedTenantId)));
     },
     async listSelectorSnapshotHistory(tenantId, policyDomain) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -241,9 +233,7 @@ export function createAssessmentFeatureRepository(
         selectorDiscoveryClaimsSql,
         domain,
       ).all();
-      return Object.freeze(
-        result.results.map((row) => discoveryClaimFromRow(row, scopedTenantId)),
-      );
+      return Object.freeze(result.results.map((row) => discoveryClaimFromRow(row, scopedTenantId)));
     },
     async listComplianceTrendRows(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -256,9 +246,7 @@ export function createAssessmentFeatureRepository(
         range.startEpoch,
         range.endEpoch,
       ).all();
-      return Object.freeze(
-        result.results.map((row) => trendRowFromRow(row, scopedTenantId)),
-      );
+      return Object.freeze(result.results.map((row) => trendRowFromRow(row, scopedTenantId)));
     },
   };
 }
@@ -275,31 +263,29 @@ function prepareTenantQuery(
 
 function requiredTenantId(tenantId: string): string {
   const normalized = tenantId.trim();
-  if (normalized === '') {
-    throw new Error('tenantId is required for every assessment feature query');
+  if (normalized === "") {
+    throw new Error("tenantId is required for every assessment feature query");
   }
   return normalized;
 }
 
-function validRangeQuery(
-  query: AssessmentFeatureRangeQuery,
-): AssessmentFeatureRangeQuery {
+function validRangeQuery(query: AssessmentFeatureRangeQuery): AssessmentFeatureRangeQuery {
   const policyDomain = query.policyDomain.trim().toLowerCase();
   if (
-    policyDomain === '' ||
+    policyDomain === "" ||
     !Number.isSafeInteger(query.startEpoch) ||
     !Number.isSafeInteger(query.endEpoch) ||
     query.startEpoch < 0 ||
     query.endEpoch < query.startEpoch
   ) {
-    throw new Error('Assessment feature range query is invalid');
+    throw new Error("Assessment feature range query is invalid");
   }
   return { ...query, policyDomain };
 }
 
 function requiredPolicyDomain(value: string): string {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
-  if (normalized === '') throw new Error('policyDomain is required');
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
+  if (normalized === "") throw new Error("policyDomain is required");
   return normalized;
 }
 
@@ -312,21 +298,21 @@ function snapshotHistoryFromRows(
     {
       selector: string;
       observedAt: string;
-      state: 'present' | 'absent' | 'unresolved';
+      state: "present" | "absent" | "unresolved";
       answers: string[];
       answerIndexes: number[];
     }
   >();
   for (const value of rows) {
-    const row = tenantRecord(value, tenantId, 'Selector snapshot');
-    const snapshotId = nonEmptyString(row, 'snapshot_id');
-    const selector = nonEmptyString(row, 'selector_key').trim().toLowerCase();
-    const observedAt = nonEmptyString(row, 'observed_at');
+    const row = tenantRecord(value, tenantId, "Selector snapshot");
+    const snapshotId = nonEmptyString(row, "snapshot_id");
+    const selector = nonEmptyString(row, "selector_key").trim().toLowerCase();
+    const observedAt = nonEmptyString(row, "observed_at");
     if (Number.isNaN(Date.parse(observedAt))) {
-      throw new Error('Selector snapshot timestamp is invalid');
+      throw new Error("Selector snapshot timestamp is invalid");
     }
-    const state = stringState(row, 'state');
-    const answerIndex = nonNegativeIntegerField(row, 'answer_index');
+    const state = stringState(row, "state");
+    const answerIndex = nonNegativeIntegerField(row, "answer_index");
     const key = `${selector}\u0000${observedAt}\u0000${snapshotId}`;
     const current = snapshots.get(key) ?? {
       selector,
@@ -336,16 +322,16 @@ function snapshotHistoryFromRows(
       answerIndexes: [],
     };
     if (current.state !== state) {
-      throw new Error('Selector snapshot contains incompatible states');
+      throw new Error("Selector snapshot contains incompatible states");
     }
     if (current.answerIndexes.includes(answerIndex)) {
-      throw new Error('Selector snapshot contains duplicate answer indexes');
+      throw new Error("Selector snapshot contains duplicate answer indexes");
     }
     current.answerIndexes.push(answerIndex);
-    if (state === 'present') {
-      current.answers.push(nonEmptyString(row, 'value'));
-    } else if (nullableStringField(row, 'value') !== null) {
-      throw new Error('Non-present selector snapshot contains an answer');
+    if (state === "present") {
+      current.answers.push(nonEmptyString(row, "value"));
+    } else if (nullableStringField(row, "value") !== null) {
+      throw new Error("Non-present selector snapshot contains an answer");
     }
     snapshots.set(key, current);
   }
@@ -367,31 +353,25 @@ function snapshotHistoryFromRows(
   );
 }
 
-function discoveryClaimFromRow(
-  value: unknown,
-  tenantId: string,
-): SelectorDiscoveryClaim {
-  const row = tenantRecord(value, tenantId, 'Selector provenance');
-  const discoveredBy = nonEmptyString(row, 'discovered_by');
+function discoveryClaimFromRow(value: unknown, tenantId: string): SelectorDiscoveryClaim {
+  const row = tenantRecord(value, tenantId, "Selector provenance");
+  const discoveredBy = nonEmptyString(row, "discovered_by");
   if (
-    discoveredBy !== 'catalogue' &&
-    discoveredBy !== 'operator' &&
-    discoveredBy !== 'observed-in-report'
+    discoveredBy !== "catalogue" &&
+    discoveredBy !== "operator" &&
+    discoveredBy !== "observed-in-report"
   ) {
-    throw new Error('Selector discovery provenance is invalid');
+    throw new Error("Selector discovery provenance is invalid");
   }
   return Object.freeze({
-    selector: nonEmptyString(row, 'selector').trim().toLowerCase(),
+    selector: nonEmptyString(row, "selector").trim().toLowerCase(),
     discoveredBy,
   });
 }
 
-function selectorBucketFromRow(
-  value: unknown,
-  tenantId: string,
-): SelectorPassRateBucketRow {
+function selectorBucketFromRow(value: unknown, tenantId: string): SelectorPassRateBucketRow {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
-    throw new Error('Selector health query crossed its tenant boundary');
+    throw new Error("Selector health query crossed its tenant boundary");
   }
   if (
     !isNonEmptyString(value.selector) ||
@@ -404,7 +384,7 @@ function selectorBucketFromRow(
     !isNonNegativeInteger(value.total_messages) ||
     value.pass_messages > value.total_messages
   ) {
-    throw new Error('Selector health query returned an invalid row');
+    throw new Error("Selector health query returned an invalid row");
   }
   return Object.freeze({
     tenantId,
@@ -420,17 +400,15 @@ function selectorBucketFromRow(
 
 function trendRowFromRow(value: unknown, tenantId: string): ComplianceTrendRow {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
-    throw new Error('Compliance trend query crossed its tenant boundary');
+    throw new Error("Compliance trend query crossed its tenant boundary");
   }
   if (
     !isDate(value.bucket_date) ||
-    (value.policy_evaluated_dkim !== 'pass' &&
-      value.policy_evaluated_dkim !== 'fail') ||
-    (value.policy_evaluated_spf !== 'pass' &&
-      value.policy_evaluated_spf !== 'fail') ||
+    (value.policy_evaluated_dkim !== "pass" && value.policy_evaluated_dkim !== "fail") ||
+    (value.policy_evaluated_spf !== "pass" && value.policy_evaluated_spf !== "fail") ||
     !isPositiveInteger(value.message_count)
   ) {
-    throw new Error('Compliance trend query returned an invalid row');
+    throw new Error("Compliance trend query returned an invalid row");
   }
   return Object.freeze({
     bucketDate: value.bucket_date,
@@ -441,11 +419,7 @@ function trendRowFromRow(value: unknown, tenantId: string): ComplianceTrendRow {
   });
 }
 
-function tenantRecord(
-  value: unknown,
-  tenantId: string,
-  context: string,
-): Record<string, unknown> {
+function tenantRecord(value: unknown, tenantId: string, context: string): Record<string, unknown> {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
     throw new Error(`${context} query crossed its tenant boundary`);
   }
@@ -458,20 +432,14 @@ function nonEmptyString(row: Record<string, unknown>, field: string): string {
   return value;
 }
 
-function nullableStringField(
-  row: Record<string, unknown>,
-  field: string,
-): string | null {
+function nullableStringField(row: Record<string, unknown>, field: string): string | null {
   const value = row[field];
   if (value === null || value === undefined) return null;
-  if (typeof value !== 'string') throw new Error(`${field} is invalid`);
+  if (typeof value !== "string") throw new Error(`${field} is invalid`);
   return value;
 }
 
-function nonNegativeIntegerField(
-  row: Record<string, unknown>,
-  field: string,
-): number {
+function nonNegativeIntegerField(row: Record<string, unknown>, field: string): number {
   const value = row[field];
   if (!isNonNegativeInteger(value)) throw new Error(`${field} is invalid`);
   return value;
@@ -480,30 +448,30 @@ function nonNegativeIntegerField(
 function stringState(
   row: Record<string, unknown>,
   field: string,
-): 'present' | 'absent' | 'unresolved' {
+): "present" | "absent" | "unresolved" {
   const value = nonEmptyString(row, field);
-  if (value !== 'present' && value !== 'absent' && value !== 'unresolved') {
+  if (value !== "present" && value !== "absent" && value !== "unresolved") {
     throw new Error(`${field} is invalid`);
   }
   return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim() !== '';
+  return typeof value === "string" && value.trim() !== "";
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isPositiveInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function isDate(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value);
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(value);
 }

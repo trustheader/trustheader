@@ -1,4 +1,4 @@
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject } from "cloudflare:workers";
 
 import type {
   ClaimResult,
@@ -8,19 +8,16 @@ import type {
   LeaseResult,
   RunOutcome,
   RunState,
-} from '../shared/types';
-import {
-  createLeaseKindHandlerRegistry,
-  type LeaseKindHandlerRegistry,
-} from './handlers';
+} from "../shared/types";
+import { createLeaseKindHandlerRegistry, type LeaseKindHandlerRegistry } from "./handlers";
 
 export const CLAIM_GRACE_MS = 60_000;
 
 const LEASE_KINDS: readonly LeaseKind[] = [
-  'assessment',
-  'alert-evaluation',
-  'index-refresh',
-  'backfill',
+  "assessment",
+  "alert-evaluation",
+  "index-refresh",
+  "backfill",
 ];
 const MIN_LEASE_TTL_MS = 1_000;
 const MAX_LEASE_TTL_MS = 900_000;
@@ -116,13 +113,12 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     }
 
     if (current !== null) {
-      this.ctx.storage.sql.exec('DELETE FROM lease WHERE kind = ?', kind);
+      this.ctx.storage.sql.exec("DELETE FROM lease WHERE kind = ?", kind);
     }
     const leaseId = crypto.randomUUID();
-    const expiresAt =
-      now + clampLeaseTtl(Number.isFinite(ttlMs) ? ttlMs : MIN_LEASE_TTL_MS);
+    const expiresAt = now + clampLeaseTtl(Number.isFinite(ttlMs) ? ttlMs : MIN_LEASE_TTL_MS);
     this.ctx.storage.sql.exec(
-      'INSERT INTO lease (kind, lease_id, expires_at) VALUES (?, ?, ?)',
+      "INSERT INTO lease (kind, lease_id, expires_at) VALUES (?, ?, ?)",
       kind,
       leaseId,
       expiresAt,
@@ -132,25 +128,17 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
 
   releaseLease(kind: LeaseKind, leaseId: string): Promise<boolean> {
     const current = this.#lease(kind);
-    if (
-      current === null ||
-      current.expires_at <= Date.now() ||
-      current.lease_id !== leaseId
-    ) {
+    if (current === null || current.expires_at <= Date.now() || current.lease_id !== leaseId) {
       if (current !== null && current.expires_at <= Date.now()) {
         this.ctx.storage.sql.exec(
-          'DELETE FROM lease WHERE kind = ? AND lease_id = ?',
+          "DELETE FROM lease WHERE kind = ? AND lease_id = ?",
           kind,
           current.lease_id,
         );
       }
       return Promise.resolve(false);
     }
-    this.ctx.storage.sql.exec(
-      'DELETE FROM lease WHERE kind = ? AND lease_id = ?',
-      kind,
-      leaseId,
-    );
+    this.ctx.storage.sql.exec("DELETE FROM lease WHERE kind = ? AND lease_id = ?", kind, leaseId);
     return Promise.resolve(true);
   }
 
@@ -166,7 +154,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   }
 
   claimEvent(key: string, withinMs: number): Promise<ClaimResult> {
-    const eventKey = requiredValue(key, 'event key');
+    const eventKey = requiredValue(key, "event key");
     const now = Date.now();
     const existing = this.ctx.storage.sql
       .exec<ClaimRow>(
@@ -231,10 +219,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
 
   releaseClaim(key: string, claimToken: string): Promise<boolean> {
     const existing = this.#claim(key);
-    if (
-      existing?.claim_token !== claimToken ||
-      existing.confirmed_at !== null
-    ) {
+    if (existing?.claim_token !== claimToken || existing.confirmed_at !== null) {
       return Promise.resolve(false);
     }
     this.ctx.storage.sql.exec(
@@ -246,20 +231,13 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     return Promise.resolve(true);
   }
 
-  async enqueueSubject(
-    kind: LeaseKind,
-    subject: string,
-  ): Promise<EnqueueResult> {
-    const pendingSubject = requiredValue(subject, 'subject');
+  async enqueueSubject(kind: LeaseKind, subject: string): Promise<EnqueueResult> {
+    const pendingSubject = requiredValue(subject, "subject");
     const now = Date.now();
     const state = this.#stateRow(kind);
     const lease = this.#lease(kind);
-    if (
-      state?.cursor === pendingSubject &&
-      lease !== null &&
-      lease.expires_at > now
-    ) {
-      return { enqueued: false, state: 'running', scheduledFor: null };
+    if (state?.cursor === pendingSubject && lease !== null && lease.expires_at > now) {
+      return { enqueued: false, state: "running", scheduledFor: null };
     }
     const queued = this.ctx.storage.sql
       .exec<{ subject: string }>(
@@ -272,7 +250,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     if (queued !== undefined) {
       return {
         enqueued: false,
-        state: 'already-queued',
+        state: "already-queued",
         scheduledFor: this.#nextRunAt(kind),
       };
     }
@@ -295,7 +273,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       );
     }
     await this.#rearmAlarm();
-    return { enqueued: true, state: 'queued', scheduledFor };
+    return { enqueued: true, state: "queued", scheduledFor };
   }
 
   getRunState(kind: LeaseKind): Promise<RunState> {
@@ -303,18 +281,13 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     const lease = this.#lease(kind);
     const liveLease = lease !== null && lease.expires_at > now ? lease : null;
     if (lease !== null && liveLease === null) {
-      this.ctx.storage.sql.exec('DELETE FROM lease WHERE kind = ?', kind);
+      this.ctx.storage.sql.exec("DELETE FROM lease WHERE kind = ?", kind);
     }
     const nextRunAt = this.#nextRunAt(kind);
     const state = this.#stateRow(kind);
     return Promise.resolve({
       kind,
-      status:
-        liveLease !== null
-          ? 'running'
-          : nextRunAt !== null
-            ? 'scheduled'
-            : 'idle',
+      status: liveLease !== null ? "running" : nextRunAt !== null ? "scheduled" : "idle",
       leaseHolder: liveLease?.lease_id ?? null,
       leaseExpiresAt: liveLease?.expires_at ?? null,
       nextRunAt,
@@ -334,10 +307,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     if (retryCount >= 5) {
       for (const kind of dueKinds) {
         const cursor = this.#stateRow(kind)?.cursor ?? null;
-        let errorCode = 'poison-alarm';
+        let errorCode = "poison-alarm";
         try {
           await this.#writeCoordinatorFailure({
-            tenantId: this.ctx.id.name ?? '',
+            tenantId: this.ctx.id.name ?? "",
             kind,
             errorCode,
             retryCount,
@@ -345,10 +318,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
             occurredAt: new Date().toISOString(),
           });
         } catch {
-          errorCode = 'history-write-failed';
+          errorCode = "history-write-failed";
         }
         this.#clearSchedule(kind);
-        this.#finishRunState(kind, 'failed', errorCode, cursor);
+        this.#finishRunState(kind, "failed", errorCode, cursor);
       }
       await this.#rearmAlarm();
       return;
@@ -366,7 +339,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     const lease = await this.acquireLease(kind, HANDLER_LEASE_TTL_MS);
     if (!lease.acquired || lease.leaseId === null) return;
 
-    const tenantId = requiredValue(this.ctx.id.name ?? '', 'tenant id');
+    const tenantId = requiredValue(this.ctx.id.name ?? "", "tenant id");
     const startedAt = Date.now();
     const dequeuedSubject = this.#dequeueSubject(kind);
     const subject = dequeuedSubject?.subject ?? null;
@@ -385,15 +358,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         await this.scheduleNextRun(kind, Date.now());
       }
     } catch {
-      let errorCode = 'handler-threw';
+      let errorCode = "handler-threw";
       try {
-        if (subject !== null && kind === 'assessment') {
-          await this.#writeFailedAssessmentRun(
-            tenantId,
-            subject,
-            startedAt,
-            errorCode,
-          );
+        if (subject !== null && kind === "assessment") {
+          await this.#writeFailedAssessmentRun(tenantId, subject, startedAt, errorCode);
         } else {
           await this.#writeCoordinatorFailure({
             tenantId,
@@ -405,13 +373,13 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
           });
         }
       } catch {
-        errorCode = 'history-write-failed';
+        errorCode = "history-write-failed";
       }
       if (dequeuedSubject !== null) {
         this.#requeueSubject(kind, dequeuedSubject);
       }
       const cursor = this.#peekSubject(kind);
-      this.#finishRunState(kind, 'failed', errorCode, cursor);
+      this.#finishRunState(kind, "failed", errorCode, cursor);
       const failures = this.#stateRow(kind)?.consecutive_failures ?? 1;
       await this.scheduleNextRun(kind, Date.now() + retryDelayMs(failures));
     } finally {
@@ -422,10 +390,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   #lease(kind: LeaseKind): LeaseRow | null {
     return (
       this.ctx.storage.sql
-        .exec<LeaseRow>(
-          'SELECT lease_id, expires_at FROM lease WHERE kind = ?',
-          kind,
-        )
+        .exec<LeaseRow>("SELECT lease_id, expires_at FROM lease WHERE kind = ?", kind)
         .toArray()[0] ?? null
     );
   }
@@ -458,10 +423,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   #nextRunAt(kind: LeaseKind): number | null {
     return (
       this.ctx.storage.sql
-        .exec<{ next_run_at: number }>(
-          'SELECT next_run_at FROM schedule WHERE kind = ?',
-          kind,
-        )
+        .exec<{ next_run_at: number }>("SELECT next_run_at FROM schedule WHERE kind = ?", kind)
         .toArray()[0]?.next_run_at ?? null
     );
   }
@@ -469,10 +431,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   #dueKinds(now: number): LeaseKind[] {
     const due = new Set(
       this.ctx.storage.sql
-        .exec<ScheduleRow>(
-          'SELECT kind, next_run_at FROM schedule WHERE next_run_at <= ?',
-          now,
-        )
+        .exec<ScheduleRow>("SELECT kind, next_run_at FROM schedule WHERE next_run_at <= ?", now)
         .toArray()
         .map(({ kind }) => kind),
     );
@@ -490,7 +449,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         .toArray()[0] ?? null;
     if (subject !== null) {
       this.ctx.storage.sql.exec(
-        'DELETE FROM pending_subject WHERE kind = ? AND subject = ?',
+        "DELETE FROM pending_subject WHERE kind = ? AND subject = ?",
         kind,
         subject.subject,
       );
@@ -522,14 +481,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   }
 
   #clearSchedule(kind: LeaseKind): void {
-    this.ctx.storage.sql.exec('DELETE FROM schedule WHERE kind = ?', kind);
+    this.ctx.storage.sql.exec("DELETE FROM schedule WHERE kind = ?", kind);
   }
 
-  #startRunState(
-    kind: LeaseKind,
-    startedAt: number,
-    cursor: string | null,
-  ): void {
+  #startRunState(kind: LeaseKind, startedAt: number, cursor: string | null): void {
     this.ctx.storage.sql.exec(
       `INSERT INTO run_state
          (kind, last_started_at, last_finished_at, last_outcome,
@@ -551,7 +506,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     cursor: string | null,
   ): void {
     const previousFailures = this.#stateRow(kind)?.consecutive_failures ?? 0;
-    const failures = outcome === 'failed' ? previousFailures + 1 : 0;
+    const failures = outcome === "failed" ? previousFailures + 1 : 0;
     this.ctx.storage.sql.exec(
       `INSERT INTO run_state
          (kind, last_started_at, last_finished_at, last_outcome,
@@ -575,7 +530,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   async #rearmAlarm(): Promise<void> {
     const earliest = this.ctx.storage.sql
       .exec<{ next_run_at: number }>(
-        'SELECT next_run_at FROM schedule ORDER BY next_run_at LIMIT 1',
+        "SELECT next_run_at FROM schedule ORDER BY next_run_at LIMIT 1",
       )
       .toArray()[0]?.next_run_at;
     if (earliest === undefined) {
@@ -626,10 +581,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
 }
 
 function clampLeaseTtl(value: number): number {
-  return Math.min(
-    Math.max(Math.trunc(value), MIN_LEASE_TTL_MS),
-    MAX_LEASE_TTL_MS,
-  );
+  return Math.min(Math.max(Math.trunc(value), MIN_LEASE_TTL_MS), MAX_LEASE_TTL_MS);
 }
 
 function normalizedEpochMs(value: number): number {

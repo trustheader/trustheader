@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import { createD1MonitoredDomainStore } from '../../src/data/domains';
+import { createD1MonitoredDomainStore } from "../../src/data/domains";
 
-describe('D1 monitored-domain store', () => {
-  it('updates monitored settings and nullable sending intent with the tenant bound first', async () => {
+describe("D1 monitored-domain store", () => {
+  it("updates monitored settings and nullable sending intent with the tenant bound first", async () => {
     const statements: { sql: string; values: unknown[] }[] = [];
     const prepare = vi.fn((sql: string) => {
       const statement = {
@@ -27,32 +27,24 @@ describe('D1 monitored-domain store', () => {
     });
     const store = createD1MonitoredDomainStore({ prepare, batch } as never);
 
-    await expect(
-      store.update('tenant-a', 'example.invalid', 'per-zone', 0, null),
-    ).resolves.toBe(true);
-
-    const monitoredUpdate = statements.find((item) =>
-      item.sql.includes('UPDATE monitored_domain'),
+    await expect(store.update("tenant-a", "example.invalid", "per-zone", 0, null)).resolves.toBe(
+      true,
     );
-    const sql = monitoredUpdate?.sql ?? '';
-    expect(sql).toContain('UPDATE monitored_domain');
-    expect(sql).toContain('ingest_mode = ?2');
-    expect(sql).toContain('is_active = ?3');
-    expect(sql).toContain('intentionally_non_sending = ?4');
-    expect(sql).toContain('WHERE tenant_id = ?1 AND domain = ?5');
-    expect(sql).not.toContain('report_token');
-    expect(monitoredUpdate?.values).toEqual([
-      'tenant-a',
-      'per-zone',
-      0,
-      null,
-      'example.invalid',
-    ]);
+
+    const monitoredUpdate = statements.find((item) => item.sql.includes("UPDATE monitored_domain"));
+    const sql = monitoredUpdate?.sql ?? "";
+    expect(sql).toContain("UPDATE monitored_domain");
+    expect(sql).toContain("ingest_mode = ?2");
+    expect(sql).toContain("is_active = ?3");
+    expect(sql).toContain("intentionally_non_sending = ?4");
+    expect(sql).toContain("WHERE tenant_id = ?1 AND domain = ?5");
+    expect(sql).not.toContain("report_token");
+    expect(monitoredUpdate?.values).toEqual(["tenant-a", "per-zone", 0, null, "example.invalid"]);
     expect(batch).toHaveBeenCalledOnce();
     expect(batch.mock.calls[0]?.[0]).toHaveLength(3);
   });
 
-  it('returns false when no monitored domain matches the tenant and domain', async () => {
+  it("returns false when no monitored domain matches the tenant and domain", async () => {
     const statement = {
       bind: vi.fn(() => statement),
     };
@@ -70,12 +62,10 @@ describe('D1 monitored-domain store', () => {
     });
     const store = createD1MonitoredDomainStore({ prepare, batch } as never);
 
-    await expect(
-      store.update('tenant-b', 'absent.invalid', 'central', 1, 0),
-    ).resolves.toBe(false);
+    await expect(store.update("tenant-b", "absent.invalid", "central", 1, 0)).resolves.toBe(false);
   });
 
-  it('counts observed messages through tenant-inclusive report relationships', async () => {
+  it("counts observed messages through tenant-inclusive report relationships", async () => {
     const statements: { sql: string; values: unknown[] }[] = [];
     const prepare = vi.fn((sql: string) => {
       const statement = {
@@ -92,14 +82,10 @@ describe('D1 monitored-domain store', () => {
     });
     const store = createD1MonitoredDomainStore({ prepare } as never);
 
-    await expect(
-      store.observedMessageCount?.('tenant-a', 'example.invalid'),
-    ).resolves.toBe(17);
+    await expect(store.observedMessageCount?.("tenant-a", "example.invalid")).resolves.toBe(17);
 
-    expect(statements[0]?.values).toEqual(['tenant-a', 'example.invalid']);
-    expect(statements[0]?.sql).toContain(
-      'dmarc_row.tenant_id = report.tenant_id',
-    );
-    expect(statements[0]?.sql).toContain('report.tenant_id = ?');
+    expect(statements[0]?.values).toEqual(["tenant-a", "example.invalid"]);
+    expect(statements[0]?.sql).toContain("dmarc_row.tenant_id = report.tenant_id");
+    expect(statements[0]?.sql).toContain("report.tenant_id = ?");
   });
 });

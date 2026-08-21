@@ -3,9 +3,9 @@ import type {
   AlertDispatchResult,
   AlertEventDispatcher,
   AlertRuleConfigV1,
-} from './engine';
-import type { AlertRuleRecord } from './repository';
-import type { AlertSeverity } from '../shared/types';
+} from "./engine";
+import type { AlertRuleRecord } from "./repository";
+import type { AlertSeverity } from "../shared/types";
 
 export interface AlertEvaluationStore {
   listRules(tenantId: string): Promise<readonly AlertRuleRecord[]>;
@@ -40,16 +40,14 @@ export interface AlertRuleEvaluationContext {
 
 export interface AlertRuleEvaluatorV1 {
   readonly ruleType: string;
-  readonly scopeKind?: 'domain' | 'tenant';
-  evaluate(
-    context: AlertRuleEvaluationContext,
-  ): Promise<AlertEvaluationSignal | null>;
+  readonly scopeKind?: "domain" | "tenant";
+  evaluate(context: AlertRuleEvaluationContext): Promise<AlertEvaluationSignal | null>;
 }
 
 export interface AlertEvaluationError {
   readonly ruleId: number;
   readonly policyDomain: string | null;
-  readonly stage: 'schedule' | 'evaluate' | 'storage' | 'dispatch';
+  readonly stage: "schedule" | "evaluate" | "storage" | "dispatch";
   readonly message: string;
 }
 
@@ -62,7 +60,7 @@ export interface AlertEvaluationRunResult {
   readonly deadlineReached: boolean;
 }
 
-type Dispatcher = Pick<AlertEventDispatcher, 'dispatch'>;
+type Dispatcher = Pick<AlertEventDispatcher, "dispatch">;
 
 export class AlertEvaluationEngine {
   readonly #store: AlertEvaluationStore;
@@ -95,13 +93,11 @@ export class AlertEvaluationEngine {
     readonly deadlineAt: number;
   }): Promise<AlertEvaluationRunResult> {
     const tenantId = request.tenantId.trim();
-    if (tenantId === '' || !Number.isFinite(request.deadlineAt)) {
-      throw new Error('alert evaluation request is invalid');
+    if (tenantId === "" || !Number.isFinite(request.deadlineAt)) {
+      throw new Error("alert evaluation request is invalid");
     }
     const domains = uniqueNonempty(request.policyDomains);
-    const rules = (await this.#store.listRules(tenantId)).filter(
-      (rule) => rule.enabled,
-    );
+    const rules = (await this.#store.listRules(tenantId)).filter((rule) => rule.enabled);
     const errors: AlertEvaluationError[] = [];
     let evaluated = 0;
     let skipped = 0;
@@ -125,20 +121,16 @@ export class AlertEvaluationEngine {
           skipped += 1;
           continue;
         }
-        if ((evaluator.scopeKind ?? 'domain') !== scopeKind(policyDomain)) {
+        if ((evaluator.scopeKind ?? "domain") !== scopeKind(policyDomain)) {
           skipped += 1;
           continue;
         }
 
         let previous: string | null;
         try {
-          previous = await this.#store.lastEvaluatedAt(
-            tenantId,
-            rule.ruleId,
-            policyDomain,
-          );
+          previous = await this.#store.lastEvaluatedAt(tenantId, rule.ruleId, policyDomain);
         } catch (error: unknown) {
-          errors.push(evaluationError(rule, policyDomain, 'schedule', error));
+          errors.push(evaluationError(rule, policyDomain, "schedule", error));
           continue;
         }
         if (!isDue(previous, at, rule.config.evaluationIntervalSeconds)) {
@@ -147,14 +139,7 @@ export class AlertEvaluationEngine {
         }
         if (isSuppressed(policyDomain, at, rule.config)) {
           suppressed += 1;
-          await markEvaluated(
-            this.#store,
-            tenantId,
-            rule,
-            policyDomain,
-            at,
-            errors,
-          );
+          await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
           continue;
         }
 
@@ -172,31 +157,17 @@ export class AlertEvaluationEngine {
             signal !== null &&
             (!Number.isFinite(signal.value) ||
               signal.value < 0 ||
-              signal.eventType.trim() === '' ||
-              signal.eventKey?.trim() === '')
+              signal.eventType.trim() === "" ||
+              signal.eventKey?.trim() === "")
           ) {
-            throw new Error('evaluator returned an invalid signal');
+            throw new Error("evaluator returned an invalid signal");
           }
         } catch (error: unknown) {
-          errors.push(evaluationError(rule, policyDomain, 'evaluate', error));
-          await markEvaluated(
-            this.#store,
-            tenantId,
-            rule,
-            policyDomain,
-            at,
-            errors,
-          );
+          errors.push(evaluationError(rule, policyDomain, "evaluate", error));
+          await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
           continue;
         }
-        await markEvaluated(
-          this.#store,
-          tenantId,
-          rule,
-          policyDomain,
-          at,
-          errors,
-        );
+        await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
         if (signal === null || signal.value < rule.config.threshold) continue;
 
         const dispatch: AlertDispatchRequest = {
@@ -205,7 +176,7 @@ export class AlertEvaluationEngine {
           ruleType: rule.ruleType,
           eventKey:
             signal.eventKey === undefined
-              ? `${String(rule.ruleId)}:${policyDomain ?? 'tenant'}:${signal.eventType}`
+              ? `${String(rule.ruleId)}:${policyDomain ?? "tenant"}:${signal.eventType}`
               : signal.eventKey,
           policyDomain,
           eventType: signal.eventType,
@@ -216,11 +187,10 @@ export class AlertEvaluationEngine {
           dedupeWindowSeconds: rule.config.dedupeWindowSeconds,
         };
         try {
-          const result: AlertDispatchResult =
-            await this.#dispatcher.dispatch(dispatch);
-          if (result.state !== 'suppressed') dispatched += 1;
+          const result: AlertDispatchResult = await this.#dispatcher.dispatch(dispatch);
+          if (result.state !== "suppressed") dispatched += 1;
         } catch (error: unknown) {
-          errors.push(evaluationError(rule, policyDomain, 'dispatch', error));
+          errors.push(evaluationError(rule, policyDomain, "dispatch", error));
         }
       }
     }
@@ -236,33 +206,17 @@ export class AlertEvaluationEngine {
   }
 }
 
-function inScope(
-  scope: AlertRuleConfigV1['scope'],
-  policyDomain: string | null,
-): boolean {
-  return (
-    policyDomain === null || scope === 'all' || scope.includes(policyDomain)
-  );
+function inScope(scope: AlertRuleConfigV1["scope"], policyDomain: string | null): boolean {
+  return policyDomain === null || scope === "all" || scope.includes(policyDomain);
 }
 
-function isDue(
-  previous: string | null,
-  now: Date,
-  intervalSeconds: number,
-): boolean {
+function isDue(previous: string | null, now: Date, intervalSeconds: number): boolean {
   if (previous === null) return true;
   const timestamp = Date.parse(previous);
-  return (
-    !Number.isFinite(timestamp) ||
-    now.getTime() - timestamp >= intervalSeconds * 1_000
-  );
+  return !Number.isFinite(timestamp) || now.getTime() - timestamp >= intervalSeconds * 1_000;
 }
 
-function isSuppressed(
-  policyDomain: string | null,
-  now: Date,
-  config: AlertRuleConfigV1,
-): boolean {
+function isSuppressed(policyDomain: string | null, now: Date, config: AlertRuleConfigV1): boolean {
   const timestamp = now.getTime();
   return config.suppressions.some((suppression) => {
     const inDomain =
@@ -285,45 +239,37 @@ async function markEvaluated(
   errors: AlertEvaluationError[],
 ): Promise<void> {
   try {
-    await store.markEvaluated(
-      tenantId,
-      rule.ruleId,
-      policyDomain,
-      at.toISOString(),
-    );
+    await store.markEvaluated(tenantId, rule.ruleId, policyDomain, at.toISOString());
   } catch (error: unknown) {
-    errors.push(evaluationError(rule, policyDomain, 'storage', error));
+    errors.push(evaluationError(rule, policyDomain, "storage", error));
   }
 }
 
 function evaluationError(
   rule: AlertRuleRecord,
   policyDomain: string | null,
-  stage: AlertEvaluationError['stage'],
+  stage: AlertEvaluationError["stage"],
   error: unknown,
 ): AlertEvaluationError {
   return {
     ruleId: rule.ruleId,
     policyDomain,
     stage,
-    message:
-      error instanceof Error ? error.message : 'Alert evaluation failed.',
+    message: error instanceof Error ? error.message : "Alert evaluation failed.",
   };
 }
 
-function uniqueNonempty(
-  values: readonly (string | null)[],
-): readonly (string | null)[] {
+function uniqueNonempty(values: readonly (string | null)[]): readonly (string | null)[] {
   const unique = new Set<string | null>();
   for (const value of values) {
-    if (value !== null && value.trim() === '') {
-      throw new Error('policy domain is empty');
+    if (value !== null && value.trim() === "") {
+      throw new Error("policy domain is empty");
     }
     unique.add(value);
   }
   return [...unique];
 }
 
-function scopeKind(policyDomain: string | null): 'domain' | 'tenant' {
-  return policyDomain === null ? 'tenant' : 'domain';
+function scopeKind(policyDomain: string | null): "domain" | "tenant" {
+  return policyDomain === null ? "tenant" : "domain";
 }

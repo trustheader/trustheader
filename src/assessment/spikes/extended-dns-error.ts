@@ -1,4 +1,4 @@
-import type { DnsResponse, Resolver } from '../../shared/resolver';
+import type { DnsResponse, Resolver } from "../../shared/resolver";
 
 /**
  * Raw JSON evidence is kept separate from DohJsonMessage so this spike does
@@ -20,7 +20,7 @@ export function captureJsonDohEvidence(payload: unknown): JsonDohEvidence {
   }
 
   return {
-    status: typeof payload.Status === 'number' ? payload.Status : null,
+    status: typeof payload.Status === "number" ? payload.Status : null,
     comment: captureComment(payload.Comment),
     topLevelFields: Object.freeze(Object.keys(payload).sort()),
   };
@@ -30,25 +30,19 @@ export function captureJsonDohEvidence(payload: unknown): JsonDohEvidence {
  * The canonical resolver already supports the RFC 8484 path required to read
  * an OPT pseudo-record without changing its JSON response interface.
  */
-export function requestWireformatEdeProbe(
-  resolver: Resolver,
-  name: string,
-): Promise<DnsResponse> {
-  return resolver.query(name, 'A', { dnssec: true, transport: 'wire' });
+export function requestWireformatEdeProbe(resolver: Resolver, name: string): Promise<DnsResponse> {
+  return resolver.query(name, "A", { dnssec: true, transport: "wire" });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === "object" && value !== null;
 }
 
 function captureComment(value: unknown): string | readonly string[] | null {
-  if (typeof value === 'string') {
+  if (typeof value === "string") {
     return value;
   }
-  if (
-    !Array.isArray(value) ||
-    !value.every((entry) => typeof entry === 'string')
-  ) {
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
     return null;
   }
   return Object.freeze([...value]);

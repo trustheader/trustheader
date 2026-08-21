@@ -1,22 +1,22 @@
 export type DecodeErrorCode =
-  | 'invalid-limit'
-  | 'doctype-or-entity'
-  | 'decompressed-size-exceeded'
-  | 'container-depth-exceeded'
-  | 'compressed-size-exceeded'
-  | 'invalid-gzip'
-  | 'invalid-zip'
-  | 'zip-entry-size-exceeded'
-  | 'unsupported-compression'
-  | 'mime-malformed'
-  | 'xml-malformed';
+  | "invalid-limit"
+  | "doctype-or-entity"
+  | "decompressed-size-exceeded"
+  | "container-depth-exceeded"
+  | "compressed-size-exceeded"
+  | "invalid-gzip"
+  | "invalid-zip"
+  | "zip-entry-size-exceeded"
+  | "unsupported-compression"
+  | "mime-malformed"
+  | "xml-malformed";
 
 /**
  * Errors caused by sender-controlled bytes. These are expected operational
  * outcomes and must never be reported as an internal Worker failure.
  */
 export class DecodeError extends Error {
-  readonly kind = 'malformed-input' as const;
+  readonly kind = "malformed-input" as const;
   readonly expected = true as const;
 
   constructor(
@@ -25,7 +25,7 @@ export class DecodeError extends Error {
     options?: ErrorOptions,
   ) {
     super(message, options);
-    this.name = 'DecodeError';
+    this.name = "DecodeError";
   }
 }
 

@@ -1,4 +1,4 @@
-export { buildDomainPolicyRecommendation } from './recommendation';
+export { buildDomainPolicyRecommendation } from "./recommendation";
 export type {
   CurrentRecommendationDnsRecord,
   DmarcRecommendationEvidence,
@@ -11,4 +11,4 @@ export type {
   RecommendationRiskLevel,
   RecommendationDnsSnapshot,
   RecommendationSpfEvidence,
-} from './recommendation';
+} from "./recommendation";

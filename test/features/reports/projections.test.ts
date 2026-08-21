@@ -1,88 +1,88 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   buildAlignmentBreakdown,
   filterReportBrowser,
   projectFailureReport,
   rankSourceVolumes,
-} from '../../../src/features/reports/projections';
+} from "../../../src/features/reports/projections";
 import type {
   AlignmentObservation,
   ReportBrowserItem,
   SourceObservation,
-} from '../../../src/features/reports/models';
+} from "../../../src/features/reports/models";
 
-describe('failure-report projection', () => {
-  it('shows every discarded category as redacted while retaining domains only', () => {
+describe("failure-report projection", () => {
+  it("shows every discarded category as redacted while retaining domains only", () => {
     const projection = projectFailureReport({
       id: 77,
-      receivedAt: '2026-08-18T01:00:00.000Z',
-      feedbackType: 'auth-failure',
-      authFailure: ['dmarc'],
+      receivedAt: "2026-08-18T01:00:00.000Z",
+      feedbackType: "auth-failure",
+      authFailure: ["dmarc"],
       identityAlignment: null,
-      deliveryResult: 'reject',
-      reportedDomain: 'example.invalid',
-      sourceIp: '192.0.2.8',
+      deliveryResult: "reject",
+      reportedDomain: "example.invalid",
+      sourceIp: "192.0.2.8",
       arrivalDate: null,
-      originalEnvelopeId: 'synthetic-envelope',
-      originalMailFromDomain: 'sender.example.invalid',
-      originalRcptToDomain: 'recipient.example.invalid',
-      dkimDomain: 'signing.example.invalid',
-      dkimSelector: 'selector',
-      dkimIdentityDomain: 'identity.example.invalid',
+      originalEnvelopeId: "synthetic-envelope",
+      originalMailFromDomain: "sender.example.invalid",
+      originalRcptToDomain: "recipient.example.invalid",
+      dkimDomain: "signing.example.invalid",
+      dkimSelector: "selector",
+      dkimIdentityDomain: "identity.example.invalid",
       spfDns: null,
-      schemaGeneration: 'rfc9991',
+      schemaGeneration: "rfc9991",
       aggregateCorrelation: {
-        state: 'matched',
+        state: "matched",
         reportId: 41,
-        sourceIp: '192.0.2.8',
+        sourceIp: "192.0.2.8",
         messageCount: 12,
       },
     });
 
-    expect(projection.title).toBe('192.0.2.8');
+    expect(projection.title).toBe("192.0.2.8");
     expect(projection.originalMailFrom).toEqual({
-      state: 'redacted',
-      retainedValue: 'sender.example.invalid',
-      reason: 'The local-part was discarded on receipt.',
+      state: "redacted",
+      retainedValue: "sender.example.invalid",
+      reason: "The local-part was discarded on receipt.",
     });
-    expect(projection.originalRecipient).toMatchObject({ state: 'redacted' });
-    expect(projection.messageBody).toMatchObject({ state: 'redacted' });
-    expect(projection.subject).toMatchObject({ state: 'redacted' });
-    expect(projection.unnamedHeaders).toMatchObject({ state: 'redacted' });
-    expect(JSON.stringify(projection)).not.toContain('@');
+    expect(projection.originalRecipient).toMatchObject({ state: "redacted" });
+    expect(projection.messageBody).toMatchObject({ state: "redacted" });
+    expect(projection.subject).toMatchObject({ state: "redacted" });
+    expect(projection.unnamedHeaders).toMatchObject({ state: "redacted" });
+    expect(JSON.stringify(projection)).not.toContain("@");
   });
 
-  it('distinguishes an absent minimized address from a redacted retained domain', () => {
+  it("distinguishes an absent minimized address from a redacted retained domain", () => {
     const projection = projectFailureReport({
       id: 78,
-      receivedAt: '2026-08-18T02:00:00.000Z',
-      feedbackType: 'auth-failure',
-      authFailure: ['dmarc'],
+      receivedAt: "2026-08-18T02:00:00.000Z",
+      feedbackType: "auth-failure",
+      authFailure: ["dmarc"],
       identityAlignment: null,
       deliveryResult: null,
-      reportedDomain: 'example.invalid',
+      reportedDomain: "example.invalid",
       sourceIp: null,
       arrivalDate: null,
       originalEnvelopeId: null,
       originalMailFromDomain: null,
-      originalRcptToDomain: 'recipient.example.invalid',
+      originalRcptToDomain: "recipient.example.invalid",
       dkimDomain: null,
       dkimSelector: null,
       dkimIdentityDomain: null,
       spfDns: null,
-      schemaGeneration: 'rfc9991',
+      schemaGeneration: "rfc9991",
       aggregateCorrelation: {
-        state: 'not-found',
-        detail: 'No aggregate report matched this source and domain.',
+        state: "not-found",
+        detail: "No aggregate report matched this source and domain.",
       },
     });
 
-    expect(projection.originalMailFrom).toEqual({ state: 'not-present' });
+    expect(projection.originalMailFrom).toEqual({ state: "not-present" });
     expect(projection.originalRecipient).toEqual({
-      state: 'redacted',
-      retainedValue: 'recipient.example.invalid',
-      reason: 'The local-part was discarded on receipt.',
+      state: "redacted",
+      retainedValue: "recipient.example.invalid",
+      reason: "The local-part was discarded on receipt.",
     });
   });
 });
@@ -107,66 +107,66 @@ function alignment(
   count: number,
   dkimEvaluated: string,
   spfEvaluated: string,
-  rawDkimResult = 'fail',
-  rawSpfResult = 'fail',
+  rawDkimResult = "fail",
+  rawSpfResult = "fail",
 ): AlignmentObservation {
   return {
     id,
     sourceIp: `192.0.2.${String(id)}`,
     count,
-    headerFrom: 'example.invalid',
+    headerFrom: "example.invalid",
     dkimEvaluated,
     spfEvaluated,
     rawDkim: [
       {
-        domain: 'signing.example.invalid',
-        selector: 'selector',
+        domain: "signing.example.invalid",
+        selector: "selector",
         result: rawDkimResult,
         humanResult: null,
       },
     ],
     rawSpf: [
       {
-        domain: 'bounce.example.invalid',
-        scope: 'mfrom',
+        domain: "bounce.example.invalid",
+        scope: "mfrom",
         result: rawSpfResult,
       },
     ],
   };
 }
 
-describe('source-volume projection', () => {
-  it('ranks by count-weighted volume and segments aligned pass from fail', () => {
+describe("source-volume projection", () => {
+  it("ranks by count-weighted volume and segments aligned pass from fail", () => {
     const projection = rankSourceVolumes(
       [
-        source('192.0.2.10', 2, 'fail', 'fail'),
-        source('192.0.2.20', 70, 'pass', 'fail'),
-        source('192.0.2.10', 30, 'fail', 'pass'),
-        source('192.0.2.30', 8, 'fail', 'fail'),
+        source("192.0.2.10", 2, "fail", "fail"),
+        source("192.0.2.20", 70, "pass", "fail"),
+        source("192.0.2.10", 30, "fail", "pass"),
+        source("192.0.2.30", 8, "fail", "fail"),
       ],
       { maxRows: 2, sourceHref: (sourceIp) => `/sources/${sourceIp}` },
     );
 
     expect(projection.rows).toEqual([
       {
-        sourceIp: '192.0.2.20',
+        sourceIp: "192.0.2.20",
         providerName: null,
         totalMessages: 70,
         passMessages: 70,
         failMessages: 0,
         unknownMessages: 0,
         alignedPassRate: 100,
-        sourceHref: '/sources/192.0.2.20',
+        sourceHref: "/sources/192.0.2.20",
       },
       {
-        sourceIp: '192.0.2.10',
+        sourceIp: "192.0.2.10",
         providerName: null,
         totalMessages: 32,
         passMessages: 30,
         failMessages: 2,
         unknownMessages: 0,
         alignedPassRate: 93.75,
-        sourceHref: '/sources/192.0.2.10',
+        sourceHref: "/sources/192.0.2.10",
       },
     ]);
     expect(projection.longTail).toEqual({
@@ -178,12 +178,9 @@ describe('source-volume projection', () => {
     });
   });
 
-  it('keeps unknown evaluated values out of both pass and fail counts', () => {
+  it("keeps unknown evaluated values out of both pass and fail counts", () => {
     const projection = rankSourceVolumes(
-      [
-        source('192.0.2.40', 6, 'temperror', 'fail'),
-        source('192.0.2.40', 4, 'pass', 'unknown'),
-      ],
+      [source("192.0.2.40", 6, "temperror", "fail"), source("192.0.2.40", 4, "pass", "unknown")],
       { maxRows: 1 },
     );
 
@@ -197,38 +194,34 @@ describe('source-volume projection', () => {
   });
 });
 
-describe('authentication and alignment projection', () => {
-  it('uses count-weighted OR logic for all four alignment buckets', () => {
+describe("authentication and alignment projection", () => {
+  it("uses count-weighted OR logic for all four alignment buckets", () => {
     const projection = buildAlignmentBreakdown([
-      alignment(1, 11, 'pass', 'pass', 'pass', 'pass'),
-      alignment(2, 7, 'pass', 'fail', 'pass', 'pass'),
-      alignment(3, 5, 'fail', 'pass', 'fail', 'pass'),
-      alignment(4, 3, 'fail', 'fail', 'pass', 'pass'),
+      alignment(1, 11, "pass", "pass", "pass", "pass"),
+      alignment(2, 7, "pass", "fail", "pass", "pass"),
+      alignment(3, 5, "fail", "pass", "fail", "pass"),
+      alignment(4, 3, "fail", "fail", "pass", "pass"),
     ]);
 
     expect(projection.totalMessages).toBe(26);
     expect(projection.compliantMessages).toBe(23);
-    expect(
-      projection.buckets.map(({ key, messageCount }) => [key, messageCount]),
-    ).toEqual([
-      ['both', 11],
-      ['dkim-only', 7],
-      ['spf-only', 5],
-      ['neither', 3],
+    expect(projection.buckets.map(({ key, messageCount }) => [key, messageCount])).toEqual([
+      ["both", 11],
+      ["dkim-only", 7],
+      ["spf-only", 5],
+      ["neither", 3],
     ]);
-    expect(projection.details[1]?.explanation).toContain(
-      'common after forwarding',
-    );
-    expect(projection.details[2]?.explanation).toContain('fragile');
+    expect(projection.details[1]?.explanation).toContain("common after forwarding");
+    expect(projection.details[2]?.explanation).toContain("fragile");
     expect(projection.details[3]?.explanation).toContain(
-      'authenticated, but its identifier did not align',
+      "authenticated, but its identifier did not align",
     );
   });
 
-  it('places unknown evaluated values in an explicit excluded bucket', () => {
+  it("places unknown evaluated values in an explicit excluded bucket", () => {
     const projection = buildAlignmentBreakdown([
-      alignment(5, 7, 'unknown', 'fail'),
-      alignment(6, 3, 'pass', 'unknown', 'pass', 'neutral'),
+      alignment(5, 7, "unknown", "fail"),
+      alignment(6, 3, "pass", "unknown", "pass", "neutral"),
     ]);
 
     expect(projection.totalMessages).toBe(10);
@@ -236,57 +229,54 @@ describe('authentication and alignment projection', () => {
     expect(projection.unknownMessages).toBe(7);
     expect(projection.alignedPassRate).toBe(100);
     expect(projection.buckets).toContainEqual({
-      key: 'unknown',
-      label: 'Unknown',
+      key: "unknown",
+      label: "Unknown",
       messageCount: 7,
       percentage: 70,
       compliant: null,
     });
     expect(projection.details[0]).toMatchObject({
-      bucket: 'unknown',
+      bucket: "unknown",
       compliant: null,
     });
-    expect(projection.details[0]?.explanation).not.toContain('DMARC fails');
+    expect(projection.details[0]?.explanation).not.toContain("DMARC fails");
   });
 });
 
-function report(
-  id: number,
-  overrides: Partial<ReportBrowserItem> = {},
-): ReportBrowserItem {
+function report(id: number, overrides: Partial<ReportBrowserItem> = {}): ReportBrowserItem {
   return {
     id,
-    reportType: 'dmarc-aggregate',
-    policyDomain: 'example.invalid',
-    reporterName: 'Example receiver',
+    reportType: "dmarc-aggregate",
+    policyDomain: "example.invalid",
+    reporterName: "Example receiver",
     periodStart: 1_787_011_200,
     periodEnd: 1_787_097_600,
-    receivedAt: '2026-08-18T00:00:00.000Z',
+    receivedAt: "2026-08-18T00:00:00.000Z",
     recordCount: 4,
-    warnings: { state: 'none', items: [] },
+    warnings: { state: "none", items: [] },
     authenticity: {
-      state: 'unknown',
-      label: 'Not recorded',
-      detail: 'No persisted authenticity result is available.',
+      state: "unknown",
+      label: "Not recorded",
+      detail: "No persisted authenticity result is available.",
     },
     archive: {
-      state: 'unavailable',
+      state: "unavailable",
       objectKey: null,
       downloadHref: null,
-      detail: 'No authenticated download route is mounted.',
+      detail: "No authenticated download route is mounted.",
     },
     ...overrides,
   };
 }
 
-describe('report-browser projection', () => {
-  it('filters by domain, reporter, type and overlapping period', () => {
+describe("report-browser projection", () => {
+  it("filters by domain, reporter, type and overlapping period", () => {
     const reports = [
       report(1),
       report(2, {
-        reportType: 'tlsrpt',
-        policyDomain: 'second.invalid',
-        reporterName: 'Another receiver',
+        reportType: "tlsrpt",
+        policyDomain: "second.invalid",
+        reporterName: "Another receiver",
         periodStart: 1_787_097_601,
         periodEnd: 1_787_184_000,
       }),
@@ -294,9 +284,9 @@ describe('report-browser projection', () => {
 
     expect(
       filterReportBrowser(reports, {
-        policyDomain: 'EXAMPLE.INVALID',
-        reporter: 'example',
-        reportType: 'dmarc-aggregate',
+        policyDomain: "EXAMPLE.INVALID",
+        reporter: "example",
+        reportType: "dmarc-aggregate",
         periodStart: 1_787_000_000,
         periodEnd: 1_787_050_000,
       }).map(({ id }) => id),

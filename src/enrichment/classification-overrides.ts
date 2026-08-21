@@ -3,19 +3,19 @@ import {
   type SourceClassification,
   type SourceClassificationAssessment,
   type SourceClassificationInput,
-} from '../features/sources/model';
+} from "../features/sources/model";
 import type {
   SourceBatchResult,
   SourceDatabase,
   SourceQuery,
-} from '../features/sources/repository';
+} from "../features/sources/repository";
 import {
   classificationOverrideFromTags,
   parseSourceDecisionTags,
   replaceClassificationOverrideTag,
-} from './classification-tags';
+} from "./classification-tags";
 
-export { replaceClassificationOverrideTag } from './classification-tags';
+export { replaceClassificationOverrideTag } from "./classification-tags";
 
 interface StoredDecisionRow {
   readonly tenant_id: string;
@@ -38,10 +38,7 @@ export interface SourceClassificationOverrideWrite {
 }
 
 export interface SourceClassificationOverrideRepository {
-  load(
-    tenantId: string,
-    sourceIp: string,
-  ): Promise<SourceClassification | null>;
+  load(tenantId: string, sourceIp: string): Promise<SourceClassification | null>;
   save(write: SourceClassificationOverrideWrite): Promise<void>;
 }
 
@@ -62,42 +59,30 @@ export function createSourceClassificationOverrideRepository(
     },
 
     async save(write) {
-      const tenantId = requiredText(write.tenantId, 'tenant');
-      const sourceIp = requiredText(write.sourceIp, 'source address');
+      const tenantId = requiredText(write.tenantId, "tenant");
+      const sourceIp = requiredText(write.sourceIp, "source address");
       const decidedAt = canonicalTimestamp(write.decidedAt);
-      const decidedBy = requiredText(write.decidedBy, 'decision identity');
+      const decidedBy = requiredText(write.decidedBy, "decision identity");
       if (database.batch === undefined) {
-        throw new Error(
-          'Source classification override storage requires atomic batch support.',
-        );
+        throw new Error("Source classification override storage requires atomic batch support.");
       }
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const current = await loadDecision(database, tenantId, sourceIp);
         if (current === null) {
           const source = await database.first<{ readonly tenant_id: string }>({
-            sql: 'SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?',
+            sql: "SELECT tenant_id FROM source WHERE tenant_id = ? AND ip = ?",
             params: [tenantId, sourceIp],
           });
           if (source === null) {
-            throw new Error(
-              'Source classification override target is missing.',
-            );
+            throw new Error("Source classification override target is missing.");
           }
           assertTenant(source.tenant_id, tenantId);
         }
 
-        const beforeTags =
-          current === null ? [] : parseSourceDecisionTags(current.tags);
-        const afterTags = replaceClassificationOverrideTag(
-          beforeTags,
-          write.classification,
-        );
-        if (
-          current === null &&
-          write.classification === null &&
-          beforeTags.length === 0
-        ) {
+        const beforeTags = current === null ? [] : parseSourceDecisionTags(current.tags);
+        const afterTags = replaceClassificationOverrideTag(beforeTags, write.classification);
+        if (current === null && write.classification === null && beforeTags.length === 0) {
           return;
         }
         if (current !== null && arraysEqual(beforeTags, afterTags)) {
@@ -116,9 +101,7 @@ export function createSourceClassificationOverrideRepository(
         );
         if (committed(results)) return;
       }
-      throw new Error(
-        'Source classification override changed concurrently; retry the request.',
-      );
+      throw new Error("Source classification override changed concurrently; retry the request.");
     },
   };
 }
@@ -147,13 +130,9 @@ export function createD1SourceClassificationOverrideRepository(
         .bind(...query.params)
         .run();
     },
-    async batch(
-      queries: readonly SourceQuery[],
-    ): Promise<readonly SourceBatchResult[]> {
+    async batch(queries: readonly SourceQuery[]): Promise<readonly SourceBatchResult[]> {
       const results = await database.batch(
-        queries.map((query) =>
-          database.prepare(query.sql).bind(...query.params),
-        ),
+        queries.map((query) => database.prepare(query.sql).bind(...query.params)),
       );
       return results.map((result) => ({ changes: result.meta.changes }));
     },
@@ -164,7 +143,7 @@ export async function classifySourceWithPersistedOverride(
   repository: SourceClassificationOverrideRepository,
   tenantId: string,
   sourceIp: string,
-  input: Omit<SourceClassificationInput, 'operatorOverride'>,
+  input: Omit<SourceClassificationInput, "operatorOverride">,
 ): Promise<SourceClassificationAssessment> {
   const operatorOverride = await repository.load(tenantId, sourceIp);
   return classifySource({ ...input, operatorOverride });
@@ -175,8 +154,8 @@ async function loadDecision(
   tenantIdInput: string,
   sourceIpInput: string,
 ): Promise<StoredDecisionRow | null> {
-  const tenantId = requiredText(tenantIdInput, 'tenant');
-  const sourceIp = requiredText(sourceIpInput, 'source address');
+  const tenantId = requiredText(tenantIdInput, "tenant");
+  const sourceIp = requiredText(sourceIpInput, "source address");
   const row = await database.first<StoredDecisionRow>({
     sql: `
       SELECT tenant_id, source_ip, decision, tags, note, muted_until,
@@ -274,13 +253,7 @@ function overrideQueries(input: {
             ) VALUES (?, ?, 'unreviewed', ?, NULL, NULL, NULL, ?, ?)
             ON CONFLICT (tenant_id, source_ip) DO NOTHING
           `,
-          params: [
-            input.tenantId,
-            input.sourceIp,
-            nextTags,
-            input.decidedAt,
-            input.decidedBy,
-          ],
+          params: [input.tenantId, input.sourceIp, nextTags, input.decidedAt, input.decidedBy],
         }
       : {
           sql: `
@@ -312,36 +285,28 @@ function committed(results: readonly SourceBatchResult[]): boolean {
   return results[0]?.changes === 1 && results[1]?.changes === 1;
 }
 
-function arraysEqual(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((value, index) => value === right[index])
-  );
+function arraysEqual(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 function assertTenant(actual: string, expected: string): void {
   if (actual !== expected) {
-    throw new Error(
-      'Source classification override crossed a tenant boundary.',
-    );
+    throw new Error("Source classification override crossed a tenant boundary.");
   }
 }
 
 function canonicalTimestamp(value: string): string {
   const normalized = value.trim();
   const parsed = new Date(normalized);
-  if (normalized === '' || Number.isNaN(parsed.getTime())) {
-    throw new Error('Source classification override timestamp is invalid.');
+  if (normalized === "" || Number.isNaN(parsed.getTime())) {
+    throw new Error("Source classification override timestamp is invalid.");
   }
   return parsed.toISOString();
 }
 
 function requiredText(value: string, name: string): string {
   const normalized = value.trim();
-  if (normalized === '') {
+  if (normalized === "") {
     throw new Error(`Source classification override ${name} is required.`);
   }
   return normalized;

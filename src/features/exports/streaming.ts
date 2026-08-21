@@ -1,23 +1,17 @@
-import type {
-  FindingExportRow,
-  ReportExportRow,
-  SourceExportRow,
-} from '../../api/export';
-import type { ExportDataStreams, ExportRow } from './types';
+import type { FindingExportRow, ReportExportRow, SourceExportRow } from "../../api/export";
+import type { ExportDataStreams, ExportRow } from "./types";
 
 export const EXPORT_CSV_HEADERS =
-  'kind,id,report_type,reporter_org,reporter_email,external_report_id,policy_domain,period_start,period_end,r2_key,schema_generation,received_at,record_count,ip,ptr,fcrdns_ok,asn,as_org,provider_key,classification,first_seen,last_seen,assessment_run_id,check_id,status,severity,observed,expected,detail\n';
+  "kind,id,report_type,reporter_org,reporter_email,external_report_id,policy_domain,period_start,period_end,r2_key,schema_generation,received_at,record_count,ip,ptr,fcrdns_ok,asn,as_org,provider_key,classification,first_seen,last_seen,assessment_run_id,check_id,status,severity,observed,expected,detail\n";
 
 const textEncoder = new TextEncoder();
-const JSON_KEYS = ['reports', 'sources', 'findings'] as const;
+const JSON_KEYS = ["reports", "sources", "findings"] as const;
 
-export function createJsonBundleStream(
-  streams: ExportDataStreams,
-): ReadableStream<Uint8Array> {
+export function createJsonBundleStream(streams: ExportDataStreams): ReadableStream<Uint8Array> {
   const sections = [
-    ['reports', streams.reports],
-    ['sources', streams.sources],
-    ['findings', streams.findings],
+    ["reports", streams.reports],
+    ["sources", streams.sources],
+    ["findings", streams.findings],
   ] as const;
   let sectionIndex = 0;
   let iterator: AsyncIterator<ExportRow> | null = null;
@@ -28,7 +22,7 @@ export function createJsonBundleStream(
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(textEncoder.encode('{'));
+      controller.enqueue(textEncoder.encode("{"));
     },
     async pull(controller) {
       try {
@@ -37,7 +31,7 @@ export function createJsonBundleStream(
           if (section === undefined) break;
           if (iterator === null) {
             iterator = section[1][Symbol.asyncIterator]();
-            const prefix = `${sectionIndex === 0 ? '' : ','}"${section[0]}":[`;
+            const prefix = `${sectionIndex === 0 ? "" : ","}"${section[0]}":[`;
             controller.enqueue(textEncoder.encode(prefix));
             startedSection = true;
             closedSection = false;
@@ -45,32 +39,30 @@ export function createJsonBundleStream(
           }
           const next = await iterator.next();
           if (!next.done) {
-            const prefix = firstRow ? '' : ',';
+            const prefix = firstRow ? "" : ",";
             firstRow = false;
             const projected = projectRow(section[0], next.value);
-            controller.enqueue(
-              textEncoder.encode(`${prefix}${JSON.stringify(projected)}`),
-            );
+            controller.enqueue(textEncoder.encode(`${prefix}${JSON.stringify(projected)}`));
             return;
           }
           await closeIterator(iterator);
           iterator = null;
           if (startedSection && !closedSection) {
-            controller.enqueue(textEncoder.encode(']'));
+            controller.enqueue(textEncoder.encode("]"));
             closedSection = true;
           }
           sectionIndex += 1;
         }
         if (!finished) {
           finished = true;
-          controller.enqueue(textEncoder.encode('}'));
+          controller.enqueue(textEncoder.encode("}"));
           controller.close();
         }
       } catch {
         await closeIterator(iterator);
         iterator = null;
         finished = true;
-        controller.error(new Error('Scheduled JSON export stream failed'));
+        controller.error(new Error("Scheduled JSON export stream failed"));
       }
     },
     async cancel() {
@@ -81,9 +73,7 @@ export function createJsonBundleStream(
   });
 }
 
-export function createCsvBundleStream(
-  streams: ExportDataStreams,
-): ReadableStream<Uint8Array> {
+export function createCsvBundleStream(streams: ExportDataStreams): ReadableStream<Uint8Array> {
   const sections = [streams.reports, streams.sources, streams.findings];
   let sectionIndex = 0;
   let iterator: AsyncIterator<ExportRow> | null = null;
@@ -102,11 +92,7 @@ export function createCsvBundleStream(
           const next = await iterator.next();
           if (!next.done) {
             const kind =
-              sectionIndex === 0
-                ? 'reports'
-                : sectionIndex === 1
-                  ? 'sources'
-                  : 'findings';
+              sectionIndex === 0 ? "reports" : sectionIndex === 1 ? "sources" : "findings";
             controller.enqueue(textEncoder.encode(csvLine(kind, next.value)));
             return;
           }
@@ -122,7 +108,7 @@ export function createCsvBundleStream(
         await closeIterator(iterator);
         iterator = null;
         finished = true;
-        controller.error(new Error('Scheduled CSV export stream failed'));
+        controller.error(new Error("Scheduled CSV export stream failed"));
       }
     },
     async cancel() {
@@ -137,7 +123,7 @@ function csvLine(kind: string, row: ExportRow): string {
   const projected = projectRow(kind, row);
   const values: readonly (string | number | null)[] = [
     kind,
-    ...('report_type' in projected
+    ...("report_type" in projected
       ? [
           projected.id,
           projected.report_type,
@@ -168,7 +154,7 @@ function csvLine(kind: string, row: ExportRow): string {
           null,
           null,
         ]
-      : 'ip' in projected
+      : "ip" in projected
         ? [
             null,
             null,
@@ -230,14 +216,14 @@ function csvLine(kind: string, row: ExportRow): string {
             projected.detail,
           ]),
   ];
-  return `${values.map(csvCell).join(',')}\n`;
+  return `${values.map(csvCell).join(",")}\n`;
 }
 
 function projectRow(
   kind: string,
   row: ExportRow,
 ): ReportExportRow | SourceExportRow | FindingExportRow {
-  if (kind === 'reports' && 'report_type' in row) {
+  if (kind === "reports" && "report_type" in row) {
     return {
       id: row.id,
       report_type: row.report_type,
@@ -253,7 +239,7 @@ function projectRow(
       record_count: row.record_count,
     };
   }
-  if (kind === 'sources' && 'ip' in row) {
+  if (kind === "sources" && "ip" in row) {
     return {
       ip: row.ip,
       ptr: row.ptr,
@@ -266,7 +252,7 @@ function projectRow(
       last_seen: row.last_seen,
     };
   }
-  if (kind === 'findings' && 'assessment_run_id' in row) {
+  if (kind === "findings" && "assessment_run_id" in row) {
     return {
       assessment_run_id: row.assessment_run_id,
       check_id: row.check_id,
@@ -281,19 +267,13 @@ function projectRow(
 }
 
 function csvCell(value: string | number | null): string {
-  if (value === null) return '';
+  if (value === null) return "";
   const stringValue = String(value);
-  const safeValue = /^[=+\-@\t\r\n]/u.test(stringValue)
-    ? `'${stringValue}`
-    : stringValue;
-  return /[",\n\r]/u.test(safeValue)
-    ? `"${safeValue.replaceAll('"', '""')}"`
-    : safeValue;
+  const safeValue = /^[=+\-@\t\r\n]/u.test(stringValue) ? `'${stringValue}` : stringValue;
+  return /[",\n\r]/u.test(safeValue) ? `"${safeValue.replaceAll('"', '""')}"` : safeValue;
 }
 
-async function closeIterator(
-  iterator: AsyncIterator<ExportRow> | null,
-): Promise<void> {
+async function closeIterator(iterator: AsyncIterator<ExportRow> | null): Promise<void> {
   if (iterator === null) return;
   try {
     await iterator.return?.();

@@ -1,14 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, RefreshCw } from "lucide-react";
 
-import { defaultFetch } from '../shared/fetcher.ts';
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  Panel,
-} from './design-system.jsx';
+import { defaultFetch } from "../shared/fetcher.ts";
+import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
 
 const MAX_CLIENT_PAGES = 1_000;
 
@@ -19,9 +13,7 @@ export function createScheduledExportsRequestCoordinator(request) {
       const requestEpoch = ++epoch;
       try {
         const schedules = await loadScheduledExports(request);
-        return requestEpoch === epoch
-          ? { current: true, schedules }
-          : { current: false };
+        return requestEpoch === epoch ? { current: true, schedules } : { current: false };
       } catch (error) {
         if (requestEpoch !== epoch) return { current: false };
         throw error;
@@ -31,9 +23,7 @@ export function createScheduledExportsRequestCoordinator(request) {
       const requestEpoch = epoch;
       try {
         const detail = await loadScheduledExport(scheduleId, request);
-        return requestEpoch === epoch
-          ? { current: true, detail }
-          : { current: false };
+        return requestEpoch === epoch ? { current: true, detail } : { current: false };
       } catch (error) {
         if (requestEpoch !== epoch) return { current: false };
         throw error;
@@ -46,7 +36,7 @@ export function createScheduledExportsRequestCoordinator(request) {
 }
 
 export default function ScheduledExportsPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: 'loading' });
+  const [state, setState] = useState({ status: "loading" });
   const [selectedScheduleId, setSelectedScheduleId] = useState(null);
   const requestCoordinator = useMemo(
     () => createScheduledExportsRequestCoordinator(request),
@@ -54,25 +44,21 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   );
 
   const refresh = useCallback(async () => {
-    setState({ status: 'loading' });
+    setState({ status: "loading" });
     try {
       const result = await requestCoordinator.refresh();
       if (!result.current) return;
       const schedules = result.schedules;
-      setState({ status: 'ready', schedules, details: {} });
+      setState({ status: "ready", schedules, details: {} });
       setSelectedScheduleId((current) =>
-        current !== null &&
-        schedules.some((item) => item.scheduleId === current)
+        current !== null && schedules.some((item) => item.scheduleId === current)
           ? current
           : (schedules[0]?.scheduleId ?? null),
       );
     } catch (error) {
       setState({
-        status: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Scheduled exports could not load.',
+        status: "error",
+        message: error instanceof Error ? error.message : "Scheduled exports could not load.",
       });
     }
   }, [requestCoordinator]);
@@ -82,12 +68,12 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
   const loadDetails = useCallback(
     async (scheduleId) => {
-      if (state.status !== 'ready') return;
+      if (state.status !== "ready") return;
       setState((current) => ({
         ...current,
         details: {
           ...current.details,
-          [scheduleId]: { status: 'loading' },
+          [scheduleId]: { status: "loading" },
         },
       }));
       try {
@@ -98,7 +84,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
           ...current,
           details: {
             ...current.details,
-            [scheduleId]: { status: 'ready', detail },
+            [scheduleId]: { status: "ready", detail },
           },
         }));
       } catch (error) {
@@ -107,11 +93,11 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
           details: {
             ...current.details,
             [scheduleId]: {
-              status: 'error',
+              status: "error",
               message:
                 error instanceof Error
                   ? error.message
-                  : 'The scheduled export detail could not load.',
+                  : "The scheduled export detail could not load.",
             },
           },
         }));
@@ -124,14 +110,14 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
     if (selectedScheduleId !== null) void loadDetails(selectedScheduleId);
   }, [loadDetails, selectedScheduleId]);
 
-  if (state.status === 'loading') {
+  if (state.status === "loading") {
     return (
       <div data-screen="scheduled-exports">
         <LoadingState count={3} label="Loading scheduled exports" />
       </div>
     );
   }
-  if (state.status === 'error') {
+  if (state.status === "error") {
     return (
       <div data-screen="scheduled-exports">
         <ErrorState
@@ -145,11 +131,8 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   }
 
   const schedules = state.schedules;
-  const selected = schedules.find(
-    (schedule) => schedule.scheduleId === selectedScheduleId,
-  );
-  const detailState =
-    selectedScheduleId === null ? null : state.details[selectedScheduleId];
+  const selected = schedules.find((schedule) => schedule.scheduleId === selectedScheduleId);
+  const detailState = selectedScheduleId === null ? null : state.details[selectedScheduleId];
 
   return (
     <div data-screen="scheduled-exports">
@@ -157,8 +140,8 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
         <div>
           <h1>Scheduled exports</h1>
           <p>
-            Durable technical, stakeholder, CSV, and JSON reports for one domain
-            or all monitored domains.
+            Durable technical, stakeholder, CSV, and JSON reports for one domain or all monitored
+            domains.
           </p>
         </div>
         <Button intent="secondary" onClick={() => void refresh()}>
@@ -169,8 +152,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
       {schedules.length === 0 ? (
         <EmptyState title="No scheduled exports">
-          Create a schedule through the authenticated API to make a report
-          available here.
+          Create a schedule through the authenticated API to make a report available here.
         </EmptyState>
       ) : (
         <div style={layout}>
@@ -181,8 +163,8 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                 <button
                   className={`scheduled-export-row${
                     schedule.scheduleId === selectedScheduleId
-                      ? ' scheduled-export-row-selected'
-                      : ''
+                      ? " scheduled-export-row-selected"
+                      : ""
                   }`}
                   type="button"
                   key={schedule.scheduleId}
@@ -192,8 +174,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                   <span>
                     <strong>{scopeLabel(schedule.scope)}</strong>
                     <small>
-                      {cadenceLabel(schedule.cadence)} ·{' '}
-                      {schedule.enabled ? 'Enabled' : 'Paused'}
+                      {cadenceLabel(schedule.cadence)} · {schedule.enabled ? "Enabled" : "Paused"}
                     </small>
                   </span>
                   <span aria-hidden="true">›</span>
@@ -209,22 +190,17 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
               aria-busy={
                 selected === undefined ||
                 detailState === undefined ||
-                detailState?.status === 'loading'
+                detailState?.status === "loading"
               }
             >
               {selected === undefined ||
               detailState === undefined ||
-              detailState.status === 'loading' ? (
+              detailState.status === "loading" ? (
                 <p>Loading artifacts…</p>
-              ) : detailState?.status === 'error' ? (
-                <ErrorState title="Downloads could not load">
-                  {detailState.message}
-                </ErrorState>
+              ) : detailState?.status === "error" ? (
+                <ErrorState title="Downloads could not load">{detailState.message}</ErrorState>
               ) : (
-                <ArtifactList
-                  schedule={selected}
-                  artifacts={detailState.detail.artifacts}
-                />
+                <ArtifactList schedule={selected} artifacts={detailState.detail.artifacts} />
               )}
             </div>
           </Panel>
@@ -239,31 +215,28 @@ export async function loadScheduledExports(request = defaultFetch) {
   const seenCursors = new Set();
   let cursor = null;
   for (let page = 0; page < MAX_CLIENT_PAGES; page += 1) {
-    const path = pagedPath('/api/v1/scheduled-exports', cursor);
+    const path = pagedPath("/api/v1/scheduled-exports", cursor);
     const body = await getJson(request, path);
-    if (
-      !Array.isArray(body.data?.schedules) ||
-      !body.data.schedules.every(isSchedule)
-    ) {
-      throw new Error('The scheduled export response was invalid.');
+    if (!Array.isArray(body.data?.schedules) || !body.data.schedules.every(isSchedule)) {
+      throw new Error("The scheduled export response was invalid.");
     }
     schedules.push(...body.data.schedules);
     const nextCursor = responseCursor(
       body.data.nextCursor,
-      'The scheduled export response was invalid.',
+      "The scheduled export response was invalid.",
     );
     if (nextCursor === null) return schedules;
     if (seenCursors.has(nextCursor)) {
-      throw new Error('The scheduled export pagination cursor repeated.');
+      throw new Error("The scheduled export pagination cursor repeated.");
     }
     seenCursors.add(nextCursor);
     cursor = nextCursor;
   }
-  throw new Error('The scheduled export pagination limit was exceeded.');
+  throw new Error("The scheduled export pagination limit was exceeded.");
 }
 
 export async function loadScheduledExport(scheduleId, request = defaultFetch) {
-  if (!isId(scheduleId)) throw new Error('A valid schedule is required.');
+  if (!isId(scheduleId)) throw new Error("A valid schedule is required.");
   const basePath = `/api/v1/scheduled-exports/${encodeURIComponent(scheduleId)}`;
   const seenCursors = new Set();
   const runs = [];
@@ -279,44 +252,39 @@ export async function loadScheduledExport(scheduleId, request = defaultFetch) {
       !Array.isArray(body.data?.artifacts) ||
       !body.data.artifacts.every(isArtifact)
     ) {
-      throw new Error('The scheduled export detail response was invalid.');
+      throw new Error("The scheduled export detail response was invalid.");
     }
-    if (
-      schedule !== null &&
-      body.data.schedule.tenantId !== schedule.tenantId
-    ) {
-      throw new Error('The scheduled export detail response was invalid.');
+    if (schedule !== null && body.data.schedule.tenantId !== schedule.tenantId) {
+      throw new Error("The scheduled export detail response was invalid.");
     }
     schedule ??= body.data.schedule;
     runs.push(...body.data.runs);
     artifacts.push(...body.data.artifacts);
     const nextCursor = responseCursor(
       body.data.nextCursor,
-      'The scheduled export detail response was invalid.',
+      "The scheduled export detail response was invalid.",
     );
     if (nextCursor === null) {
       return { schedule, runs, artifacts, nextCursor: null };
     }
     if (seenCursors.has(nextCursor)) {
-      throw new Error('The scheduled export pagination cursor repeated.');
+      throw new Error("The scheduled export pagination cursor repeated.");
     }
     seenCursors.add(nextCursor);
     cursor = nextCursor;
   }
-  throw new Error('The scheduled export pagination limit was exceeded.');
+  throw new Error("The scheduled export pagination limit was exceeded.");
 }
 
 function pagedPath(basePath, cursor) {
-  return cursor === null
-    ? basePath
-    : `${basePath}?cursor=${encodeURIComponent(cursor)}`;
+  return cursor === null ? basePath : `${basePath}?cursor=${encodeURIComponent(cursor)}`;
 }
 
 function responseCursor(value, message) {
   if (value === undefined || value === null) return null;
   if (
-    typeof value !== 'string' ||
-    value === '' ||
+    typeof value !== "string" ||
+    value === "" ||
     value.length > 1_024 ||
     !/^[A-Za-z0-9_-]+$/u.test(value)
   ) {
@@ -343,7 +311,7 @@ function ArtifactList({ schedule, artifacts }) {
             <span>
               <strong>{artifact.filename}</strong>
               <small>
-                {artifact.kind} · {formatBytes(artifact.byteLength)} ·{' '}
+                {artifact.kind} · {formatBytes(artifact.byteLength)} ·{" "}
                 {formatDate(artifact.createdAt)}
               </small>
             </span>
@@ -356,13 +324,11 @@ function ArtifactList({ schedule, artifacts }) {
 
 async function getJson(request, path) {
   const response = await request(path, {
-    headers: { accept: 'application/json' },
+    headers: { accept: "application/json" },
   });
   const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== 'ok') {
-    throw new Error(
-      body?.error?.message ?? `The request failed with ${response.status}.`,
-    );
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
   }
   return body;
 }
@@ -370,35 +336,34 @@ async function getJson(request, path) {
 function isSchedule(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    typeof value === "object" &&
     isId(value.scheduleId) &&
-    typeof value.tenantId === 'string' &&
+    typeof value.tenantId === "string" &&
     isScope(value.scope) &&
     isCadence(value.cadence) &&
-    typeof value.anchorAt === 'string' &&
-    typeof value.enabled === 'boolean' &&
-    (value.emailChannelId === null || typeof value.emailChannelId === 'string')
+    typeof value.anchorAt === "string" &&
+    typeof value.enabled === "boolean" &&
+    (value.emailChannelId === null || typeof value.emailChannelId === "string")
   );
 }
 
 function isCadence(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
-    ['day', 'week', 'month'].includes(value.unit) &&
+    typeof value === "object" &&
+    ["day", "week", "month"].includes(value.unit) &&
     Number.isSafeInteger(value.interval) &&
     value.interval >= 1 &&
-    value.interval <= (value.unit === 'day' ? 31 : 12) &&
-    typeof value.atUtc === 'string' &&
+    value.interval <= (value.unit === "day" ? 31 : 12) &&
+    typeof value.atUtc === "string" &&
     /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value.atUtc) &&
-    (value.unit !== 'day' ||
-      (value.weekday === undefined && value.dayOfMonth === undefined)) &&
-    (value.unit !== 'week' ||
+    (value.unit !== "day" || (value.weekday === undefined && value.dayOfMonth === undefined)) &&
+    (value.unit !== "week" ||
       (Number.isSafeInteger(value.weekday) &&
         value.weekday >= 0 &&
         value.weekday <= 6 &&
         value.dayOfMonth === undefined)) &&
-    (value.unit !== 'month' ||
+    (value.unit !== "month" ||
       (Number.isSafeInteger(value.dayOfMonth) &&
         value.dayOfMonth >= 1 &&
         value.dayOfMonth <= 28 &&
@@ -409,62 +374,49 @@ function isCadence(value) {
 function isArtifact(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    typeof value === "object" &&
     isId(value.artifactId) &&
-    typeof value.scheduleId === 'string' &&
-    typeof value.periodKey === 'string' &&
-    ['technical', 'stakeholder', 'csv', 'json'].includes(value.kind) &&
-    typeof value.filename === 'string' &&
-    typeof value.contentType === 'string' &&
+    typeof value.scheduleId === "string" &&
+    typeof value.periodKey === "string" &&
+    ["technical", "stakeholder", "csv", "json"].includes(value.kind) &&
+    typeof value.filename === "string" &&
+    typeof value.contentType === "string" &&
     (value.byteLength === null || Number.isSafeInteger(value.byteLength)) &&
-    typeof value.createdAt === 'string'
+    typeof value.createdAt === "string"
   );
 }
 
 function isScope(value) {
   return (
-    value?.kind === 'all-domains' ||
-    (value?.kind === 'policy-domain' && typeof value.policyDomain === 'string')
+    value?.kind === "all-domains" ||
+    (value?.kind === "policy-domain" && typeof value.policyDomain === "string")
   );
 }
 
 function isId(value) {
-  return (
-    typeof value === 'string' &&
-    /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value)
-  );
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value);
 }
 
 function scopeLabel(scope) {
-  return scope.kind === 'all-domains'
-    ? 'All monitored domains'
-    : scope.policyDomain;
+  return scope.kind === "all-domains" ? "All monitored domains" : scope.policyDomain;
 }
 
 function cadenceLabel(cadence) {
-  const interval = cadence.interval === 1 ? '' : `every ${cadence.interval} `;
+  const interval = cadence.interval === 1 ? "" : `every ${cadence.interval} `;
   const unit = cadence.interval === 1 ? cadence.unit : `${cadence.unit}s`;
   const when =
-    cadence.unit === 'week'
+    cadence.unit === "week"
       ? ` on ${weekdayNames[cadence.weekday] ?? `weekday ${cadence.weekday}`}`
-      : cadence.unit === 'month'
+      : cadence.unit === "month"
         ? ` on day ${cadence.dayOfMonth}`
-        : '';
+        : "";
   return `${interval}${unit}${when} at ${cadence.atUtc} UTC`;
 }
 
-const weekdayNames = [
-  'Sunday',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-];
+const weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 function formatBytes(value) {
-  if (value === null) return 'size unavailable';
+  if (value === null) return "size unavailable";
   if (value < 1_024) return `${value} B`;
   if (value < 1_024 * 1_024) return `${Math.round(value / 1_024)} KiB`;
   return `${Math.round((value / (1_024 * 1_024)) * 10) / 10} MiB`;
@@ -476,17 +428,17 @@ function formatDate(value) {
 }
 
 const layout = {
-  display: 'grid',
-  gridTemplateColumns: 'minmax(260px, 0.8fr) minmax(0, 1.2fr)',
-  gap: 'var(--space-5)',
-  alignItems: 'start',
+  display: "grid",
+  gridTemplateColumns: "minmax(260px, 0.8fr) minmax(0, 1.2fr)",
+  gap: "var(--space-5)",
+  alignItems: "start",
 };
 
-const stack = { display: 'grid', gap: 'var(--space-2)' };
+const stack = { display: "grid", gap: "var(--space-2)" };
 const artifactList = {
-  listStyle: 'none',
+  listStyle: "none",
   margin: 0,
   padding: 0,
-  display: 'grid',
-  gap: 'var(--space-2)',
+  display: "grid",
+  gap: "var(--space-2)",
 };

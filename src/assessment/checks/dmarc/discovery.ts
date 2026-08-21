@@ -1,15 +1,11 @@
-import { narrowAssessmentContext } from '../../context';
-import { defineCheck } from '../../registry';
-import type { Resolver } from '../../../shared/resolver';
-import type { Finding } from '../../../shared/types';
-import { lookupTxt } from './dns';
-import {
-  assessDmarcRecords,
-  normalizeDomain,
-  type ParsedDmarcRecord,
-} from './record';
+import { narrowAssessmentContext } from "../../context";
+import { defineCheck } from "../../registry";
+import type { Resolver } from "../../../shared/resolver";
+import type { Finding } from "../../../shared/types";
+import { lookupTxt } from "./dns";
+import { assessDmarcRecords, normalizeDomain, type ParsedDmarcRecord } from "./record";
 
-export type DmarcDiscoveryMethod = 'psl' | 'treewalk';
+export type DmarcDiscoveryMethod = "psl" | "treewalk";
 
 export interface DmarcRecordLocation {
   readonly domain: string;
@@ -19,7 +15,7 @@ export interface DmarcRecordLocation {
 export interface DmarcTreeWalkFailure {
   readonly domain: string;
   readonly queryName: string;
-  readonly reason: 'dns-error';
+  readonly reason: "dns-error";
 }
 
 export interface DmarcTreeWalkResult {
@@ -32,7 +28,7 @@ export interface DmarcTreeWalkResult {
   readonly policyDomain: string | null;
   readonly policyRecord: ParsedDmarcRecord | null;
   readonly organisationalDomain: string;
-  readonly stoppedBy: 'psd-n' | 'psd-y' | 'exhausted' | 'query-cap';
+  readonly stoppedBy: "psd-n" | "psd-y" | "exhausted" | "query-cap";
 }
 
 export interface DiscoveryComparison {
@@ -61,15 +57,15 @@ export async function walkDmarcTree(
   resolver: Resolver,
 ): Promise<DmarcTreeWalkResult> {
   const normalized = normalizeDomain(subjectDomain);
-  if (normalized === null) throw new Error('DMARC subject domain is invalid.');
+  if (normalized === null) throw new Error("DMARC subject domain is invalid.");
 
   const targets = treeWalkTargets(normalized);
   const queryNames: string[] = [];
   const recordLocations: DmarcRecordLocation[] = [];
   const ambiguousDomains: string[] = [];
   const failures: DmarcTreeWalkFailure[] = [];
-  let stoppedBy: DmarcTreeWalkResult['stoppedBy'] =
-    targets.length === MAX_TREE_WALK_QUERIES ? 'query-cap' : 'exhausted';
+  let stoppedBy: DmarcTreeWalkResult["stoppedBy"] =
+    targets.length === MAX_TREE_WALK_QUERIES ? "query-cap" : "exhausted";
 
   for (const target of targets) {
     const queryName = `_dmarc.${target}`;
@@ -78,13 +74,11 @@ export async function walkDmarcTree(
     try {
       lookup = await lookupTxt(resolver, queryName);
     } catch {
-      failures.push(
-        Object.freeze({ domain: target, queryName, reason: 'dns-error' }),
-      );
+      failures.push(Object.freeze({ domain: target, queryName, reason: "dns-error" }));
       continue;
     }
     const assessment = assessDmarcRecords(lookup.records);
-    if (assessment.status === 'multiple') {
+    if (assessment.status === "multiple") {
       ambiguousDomains.push(target);
       continue;
     }
@@ -92,19 +86,14 @@ export async function walkDmarcTree(
     const record = assessment.records[0];
     if (record === undefined) continue;
     recordLocations.push(Object.freeze({ domain: target, record }));
-    if (record.tags.psd === 'n' || record.tags.psd === 'y') {
-      stoppedBy = record.tags.psd === 'n' ? 'psd-n' : 'psd-y';
+    if (record.tags.psd === "n" || record.tags.psd === "y") {
+      stoppedBy = record.tags.psd === "n" ? "psd-n" : "psd-y";
       break;
     }
   }
 
-  const organisationalDomain = selectOrganisationalDomain(
-    normalized,
-    recordLocations,
-  );
-  const applicable = recordLocations.find(
-    ({ record }) => record.effectivePolicy !== null,
-  );
+  const organisationalDomain = selectOrganisationalDomain(normalized, recordLocations);
+  const applicable = recordLocations.find(({ record }) => record.effectivePolicy !== null);
 
   return Object.freeze({
     subjectDomain: normalized,
@@ -122,8 +111,8 @@ export async function walkDmarcTree(
 
 export function treeWalkTargets(subjectDomain: string): readonly string[] {
   const normalized = normalizeDomain(subjectDomain);
-  if (normalized === null) throw new Error('DMARC subject domain is invalid.');
-  const originalLabels = normalized.split('.');
+  if (normalized === null) throw new Error("DMARC subject domain is invalid.");
+  const originalLabels = normalized.split(".");
   const targets = [normalized];
   let labels = originalLabels;
 
@@ -134,7 +123,7 @@ export function treeWalkTargets(subjectDomain: string): readonly string[] {
   }
 
   while (labels.length > 0 && targets.length < MAX_TREE_WALK_QUERIES) {
-    targets.push(labels.join('.'));
+    targets.push(labels.join("."));
     labels = labels.slice(1);
   }
   return Object.freeze(targets);
@@ -147,7 +136,7 @@ export function compareDiscoveryWithPsl(
   const treewalk = normalizeDomain(treeWalkOrganisationalDomain);
   const psl = normalizeDomain(pslOrganisationalDomain);
   if (treewalk === null || psl === null) {
-    throw new Error('Organisational domain comparison input is invalid.');
+    throw new Error("Organisational domain comparison input is invalid.");
   }
   return Object.freeze({
     treeWalkOrganisationalDomain: treewalk,
@@ -159,14 +148,10 @@ export function compareDiscoveryWithPsl(
 export function summarizeDiscoveryMethods(
   observations: readonly DiscoveryObservation[],
 ): readonly ReceiverDiscoverySummary[] {
-  const summaries = new Map<
-    string,
-    { receiver: string; psl: number; treewalk: number }
-  >();
+  const summaries = new Map<string, { receiver: string; psl: number; treewalk: number }>();
   for (const observation of observations) {
     const receiver = observation.receiver.trim();
-    if (receiver === '')
-      throw new Error('Discovery receiver must not be empty.');
+    if (receiver === "") throw new Error("Discovery receiver must not be empty.");
     const current = summaries.get(receiver) ?? {
       receiver,
       psl: 0,
@@ -192,8 +177,8 @@ function selectOrganisationalDomain(
   locations: readonly DmarcRecordLocation[],
 ): string {
   for (const location of locations) {
-    if (location.record.tags.psd === 'n') return location.domain;
-    if (location.domain !== subjectDomain && location.record.tags.psd === 'y') {
+    if (location.record.tags.psd === "n") return location.domain;
+    if (location.domain !== subjectDomain && location.record.tags.psd === "y") {
       return oneLabelBelow(subjectDomain, location.domain);
     }
   }
@@ -202,34 +187,33 @@ function selectOrganisationalDomain(
 }
 
 function oneLabelBelow(subjectDomain: string, ancestor: string): string {
-  const subjectLabels = subjectDomain.split('.');
-  const ancestorLabels = ancestor.split('.');
+  const subjectLabels = subjectDomain.split(".");
+  const ancestorLabels = ancestor.split(".");
   const precedingIndex = subjectLabels.length - ancestorLabels.length - 1;
   if (precedingIndex < 0) return subjectDomain;
-  return subjectLabels.slice(precedingIndex).join('.');
+  return subjectLabels.slice(precedingIndex).join(".");
 }
 
 const organisationalDomainCheck = defineCheck({
-  id: 'dmarc-organisational-domain',
-  category: 'dmarc',
-  severity: 'warn',
-  title: 'DMARC organisational domain discovery',
+  id: "dmarc-organisational-domain",
+  category: "dmarc",
+  severity: "warn",
+  title: "DMARC organisational domain discovery",
   rationale:
-    'Current DMARC policy and relaxed alignment use a bounded DNS tree walk rather than a suffix list.',
+    "Current DMARC policy and relaxed alignment use a bounded DNS tree walk rather than a suffix list.",
   remediation:
-    'Publish psd=n at the intended organisational boundary or correct an unintended psd=y boundary.',
+    "Publish psd=n at the intended organisational boundary or correct an unintended psd=y boundary.",
   async run(context): Promise<Finding> {
     let narrowed;
     try {
       narrowed = narrowAssessmentContext(context);
     } catch {
       return {
-        checkId: 'dmarc-organisational-domain',
-        status: 'skipped',
+        checkId: "dmarc-organisational-domain",
+        status: "skipped",
         observed: null,
-        expected: 'A domain and DNS resolver',
-        detail:
-          'Organisational-domain discovery requires a valid domain and resolver.',
+        expected: "A domain and DNS resolver",
+        detail: "Organisational-domain discovery requires a valid domain and resolver.",
       };
     }
     let result;
@@ -237,27 +221,25 @@ const organisationalDomainCheck = defineCheck({
       result = await walkDmarcTree(narrowed.domain, narrowed.resolver);
     } catch {
       return {
-        checkId: 'dmarc-organisational-domain',
-        status: 'error',
-        observed: 'DNS tree walk failed',
-        expected: 'A conclusive bounded DMARC tree walk',
+        checkId: "dmarc-organisational-domain",
+        status: "error",
+        observed: "DNS tree walk failed",
+        expected: "A conclusive bounded DMARC tree walk",
         detail:
-          'A DNS error prevented organisational-domain discovery; it is not treated as a missing record.',
+          "A DNS error prevented organisational-domain discovery; it is not treated as a missing record.",
       };
     }
     const ambiguity =
       result.ambiguousDomains.length === 0
-        ? ''
-        : ` Multiple records were discarded at ${result.ambiguousDomains.join(', ')}.`;
+        ? ""
+        : ` Multiple records were discarded at ${result.ambiguousDomains.join(", ")}.`;
     const failures =
       result.failures.length === 0
-        ? ''
-        : ` DNS did not return a conclusive answer at ${result.failures.map(({ queryName }) => queryName).join(', ')}; successful ancestor evidence was retained but the result is partial.`;
+        ? ""
+        : ` DNS did not return a conclusive answer at ${result.failures.map(({ queryName }) => queryName).join(", ")}; successful ancestor evidence was retained but the result is partial.`;
     let pslDomain: string | null | undefined;
     try {
-      pslDomain = narrowed.publicSuffixIndex?.organisationalDomain(
-        result.subjectDomain,
-      );
+      pslDomain = narrowed.publicSuffixIndex?.organisationalDomain(result.subjectDomain);
     } catch {
       pslDomain = null;
     }
@@ -266,24 +248,24 @@ const organisationalDomainCheck = defineCheck({
         ? null
         : compareDiscoveryWithPsl(result.organisationalDomain, pslDomain);
     return {
-      checkId: 'dmarc-organisational-domain',
+      checkId: "dmarc-organisational-domain",
       status: !result.conclusive
-        ? 'error'
+        ? "error"
         : result.ambiguousDomains.length > 0
-          ? 'warn'
+          ? "warn"
           : comparison === null
-            ? 'skipped'
+            ? "skipped"
             : comparison.diverges
-              ? 'warn'
-              : 'pass',
-      observed: `${result.organisationalDomain} via ${String(result.queryNames.length)} bounded queries${result.conclusive ? '' : ' (partial)'}`,
+              ? "warn"
+              : "pass",
+      observed: `${result.organisationalDomain} via ${String(result.queryNames.length)} bounded queries${result.conclusive ? "" : " (partial)"}`,
       expected:
-        'The RFC 9989 tree walk and legacy public-suffix method agree, with receiver migration evidence reported separately',
+        "The RFC 9989 tree walk and legacy public-suffix method agree, with receiver migration evidence reported separately",
       detail:
         `The RFC 9989 tree walk selected ${result.organisationalDomain} and stopped by ${result.stoppedBy}.` +
         `${ambiguity}${failures}` +
         (comparison === null
-          ? ' The legacy public-suffix index was unavailable, so comparison was skipped and is not asserted as a pass.'
+          ? " The legacy public-suffix index was unavailable, so comparison was skipped and is not asserted as a pass."
           : comparison.diverges
             ? ` The legacy public-suffix method selected ${comparison.pslOrganisationalDomain}; the divergence is surfaced explicitly.`
             : ` The legacy public-suffix method also selected ${comparison.pslOrganisationalDomain}.`),

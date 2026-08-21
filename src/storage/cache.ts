@@ -11,11 +11,7 @@ export const CACHE_TTL_SECONDS = {
 } as const;
 
 export interface CacheWriter {
-  put(
-    key: string,
-    value: string,
-    options: { expirationTtl: number },
-  ): Promise<void>;
+  put(key: string, value: string, options: { expirationTtl: number }): Promise<void>;
 }
 
 export async function cacheDnsAnswer(
@@ -23,7 +19,7 @@ export async function cacheDnsAnswer(
   query: string,
   answer: { present: boolean },
 ): Promise<void> {
-  const cacheClass = answer.present ? 'positive' : 'negative';
+  const cacheClass = answer.present ? "positive" : "negative";
   const expirationTtl = answer.present
     ? CACHE_TTL_SECONDS.dnsPositive
     : CACHE_TTL_SECONDS.dnsNegative;

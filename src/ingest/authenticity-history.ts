@@ -2,11 +2,11 @@ import {
   assessReportAuthenticity,
   type ReportAuthenticityAssessment,
   type ReportAuthenticitySignals,
-} from './authenticity';
-import type { ReportAuthenticationProvenance } from '../shared/types';
-import type { TrustedAuthenticationEvidence } from './authenticity-provenance';
+} from "./authenticity";
+import type { ReportAuthenticationProvenance } from "../shared/types";
+import type { TrustedAuthenticationEvidence } from "./authenticity-provenance";
 
-export type { ReportAuthenticationProvenance } from '../shared/types';
+export type { ReportAuthenticationProvenance } from "../shared/types";
 
 export interface AuthenticityHistoryReport {
   readonly reportType: string;
@@ -19,7 +19,7 @@ export interface AuthenticityHistoryReport {
   readonly receivedAt: string;
   readonly volume: number;
   readonly provenance: ReportAuthenticationProvenance | null;
-  readonly effectiveDisposition: 'include' | 'exclude';
+  readonly effectiveDisposition: "include" | "exclude";
 }
 
 export interface CurrentAuthenticityReport {
@@ -47,14 +47,13 @@ export function assessReportAuthenticityFromHistory(
 ): AuthenticityHistoryAssessment {
   const baseline = selectBaseline(input, history);
   const currentEnvelopeDomain =
-    input.authenticationEvidence.provenance?.source !== 'email-routing-activity'
+    input.authenticationEvidence.provenance?.source !== "email-routing-activity"
       ? null
       : emailDomain(input.envelopeFrom);
   const priorEnvelopeDomains = new Set(
     baseline.flatMap((report) => {
       const domain =
-        report.provenance?.source !== 'email-routing-activity' ||
-        report.envelopeFrom === null
+        report.provenance?.source !== "email-routing-activity" || report.envelopeFrom === null
           ? null
           : emailDomain(report.envelopeFrom);
       return domain === null ? [] : [domain];
@@ -67,17 +66,17 @@ export function assessReportAuthenticityFromHistory(
     senderAuthentication: input.authenticationEvidence.senderAuthentication,
     reporterDomainMatch:
       currentEnvelopeDomain === null || reporterDomain === null
-        ? 'unknown'
+        ? "unknown"
         : currentEnvelopeDomain === reporterDomain ||
             currentEnvelopeDomain.endsWith(`.${reporterDomain}`)
-          ? 'supporting'
-          : 'concerning',
+          ? "supporting"
+          : "concerning",
     reporterIdentityConsistency:
       baseline.length < 5 || currentEnvelopeDomain === null
-        ? 'unknown'
+        ? "unknown"
         : priorEnvelopeDomains.has(currentEnvelopeDomain)
-          ? 'supporting'
-          : 'concerning',
+          ? "supporting"
+          : "concerning",
     reportPeriodPlausibility,
     reportVolumePlausibility,
   };
@@ -91,21 +90,21 @@ export function assessReportAuthenticityFromHistory(
 function volumePlausibility(
   input: CurrentAuthenticityReport,
   baseline: readonly AuthenticityHistoryReport[],
-): ReportAuthenticitySignals['reportVolumePlausibility'] {
-  if (!Number.isFinite(input.volume) || input.volume < 0) return 'concerning';
-  if (baseline.length < 5) return 'unknown';
+): ReportAuthenticitySignals["reportVolumePlausibility"] {
+  if (!Number.isFinite(input.volume) || input.volume < 0) return "concerning";
+  if (baseline.length < 5) return "unknown";
   const volumes = baseline
     .map((report) => report.volume)
     .filter((volume) => Number.isFinite(volume) && volume >= 0);
-  if (volumes.length < 5) return 'unknown';
+  if (volumes.length < 5) return "unknown";
   const medianVolume = median(volumes);
-  return input.volume > medianVolume * 4 ? 'concerning' : 'supporting';
+  return input.volume > medianVolume * 4 ? "concerning" : "supporting";
 }
 
 function periodPlausibility(
   input: CurrentAuthenticityReport,
   baseline: readonly AuthenticityHistoryReport[],
-): ReportAuthenticitySignals['reportPeriodPlausibility'] {
+): ReportAuthenticitySignals["reportPeriodPlausibility"] {
   const duration = input.periodEnd - input.periodStart;
   const receivedAtSeconds = Date.parse(input.receivedAt) / 1000;
   if (
@@ -115,17 +114,17 @@ function periodPlausibility(
     duration > 7 * 86_400 ||
     input.periodEnd > receivedAtSeconds + 86_400
   ) {
-    return 'concerning';
+    return "concerning";
   }
-  if (baseline.length < 5) return 'unknown';
+  if (baseline.length < 5) return "unknown";
   const durations = baseline
     .map((report) => report.periodEnd - report.periodStart)
     .filter((value) => Number.isFinite(value) && value > 0);
-  if (durations.length < 5) return 'unknown';
+  if (durations.length < 5) return "unknown";
   const medianDuration = median(durations);
   return duration < medianDuration / 2 || duration > medianDuration * 2
-    ? 'concerning'
-    : 'supporting';
+    ? "concerning"
+    : "supporting";
 }
 
 function median(values: readonly number[]): number {
@@ -155,7 +154,7 @@ function selectBaseline(
       const receivedAt = Date.parse(report.receivedAt);
       return (
         report.provenance !== null &&
-        report.effectiveDisposition === 'include' &&
+        report.effectiveDisposition === "include" &&
         emailDomain(report.reporterEmail) === reporterDomain &&
         normalizeDomain(report.policyDomain) === policyDomain &&
         Number.isFinite(receivedAt) &&
@@ -164,10 +163,7 @@ function selectBaseline(
         reportIdentity(report) !== currentIdentity
       );
     })
-    .sort(
-      (left, right) =>
-        Date.parse(right.receivedAt) - Date.parse(left.receivedAt),
-    )
+    .sort((left, right) => Date.parse(right.receivedAt) - Date.parse(left.receivedAt))
     .filter((report) => {
       const identity = reportIdentity(report);
       if (seen.has(identity)) return false;
@@ -182,11 +178,7 @@ function reportIdentity(
     | CurrentAuthenticityReport
     | Pick<
         AuthenticityHistoryReport,
-        | 'reportType'
-        | 'reporterEmail'
-        | 'externalReportId'
-        | 'periodStart'
-        | 'periodEnd'
+        "reportType" | "reporterEmail" | "externalReportId" | "periodStart" | "periodEnd"
       >,
 ): string {
   return [
@@ -195,13 +187,13 @@ function reportIdentity(
     report.externalReportId,
     report.periodStart,
     report.periodEnd,
-  ].join('\u0000');
+  ].join("\u0000");
 }
 
 function emailDomain(value: string): string | null {
   const normalized = normalizeEmail(value);
-  const separator = normalized.lastIndexOf('@');
-  if (separator <= 0 || separator !== normalized.indexOf('@')) return null;
+  const separator = normalized.lastIndexOf("@");
+  if (separator <= 0 || separator !== normalized.indexOf("@")) return null;
   const domain = normalizeDomain(normalized.slice(separator + 1));
   return domain.length === 0 ? null : domain;
 }
@@ -211,5 +203,5 @@ function normalizeEmail(value: string): string {
 }
 
 function normalizeDomain(value: string): string {
-  return value.trim().toLowerCase().replace(/\.+$/u, '');
+  return value.trim().toLowerCase().replace(/\.+$/u, "");
 }

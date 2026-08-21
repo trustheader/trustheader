@@ -1,8 +1,5 @@
-import type { MtaStsPolicyDocument, MtaStsPolicyMode } from '../shared/types';
-import type {
-  MtaStsPolicyRepository,
-  MtaStsPolicyVersion,
-} from './publication';
+import type { MtaStsPolicyDocument, MtaStsPolicyMode } from "../shared/types";
+import type { MtaStsPolicyRepository, MtaStsPolicyVersion } from "./publication";
 
 interface MtaStsVersionRow {
   tenant_id: string;
@@ -17,7 +14,7 @@ interface MtaStsVersionRow {
 }
 
 export function createD1MtaStsPolicyRepository(
-  database: Pick<D1Database, 'prepare' | 'batch'>,
+  database: Pick<D1Database, "prepare" | "batch">,
 ): MtaStsPolicyRepository {
   return {
     async writeCandidate(version) {
@@ -140,16 +137,7 @@ export function createD1MtaStsPolicyRepository(
                    AND published_at = ?
                )`,
           )
-          .bind(
-            publishedAt,
-            tenantId,
-            domain,
-            policyId,
-            tenantId,
-            domain,
-            policyId,
-            publishedAt,
-          ),
+          .bind(publishedAt, tenantId, domain, policyId, tenantId, domain, policyId, publishedAt),
       ]);
       return results[0]?.meta.changes === 1 && results[1]?.meta.changes === 1;
     },
@@ -166,13 +154,7 @@ export function createD1MtaStsPolicyRepository(
                OR published_at = ?
              )`,
         )
-        .bind(
-          removingMarker(policyId),
-          tenantId,
-          domain,
-          policyId,
-          removingMarker(policyId),
-        )
+        .bind(removingMarker(policyId), tenantId, domain, policyId, removingMarker(policyId))
         .run();
       return result.meta.changes === 1;
     },
@@ -200,7 +182,7 @@ function removingMarker(policyId: string): string {
 }
 
 async function hasIdenticalPendingCandidate(
-  database: Pick<D1Database, 'prepare'>,
+  database: Pick<D1Database, "prepare">,
   version: MtaStsPolicyVersion,
 ): Promise<boolean> {
   const row = await database
@@ -219,14 +201,10 @@ async function hasIdenticalPendingCandidate(
 }
 
 function isUniqueConstraintError(error: unknown): boolean {
-  return (
-    error instanceof Error && error.message.includes('UNIQUE constraint failed')
-  );
+  return error instanceof Error && error.message.includes("UNIQUE constraint failed");
 }
 
-function decodeVersion(
-  row: MtaStsVersionRow | null,
-): MtaStsPolicyVersion | null {
+function decodeVersion(row: MtaStsVersionRow | null): MtaStsPolicyVersion | null {
   if (
     row === null ||
     !validMode(row.mode) ||
@@ -242,10 +220,7 @@ function decodeVersion(
   } catch {
     return null;
   }
-  if (
-    !Array.isArray(mxPatterns) ||
-    mxPatterns.some((item) => typeof item !== 'string')
-  ) {
+  if (!Array.isArray(mxPatterns) || mxPatterns.some((item) => typeof item !== "string")) {
     return null;
   }
   const document: MtaStsPolicyDocument = {
@@ -265,5 +240,5 @@ function decodeVersion(
 }
 
 function validMode(value: string): value is MtaStsPolicyMode {
-  return value === 'none' || value === 'testing' || value === 'enforce';
+  return value === "none" || value === "testing" || value === "enforce";
 }

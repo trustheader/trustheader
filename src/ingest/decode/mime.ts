@@ -2,9 +2,9 @@ import PostalMime, {
   type Attachment as PostalAttachment,
   type Header as PostalHeader,
   type RawEmail,
-} from 'postal-mime';
+} from "postal-mime";
 
-import { toUint8Array, type ByteSource } from './bytes';
+import { toUint8Array, type ByteSource } from "./bytes";
 
 export interface MimeHeader {
   readonly key: string;
@@ -15,7 +15,7 @@ export interface MimeHeader {
 export interface MimeAttachment {
   readonly filename: string | null;
   readonly mimeType: string;
-  readonly disposition: 'attachment' | 'inline' | null;
+  readonly disposition: "attachment" | "inline" | null;
   readonly contentId: string | null;
   readonly description: string | null;
   readonly related: boolean;
@@ -48,7 +48,7 @@ export async function parseMimeMessage(
 ): Promise<MimeParseResult> {
   try {
     const email = await PostalMime.parse(source as RawEmail, {
-      attachmentEncoding: 'arraybuffer',
+      attachmentEncoding: "arraybuffer",
       maxNestingDepth: options.maxNestingDepth ?? DEFAULT_MIME_NESTING_DEPTH,
       maxHeadersSize: options.maxHeadersSize ?? DEFAULT_MIME_HEADERS_SIZE,
       ...(options.maxRfc822NestingDepth === undefined
@@ -70,16 +70,13 @@ export async function parseMimeMessage(
       messageId: null,
       headers: [],
       attachments: [],
-      error:
-        error instanceof Error ? error.message : 'MIME message is malformed',
+      error: error instanceof Error ? error.message : "MIME message is malformed",
     };
   }
 }
 
 export function isArfMessage(result: MimeParseResult): boolean {
-  const contentType = result.headers.find(
-    (header) => header.key === 'content-type',
-  )?.value;
+  const contentType = result.headers.find((header) => header.key === "content-type")?.value;
   if (contentType !== undefined) {
     if (
       /multipart\/report\b/iu.test(contentType) &&
@@ -88,18 +85,11 @@ export function isArfMessage(result: MimeParseResult): boolean {
       return true;
     }
   }
-  return result.attachments.some((attachment) =>
-    isArfReportPart(attachment.mimeType),
-  );
+  return result.attachments.some((attachment) => isArfReportPart(attachment.mimeType));
 }
 
-export function isArfReportPart(
-  contentType: string | null | undefined,
-): boolean {
-  return (
-    contentType?.split(';', 1)[0]?.trim().toLowerCase() ===
-    'message/feedback-report'
-  );
+export function isArfReportPart(contentType: string | null | undefined): boolean {
+  return contentType?.split(";", 1)[0]?.trim().toLowerCase() === "message/feedback-report";
 }
 
 function copyHeader(header: PostalHeader): MimeHeader {

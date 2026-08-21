@@ -5,7 +5,7 @@ import type {
   ReportAuthenticityReason,
   ReportEvidence as StoredReportEvidence,
   ReportType,
-} from '../../shared/types';
+} from "../../shared/types";
 
 export interface SourceObservation {
   readonly sourceIp: string;
@@ -61,8 +61,7 @@ export interface AlignmentObservation {
   readonly rawSpf: readonly RawSpfResult[];
 }
 
-export type AlignmentBucketKey =
-  'both' | 'dkim-only' | 'spf-only' | 'neither' | 'unknown';
+export type AlignmentBucketKey = "both" | "dkim-only" | "spf-only" | "neither" | "unknown";
 
 export interface AlignmentBucket {
   readonly key: AlignmentBucketKey;
@@ -89,16 +88,16 @@ export interface AlignmentBreakdown {
 }
 
 export type ReportWarningState =
-  | { readonly state: 'recorded'; readonly items: readonly ParseWarning[] }
-  | { readonly state: 'none'; readonly items: readonly [] }
+  | { readonly state: "recorded"; readonly items: readonly ParseWarning[] }
+  | { readonly state: "none"; readonly items: readonly [] }
   | {
-      readonly state: 'unavailable';
+      readonly state: "unavailable";
       readonly items: readonly [];
       readonly detail: string;
     };
 
 export interface AuthenticityView {
-  readonly state: 'high' | 'medium' | 'low' | 'unknown';
+  readonly state: "high" | "medium" | "low" | "unknown";
   readonly label: string;
   readonly detail: string;
   readonly evidenceRecorded?: boolean;
@@ -106,11 +105,11 @@ export interface AuthenticityView {
   readonly reasons?: readonly ReportAuthenticityReason[];
   readonly override?: ReportAuthenticityOverride | null;
   readonly excludedFromAnalyticsByDefault?: boolean | null;
-  readonly effectiveDisposition?: 'include' | 'exclude' | null;
+  readonly effectiveDisposition?: "include" | "exclude" | null;
 }
 
 export interface ArchiveDownloadView {
-  readonly state: 'available' | 'unavailable';
+  readonly state: "available" | "unavailable";
   readonly objectKey: string | null;
   readonly downloadHref: string | null;
   readonly detail: string;
@@ -149,18 +148,18 @@ export interface TriageBrowserItem {
   readonly reportTypeHint: ReportType;
   readonly detectedReportType: ReportType | null;
   readonly kind:
-    | 'unknown'
-    | 'malformed'
-    | 'unmonitored'
-    | 'unsupported'
-    | 'archive-missing'
-    | 'rollup-overflow'
-    | 'rollup-failed'
-    | 'dead-letter';
+    | "unknown"
+    | "malformed"
+    | "unmonitored"
+    | "unsupported"
+    | "archive-missing"
+    | "rollup-overflow"
+    | "rollup-failed"
+    | "dead-letter";
   readonly receivedAt: string;
   readonly errorCode: string;
   readonly errorDetail: string;
-  readonly reprocessStatus: 'pending' | 'requested' | 'processing' | 'resolved';
+  readonly reprocessStatus: "pending" | "requested" | "processing" | "resolved";
 }
 
 export interface ReportArchiveReference {
@@ -173,13 +172,13 @@ export type ReportAuthenticity = StoredReportAuthenticity;
 export type ReportEvidence = StoredReportEvidence;
 
 export type MinimizedField =
-  | { readonly state: 'retained'; readonly value: string }
+  | { readonly state: "retained"; readonly value: string }
   | {
-      readonly state: 'redacted';
+      readonly state: "redacted";
       readonly retainedValue: string | null;
       readonly reason: string;
     }
-  | { readonly state: 'not-present' };
+  | { readonly state: "not-present" };
 
 export interface FailureReportInput {
   readonly id: number;
@@ -201,13 +200,13 @@ export interface FailureReportInput {
   readonly schemaGeneration: string;
   readonly aggregateCorrelation:
     | {
-        readonly state: 'matched';
+        readonly state: "matched";
         readonly reportId: number;
         readonly sourceIp: string;
         readonly messageCount: number;
       }
-    | { readonly state: 'not-found'; readonly detail: string }
-    | { readonly state: 'unavailable'; readonly detail: string };
+    | { readonly state: "not-found"; readonly detail: string }
+    | { readonly state: "unavailable"; readonly detail: string };
 }
 
 export interface FailureReportProjection extends FailureReportInput {
@@ -234,10 +233,7 @@ export interface ReportsFeatureRepository {
     tenantId: string,
     query: ReportBrowserQuery,
   ): Promise<readonly ReportBrowserItem[]>;
-  listTriageBrowserItems(
-    tenantId: string,
-    limit: number,
-  ): Promise<readonly TriageBrowserItem[]>;
+  listTriageBrowserItems(tenantId: string, limit: number): Promise<readonly TriageBrowserItem[]>;
   findReportArchiveReference(
     tenantId: string,
     reportId: number,
@@ -250,15 +246,9 @@ export interface FailureReportsRepository {
     policyDomain: string,
     limit: number,
   ): Promise<readonly FailureReportProjection[]>;
-  findFailureReport(
-    tenantId: string,
-    reportId: number,
-  ): Promise<FailureReportProjection | null>;
+  findFailureReport(tenantId: string, reportId: number): Promise<FailureReportProjection | null>;
 }
 
 export interface ReportEvidenceRepository {
-  findReportEvidence(
-    tenantId: string,
-    reportId: number,
-  ): Promise<ReportEvidence | null>;
+  findReportEvidence(tenantId: string, reportId: number): Promise<ReportEvidence | null>;
 }

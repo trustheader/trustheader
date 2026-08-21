@@ -1,19 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import { projectSelectorSnapshotEvidence } from '../../../src/features/assessments/selector-health';
-import { createAssessmentFeatureRepository } from '../../../src/features/assessments/repository';
+import { projectSelectorSnapshotEvidence } from "../../../src/features/assessments/selector-health";
+import { createAssessmentFeatureRepository } from "../../../src/features/assessments/repository";
 
-describe('selector snapshot evidence', () => {
-  it('never reduces multiple TXT RRs and keeps key fields unknown', () => {
+describe("selector snapshot evidence", () => {
+  it("never reduces multiple TXT RRs and keeps key fields unknown", () => {
     const [selector] = projectSelectorSnapshotEvidence([
-      snapshot('mail', '2026-08-18T00:00:00.000Z', 'present', [
-        'v=DKIM1; p=',
-        'v=DKIM1; p=QUJD',
-      ]),
+      snapshot("mail", "2026-08-18T00:00:00.000Z", "present", ["v=DKIM1; p=", "v=DKIM1; p=QUJD"]),
     ]);
 
     expect(selector).toMatchObject({
-      state: 'ambiguous',
+      state: "ambiguous",
       answerCount: 2,
       keyType: null,
       keyBits: null,
@@ -23,86 +20,82 @@ describe('selector snapshot evidence', () => {
     });
   });
 
-  it('concatenates character strings within one TXT RR before parsing', () => {
+  it("concatenates character strings within one TXT RR before parsing", () => {
     const [selector] = projectSelectorSnapshotEvidence([
-      snapshot('mail', '2026-08-18T00:00:00.000Z', 'present', [
+      snapshot("mail", "2026-08-18T00:00:00.000Z", "present", [
         '"v=DKIM1; k=rsa; p=MAkCAQM" "CAQE=; t=y"',
       ]),
     ]);
 
     expect(selector).toMatchObject({
-      state: 'present',
+      state: "present",
       answerCount: 1,
-      keyType: 'rsa',
+      keyType: "rsa",
       keyBits: null,
       isRevoked: false,
       isTestMode: true,
-      flags: ['y'],
+      flags: ["y"],
     });
   });
 
-  it('keeps unresolved distinct from absent and skips it for rotation', () => {
+  it("keeps unresolved distinct from absent and skips it for rotation", () => {
     const [selector] = projectSelectorSnapshotEvidence([
-      snapshot('mail', '2026-08-16T00:00:00.000Z', 'present', ['p=QUJD']),
-      snapshot('mail', '2026-08-17T00:00:00.000Z', 'unresolved', []),
-      snapshot('mail', '2026-08-18T00:00:00.000Z', 'present', ['p=REVG']),
-      snapshot('mail', '2026-08-19T00:00:00.000Z', 'unresolved', []),
+      snapshot("mail", "2026-08-16T00:00:00.000Z", "present", ["p=QUJD"]),
+      snapshot("mail", "2026-08-17T00:00:00.000Z", "unresolved", []),
+      snapshot("mail", "2026-08-18T00:00:00.000Z", "present", ["p=REVG"]),
+      snapshot("mail", "2026-08-19T00:00:00.000Z", "unresolved", []),
     ]);
 
     expect(selector).toMatchObject({
-      state: 'unresolved',
+      state: "unresolved",
       answerCount: 0,
-      firstObservedAt: '2026-08-16T00:00:00.000Z',
-      lastChangedAt: '2026-08-18T00:00:00.000Z',
+      firstObservedAt: "2026-08-16T00:00:00.000Z",
+      lastChangedAt: "2026-08-18T00:00:00.000Z",
     });
   });
 
-  it('orders histories by parsed timestamps and starts at the first present material snapshot', () => {
+  it("orders histories by parsed timestamps and starts at the first present material snapshot", () => {
     const [selector] = projectSelectorSnapshotEvidence([
-      snapshot('mail', '2026-08-17T23:30:00.000Z', 'absent', []),
-      snapshot('mail', '2026-08-18T00:00:00.000+01:00', 'present', ['p=QUJD']),
+      snapshot("mail", "2026-08-17T23:30:00.000Z", "absent", []),
+      snapshot("mail", "2026-08-18T00:00:00.000+01:00", "present", ["p=QUJD"]),
     ]);
 
     expect(selector).toMatchObject({
-      state: 'absent',
-      firstObservedAt: '2026-08-18T00:00:00.000+01:00',
+      state: "absent",
+      firstObservedAt: "2026-08-18T00:00:00.000+01:00",
     });
   });
 
-  it('does not call ed25519 or an unparseable key weak', () => {
+  it("does not call ed25519 or an unparseable key weak", () => {
     const evidence = projectSelectorSnapshotEvidence([
-      snapshot('ed', '2026-08-18T00:00:00.000Z', 'present', [
-        'k=ed25519; p=not-base64',
-      ]),
-      snapshot('broken', '2026-08-18T00:00:00.000Z', 'present', [
-        'k=rsa; p=not-base64',
-      ]),
+      snapshot("ed", "2026-08-18T00:00:00.000Z", "present", ["k=ed25519; p=not-base64"]),
+      snapshot("broken", "2026-08-18T00:00:00.000Z", "present", ["k=rsa; p=not-base64"]),
     ]);
 
     expect(evidence).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ selector: 'ed', keyBits: null }),
-        expect.objectContaining({ selector: 'broken', keyBits: null }),
+        expect.objectContaining({ selector: "ed", keyBits: null }),
+        expect.objectContaining({ selector: "broken", keyBits: null }),
       ]),
     );
   });
 
-  it('retains only the strongest recorded provenance claim', () => {
+  it("retains only the strongest recorded provenance claim", () => {
     const [selector] = projectSelectorSnapshotEvidence(
-      [snapshot('mail', '2026-08-18T00:00:00.000Z', 'absent', [])],
+      [snapshot("mail", "2026-08-18T00:00:00.000Z", "absent", [])],
       [
-        { selector: 'mail', discoveredBy: 'catalogue' },
-        { selector: 'mail', discoveredBy: 'operator' },
-        { selector: 'mail', discoveredBy: 'observed-in-report' },
+        { selector: "mail", discoveredBy: "catalogue" },
+        { selector: "mail", discoveredBy: "operator" },
+        { selector: "mail", discoveredBy: "observed-in-report" },
       ],
     );
 
-    expect(selector?.discoveredBy).toBe('observed-in-report');
+    expect(selector?.discoveredBy).toBe("observed-in-report");
   });
 });
 
-describe('selector snapshot storage reads', () => {
-  it('groups one ordered TXT RRset per snapshot and scopes provenance to its tenant', async () => {
+describe("selector snapshot storage reads", () => {
+  it("groups one ordered TXT RRset per snapshot and scopes provenance to its tenant", async () => {
     const captures: { sql: string; bindings: unknown[] }[] = [];
     const repository = createAssessmentFeatureRepository(
       {
@@ -112,29 +105,29 @@ describe('selector snapshot storage reads', () => {
       fakeDatabase(
         [
           {
-            tenant_id: 'tenant-a',
-            snapshot_id: 'snapshot-1',
-            observed_at: '2026-08-18T00:00:00.000Z',
-            selector_key: 'mail',
-            state: 'present',
+            tenant_id: "tenant-a",
+            snapshot_id: "snapshot-1",
+            observed_at: "2026-08-18T00:00:00.000Z",
+            selector_key: "mail",
+            state: "present",
             answer_index: 0,
-            value: 'p=QUJD',
+            value: "p=QUJD",
           },
           {
-            tenant_id: 'tenant-a',
-            snapshot_id: 'snapshot-1',
-            observed_at: '2026-08-18T00:00:00.000Z',
-            selector_key: 'mail',
-            state: 'present',
+            tenant_id: "tenant-a",
+            snapshot_id: "snapshot-1",
+            observed_at: "2026-08-18T00:00:00.000Z",
+            selector_key: "mail",
+            state: "present",
             answer_index: 1,
-            value: 'p=REVG',
+            value: "p=REVG",
           },
         ],
         [
           {
-            tenant_id: 'tenant-a',
-            selector: 'mail',
-            discovered_by: 'operator',
+            tenant_id: "tenant-a",
+            selector: "mail",
+            discovered_by: "operator",
           },
         ],
         captures,
@@ -142,30 +135,30 @@ describe('selector snapshot storage reads', () => {
     );
 
     await expect(
-      repository.listSelectorSnapshotHistory?.('tenant-a', 'Example.Invalid.'),
+      repository.listSelectorSnapshotHistory?.("tenant-a", "Example.Invalid."),
     ).resolves.toEqual([
       {
-        selector: 'mail',
-        observedAt: '2026-08-18T00:00:00.000Z',
-        state: 'present',
-        answers: ['p=QUJD', 'p=REVG'],
+        selector: "mail",
+        observedAt: "2026-08-18T00:00:00.000Z",
+        state: "present",
+        answers: ["p=QUJD", "p=REVG"],
       },
     ]);
     await expect(
-      repository.listSelectorDiscoveryClaims?.('tenant-a', 'Example.Invalid.'),
-    ).resolves.toEqual([{ selector: 'mail', discoveredBy: 'operator' }]);
-    expect(captures[0]?.bindings).toEqual(['tenant-a', 'example.invalid', 12]);
-    expect(captures[0]?.sql).toContain('ORDER BY lower(record.selector_key)');
-    expect(captures[0]?.sql).toContain('ROW_NUMBER() OVER');
-    expect(captures[1]?.bindings).toEqual(['tenant-a', 'example.invalid']);
-    expect(captures[1]?.sql).toContain('FROM dkim_selector_provenance');
+      repository.listSelectorDiscoveryClaims?.("tenant-a", "Example.Invalid."),
+    ).resolves.toEqual([{ selector: "mail", discoveredBy: "operator" }]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 12]);
+    expect(captures[0]?.sql).toContain("ORDER BY lower(record.selector_key)");
+    expect(captures[0]?.sql).toContain("ROW_NUMBER() OVER");
+    expect(captures[1]?.bindings).toEqual(["tenant-a", "example.invalid"]);
+    expect(captures[1]?.sql).toContain("FROM dkim_selector_provenance");
   });
 });
 
 function snapshot(
   selector: string,
   observedAt: string,
-  state: 'present' | 'absent' | 'unresolved',
+  state: "present" | "absent" | "unresolved",
   answers: readonly string[],
 ) {
   return { selector, observedAt, state, answers } as const;

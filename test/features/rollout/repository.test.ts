@@ -1,79 +1,77 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import type { MonitoredDomainStore } from '../../../src/data/domains';
-import type { DomainDnsSnapshotStore } from '../../../src/data/domain-snapshots';
+import type { MonitoredDomainStore } from "../../../src/data/domains";
+import type { DomainDnsSnapshotStore } from "../../../src/data/domain-snapshots";
 import {
   buildRolloutRemediationEvidence,
   createRolloutRepository,
   type RolloutRepositoryDependencies,
-} from '../../../src/features/rollout/repository';
+} from "../../../src/features/rollout/repository";
 
-describe('rollout repository', () => {
-  it('projects a monitored domain from persisted DNS and complete sender evidence', async () => {
+describe("rollout repository", () => {
+  it("projects a monitored domain from persisted DNS and complete sender evidence", async () => {
     const repository = createRolloutRepository({
       domains: domainsStore(),
       snapshots: snapshotStore(),
-      loadInventory: vi.fn<RolloutRepositoryDependencies['loadInventory']>(() =>
+      loadInventory: vi.fn<RolloutRepositoryDependencies["loadInventory"]>(() =>
         Promise.resolve({
-          domain: 'example.invalid',
-          observedSince: '2026-07-01T00:00:00.000Z',
-          observedUntil: '2026-08-10T00:00:00.000Z',
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
           sources: [
             {
-              sourceIp: '192.0.2.1',
-              classification: 'authorised-sender',
-              authentication: 'pass',
+              sourceIp: "192.0.2.1",
+              classification: "authorised-sender",
+              authentication: "pass",
               messageCount: 10,
               periodsObserved: 2,
             },
           ],
         }),
       ),
-      loadReportObservations: vi.fn<
-        RolloutRepositoryDependencies['loadReportObservations']
-      >(() =>
+      loadReportObservations: vi.fn<RolloutRepositoryDependencies["loadReportObservations"]>(() =>
         Promise.resolve([
           {
-            sourceIp: '192.0.2.1',
+            sourceIp: "192.0.2.1",
             messageCount: 10,
-            dkimEvaluated: 'pass',
-            spfEvaluated: 'fail',
+            dkimEvaluated: "pass",
+            spfEvaluated: "fail",
             periodStart: 1_785_561_600,
             periodEnd: 1_785_648_000,
           },
         ]),
       ),
-      now: () => new Date('2026-08-20T00:00:00.000Z'),
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
     });
 
-    await expect(repository.load('tenant-a')).resolves.toMatchObject([
+    await expect(repository.load("tenant-a")).resolves.toMatchObject([
       {
-        policyDomain: 'example.invalid',
-        currentStage: { kind: 'monitoring', policy: 'none' },
+        policyDomain: "example.invalid",
+        currentStage: { kind: "monitoring", policy: "none" },
         observationWindow: { observedDays: 40, adequate: true },
-        recommendation: 'advance',
+        recommendation: "advance",
         blockers: [],
         impacts: [
-          { targetPolicy: 'quarantine', affectedMessages: 0 },
-          { targetPolicy: 'reject', affectedMessages: 0 },
+          { targetPolicy: "quarantine", affectedMessages: 0 },
+          { targetPolicy: "reject", affectedMessages: 0 },
         ],
       },
     ]);
   });
 
-  it('loads report observations in one grouped operation for all domains', async () => {
+  it("loads report observations in one grouped operation for all domains", async () => {
     const loadReportObservations = vi.fn(() => Promise.resolve([]));
     const loadReportObservationsForDomains = vi.fn(() =>
       Promise.resolve(
         new Map([
           [
-            'example.invalid',
+            "example.invalid",
             [
               {
-                sourceIp: '192.0.2.1',
+                sourceIp: "192.0.2.1",
                 messageCount: 10,
-                dkimEvaluated: 'pass',
-                spfEvaluated: 'fail',
+                dkimEvaluated: "pass",
+                spfEvaluated: "fail",
                 periodStart: 1_785_561_600,
                 periodEnd: 1_785_648_000,
               },
@@ -87,164 +85,157 @@ describe('rollout repository', () => {
       snapshots: snapshotStore(),
       loadInventory: () =>
         Promise.resolve({
-          domain: 'example.invalid',
-          observedSince: '2026-07-01T00:00:00.000Z',
-          observedUntil: '2026-08-10T00:00:00.000Z',
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
           sources: [],
         }),
       loadReportObservations,
       loadReportObservationsForDomains,
-      now: () => new Date('2026-08-20T00:00:00.000Z'),
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
     });
 
-    await repository.load('tenant-a');
+    await repository.load("tenant-a");
 
-    expect(loadReportObservationsForDomains).toHaveBeenCalledWith('tenant-a', [
-      'example.invalid',
-    ]);
+    expect(loadReportObservationsForDomains).toHaveBeenCalledWith("tenant-a", ["example.invalid"]);
     expect(loadReportObservations).not.toHaveBeenCalled();
   });
 
-  it('passes durable remediation evidence into the rollout projection', async () => {
+  it("passes durable remediation evidence into the rollout projection", async () => {
     const repository = createRolloutRepository({
       domains: domainsStore(),
       snapshots: snapshotStore(),
-      loadInventory: vi.fn<RolloutRepositoryDependencies['loadInventory']>(() =>
+      loadInventory: vi.fn<RolloutRepositoryDependencies["loadInventory"]>(() =>
         Promise.resolve({
-          domain: 'example.invalid',
-          observedSince: '2026-07-01T00:00:00.000Z',
-          observedUntil: '2026-08-10T00:00:00.000Z',
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
           sources: [
             {
-              sourceIp: '192.0.2.1',
-              classification: 'unknown',
-              authentication: 'fail',
+              sourceIp: "192.0.2.1",
+              classification: "unknown",
+              authentication: "fail",
               messageCount: 10,
               periodsObserved: 2,
             },
           ],
         }),
       ),
-      loadReportObservations: vi.fn<
-        RolloutRepositoryDependencies['loadReportObservations']
-      >(() =>
+      loadReportObservations: vi.fn<RolloutRepositoryDependencies["loadReportObservations"]>(() =>
         Promise.resolve([
           {
-            sourceIp: '192.0.2.1',
+            sourceIp: "192.0.2.1",
             messageCount: 10,
-            dkimEvaluated: 'fail',
-            spfEvaluated: 'fail',
+            dkimEvaluated: "fail",
+            spfEvaluated: "fail",
             periodStart: 1_785_561_600,
             periodEnd: 1_785_648_000,
           },
         ]),
       ),
       loadRemediationEvidence: vi.fn<
-        NonNullable<RolloutRepositoryDependencies['loadRemediationEvidence']>
+        NonNullable<RolloutRepositoryDependencies["loadRemediationEvidence"]>
       >(() =>
         Promise.resolve([
           {
-            sourceIp: '192.0.2.1',
-            decision: 'unauthorized',
+            sourceIp: "192.0.2.1",
+            decision: "unauthorized",
             platform: null,
             dkimRecords: [],
           },
         ]),
       ),
-      now: () => new Date('2026-08-20T00:00:00.000Z'),
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
     });
 
-    await expect(repository.load('tenant-a')).resolves.toMatchObject([
+    await expect(repository.load("tenant-a")).resolves.toMatchObject([
       {
         blockers: [],
         senderRemediations: [
           {
-            sourceIp: '192.0.2.1',
-            decision: 'unauthorized',
-            progress: 'dismissed-illegitimate',
+            sourceIp: "192.0.2.1",
+            decision: "unauthorized",
+            progress: "dismissed-illegitimate",
           },
         ],
       },
     ]);
   });
 
-  it('rejects an invalid injected current time at the repository boundary', async () => {
+  it("rejects an invalid injected current time at the repository boundary", async () => {
     const repository = createRolloutRepository({
       domains: domainsStore(),
       snapshots: snapshotStore(),
       loadInventory: () =>
         Promise.resolve({
-          domain: 'example.invalid',
-          observedSince: '2026-07-01T00:00:00.000Z',
-          observedUntil: '2026-08-10T00:00:00.000Z',
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
           sources: [],
         }),
       loadReportObservations: () => Promise.resolve([]),
       now: () => new Date(Number.NaN),
     });
 
-    await expect(repository.load('tenant-a')).rejects.toThrow(
-      'rollout current time is invalid',
-    );
+    await expect(repository.load("tenant-a")).rejects.toThrow("rollout current time is invalid");
   });
 
-  it('maps exact platform keys, durable decisions, and unambiguous stored DKIM records', () => {
+  it("maps exact platform keys, durable decisions, and unambiguous stored DKIM records", () => {
     expect(
       buildRolloutRemediationEvidence(
         [
           {
-            tenantId: 'tenant-a',
-            sourceIp: '192.0.2.1',
-            providerKey: 'fictional-mail',
-            decision: 'approved',
-            dkimDomain: 'example.invalid',
-            dkimSelector: 'selector1',
+            tenantId: "tenant-a",
+            sourceIp: "192.0.2.1",
+            providerKey: "fictional-mail",
+            decision: "approved",
+            dkimDomain: "example.invalid",
+            dkimSelector: "selector1",
           },
           {
-            tenantId: 'tenant-a',
-            sourceIp: '192.0.2.2',
-            providerKey: 'provider-label-only',
+            tenantId: "tenant-a",
+            sourceIp: "192.0.2.2",
+            providerKey: "provider-label-only",
             decision: null,
             dkimDomain: null,
             dkimSelector: null,
           },
         ],
         {
-          id: 'snapshot-fictional',
-          tenantId: 'tenant-a',
-          domain: 'example.invalid',
-          observedAt: '2026-08-20T00:00:00.000Z',
-          trigger: 'scheduled',
+          id: "snapshot-fictional",
+          tenantId: "tenant-a",
+          domain: "example.invalid",
+          observedAt: "2026-08-20T00:00:00.000Z",
+          trigger: "scheduled",
           records: [
             {
-              recordKind: 'dkim',
-              lookupName: 'selector1._domainkey.example.invalid',
-              recordType: 'TXT',
-              selectorKey: 'selector1',
+              recordKind: "dkim",
+              lookupName: "selector1._domainkey.example.invalid",
+              recordType: "TXT",
+              selectorKey: "selector1",
               answerIndex: 0,
-              state: 'present',
-              value: 'v=DKIM1; k=rsa; p=FictionalPublicKey',
+              state: "present",
+              value: "v=DKIM1; k=rsa; p=FictionalPublicKey",
               preference: null,
               errorCode: null,
             },
           ],
         },
         {
-          format: 'platform-spf-v1',
-          refreshedAt: '2026-08-19T00:00:00.000Z',
+          format: "platform-spf-v1",
+          refreshedAt: "2026-08-19T00:00:00.000Z",
           entries: [
             {
-              key: 'fictional-mail',
-              name: 'Fictional Mail',
-              category: 'originating-platform',
-              spfInclude: '_spf.example.invalid',
-              guidanceUrl:
-                'https://docs.example.invalid/authentication-guidance',
+              key: "fictional-mail",
+              name: "Fictional Mail",
+              category: "originating-platform",
+              spfInclude: "_spf.example.invalid",
+              guidanceUrl: "https://docs.example.invalid/authentication-guidance",
               verifiedAtRuntime: true,
               expansion: {
-                platformKey: 'fictional-mail',
+                platformKey: "fictional-mail",
                 prefixes: [],
-                refreshedAt: '2026-08-19T00:00:00.000Z',
+                refreshedAt: "2026-08-19T00:00:00.000Z",
                 dynamic: false,
                 truncated: [],
                 macroOracleRequired: false,
@@ -256,72 +247,72 @@ describe('rollout repository', () => {
       ),
     ).toEqual([
       {
-        sourceIp: '192.0.2.1',
-        decision: 'approved',
+        sourceIp: "192.0.2.1",
+        decision: "approved",
         platform: {
-          platformKey: 'fictional-mail',
-          platformName: 'Fictional Mail',
-          guidanceUrl: 'https://docs.example.invalid/authentication-guidance',
-          spfInclude: '_spf.example.invalid',
-          snapshotRefreshedAt: '2026-08-19T00:00:00.000Z',
+          platformKey: "fictional-mail",
+          platformName: "Fictional Mail",
+          guidanceUrl: "https://docs.example.invalid/authentication-guidance",
+          spfInclude: "_spf.example.invalid",
+          snapshotRefreshedAt: "2026-08-19T00:00:00.000Z",
           verifiedAtRuntime: true,
         },
         dkimRecords: [
           {
-            recordName: 'selector1._domainkey.example.invalid',
-            recordValue: 'v=DKIM1; k=rsa; p=FictionalPublicKey',
-            observedAt: '2026-08-20T00:00:00.000Z',
+            recordName: "selector1._domainkey.example.invalid",
+            recordValue: "v=DKIM1; k=rsa; p=FictionalPublicKey",
+            observedAt: "2026-08-20T00:00:00.000Z",
           },
         ],
       },
       {
-        sourceIp: '192.0.2.2',
-        decision: 'unreviewed',
+        sourceIp: "192.0.2.2",
+        decision: "unreviewed",
         platform: null,
         dkimRecords: [],
       },
     ]);
   });
 
-  it('withholds stored DKIM evidence when one selector name has multiple records', () => {
+  it("withholds stored DKIM evidence when one selector name has multiple records", () => {
     expect(
       buildRolloutRemediationEvidence(
         [
           {
-            tenantId: 'tenant-a',
-            sourceIp: '192.0.2.1',
+            tenantId: "tenant-a",
+            sourceIp: "192.0.2.1",
             providerKey: null,
-            decision: 'third-party',
-            dkimDomain: 'example.invalid',
-            dkimSelector: 'selector1',
+            decision: "third-party",
+            dkimDomain: "example.invalid",
+            dkimSelector: "selector1",
           },
         ],
         {
-          id: 'snapshot-fictional',
-          tenantId: 'tenant-a',
-          domain: 'example.invalid',
-          observedAt: '2026-08-20T00:00:00.000Z',
-          trigger: 'scheduled',
+          id: "snapshot-fictional",
+          tenantId: "tenant-a",
+          domain: "example.invalid",
+          observedAt: "2026-08-20T00:00:00.000Z",
+          trigger: "scheduled",
           records: [
             {
-              recordKind: 'dkim',
-              lookupName: 'selector1._domainkey.example.invalid',
-              recordType: 'TXT',
-              selectorKey: 'selector1',
+              recordKind: "dkim",
+              lookupName: "selector1._domainkey.example.invalid",
+              recordType: "TXT",
+              selectorKey: "selector1",
               answerIndex: 0,
-              state: 'present',
-              value: 'v=DKIM1; p=FirstFictionalKey',
+              state: "present",
+              value: "v=DKIM1; p=FirstFictionalKey",
               preference: null,
               errorCode: null,
             },
             {
-              recordKind: 'dkim',
-              lookupName: 'selector1._domainkey.example.invalid',
-              recordType: 'TXT',
-              selectorKey: 'selector1',
+              recordKind: "dkim",
+              lookupName: "selector1._domainkey.example.invalid",
+              recordType: "TXT",
+              selectorKey: "selector1",
               answerIndex: 1,
-              state: 'present',
-              value: 'v=DKIM1; p=SecondFictionalKey',
+              state: "present",
+              value: "v=DKIM1; p=SecondFictionalKey",
               preference: null,
               errorCode: null,
             },
@@ -331,39 +322,39 @@ describe('rollout repository', () => {
       ),
     ).toEqual([
       {
-        sourceIp: '192.0.2.1',
-        decision: 'third-party',
+        sourceIp: "192.0.2.1",
+        decision: "third-party",
         platform: null,
         dkimRecords: [],
       },
     ]);
   });
 
-  it('withholds only the source whose durable evidence is inconsistent', () => {
+  it("withholds only the source whose durable evidence is inconsistent", () => {
     expect(
       buildRolloutRemediationEvidence(
         [
           {
-            tenantId: 'tenant-a',
-            sourceIp: '192.0.2.1',
-            providerKey: 'fictional-mail',
-            decision: 'approved',
+            tenantId: "tenant-a",
+            sourceIp: "192.0.2.1",
+            providerKey: "fictional-mail",
+            decision: "approved",
             dkimDomain: null,
             dkimSelector: null,
           },
           {
-            tenantId: 'tenant-a',
-            sourceIp: '192.0.2.1',
-            providerKey: 'different-platform',
-            decision: 'approved',
+            tenantId: "tenant-a",
+            sourceIp: "192.0.2.1",
+            providerKey: "different-platform",
+            decision: "approved",
             dkimDomain: null,
             dkimSelector: null,
           },
           {
-            tenantId: 'tenant-a',
-            sourceIp: '192.0.2.2',
+            tenantId: "tenant-a",
+            sourceIp: "192.0.2.2",
             providerKey: null,
-            decision: 'third-party',
+            decision: "third-party",
             dkimDomain: null,
             dkimSelector: null,
           },
@@ -373,8 +364,8 @@ describe('rollout repository', () => {
       ),
     ).toEqual([
       {
-        sourceIp: '192.0.2.2',
-        decision: 'third-party',
+        sourceIp: "192.0.2.2",
+        decision: "third-party",
         platform: null,
         dkimRecords: [],
       },
@@ -384,14 +375,14 @@ describe('rollout repository', () => {
 
 function domainsStore(): MonitoredDomainStore {
   return {
-    list: vi.fn<MonitoredDomainStore['list']>(() =>
+    list: vi.fn<MonitoredDomainStore["list"]>(() =>
       Promise.resolve([
         {
-          tenant_id: 'tenant-a',
-          domain: 'example.invalid',
-          added_at: '2026-07-01T00:00:00.000Z',
-          ingest_mode: 'central',
-          report_token: 'fictional-token',
+          tenant_id: "tenant-a",
+          domain: "example.invalid",
+          added_at: "2026-07-01T00:00:00.000Z",
+          ingest_mode: "central",
+          report_token: "fictional-token",
           is_active: 1,
         },
       ]),
@@ -400,31 +391,29 @@ function domainsStore(): MonitoredDomainStore {
     insert: vi.fn(() => Promise.resolve()),
     update: vi.fn(() => Promise.resolve(false)),
     remove: vi.fn(() => Promise.resolve(false)),
-    retainedCounts: vi.fn(() =>
-      Promise.resolve({ reports: 0, assessmentRuns: 0 }),
-    ),
+    retainedCounts: vi.fn(() => Promise.resolve({ reports: 0, assessmentRuns: 0 })),
   };
 }
 
 function snapshotStore(): DomainDnsSnapshotStore {
   return {
     persist: vi.fn(() => Promise.resolve()),
-    latest: vi.fn<DomainDnsSnapshotStore['latest']>(() =>
+    latest: vi.fn<DomainDnsSnapshotStore["latest"]>(() =>
       Promise.resolve({
-        id: 'snapshot-fictional',
-        tenantId: 'tenant-a',
-        domain: 'example.invalid',
-        observedAt: '2026-08-20T00:00:00.000Z',
-        trigger: 'scheduled',
+        id: "snapshot-fictional",
+        tenantId: "tenant-a",
+        domain: "example.invalid",
+        observedAt: "2026-08-20T00:00:00.000Z",
+        trigger: "scheduled",
         records: [
           {
-            recordKind: 'dmarc',
-            lookupName: '_dmarc.example.invalid',
-            recordType: 'TXT',
-            selectorKey: '',
+            recordKind: "dmarc",
+            lookupName: "_dmarc.example.invalid",
+            recordType: "TXT",
+            selectorKey: "",
             answerIndex: 0,
-            state: 'present',
-            value: 'v=DMARC1; p=none',
+            state: "present",
+            value: "v=DMARC1; p=none",
             preference: null,
             errorCode: null,
           },

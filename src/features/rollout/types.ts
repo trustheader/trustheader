@@ -1,12 +1,6 @@
-import type {
-  DmarcPolicy,
-  ParsedDmarcRecord,
-} from '../../assessment/checks/dmarc/record';
-import type {
-  SenderInventory,
-  SenderInventoryInput,
-} from '../sources/onboarding';
-import type { SourceDecision } from '../sources/model';
+import type { DmarcPolicy, ParsedDmarcRecord } from "../../assessment/checks/dmarc/record";
+import type { SenderInventory, SenderInventoryInput } from "../sources/onboarding";
+import type { SourceDecision } from "../sources/model";
 
 /** The minimum observation window used by the enforcement recommendation. */
 export const ENFORCEMENT_OBSERVATION_DAYS = 30;
@@ -55,14 +49,14 @@ export interface RolloutDelegation {
 }
 
 export type RolloutStageKind =
-  | 'monitoring'
-  | 'legacy-sampling'
-  | 'testing'
-  | 'quarantine'
-  | 'reject'
-  | 'unavailable';
+  | "monitoring"
+  | "legacy-sampling"
+  | "testing"
+  | "quarantine"
+  | "reject"
+  | "unavailable";
 
-export type RolloutStageMechanism = 'none' | 'legacy-pct' | 'current-t';
+export type RolloutStageMechanism = "none" | "legacy-pct" | "current-t";
 
 export interface RolloutStage {
   readonly kind: RolloutStageKind;
@@ -72,21 +66,20 @@ export interface RolloutStage {
   readonly effectivePolicy: DmarcPolicy | null;
   readonly mechanism: RolloutStageMechanism;
   readonly pct: number | null;
-  readonly testing: 'y' | 'n' | null;
+  readonly testing: "y" | "n" | null;
   readonly observedAt: string;
   readonly enteredAt: string | null;
   readonly daysInStage: number | null;
   readonly isStalled: boolean;
 }
 
-export type RolloutStepKind =
-  'advance-policy' | 'exit-testing' | 'replace-legacy-sampling';
+export type RolloutStepKind = "advance-policy" | "exit-testing" | "replace-legacy-sampling";
 
 export interface RolloutPolicyStep {
   readonly kind: RolloutStepKind;
   readonly fromPolicy: DmarcPolicy | null;
   readonly targetPolicy: DmarcPolicy;
-  readonly targetTesting: 'n';
+  readonly targetTesting: "n";
   readonly recordName: string;
   readonly recordValue: string;
   readonly reason: string;
@@ -95,20 +88,20 @@ export interface RolloutPolicyStep {
 
 export type RolloutNextAction =
   | {
-      readonly kind: 'apply-delegated-policy';
-      readonly mode: 'delegated';
+      readonly kind: "apply-delegated-policy";
+      readonly mode: "delegated";
       readonly recordName: string;
-      readonly recordType: 'TXT';
+      readonly recordType: "TXT";
       readonly recordValue: string;
       readonly targetPolicy: DmarcPolicy;
       readonly blocked: boolean;
       readonly blockedBy: readonly string[];
     }
   | {
-      readonly kind: 'publish-dns-record';
-      readonly mode: 'dns';
+      readonly kind: "publish-dns-record";
+      readonly mode: "dns";
       readonly recordName: string;
-      readonly recordType: 'TXT';
+      readonly recordType: "TXT";
       readonly recordValue: string;
       readonly targetPolicy: DmarcPolicy;
       readonly blocked: boolean;
@@ -116,21 +109,21 @@ export type RolloutNextAction =
     };
 
 export type RolloutBlockerKind =
-  | 'empty-inventory'
-  | 'observation-window'
-  | 'unidentified-sender'
-  | 'unauthenticated-sender'
-  | 'low-frequency-sender'
-  | 'inventory-incomplete'
-  | 'report-evidence-unavailable'
-  | 'unevaluated-report-data'
-  | 'invalid-policy'
-  | 'stalled-stage';
+  | "empty-inventory"
+  | "observation-window"
+  | "unidentified-sender"
+  | "unauthenticated-sender"
+  | "low-frequency-sender"
+  | "inventory-incomplete"
+  | "report-evidence-unavailable"
+  | "unevaluated-report-data"
+  | "invalid-policy"
+  | "stalled-stage";
 
 export interface RolloutBlocker {
   readonly id: string;
   readonly kind: RolloutBlockerKind;
-  readonly severity: 'warn' | 'critical';
+  readonly severity: "warn" | "critical";
   readonly sourceIp: string | null;
   readonly sender: string | null;
   readonly messageCount: number | null;
@@ -146,8 +139,8 @@ export interface RolloutImpactSender {
 }
 
 export interface RolloutPolicyImpact {
-  readonly targetPolicy: 'quarantine' | 'reject';
-  readonly evidenceState: 'available' | 'unavailable';
+  readonly targetPolicy: "quarantine" | "reject";
+  readonly evidenceState: "available" | "unavailable";
   readonly observedMessages: number;
   readonly evaluatedMessages: number;
   readonly failedMessages: number;
@@ -198,18 +191,20 @@ export interface RolloutSenderRemediationEvidence {
 }
 
 export type RolloutSenderRemediationProgress =
-  'needs-review' | 'in-progress' | 'resolved' | 'dismissed-illegitimate';
+  | "needs-review"
+  | "in-progress"
+  | "resolved"
+  | "dismissed-illegitimate";
 
-export type RolloutSenderRemediationAvailability =
-  'exact' | 'guidance-only' | 'unavailable';
+export type RolloutSenderRemediationAvailability = "exact" | "guidance-only" | "unavailable";
 
 export interface RolloutRemediationRecord {
-  readonly kind: 'spf-include' | 'dkim-record';
+  readonly kind: "spf-include" | "dkim-record";
   readonly recordName: string;
-  readonly recordType: 'TXT';
+  readonly recordType: "TXT";
   readonly value: string;
   readonly instruction: string;
-  readonly provenance: 'versioned-platform-spf' | 'stored-dkim-snapshot';
+  readonly provenance: "versioned-platform-spf" | "stored-dkim-snapshot";
   readonly observedAt: string;
 }
 
@@ -235,8 +230,7 @@ export interface RolloutSenderRemediation {
   readonly detail: string;
 }
 
-export type RolloutRecommendation =
-  'advance' | 'hold' | 'complete' | 'unavailable';
+export type RolloutRecommendation = "advance" | "hold" | "complete" | "unavailable";
 
 export interface RolloutProjectionInput {
   readonly policyDomain: string;

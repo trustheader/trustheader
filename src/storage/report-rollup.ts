@@ -1,8 +1,4 @@
-import {
-  type AnalyticsWriter,
-  type RollupPoint,
-  writeRollup,
-} from './analytics';
+import { type AnalyticsWriter, type RollupPoint, writeRollup } from "./analytics";
 
 export interface RollupBudget {
   remaining: number;

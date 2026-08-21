@@ -1,25 +1,23 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi } from "vitest";
 
 import {
   PermanentQueueFailure,
   isIngestMessage,
   processDeadLetterBatch,
   processQueueBatch,
-} from '../../src/storage/queue-consumer';
+} from "../../src/storage/queue-consumer";
 
-it('dead-letters a permanent failure without blocking a successful sibling', async () => {
-  const first = queueMessage(messageBody('first'));
-  const second = queueMessage(messageBody('second'));
+it("dead-letters a permanent failure without blocking a successful sibling", async () => {
+  const first = queueMessage(messageBody("first"));
+  const second = queueMessage(messageBody("second"));
   const deadLetter = { send: vi.fn(() => Promise.resolve()) };
 
   await processQueueBatch(
     { messages: [first, second] },
     {
       process(message): Promise<void> {
-        if (message.r2Key.includes('first')) {
-          return Promise.reject(
-            new PermanentQueueFailure('malformed', 'payload is malformed'),
-          );
+        if (message.r2Key.includes("first")) {
+          return Promise.reject(new PermanentQueueFailure("malformed", "payload is malformed"));
         }
         return Promise.resolve();
       },
@@ -34,12 +32,12 @@ it('dead-letters a permanent failure without blocking a successful sibling', asy
   expect(second.retry).not.toHaveBeenCalled();
 });
 
-it('retries only the transiently failing message with explicit backoff', async () => {
-  const message = queueMessage(messageBody('transient'));
+it("retries only the transiently failing message with explicit backoff", async () => {
+  const message = queueMessage(messageBody("transient"));
 
   await processQueueBatch(
     { messages: [message] },
-    { process: async () => Promise.reject(new Error('database unavailable')) },
+    { process: async () => Promise.reject(new Error("database unavailable")) },
     { send: () => Promise.resolve() },
     { retryDelaySeconds: 30 },
   );
@@ -48,20 +46,16 @@ it('retries only the transiently failing message with explicit backoff', async (
   expect(message.ack).not.toHaveBeenCalled();
 });
 
-it('records and acknowledges every message delivered to the dead-letter consumer', async () => {
+it("records and acknowledges every message delivered to the dead-letter consumer", async () => {
   const wrapped = {
-    body: messageBody('permanent'),
+    body: messageBody("permanent"),
     attempts: 1,
-    failure: { code: 'malformed', detail: 'payload is malformed' },
+    failure: { code: "malformed", detail: "payload is malformed" },
   };
   const message = queueMessage(wrapped);
   const record = vi.fn(() => Promise.resolve());
 
-  await processDeadLetterBatch(
-    { messages: [message] },
-    { record },
-    { maxRetries: 5 },
-  );
+  await processDeadLetterBatch({ messages: [message] }, { record }, { maxRetries: 5 });
 
   expect(record).toHaveBeenCalledOnce();
   expect(record).toHaveBeenCalledWith(wrapped);
@@ -69,40 +63,32 @@ it('records and acknowledges every message delivered to the dead-letter consumer
   expect(message.retry).not.toHaveBeenCalled();
 });
 
-it('normalizes a native retry-exhausted message into a dead-letter record', async () => {
-  const body = messageBody('retry-exhausted');
+it("normalizes a native retry-exhausted message into a dead-letter record", async () => {
+  const body = messageBody("retry-exhausted");
   const message = queueMessage(body);
   const record = vi.fn(() => Promise.resolve());
 
-  await processDeadLetterBatch(
-    { messages: [message] },
-    { record },
-    { maxRetries: 5 },
-  );
+  await processDeadLetterBatch({ messages: [message] }, { record }, { maxRetries: 5 });
 
   expect(record).toHaveBeenCalledWith({
     body,
     attempts: 5,
     failure: {
-      code: 'retry-exhausted',
-      detail: 'message exhausted the configured 5 retries',
+      code: "retry-exhausted",
+      detail: "message exhausted the configured 5 retries",
     },
   });
   expect(message.ack).toHaveBeenCalledOnce();
   expect(message.retry).not.toHaveBeenCalled();
 });
 
-it('requires rawSize to be a safe nonnegative integer', () => {
-  expect(isIngestMessage({ ...messageBody('zero'), rawSize: 0 })).toBe(true);
-  expect(isIngestMessage({ ...messageBody('negative'), rawSize: -1 })).toBe(
-    false,
-  );
-  expect(isIngestMessage({ ...messageBody('fraction'), rawSize: 1.5 })).toBe(
-    false,
-  );
+it("requires rawSize to be a safe nonnegative integer", () => {
+  expect(isIngestMessage({ ...messageBody("zero"), rawSize: 0 })).toBe(true);
+  expect(isIngestMessage({ ...messageBody("negative"), rawSize: -1 })).toBe(false);
+  expect(isIngestMessage({ ...messageBody("fraction"), rawSize: 1.5 })).toBe(false);
   expect(
     isIngestMessage({
-      ...messageBody('unsafe'),
+      ...messageBody("unsafe"),
       rawSize: Number.MAX_SAFE_INTEGER + 1,
     }),
   ).toBe(false);
@@ -119,14 +105,14 @@ function queueMessage(body: unknown) {
 
 function messageBody(suffix: string) {
   return {
-    tenantId: 'default',
+    tenantId: "default",
     r2Key: `raw/unknown/2026-08-18/${suffix}.eml`,
-    reportTypeHint: 'unknown' as const,
-    envelopeFrom: 'sender@example.invalid',
-    envelopeTo: 'recipient@example.invalid',
+    reportTypeHint: "unknown" as const,
+    envelopeFrom: "sender@example.invalid",
+    envelopeTo: "recipient@example.invalid",
     messageId: null,
-    receivedAt: '2026-08-18T01:00:00.000Z',
+    receivedAt: "2026-08-18T01:00:00.000Z",
     rawSize: 3,
-    sha256: 'a'.repeat(64),
+    sha256: "a".repeat(64),
   };
 }

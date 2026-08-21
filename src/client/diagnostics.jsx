@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from "react";
 
-import { defaultFetch } from '../shared/fetcher.ts';
+import { defaultFetch } from "../shared/fetcher.ts";
 import {
   Button,
   EmptyState,
@@ -11,27 +11,24 @@ import {
   StatusPill,
   TabPanel,
   Tabs,
-} from './design-system.jsx';
+} from "./design-system.jsx";
 
-const alertKinds = new Set(['absence', 'unknown-spike', 'dlq-spike']);
-const alertSeverities = new Set(['warn', 'critical']);
-const throughputStates = new Set(['observed', 'expected-empty', 'unknown']);
+const alertKinds = new Set(["absence", "unknown-spike", "dlq-spike"]);
+const alertSeverities = new Set(["warn", "critical"]);
+const throughputStates = new Set(["observed", "expected-empty", "unknown"]);
 
-export async function loadDiagnostics(
-  request = defaultFetch,
-  signal = undefined,
-) {
-  const response = await request('/api/v1/diagnostics', {
-    headers: { accept: 'application/json' },
+export async function loadDiagnostics(request = defaultFetch, signal = undefined) {
+  const response = await request("/api/v1/diagnostics", {
+    headers: { accept: "application/json" },
     ...(signal === undefined ? {} : { signal }),
   });
   const body = await response.json().catch(() => null);
   const diagnostics = body?.data?.diagnostics;
-  if (!response.ok || body?.status !== 'ok' || !isDiagnostics(diagnostics)) {
+  if (!response.ok || body?.status !== "ok" || !isDiagnostics(diagnostics)) {
     throw new Error(
       body?.error?.message ??
         (response.ok
-          ? 'The diagnostics response was invalid.'
+          ? "The diagnostics response was invalid."
           : `The request failed with ${response.status}.`),
     );
   }
@@ -39,22 +36,20 @@ export async function loadDiagnostics(
 }
 
 export default function DiagnosticsPage() {
-  const [state, setState] = useState({ status: 'loading' });
+  const [state, setState] = useState({ status: "loading" });
   const refresh = useCallback(async (signal) => {
-    setState({ status: 'loading' });
+    setState({ status: "loading" });
     try {
       setState({
-        status: 'ready',
+        status: "ready",
         diagnostics: await loadDiagnostics(defaultFetch, signal),
       });
     } catch (error) {
-      if (error?.name === 'AbortError') return;
+      if (error?.name === "AbortError") return;
       setState({
-        status: 'error',
+        status: "error",
         detail:
-          error instanceof Error
-            ? error.message
-            : 'Pipeline diagnostics could not be loaded.',
+          error instanceof Error ? error.message : "Pipeline diagnostics could not be loaded.",
       });
     }
   }, []);
@@ -64,14 +59,14 @@ export default function DiagnosticsPage() {
     return () => controller.abort();
   }, [refresh]);
 
-  if (state.status === 'loading') {
+  if (state.status === "loading") {
     return (
       <div data-screen="diagnostics">
         <LoadingState count={5} label="Loading pipeline diagnostics" />
       </div>
     );
   }
-  if (state.status === 'error') {
+  if (state.status === "error") {
     return (
       <div data-screen="diagnostics">
         <ErrorState
@@ -87,16 +82,15 @@ export default function DiagnosticsPage() {
 }
 
 export function DiagnosticsView({ diagnostics }) {
-  const [tab, setTab] = useState('reporter');
+  const [tab, setTab] = useState("reporter");
   const failedTrend = failureTrend(diagnostics);
   return (
     <div data-screen="diagnostics">
       <header className="page-heading">
         <h1>Diagnostics</h1>
         <p>
-          How reliably reports are arriving and being processed, across every
-          monitored domain. This is pipeline health, not domain compliance. See
-          Assessments for that.
+          How reliably reports are arriving and being processed, across every monitored domain. This
+          is pipeline health, not domain compliance. See Assessments for that.
         </p>
       </header>
 
@@ -105,29 +99,19 @@ export function DiagnosticsView({ diagnostics }) {
           label={`Reports received (${String(diagnostics.window.days)}d)`}
           value={displayCount(diagnostics.totals.received)}
         />
-        <StatCard
-          label="Parsed"
-          value={displayRate(diagnostics.totals.parsedRate)}
-        />
-        <StatCard
-          label="Deduped"
-          value={displayCount(diagnostics.totals.deduped)}
-        />
+        <StatCard label="Parsed" value={displayRate(diagnostics.totals.parsedRate)} />
+        <StatCard label="Deduped" value={displayCount(diagnostics.totals.deduped)} />
         <StatCard
           label="Failed"
           value={displayCount(diagnostics.totals.failed)}
           trend={failedTrend}
           tone={
-            diagnostics.totals.failed === null ||
-            diagnostics.totals.failed === 0
-              ? 'neutral'
-              : 'warn'
+            diagnostics.totals.failed === null || diagnostics.totals.failed === 0
+              ? "neutral"
+              : "warn"
           }
         />
-        <StatCard
-          label="Unknown format"
-          value={displayCount(diagnostics.totals.unknown)}
-        />
+        <StatCard label="Unknown format" value={displayCount(diagnostics.totals.unknown)} />
       </div>
 
       <div className="page-section-heading">
@@ -137,8 +121,7 @@ export function DiagnosticsView({ diagnostics }) {
         <Panel>
           <StatusPill tone="success">No pipeline alerts are active</StatusPill>
           <p>
-            No measured absence, unknown-format spike or dead-letter spike is
-            firing in this window.
+            No measured absence, unknown-format spike or dead-letter spike is firing in this window.
           </p>
         </Panel>
       ) : (
@@ -163,10 +146,8 @@ export function DiagnosticsView({ diagnostics }) {
                   <tr key={alert.id}>
                     <th scope="row">{alert.title}</th>
                     <td>
-                      <StatusPill
-                        tone={alert.severity === 'critical' ? 'ember' : 'warn'}
-                      >
-                        {alert.severity === 'critical' ? 'Critical' : 'Warn'}
+                      <StatusPill tone={alert.severity === "critical" ? "ember" : "warn"}>
+                        {alert.severity === "critical" ? "Critical" : "Warn"}
                       </StatusPill>
                     </td>
                     <td>{alert.detail}</td>
@@ -182,17 +163,13 @@ export function DiagnosticsView({ diagnostics }) {
       <div className="page-section-heading">
         <h2>Failures by category</h2>
         <p>
-          Malformed input, internal faults and external dependencies remain
-          distinct because they require different operational responses.
+          Malformed input, internal faults and external dependencies remain distinct because they
+          require different operational responses.
         </p>
       </div>
       <div className="state-grid">
-        <FailureCategory
-          title="Malformed input"
-          value={diagnostics.failureCategories.malformed}
-        >
-          The payload itself did not parse. Expected at volume; never treated as
-          an internal fault.
+        <FailureCategory title="Malformed input" value={diagnostics.failureCategories.malformed}>
+          The payload itself did not parse. Expected at volume; never treated as an internal fault.
         </FailureCategory>
         <FailureCategory
           title="Internal failure"
@@ -216,8 +193,8 @@ export function DiagnosticsView({ diagnostics }) {
       <Tabs
         label="Pipeline throughput grouping"
         tabs={[
-          { id: 'reporter', label: 'By reporter' },
-          { id: 'domain', label: 'By domain' },
+          { id: "reporter", label: "By reporter" },
+          { id: "domain", label: "By domain" },
         ]}
         activeId={tab}
         onChange={setTab}
@@ -241,7 +218,7 @@ export function DiagnosticsView({ diagnostics }) {
   );
 }
 
-function FailureCategory({ title, value, tone = 'neutral', children }) {
+function FailureCategory({ title, value, tone = "neutral", children }) {
   return (
     <Panel>
       <StatusPill tone={tone}>{title}</StatusPill>
@@ -256,8 +233,8 @@ function ThroughputTable({ caption, heading, rows, showState = false }) {
     return (
       <EmptyState title={`No ${heading.toLowerCase()} throughput was measured`}>
         <p>
-          No grouped pipeline measurements are available for this window. This
-          is absence of evidence, not a zero-volume claim.
+          No grouped pipeline measurements are available for this window. This is absence of
+          evidence, not a zero-volume claim.
         </p>
       </EmptyState>
     );
@@ -287,9 +264,7 @@ function ThroughputTable({ caption, heading, rows, showState = false }) {
               <tr key={row.key}>
                 <th scope="row">
                   {row.label ?? <code>{row.key}</code>}
-                  {row.detail === null ? null : (
-                    <small className="muted"> {row.detail}</small>
-                  )}
+                  {row.detail === null ? null : <small className="muted"> {row.detail}</small>}
                 </th>
                 {showState ? (
                   <td>
@@ -311,29 +286,29 @@ function ThroughputTable({ caption, heading, rows, showState = false }) {
 }
 
 function ThroughputState({ state }) {
-  if (state === 'expected-empty') {
+  if (state === "expected-empty") {
     return <StatusPill tone="neutral">Expected absence</StatusPill>;
   }
-  if (state === 'unknown') {
+  if (state === "unknown") {
     return <StatusPill tone="warn">Unknown</StatusPill>;
   }
   return <StatusPill tone="success">Observed</StatusPill>;
 }
 
 function displayCount(value) {
-  return value === null ? 'Unknown' : value.toLocaleString('en-GB');
+  return value === null ? "Unknown" : value.toLocaleString("en-GB");
 }
 
 function displayRate(value) {
-  return value === null ? 'Unknown' : `${value.toFixed(1)}%`;
+  return value === null ? "Unknown" : `${value.toFixed(1)}%`;
 }
 
 function displayTimestamp(value) {
-  if (value === null) return 'Unknown';
-  return new Intl.DateTimeFormat('en-GB', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: 'UTC',
+  if (value === null) return "Unknown";
+  return new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
   }).format(new Date(value));
 }
 
@@ -382,7 +357,7 @@ function isTotals(value) {
     nullableCount(value.received) &&
     nullableCount(value.parsed) &&
     (value.parsedRate === null ||
-      (typeof value.parsedRate === 'number' &&
+      (typeof value.parsedRate === "number" &&
         Number.isFinite(value.parsedRate) &&
         value.parsedRate >= 0 &&
         value.parsedRate <= 100)) &&
@@ -434,13 +409,13 @@ function nullableCount(value) {
 }
 
 function nonEmptyString(value) {
-  return typeof value === 'string' && value.trim() !== '';
+  return typeof value === "string" && value.trim() !== "";
 }
 
 function validTimestamp(value) {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 
 function isObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

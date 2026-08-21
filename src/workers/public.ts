@@ -1,18 +1,18 @@
-import { createLogger, createOperationContext } from '../shared/logging';
+import { createLogger, createOperationContext } from "../shared/logging";
 import {
   TLSRPT_HTTPS_PATH,
   createTlsrptHttpHandler,
   type TlsrptHttpEnvironment,
-} from '../ingest/tlsrpt-http';
+} from "../ingest/tlsrpt-http";
 import {
   MTA_STS_POLICY_PATH,
   serveMtaStsPolicy,
   type MtaStsPolicyReadDatabase,
-} from '../mta-sts/serving';
+} from "../mta-sts/serving";
 
-export type { ReportType } from '../shared/types';
+export type { ReportType } from "../shared/types";
 
-const logger = createLogger('public');
+const logger = createLogger("public");
 
 interface PublicEnvironment extends TlsrptHttpEnvironment {
   readonly DB?: MtaStsPolicyReadDatabase;
@@ -24,9 +24,7 @@ export async function handlePublicRequest(
   request: Request,
   env?: PublicEnvironment,
 ): Promise<Response> {
-  const context = createOperationContext(
-    request.headers.get('x-correlation-id') ?? undefined,
-  );
+  const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
 
   if (url.pathname === TLSRPT_HTTPS_PATH) {
@@ -57,21 +55,21 @@ export async function handlePublicRequest(
       return new Response(null, { status: 503 });
     }
     const response = await serveMtaStsPolicy(request, database);
-    logger.info('request-received', context, {
-      outcome: response.ok ? 'accepted' : 'rejected',
+    logger.info("request-received", context, {
+      outcome: response.ok ? "accepted" : "rejected",
       httpStatus: response.status,
     });
-    response.headers.set('x-correlation-id', context.correlationId);
+    response.headers.set("x-correlation-id", context.correlationId);
     return response;
   }
 
-  logger.info('request-rejected', context, {
-    outcome: 'rejected',
+  logger.info("request-rejected", context, {
+    outcome: "rejected",
     httpStatus: 404,
   });
-  return new Response('Not found', {
+  return new Response("Not found", {
     status: 404,
-    headers: { 'x-correlation-id': context.correlationId },
+    headers: { "x-correlation-id": context.correlationId },
   });
 }
 

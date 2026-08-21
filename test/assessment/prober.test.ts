@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi } from "vitest";
 
 import {
   SMTP_PROBE_CONTRACT_VERSION,
@@ -9,57 +9,57 @@ import {
   runSmtpProbeCheck,
   type SmtpProbeRequestV1,
   type SmtpProbeResultV1,
-} from '../../src/assessment/prober';
+} from "../../src/assessment/prober";
 
-it('returns skipped without evaluating when no prober client is configured', async () => {
+it("returns skipped without evaluating when no prober client is configured", async () => {
   const evaluate = vi.fn();
 
   const finding = await runSmtpProbeCheck({
-    checkId: 'tls-live-starttls',
+    checkId: "tls-live-starttls",
     client: null,
     request: request(),
     evaluate,
   });
 
   expect(finding).toEqual({
-    checkId: 'tls-live-starttls',
-    status: 'skipped',
+    checkId: "tls-live-starttls",
+    status: "skipped",
     observed: null,
-    expected: 'A configured external SMTP port-25 prober',
-    detail: 'Live SMTP probing is not configured; this check was not run.',
+    expected: "A configured external SMTP port-25 prober",
+    detail: "Live SMTP probing is not configured; this check was not run.",
   });
   expect(evaluate).not.toHaveBeenCalled();
 });
 
-it('passes structured STARTTLS, certificate and TLSA evidence to a check', async () => {
+it("passes structured STARTTLS, certificate and TLSA evidence to a check", async () => {
   const result = probeResult();
   const evaluate = vi.fn(() =>
     Promise.resolve({
-      checkId: 'tls-live-starttls',
-      status: 'pass' as const,
+      checkId: "tls-live-starttls",
+      status: "pass" as const,
       observed: result.tls.cipher,
-      expected: 'A negotiated TLS session',
+      expected: "A negotiated TLS session",
       detail: null,
     }),
   );
 
   const finding = await runSmtpProbeCheck({
-    checkId: 'tls-live-starttls',
+    checkId: "tls-live-starttls",
     client: { probe: () => Promise.resolve(result) },
     request: request(),
     evaluate,
   });
 
-  expect(finding.status).toBe('pass');
+  expect(finding.status).toBe("pass");
   expect(evaluate).toHaveBeenCalledWith(result);
 });
 
-it('rejects TLSA match indexes outside the request record list', async () => {
+it("rejects TLSA match indexes outside the request record list", async () => {
   const result = probeResult();
 
   await expect(
     runSmtpProbeCheck({
-      checkId: 'tls-live-starttls',
+      checkId: "tls-live-starttls",
       client: {
         probe: () =>
           Promise.resolve({
@@ -70,22 +70,20 @@ it('rejects TLSA match indexes outside the request record list', async () => {
       request: request(),
       evaluate: () =>
         Promise.resolve({
-          checkId: 'tls-live-starttls',
-          status: 'pass',
+          checkId: "tls-live-starttls",
+          status: "pass",
           observed: null,
           expected: null,
           detail: null,
         }),
     }),
-  ).rejects.toThrow('SMTP probe result does not match its request');
+  ).rejects.toThrow("SMTP probe result does not match its request");
 });
 
-it('accepts only the frozen versioned port-25 request and result shapes', () => {
+it("accepts only the frozen versioned port-25 request and result shapes", () => {
   expect(isSmtpProbeRequestV1(request())).toBe(true);
   expect(isSmtpProbeResultV1(probeResult())).toBe(true);
-  expect(isSmtpProbeRequestV1({ ...request(), version: 'smtp-probe.v2' })).toBe(
-    false,
-  );
+  expect(isSmtpProbeRequestV1({ ...request(), version: "smtp-probe.v2" })).toBe(false);
   expect(
     isSmtpProbeRequestV1({
       ...request(),
@@ -100,21 +98,21 @@ it('accepts only the frozen versioned port-25 request and result shapes', () => 
   ).toBe(false);
 });
 
-it('rejects a TLSA SHA-256 association with the wrong digest length', () => {
+it("rejects a TLSA SHA-256 association with the wrong digest length", () => {
   expect(
     isSmtpProbeRequestV1({
       ...request(),
       tlsaRecords: [
         {
           ...request().tlsaRecords[0],
-          associationData: 'ab'.repeat(31),
+          associationData: "ab".repeat(31),
         },
       ],
     }),
   ).toBe(false);
 });
 
-it('rejects a TLSA SHA-512 association with the wrong digest length', () => {
+it("rejects a TLSA SHA-512 association with the wrong digest length", () => {
   expect(
     isSmtpProbeRequestV1({
       ...request(),
@@ -122,14 +120,14 @@ it('rejects a TLSA SHA-512 association with the wrong digest length', () => {
         {
           ...request().tlsaRecords[0],
           matchingType: 2,
-          associationData: 'ab'.repeat(63),
+          associationData: "ab".repeat(63),
         },
       ],
     }),
   ).toBe(false);
 });
 
-it('rejects a TLSA match when STARTTLS was not negotiated', () => {
+it("rejects a TLSA match when STARTTLS was not negotiated", () => {
   const result = probeResult();
 
   expect(
@@ -140,8 +138,8 @@ it('rejects a TLSA match when STARTTLS was not negotiated', () => {
         negotiated: false,
         replyCode: 454,
         failure: {
-          code: 'starttls-unavailable',
-          detail: 'Synthetic negotiation failure',
+          code: "starttls-unavailable",
+          detail: "Synthetic negotiation failure",
           retryable: true,
         },
       },
@@ -156,29 +154,29 @@ it('rejects a TLSA match when STARTTLS was not negotiated', () => {
   ).toBe(false);
 });
 
-it('exports fail-closed authentication and bounded anti-abuse controls', () => {
+it("exports fail-closed authentication and bounded anti-abuse controls", () => {
   expect(SMTP_PROBE_HTTP_CONTRACT).toMatchObject({
-    method: 'POST',
-    path: '/v1/smtp/probes',
-    requestContentType: 'application/json',
+    method: "POST",
+    path: "/v1/smtp/probes",
+    requestContentType: "application/json",
   });
   expect(SMTP_PROBE_SECURITY_CONTRACT).toMatchObject({
     authentication: {
       required: true,
-      failureMode: 'deny',
-      replayProtection: 'timestamp-and-nonce',
-      bodyIntegrity: 'required',
+      failureMode: "deny",
+      replayProtection: "timestamp-and-nonce",
+      bodyIntegrity: "required",
     },
     authorization: {
-      targetAllowlist: 'required',
-      failureMode: 'deny',
+      targetAllowlist: "required",
+      failureMode: "deny",
     },
     abusePrevention: {
       allowedPorts: [25],
-      privateAddressTargets: 'deny',
-      dnsRebindingProtection: 'resolve-and-pin',
-      openRelayTesting: 'forbidden',
-      arbitraryCommands: 'forbidden',
+      privateAddressTargets: "deny",
+      dnsRebindingProtection: "resolve-and-pin",
+      openRelayTesting: "forbidden",
+      arbitraryCommands: "forbidden",
     },
   });
 });
@@ -186,19 +184,19 @@ it('exports fail-closed authentication and bounded anti-abuse controls', () => {
 function request(): SmtpProbeRequestV1 {
   return {
     version: SMTP_PROBE_CONTRACT_VERSION,
-    requestId: '00000000-0000-4000-8000-000000000001',
+    requestId: "00000000-0000-4000-8000-000000000001",
     target: {
-      policyDomain: 'example.invalid',
-      mxHost: 'mx.example.invalid',
+      policyDomain: "example.invalid",
+      mxHost: "mx.example.invalid",
       port: 25,
     },
-    clientHelloName: 'probe.example.invalid',
+    clientHelloName: "probe.example.invalid",
     tlsaRecords: [
       {
         usage: 3,
         selector: 1,
         matchingType: 1,
-        associationData: 'ab'.repeat(32),
+        associationData: "ab".repeat(32),
       },
     ],
   };
@@ -209,9 +207,9 @@ function probeResult(): SmtpProbeResultV1 {
     version: SMTP_PROBE_CONTRACT_VERSION,
     requestId: request().requestId,
     target: request().target,
-    status: 'completed',
-    startedAt: '2026-08-18T03:00:00.000Z',
-    completedAt: '2026-08-18T03:00:01.000Z',
+    status: "completed",
+    startedAt: "2026-08-18T03:00:00.000Z",
+    completedAt: "2026-08-18T03:00:01.000Z",
     starttls: {
       advertised: true,
       negotiated: true,
@@ -219,25 +217,25 @@ function probeResult(): SmtpProbeResultV1 {
       failure: null,
     },
     tls: {
-      version: 'TLSv1.3',
-      cipher: 'TLS_SYNTHETIC_WITH_EXAMPLE',
+      version: "TLSv1.3",
+      cipher: "TLS_SYNTHETIC_WITH_EXAMPLE",
       peerNameMatched: true,
       peerCertificates: [
         {
           position: 0,
-          subject: 'CN=mx.example.invalid',
-          issuer: 'CN=Synthetic Issuer',
-          serialNumber: '01',
-          notBefore: '2026-08-01T00:00:00.000Z',
-          notAfter: '2026-09-18T00:00:00.000Z',
-          sha256Fingerprint: 'cd'.repeat(32),
-          spkiSha256: 'ef'.repeat(32),
+          subject: "CN=mx.example.invalid",
+          issuer: "CN=Synthetic Issuer",
+          serialNumber: "01",
+          notBefore: "2026-08-01T00:00:00.000Z",
+          notAfter: "2026-09-18T00:00:00.000Z",
+          sha256Fingerprint: "cd".repeat(32),
+          spkiSha256: "ef".repeat(32),
         },
       ],
-      leafExpiresAt: '2026-09-18T00:00:00.000Z',
+      leafExpiresAt: "2026-09-18T00:00:00.000Z",
     },
     tlsa: {
-      status: 'matched',
+      status: "matched",
       dnssecValidated: true,
       matchedRecordIndexes: [0],
       detail: null,

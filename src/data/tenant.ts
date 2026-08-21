@@ -1,6 +1,6 @@
-import type { MonitoredDomainRow, ReportRow, SourceRow } from '../shared/types';
+import type { MonitoredDomainRow, ReportRow, SourceRow } from "../shared/types";
 
-export const DEFAULT_TENANT_ID = 'default';
+export const DEFAULT_TENANT_ID = "default";
 const MAX_PAGE_SIZE = 100;
 
 export interface TenantStatement {
@@ -18,10 +18,7 @@ export interface TenantDatabase {
 export interface TenantDataAccess {
   readonly tenantId: string;
   findMonitoredDomain(domain: string): Promise<MonitoredDomainRow | null>;
-  listReportsForPolicyDomain(
-    policyDomain: string,
-    limit: number,
-  ): Promise<ReportRow[]>;
+  listReportsForPolicyDomain(policyDomain: string, limit: number): Promise<ReportRow[]>;
   findReport(id: number): Promise<ReportRow | null>;
   listSources(limit: number): Promise<SourceRow[]>;
 }
@@ -36,18 +33,12 @@ export function resolveDefaultTenantId(configuredTenantId?: string): string {
 
 export function assertTenantScopedSql(sql: string): void {
   const statement = sql.trim();
-  const insertColumns = /^INSERT\s+INTO\s+\w+\s*\(([^)]*)\)/i.exec(
-    statement,
-  )?.[1];
-  const hasTenantInsertColumn = /\btenant_id\b/i.test(insertColumns ?? '');
-  const hasTenantPredicate = /\bWHERE\b[\s\S]*\btenant_id\s*=\s*\?/i.test(
-    statement,
-  );
+  const insertColumns = /^INSERT\s+INTO\s+\w+\s*\(([^)]*)\)/i.exec(statement)?.[1];
+  const hasTenantInsertColumn = /\btenant_id\b/i.test(insertColumns ?? "");
+  const hasTenantPredicate = /\bWHERE\b[\s\S]*\btenant_id\s*=\s*\?/i.test(statement);
 
   if (!hasTenantInsertColumn && !hasTenantPredicate) {
-    throw new Error(
-      'Tenant-scoped data access requires a tenant_id predicate or insert column.',
-    );
+    throw new Error("Tenant-scoped data access requires a tenant_id predicate or insert column.");
   }
 }
 
@@ -55,7 +46,7 @@ function requiredTenantId(tenantId: string): string {
   const normalizedTenantId = tenantId.trim();
 
   if (normalizedTenantId.length === 0) {
-    throw new Error('tenant_id must not be empty.');
+    throw new Error("tenant_id must not be empty.");
   }
 
   return normalizedTenantId;
@@ -63,7 +54,7 @@ function requiredTenantId(tenantId: string): string {
 
 function requiredPageSize(limit: number): number {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
-    throw new Error('page size must be an integer between 1 and 100.');
+    throw new Error("page size must be an integer between 1 and 100.");
   }
 
   return limit;

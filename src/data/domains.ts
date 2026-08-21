@@ -1,10 +1,6 @@
-import {
-  prepareTenantScoped,
-  type TenantDatabase,
-  type TenantStatement,
-} from './tenant';
-import type { IngestMode } from '../ingest/addressing';
-import type { MonitoredDomainRow } from '../shared/types';
+import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
+import type { IngestMode } from "../ingest/addressing";
+import type { MonitoredDomainRow } from "../shared/types";
 
 export type DomainDatabase = TenantDatabase;
 
@@ -32,15 +28,10 @@ export interface MonitoredDomainStore {
   ): Promise<boolean>;
   remove(tenantId: string, domain: string): Promise<boolean>;
   retainedCounts(tenantId: string, domain: string): Promise<RetainedCounts>;
-  observedMessageCount?(
-    tenantId: string,
-    domain: string,
-  ): Promise<number | null>;
+  observedMessageCount?(tenantId: string, domain: string): Promise<number | null>;
 }
 
-export function createD1MonitoredDomainStore(
-  database: DomainDatabase,
-): MonitoredDomainStore {
+export function createD1MonitoredDomainStore(database: DomainDatabase): MonitoredDomainStore {
   return {
     async list(tenantId) {
       const result = await prepareTenantScoped(
@@ -56,7 +47,7 @@ export function createD1MonitoredDomainStore(
       ).all();
       const rows = result.results as MonitoredDomainRow[];
       if (rows.some((item) => item.tenant_id !== tenantId)) {
-        throw new Error('monitored_domain read returned a foreign tenant row');
+        throw new Error("monitored_domain read returned a foreign tenant row");
       }
       return rows;
     },
@@ -74,7 +65,7 @@ export function createD1MonitoredDomainStore(
         [domain],
       ).first()) as MonitoredDomainRow | null;
       if (row !== null && row.tenant_id !== tenantId) {
-        throw new Error('monitored_domain read returned a foreign tenant row');
+        throw new Error("monitored_domain read returned a foreign tenant row");
       }
       return row;
     },
@@ -91,26 +82,12 @@ export function createD1MonitoredDomainStore(
           `,
           [domain, addedAt, ingestMode, reportToken],
         ),
-        ingestAddressUpsert(
-          database,
-          tenantId,
-          domain,
-          ingestMode,
-          reportToken,
-          'active',
-          addedAt,
-        ),
+        ingestAddressUpsert(database, tenantId, domain, ingestMode, reportToken, "active", addedAt),
       ];
       await atomicBatch(database, statements);
     },
 
-    async update(
-      tenantId,
-      domain,
-      ingestMode,
-      isActive,
-      intentionallyNonSending,
-    ) {
+    async update(tenantId, domain, ingestMode, isActive, intentionallyNonSending) {
       const updatedAt = new Date().toISOString();
       const statements = [
         prepareTenantScoped(
@@ -223,26 +200,24 @@ export function createD1MonitoredDomainStore(
         [domain],
       ).first()) as { message_count?: number | null } | null;
       const count = row?.message_count;
-      return typeof count === 'number' && Number.isSafeInteger(count)
-        ? count
-        : null;
+      return typeof count === "number" && Number.isSafeInteger(count) ? count : null;
     },
   };
 }
 
-type IngestAddressState = 'active' | 'inactive' | 'removed';
+type IngestAddressState = "active" | "inactive" | "removed";
 
 function ingestAddressIdentity(
   domain: string,
   ingestMode: IngestMode,
   reportToken: string,
 ): {
-  readonly kind: 'central-token' | 'per-zone-domain';
+  readonly kind: "central-token" | "per-zone-domain";
   readonly key: string;
 } {
-  return ingestMode === 'central'
-    ? { kind: 'central-token', key: reportToken }
-    : { kind: 'per-zone-domain', key: domain };
+  return ingestMode === "central"
+    ? { kind: "central-token", key: reportToken }
+    : { kind: "per-zone-domain", key: domain };
 }
 
 function ingestAddressUpsert(
@@ -266,15 +241,7 @@ function ingestAddressUpsert(
      DO UPDATE SET ingest_mode = excluded.ingest_mode,
                    state = excluded.state,
                    updated_at = excluded.updated_at`,
-    [
-      domain,
-      ingestMode,
-      address.kind,
-      address.key,
-      state,
-      updatedAt,
-      updatedAt,
-    ],
+    [domain, ingestMode, address.kind, address.key, state, updatedAt, updatedAt],
   );
 }
 
@@ -283,22 +250,20 @@ function atomicBatch(
   statements: readonly TenantStatement[],
 ): Promise<readonly unknown[]> {
   if (database.batch === undefined) {
-    throw new Error(
-      'Monitored-domain mutation requires atomic D1 batch support.',
-    );
+    throw new Error("Monitored-domain mutation requires atomic D1 batch support.");
   }
   return database.batch(statements);
 }
 
 function batchChanges(result: unknown): number {
   if (
-    typeof result !== 'object' ||
+    typeof result !== "object" ||
     result === null ||
-    !('meta' in result) ||
-    typeof result.meta !== 'object' ||
+    !("meta" in result) ||
+    typeof result.meta !== "object" ||
     result.meta === null ||
-    !('changes' in result.meta) ||
-    typeof result.meta.changes !== 'number'
+    !("changes" in result.meta) ||
+    typeof result.meta.changes !== "number"
   ) {
     return 0;
   }

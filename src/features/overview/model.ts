@@ -1,7 +1,6 @@
-import type { AlertSeverity } from '../../shared/types';
+import type { AlertSeverity } from "../../shared/types";
 
-export type DomainVerificationStatus =
-  'verified' | 'incomplete' | 'unverifiable';
+export type DomainVerificationStatus = "verified" | "incomplete" | "unverifiable";
 
 export interface OverviewDomainHealth {
   readonly status: DomainVerificationStatus;
@@ -40,7 +39,7 @@ export interface OverviewAssessmentActivityInput {
   readonly policyDomain: string;
   readonly score: number | null;
   readonly grade: string | null;
-  readonly outcome: 'complete' | 'partial' | 'failed' | 'unknown';
+  readonly outcome: "complete" | "partial" | "failed" | "unknown";
   readonly finishedAt: string | null;
 }
 
@@ -52,13 +51,12 @@ export interface OverviewInput {
   readonly assessments: readonly OverviewAssessmentActivityInput[];
 }
 
-export type OverviewAttentionState =
-  'action-needed' | 'could-not-check' | 'stale' | 'unchecked';
+export type OverviewAttentionState = "action-needed" | "could-not-check" | "stale" | "unchecked";
 
 export interface OverviewAttentionItem {
   readonly policyDomain: string;
   readonly state: OverviewAttentionState;
-  readonly status: DomainVerificationStatus | 'unchecked';
+  readonly status: DomainVerificationStatus | "unchecked";
   readonly stale: boolean;
   readonly observedAt: string | null;
   readonly actionNeededCount: number;
@@ -68,12 +66,12 @@ export interface OverviewAttentionItem {
 
 export interface OverviewActivityItem {
   readonly id: string;
-  readonly kind: 'alert' | 'assessment';
+  readonly kind: "alert" | "assessment";
   readonly title: string;
   readonly detail: string;
   readonly occurredAt: string;
   readonly href: string;
-  readonly tone: 'critical' | 'warn' | 'info' | 'neutral';
+  readonly tone: "critical" | "warn" | "info" | "neutral";
 }
 
 export interface OverviewModel {

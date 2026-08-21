@@ -1,9 +1,11 @@
-import type { SourceClassification } from './model';
+import type { SourceClassification } from "./model";
 
-export type SenderOnboardingState =
-  'detected' | 'needs-investigation' | 'resolved';
+export type SenderOnboardingState = "detected" | "needs-investigation" | "resolved";
 export type SenderResolution =
-  'authorised' | 'rejected' | 'marked-forwarder' | 'needs-investigation';
+  | "authorised"
+  | "rejected"
+  | "marked-forwarder"
+  | "needs-investigation";
 
 export interface SenderOnboardingEntry {
   readonly sourceIp: string;
@@ -25,7 +27,7 @@ export interface SenderOnboardingEntry {
   readonly dnsChange?: SenderDnsChange;
 }
 
-export type SenderAuthenticationStatus = 'pass' | 'fail' | 'unknown';
+export type SenderAuthenticationStatus = "pass" | "fail" | "unknown";
 
 export interface SenderOnboardingDomainEvidence {
   readonly domain: string;
@@ -45,66 +47,66 @@ export interface DurableSenderOnboardingEntry extends SenderOnboardingEntry {
 }
 
 export interface SenderDnsChange {
-  readonly recordType: 'TXT';
-  readonly recordName: '@';
+  readonly recordType: "TXT";
+  readonly recordName: "@";
   readonly instruction: string;
 }
 
 export type SenderOnboardingResolution =
-  | { readonly kind: 'authorise'; readonly spfInclude: string | null }
-  | { readonly kind: 'reject' }
-  | { readonly kind: 'mark-forwarder' }
-  | { readonly kind: 'needs-investigation' };
+  | { readonly kind: "authorise"; readonly spfInclude: string | null }
+  | { readonly kind: "reject" }
+  | { readonly kind: "mark-forwarder" }
+  | { readonly kind: "needs-investigation" };
 
 /** A pure projection; persistence and queue delivery belong to the API layer. */
 export function resolveSenderOnboarding(
   entry: SenderOnboardingEntry,
   resolution: SenderOnboardingResolution,
 ): SenderOnboardingEntry {
-  if (resolution.kind === 'needs-investigation') {
+  if (resolution.kind === "needs-investigation") {
     return Object.freeze({
       ...entry,
-      state: 'needs-investigation',
-      resolution: 'needs-investigation',
+      state: "needs-investigation",
+      resolution: "needs-investigation",
     });
   }
-  if (resolution.kind === 'authorise') {
+  if (resolution.kind === "authorise") {
     return Object.freeze({
       ...entry,
-      state: 'resolved',
-      resolution: 'authorised',
-      classification: 'authorised-sender',
+      state: "resolved",
+      resolution: "authorised",
+      classification: "authorised-sender",
       ...(resolution.spfInclude === null
         ? {}
         : {
             dnsChange: Object.freeze({
-              recordType: 'TXT' as const,
-              recordName: '@' as const,
+              recordType: "TXT" as const,
+              recordName: "@" as const,
               instruction: `Add include:${resolution.spfInclude} to the existing SPF record; do not replace other authorised mechanisms.`,
             }),
           }),
     });
   }
-  if (resolution.kind === 'mark-forwarder') {
+  if (resolution.kind === "mark-forwarder") {
     return Object.freeze({
       ...entry,
-      state: 'resolved',
-      resolution: 'marked-forwarder',
-      classification: 'forwarder',
+      state: "resolved",
+      resolution: "marked-forwarder",
+      classification: "forwarder",
     });
   }
   return Object.freeze({
     ...entry,
-    state: 'resolved',
-    resolution: 'rejected',
-    classification: 'unknown',
+    state: "resolved",
+    resolution: "rejected",
+    classification: "unknown",
   });
 }
 
 export interface SenderInventorySource {
   readonly sourceIp: string;
   readonly classification: SourceClassification;
-  readonly authentication: 'pass' | 'fail' | 'unknown';
+  readonly authentication: "pass" | "fail" | "unknown";
   readonly messageCount: number;
   readonly periodsObserved: number;
 }
@@ -135,27 +137,18 @@ const MINIMUM_ENFORCEMENT_OBSERVATION_DAYS = 30;
  * Completeness is a time-bounded evidence statement, never a pass-rate claim:
  * rare senders can remain absent even across a long observation window.
  */
-export function buildSenderInventory(
-  input: SenderInventoryInput,
-): SenderInventory {
+export function buildSenderInventory(input: SenderInventoryInput): SenderInventory {
   const observationDays = wholeDays(input.observedSince, input.observedUntil);
   const knownGood = input.sources.filter(
-    (source) =>
-      source.classification === 'authorised-sender' &&
-      source.authentication === 'pass',
+    (source) => source.classification === "authorised-sender" && source.authentication === "pass",
   );
-  const unidentified = input.sources.filter(
-    (source) => source.classification === 'unknown',
-  );
-  const unauthenticated = input.sources.filter(
-    (source) => source.authentication !== 'pass',
-  );
+  const unidentified = input.sources.filter((source) => source.classification === "unknown");
+  const unauthenticated = input.sources.filter((source) => source.authentication !== "pass");
   const lowFrequencyRisk = input.sources.filter(
     (source) => source.periodsObserved <= 1 || source.messageCount <= 1,
   );
   const hasObservedSources = input.sources.length > 0;
-  const hasAdequateObservation =
-    observationDays >= MINIMUM_ENFORCEMENT_OBSERVATION_DAYS;
+  const hasAdequateObservation = observationDays >= MINIMUM_ENFORCEMENT_OBSERVATION_DAYS;
   const suitableForEnforcement =
     hasObservedSources &&
     hasAdequateObservation &&
@@ -198,30 +191,26 @@ function readinessBasis(
     return `Observed for ${String(observationDays)} days; the ${String(MINIMUM_ENFORCEMENT_OBSERVATION_DAYS)}-day minimum observation window has not been met.`;
   }
   const blockingCohorts = [
-    cohort(unidentifiedCount, 'unidentified'),
-    cohort(unauthenticatedCount, 'unauthenticated'),
-    cohort(lowFrequencyCount, 'low-frequency'),
+    cohort(unidentifiedCount, "unidentified"),
+    cohort(unauthenticatedCount, "unauthenticated"),
+    cohort(lowFrequencyCount, "low-frequency"),
   ].filter((value): value is string => value !== null);
   if (blockingCohorts.length > 0) {
-    return `Observed for ${String(observationDays)} days; blocking cohorts: ${blockingCohorts.join(', ')}.`;
+    return `Observed for ${String(observationDays)} days; blocking cohorts: ${blockingCohorts.join(", ")}.`;
   }
   return `Observed for ${String(observationDays)} days; this is not a census, and low-frequency senders can be absent from the window.`;
 }
 
 function cohort(count: number, name: string): string | null {
   if (count === 0) return null;
-  return `${String(count)} ${name} ${count === 1 ? 'source' : 'sources'}`;
+  return `${String(count)} ${name} ${count === 1 ? "source" : "sources"}`;
 }
 
 function wholeDays(start: string, end: string): number {
   const startTime = Date.parse(start);
   const endTime = Date.parse(end);
-  if (
-    !Number.isFinite(startTime) ||
-    !Number.isFinite(endTime) ||
-    endTime < startTime
-  ) {
-    throw new Error('Inventory observation window is invalid.');
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || endTime < startTime) {
+    throw new Error("Inventory observation window is invalid.");
   }
   return Math.floor((endTime - startTime) / 86_400_000);
 }

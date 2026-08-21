@@ -1,57 +1,54 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from "@playwright/test";
 
-import { navigateToAppReadyState } from './app-ready.mjs';
-import { readHarnessEnvironment } from './harness-environment.mjs';
+import { navigateToAppReadyState } from "./app-ready.mjs";
+import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const narrowViewport = { width: 390, height: 844 };
 
-test.describe('authenticated product surfaces on a narrow viewport', () => {
+test.describe("authenticated product surfaces on a narrow viewport", () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize(narrowViewport);
   });
 
-  test('keeps each completed screen visible without horizontal page overflow', async ({
-    page,
-  }) => {
+  test("keeps each completed screen visible without horizontal page overflow", async ({ page }) => {
     const policyDomain = await firstMonitoredDomain(page);
     const surfaces = [
-      { path: '/', screen: 'overview', heading: 'Overview' },
-      { path: '/domains', screen: 'domains', heading: 'Monitored domains' },
+      { path: "/", screen: "overview", heading: "Overview" },
+      { path: "/domains", screen: "domains", heading: "Monitored domains" },
       {
         path: `/reports?policyDomain=${encodeURIComponent(policyDomain)}`,
-        screen: 'reports',
-        heading: 'Reports',
+        screen: "reports",
+        heading: "Reports",
       },
       {
         path: `/assessments?policyDomain=${encodeURIComponent(policyDomain)}`,
-        screen: 'assessments',
+        screen: "assessments",
         heading: policyDomain,
       },
       {
-        path: '/sources',
-        screen: 'sources',
-        heading: 'Sources by network',
+        path: "/sources",
+        screen: "sources",
+        heading: "Sources by network",
       },
       {
         path: `/tls?policyDomain=${encodeURIComponent(policyDomain)}`,
-        screen: 'tls',
-        heading:
-          /^(Reported TLS delivery|No TLS delivery reports were received in this range)$/u,
+        screen: "tls",
+        heading: /^(Reported TLS delivery|No TLS delivery reports were received in this range)$/u,
       },
       {
-        path: '/alerts',
-        screen: 'alerts',
-        heading: 'Alerts & notifications',
+        path: "/alerts",
+        screen: "alerts",
+        heading: "Alerts & notifications",
       },
       {
-        path: '/rollout',
-        screen: 'rollout',
-        heading: 'Rollout & enforcement',
+        path: "/rollout",
+        screen: "rollout",
+        heading: "Rollout & enforcement",
       },
       {
-        path: '/diagnostics',
-        screen: 'diagnostics',
-        heading: 'Diagnostics',
+        path: "/diagnostics",
+        screen: "diagnostics",
+        heading: "Diagnostics",
       },
     ];
 
@@ -63,19 +60,19 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
       const screen = page.locator(`[data-screen="${surface.screen}"]`);
       await expect(screen).toBeVisible();
       await expect(
-        (surface.screen === 'domains'
-          ? screen.locator('.page-heading')
-          : screen
-        ).getByRole('heading', { name: surface.heading, exact: true }),
+        (surface.screen === "domains" ? screen.locator(".page-heading") : screen).getByRole(
+          "heading",
+          { name: surface.heading, exact: true },
+        ),
       ).toBeVisible();
       await expectNoHorizontalPageOverflow(page);
     }
   });
 
-  test('keeps source inventory scale visible for in-page and standalone drilldowns', async ({
+  test("keeps source inventory scale visible for in-page and standalone drilldowns", async ({
     page,
   }) => {
-    await navigateToAppReadyState(page, '/sources');
+    await navigateToAppReadyState(page, "/sources");
     const inventory = page.locator('[data-screen="sources"]');
     const sourceRows = inventory.locator('[role="listitem"]');
     const sourceLinks = inventory.locator('a[href^="/sources/"]');
@@ -90,7 +87,7 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
     expect(await sourceLinks.count()).toBe(rowCount);
 
     const firstSource = sourceLinks.first();
-    const standaloneHref = await firstSource.getAttribute('href');
+    const standaloneHref = await firstSource.getAttribute("href");
     expect(standaloneHref).toMatch(/^\/sources\/[^/]+$/u);
 
     const allowsModifiedClick = await firstSource.evaluate((element) => {
@@ -100,10 +97,10 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
         applicationPreventedDefault = event.defaultPrevented;
         event.preventDefault();
       };
-      globalThis.document.addEventListener('click', suppressNavigation, {
+      globalThis.document.addEventListener("click", suppressNavigation, {
         once: true,
       });
-      const event = new globalThis.MouseEvent('click', {
+      const event = new globalThis.MouseEvent("click", {
         bubbles: true,
         cancelable: true,
         ctrlKey: true,
@@ -117,70 +114,61 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
     await expect(page).toHaveURL(/\/sources$/u);
     await expect(inventory).toBeVisible();
     await expect(sourceRows).toHaveCount(rowCount);
-    await expect(
-      page.locator('#source-drilldown [data-embedded-source="true"]'),
-    ).toBeVisible();
+    await expect(page.locator('#source-drilldown [data-embedded-source="true"]')).toBeVisible();
     await expectNoHorizontalPageOverflow(page);
 
     if (standaloneHref === null) {
-      throw new Error(
-        'The source inventory did not provide a standalone link.',
-      );
+      throw new Error("The source inventory did not provide a standalone link.");
     }
     await navigateToAppReadyState(page, standaloneHref);
     await expect(page).toHaveURL(
-      (url) =>
-        url.pathname === standaloneHref && url.search === '' && url.hash === '',
+      (url) => url.pathname === standaloneHref && url.search === "" && url.hash === "",
     );
     await expect(page.locator('[data-embedded-source="false"]')).toBeVisible();
-    await expect(
-      page.getByRole('link', { name: 'Back to sources by network' }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to sources by network" })).toBeVisible();
   });
 
-  test('keeps visible keyboard focus through responsive navigation and alert controls', async ({
+  test("keeps visible keyboard focus through responsive navigation and alert controls", async ({
     page,
   }) => {
     await navigateToAppReadyState(page);
-    const navigationTrigger = page.getByRole('button', {
-      name: 'Open navigation',
+    const navigationTrigger = page.getByRole("button", {
+      name: "Open navigation",
     });
     await navigationTrigger.focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press("Enter");
 
-    const navigation = page.getByRole('navigation', {
-      name: 'Primary navigation',
+    const navigation = page.getByRole("navigation", {
+      name: "Primary navigation",
     });
     await expect(navigation).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Overview' })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(navigationTrigger).toBeFocused();
     await expectVisibleFocus(navigationTrigger);
 
-    await navigateToAppReadyState(page, '/alerts');
-    const rulesTab = page.getByRole('tab', { name: 'Rules' });
+    await navigateToAppReadyState(page, "/alerts");
+    const rulesTab = page.getByRole("tab", { name: "Rules" });
     await rulesTab.focus();
-    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press("ArrowRight");
 
-    const channelsTab = page.getByRole('tab', { name: 'Delivery channels' });
+    const channelsTab = page.getByRole("tab", { name: "Delivery channels" });
     await expect(channelsTab).toBeFocused();
-    await expect(channelsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(channelsTab).toHaveAttribute("aria-selected", "true");
     await expectVisibleFocus(channelsTab);
     await expect(
-      page.getByRole('heading', { name: 'Delivery channels', exact: true }),
+      page.getByRole("heading", { name: "Delivery channels", exact: true }),
     ).toBeVisible();
-    await expect(page.locator('form.add-channel-form')).toBeVisible();
-    await expect(page.getByLabel('Channel ID')).toBeVisible();
-    await expect(page.getByLabel('Kind')).toBeVisible();
-    await expect(page.getByLabel('Target')).toBeVisible();
+    await expect(page.locator("form.add-channel-form")).toBeVisible();
+    await expect(page.getByLabel("Channel ID")).toBeVisible();
+    await expect(page.getByLabel("Kind")).toBeVisible();
+    await expect(page.getByLabel("Target")).toBeVisible();
 
-    await page.keyboard.press('ArrowRight');
-    const historyTab = page.getByRole('tab', { name: 'Alert history' });
+    await page.keyboard.press("ArrowRight");
+    const historyTab = page.getByRole("tab", { name: "Alert history" });
     await expect(historyTab).toBeFocused();
-    await expect(historyTab).toHaveAttribute('aria-selected', 'true');
-    await expect(
-      page.getByRole('heading', { name: 'Alert history' }),
-    ).toBeVisible();
+    await expect(historyTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "Alert history" })).toBeVisible();
     await expectNoHorizontalPageOverflow(page);
   });
 });
@@ -188,29 +176,19 @@ test.describe('authenticated product surfaces on a narrow viewport', () => {
 /** @param {import('@playwright/test').Page} page */
 async function firstMonitoredDomain(page) {
   const environment = readHarnessEnvironment();
-  const response = await page.request.get('/api/v1/domains', {
-    headers: { accept: 'application/json', ...environment.accessHeaders },
+  const response = await page.request.get("/api/v1/domains", {
+    headers: { accept: "application/json", ...environment.accessHeaders },
   });
   expect(response.ok()).toBe(true);
 
   /** @type {unknown} */
   const body = await response.json();
-  if (
-    !isRecord(body) ||
-    !isRecord(body.data) ||
-    !Array.isArray(body.data.domains)
-  ) {
-    throw new Error('The live domain inventory response is malformed.');
+  if (!isRecord(body) || !isRecord(body.data) || !Array.isArray(body.data.domains)) {
+    throw new Error("The live domain inventory response is malformed.");
   }
   const first = body.data.domains[0];
-  if (
-    !isRecord(first) ||
-    typeof first.domain !== 'string' ||
-    first.domain === ''
-  ) {
-    throw new Error(
-      'The live tenant has no monitored domain for screen proof.',
-    );
+  if (!isRecord(first) || typeof first.domain !== "string" || first.domain === "") {
+    throw new Error("The live tenant has no monitored domain for screen proof.");
   }
   return first.domain;
 }
@@ -219,9 +197,7 @@ async function firstMonitoredDomain(page) {
 async function expectNoHorizontalPageOverflow(page) {
   expect(
     await page.evaluate(
-      () =>
-        globalThis.document.documentElement.scrollWidth <=
-        globalThis.innerWidth,
+      () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
     ),
   ).toBe(true);
 }
@@ -232,10 +208,7 @@ async function expectVisibleFocus(locator) {
   expect(
     await locator.evaluate((element) => {
       const style = globalThis.getComputedStyle(element);
-      return (
-        style.outlineStyle !== 'none' &&
-        Number.parseFloat(style.outlineWidth) > 0
-      );
+      return style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0;
     }),
   ).toBe(true);
 }
@@ -245,5 +218,5 @@ async function expectVisibleFocus(locator) {
  * @returns {value is Record<string, unknown>}
  */
 function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

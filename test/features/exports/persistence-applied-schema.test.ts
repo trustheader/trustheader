@@ -1,61 +1,54 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   createD1ScheduledExportRepository,
   type ExportPersistenceDatabase,
-} from '../../../src/features/exports/persistence';
-import type {
-  ExportArtifactDescriptor,
-  ExportSchedule,
-} from '../../../src/features/exports/types';
+} from "../../../src/features/exports/persistence";
+import type { ExportArtifactDescriptor, ExportSchedule } from "../../../src/features/exports/types";
 
-const repositoryRoot = join(import.meta.dirname, '..', '..', '..');
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = join(import.meta.dirname, "..", "..", "..");
+const migrationsDirectory = join(repositoryRoot, "migrations");
 const period = {
-  key: '2026-08-01T00:00:00.000Z/2026-08-02T00:00:00.000Z',
-  start: '2026-08-01T00:00:00.000Z',
-  end: '2026-08-02T00:00:00.000Z',
+  key: "2026-08-01T00:00:00.000Z/2026-08-02T00:00:00.000Z",
+  start: "2026-08-01T00:00:00.000Z",
+  end: "2026-08-02T00:00:00.000Z",
 } as const;
 
-describe('scheduled export persistence against the applied schema', () => {
-  it('isolates tenants, makes duplicate claims idempotent, and retries failures', async () => {
-    const database = new DatabaseSync(':memory:');
+describe("scheduled export persistence against the applied schema", () => {
+  it("isolates tenants, makes duplicate claims idempotent, and retries failures", async () => {
+    const database = new DatabaseSync(":memory:");
     const archive = memoryArchive();
     try {
       applyMigrations(database);
-      insertTenant(database, 'tenant-b');
-      const repository = createD1ScheduledExportRepository(
-        sqliteDatabase(database),
-        archive,
-        { claimTimeoutMs: 60_000 },
-      );
-      await repository.createSchedule('default', schedule('default'));
-      await repository.createSchedule('tenant-b', schedule('tenant-b'));
+      insertTenant(database, "tenant-b");
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive, {
+        claimTimeoutMs: 60_000,
+      });
+      await repository.createSchedule("default", schedule("default"));
+      await repository.createSchedule("tenant-b", schedule("tenant-b"));
 
-      await expect(repository.listSchedules('default')).resolves.toHaveLength(
-        1,
-      );
+      await expect(repository.listSchedules("default")).resolves.toHaveLength(1);
       await expect(
-        repository.claimPeriod('default', 'schedule-1', period.key, period.end),
+        repository.claimPeriod("default", "schedule-1", period.key, period.end),
       ).resolves.toEqual({
-        state: 'claimed',
+        state: "claimed",
       });
       await expect(
-        repository.claimPeriod('default', 'schedule-1', period.key, period.end),
+        repository.claimPeriod("default", "schedule-1", period.key, period.end),
       ).resolves.toEqual({
-        state: 'already-running',
+        state: "already-running",
       });
 
       await repository.failPeriod(
-        'default',
-        'schedule-1',
+        "default",
+        "schedule-1",
         period.key,
         period.end,
-        'generation failed',
+        "generation failed",
       );
       expect(
         database
@@ -66,83 +59,62 @@ describe('scheduled export persistence against the applied schema', () => {
           )
           .get(),
       ).toMatchObject({
-        state: 'failed',
+        state: "failed",
         completed_at: null,
         failed_at: period.end,
-        failure_detail: 'generation failed',
+        failure_detail: "generation failed",
       });
       await expect(
-        repository.claimPeriod('default', 'schedule-1', period.key, period.end),
+        repository.claimPeriod("default", "schedule-1", period.key, period.end),
       ).resolves.toEqual({
-        state: 'claimed',
+        state: "claimed",
       });
-      await expect(
-        repository.listRuns('default', 'schedule-1'),
-      ).resolves.toEqual([
+      await expect(repository.listRuns("default", "schedule-1")).resolves.toEqual([
         expect.objectContaining({
-          tenantId: 'default',
-          scheduleId: 'schedule-1',
+          tenantId: "default",
+          scheduleId: "schedule-1",
           periodKey: period.key,
-          state: 'running',
+          state: "running",
           failedAt: null,
           failureDetail: null,
         }),
       ]);
 
       await expect(
-        repository.claimPeriod(
-          'tenant-b',
-          'schedule-1',
-          period.key,
-          period.end,
-        ),
-      ).resolves.toEqual({ state: 'claimed' });
-      await expect(repository.listSchedules('tenant-b')).resolves.toEqual([
-        expect.objectContaining({ tenantId: 'tenant-b' }),
+        repository.claimPeriod("tenant-b", "schedule-1", period.key, period.end),
+      ).resolves.toEqual({ state: "claimed" });
+      await expect(repository.listSchedules("tenant-b")).resolves.toEqual([
+        expect.objectContaining({ tenantId: "tenant-b" }),
       ]);
     } finally {
       database.close();
     }
   });
 
-  it('stores artifact metadata with its R2 key and readers consume the new tables', async () => {
-    const database = new DatabaseSync(':memory:');
+  it("stores artifact metadata with its R2 key and readers consume the new tables", async () => {
+    const database = new DatabaseSync(":memory:");
     const archive = memoryArchive();
     try {
       applyMigrations(database);
-      const repository = createD1ScheduledExportRepository(
-        sqliteDatabase(database),
-        archive,
-      );
-      await repository.createSchedule('default', schedule('default'));
-      await repository.claimPeriod(
-        'default',
-        'schedule-1',
-        period.key,
-        period.end,
-      );
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive);
+      await repository.createSchedule("default", schedule("default"));
+      await repository.claimPeriod("default", "schedule-1", period.key, period.end);
 
       const descriptor: ExportArtifactDescriptor = {
-        tenantId: 'default',
-        scheduleId: 'schedule-1',
+        tenantId: "default",
+        scheduleId: "schedule-1",
         periodKey: period.key,
-        kind: 'json',
-        filename: 'scheduled-data.json',
-        contentType: 'application/json; charset=utf-8',
+        kind: "json",
+        filename: "scheduled-data.json",
+        contentType: "application/json; charset=utf-8",
         createdAt: period.end,
       };
-      const artifact = await repository.put(
-        'default',
-        descriptor,
-        textStream('{}'),
-      );
+      const artifact = await repository.put("default", descriptor, textStream("{}"));
       const storedRow = database
-        .prepare(
-          'SELECT r2_key FROM export_artifact WHERE tenant_id = ? AND artifact_id = ?',
-        )
-        .get('default', artifact.artifactId);
-      if (storedRow === undefined || typeof storedRow.r2_key !== 'string') {
-        throw new Error('artifact key fixture was not stored');
+        .prepare("SELECT r2_key FROM export_artifact WHERE tenant_id = ? AND artifact_id = ?")
+        .get("default", artifact.artifactId);
+      if (storedRow === undefined || typeof storedRow.r2_key !== "string") {
+        throw new Error("artifact key fixture was not stored");
       }
       const storedKey = storedRow.r2_key;
       expect(storedKey).toBe(
@@ -150,38 +122,30 @@ describe('scheduled export persistence against the applied schema', () => {
       );
       expect(archive.has(storedKey)).toBe(true);
 
-      await repository.completePeriod(
-        'default',
-        'schedule-1',
-        period.key,
-        [artifact],
-        period.end,
-      );
+      await repository.completePeriod("default", "schedule-1", period.key, [artifact], period.end);
       await expect(
-        repository.claimPeriod('default', 'schedule-1', period.key, period.end),
-      ).resolves.toEqual({ state: 'already-completed' });
+        repository.claimPeriod("default", "schedule-1", period.key, period.end),
+      ).resolves.toEqual({ state: "already-completed" });
       if (repository.list === undefined) {
-        throw new Error('artifact list reader is not mounted');
+        throw new Error("artifact list reader is not mounted");
       }
-      await expect(repository.list('default', 'schedule-1')).resolves.toEqual([
-        artifact,
-      ]);
-      const downloaded = await repository.get('default', artifact.artifactId);
+      await expect(repository.list("default", "schedule-1")).resolves.toEqual([artifact]);
+      const downloaded = await repository.get("default", artifact.artifactId);
       if (downloaded === null) {
-        throw new Error('artifact body was not readable');
+        throw new Error("artifact body was not readable");
       }
       expect(downloaded.body).not.toBeNull();
-      await expect(new Response(downloaded.body).text()).resolves.toBe('{}');
+      await expect(new Response(downloaded.body).text()).resolves.toBe("{}");
 
       if (repository.recordDeliveryFailure === undefined) {
-        throw new Error('delivery failure recorder is not mounted');
+        throw new Error("delivery failure recorder is not mounted");
       }
       await repository.recordDeliveryFailure(
-        'default',
-        'schedule-1',
+        "default",
+        "schedule-1",
         period.key,
         period.end,
-        'Email recipient is not permitted by the send binding.',
+        "Email recipient is not permitted by the send binding.",
       );
       const storedDelivery: unknown = database
         .prepare(
@@ -190,7 +154,7 @@ describe('scheduled export persistence against the applied schema', () => {
         )
         .get();
       expect(storedDelivery).toMatchObject({
-        state: 'completed',
+        state: "completed",
         failure_detail: `${period.end}: Email recipient is not permitted by the send binding.`,
       });
     } finally {
@@ -201,11 +165,11 @@ describe('scheduled export persistence against the applied schema', () => {
 
 function schedule(tenantId: string): ExportSchedule {
   return {
-    scheduleId: 'schedule-1',
+    scheduleId: "schedule-1",
     tenantId,
-    scope: { kind: 'all-domains' },
-    cadence: { unit: 'day', interval: 1, atUtc: '00:00' },
-    anchorAt: '2026-08-01T00:00:00Z',
+    scope: { kind: "all-domains" },
+    cadence: { unit: "day", interval: 1, atUtc: "00:00" },
+    anchorAt: "2026-08-01T00:00:00Z",
     enabled: true,
     lastCompletedPeriodEnd: null,
     emailChannelId: null,
@@ -214,46 +178,39 @@ function schedule(tenantId: string): ExportSchedule {
 
 function applyMigrations(database: DatabaseSync): void {
   for (const migration of readdirSync(migrationsDirectory)
-    .filter(
-      (name) => name.endsWith('.sql') && name <= '0022_scheduled_exports.sql',
-    )
+    .filter((name) => name.endsWith(".sql") && name <= "0022_scheduled_exports.sql")
     .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), 'utf8'));
+    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
   }
 }
 
 function insertTenant(database: DatabaseSync, tenantId: string): void {
   database
-    .prepare(
-      'INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)',
-    )
-    .run(tenantId, tenantId, '2026-08-01T00:00:00.000Z');
+    .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+    .run(tenantId, tenantId, "2026-08-01T00:00:00.000Z");
 }
 
 function sqliteDatabase(database: DatabaseSync): ExportPersistenceDatabase {
   return {
     all(query) {
-      return Promise.resolve(
-        database.prepare(query.sql).all(...(query.params as SQLInputValue[])),
-      );
+      return Promise.resolve(database.prepare(query.sql).all(...(query.params as SQLInputValue[])));
     },
     first(query) {
       return Promise.resolve(
-        database.prepare(query.sql).get(...(query.params as SQLInputValue[])) ??
-          null,
+        database.prepare(query.sql).get(...(query.params as SQLInputValue[])) ?? null,
       );
     },
     async batch(queries) {
       await Promise.resolve();
-      database.exec('BEGIN');
+      database.exec("BEGIN");
       try {
         const results = queries.map((query) =>
           database.prepare(query.sql).all(...(query.params as SQLInputValue[])),
         );
-        database.exec('COMMIT');
+        database.exec("COMMIT");
         return results;
       } catch (error) {
-        database.exec('ROLLBACK');
+        database.exec("ROLLBACK");
         throw error;
       }
     },
@@ -276,9 +233,9 @@ function memoryArchive(): R2Bucket & { has(key: string): boolean } {
         body: new Response(value).body,
       } as R2ObjectBody);
     },
-    createMultipartUpload: () => Promise.reject(new Error('not used')),
+    createMultipartUpload: () => Promise.reject(new Error("not used")),
     resumeMultipartUpload: () => {
-      throw new Error('not used');
+      throw new Error("not used");
     },
     delete: () => Promise.resolve(undefined),
     list: () =>

@@ -2,13 +2,13 @@ import {
   parseDmarcRecord,
   type DmarcPolicy,
   type ParsedDmarcRecord,
-} from '../../assessment/checks/dmarc/record';
+} from "../../assessment/checks/dmarc/record";
 import {
   buildSenderInventory,
   type SenderInventory,
   type SenderInventoryInput,
   type SenderInventorySource,
-} from '../sources/onboarding';
+} from "../sources/onboarding";
 import {
   DEFAULT_STALLED_STAGE_DAYS,
   ENFORCEMENT_OBSERVATION_DAYS,
@@ -30,7 +30,7 @@ import {
   type RolloutSenderRemediationEvidence,
   type RolloutStage,
   type RolloutStageMechanism,
-} from './types';
+} from "./types";
 
 interface NormalizedReportObservation {
   readonly sourceIp: string;
@@ -66,39 +66,27 @@ interface MutableBlockerSource {
  * no storage or DNS side effects; policy mutation belongs to the configured
  * delegated-DNS seam, and otherwise the returned record is advisory.
  */
-export function projectRollout(
-  input: RolloutProjectionInput,
-): RolloutAssessment {
+export function projectRollout(input: RolloutProjectionInput): RolloutAssessment {
   const policyDomain = requiredDomain(input.policyDomain);
   const inventory = normalizeInventory(input.inventory, policyDomain);
   const policy = normalizePolicyObservation(input.currentPolicy);
   const history = normalizePolicyHistory(input.policyHistory ?? [], policy);
-  const now = canonicalTimestamp(input.now ?? new Date().toISOString(), 'now');
+  const now = canonicalTimestamp(input.now ?? new Date().toISOString(), "now");
   const stalledAfterDays = validStalledAfterDays(input.stalledAfterDays);
   const observationWindow = projectObservationWindow(
     inventory,
     input.inventory,
     input.observationWindow,
   );
-  const hasObservedSources = inventoryHasObservedSources(
-    inventory,
-    input.inventory,
-  );
+  const hasObservedSources = inventoryHasObservedSources(inventory, input.inventory);
   const reportRows = input.reportObservations.map(normalizeReportObservation);
   const impacts = Object.freeze([
-    projectPolicyImpact('quarantine', reportRows),
-    projectPolicyImpact('reject', reportRows),
+    projectPolicyImpact("quarantine", reportRows),
+    projectPolicyImpact("reject", reportRows),
   ]);
 
-  const stageComputation = projectCurrentStage(
-    policy,
-    history,
-    now,
-    stalledAfterDays,
-  );
-  const remediationEvidence = normalizedRemediationEvidence(
-    input.remediationEvidence ?? [],
-  );
+  const stageComputation = projectCurrentStage(policy, history, now, stalledAfterDays);
+  const remediationEvidence = normalizedRemediationEvidence(input.remediationEvidence ?? []);
   const blockers = buildBlockers(
     inventory,
     hasObservedSources,
@@ -109,24 +97,10 @@ export function projectRollout(
     stalledAfterDays,
     remediationEvidence,
   );
-  const senderRemediations = projectSenderRemediations(
-    blockers,
-    reportRows,
-    remediationEvidence,
-  );
-  const nextStep = projectNextStep(
-    policy.parsed,
-    stageComputation.stage,
-    policyDomain,
-  );
-  const nextAction = nextStep
-    ? projectNextAction(nextStep, input.delegation, blockers)
-    : null;
-  const recommendation = recommendationFor(
-    stageComputation.stage,
-    nextStep,
-    blockers,
-  );
+  const senderRemediations = projectSenderRemediations(blockers, reportRows, remediationEvidence);
+  const nextStep = projectNextStep(policy.parsed, stageComputation.stage, policyDomain);
+  const nextAction = nextStep ? projectNextAction(nextStep, input.delegation, blockers) : null;
+  const recommendation = recommendationFor(stageComputation.stage, nextStep, blockers);
 
   return Object.freeze({
     policyDomain,
@@ -139,8 +113,7 @@ export function projectRollout(
     readiness: Object.freeze({
       suitableForEnforcement:
         blockers.length === 0 &&
-        (recommendation.kind === 'advance' ||
-          recommendation.kind === 'complete'),
+        (recommendation.kind === "advance" || recommendation.kind === "complete"),
       conservative: true as const,
       hasObservedSources,
       basis: inventory.readiness.basis,
@@ -163,7 +136,7 @@ function projectSenderRemediations(
     {
       messageCount: number;
       sender: string | null;
-      blockerKinds: Set<RolloutBlocker['kind']>;
+      blockerKinds: Set<RolloutBlocker["kind"]>;
     }
   >();
   for (const blocker of blockers) {
@@ -171,7 +144,7 @@ function projectSenderRemediations(
     const current = bySource.get(blocker.sourceIp) ?? {
       messageCount: 0,
       sender: blocker.sender,
-      blockerKinds: new Set<RolloutBlocker['kind']>(),
+      blockerKinds: new Set<RolloutBlocker["kind"]>(),
     };
     current.messageCount = Math.max(current.messageCount, blocker.messageCount);
     current.sender ??= blocker.sender;
@@ -182,12 +155,9 @@ function projectSenderRemediations(
     if (bySource.has(sourceIp)) continue;
     const sourceRows = reportRows.filter((row) => row.sourceIp === sourceIp);
     bySource.set(sourceIp, {
-      messageCount: sourceRows.reduce(
-        (total, row) => total + row.messageCount,
-        0,
-      ),
+      messageCount: sourceRows.reduce((total, row) => total + row.messageCount, 0),
       sender: sourceRows[0]?.sender ?? null,
-      blockerKinds: new Set<RolloutBlocker['kind']>(),
+      blockerKinds: new Set<RolloutBlocker["kind"]>(),
     });
   }
   let activeRank = 0;
@@ -195,17 +165,16 @@ function projectSenderRemediations(
     [...bySource]
       .sort(
         ([leftIp, left], [rightIp, right]) =>
-          Number(right.blockerKinds.size > 0) -
-            Number(left.blockerKinds.size > 0) ||
+          Number(right.blockerKinds.size > 0) - Number(left.blockerKinds.size > 0) ||
           right.messageCount - left.messageCount ||
           leftIp.localeCompare(rightIp),
       )
       .map(([sourceIp, source]) => {
         const evidence = evidenceBySource.get(sourceIp);
         const blocking = source.blockerKinds.size > 0;
-        const decision = evidence?.decision ?? 'unreviewed';
+        const decision = evidence?.decision ?? "unreviewed";
         const exactRecords =
-          blocking && decision !== 'unauthorized'
+          blocking && decision !== "unauthorized"
             ? remediationRecords(sourceIp, reportRows, evidence)
             : Object.freeze([]);
         const platform =
@@ -218,11 +187,10 @@ function projectSenderRemediations(
               });
         const availability =
           exactRecords.length > 0
-            ? ('exact' as const)
-            : platform?.guidanceUrl !== null &&
-                platform?.guidanceUrl !== undefined
-              ? ('guidance-only' as const)
-              : ('unavailable' as const);
+            ? ("exact" as const)
+            : platform?.guidanceUrl !== null && platform?.guidanceUrl !== undefined
+              ? ("guidance-only" as const)
+              : ("unavailable" as const);
         return Object.freeze({
           rank: blocking ? (activeRank += 1) : null,
           blocking,
@@ -232,23 +200,22 @@ function projectSenderRemediations(
           blockerKinds: Object.freeze([...source.blockerKinds].sort()),
           decision,
           progress:
-            !blocking && decision === 'unauthorized'
-              ? ('dismissed-illegitimate' as const)
-              : !blocking &&
-                  (decision === 'approved' || decision === 'third-party')
-                ? ('resolved' as const)
-                : decision === 'approved' || decision === 'third-party'
-                  ? ('in-progress' as const)
-                  : ('needs-review' as const),
+            !blocking && decision === "unauthorized"
+              ? ("dismissed-illegitimate" as const)
+              : !blocking && (decision === "approved" || decision === "third-party")
+                ? ("resolved" as const)
+                : decision === "approved" || decision === "third-party"
+                  ? ("in-progress" as const)
+                  : ("needs-review" as const),
           availability,
           platform,
           exactRecords,
           detail:
-            availability === 'exact'
-              ? 'Exact remediation is available from stored evidence.'
-              : availability === 'guidance-only'
-                ? 'Platform guidance is available, but the exact record is not determinable from stored evidence.'
-                : 'The exact record is unavailable from stored evidence; obtain it from the sender owner rather than guessing.',
+            availability === "exact"
+              ? "Exact remediation is available from stored evidence."
+              : availability === "guidance-only"
+                ? "Platform guidance is available, but the exact record is not determinable from stored evidence."
+                : "The exact record is unavailable from stored evidence; obtain it from the sender owner rather than guessing.",
         });
       }),
   );
@@ -260,10 +227,8 @@ function normalizedRemediationEvidence(
   const bySource = new Map<string, RolloutSenderRemediationEvidence>();
   for (const row of rows) {
     const sourceIp = row.sourceIp.trim();
-    if (sourceIp === '' || bySource.has(sourceIp)) {
-      throw new Error(
-        'Rollout remediation evidence contains an invalid source.',
-      );
+    if (sourceIp === "" || bySource.has(sourceIp)) {
+      throw new Error("Rollout remediation evidence contains an invalid source.");
     }
     if (
       row.platform !== null &&
@@ -271,11 +236,10 @@ function normalizedRemediationEvidence(
         !nonEmpty(row.platform.platformName) ||
         !canonicalHttpsUrl(row.platform.guidanceUrl) ||
         !row.platform.verifiedAtRuntime ||
-        (row.platform.spfInclude !== null &&
-          !safeDnsFragment(row.platform.spfInclude)) ||
+        (row.platform.spfInclude !== null && !safeDnsFragment(row.platform.spfInclude)) ||
         !validTimestamp(row.platform.snapshotRefreshedAt))
     ) {
-      throw new Error('Rollout platform evidence is invalid.');
+      throw new Error("Rollout platform evidence is invalid.");
     }
     if (
       row.dkimRecords.some(
@@ -285,7 +249,7 @@ function normalizedRemediationEvidence(
           !validTimestamp(record.observedAt),
       )
     ) {
-      throw new Error('Rollout DKIM evidence is invalid.');
+      throw new Error("Rollout DKIM evidence is invalid.");
     }
     bySource.set(sourceIp, row);
   }
@@ -299,22 +263,18 @@ function remediationRecords(
 ): readonly RolloutRemediationRecord[] {
   if (evidence === undefined) return Object.freeze([]);
   const sourceRows = reportRows.filter((row) => row.sourceIp === sourceIp);
-  const spfFailed = sourceRows.some((row) => row.spfEvaluated === 'fail');
-  const dkimFailed = sourceRows.some((row) => row.dkimEvaluated === 'fail');
+  const spfFailed = sourceRows.some((row) => row.spfEvaluated === "fail");
+  const dkimFailed = sourceRows.some((row) => row.dkimEvaluated === "fail");
   const records: RolloutRemediationRecord[] = [];
-  if (
-    spfFailed &&
-    evidence.platform?.spfInclude !== null &&
-    evidence.platform !== null
-  ) {
+  if (spfFailed && evidence.platform?.spfInclude !== null && evidence.platform !== null) {
     records.push(
       Object.freeze({
-        kind: 'spf-include' as const,
-        recordName: '@',
-        recordType: 'TXT' as const,
+        kind: "spf-include" as const,
+        recordName: "@",
+        recordType: "TXT" as const,
         value: `include:${evidence.platform.spfInclude}`,
         instruction: `Add include:${evidence.platform.spfInclude} to the existing SPF record; do not replace other authorised mechanisms.`,
-        provenance: 'versioned-platform-spf' as const,
+        provenance: "versioned-platform-spf" as const,
         observedAt: evidence.platform.snapshotRefreshedAt,
       }),
     );
@@ -322,31 +282,30 @@ function remediationRecords(
   if (dkimFailed) {
     const recordsByName = new Map<
       string,
-      RolloutSenderRemediationEvidence['dkimRecords'][number][]
+      RolloutSenderRemediationEvidence["dkimRecords"][number][]
     >();
     for (const record of evidence.dkimRecords) {
       const current = recordsByName.get(record.recordName) ?? [];
       current.push(record);
       recordsByName.set(record.recordName, current);
     }
-    for (const [recordName, candidates] of [...recordsByName].sort(
-      ([left], [right]) => left.localeCompare(right),
+    for (const [recordName, candidates] of [...recordsByName].sort(([left], [right]) =>
+      left.localeCompare(right),
     )) {
       const values = new Set(candidates.map(({ recordValue }) => recordValue));
       if (values.size !== 1) continue;
       const record = [...candidates].sort(
-        (left, right) =>
-          Date.parse(right.observedAt) - Date.parse(left.observedAt),
+        (left, right) => Date.parse(right.observedAt) - Date.parse(left.observedAt),
       )[0];
       if (record === undefined) continue;
       records.push(
         Object.freeze({
-          kind: 'dkim-record' as const,
+          kind: "dkim-record" as const,
           recordName,
-          recordType: 'TXT' as const,
+          recordType: "TXT" as const,
           value: record.recordValue,
           instruction: `Publish the stored DKIM TXT record at ${record.recordName}.`,
-          provenance: 'stored-dkim-snapshot' as const,
+          provenance: "stored-dkim-snapshot" as const,
           observedAt: record.observedAt,
         }),
       );
@@ -358,7 +317,7 @@ function remediationRecords(
 function canonicalHttpsUrl(value: string | null): boolean {
   if (value === null) return true;
   try {
-    return new URL(value).protocol === 'https:';
+    return new URL(value).protocol === "https:";
   } catch {
     return false;
   }
@@ -374,7 +333,7 @@ function safeDnsFragment(value: string): boolean {
 }
 
 function nonEmpty(value: string): boolean {
-  return value.trim() !== '';
+  return value.trim() !== "";
 }
 
 function validTimestamp(value: string): boolean {
@@ -384,44 +343,31 @@ function validTimestamp(value: string): boolean {
 /** Alias named for callers that treat this feature as a readiness assessment. */
 export const buildRolloutAssessment = projectRollout;
 
-function normalizeInventory(
-  input: RolloutInventory,
-  policyDomain: string,
-): SenderInventory {
-  const inventory = isBuiltInventory(input)
-    ? input
-    : buildSenderInventory(input);
+function normalizeInventory(input: RolloutInventory, policyDomain: string): SenderInventory {
+  const inventory = isBuiltInventory(input) ? input : buildSenderInventory(input);
   if (requiredDomain(inventory.domain) !== policyDomain) {
-    throw new Error('Rollout inventory crossed its policy-domain boundary.');
+    throw new Error("Rollout inventory crossed its policy-domain boundary.");
   }
   return inventory;
 }
 
 function isBuiltInventory(input: RolloutInventory): input is SenderInventory {
-  return (
-    'readiness' in input &&
-    'observationDays' in input &&
-    Array.isArray(input.knownGood)
-  );
+  return "readiness" in input && "observationDays" in input && Array.isArray(input.knownGood);
 }
 
-function normalizePolicyObservation(
-  input: RolloutPolicyObservation,
-): ParsedPolicyObservation {
-  const observedAt = canonicalTimestamp(input.observedAt, 'policy observation');
+function normalizePolicyObservation(input: RolloutPolicyObservation): ParsedPolicyObservation {
+  const observedAt = canonicalTimestamp(input.observedAt, "policy observation");
   const parsed = parsePolicyRecord(input.record);
   const stageSince =
-    input.stageSince === undefined
-      ? null
-      : canonicalTimestamp(input.stageSince, 'policy stage');
+    input.stageSince === undefined ? null : canonicalTimestamp(input.stageSince, "policy stage");
   if (stageSince !== null && Date.parse(stageSince) > Date.parse(observedAt)) {
-    throw new Error('Policy stage cannot begin after its observation.');
+    throw new Error("Policy stage cannot begin after its observation.");
   }
   return Object.freeze({ parsed, observedAt, stageSince });
 }
 
 function parsePolicyRecord(record: RolloutPolicyRecord): ParsedDmarcRecord {
-  if (typeof record === 'string') return parseDmarcRecord(record);
+  if (typeof record === "string") return parseDmarcRecord(record);
   return record;
 }
 
@@ -429,10 +375,7 @@ function normalizePolicyHistory(
   history: readonly RolloutPolicyObservation[],
   current: ParsedPolicyObservation,
 ): readonly ParsedPolicyObservation[] {
-  const observations = [
-    ...history.map(normalizePolicyObservation),
-    current,
-  ].sort(
+  const observations = [...history.map(normalizePolicyObservation), current].sort(
     (left, right) => Date.parse(left.observedAt) - Date.parse(right.observedAt),
   );
   const deduplicated: ParsedPolicyObservation[] = [];
@@ -450,23 +393,16 @@ function normalizePolicyHistory(
 function projectObservationWindow(
   inventory: SenderInventory,
   original: RolloutInventory,
-  explicit: RolloutProjectionInput['observationWindow'],
+  explicit: RolloutProjectionInput["observationWindow"],
 ): RolloutObservationWindow {
-  const sourceWindow =
-    explicit ?? (isInventoryInput(original) ? original : null);
+  const sourceWindow = explicit ?? (isInventoryInput(original) ? original : null);
   let observedSince: string | null = null;
   let observedUntil: string | null = null;
   if (sourceWindow !== null) {
-    observedSince = canonicalTimestamp(
-      sourceWindow.observedSince,
-      'observation window start',
-    );
-    observedUntil = canonicalTimestamp(
-      sourceWindow.observedUntil,
-      'observation window end',
-    );
+    observedSince = canonicalTimestamp(sourceWindow.observedSince, "observation window start");
+    observedUntil = canonicalTimestamp(sourceWindow.observedUntil, "observation window end");
     if (Date.parse(observedUntil) < Date.parse(observedSince)) {
-      throw new Error('Observation window ends before it starts.');
+      throw new Error("Observation window ends before it starts.");
     }
   }
   const observedDays = inventory.observationDays;
@@ -483,9 +419,7 @@ function projectObservationWindow(
   });
 }
 
-function isInventoryInput(
-  input: RolloutInventory,
-): input is SenderInventoryInput {
+function isInventoryInput(input: RolloutInventory): input is SenderInventoryInput {
   return !isBuiltInventory(input);
 }
 
@@ -503,30 +437,24 @@ function inventoryHasObservedSources(
   );
 }
 
-function normalizeReportObservation(
-  input: RolloutReportObservation,
-): NormalizedReportObservation {
+function normalizeReportObservation(input: RolloutReportObservation): NormalizedReportObservation {
   const sourceIp = input.sourceIp.trim();
-  if (sourceIp === '') throw new Error('Rollout report source IP is required.');
+  if (sourceIp === "") throw new Error("Rollout report source IP is required.");
   const rawCount = input.messageCount ?? input.count;
-  if (
-    rawCount === undefined ||
-    !Number.isSafeInteger(rawCount) ||
-    rawCount < 0
-  ) {
-    throw new Error('Rollout report message count is invalid.');
+  if (rawCount === undefined || !Number.isSafeInteger(rawCount) || rawCount < 0) {
+    throw new Error("Rollout report message count is invalid.");
   }
-  const periodStart = epochSeconds(input.periodStart, 'report period start');
-  const periodEnd = epochSeconds(input.periodEnd, 'report period end');
+  const periodStart = epochSeconds(input.periodStart, "report period start");
+  const periodEnd = epochSeconds(input.periodEnd, "report period end");
   if (periodEnd < periodStart) {
-    throw new Error('Rollout report period ends before it starts.');
+    throw new Error("Rollout report period ends before it starts.");
   }
   const senderValue = input.sender?.trim();
   const providerValue = input.providerName?.trim();
   const sender =
-    senderValue !== undefined && senderValue !== ''
+    senderValue !== undefined && senderValue !== ""
       ? senderValue
-      : providerValue !== undefined && providerValue !== ''
+      : providerValue !== undefined && providerValue !== ""
         ? providerValue
         : sourceIp;
   return Object.freeze({
@@ -541,13 +469,13 @@ function normalizeReportObservation(
 }
 
 function projectPolicyImpact(
-  targetPolicy: 'quarantine' | 'reject',
+  targetPolicy: "quarantine" | "reject",
   rows: readonly NormalizedReportObservation[],
 ): RolloutPolicyImpact {
   if (rows.length === 0) {
     return Object.freeze({
       targetPolicy,
-      evidenceState: 'unavailable' as const,
+      evidenceState: "unavailable" as const,
       observedMessages: 0,
       evaluatedMessages: 0,
       failedMessages: 0,
@@ -555,7 +483,7 @@ function projectPolicyImpact(
       affectedMessages: null,
       affectedSenders: Object.freeze([]),
       detail:
-        'No real aggregate-report rows were available for this policy step; impact is unavailable, not zero.',
+        "No real aggregate-report rows were available for this policy step; impact is unavailable, not zero.",
     });
   }
 
@@ -576,12 +504,12 @@ function projectPolicyImpact(
   for (const row of rows) {
     observedMessages += row.messageCount;
     const outcome = evaluatedOutcome(row.dkimEvaluated, row.spfEvaluated);
-    if (outcome === 'unknown') {
+    if (outcome === "unknown") {
       unknownMessages += row.messageCount;
       continue;
     }
     evaluatedMessages += row.messageCount;
-    if (outcome !== 'fail') continue;
+    if (outcome !== "fail") continue;
     failedMessages += row.messageCount;
     const key = `${row.sourceIp}\u0000${row.sender}`;
     const current = bySender.get(key) ?? {
@@ -607,16 +535,16 @@ function projectPolicyImpact(
         sourceIp: sender.sourceIp,
         sender: sender.sender,
         messageCount: sender.messageCount,
-        reason: [...sender.reasons].sort().join(' '),
+        reason: [...sender.reasons].sort().join(" "),
       }),
     );
   const senderText =
     affectedSenders.length === 0
-      ? 'No observed sender would be affected.'
-      : `${String(affectedSenders.length)} observed sender${affectedSenders.length === 1 ? '' : 's'} would be affected.`;
+      ? "No observed sender would be affected."
+      : `${String(affectedSenders.length)} observed sender${affectedSenders.length === 1 ? "" : "s"} would be affected.`;
   return Object.freeze({
     targetPolicy,
-    evidenceState: 'available' as const,
+    evidenceState: "available" as const,
     observedMessages,
     evaluatedMessages,
     failedMessages,
@@ -624,21 +552,21 @@ function projectPolicyImpact(
     affectedMessages: failedMessages,
     affectedSenders: Object.freeze(affectedSenders),
     detail:
-      `Based on ${String(rows.length)} real aggregate-report row${rows.length === 1 ? '' : 's'}, p=${targetPolicy} would apply to ${String(failedMessages)} message${failedMessages === 1 ? '' : 's'} whose DMARC evaluation failed. ${senderText} ${unknownMessages > 0 ? `${String(unknownMessages)} messages had an unknown evaluation and were excluded from the impact count.` : ''}`.trim(),
+      `Based on ${String(rows.length)} real aggregate-report row${rows.length === 1 ? "" : "s"}, p=${targetPolicy} would apply to ${String(failedMessages)} message${failedMessages === 1 ? "" : "s"} whose DMARC evaluation failed. ${senderText} ${unknownMessages > 0 ? `${String(unknownMessages)} messages had an unknown evaluation and were excluded from the impact count.` : ""}`.trim(),
   });
 }
 
 function evaluatedOutcome(
   dkimEvaluated: string,
   spfEvaluated: string,
-): 'pass' | 'fail' | 'unknown' {
-  if (dkimEvaluated === 'pass' || spfEvaluated === 'pass') return 'pass';
-  if (dkimEvaluated === 'fail' && spfEvaluated === 'fail') return 'fail';
-  return 'unknown';
+): "pass" | "fail" | "unknown" {
+  if (dkimEvaluated === "pass" || spfEvaluated === "pass") return "pass";
+  if (dkimEvaluated === "fail" && spfEvaluated === "fail") return "fail";
+  return "unknown";
 }
 
 function failureReason(dkimEvaluated: string, spfEvaluated: string): string {
-  return `DMARC failed because DKIM was ${dkimEvaluated || 'unknown'} and SPF was ${spfEvaluated || 'unknown'}.`;
+  return `DMARC failed because DKIM was ${dkimEvaluated || "unknown"} and SPF was ${spfEvaluated || "unknown"}.`;
 }
 
 function projectCurrentStage(
@@ -661,7 +589,7 @@ function projectCurrentStage(
   }
   const daysInStage = daysBetween(enteredAt, now);
   const isStalled =
-    stageInfo.kind !== 'unavailable' &&
+    stageInfo.kind !== "unavailable" &&
     daysInStage !== null &&
     daysInStage >= stalledAfterDays &&
     hasNextStep(stageInfo);
@@ -679,18 +607,15 @@ function projectCurrentStage(
 
 function stageInfoFor(
   parsed: ParsedDmarcRecord,
-): Omit<
-  RolloutStage,
-  'observedAt' | 'enteredAt' | 'daysInStage' | 'isStalled'
-> {
+): Omit<RolloutStage, "observedAt" | "enteredAt" | "daysInStage" | "isStalled"> {
   const tags = parsed.tags;
   const policy = parsed.effectivePolicy;
   const mechanism: RolloutStageMechanism =
-    tags.pct !== null ? 'legacy-pct' : tags.t !== null ? 'current-t' : 'none';
+    tags.pct !== null ? "legacy-pct" : tags.t !== null ? "current-t" : "none";
   if (!parsed.valid || policy === null) {
     return {
-      kind: 'unavailable',
-      label: 'Policy unavailable',
+      kind: "unavailable",
+      label: "Policy unavailable",
       policy,
       effectivePolicy: null,
       mechanism,
@@ -698,9 +623,9 @@ function stageInfoFor(
       testing: tags.t,
     };
   }
-  if (policy !== 'none' && tags.pct !== null && tags.pct < 100) {
+  if (policy !== "none" && tags.pct !== null && tags.pct < 100) {
     return {
-      kind: 'legacy-sampling',
+      kind: "legacy-sampling",
       label: `Legacy percentage sampling (${String(tags.pct)}%)`,
       policy,
       effectivePolicy: null,
@@ -709,9 +634,9 @@ function stageInfoFor(
       testing: tags.t,
     };
   }
-  if (policy !== 'none' && tags.t === 'y') {
+  if (policy !== "none" && tags.t === "y") {
     return {
-      kind: 'testing',
+      kind: "testing",
       label: `Testing p=${policy}`,
       policy,
       effectivePolicy: loweredPolicy(policy),
@@ -720,12 +645,12 @@ function stageInfoFor(
       testing: tags.t,
     };
   }
-  if (policy === 'none') {
+  if (policy === "none") {
     return {
-      kind: 'monitoring',
-      label: 'Monitoring (p=none)',
+      kind: "monitoring",
+      label: "Monitoring (p=none)",
       policy,
-      effectivePolicy: 'none',
+      effectivePolicy: "none",
       mechanism,
       pct: tags.pct,
       testing: tags.t,
@@ -742,19 +667,14 @@ function stageInfoFor(
   };
 }
 
-function stageSignature(
-  stage: Pick<RolloutStage, 'kind' | 'policy' | 'pct' | 'testing'>,
-): string {
-  return [
-    stage.kind,
-    stage.policy ?? 'none',
-    stage.pct ?? 'none',
-    stage.testing ?? 'none',
-  ].join(':');
+function stageSignature(stage: Pick<RolloutStage, "kind" | "policy" | "pct" | "testing">): string {
+  return [stage.kind, stage.policy ?? "none", stage.pct ?? "none", stage.testing ?? "none"].join(
+    ":",
+  );
 }
 
-function hasNextStep(stage: Pick<RolloutStage, 'kind' | 'policy'>): boolean {
-  return stage.kind !== 'unavailable' && stage.kind !== 'reject';
+function hasNextStep(stage: Pick<RolloutStage, "kind" | "policy">): boolean {
+  return stage.kind !== "unavailable" && stage.kind !== "reject";
 }
 
 function projectNextStep(
@@ -762,53 +682,51 @@ function projectNextStep(
   stage: RolloutStage,
   policyDomain: string,
 ): RolloutPolicyStep | null {
-  if (!parsed.valid || stage.kind === 'unavailable') return null;
-  const policy = parsed.effectivePolicy ?? 'none';
-  let kind: RolloutPolicyStep['kind'];
+  if (!parsed.valid || stage.kind === "unavailable") return null;
+  const policy = parsed.effectivePolicy ?? "none";
+  let kind: RolloutPolicyStep["kind"];
   let targetPolicy: DmarcPolicy;
   let reason: string;
-  if (stage.kind === 'legacy-sampling') {
-    kind = 'replace-legacy-sampling';
+  if (stage.kind === "legacy-sampling") {
+    kind = "replace-legacy-sampling";
     targetPolicy = policy;
     reason =
-      'RFC 9989 removed per-message percentage sampling. Replace legacy pct with binary t=n only after the readiness evidence is complete.';
-  } else if (stage.kind === 'testing') {
-    kind = 'exit-testing';
+      "RFC 9989 removed per-message percentage sampling. Replace legacy pct with binary t=n only after the readiness evidence is complete.";
+  } else if (stage.kind === "testing") {
+    kind = "exit-testing";
     targetPolicy = policy;
     reason =
-      'The current t=y tag is a binary test signal, not a percentage ramp. Set t=n only after the readiness evidence is complete.';
-  } else if (policy === 'none') {
-    kind = 'advance-policy';
-    targetPolicy = 'quarantine';
+      "The current t=y tag is a binary test signal, not a percentage ramp. Set t=n only after the readiness evidence is complete.";
+  } else if (policy === "none") {
+    kind = "advance-policy";
+    targetPolicy = "quarantine";
     reason =
-      'Advance from monitoring to quarantine only after every observed sender is identified and authenticated and the observation window is adequate.';
-  } else if (policy === 'quarantine') {
-    kind = 'advance-policy';
-    targetPolicy = 'reject';
+      "Advance from monitoring to quarantine only after every observed sender is identified and authenticated and the observation window is adequate.";
+  } else if (policy === "quarantine") {
+    kind = "advance-policy";
+    targetPolicy = "reject";
     reason =
-      'Advance from quarantine to reject only after the concrete quarantine impact has been reviewed and no inventory blockers remain.';
+      "Advance from quarantine to reject only after the concrete quarantine impact has been reviewed and no inventory blockers remain.";
   } else {
     return null;
   }
   const recordName = `_dmarc.${policyDomain}`;
-  const recordValue = targetRecord(parsed, targetPolicy, 'n');
+  const recordValue = targetRecord(parsed, targetPolicy, "n");
   const prerequisites = Object.freeze([
     `Maintain at least ${String(ENFORCEMENT_OBSERVATION_DAYS)} days of real aggregate-report observation.`,
-    'Resolve every identified blocker and review each affected sender before applying the change.',
-    ...(kind === 'replace-legacy-sampling'
-      ? [
-          'Remove legacy pct; the current protocol has no gradual percentage ramp.',
-        ]
+    "Resolve every identified blocker and review each affected sender before applying the change.",
+    ...(kind === "replace-legacy-sampling"
+      ? ["Remove legacy pct; the current protocol has no gradual percentage ramp."]
       : []),
-    ...(kind === 'exit-testing'
-      ? ['Change t=y to t=n; t=y does not provide percentage coverage.']
+    ...(kind === "exit-testing"
+      ? ["Change t=y to t=n; t=y does not provide percentage coverage."]
       : []),
   ]);
   return Object.freeze({
     kind,
     fromPolicy: parsed.effectivePolicy,
     targetPolicy,
-    targetTesting: 'n',
+    targetTesting: "n",
     recordName,
     recordValue,
     reason,
@@ -819,24 +737,21 @@ function projectNextStep(
 function targetRecord(
   parsed: ParsedDmarcRecord,
   targetPolicy: DmarcPolicy,
-  targetTesting: 'n',
+  targetTesting: "n",
 ): string {
-  const entries: { name: string; value: string; raw?: string }[] =
-    parsed.orderedTags
-      .filter((entry) => entry.name !== 'pct' && entry.name !== 't')
-      .map((entry) =>
-        entry.name === 'p' ? { name: 'p', value: targetPolicy } : entry,
-      );
-  if (!entries.some((entry) => entry.name === 'p')) {
-    entries.push({ name: 'p', value: targetPolicy });
+  const entries: { name: string; value: string; raw?: string }[] = parsed.orderedTags
+    .filter((entry) => entry.name !== "pct" && entry.name !== "t")
+    .map((entry) => (entry.name === "p" ? { name: "p", value: targetPolicy } : entry));
+  if (!entries.some((entry) => entry.name === "p")) {
+    entries.push({ name: "p", value: targetPolicy });
   }
-  entries.push({ name: 't', value: targetTesting });
+  entries.push({ name: "t", value: targetTesting });
   return [
-    'v=DMARC1',
+    "v=DMARC1",
     ...entries
-      .filter((entry) => entry.name !== 'v')
+      .filter((entry) => entry.name !== "v")
       .map((entry) => entry.raw ?? `${entry.name}=${entry.value}`),
-  ].join('; ');
+  ].join("; ");
 }
 
 function projectNextAction(
@@ -848,12 +763,10 @@ function projectNextAction(
   const delegatedName = delegation?.recordName?.trim();
   const common = {
     recordName:
-      delegation?.configured &&
-      delegatedName !== undefined &&
-      delegatedName !== ''
+      delegation?.configured && delegatedName !== undefined && delegatedName !== ""
         ? delegatedName.toLowerCase()
         : step.recordName,
-    recordType: 'TXT' as const,
+    recordType: "TXT" as const,
     recordValue: step.recordValue,
     targetPolicy: step.targetPolicy,
     blocked: blockers.length > 0,
@@ -861,13 +774,13 @@ function projectNextAction(
   };
   return delegation?.configured
     ? Object.freeze({
-        kind: 'apply-delegated-policy' as const,
-        mode: 'delegated' as const,
+        kind: "apply-delegated-policy" as const,
+        mode: "delegated" as const,
         ...common,
       })
     : Object.freeze({
-        kind: 'publish-dns-record' as const,
-        mode: 'dns' as const,
+        kind: "publish-dns-record" as const,
+        mode: "dns" as const,
         ...common,
       });
 }
@@ -904,42 +817,41 @@ function buildBlockers(
   };
   const addSourceKind = (
     source: SenderInventorySource,
-    kind:
-      'unidentified-sender' | 'unauthenticated-sender' | 'low-frequency-sender',
+    kind: "unidentified-sender" | "unauthenticated-sender" | "low-frequency-sender",
   ): void => {
-    if (remediationEvidence.get(source.sourceIp)?.decision === 'unauthorized') {
+    if (remediationEvidence.get(source.sourceIp)?.decision === "unauthorized") {
       return;
     }
     sourceFor(source).kinds.add(kind);
   };
   for (const source of inventory.unidentified) {
-    addSourceKind(source, 'unidentified-sender');
+    addSourceKind(source, "unidentified-sender");
   }
   for (const source of inventory.unauthenticated) {
-    addSourceKind(source, 'unauthenticated-sender');
+    addSourceKind(source, "unauthenticated-sender");
   }
   for (const source of inventory.lowFrequencyRisk) {
-    addSourceKind(source, 'low-frequency-sender');
+    addSourceKind(source, "low-frequency-sender");
   }
 
   if (!hasObservedSources) {
     blockers.push(
       blocker(
-        'empty-inventory',
-        'critical',
+        "empty-inventory",
+        "critical",
         null,
         null,
         null,
-        'No sending sources were observed in the retained inventory.',
-        'Wait for real aggregate reports before assessing enforcement; an empty inventory is not evidence of safe delivery.',
+        "No sending sources were observed in the retained inventory.",
+        "Wait for real aggregate reports before assessing enforcement; an empty inventory is not evidence of safe delivery.",
       ),
     );
   }
   if (!observationWindow.adequate) {
     blockers.push(
       blocker(
-        'observation-window',
-        'critical',
+        "observation-window",
+        "critical",
         null,
         null,
         null,
@@ -952,11 +864,11 @@ function buildBlockers(
   for (const source of bySource.values()) {
     const sender = source.sender;
     for (const kind of source.kinds) {
-      if (kind === 'unidentified-sender') {
+      if (kind === "unidentified-sender") {
         blockers.push(
           blocker(
             `unidentified-sender:${source.sourceIp}`,
-            'critical',
+            "critical",
             source.sourceIp,
             sender,
             source.messageCount,
@@ -964,11 +876,11 @@ function buildBlockers(
             `Identify the owner of ${source.sourceIp}, confirm it is legitimate, then authenticate it or remove it before advancing.`,
           ),
         );
-      } else if (kind === 'unauthenticated-sender') {
+      } else if (kind === "unauthenticated-sender") {
         blockers.push(
           blocker(
             `unauthenticated-sender:${source.sourceIp}`,
-            'critical',
+            "critical",
             source.sourceIp,
             sender,
             source.messageCount,
@@ -980,7 +892,7 @@ function buildBlockers(
         blockers.push(
           blocker(
             `low-frequency-sender:${source.sourceIp}`,
-            'warn',
+            "warn",
             source.sourceIp,
             sender,
             source.messageCount,
@@ -993,15 +905,8 @@ function buildBlockers(
   }
 
   const unresolvedInventorySources = new Set(
-    [
-      ...inventory.unidentified,
-      ...inventory.unauthenticated,
-      ...inventory.lowFrequencyRisk,
-    ]
-      .filter(
-        (source) =>
-          remediationEvidence.get(source.sourceIp)?.decision !== 'unauthorized',
-      )
+    [...inventory.unidentified, ...inventory.unauthenticated, ...inventory.lowFrequencyRisk]
+      .filter((source) => remediationEvidence.get(source.sourceIp)?.decision !== "unauthorized")
       .map((source) => source.sourceIp),
   );
   if (
@@ -1011,13 +916,13 @@ function buildBlockers(
   ) {
     blockers.push(
       blocker(
-        'inventory-incomplete',
-        'critical',
+        "inventory-incomplete",
+        "critical",
         null,
         null,
         null,
         inventory.readiness.basis,
-        'Complete the tenant-scoped sender inventory before treating the domain as ready for enforcement.',
+        "Complete the tenant-scoped sender inventory before treating the domain as ready for enforcement.",
       ),
     );
   }
@@ -1025,44 +930,41 @@ function buildBlockers(
   if (reportRows.length === 0) {
     blockers.push(
       blocker(
-        'report-evidence-unavailable',
-        'critical',
+        "report-evidence-unavailable",
+        "critical",
         null,
         null,
         null,
-        'No real report rows were supplied for policy-impact modelling.',
-        'Retain and inspect real aggregate-report rows before applying a stricter policy.',
+        "No real report rows were supplied for policy-impact modelling.",
+        "Retain and inspect real aggregate-report rows before applying a stricter policy.",
       ),
     );
   } else if (
-    reportRows.some(
-      (row) =>
-        evaluatedOutcome(row.dkimEvaluated, row.spfEvaluated) === 'unknown',
-    )
+    reportRows.some((row) => evaluatedOutcome(row.dkimEvaluated, row.spfEvaluated) === "unknown")
   ) {
     blockers.push(
       blocker(
-        'unevaluated-report-data',
-        'warn',
+        "unevaluated-report-data",
+        "warn",
         null,
         null,
         null,
-        'Some real report messages have an unknown evaluated result and are excluded from the impact numerator and denominator.',
-        'Investigate the report coverage and authentication data; do not treat unknown messages as passes.',
+        "Some real report messages have an unknown evaluated result and are excluded from the impact numerator and denominator.",
+        "Investigate the report coverage and authentication data; do not treat unknown messages as passes.",
       ),
     );
   }
 
-  if (stage.kind === 'unavailable') {
+  if (stage.kind === "unavailable") {
     blockers.push(
       blocker(
-        'invalid-policy',
-        'critical',
+        "invalid-policy",
+        "critical",
         null,
         null,
         null,
-        'The current DMARC policy record is invalid or has no usable policy.',
-        'Publish exactly one valid DMARC record, then re-run the rollout assessment.',
+        "The current DMARC policy record is invalid or has no usable policy.",
+        "Publish exactly one valid DMARC record, then re-run the rollout assessment.",
       ),
     );
   }
@@ -1071,12 +973,12 @@ function buildBlockers(
     blockers.push(
       blocker(
         `stalled-stage:${stageSignatureValue}`,
-        'warn',
+        "warn",
         null,
         null,
         null,
         `The ${stage.label} stage has persisted for ${String(stage.daysInStage ?? stalledAfterDays)} days, which meets the ${String(stalledAfterDays)}-day stalled-stage threshold.`,
-        'Review the blockers and concrete impact, then either complete the prerequisites or record why the rollout is intentionally paused.',
+        "Review the blockers and concrete impact, then either complete the prerequisites or record why the rollout is intentionally paused.",
       ),
     );
   }
@@ -1085,7 +987,7 @@ function buildBlockers(
 
 function blocker(
   id: string,
-  severity: RolloutBlocker['severity'],
+  severity: RolloutBlocker["severity"],
   sourceIp: string | null,
   sender: string | null,
   messageCount: number | null,
@@ -1094,7 +996,7 @@ function blocker(
 ): RolloutBlocker {
   return Object.freeze({
     id,
-    kind: id.split(':', 1)[0] as RolloutBlocker['kind'],
+    kind: id.split(":", 1)[0] as RolloutBlocker["kind"],
     severity,
     sourceIp,
     sender,
@@ -1108,58 +1010,54 @@ function recommendationFor(
   stage: RolloutStage,
   nextStep: RolloutPolicyStep | null,
   blockers: readonly RolloutBlocker[],
-): { kind: RolloutAssessment['recommendation']; detail: string } {
-  if (stage.kind === 'unavailable') {
+): { kind: RolloutAssessment["recommendation"]; detail: string } {
+  if (stage.kind === "unavailable") {
     return {
-      kind: 'unavailable',
+      kind: "unavailable",
       detail:
-        'No conservative rollout recommendation is available until the current policy record is valid.',
+        "No conservative rollout recommendation is available until the current policy record is valid.",
     };
   }
   if (blockers.length > 0 && nextStep === null) {
     return {
-      kind: 'hold',
-      detail: `Hold at ${stage.label}. The current stage has no stricter step, but ${String(blockers.length)} blocker${blockers.length === 1 ? '' : 's'} still require review before calling the rollout safe.`,
+      kind: "hold",
+      detail: `Hold at ${stage.label}. The current stage has no stricter step, but ${String(blockers.length)} blocker${blockers.length === 1 ? "" : "s"} still require review before calling the rollout safe.`,
     };
   }
   if (nextStep === null) {
     return {
-      kind: 'complete',
+      kind: "complete",
       detail:
-        'The domain is already at active p=reject enforcement; no stricter rollout step remains.',
+        "The domain is already at active p=reject enforcement; no stricter rollout step remains.",
     };
   }
   if (blockers.length > 0) {
     return {
-      kind: 'hold',
-      detail: `Hold at ${stage.label}. The recommendation is conservative: resolve ${String(blockers.length)} blocker${blockers.length === 1 ? '' : 's'} and review the concrete sender impact before applying ${nextStep.recordName}.`,
+      kind: "hold",
+      detail: `Hold at ${stage.label}. The recommendation is conservative: resolve ${String(blockers.length)} blocker${blockers.length === 1 ? "" : "s"} and review the concrete sender impact before applying ${nextStep.recordName}.`,
     };
   }
   return {
-    kind: 'advance',
+    kind: "advance",
     detail: `Advance to p=${nextStep.targetPolicy} only after reviewing the concrete affected senders. The recommendation errs conservative because a wrong yes can lose legitimate mail.`,
   };
 }
 
 function loweredPolicy(policy: DmarcPolicy): DmarcPolicy {
-  return policy === 'reject'
-    ? 'quarantine'
-    : policy === 'quarantine'
-      ? 'none'
-      : 'none';
+  return policy === "reject" ? "quarantine" : policy === "quarantine" ? "none" : "none";
 }
 
 function validStalledAfterDays(value: number | undefined): number {
   if (value === undefined) return DEFAULT_STALLED_STAGE_DAYS;
   if (!Number.isSafeInteger(value) || value < 1 || value > 3650) {
-    throw new Error('stalledAfterDays must be an integer from 1 through 3650.');
+    throw new Error("stalledAfterDays must be an integer from 1 through 3650.");
   }
   return value;
 }
 
 function requiredDomain(value: string): string {
   const normalized = value.trim().toLowerCase();
-  if (normalized === '') throw new Error('Rollout policy domain is required.');
+  if (normalized === "") throw new Error("Rollout policy domain is required.");
   return normalized;
 }
 
@@ -1171,7 +1069,7 @@ function canonicalTimestamp(value: string, name: string): string {
 
 function epochSeconds(value: number | string, name: string): number {
   const parsed =
-    typeof value === 'number'
+    typeof value === "number"
       ? value > 100_000_000_000
         ? Math.floor(value / 1_000)
         : value

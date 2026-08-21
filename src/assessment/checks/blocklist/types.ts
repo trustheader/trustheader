@@ -1,21 +1,20 @@
-import type { Resolver } from '../../../shared/resolver';
+import type { Resolver } from "../../../shared/resolver";
 
-export type BlocklistReputation =
-  'sbl' | 'css' | 'xbl' | 'drop' | 'dynamic-range';
+export type BlocklistReputation = "sbl" | "css" | "xbl" | "drop" | "dynamic-range";
 
 export type BlocklistUnavailableReason =
-  | 'disabled'
-  | 'unconfigured'
-  | 'invalid-key'
-  | 'resolver-unconfigured'
-  | 'public-resolver'
-  | 'rate-limited'
-  | 'provider-sentinel'
-  | 'unknown-provider-code'
-  | 'dns-error'
-  | 'invalid-response'
-  | 'invalid-ip'
-  | 'no-observed-sources';
+  | "disabled"
+  | "unconfigured"
+  | "invalid-key"
+  | "resolver-unconfigured"
+  | "public-resolver"
+  | "rate-limited"
+  | "provider-sentinel"
+  | "unknown-provider-code"
+  | "dns-error"
+  | "invalid-response"
+  | "invalid-ip"
+  | "no-observed-sources";
 
 export interface BlocklistListing {
   readonly code: string;
@@ -25,7 +24,7 @@ export interface BlocklistListing {
 
 export interface BlocklistAddressResult {
   readonly ip: string;
-  readonly status: 'listed' | 'informational' | 'unlisted' | 'unavailable';
+  readonly status: "listed" | "informational" | "unlisted" | "unavailable";
   readonly listings: readonly BlocklistListing[];
   readonly reason: BlocklistUnavailableReason | null;
   readonly detail: string | null;
@@ -45,11 +44,11 @@ export interface BlocklistDnsJsonMessage {
 
 export type BlocklistDnsResponse =
   | {
-      readonly transport: 'json';
+      readonly transport: "json";
       readonly message: BlocklistDnsJsonMessage;
     }
   | {
-      readonly transport: 'wire';
+      readonly transport: "wire";
       readonly message: ArrayBuffer;
     };
 

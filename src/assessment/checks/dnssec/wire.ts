@@ -1,8 +1,8 @@
-import type { DohJsonMessage, DohJsonRecord } from '../../../shared/resolver';
+import type { DohJsonMessage, DohJsonRecord } from "../../../shared/resolver";
 
 export interface WireRecord {
   readonly name: string;
-  readonly section: 'answer' | 'authority' | 'additional';
+  readonly section: "answer" | "authority" | "additional";
   readonly type: number;
   readonly classCode: number;
   readonly ttl: number;
@@ -44,10 +44,7 @@ export interface Nsec3Data {
   readonly salt: Uint8Array;
 }
 
-export function jsonRecords(
-  message: DohJsonMessage,
-  type: number,
-): readonly DohJsonRecord[] {
+export function jsonRecords(message: DohJsonMessage, type: number): readonly DohJsonRecord[] {
   return (message.Answer ?? []).filter((record) => record.type === type);
 }
 
@@ -58,7 +55,7 @@ export function jsonStatus(message: DohJsonMessage): number {
 export function parseWireMessage(buffer: ArrayBuffer): WireMessage {
   const bytes = new Uint8Array(buffer);
   if (bytes.length < 12) {
-    throw new Error('DNS wire response is truncated');
+    throw new Error("DNS wire response is truncated");
   }
   const view = new DataView(buffer);
   const flags = view.getUint16(2);
@@ -71,23 +68,23 @@ export function parseWireMessage(buffer: ArrayBuffer): WireMessage {
     const question = readName(bytes, offset);
     offset = question.next + 4;
     if (offset > bytes.length) {
-      throw new Error('DNS wire question is truncated');
+      throw new Error("DNS wire question is truncated");
     }
   }
 
   const records: WireRecord[] = [];
   const extendedDnsErrors: string[] = [];
-  const sections: readonly (readonly [WireRecord['section'], number])[] = [
-    ['answer', answerCount],
-    ['authority', authorityCount],
-    ['additional', additionalCount],
+  const sections: readonly (readonly [WireRecord["section"], number])[] = [
+    ["answer", answerCount],
+    ["authority", authorityCount],
+    ["additional", additionalCount],
   ];
   for (const [section, recordCount] of sections) {
     for (let index = 0; index < recordCount; index += 1) {
       const name = readName(bytes, offset);
       offset = name.next;
       if (offset + 10 > bytes.length) {
-        throw new Error('DNS wire record is truncated');
+        throw new Error("DNS wire record is truncated");
       }
       const type = view.getUint16(offset);
       const classCode = view.getUint16(offset + 2);
@@ -96,7 +93,7 @@ export function parseWireMessage(buffer: ArrayBuffer): WireMessage {
       const dataStart = offset + 10;
       const dataEnd = dataStart + length;
       if (dataEnd > bytes.length) {
-        throw new Error('DNS wire record data is truncated');
+        throw new Error("DNS wire record data is truncated");
       }
       const data = bytes.slice(dataStart, dataEnd);
       if (type === 41) {
@@ -195,8 +192,7 @@ export function rsaKeySize(key: DnskeyData): number | null {
     return null;
   }
   const firstLength = key.publicKey[0] ?? 0;
-  const exponentLength =
-    firstLength === 0 ? readUint16(key.publicKey, 1) : firstLength;
+  const exponentLength = firstLength === 0 ? readUint16(key.publicKey, 1) : firstLength;
   const modulusStart = (firstLength === 0 ? 3 : 1) + exponentLength;
   if (modulusStart >= key.publicKey.length) {
     return null;
@@ -213,8 +209,7 @@ export function dnskeyKeyTag(key: DnskeyData): number {
   data.set(key.publicKey, 4);
   let accumulator = 0;
   for (let index = 0; index < data.length; index += 1) {
-    accumulator +=
-      index % 2 === 0 ? (data[index] ?? 0) << 8 : (data[index] ?? 0);
+    accumulator += index % 2 === 0 ? (data[index] ?? 0) << 8 : (data[index] ?? 0);
   }
   accumulator += (accumulator >>> 16) & 0xffff;
   return accumulator & 0xffff;
@@ -242,16 +237,11 @@ export async function matchesDsDnskey(
   const material = new Uint8Array(owner.length + keyData.length);
   material.set(owner, 0);
   material.set(keyData, owner.length);
-  const digest = new Uint8Array(
-    await crypto.subtle.digest(algorithm, material),
-  );
+  const digest = new Uint8Array(await crypto.subtle.digest(algorithm, material));
   return equalBytes(ds.digest, digest);
 }
 
-function readName(
-  bytes: Uint8Array,
-  start: number,
-): { value: string; next: number } {
+function readName(bytes: Uint8Array, start: number): { value: string; next: number } {
   const labels: string[] = [];
   let offset = start;
   let next = start;
@@ -260,12 +250,12 @@ function readName(
   for (;;) {
     const length = bytes[offset];
     if (length === undefined) {
-      throw new Error('DNS wire name is truncated');
+      throw new Error("DNS wire name is truncated");
     }
     if ((length & 0xc0) === 0xc0) {
       const second = bytes[offset + 1];
       if (second === undefined || jumps >= 32) {
-        throw new Error('DNS wire name compression is invalid');
+        throw new Error("DNS wire name compression is invalid");
       }
       if (!jumped) {
         next = offset + 2;
@@ -276,22 +266,20 @@ function readName(
       continue;
     }
     if ((length & 0xc0) !== 0 || length > 63) {
-      throw new Error('DNS wire label is invalid');
+      throw new Error("DNS wire label is invalid");
     }
     offset += 1;
     if (length === 0) {
       if (!jumped) {
         next = offset;
       }
-      return { value: labels.join('.'), next };
+      return { value: labels.join("."), next };
     }
     const end = offset + length;
     if (end > bytes.length) {
-      throw new Error('DNS wire label is truncated');
+      throw new Error("DNS wire label is truncated");
     }
-    labels.push(
-      new TextDecoder().decode(bytes.slice(offset, end)).toLowerCase(),
-    );
+    labels.push(new TextDecoder().decode(bytes.slice(offset, end)).toLowerCase());
     offset = end;
     if (!jumped) {
       next = offset;
@@ -312,11 +300,7 @@ function parseExtendedDnsErrors(data: Uint8Array): string[] {
     if (code === 15 && length >= 2) {
       const infoCode = readUint16(data, offset + 4);
       const text = new TextDecoder().decode(data.slice(offset + 6, end));
-      errors.push(
-        text === ''
-          ? `EDE ${String(infoCode)}`
-          : `EDE ${String(infoCode)}: ${text}`,
-      );
+      errors.push(text === "" ? `EDE ${String(infoCode)}` : `EDE ${String(infoCode)}: ${text}`);
     }
     offset = end;
   }
@@ -337,11 +321,11 @@ function readUint32(data: Uint8Array, offset: number): number {
 }
 
 function dnsNameWire(name: string): Uint8Array {
-  const normalized = name.replace(/\.$/, '').toLowerCase();
-  if (normalized === '') {
+  const normalized = name.replace(/\.$/, "").toLowerCase();
+  if (normalized === "") {
     return new Uint8Array([0]);
   }
-  const labels = normalized.split('.');
+  const labels = normalized.split(".");
   const length = labels.reduce((total, label) => total + label.length + 1, 1);
   const output = new Uint8Array(length);
   let offset = 0;
@@ -359,11 +343,11 @@ function dnsNameWire(name: string): Uint8Array {
 function digestAlgorithm(digestType: number): string | null {
   switch (digestType) {
     case 1:
-      return 'SHA-1';
+      return "SHA-1";
     case 2:
-      return 'SHA-256';
+      return "SHA-256";
     case 4:
-      return 'SHA-384';
+      return "SHA-384";
     default:
       return null;
   }

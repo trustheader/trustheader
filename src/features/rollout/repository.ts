@@ -1,29 +1,26 @@
-import {
-  createD1MonitoredDomainStore,
-  type MonitoredDomainStore,
-} from '../../data/domains';
+import { createD1MonitoredDomainStore, type MonitoredDomainStore } from "../../data/domains";
 import {
   createD1DomainSnapshotStore,
   type DomainDnsSnapshotStore,
-} from '../../data/domain-snapshots';
-import type { DomainDnsSnapshot } from '../../domains/snapshot';
+} from "../../data/domain-snapshots";
+import type { DomainDnsSnapshot } from "../../domains/snapshot";
 import {
   loadPlatformSourceIntelligence,
   type PlatformSpfDataset,
-} from '../../enrichment/platform-refresh';
-import type { VersionedR2Bucket } from '../../reference-data/versioned-r2';
-import { prepareTenantScoped } from '../../data/tenant';
-import type { RolloutRepository } from '../../api/rollout';
-import { createD1SourceDatabase } from '../sources/repository';
-import { loadSenderInventoryForRollout } from '../sources/onboarding-repository';
-import type { SenderInventoryInput } from '../sources/onboarding';
-import type { SourceDecision } from '../sources/model';
+} from "../../enrichment/platform-refresh";
+import type { VersionedR2Bucket } from "../../reference-data/versioned-r2";
+import { prepareTenantScoped } from "../../data/tenant";
+import type { RolloutRepository } from "../../api/rollout";
+import { createD1SourceDatabase } from "../sources/repository";
+import { loadSenderInventoryForRollout } from "../sources/onboarding-repository";
+import type { SenderInventoryInput } from "../sources/onboarding";
+import type { SourceDecision } from "../sources/model";
 import type {
   RolloutAssessment,
   RolloutReportObservation,
   RolloutSenderRemediationEvidence,
-} from './types';
-import { buildRolloutAssessment } from './projection';
+} from "./types";
+import { buildRolloutAssessment } from "./projection";
 
 export interface RolloutRepositoryDependencies {
   readonly domains: MonitoredDomainStore;
@@ -86,13 +83,7 @@ export function createD1RolloutRepository(
     loadReportObservationsForDomains: (tenantId, policyDomains) =>
       loadD1ReportObservationsForDomains(database, tenantId, policyDomains),
     loadRemediationEvidence: (tenantId, policyDomain, snapshot) =>
-      loadD1RolloutRemediationEvidence(
-        database,
-        referenceData,
-        tenantId,
-        policyDomain,
-        snapshot,
-      ),
+      loadD1RolloutRemediationEvidence(database, referenceData, tenantId, policyDomain, snapshot),
     ...(now === undefined ? {} : { now }),
   });
 }
@@ -112,39 +103,27 @@ export function createRolloutRepository(
             );
       const assessments: RolloutAssessment[] = [];
       for (const domain of domains) {
-        const inventory = await dependencies.loadInventory(
-          tenantId,
-          domain.domain,
-        );
+        const inventory = await dependencies.loadInventory(tenantId, domain.domain);
         if (inventory === null) continue;
-        const snapshot = await dependencies.snapshots.latest(
-          tenantId,
-          domain.domain,
-        );
+        const snapshot = await dependencies.snapshots.latest(tenantId, domain.domain);
         const records =
           snapshot?.records.filter(
             (record) =>
-              record.recordKind === 'dmarc' &&
-              record.state === 'present' &&
-              record.value !== null,
+              record.recordKind === "dmarc" && record.state === "present" && record.value !== null,
           ) ?? [];
         const reportObservations =
           reportObservationsByDomain === null
             ? await dependencies.loadReportObservations(tenantId, domain.domain)
             : (reportObservationsByDomain.get(domain.domain) ?? []);
         const remediationEvidence =
-          (await dependencies.loadRemediationEvidence?.(
-            tenantId,
-            domain.domain,
-            snapshot,
-          )) ?? [];
+          (await dependencies.loadRemediationEvidence?.(tenantId, domain.domain, snapshot)) ?? [];
         assessments.push(
           buildRolloutAssessment({
             policyDomain: domain.domain,
             inventory,
             reportObservations,
             currentPolicy: {
-              record: records.length === 1 ? (records[0]?.value ?? '') : '',
+              record: records.length === 1 ? (records[0]?.value ?? "") : "",
               observedAt: snapshot?.observedAt ?? domain.added_at,
             },
             now: rolloutCurrentTimestamp(dependencies.now?.() ?? new Date()),
@@ -160,7 +139,7 @@ export function createRolloutRepository(
 
 function rolloutCurrentTimestamp(value: Date): string {
   if (!Number.isFinite(value.getTime())) {
-    throw new Error('rollout current time is invalid');
+    throw new Error("rollout current time is invalid");
   }
   return value.toISOString();
 }
@@ -216,7 +195,7 @@ async function loadD1RolloutRemediationEvidence(
   ).all();
   const rows = result.results as RolloutRemediationSourceDatabaseRow[];
   if (rows.some((row) => row.tenant_id !== tenantId)) {
-    throw new Error('rollout remediation read returned a foreign tenant row');
+    throw new Error("rollout remediation read returned a foreign tenant row");
   }
   const platformDataset =
     referenceData === undefined
@@ -260,9 +239,7 @@ export function buildRolloutRemediationEvidence(
     [...rowsBySource]
       .sort(([left], [right]) => left.localeCompare(right))
       .flatMap(([sourceIp, sourceRows]) => {
-        const decisions = new Set(
-          sourceRows.map((row) => row.decision ?? 'unreviewed'),
-        );
+        const decisions = new Set(sourceRows.map((row) => row.decision ?? "unreviewed"));
         const providerKeys = new Set(
           sourceRows
             .map((row) => row.providerKey)
@@ -271,12 +248,9 @@ export function buildRolloutRemediationEvidence(
         if (decisions.size !== 1 || providerKeys.size > 1) {
           return [];
         }
-        const decision = [...decisions][0] ?? 'unreviewed';
+        const decision = [...decisions][0] ?? "unreviewed";
         const providerKey = [...providerKeys][0];
-        const platform =
-          providerKey === undefined
-            ? undefined
-            : platformByKey.get(providerKey);
+        const platform = providerKey === undefined ? undefined : platformByKey.get(providerKey);
         const dkimRecords = storedDkimRecords(sourceRows, snapshot);
         return [
           Object.freeze({
@@ -303,7 +277,7 @@ export function buildRolloutRemediationEvidence(
 function storedDkimRecords(
   rows: readonly RolloutRemediationSourceRow[],
   snapshot: DomainDnsSnapshot | null,
-): readonly RolloutSenderRemediationEvidence['dkimRecords'][number][] {
+): readonly RolloutSenderRemediationEvidence["dkimRecords"][number][] {
   if (snapshot === null) return Object.freeze([]);
   const lookupNames = new Set(
     rows.flatMap((row) =>
@@ -312,7 +286,7 @@ function storedDkimRecords(
         : [
             `${row.dkimSelector.trim().toLowerCase()}._domainkey.${row.dkimDomain
               .trim()
-              .replace(/\.$/, '')
+              .replace(/\.$/, "")
               .toLowerCase()}`,
           ],
     ),
@@ -320,15 +294,15 @@ function storedDkimRecords(
   const records = [...lookupNames].sort().flatMap((lookupName) => {
     const candidates = snapshot.records.filter(
       (record) =>
-        record.recordKind === 'dkim' &&
-        record.recordType === 'TXT' &&
+        record.recordKind === "dkim" &&
+        record.recordType === "TXT" &&
         record.lookupName.toLowerCase() === lookupName,
     );
     if (
       candidates.length !== 1 ||
-      candidates[0]?.state !== 'present' ||
+      candidates[0]?.state !== "present" ||
       candidates[0].value === null ||
-      candidates[0].value.trim() === ''
+      candidates[0].value.trim() === ""
     ) {
       return [];
     }
@@ -348,11 +322,7 @@ async function loadD1ReportObservations(
   tenantId: string,
   policyDomain: string,
 ): Promise<readonly RolloutReportObservation[]> {
-  const rows = await loadD1ReportObservationRows(
-    database,
-    tenantId,
-    policyDomain,
-  );
+  const rows = await loadD1ReportObservationRows(database, tenantId, policyDomain);
   return Object.freeze(rows.map(rolloutReportObservation));
 }
 
@@ -371,10 +341,7 @@ async function loadD1ReportObservationsForDomains(
     grouped.get(row.policy_domain)?.push(rolloutReportObservation(row));
   }
   return new Map(
-    [...grouped].map(([policyDomain, observations]) => [
-      policyDomain,
-      Object.freeze(observations),
-    ]),
+    [...grouped].map(([policyDomain, observations]) => [policyDomain, Object.freeze(observations)]),
   );
 }
 
@@ -383,8 +350,7 @@ async function loadD1ReportObservationRows(
   tenantId: string,
   policyDomain?: string,
 ): Promise<readonly RolloutReportRow[]> {
-  const policyFilter =
-    policyDomain === undefined ? '' : 'AND report.policy_domain = ?';
+  const policyFilter = policyDomain === undefined ? "" : "AND report.policy_domain = ?";
   const result = await prepareTenantScoped(
     database,
     tenantId,
@@ -416,14 +382,12 @@ async function loadD1ReportObservationRows(
   ).all();
   const rows = result.results as RolloutReportRow[];
   if (rows.some((row) => row.tenant_id !== tenantId)) {
-    throw new Error('rollout report read returned a foreign tenant row');
+    throw new Error("rollout report read returned a foreign tenant row");
   }
   return rows;
 }
 
-function rolloutReportObservation(
-  row: RolloutReportRow,
-): RolloutReportObservation {
+function rolloutReportObservation(row: RolloutReportRow): RolloutReportObservation {
   return Object.freeze({
     sourceIp: row.source_ip,
     providerName: row.provider_key ?? row.as_org,

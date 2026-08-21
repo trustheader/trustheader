@@ -1,47 +1,41 @@
-import type { AssessmentExecutionContext } from '../../context';
-import type {
-  DnsResponse,
-  RecordType,
-  Resolver,
-} from '../../../shared/resolver';
+import type { AssessmentExecutionContext } from "../../context";
+import type { DnsResponse, RecordType, Resolver } from "../../../shared/resolver";
 import {
   parseIpv4,
   parseIpv6,
   parseSpfRecord,
   type ParsedSpfRecord,
   type SpfMechanism,
-} from './parser';
-import { decodeTxtPresentation } from '../txt';
+} from "./parser";
+import { decodeTxtPresentation } from "../txt";
 
 export type SpfAssessmentContext = Pick<
   AssessmentExecutionContext,
-  'domain' | 'resolver' | 'observedSourceIps'
+  "domain" | "resolver" | "observedSourceIps"
 >;
 
-export type SpfRecordState =
-  'valid' | 'absent' | 'malformed' | 'multiple' | 'dns-error';
+export type SpfRecordState = "valid" | "absent" | "malformed" | "multiple" | "dns-error";
 
-export type PtrAddressLimitStatus =
-  'within-limit' | 'exceeded' | 'not-assessable';
+export type PtrAddressLimitStatus = "within-limit" | "exceeded" | "not-assessable";
 
 export interface SpfTreeTerm {
   readonly term: string;
-  readonly kind: SpfMechanism['kind'] | 'redirect';
+  readonly kind: SpfMechanism["kind"] | "redirect";
   readonly lookup: boolean;
   readonly outcome:
-    | 'evaluated'
-    | 'void'
-    | 'limited'
-    | 'non-enumerable'
-    | 'not-assessable'
-    | 'ignored';
+    | "evaluated"
+    | "void"
+    | "limited"
+    | "non-enumerable"
+    | "not-assessable"
+    | "ignored";
   readonly child?: SpfTreeNode;
 }
 
 export interface SpfTreeNode {
   readonly domain: string;
-  readonly via: 'root' | 'include' | 'redirect';
-  readonly state: SpfRecordState | 'recursion-loop';
+  readonly via: "root" | "include" | "redirect";
+  readonly state: SpfRecordState | "recursion-loop";
   readonly record?: ParsedSpfRecord;
   readonly terms: readonly SpfTreeTerm[];
 }
@@ -52,7 +46,7 @@ export interface OverBroadPrefix {
   readonly reason: string;
 }
 
-export type SpfPolicyStrength = 'critical' | 'gap' | 'softfail' | 'fail';
+export type SpfPolicyStrength = "critical" | "gap" | "softfail" | "fail";
 
 export interface SpfAnalysis {
   readonly domain: string;
@@ -115,15 +109,13 @@ const ADDRESS_LOOKUP_LIMIT = 10;
 const MAX_PTR_SOURCE_IPS = 20;
 const FLATTENED_IP_MECHANISM_THRESHOLD = 5;
 
-export async function analyzeSpf(
-  context: SpfAssessmentContext,
-): Promise<SpfAnalysis> {
+export async function analyzeSpf(context: SpfAssessmentContext): Promise<SpfAnalysis> {
   const state: MutableAnalysis = {
     lookupCount: 0,
     lookupLimitExceeded: false,
     voidLookupCount: 0,
     mxAddressLimitExceeded: false,
-    ptrAddressLimitStatus: 'within-limit',
+    ptrAddressLimitStatus: "within-limit",
     ptrDeprecated: false,
     recursionLoop: false,
     legacySpfRr: false,
@@ -139,11 +131,11 @@ export async function analyzeSpf(
   state.legacySpfRr = loaded.legacy;
 
   let root: SpfTreeNode | null = null;
-  if (loaded.state === 'valid' && loaded.record !== undefined) {
+  if (loaded.state === "valid" && loaded.record !== undefined) {
     root = await walkRecord(
       context.resolver,
       domain,
-      'root',
+      "root",
       loaded,
       state,
       new Set<string>(),
@@ -153,8 +145,7 @@ export async function analyzeSpf(
   }
 
   const policyStrength = root === null ? null : classifyTreePolicy(root);
-  const likelyFlattened =
-    loaded.record === undefined ? false : isLikelyFlattened(loaded.record);
+  const likelyFlattened = loaded.record === undefined ? false : isLikelyFlattened(loaded.record);
 
   return Object.freeze({
     domain,
@@ -187,7 +178,7 @@ export async function analyzeSpf(
 async function walkRecord(
   resolver: Resolver,
   domain: string,
-  via: SpfTreeNode['via'],
+  via: SpfTreeNode["via"],
   loaded: LoadedRecord,
   state: MutableAnalysis,
   ancestors: Set<string>,
@@ -196,9 +187,9 @@ async function walkRecord(
 ): Promise<SpfTreeNode> {
   if (ancestors.has(domain)) {
     state.recursionLoop = true;
-    return freezeNode({ domain, via, state: 'recursion-loop', terms: [] });
+    return freezeNode({ domain, via, state: "recursion-loop", terms: [] });
   }
-  if (loaded.state !== 'valid' || loaded.record === undefined) {
+  if (loaded.state !== "valid" || loaded.record === undefined) {
     return freezeNode({ domain, via, state: loaded.state, terms: [] });
   }
 
@@ -207,18 +198,18 @@ async function walkRecord(
   const terms: SpfTreeTerm[] = [];
   const record = loaded.record;
   state.hasMacro ||= record.hasMacro;
-  for (const ptr of record.mechanisms.filter(({ kind }) => kind === 'ptr')) {
+  for (const ptr of record.mechanisms.filter(({ kind }) => kind === "ptr")) {
     state.ptrDeprecated = true;
     if (observedSourceIps.length === 0) {
-      state.ptrAddressLimitStatus = 'not-assessable';
+      state.ptrAddressLimitStatus = "not-assessable";
     }
     state.nonEnumerableTerms.add(ptr.raw);
   }
-  const hasAll = record.mechanisms.some(({ kind }) => kind === 'all');
+  const hasAll = record.mechanisms.some(({ kind }) => kind === "all");
 
   for (const mechanism of record.mechanisms) {
-    if (mechanism.kind === 'all') {
-      if (authorize && mechanism.qualifier === '+') {
+    if (mechanism.kind === "all") {
+      if (authorize && mechanism.qualifier === "+") {
         addRange(state.ipv4Ranges, 0n, 32, 0);
         addRange(state.ipv6Ranges, 0n, 128, 0);
       }
@@ -227,7 +218,7 @@ async function walkRecord(
           term: mechanism.raw,
           kind: mechanism.kind,
           lookup: false,
-          outcome: 'evaluated',
+          outcome: "evaluated",
         }),
       );
       break;
@@ -240,7 +231,7 @@ async function walkRecord(
           term: mechanism.raw,
           kind: mechanism.kind,
           lookup: false,
-          outcome: 'evaluated',
+          outcome: "evaluated",
         }),
       );
       continue;
@@ -253,7 +244,7 @@ async function walkRecord(
           term: mechanism.raw,
           kind: mechanism.kind,
           lookup: true,
-          outcome: 'limited',
+          outcome: "limited",
         }),
       );
       break;
@@ -272,24 +263,24 @@ async function walkRecord(
     );
   }
 
-  const redirect = record.modifiers.find(({ name }) => name === 'redirect');
+  const redirect = record.modifiers.find(({ name }) => name === "redirect");
   if (redirect !== undefined) {
     if (hasAll) {
       terms.push(
         freezeTerm({
           term: redirect.raw,
-          kind: 'redirect',
+          kind: "redirect",
           lookup: false,
-          outcome: 'ignored',
+          outcome: "ignored",
         }),
       );
     } else if (!consumeLookup(state)) {
       terms.push(
         freezeTerm({
           term: redirect.raw,
-          kind: 'redirect',
+          kind: "redirect",
           lookup: true,
-          outcome: 'limited',
+          outcome: "limited",
         }),
       );
     } else if (redirect.hasMacro) {
@@ -298,20 +289,20 @@ async function walkRecord(
       terms.push(
         freezeTerm({
           term: redirect.raw,
-          kind: 'redirect',
+          kind: "redirect",
           lookup: true,
-          outcome: 'non-enumerable',
+          outcome: "non-enumerable",
         }),
       );
     } else {
       const target = normalizeDomain(redirect.value);
       const childRecord = await loadRecord(resolver, target);
       state.legacySpfRr ||= childRecord.legacy;
-      if (childRecord.state === 'absent') state.voidLookupCount += 1;
+      if (childRecord.state === "absent") state.voidLookupCount += 1;
       const child = await walkRecord(
         resolver,
         target,
-        'redirect',
+        "redirect",
         childRecord,
         state,
         path,
@@ -321,9 +312,9 @@ async function walkRecord(
       terms.push(
         freezeTerm({
           term: redirect.raw,
-          kind: 'redirect',
+          kind: "redirect",
           lookup: true,
-          outcome: childRecord.state === 'absent' ? 'void' : 'evaluated',
+          outcome: childRecord.state === "absent" ? "void" : "evaluated",
           child,
         }),
       );
@@ -333,7 +324,7 @@ async function walkRecord(
   return freezeNode({
     domain,
     via,
-    state: 'valid',
+    state: "valid",
     record,
     terms,
   });
@@ -348,19 +339,15 @@ async function evaluateLookupMechanism(
   authorize: boolean,
   observedSourceIps: readonly string[],
 ): Promise<SpfTreeTerm> {
-  if (mechanism.kind === 'ptr') {
+  if (mechanism.kind === "ptr") {
     state.ptrDeprecated = true;
     state.nonEnumerableTerms.add(mechanism.raw);
-    const assessable = await checkPtrAddressLimit(
-      resolver,
-      observedSourceIps,
-      state,
-    );
+    const assessable = await checkPtrAddressLimit(resolver, observedSourceIps, state);
     return freezeTerm({
       term: mechanism.raw,
       kind: mechanism.kind,
       lookup: true,
-      outcome: assessable ? 'non-enumerable' : 'not-assessable',
+      outcome: assessable ? "non-enumerable" : "not-assessable",
     });
   }
 
@@ -368,8 +355,8 @@ async function evaluateLookupMechanism(
     state.hasMacro = true;
     state.nonEnumerableTerms.add(mechanism.raw);
     if (
-      mechanism.kind === 'exists' &&
-      /%\{i(?:\d*r)?(?:[.\-+,/_=]*)\}/i.test(mechanism.domainSpec ?? '')
+      mechanism.kind === "exists" &&
+      /%\{i(?:\d*r)?(?:[.\-+,/_=]*)\}/i.test(mechanism.domainSpec ?? "")
     ) {
       state.dynamicAuthorization = true;
     }
@@ -377,67 +364,67 @@ async function evaluateLookupMechanism(
       term: mechanism.raw,
       kind: mechanism.kind,
       lookup: true,
-      outcome: 'non-enumerable',
+      outcome: "non-enumerable",
     });
   }
 
-  if (mechanism.kind === 'include') {
+  if (mechanism.kind === "include") {
     const target = normalizeDomain(mechanism.domainSpec ?? domain);
     const childRecord = await loadRecord(resolver, target);
     state.legacySpfRr ||= childRecord.legacy;
-    if (childRecord.state === 'absent') state.voidLookupCount += 1;
+    if (childRecord.state === "absent") state.voidLookupCount += 1;
     const child = await walkRecord(
       resolver,
       target,
-      'include',
+      "include",
       childRecord,
       state,
       path,
-      authorize && mechanism.qualifier === '+',
+      authorize && mechanism.qualifier === "+",
       observedSourceIps,
     );
     return freezeTerm({
       term: mechanism.raw,
       kind: mechanism.kind,
       lookup: true,
-      outcome: childRecord.state === 'absent' ? 'void' : 'evaluated',
+      outcome: childRecord.state === "absent" ? "void" : "evaluated",
       child,
     });
   }
 
-  if (mechanism.kind === 'a') {
+  if (mechanism.kind === "a") {
     const target = normalizeDomain(mechanism.domainSpec ?? domain);
     const addresses = await resolveAddresses(resolver, target);
     if (addresses.void) state.voidLookupCount += 1;
-    if (authorize && mechanism.qualifier === '+') {
+    if (authorize && mechanism.qualifier === "+") {
       addResolvedAddresses(mechanism, addresses, state);
     }
     return evaluatedTerm(mechanism, addresses.void);
   }
 
-  if (mechanism.kind === 'mx') {
+  if (mechanism.kind === "mx") {
     const target = normalizeDomain(mechanism.domainSpec ?? domain);
-    const mx = await queryData(resolver, target, 'MX');
-    if (mx.state === 'void') state.voidLookupCount += 1;
+    const mx = await queryData(resolver, target, "MX");
+    if (mx.state === "void") state.voidLookupCount += 1;
     const hosts = mx.data.map(mxHostname).filter(isString);
     if (hosts.length > ADDRESS_LOOKUP_LIMIT) {
       state.mxAddressLimitExceeded = true;
-      return evaluatedTerm(mechanism, mx.state === 'void');
+      return evaluatedTerm(mechanism, mx.state === "void");
     }
     for (const host of hosts) {
       const addresses = await resolveAddresses(resolver, host);
-      if (authorize && mechanism.qualifier === '+') {
+      if (authorize && mechanism.qualifier === "+") {
         addResolvedAddresses(mechanism, addresses, state);
       }
     }
-    return evaluatedTerm(mechanism, mx.state === 'void');
+    return evaluatedTerm(mechanism, mx.state === "void");
   }
 
   const target = normalizeDomain(mechanism.domainSpec ?? domain);
-  const exists = await queryData(resolver, target, 'A');
-  if (exists.state === 'void') state.voidLookupCount += 1;
+  const exists = await queryData(resolver, target, "A");
+  if (exists.state === "void") state.voidLookupCount += 1;
   state.nonEnumerableTerms.add(mechanism.raw);
-  if (exists.data.length > 0 && authorize && mechanism.qualifier === '+') {
+  if (exists.data.length > 0 && authorize && mechanism.qualifier === "+") {
     addRange(state.ipv4Ranges, 0n, 32, 0);
     addRange(state.ipv6Ranges, 0n, 128, 0);
   }
@@ -445,7 +432,7 @@ async function evaluateLookupMechanism(
     term: mechanism.raw,
     kind: mechanism.kind,
     lookup: true,
-    outcome: exists.state === 'void' ? 'void' : 'non-enumerable',
+    outcome: exists.state === "void" ? "void" : "non-enumerable",
   });
 }
 
@@ -454,11 +441,7 @@ async function checkPtrAddressLimit(
   observedSourceIps: readonly string[],
   state: MutableAnalysis,
 ): Promise<boolean> {
-  state.ptrAddressLimitPromise ??= evaluatePtrAddressLimit(
-    resolver,
-    observedSourceIps,
-    state,
-  );
+  state.ptrAddressLimitPromise ??= evaluatePtrAddressLimit(resolver, observedSourceIps, state);
   return state.ptrAddressLimitPromise;
 }
 
@@ -468,7 +451,7 @@ async function evaluatePtrAddressLimit(
   state: MutableAnalysis,
 ): Promise<boolean> {
   if (observedSourceIps.length === 0) {
-    state.ptrAddressLimitStatus = 'not-assessable';
+    state.ptrAddressLimitStatus = "not-assessable";
     return false;
   }
 
@@ -480,8 +463,8 @@ async function evaluatePtrAddressLimit(
       inconclusive = true;
       continue;
     }
-    const ptr = await queryData(resolver, reverse.name, 'PTR');
-    if (ptr.state === 'error') {
+    const ptr = await queryData(resolver, reverse.name, "PTR");
+    if (ptr.state === "error") {
       inconclusive = true;
       continue;
     }
@@ -491,10 +474,10 @@ async function evaluatePtrAddressLimit(
     }
   }
   state.ptrAddressLimitStatus = exceeded
-    ? 'exceeded'
+    ? "exceeded"
     : inconclusive
-      ? 'not-assessable'
-      : 'within-limit';
+      ? "not-assessable"
+      : "within-limit";
   return exceeded || !inconclusive;
 }
 
@@ -503,20 +486,16 @@ function addLiteralNetwork(
   authorize: boolean,
   state: MutableAnalysis,
 ): void {
-  if (
-    !authorize ||
-    mechanism.qualifier !== '+' ||
-    mechanism.network === undefined
-  ) {
+  if (!authorize || mechanism.qualifier !== "+" || mechanism.network === undefined) {
     return;
   }
-  if (mechanism.kind === 'ip4') {
+  if (mechanism.kind === "ip4") {
     const address = parseIpv4(mechanism.network);
     if (address !== undefined) {
       addRange(state.ipv4Ranges, BigInt(address), 32, mechanism.cidr4 ?? 32);
       flagBroad(mechanism, 32, mechanism.cidr4 ?? 32, state);
     }
-  } else if (mechanism.kind === 'ip6') {
+  } else if (mechanism.kind === "ip6") {
     const address = ipv6ToBigInt(mechanism.network);
     if (address !== undefined) {
       addRange(state.ipv6Ranges, address, 128, mechanism.cidr6 ?? 128);
@@ -534,8 +513,7 @@ function addResolvedAddresses(
   const cidr6 = mechanism.cidr6 ?? 128;
   for (const address of addresses.ipv4) {
     const parsed = parseIpv4(address);
-    if (parsed !== undefined)
-      addRange(state.ipv4Ranges, BigInt(parsed), 32, cidr4);
+    if (parsed !== undefined) addRange(state.ipv4Ranges, BigInt(parsed), 32, cidr4);
   }
   for (const address of addresses.ipv6) {
     const parsed = ipv6ToBigInt(address);
@@ -562,8 +540,8 @@ function flagBroad(
       addresses: addresses.toString(),
       reason:
         bits === 32
-          ? 'IPv4 prefixes at /8 or shorter authorize at least 16,777,216 addresses.'
-          : 'IPv6 prefixes at /32 or shorter authorize at least 2^96 addresses.',
+          ? "IPv4 prefixes at /8 or shorter authorize at least 16,777,216 addresses."
+          : "IPv6 prefixes at /32 or shorter authorize at least 2^96 addresses.",
     }),
   );
 }
@@ -574,33 +552,27 @@ interface ResolvedAddresses {
   readonly void: boolean;
 }
 
-async function resolveAddresses(
-  resolver: Resolver,
-  domain: string,
-): Promise<ResolvedAddresses> {
+async function resolveAddresses(resolver: Resolver, domain: string): Promise<ResolvedAddresses> {
   const [a, aaaa] = await Promise.all([
-    queryData(resolver, domain, 'A'),
-    queryData(resolver, domain, 'AAAA'),
+    queryData(resolver, domain, "A"),
+    queryData(resolver, domain, "AAAA"),
   ]);
   return {
     ipv4: a.data.filter((value) => parseIpv4(value) !== undefined),
     ipv6: aaaa.data.filter(parseIpv6),
-    void: a.state === 'void' && aaaa.state === 'void',
+    void: a.state === "void" && aaaa.state === "void",
   };
 }
 
-async function loadRecord(
-  resolver: Resolver,
-  domain: string,
-): Promise<LoadedRecord> {
+async function loadRecord(resolver: Resolver, domain: string): Promise<LoadedRecord> {
   const [txt, legacy] = await Promise.all([
-    queryData(resolver, domain, 'TXT'),
-    queryData(resolver, domain, 'SPF'),
+    queryData(resolver, domain, "TXT"),
+    queryData(resolver, domain, "SPF"),
   ]);
-  if (txt.state === 'error') {
+  if (txt.state === "error") {
     return {
-      state: 'dns-error',
-      error: 'DNS TXT lookup failed.',
+      state: "dns-error",
+      error: "DNS TXT lookup failed.",
       legacy: false,
     };
   }
@@ -615,8 +587,8 @@ async function loadRecord(
     if (!decoded.ok) {
       if (/v=spf1/i.test(data)) {
         return {
-          state: 'malformed',
-          error: 'SPF TXT character-string encoding is malformed.',
+          state: "malformed",
+          error: "SPF TXT character-string encoding is malformed.",
           legacy: legacySpfRr,
         };
       }
@@ -626,25 +598,25 @@ async function loadRecord(
   }
 
   if (candidates.length === 0) {
-    return { state: 'absent', error: null, legacy: legacySpfRr };
+    return { state: "absent", error: null, legacy: legacySpfRr };
   }
   if (candidates.length > 1) {
     return {
-      state: 'multiple',
-      error: 'More than one SPF TXT record was selected.',
+      state: "multiple",
+      error: "More than one SPF TXT record was selected.",
       legacy: legacySpfRr,
     };
   }
   const selected = candidates.at(0);
   if (selected === undefined) {
-    return { state: 'absent', error: null, legacy: legacySpfRr };
+    return { state: "absent", error: null, legacy: legacySpfRr };
   }
   const parsed = parseSpfRecord(selected);
   if (!parsed.ok) {
-    return { state: 'malformed', error: parsed.error, legacy: legacySpfRr };
+    return { state: "malformed", error: parsed.error, legacy: legacySpfRr };
   }
   return {
-    state: 'valid',
+    state: "valid",
     error: null,
     record: parsed.record,
     legacy: legacySpfRr,
@@ -656,22 +628,22 @@ async function queryData(
   name: string,
   type: RecordType,
 ): Promise<{
-  readonly state: 'answer' | 'void' | 'error';
+  readonly state: "answer" | "void" | "error";
   readonly data: string[];
 }> {
   let response: DnsResponse;
   try {
     response = await resolver.query(name, type);
   } catch {
-    return { state: 'error', data: [] };
+    return { state: "error", data: [] };
   }
-  if (response.transport !== 'json') return { state: 'error', data: [] };
-  if (response.message.Status === 3) return { state: 'void', data: [] };
-  if (response.message.Status !== 0) return { state: 'error', data: [] };
+  if (response.transport !== "json") return { state: "error", data: [] };
+  if (response.message.Status === 3) return { state: "void", data: [] };
+  if (response.message.Status !== 0) return { state: "error", data: [] };
   const data = (response.message.Answer ?? [])
     .filter((record) => record.type === recordTypeCode(type))
     .map((record) => record.data);
-  return { state: data.length === 0 ? 'void' : 'answer', data };
+  return { state: data.length === 0 ? "void" : "answer", data };
 }
 
 function recordTypeCode(type: RecordType): number {
@@ -698,37 +670,33 @@ function isSpfVersionRecord(value: string): boolean {
 }
 
 function classifyPolicy(record: ParsedSpfRecord): SpfPolicyStrength {
-  const all = record.mechanisms.find(({ kind }) => kind === 'all');
-  if (all === undefined || all.qualifier === '?') return 'gap';
-  if (all.qualifier === '+') return 'critical';
-  return all.qualifier === '~' ? 'softfail' : 'fail';
+  const all = record.mechanisms.find(({ kind }) => kind === "all");
+  if (all === undefined || all.qualifier === "?") return "gap";
+  if (all.qualifier === "+") return "critical";
+  return all.qualifier === "~" ? "softfail" : "fail";
 }
 
 function classifyTreePolicy(node: SpfTreeNode): SpfPolicyStrength {
   const record = node.record;
-  const all = record?.mechanisms.find(({ kind }) => kind === 'all');
+  const all = record?.mechanisms.find(({ kind }) => kind === "all");
   if (all !== undefined && record !== undefined) return classifyPolicy(record);
-  const redirected = node.terms.find(({ kind }) => kind === 'redirect')?.child;
-  return redirected === undefined ? 'gap' : classifyTreePolicy(redirected);
+  const redirected = node.terms.find(({ kind }) => kind === "redirect")?.child;
+  return redirected === undefined ? "gap" : classifyTreePolicy(redirected);
 }
 
 function isLikelyFlattened(record: ParsedSpfRecord): boolean {
   const literalCount = record.mechanisms.filter(
-    ({ kind }) => kind === 'ip4' || kind === 'ip6',
+    ({ kind }) => kind === "ip4" || kind === "ip6",
   ).length;
   const hasIndirection = record.mechanisms.some(({ kind }) =>
-    ['include', 'a', 'mx', 'ptr', 'exists'].includes(kind),
+    ["include", "a", "mx", "ptr", "exists"].includes(kind),
   );
-  const hasRedirect = record.modifiers.some(({ name }) => name === 'redirect');
-  return (
-    literalCount >= FLATTENED_IP_MECHANISM_THRESHOLD &&
-    !hasIndirection &&
-    !hasRedirect
-  );
+  const hasRedirect = record.modifiers.some(({ name }) => name === "redirect");
+  return literalCount >= FLATTENED_IP_MECHANISM_THRESHOLD && !hasIndirection && !hasRedirect;
 }
 
-function causesLookup(kind: SpfMechanism['kind']): boolean {
-  return ['include', 'a', 'mx', 'ptr', 'exists'].includes(kind);
+function causesLookup(kind: SpfMechanism["kind"]): boolean {
+  return ["include", "a", "mx", "ptr", "exists"].includes(kind);
 }
 
 function consumeLookup(state: MutableAnalysis): boolean {
@@ -743,13 +711,13 @@ function evaluatedTerm(mechanism: SpfMechanism, isVoid: boolean): SpfTreeTerm {
     term: mechanism.raw,
     kind: mechanism.kind,
     lookup: true,
-    outcome: isVoid ? 'void' : 'evaluated',
+    outcome: isVoid ? "void" : "evaluated",
   });
 }
 
 function mxHostname(value: string): string | undefined {
   const match = /^\d+\s+([^\s]+)\.?$/.exec(value.trim());
-  return match?.[1]?.replace(/\.$/, '').toLowerCase();
+  return match?.[1]?.replace(/\.$/, "").toLowerCase();
 }
 
 interface ReverseLookup {
@@ -761,44 +729,32 @@ function reverseLookupForAddress(value: string): ReverseLookup | undefined {
   if (ipv4 !== undefined) {
     const octets = [24, 16, 8, 0].map((shift) => (ipv4 >>> shift) & 255);
     return {
-      name: `${octets.reverse().join('.')}.in-addr.arpa`,
+      name: `${octets.reverse().join(".")}.in-addr.arpa`,
     };
   }
   const ipv6 = ipv6ToBigInt(value);
   if (ipv6 === undefined) return undefined;
   return {
-    name: `${ipv6
-      .toString(16)
-      .padStart(32, '0')
-      .split('')
-      .reverse()
-      .join('.')}.ip6.arpa`,
+    name: `${ipv6.toString(16).padStart(32, "0").split("").reverse().join(".")}.ip6.arpa`,
   };
 }
 
 function ptrHostname(value: string): string | undefined {
-  const hostname = value.trim().replace(/\.$/, '').toLowerCase();
-  if (hostname === '' || hostname.length > 253 || hostname.includes('..')) {
+  const hostname = value.trim().replace(/\.$/, "").toLowerCase();
+  if (hostname === "" || hostname.length > 253 || hostname.includes("..")) {
     return undefined;
   }
-  const labels = hostname.split('.');
-  return labels.every((label) =>
-    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label),
-  )
+  const labels = hostname.split(".");
+  return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
     ? hostname
     : undefined;
 }
 
 function normalizeDomain(value: string): string {
-  return value.toLowerCase().replace(/\.$/, '');
+  return value.toLowerCase().replace(/\.$/, "");
 }
 
-function addRange(
-  ranges: AddressRange[],
-  address: bigint,
-  bits: 32 | 128,
-  prefix: number,
-): void {
+function addRange(ranges: AddressRange[], address: bigint, bits: 32 | 128, prefix: number): void {
   const hostBits = BigInt(bits - prefix);
   const size = 1n << hostBits;
   const first = (address / size) * size;
@@ -829,25 +785,21 @@ function unionSize(ranges: readonly AddressRange[]): bigint {
 
 function ipv6ToBigInt(value: string): bigint | undefined {
   if (!parseIpv6(value)) return undefined;
-  const [leftText = '', rightText = ''] = value.split('::');
+  const [leftText = "", rightText = ""] = value.split("::");
   const left = ipv6NumericGroups(leftText);
   const right = ipv6NumericGroups(rightText);
   if (left === undefined || right === undefined) return undefined;
-  const groups = value.includes('::')
-    ? [
-        ...left,
-        ...Array<number>(8 - left.length - right.length).fill(0),
-        ...right,
-      ]
+  const groups = value.includes("::")
+    ? [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right]
     : left;
   return groups.reduce((result, group) => (result << 16n) + BigInt(group), 0n);
 }
 
 function ipv6NumericGroups(value: string): number[] | undefined {
-  if (value === '') return [];
+  if (value === "") return [];
   const groups: number[] = [];
-  for (const part of value.split(':')) {
-    if (part.includes('.')) {
+  for (const part of value.split(":")) {
+    if (part.includes(".")) {
       const ipv4 = parseIpv4(part);
       if (ipv4 === undefined) return undefined;
       groups.push(Math.floor(ipv4 / 65_536), ipv4 % 65_536);

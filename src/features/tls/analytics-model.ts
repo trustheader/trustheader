@@ -45,8 +45,5 @@ export interface TlsRptAnalytics {
 }
 
 export interface TlsRptAnalyticsRepository {
-  getDomainAnalytics(
-    tenantId: string,
-    query: TlsRptAnalyticsQuery,
-  ): Promise<TlsRptAnalytics>;
+  getDomainAnalytics(tenantId: string, query: TlsRptAnalyticsQuery): Promise<TlsRptAnalytics>;
 }

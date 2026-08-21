@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi } from "vitest";
 
 import {
   type TriageDatabase,
@@ -8,9 +8,9 @@ import {
   recordTriage,
   requestTriageReprocess,
   resolveClassifiedTriage,
-} from '../../src/storage/triage';
+} from "../../src/storage/triage";
 
-it('records unknown payload metadata idempotently for operator triage', async () => {
+it("records unknown payload metadata idempotently for operator triage", async () => {
   const run = vi.fn((command: TriageSqlCommand) => {
     void command;
     return Promise.resolve({ changes: 1 });
@@ -23,59 +23,59 @@ it('records unknown payload metadata idempotently for operator triage', async ()
 
   await recordTriage(db, {
     message: messageBody(),
-    kind: 'unknown',
-    detectedReportType: 'unknown',
+    kind: "unknown",
+    detectedReportType: "unknown",
     attachmentIndex: 0,
-    attachmentFilename: 'synthetic.bin',
-    attachmentContentType: 'application/octet-stream',
-    errorCode: 'unclassified-payload',
-    errorDetail: 'payload format was not recognised',
+    attachmentFilename: "synthetic.bin",
+    attachmentContentType: "application/octet-stream",
+    errorCode: "unclassified-payload",
+    errorDetail: "payload format was not recognised",
     attempts: 1,
-    observedAt: '2026-08-18T01:02:03.000Z',
+    observedAt: "2026-08-18T01:02:03.000Z",
   });
 
   expect(run).toHaveBeenCalledOnce();
   const command = run.mock.calls[0]?.[0];
-  expect(command?.sql).toContain('INSERT INTO ingest_triage');
-  expect(command?.sql).toContain('ON CONFLICT');
+  expect(command?.sql).toContain("INSERT INTO ingest_triage");
+  expect(command?.sql).toContain("ON CONFLICT");
   expect(command?.sql).toContain("reprocess_status = 'pending'");
-  expect(command?.sql).toContain('resolved_at = NULL');
+  expect(command?.sql).toContain("resolved_at = NULL");
   expect(command?.params).toEqual(
     expect.arrayContaining([
-      'default',
-      'raw/unknown/2026-08-18/synthetic.eml',
-      'unknown',
-      'synthetic.bin',
-      'application/octet-stream',
-      'unclassified-payload',
+      "default",
+      "raw/unknown/2026-08-18/synthetic.eml",
+      "unknown",
+      "synthetic.bin",
+      "application/octet-stream",
+      "unclassified-payload",
     ]),
   );
 });
 
-it('lists diagnostic context and exposes durable unknown volume', async () => {
+it("lists diagnostic context and exposes durable unknown volume", async () => {
   const row = {
     id: 7,
-    tenant_id: 'default',
-    r2_key: 'raw/unknown/2026-08-18/synthetic.eml',
-    kind: 'unknown',
-    report_type_hint: 'unknown',
-    detected_report_type: 'unknown',
+    tenant_id: "default",
+    r2_key: "raw/unknown/2026-08-18/synthetic.eml",
+    kind: "unknown",
+    report_type_hint: "unknown",
+    detected_report_type: "unknown",
     requested_report_type: null,
     attachment_index: 0,
-    attachment_filename: 'synthetic.bin',
-    attachment_content_type: 'application/octet-stream',
-    envelope_from: 'sender@example.invalid',
-    envelope_to: 'recipient@example.invalid',
+    attachment_filename: "synthetic.bin",
+    attachment_content_type: "application/octet-stream",
+    envelope_from: "sender@example.invalid",
+    envelope_to: "recipient@example.invalid",
     message_id: null,
-    received_at: '2026-08-18T01:00:00.000Z',
+    received_at: "2026-08-18T01:00:00.000Z",
     raw_size: 3,
-    sha256: 'a'.repeat(64),
-    error_code: 'unclassified-payload',
-    error_detail: 'payload format was not recognised',
+    sha256: "a".repeat(64),
+    error_code: "unclassified-payload",
+    error_detail: "payload format was not recognised",
     attempt_count: 1,
-    reprocess_status: 'pending',
-    first_seen_at: '2026-08-18T01:02:03.000Z',
-    last_seen_at: '2026-08-18T01:02:03.000Z',
+    reprocess_status: "pending",
+    first_seen_at: "2026-08-18T01:02:03.000Z",
+    last_seen_at: "2026-08-18T01:02:03.000Z",
     resolved_at: null,
   } as const;
   const db: TriageDatabase = {
@@ -84,11 +84,11 @@ it('lists diagnostic context and exposes durable unknown volume', async () => {
     first: <T>() => Promise.resolve({ count: 4 } as T),
   };
 
-  await expect(listTriage(db, 'default', 25)).resolves.toEqual([row]);
-  await expect(countUnknownTriage(db, 'default')).resolves.toBe(4);
+  await expect(listTriage(db, "default", 25)).resolves.toEqual([row]);
+  await expect(countUnknownTriage(db, "default")).resolves.toBe(4);
 });
 
-it('reclassifies a retained payload and requests local reprocessing', async () => {
+it("reclassifies a retained payload and requests local reprocessing", async () => {
   const commands: TriageSqlCommand[] = [];
   const db: TriageDatabase = {
     run(command): Promise<{ changes: number }> {
@@ -101,22 +101,22 @@ it('reclassifies a retained payload and requests local reprocessing', async () =
 
   await expect(
     requestTriageReprocess(db, {
-      tenantId: 'default',
+      tenantId: "default",
       id: 7,
-      reportType: 'dmarc-aggregate',
-      requestedAt: '2026-08-18T02:00:00.000Z',
+      reportType: "dmarc-aggregate",
+      requestedAt: "2026-08-18T02:00:00.000Z",
     }),
   ).resolves.toBe(true);
   expect(commands[0]?.sql).toContain("reprocess_status = 'requested'");
   expect(commands[0]?.params).toEqual([
-    'dmarc-aggregate',
-    '2026-08-18T02:00:00.000Z',
-    'default',
+    "dmarc-aggregate",
+    "2026-08-18T02:00:00.000Z",
+    "default",
     7,
   ]);
 });
 
-it('resolves only classification triage for one tenant-bound attachment', async () => {
+it("resolves only classification triage for one tenant-bound attachment", async () => {
   const commands: TriageSqlCommand[] = [];
   const db: TriageDatabase = {
     run(command): Promise<{ changes: number }> {
@@ -129,10 +129,10 @@ it('resolves only classification triage for one tenant-bound attachment', async 
 
   await expect(
     resolveClassifiedTriage(db, {
-      tenantId: 'default',
-      r2Key: 'raw/unknown/2026-08-18/synthetic.eml',
+      tenantId: "default",
+      r2Key: "raw/unknown/2026-08-18/synthetic.eml",
       attachmentIndex: 0,
-      resolvedAt: '2026-08-18T03:00:00.000Z',
+      resolvedAt: "2026-08-18T03:00:00.000Z",
     }),
   ).resolves.toBe(2);
   expect(commands[0]?.sql).toContain("reprocess_status = 'resolved'");
@@ -140,23 +140,23 @@ it('resolves only classification triage for one tenant-bound attachment', async 
     "kind IN ('unknown', 'malformed', 'unmonitored', 'unsupported')",
   );
   expect(commands[0]?.params).toEqual([
-    'default',
-    'raw/unknown/2026-08-18/synthetic.eml',
+    "default",
+    "raw/unknown/2026-08-18/synthetic.eml",
     0,
-    '2026-08-18T03:00:00.000Z',
+    "2026-08-18T03:00:00.000Z",
   ]);
 });
 
 function messageBody() {
   return {
-    tenantId: 'default',
-    r2Key: 'raw/unknown/2026-08-18/synthetic.eml',
-    reportTypeHint: 'unknown' as const,
-    envelopeFrom: 'sender@example.invalid',
-    envelopeTo: 'recipient@example.invalid',
+    tenantId: "default",
+    r2Key: "raw/unknown/2026-08-18/synthetic.eml",
+    reportTypeHint: "unknown" as const,
+    envelopeFrom: "sender@example.invalid",
+    envelopeTo: "recipient@example.invalid",
     messageId: null,
-    receivedAt: '2026-08-18T01:00:00.000Z',
+    receivedAt: "2026-08-18T01:00:00.000Z",
     rawSize: 3,
-    sha256: 'a'.repeat(64),
+    sha256: "a".repeat(64),
   };
 }

@@ -1,4 +1,4 @@
-import type { ReportType } from '../shared/types';
+import type { ReportType } from "../shared/types";
 
 /**
  * Analytics Engine retains data for three months, so rollups are never the
@@ -6,11 +6,7 @@ import type { ReportType } from '../shared/types';
  */
 
 export interface AnalyticsWriter {
-  writeDataPoint(point: {
-    indexes: string[];
-    blobs: string[];
-    doubles: number[];
-  }): void;
+  writeDataPoint(point: { indexes: string[]; blobs: string[]; doubles: number[] }): void;
 }
 
 export interface RollupPoint {
@@ -44,24 +40,18 @@ export async function analyticsIndex(
   const tenantLength = textEncoder.encode(`${String(tenant.byteLength)}:`);
   const domainLength = textEncoder.encode(`${String(domain.byteLength)}:`);
   const identity = new Uint8Array(
-    tenantLength.byteLength +
-      tenant.byteLength +
-      domainLength.byteLength +
-      domain.byteLength,
+    tenantLength.byteLength + tenant.byteLength + domainLength.byteLength + domain.byteLength,
   );
   let offset = 0;
   for (const part of [tenantLength, tenant, domainLength, domain]) {
     identity.set(part, offset);
     offset += part.byteLength;
   }
-  const digest = new Uint8Array(await subtle.digest('SHA-256', identity));
+  const digest = new Uint8Array(await subtle.digest("SHA-256", identity));
   return `sha256-v1:${hex(digest)}`;
 }
 
-export async function writeRollup(
-  analytics: AnalyticsWriter,
-  point: RollupPoint,
-): Promise<void> {
+export async function writeRollup(analytics: AnalyticsWriter, point: RollupPoint): Promise<void> {
   analytics.writeDataPoint({
     indexes: [await analyticsIndex(point.tenantId, point.policyDomain)],
     blobs: [
@@ -79,9 +69,7 @@ export async function writeRollup(
 }
 
 function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
-    '',
-  );
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export interface SampledCount {
@@ -93,20 +81,15 @@ export interface SampledMessageCount extends SampledCount {
 }
 
 /** SQL expression for an exact sampled-event count. */
-export const weightedCountSql = 'SUM(_sample_interval)';
+export const weightedCountSql = "SUM(_sample_interval)";
 
 /** SQL expression for the first double field, which is message_count by contract. */
-export const weightedMessageSumSql = 'SUM(_sample_interval * double1)';
+export const weightedMessageSumSql = "SUM(_sample_interval * double1)";
 
 export function weightedCount(rows: readonly SampledCount[]): number {
   return rows.reduce((total, row) => total + row._sample_interval, 0);
 }
 
-export function weightedMessageSum(
-  rows: readonly SampledMessageCount[],
-): number {
-  return rows.reduce(
-    (total, row) => total + row._sample_interval * row.messageCount,
-    0,
-  );
+export function weightedMessageSum(rows: readonly SampledMessageCount[]): number {
+  return rows.reduce((total, row) => total + row._sample_interval * row.messageCount, 0);
 }

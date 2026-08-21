@@ -1,22 +1,17 @@
-import type {
-  ExportPersistenceDatabase,
-  ScheduledExportRepository,
-} from './persistence';
-import { runDueExportSchedules } from './runner';
+import type { ExportPersistenceDatabase, ScheduledExportRepository } from "./persistence";
+import { runDueExportSchedules } from "./runner";
 import type {
   RunDueExportsOptions,
   RunDueExportsResult,
   ScheduledExportDataSource,
   ScheduledExportDelivery,
-} from './types';
+} from "./types";
 
-export interface ScheduledExportProcessorOptions extends Pick<
-  RunDueExportsOptions,
-  'source' | 'delivery'
-> {
+export interface ScheduledExportProcessorOptions
+  extends Pick<RunDueExportsOptions, "source" | "delivery"> {
   readonly listTenantIds: () => Promise<readonly string[]>;
-  readonly schedules: RunDueExportsOptions['schedules'];
-  readonly artifacts: RunDueExportsOptions['artifacts'];
+  readonly schedules: RunDueExportsOptions["schedules"];
+  readonly artifacts: RunDueExportsOptions["artifacts"];
   readonly now?: Date;
 }
 
@@ -44,7 +39,7 @@ export async function runScheduledExports(
 
   for (const rawTenantId of tenantIds) {
     const tenantId = rawTenantId.trim();
-    if (tenantId === '' || seen.has(tenantId)) continue;
+    if (tenantId === "" || seen.has(tenantId)) continue;
     seen.add(tenantId);
     try {
       results[tenantId] = await runDueExportSchedules({
@@ -53,15 +48,12 @@ export async function runScheduledExports(
         artifacts: options.artifacts,
         source: options.source,
         ...(options.now === undefined ? {} : { now: options.now }),
-        ...(options.delivery === undefined
-          ? {}
-          : { delivery: options.delivery }),
+        ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
       });
     } catch (error) {
       failures.push({
         tenantId,
-        detail:
-          error instanceof Error ? error.message : 'Scheduled export failed.',
+        detail: error instanceof Error ? error.message : "Scheduled export failed.",
       });
     }
   }
@@ -84,9 +76,7 @@ export function createScheduledExportProcessor(options: {
         schedules: options.schedules,
         artifacts: options.schedules,
         source: options.source,
-        ...(options.delivery === undefined
-          ? {}
-          : { delivery: options.delivery }),
+        ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
         ...(now === undefined ? {} : { now }),
       });
     },
@@ -98,13 +88,11 @@ export function createD1ExportTenantLister(
 ): () => Promise<readonly string[]> {
   return async () => {
     const rows = await database.all({
-      sql: 'SELECT tenant_id FROM tenant ORDER BY tenant_id LIMIT ?1',
+      sql: "SELECT tenant_id FROM tenant ORDER BY tenant_id LIMIT ?1",
       params: [1_000],
     });
     return rows.flatMap((row) =>
-      typeof row.tenant_id === 'string' && row.tenant_id.trim() !== ''
-        ? [row.tenant_id]
-        : [],
+      typeof row.tenant_id === "string" && row.tenant_id.trim() !== "" ? [row.tenant_id] : [],
     );
   };
 }

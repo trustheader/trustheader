@@ -1,6 +1,6 @@
-import { createD1ExportRepository } from '../export/d1-repository';
-import type { TenantDatabase } from '../../data/tenant';
-import { canonicalExportPeriod, validateExportScope } from './cadence';
+import { createD1ExportRepository } from "../export/d1-repository";
+import type { TenantDatabase } from "../../data/tenant";
+import { canonicalExportPeriod, validateExportScope } from "./cadence";
 import type {
   ExportChangeSummary,
   ExportDomainPosture,
@@ -12,7 +12,7 @@ import type {
   ExportScope,
   ExportSnapshot,
   ScheduledExportDataSource,
-} from './types';
+} from "./types";
 
 const MAX_DOMAINS = 1_000;
 const MAX_FINDINGS = 5_000;
@@ -30,7 +30,7 @@ interface AssessmentRow {
   readonly domain: string;
   readonly score: number | null;
   readonly grade: string | null;
-  readonly outcome: 'complete' | 'partial' | 'failed' | 'unknown';
+  readonly outcome: "complete" | "partial" | "failed" | "unknown";
   readonly finishedAt: string | null;
 }
 
@@ -44,32 +44,23 @@ export function createD1ScheduledExportDataSource(
       const tenant = requiredTenant(tenantId);
       const scope = validateExportScope(requestedScope);
       const period = canonicalExportPeriod(requestedPeriod);
-      const [domains, metrics, assessments, findings, changes] =
-        await Promise.all([
-          loadDomains(database, tenant, scope),
-          loadMetrics(database, tenant, scope, period),
-          loadAssessments(database, tenant, scope, period),
-          loadFindings(database, tenant, scope, period),
-          loadChanges(database, tenant, scope, period),
-        ]);
+      const [domains, metrics, assessments, findings, changes] = await Promise.all([
+        loadDomains(database, tenant, scope),
+        loadMetrics(database, tenant, scope, period),
+        loadAssessments(database, tenant, scope, period),
+        loadFindings(database, tenant, scope, period),
+        loadChanges(database, tenant, scope, period),
+      ]);
       const activeDomains = new Set(domains);
-      const scopedMetrics = metrics.filter(({ policyDomain }) =>
-        activeDomains.has(policyDomain),
-      );
-      const scopedAssessments = assessments.filter(({ domain }) =>
-        activeDomains.has(domain),
-      );
+      const scopedMetrics = metrics.filter(({ policyDomain }) => activeDomains.has(policyDomain));
+      const scopedAssessments = assessments.filter(({ domain }) => activeDomains.has(domain));
       const scopedFindings = findings.filter(
-        ({ policyDomain }) =>
-          policyDomain !== null && activeDomains.has(policyDomain),
+        ({ policyDomain }) => policyDomain !== null && activeDomains.has(policyDomain),
       );
       const scopedChanges = changes.filter(
-        ({ policyDomain }) =>
-          policyDomain === null || activeDomains.has(policyDomain),
+        ({ policyDomain }) => policyDomain === null || activeDomains.has(policyDomain),
       );
-      const metricByDomain = new Map(
-        scopedMetrics.map((metric) => [metric.policyDomain, metric]),
-      );
+      const metricByDomain = new Map(scopedMetrics.map((metric) => [metric.policyDomain, metric]));
       const assessmentByDomain = new Map(
         scopedAssessments.map((assessment) => [assessment.domain, assessment]),
       );
@@ -83,10 +74,7 @@ export function createD1ScheduledExportDataSource(
           period,
         ),
       );
-      const messageCount = scopedMetrics.reduce(
-        (total, row) => total + row.messageCount,
-        0,
-      );
+      const messageCount = scopedMetrics.reduce((total, row) => total + row.messageCount, 0);
       const alignedMessageCount = scopedMetrics.reduce(
         (total, row) => total + row.alignedMessageCount,
         0,
@@ -99,14 +87,9 @@ export function createD1ScheduledExportDataSource(
           messageCount,
           alignedMessageCount,
           failedMessageCount: messageCount - alignedMessageCount,
-          reportCount: scopedMetrics.reduce(
-            (total, row) => total + row.reportCount,
-            0,
-          ),
+          reportCount: scopedMetrics.reduce((total, row) => total + row.reportCount, 0),
           domainsTotal: domains.length,
-          domainsChecked: domainSnapshots.filter(({ posture }) =>
-            isCheckedPosture(posture),
-          ).length,
+          domainsChecked: domainSnapshots.filter(({ posture }) => isCheckedPosture(posture)).length,
         },
         domains: domainSnapshots,
         findings: scopedFindings,
@@ -121,7 +104,7 @@ async function loadDomains(
   tenantId: string,
   scope: ExportScope,
 ): Promise<readonly string[]> {
-  const scoped = scopeFilter(scope, 'domain');
+  const scoped = scopeFilter(scope, "domain");
   const result = await database
     .prepare(
       `SELECT tenant_id, domain
@@ -133,11 +116,11 @@ async function loadDomains(
     .bind(tenantId, ...scoped.params, MAX_DOMAINS + 1)
     .all();
   if (result.results.length > MAX_DOMAINS) {
-    throw new Error('scheduled export domain limit exceeded');
+    throw new Error("scheduled export domain limit exceeded");
   }
   return result.results.map((value) => {
-    const row = tenantRow(value, tenantId, 'scheduled export domain');
-    return nonemptyString(row.domain, 'scheduled export domain');
+    const row = tenantRow(value, tenantId, "scheduled export domain");
+    return nonemptyString(row.domain, "scheduled export domain");
   });
 }
 
@@ -147,7 +130,7 @@ async function loadMetrics(
   scope: ExportScope,
   period: ExportPeriod,
 ): Promise<readonly MetricRow[]> {
-  const scoped = scopeFilter(scope, 'report.policy_domain');
+  const scoped = scopeFilter(scope, "report.policy_domain");
   const result = await database
     .prepare(
       `SELECT
@@ -171,37 +154,21 @@ async function loadMetrics(
        ORDER BY report.policy_domain
        LIMIT ?`,
     )
-    .bind(
-      tenantId,
-      tenantId,
-      period.start,
-      period.end,
-      ...scoped.params,
-      MAX_DOMAINS + 1,
-    )
+    .bind(tenantId, tenantId, period.start, period.end, ...scoped.params, MAX_DOMAINS + 1)
     .all();
   if (result.results.length > MAX_DOMAINS) {
-    throw new Error('scheduled export metric domain limit exceeded');
+    throw new Error("scheduled export metric domain limit exceeded");
   }
   return result.results.map((value) => {
-    const row = tenantRow(value, tenantId, 'scheduled export metric');
+    const row = tenantRow(value, tenantId, "scheduled export metric");
     return {
-      policyDomain: nonemptyString(
-        row.policy_domain,
-        'scheduled export metric domain',
-      ),
-      messageCount: nonnegativeInteger(
-        row.message_count,
-        'scheduled export message count',
-      ),
+      policyDomain: nonemptyString(row.policy_domain, "scheduled export metric domain"),
+      messageCount: nonnegativeInteger(row.message_count, "scheduled export message count"),
       alignedMessageCount: nonnegativeInteger(
         row.aligned_message_count,
-        'scheduled export aligned message count',
+        "scheduled export aligned message count",
       ),
-      reportCount: nonnegativeInteger(
-        row.report_count,
-        'scheduled export report count',
-      ),
+      reportCount: nonnegativeInteger(row.report_count, "scheduled export report count"),
     };
   });
 }
@@ -212,7 +179,7 @@ async function loadAssessments(
   scope: ExportScope,
   period: ExportPeriod,
 ): Promise<readonly AssessmentRow[]> {
-  const scoped = scopeFilter(scope, 'candidate.domain');
+  const scoped = scopeFilter(scope, "candidate.domain");
   const result = await database
     .prepare(
       `SELECT tenant_id, id, domain, score, grade, outcome, finished_at
@@ -237,7 +204,7 @@ async function loadAssessments(
     .bind(tenantId, period.end, ...scoped.params, MAX_DOMAINS + 1)
     .all();
   if (result.results.length > MAX_DOMAINS) {
-    throw new Error('scheduled export assessment domain limit exceeded');
+    throw new Error("scheduled export assessment domain limit exceeded");
   }
   return result.results.map((value) => assessmentRow(value, tenantId));
 }
@@ -248,7 +215,7 @@ async function loadFindings(
   scope: ExportScope,
   period: ExportPeriod,
 ): Promise<readonly ExportFindingSummary[]> {
-  const scoped = scopeFilter(scope, 'assessment.domain');
+  const scoped = scopeFilter(scope, "assessment.domain");
   const result = await database
     .prepare(
       `SELECT
@@ -276,19 +243,16 @@ async function loadFindings(
     .bind(tenantId, period.end, ...scoped.params, period.end, MAX_FINDINGS + 1)
     .all();
   if (result.results.length > MAX_FINDINGS) {
-    throw new Error('scheduled export finding limit exceeded');
+    throw new Error("scheduled export finding limit exceeded");
   }
   return result.results.map((value) => {
-    const row = tenantRow(value, tenantId, 'scheduled export finding');
+    const row = tenantRow(value, tenantId, "scheduled export finding");
     return {
-      policyDomain: nonemptyString(
-        row.domain,
-        'scheduled export finding domain',
-      ),
-      title: nonemptyString(row.check_id, 'scheduled export finding title'),
+      policyDomain: nonemptyString(row.domain, "scheduled export finding domain"),
+      title: nonemptyString(row.check_id, "scheduled export finding title"),
       status: findingStatus(row.status),
       severity: findingSeverity(row.severity),
-      detail: nullableString(row.detail, 'scheduled export finding detail'),
+      detail: nullableString(row.detail, "scheduled export finding detail"),
     };
   });
 }
@@ -299,7 +263,7 @@ async function loadChanges(
   scope: ExportScope,
   period: ExportPeriod,
 ): Promise<readonly ExportChangeSummary[]> {
-  const scoped = scopeFilter(scope, 'domain');
+  const scoped = scopeFilter(scope, "domain");
   const result = await database
     .prepare(
       `SELECT tenant_id, domain, event_type, detail, created_at
@@ -312,21 +276,15 @@ async function loadChanges(
     .bind(tenantId, period.start, period.end, ...scoped.params, MAX_CHANGES + 1)
     .all();
   if (result.results.length > MAX_CHANGES) {
-    throw new Error('scheduled export change limit exceeded');
+    throw new Error("scheduled export change limit exceeded");
   }
   return result.results.map((value) => {
-    const row = tenantRow(value, tenantId, 'scheduled export change');
-    const eventType = nonemptyString(
-      row.event_type,
-      'scheduled export change type',
-    );
-    const detail = nullableString(row.detail, 'scheduled export change detail');
+    const row = tenantRow(value, tenantId, "scheduled export change");
+    const eventType = nonemptyString(row.event_type, "scheduled export change type");
+    const detail = nullableString(row.detail, "scheduled export change detail");
     return {
-      policyDomain: nullableString(
-        row.domain,
-        'scheduled export change domain',
-      ),
-      at: validTimestamp(row.created_at, 'scheduled export change time'),
+      policyDomain: nullableString(row.domain, "scheduled export change domain"),
+      at: validTimestamp(row.created_at, "scheduled export change time"),
       description: detail === null ? eventType : `${eventType}: ${detail}`,
     };
   });
@@ -353,10 +311,10 @@ function domainSnapshot(
     assessmentScore: assessment?.score ?? null,
     assessmentGrade: assessment?.grade ?? null,
     criticalFindings: findings.filter(
-      ({ severity, status }) => severity === 'critical' && status !== 'pass',
+      ({ severity, status }) => severity === "critical" && status !== "pass",
     ).length,
     warningFindings: findings.filter(
-      ({ severity, status }) => severity === 'warn' && status !== 'pass',
+      ({ severity, status }) => severity === "warn" && status !== "pass",
     ).length,
     detail: postureDetail(posture),
   };
@@ -367,38 +325,35 @@ function domainPosture(
   findings: readonly ExportFindingSummary[],
   period: ExportPeriod,
 ): ExportDomainPosture {
-  if (assessment === undefined) return 'unchecked';
+  if (assessment === undefined) return "unchecked";
   const completedAt = assessment.finishedAt;
-  if (
-    completedAt !== null &&
-    Date.parse(completedAt) < Date.parse(period.start)
-  ) {
-    return 'stale';
+  if (completedAt !== null && Date.parse(completedAt) < Date.parse(period.start)) {
+    return "stale";
   }
   if (
-    assessment.outcome !== 'complete' ||
-    findings.some(({ status }) => status === 'skipped' || status === 'error')
+    assessment.outcome !== "complete" ||
+    findings.some(({ status }) => status === "skipped" || status === "error")
   ) {
-    return 'could-not-check';
+    return "could-not-check";
   }
-  if (findings.some(({ status }) => status === 'fail' || status === 'warn')) {
-    return 'action-needed';
+  if (findings.some(({ status }) => status === "fail" || status === "warn")) {
+    return "action-needed";
   }
-  return 'healthy';
+  return "healthy";
 }
 
 function postureDetail(posture: ExportDomainPosture): string | null {
   switch (posture) {
-    case 'healthy':
+    case "healthy":
       return null;
-    case 'action-needed':
-      return 'One or more findings need review.';
-    case 'could-not-check':
-      return 'One or more checks did not complete.';
-    case 'stale':
-      return 'The latest assessment predates this reporting period.';
-    case 'unchecked':
-      return 'No assessment result is available.';
+    case "action-needed":
+      return "One or more findings need review.";
+    case "could-not-check":
+      return "One or more checks did not complete.";
+    case "stale":
+      return "The latest assessment predates this reporting period.";
+    case "unchecked":
+      return "No assessment result is available.";
   }
 }
 
@@ -416,53 +371,46 @@ function groupFindings(
 }
 
 function isCheckedPosture(posture: ExportDomainPosture): boolean {
-  return posture === 'healthy' || posture === 'action-needed';
+  return posture === "healthy" || posture === "action-needed";
 }
 
 function scopeFilter(
   scope: ExportScope,
   column: string,
 ): { readonly sql: string; readonly params: readonly string[] } {
-  return scope.kind === 'all-domains'
-    ? { sql: '', params: [] }
+  return scope.kind === "all-domains"
+    ? { sql: "", params: [] }
     : { sql: ` AND ${column} = ?`, params: [scope.policyDomain] };
 }
 
 function assessmentRow(value: unknown, tenantId: string): AssessmentRow {
-  const row = tenantRow(value, tenantId, 'scheduled export assessment');
+  const row = tenantRow(value, tenantId, "scheduled export assessment");
   const outcome = row.outcome;
   if (
-    outcome !== 'complete' &&
-    outcome !== 'partial' &&
-    outcome !== 'failed' &&
-    outcome !== 'unknown'
+    outcome !== "complete" &&
+    outcome !== "partial" &&
+    outcome !== "failed" &&
+    outcome !== "unknown"
   ) {
-    throw new Error('scheduled export assessment outcome is invalid');
+    throw new Error("scheduled export assessment outcome is invalid");
   }
   return {
-    id: positiveInteger(row.id, 'scheduled export assessment ID'),
-    domain: nonemptyString(row.domain, 'scheduled export assessment domain'),
-    score: nullableNumber(row.score, 'scheduled export assessment score'),
-    grade: nullableString(row.grade, 'scheduled export assessment grade'),
+    id: positiveInteger(row.id, "scheduled export assessment ID"),
+    domain: nonemptyString(row.domain, "scheduled export assessment domain"),
+    score: nullableNumber(row.score, "scheduled export assessment score"),
+    grade: nullableString(row.grade, "scheduled export assessment grade"),
     outcome,
     finishedAt:
       row.finished_at === null
         ? null
-        : validTimestamp(
-            row.finished_at,
-            'scheduled export assessment completion',
-          ),
+        : validTimestamp(row.finished_at, "scheduled export assessment completion"),
   };
 }
 
-function tenantRow(
-  value: unknown,
-  tenantId: string,
-  label: string,
-): Record<string, unknown> {
+function tenantRow(value: unknown, tenantId: string, label: string): Record<string, unknown> {
   if (
     value === null ||
-    typeof value !== 'object' ||
+    typeof value !== "object" ||
     Array.isArray(value) ||
     (value as Record<string, unknown>).tenant_id !== tenantId
   ) {
@@ -473,30 +421,26 @@ function tenantRow(
 
 function requiredTenant(value: string): string {
   const tenantId = value.trim();
-  if (tenantId === '')
-    throw new Error('scheduled export tenant ID is required');
+  if (tenantId === "") throw new Error("scheduled export tenant ID is required");
   return tenantId;
 }
 
 function nonemptyString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.trim() === '') {
+  if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`${label} is invalid`);
   }
   return value;
 }
 
 function nullableString(value: unknown, label: string): string | null {
-  if (value !== null && typeof value !== 'string') {
+  if (value !== null && typeof value !== "string") {
     throw new Error(`${label} is invalid`);
   }
   return value;
 }
 
 function nullableNumber(value: unknown, label: string): number | null {
-  if (
-    value !== null &&
-    (typeof value !== 'number' || !Number.isFinite(value))
-  ) {
+  if (value !== null && (typeof value !== "number" || !Number.isFinite(value))) {
     throw new Error(`${label} is invalid`);
   }
   return value;
@@ -516,7 +460,7 @@ function positiveInteger(value: unknown, label: string): number {
 }
 
 function validTimestamp(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
     throw new Error(`${label} is invalid`);
   }
   return value;
@@ -524,21 +468,21 @@ function validTimestamp(value: unknown, label: string): string {
 
 function findingStatus(value: unknown): ExportFindingStatus {
   if (
-    value !== 'pass' &&
-    value !== 'fail' &&
-    value !== 'warn' &&
-    value !== 'info' &&
-    value !== 'skipped' &&
-    value !== 'error'
+    value !== "pass" &&
+    value !== "fail" &&
+    value !== "warn" &&
+    value !== "info" &&
+    value !== "skipped" &&
+    value !== "error"
   ) {
-    throw new Error('scheduled export finding status is invalid');
+    throw new Error("scheduled export finding status is invalid");
   }
   return value;
 }
 
 function findingSeverity(value: unknown): ExportFindingSeverity {
-  if (value !== 'critical' && value !== 'warn' && value !== 'info') {
-    throw new Error('scheduled export finding severity is invalid');
+  if (value !== "critical" && value !== "warn" && value !== "info") {
+    throw new Error("scheduled export finding severity is invalid");
   }
   return value;
 }

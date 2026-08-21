@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   applySourceDecision,
@@ -11,118 +11,97 @@ import {
   loadSourceDrilldown,
   loadSourceInventory,
   saveSourceLabel,
-} from '../../../src/features/sources/repository';
+} from "../../../src/features/sources/repository";
 
-const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
-describe('source projections against the applied schema', () => {
-  it('executes the inventory and drilldown queries against migration 0001', async () => {
-    const sqlite = new DatabaseSync(':memory:');
+describe("source projections against the applied schema", () => {
+  it("executes the inventory and drilldown queries against migration 0001", async () => {
+    const sqlite = new DatabaseSync(":memory:");
     try {
-      sqlite.exec(
-        readFileSync(
-          join(repositoryRoot, 'migrations/0001_initial.sql'),
-          'utf8',
-        ),
-      );
-      sqlite.exec(
-        'ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT',
-      );
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+      sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
 
       await saveSourceLabel(database, {
-        tenantId: 'default',
-        sourceIp: '192.0.2.45',
-        label: 'transactional',
-        note: 'Updated operator note',
+        tenantId: "default",
+        sourceIp: "192.0.2.45",
+        label: "transactional",
+        note: "Updated operator note",
         isApproved: false,
-        updatedAt: '2026-08-19T00:00:00.000Z',
+        updatedAt: "2026-08-19T00:00:00.000Z",
       });
 
-      await expect(
-        loadSourceInventory(database, 'default'),
-      ).resolves.toMatchObject({
-        sources: [{ ip: '192.0.2.45', asn: 64_500, messageCount: 40 }],
+      await expect(loadSourceInventory(database, "default")).resolves.toMatchObject({
+        sources: [{ ip: "192.0.2.45", asn: 64_500, messageCount: 40 }],
         truncated: false,
       });
-      await expect(
-        loadSourceDrilldown(database, 'default', '192.0.2.45'),
-      ).resolves.toMatchObject({
+      await expect(loadSourceDrilldown(database, "default", "192.0.2.45")).resolves.toMatchObject({
         data: {
           history: [
             {
               messageCount: 40,
-              dkimAuthResults: [{ selector: 'selector-a' }],
-              spfAuthResults: [{ scope: 'mfrom' }],
-              overrideReasons: [{ value: 'forwarded', recognised: true }],
+              dkimAuthResults: [{ selector: "selector-a" }],
+              spfAuthResults: [{ scope: "mfrom" }],
+              overrideReasons: [{ value: "forwarded", recognised: true }],
             },
           ],
           labels: [
             {
-              label: 'transactional',
-              note: 'Updated operator note',
+              label: "transactional",
+              note: "Updated operator note",
               isApproved: false,
-              createdAt: '2026-08-17T00:00:00.000Z',
-              updatedAt: '2026-08-19T00:00:00.000Z',
+              createdAt: "2026-08-17T00:00:00.000Z",
+              updatedAt: "2026-08-19T00:00:00.000Z",
             },
           ],
         },
-        forwarding: { label: 'likely-forwarded' },
+        forwarding: { label: "likely-forwarded" },
       });
     } finally {
       sqlite.close();
     }
   });
 
-  it('persists a decision and history through additive migration 0009', async () => {
-    const sqlite = new DatabaseSync(':memory:');
+  it("persists a decision and history through additive migration 0009", async () => {
+    const sqlite = new DatabaseSync(":memory:");
     try {
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
       sqlite.exec(
-        readFileSync(
-          join(repositoryRoot, 'migrations/0001_initial.sql'),
-          'utf8',
-        ),
-      );
-      sqlite.exec(
-        readFileSync(
-          join(repositoryRoot, 'migrations/0009_source_decisions.sql'),
-          'utf8',
-        ),
+        readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"),
       );
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
 
-      await expect(
-        loadSourceDecision(database, 'default', '192.0.2.45'),
-      ).resolves.toMatchObject({
-        decision: 'unreviewed',
+      await expect(loadSourceDecision(database, "default", "192.0.2.45")).resolves.toMatchObject({
+        decision: "unreviewed",
         decidedAt: null,
         decidedBy: null,
       });
       await expect(
         applySourceDecision(database, {
-          tenantId: 'default',
-          sourceIp: '192.0.2.45',
-          decision: 'third-party',
-          tags: ['transactional'],
-          note: 'Expected source',
-          mutedUntil: '2026-08-20T12:00:00.000Z',
-          forwardingVerdict: 'confirmed',
-          decidedAt: '2026-08-19T12:00:00.000Z',
-          decidedBy: 'service-token:schema-test',
+          tenantId: "default",
+          sourceIp: "192.0.2.45",
+          decision: "third-party",
+          tags: ["transactional"],
+          note: "Expected source",
+          mutedUntil: "2026-08-20T12:00:00.000Z",
+          forwardingVerdict: "confirmed",
+          decidedAt: "2026-08-19T12:00:00.000Z",
+          decidedBy: "service-token:schema-test",
         }),
       ).resolves.toMatchObject({
         decision: {
-          decision: 'third-party',
-          tags: ['transactional'],
-          decidedBy: 'service-token:schema-test',
+          decision: "third-party",
+          tags: ["transactional"],
+          decidedBy: "service-token:schema-test",
         },
         history: [
           {
-            fromDecision: 'unreviewed',
-            toDecision: 'third-party',
-            tagsAdded: ['transactional'],
+            fromDecision: "unreviewed",
+            toDecision: "third-party",
+            tagsAdded: ["transactional"],
           },
         ],
       });
@@ -131,18 +110,11 @@ describe('source projections against the applied schema', () => {
     }
   });
 
-  it('keeps sources observed only in excluded reports with zero analytics volume', async () => {
-    const sqlite = new DatabaseSync(':memory:');
+  it("keeps sources observed only in excluded reports with zero analytics volume", async () => {
+    const sqlite = new DatabaseSync(":memory:");
     try {
-      sqlite.exec(
-        readFileSync(
-          join(repositoryRoot, 'migrations/0001_initial.sql'),
-          'utf8',
-        ),
-      );
-      sqlite.exec(
-        'ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT',
-      );
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+      sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
       seedSourceHistory(sqlite);
       sqlite.exec(`
         UPDATE report
@@ -151,9 +123,9 @@ describe('source projections against the applied schema', () => {
       `);
 
       await expect(
-        loadSourceInventory(sqliteSourceDatabase(sqlite), 'default'),
+        loadSourceInventory(sqliteSourceDatabase(sqlite), "default"),
       ).resolves.toMatchObject({
-        sources: [{ ip: '192.0.2.45', messageCount: 0 }],
+        sources: [{ ip: "192.0.2.45", messageCount: 0 }],
         truncated: false,
       });
     } finally {
@@ -165,9 +137,7 @@ describe('source projections against the applied schema', () => {
 function sqliteSourceDatabase(sqlite) {
   return {
     first(query) {
-      return Promise.resolve(
-        sqlite.prepare(query.sql).get(...query.params) ?? null,
-      );
+      return Promise.resolve(sqlite.prepare(query.sql).get(...query.params) ?? null);
     },
     all(query) {
       return Promise.resolve(sqlite.prepare(query.sql).all(...query.params));
@@ -177,16 +147,16 @@ function sqliteSourceDatabase(sqlite) {
       return Promise.resolve();
     },
     batch(queries) {
-      sqlite.exec('BEGIN');
+      sqlite.exec("BEGIN");
       const results = [];
       try {
         for (const query of queries) {
           const result = sqlite.prepare(query.sql).run(...query.params);
           results.push({ changes: Number(result.changes) });
         }
-        sqlite.exec('COMMIT');
+        sqlite.exec("COMMIT");
       } catch (error) {
-        sqlite.exec('ROLLBACK');
+        sqlite.exec("ROLLBACK");
         throw error;
       }
       return Promise.resolve(results);

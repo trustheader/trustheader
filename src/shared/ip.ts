@@ -1,18 +1,18 @@
 export function parseIpv6(value: string): readonly number[] | null {
-  if (!value.includes(':') || !/^[0-9A-Fa-f:.]+$/u.test(value)) return null;
+  if (!value.includes(":") || !/^[0-9A-Fa-f:.]+$/u.test(value)) return null;
   let normalized = value;
-  if (value.includes('.')) {
-    const separator = value.lastIndexOf(':');
+  if (value.includes(".")) {
+    const separator = value.lastIndexOf(":");
     const ipv4 = parseIpv4(value.slice(separator + 1));
     if (separator < 0 || ipv4 === null) return null;
     const high = (ipv4[0] ?? 0) * 256 + (ipv4[1] ?? 0);
     const low = (ipv4[2] ?? 0) * 256 + (ipv4[3] ?? 0);
     normalized = `${value.slice(0, separator + 1)}${high.toString(16)}:${low.toString(16)}`;
   }
-  const halves = normalized.split('::');
+  const halves = normalized.split("::");
   if (halves.length > 2) return null;
-  const left = parseIpv6Groups(halves[0] ?? '');
-  const right = parseIpv6Groups(halves[1] ?? '');
+  const left = parseIpv6Groups(halves[0] ?? "");
+  const right = parseIpv6Groups(halves[1] ?? "");
   if (left === null || right === null) return null;
   if (halves.length === 1) return left.length === 8 ? left : null;
   const omitted = 8 - left.length - right.length;
@@ -21,9 +21,9 @@ export function parseIpv6(value: string): readonly number[] | null {
 }
 
 export function parseIpv6Groups(value: string): readonly number[] | null {
-  if (value === '') return [];
+  if (value === "") return [];
   const groups: number[] = [];
-  for (const part of value.split(':')) {
+  for (const part of value.split(":")) {
     if (!/^[0-9A-Fa-f]{1,4}$/u.test(part)) return null;
     groups.push(Number.parseInt(part, 16));
   }
@@ -67,27 +67,21 @@ export function formatIpv6(
       currentStart = -1;
     }
   }
-  if (bestStart < 0) return values.join(':');
-  const before = values.slice(0, bestStart).join(':');
-  const after = values.slice(bestStart + bestLength).join(':');
-  if (before === '' && after === '') return '::';
-  if (before === '') return `::${after}`;
-  if (after === '') return `${before}::`;
+  if (bestStart < 0) return values.join(":");
+  const before = values.slice(0, bestStart).join(":");
+  const after = values.slice(bestStart + bestLength).join(":");
+  if (before === "" && after === "") return "::";
+  if (before === "") return `::${after}`;
+  if (after === "") return `${before}::`;
   return `${before}::${after}`;
 }
 
-export function equalIpGroups(
-  left: readonly number[],
-  right: readonly number[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((value, index) => value === right[index])
-  );
+export function equalIpGroups(left: readonly number[], right: readonly number[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 export function parseIpv4(value: string): readonly number[] | null {
-  const parts = value.split('.');
+  const parts = value.split(".");
   if (parts.length !== 4) return null;
   const octets: number[] = [];
   for (const part of parts) {

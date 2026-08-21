@@ -4,15 +4,11 @@ import type {
   RecordType,
   Resolver,
   ResolveOpts,
-} from '../shared/resolver';
+} from "../shared/resolver";
 
 export interface DnsResponseCacheStore {
   get(key: string): Promise<string | null>;
-  put(
-    key: string,
-    value: string,
-    options: { expirationTtl: number },
-  ): Promise<void>;
+  put(key: string, value: string, options: { expirationTtl: number }): Promise<void>;
 }
 
 export interface DnsResponseCachePolicy {
@@ -30,20 +26,16 @@ export interface CachedResolverConfig {
 
 export interface CachedResolver extends Resolver {
   /** Bypasses a stored response while refreshing the cache for a recheck. */
-  queryFresh(
-    name: string,
-    type: RecordType,
-    opts?: ResolveOpts,
-  ): Promise<DnsResponse>;
+  queryFresh(name: string, type: RecordType, opts?: ResolveOpts): Promise<DnsResponse>;
 }
 
-type CacheKind = 'positive' | 'negative';
+type CacheKind = "positive" | "negative";
 
 const MINIMUM_PERSISTED_EXPIRATION_TTL_SECONDS = 60;
 
 interface CachedResponse {
   expiresAt: number;
-  response: Extract<DnsResponse, { transport: 'json' }>;
+  response: Extract<DnsResponse, { transport: "json" }>;
 }
 
 interface CachePointer {
@@ -56,9 +48,7 @@ interface CachePointer {
  * is deliberately response-only: query coalescing and connection limits stay
  * owned by the resolver.
  */
-export function createCachedResolver(
-  config: CachedResolverConfig,
-): CachedResolver {
+export function createCachedResolver(config: CachedResolverConfig): CachedResolver {
   validatePolicy(config.policy);
   return new DnsResponseCache(config);
 }
@@ -71,19 +61,11 @@ class DnsResponseCache implements CachedResolver {
     this.now = config.now ?? Date.now;
   }
 
-  query(
-    name: string,
-    type: RecordType,
-    opts: ResolveOpts = {},
-  ): Promise<DnsResponse> {
+  query(name: string, type: RecordType, opts: ResolveOpts = {}): Promise<DnsResponse> {
     return this.queryInternal(name, type, opts, false);
   }
 
-  queryFresh(
-    name: string,
-    type: RecordType,
-    opts: ResolveOpts = {},
-  ): Promise<DnsResponse> {
+  queryFresh(name: string, type: RecordType, opts: ResolveOpts = {}): Promise<DnsResponse> {
     return this.queryInternal(name, type, opts, true);
   }
 
@@ -94,7 +76,7 @@ class DnsResponseCache implements CachedResolver {
     bypassCache: boolean,
   ): Promise<DnsResponse> {
     const queryKey = cacheQueryKey(name, type, opts);
-    const inFlightKey = `${bypassCache ? 'fresh' : 'cached'}:${queryKey}`;
+    const inFlightKey = `${bypassCache ? "fresh" : "cached"}:${queryKey}`;
     const current = this.inFlight.get(inFlightKey);
     if (current !== undefined) {
       return current;
@@ -130,9 +112,7 @@ class DnsResponseCache implements CachedResolver {
 
   private async read(queryKey: string): Promise<DnsResponse | null> {
     try {
-      const pointer = parsePointer(
-        await this.config.cache.get(pointerKey(queryKey)),
-      );
+      const pointer = parsePointer(await this.config.cache.get(pointerKey(queryKey)));
       if (pointer === null || pointer.expiresAt <= this.now()) {
         return null;
       }
@@ -157,10 +137,7 @@ class DnsResponseCache implements CachedResolver {
 
     const expiresAt = this.now() + cacheable.ttlSeconds * 1_000;
     const options = {
-      expirationTtl: Math.max(
-        cacheable.ttlSeconds,
-        MINIMUM_PERSISTED_EXPIRATION_TTL_SECONDS,
-      ),
+      expirationTtl: Math.max(cacheable.ttlSeconds, MINIMUM_PERSISTED_EXPIRATION_TTL_SECONDS),
     };
     try {
       await this.config.cache.put(
@@ -187,7 +164,7 @@ function validatePolicy(policy: DnsResponseCachePolicy): void {
     policy.ttlFloorSeconds > policy.ttlCeilingSeconds ||
     policy.negativeTtlSeconds >= policy.ttlFloorSeconds
   ) {
-    throw new Error('DNS response cache policy is invalid.');
+    throw new Error("DNS response cache policy is invalid.");
   }
 }
 
@@ -195,7 +172,7 @@ function cacheableResponse(
   response: DnsResponse,
   policy: DnsResponseCachePolicy,
 ): { kind: CacheKind; ttlSeconds: number } | null {
-  if (response.transport !== 'json') {
+  if (response.transport !== "json") {
     return null;
   }
 
@@ -205,12 +182,12 @@ function cacheableResponse(
       return null;
     }
     return {
-      kind: 'positive',
+      kind: "positive",
       ttlSeconds: clamp(ttl, policy.ttlFloorSeconds, policy.ttlCeilingSeconds),
     };
   }
 
-  return { kind: 'negative', ttlSeconds: policy.negativeTtlSeconds };
+  return { kind: "negative", ttlSeconds: policy.negativeTtlSeconds };
 }
 
 function isPositiveResponse(message: DohJsonMessage): boolean {
@@ -231,23 +208,18 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-function cacheQueryKey(
-  name: string,
-  type: RecordType,
-  opts: ResolveOpts,
-): string {
-  const normalizedName =
-    name === '.' ? '' : name.replace(/\.$/, '').toLowerCase();
+function cacheQueryKey(name: string, type: RecordType, opts: ResolveOpts): string {
+  const normalizedName = name === "." ? "" : name.replace(/\.$/, "").toLowerCase();
   return [
     normalizedName,
     type,
-    opts.resolver ?? 'primary',
-    opts.transport ?? 'json',
-    opts.dnssec === true ? 'do=1' : 'do=0',
-    opts.checkingDisabled === true ? 'cd=1' : 'cd=0',
+    opts.resolver ?? "primary",
+    opts.transport ?? "json",
+    opts.dnssec === true ? "do=1" : "do=0",
+    opts.checkingDisabled === true ? "cd=1" : "cd=0",
   ]
     .map(encodeURIComponent)
-    .join(':');
+    .join(":");
 }
 
 function pointerKey(queryKey: string): string {
@@ -263,7 +235,7 @@ function parsePointer(value: string | null): CachePointer | null {
   if (
     !isRecord(parsed) ||
     !isTimestamp(parsed.expiresAt) ||
-    (parsed.kind !== 'positive' && parsed.kind !== 'negative')
+    (parsed.kind !== "positive" && parsed.kind !== "negative")
   ) {
     return null;
   }
@@ -272,11 +244,7 @@ function parsePointer(value: string | null): CachePointer | null {
 
 function parseCachedResponse(value: string | null): CachedResponse | null {
   const parsed = parseJson(value);
-  if (
-    !isRecord(parsed) ||
-    !isTimestamp(parsed.expiresAt) ||
-    !isJsonDnsResponse(parsed.response)
-  ) {
+  if (!isRecord(parsed) || !isTimestamp(parsed.expiresAt) || !isJsonDnsResponse(parsed.response)) {
     return null;
   }
   return { expiresAt: parsed.expiresAt, response: parsed.response };
@@ -293,20 +261,18 @@ function parseJson(value: string | null): unknown {
   }
 }
 
-function isJsonDnsResponse(
-  value: unknown,
-): value is Extract<DnsResponse, { transport: 'json' }> {
+function isJsonDnsResponse(value: unknown): value is Extract<DnsResponse, { transport: "json" }> {
   return (
     isRecord(value) &&
-    value.transport === 'json' &&
-    (value.resolver === 'primary' || value.resolver === 'secondary') &&
+    value.transport === "json" &&
+    (value.resolver === "primary" || value.resolver === "secondary") &&
     isRecord(value.message) &&
-    typeof value.message.Status === 'number'
+    typeof value.message.Status === "number"
   );
 }
 
 function isTimestamp(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isPositiveInteger(value: number): boolean {
@@ -314,5 +280,5 @@ function isPositiveInteger(value: number): boolean {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === "object" && value !== null;
 }

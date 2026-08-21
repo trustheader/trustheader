@@ -1,27 +1,25 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import type { TenantDatabase } from '../../../src/data/tenant';
-import { handleAppRequest } from '../../../src/workers/app';
+import type { TenantDatabase } from "../../../src/data/tenant";
+import { handleAppRequest } from "../../../src/workers/app";
 
 const reportRow = {
   id: 41,
-  tenant_id: 'default',
-  report_type: 'dmarc-aggregate',
-  reporter_org: 'Example reporter',
-  reporter_email: 'reports@example.invalid',
-  external_report_id: 'report-41',
-  policy_domain: 'example.invalid',
+  tenant_id: "default",
+  report_type: "dmarc-aggregate",
+  reporter_org: "Example reporter",
+  reporter_email: "reports@example.invalid",
+  external_report_id: "report-41",
+  policy_domain: "example.invalid",
   period_start: 1_787_011_200,
   period_end: 1_787_097_600,
-  r2_key: 'default/reports/41',
-  schema_generation: 'rfc9990',
-  received_at: '2026-08-18T03:00:00.000Z',
+  r2_key: "default/reports/41",
+  schema_generation: "rfc9990",
+  received_at: "2026-08-18T03:00:00.000Z",
   record_count: 4,
 } as const;
 
-function database(
-  captures: { sql: string; values: unknown[] }[],
-): TenantDatabase {
+function database(captures: { sql: string; values: unknown[] }[]): TenantDatabase {
   return {
     prepare(sql) {
       const capture = { sql, values: [] as unknown[] };
@@ -36,7 +34,7 @@ function database(
         },
         all(): Promise<{ results: unknown[] }> {
           return Promise.resolve({
-            results: sql.includes('FROM export_schedule') ? [] : [reportRow],
+            results: sql.includes("FROM export_schedule") ? [] : [reportRow],
           });
         },
         run(): Promise<unknown> {
@@ -48,22 +46,22 @@ function database(
   };
 }
 
-describe('reachable export flow', () => {
-  it('streams a tenant-scoped D1 export through the mounted app API route', async () => {
+describe("reachable export flow", () => {
+  it("streams a tenant-scoped D1 export through the mounted app API route", async () => {
     const captures: { sql: string; values: unknown[] }[] = [];
-    const verifyToken = vi.fn(() => Promise.resolve({ sub: 'user-1' }));
+    const verifyToken = vi.fn(() => Promise.resolve({ sub: "user-1" }));
     const response = await handleAppRequest(
       new Request(
-        'https://dashboard.example.invalid/api/v1/export?resource=reports&format=json&policyDomain=example.invalid&limit=1',
+        "https://dashboard.example.invalid/api/v1/export?resource=reports&format=json&policyDomain=example.invalid&limit=1",
         {
           headers: {
-            'cf-access-jwt-assertion': 'synthetic-access-token',
+            "cf-access-jwt-assertion": "synthetic-access-token",
           },
         },
       ),
       {
-        ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
-        ACCESS_POLICY_AUD: 'a'.repeat(32),
+        ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+        ACCESS_POLICY_AUD: "a".repeat(32),
         DB: database(captures),
         APP_RATE_LIMITER: {
           limit: () => Promise.resolve({ success: true }),
@@ -91,43 +89,38 @@ describe('reachable export flow', () => {
     ]);
     expect(verifyToken).toHaveBeenCalledTimes(2);
     expect(captures).toHaveLength(1);
-    expect(captures[0]?.sql).toContain('WHERE r.tenant_id = ?');
-    expect(captures[0]?.values).toEqual(['default', 'example.invalid', 1]);
+    expect(captures[0]?.sql).toContain("WHERE r.tenant_id = ?");
+    expect(captures[0]?.values).toEqual(["default", "example.invalid", 1]);
   });
 
-  it('lists durable scheduled exports through the mounted app API route', async () => {
+  it("lists durable scheduled exports through the mounted app API route", async () => {
     const captures: { sql: string; values: unknown[] }[] = [];
     const response = await handleAppRequest(
-      new Request(
-        'https://dashboard.example.invalid/api/v1/scheduled-exports',
-        {
-          headers: {
-            'cf-access-jwt-assertion': 'synthetic-access-token',
-          },
+      new Request("https://dashboard.example.invalid/api/v1/scheduled-exports", {
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
         },
-      ),
+      }),
       {
-        ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
-        ACCESS_POLICY_AUD: 'a'.repeat(32),
+        ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+        ACCESS_POLICY_AUD: "a".repeat(32),
         DB: database(captures),
         ARCHIVE: {} as R2Bucket,
         APP_RATE_LIMITER: {
           limit: () => Promise.resolve({ success: true }),
         },
       },
-      { verifyToken: () => Promise.resolve({ sub: 'user-1' }) },
+      { verifyToken: () => Promise.resolve({ sub: "user-1" }) },
     );
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
-      apiVersion: 'v1',
-      status: 'ok',
+      apiVersion: "v1",
+      status: "ok",
       data: { schedules: [], nextCursor: null },
     });
-    const scheduleQuery = captures.find(({ sql }) =>
-      sql.includes('FROM export_schedule'),
-    );
-    expect(scheduleQuery?.sql).toContain('LIMIT ?2');
-    expect(scheduleQuery?.values).toEqual(['default', 51]);
+    const scheduleQuery = captures.find(({ sql }) => sql.includes("FROM export_schedule"));
+    expect(scheduleQuery?.sql).toContain("LIMIT ?2");
+    expect(scheduleQuery?.values).toEqual(["default", 51]);
   });
 });

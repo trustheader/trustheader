@@ -1,99 +1,73 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   classifySourceWithPersistedOverride,
   createSourceClassificationOverrideRepository,
-} from '../../src/enrichment/classification-overrides';
+} from "../../src/enrichment/classification-overrides";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
-describe('classification overrides against the applied schema', () => {
-  it('reloads every classification from migration 0009 without crossing tenants', async () => {
-    const sqlite = new DatabaseSync(':memory:');
+describe("classification overrides against the applied schema", () => {
+  it("reloads every classification from migration 0009 without crossing tenants", async () => {
+    const sqlite = new DatabaseSync(":memory:");
     try {
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
       sqlite.exec(
-        readFileSync(
-          join(repositoryRoot, 'migrations/0001_initial.sql'),
-          'utf8',
-        ),
-      );
-      sqlite.exec(
-        readFileSync(
-          join(repositoryRoot, 'migrations/0009_source_decisions.sql'),
-          'utf8',
-        ),
+        readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"),
       );
       seedSources(sqlite);
       const database = sqliteSourceDatabase(sqlite);
       const writer = createSourceClassificationOverrideRepository(database);
-      const classifications = [
-        'authorised-sender',
-        'misconfigured',
-        'unknown',
-        'forwarder',
-      ];
+      const classifications = ["authorised-sender", "misconfigured", "unknown", "forwarder"];
 
       for (const [index, classification] of classifications.entries()) {
         await writer.save({
-          tenantId: 'tenant-a',
-          sourceIp: '192.0.2.45',
+          tenantId: "tenant-a",
+          sourceIp: "192.0.2.45",
           classification,
           decidedAt: new Date(Date.UTC(2026, 7, 20, 5, index)).toISOString(),
-          decidedBy: 'service-token:schema-test',
+          decidedBy: "service-token:schema-test",
         });
         const reloaded = createSourceClassificationOverrideRepository(database);
-        await expect(reloaded.load('tenant-a', '192.0.2.45')).resolves.toBe(
-          classification,
-        );
+        await expect(reloaded.load("tenant-a", "192.0.2.45")).resolves.toBe(classification);
       }
 
       const reloaded = createSourceClassificationOverrideRepository(database);
-      await expect(reloaded.load('tenant-b', '192.0.2.45')).resolves.toBeNull();
+      await expect(reloaded.load("tenant-b", "192.0.2.45")).resolves.toBeNull();
       await expect(
-        classifySourceWithPersistedOverride(
-          reloaded,
-          'tenant-a',
-          '192.0.2.45',
-          automaticInput(),
-        ),
+        classifySourceWithPersistedOverride(reloaded, "tenant-a", "192.0.2.45", automaticInput()),
       ).resolves.toMatchObject({
-        classification: 'forwarder',
+        classification: "forwarder",
         inferred: false,
       });
       expect(
         sqlite
-          .prepare(
-            'SELECT tags FROM source_decision WHERE tenant_id = ? AND source_ip = ?',
-          )
-          .get('tenant-a', '192.0.2.45'),
+          .prepare("SELECT tags FROM source_decision WHERE tenant_id = ? AND source_ip = ?")
+          .get("tenant-a", "192.0.2.45"),
       ).toEqual({
         tags: '["reviewed","source-classification:forwarder"]',
       });
       expect(
         sqlite
-          .prepare(
-            'SELECT COUNT(*) AS count FROM source_decision_history WHERE tenant_id = ?',
-          )
-          .get('tenant-a'),
+          .prepare("SELECT COUNT(*) AS count FROM source_decision_history WHERE tenant_id = ?")
+          .get("tenant-a"),
       ).toEqual({ count: 4 });
       expect(
         sqlite
-          .prepare(
-            'SELECT COUNT(*) AS count FROM source_decision WHERE tenant_id = ?',
-          )
-          .get('tenant-b'),
+          .prepare("SELECT COUNT(*) AS count FROM source_decision WHERE tenant_id = ?")
+          .get("tenant-b"),
       ).toEqual({ count: 0 });
     } finally {
       sqlite.close();
     }
   });
 
-  it('rolls back the decision when its audit insert fails', async () => {
+  it("rolls back the decision when its audit insert fails", async () => {
     const sqlite = appliedSchema();
     try {
       sqlite.exec(`
@@ -103,19 +77,17 @@ describe('classification overrides against the applied schema', () => {
           SELECT RAISE(FAIL, 'injected audit failure');
         END;
       `);
-      const repository = createSourceClassificationOverrideRepository(
-        sqliteSourceDatabase(sqlite),
-      );
+      const repository = createSourceClassificationOverrideRepository(sqliteSourceDatabase(sqlite));
 
       await expect(
         repository.save({
-          tenantId: 'tenant-a',
-          sourceIp: '192.0.2.45',
-          classification: 'forwarder',
-          decidedAt: '2026-08-20T05:00:00.000Z',
-          decidedBy: 'service-token:schema-test',
+          tenantId: "tenant-a",
+          sourceIp: "192.0.2.45",
+          classification: "forwarder",
+          decidedAt: "2026-08-20T05:00:00.000Z",
+          decidedBy: "service-token:schema-test",
         }),
-      ).rejects.toThrow('injected audit failure');
+      ).rejects.toThrow("injected audit failure");
 
       expect(decisionTags(sqlite)).toBe('["reviewed"]');
       expect(historyCount(sqlite)).toBe(0);
@@ -124,7 +96,7 @@ describe('classification overrides against the applied schema', () => {
     }
   });
 
-  it('retries an optimistic conflict without writing a false audit row', async () => {
+  it("retries an optimistic conflict without writing a false audit row", async () => {
     const sqlite = appliedSchema();
     let batchCalls = 0;
     try {
@@ -139,19 +111,19 @@ describe('classification overrides against the applied schema', () => {
           )
           .run(
             '["concurrent","reviewed"]',
-            '2026-08-20T04:59:30.000Z',
-            'service-token:concurrent',
-            'tenant-a',
-            '192.0.2.45',
+            "2026-08-20T04:59:30.000Z",
+            "service-token:concurrent",
+            "tenant-a",
+            "192.0.2.45",
           );
       });
 
       await createSourceClassificationOverrideRepository(database).save({
-        tenantId: 'tenant-a',
-        sourceIp: '192.0.2.45',
-        classification: 'forwarder',
-        decidedAt: '2026-08-20T05:00:00.000Z',
-        decidedBy: 'service-token:schema-test',
+        tenantId: "tenant-a",
+        sourceIp: "192.0.2.45",
+        classification: "forwarder",
+        decidedAt: "2026-08-20T05:00:00.000Z",
+        decidedBy: "service-token:schema-test",
       });
 
       expect(batchCalls).toBe(2);
@@ -168,8 +140,8 @@ describe('classification overrides against the applied schema', () => {
 function automaticInput() {
   return {
     forwarding: {
-      label: 'inconclusive',
-      confidence: 'low',
+      label: "inconclusive",
+      confidence: "low",
       signals: [],
       likelyForwardedMessages: 0,
       likelyUnauthorisedMessages: 0,
@@ -184,9 +156,7 @@ function automaticInput() {
 function sqliteSourceDatabase(sqlite, beforeBatch = () => {}) {
   return {
     first(query) {
-      return Promise.resolve(
-        sqlite.prepare(query.sql).get(...query.params) ?? null,
-      );
+      return Promise.resolve(sqlite.prepare(query.sql).get(...query.params) ?? null);
     },
     all(query) {
       return Promise.resolve(sqlite.prepare(query.sql).all(...query.params));
@@ -197,16 +167,16 @@ function sqliteSourceDatabase(sqlite, beforeBatch = () => {}) {
     },
     batch(queries) {
       beforeBatch();
-      sqlite.exec('BEGIN');
+      sqlite.exec("BEGIN");
       const results = [];
       try {
         for (const query of queries) {
           const result = sqlite.prepare(query.sql).run(...query.params);
           results.push({ changes: Number(result.changes) });
         }
-        sqlite.exec('COMMIT');
+        sqlite.exec("COMMIT");
       } catch (error) {
-        sqlite.exec('ROLLBACK');
+        sqlite.exec("ROLLBACK");
         throw error;
       }
       return Promise.resolve(results);
@@ -215,34 +185,23 @@ function sqliteSourceDatabase(sqlite, beforeBatch = () => {}) {
 }
 
 function appliedSchema() {
-  const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(
-    readFileSync(join(repositoryRoot, 'migrations/0001_initial.sql'), 'utf8'),
-  );
-  sqlite.exec(
-    readFileSync(
-      join(repositoryRoot, 'migrations/0009_source_decisions.sql'),
-      'utf8',
-    ),
-  );
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"));
   seedSources(sqlite);
   return sqlite;
 }
 
 function decisionTags(sqlite) {
   return sqlite
-    .prepare(
-      'SELECT tags FROM source_decision WHERE tenant_id = ? AND source_ip = ?',
-    )
-    .get('tenant-a', '192.0.2.45').tags;
+    .prepare("SELECT tags FROM source_decision WHERE tenant_id = ? AND source_ip = ?")
+    .get("tenant-a", "192.0.2.45").tags;
 }
 
 function historyCount(sqlite) {
   return sqlite
-    .prepare(
-      'SELECT COUNT(*) AS count FROM source_decision_history WHERE tenant_id = ?',
-    )
-    .get('tenant-a').count;
+    .prepare("SELECT COUNT(*) AS count FROM source_decision_history WHERE tenant_id = ?")
+    .get("tenant-a").count;
 }
 
 function seedSources(sqlite) {

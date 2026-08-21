@@ -1,20 +1,16 @@
-import { concatBytes, toUint8Array, type ByteSource } from './bytes';
-import { DecodeError } from './errors';
-import { decompressGzip } from './gzip';
-import { assertContainerDepth, assertNoDoctypeOrEntity } from './hardening';
-import {
-  detectFormat,
-  type DetectionMetadata,
-  type PayloadFormat,
-} from './magic';
-import { normalizeDecodeLimits, type DecodeLimits } from './limits';
-import { extractZip } from './zip';
+import { concatBytes, toUint8Array, type ByteSource } from "./bytes";
+import { DecodeError } from "./errors";
+import { decompressGzip } from "./gzip";
+import { assertContainerDepth, assertNoDoctypeOrEntity } from "./hardening";
+import { detectFormat, type DetectionMetadata, type PayloadFormat } from "./magic";
+import { normalizeDecodeLimits, type DecodeLimits } from "./limits";
+import { extractZip } from "./zip";
 
 export interface UnwrappedPayload {
   readonly bytes: Uint8Array;
-  readonly format: Exclude<PayloadFormat, 'gzip' | 'zip'>;
+  readonly format: Exclude<PayloadFormat, "gzip" | "zip">;
   readonly containerDepth: number;
-  readonly containerFormats: readonly ('gzip' | 'zip')[];
+  readonly containerFormats: readonly ("gzip" | "zip")[];
   readonly diagnostics: {
     readonly filename: string | null;
     readonly declaredContentType: string | null;
@@ -49,29 +45,29 @@ export async function unwrapPayload(
   async function visit(
     current: Uint8Array,
     depth: number,
-    containerFormats: readonly ('gzip' | 'zip')[],
-    currentDiagnostics: UnwrappedPayload['diagnostics'],
+    containerFormats: readonly ("gzip" | "zip")[],
+    currentDiagnostics: UnwrappedPayload["diagnostics"],
   ): Promise<void> {
     const format = detectFormat(current);
-    if (format === 'gzip') {
+    if (format === "gzip") {
       assertContainerDepth(depth, limits.maxContainerDepth);
       const expanded = await decompressGzip(current, limits);
       accountDecompressed(expanded.byteLength);
       assertNoDoctypeOrEntity(expanded);
-      await visit(expanded, depth + 1, [...containerFormats, 'gzip'], {
+      await visit(expanded, depth + 1, [...containerFormats, "gzip"], {
         ...currentDiagnostics,
       });
       return;
     }
-    if (format === 'zip') {
+    if (format === "zip") {
       assertContainerDepth(depth, limits.maxContainerDepth);
       const entries = await extractZip(current, limits);
       if (entries.length === 0) {
         leaves.push({
           bytes: new Uint8Array(current),
-          format: 'unknown',
+          format: "unknown",
           containerDepth: depth + 1,
-          containerFormats: [...containerFormats, 'zip'],
+          containerFormats: [...containerFormats, "zip"],
           diagnostics: currentDiagnostics,
         });
         return;
@@ -79,7 +75,7 @@ export async function unwrapPayload(
       for (const entry of entries) {
         accountDecompressed(entry.bytes.byteLength);
         assertNoDoctypeOrEntity(entry.bytes);
-        await visit(entry.bytes, depth + 1, [...containerFormats, 'zip'], {
+        await visit(entry.bytes, depth + 1, [...containerFormats, "zip"], {
           ...currentDiagnostics,
           filename: entry.name,
         });
@@ -105,7 +101,7 @@ export async function unwrapPayload(
     if (budget.decompressedBytes > limits.maxDecompressedBytes) {
       throw new DecodeError(
         `decompressed output exceeds ${String(limits.maxDecompressedBytes)} bytes`,
-        'decompressed-size-exceeded',
+        "decompressed-size-exceeded",
       );
     }
   }

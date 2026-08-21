@@ -1,12 +1,5 @@
-import type {
-  IngestAddressDirectoryResult,
-  IngestRecipientIdentity,
-} from '../shared/types';
-import {
-  isDnsName,
-  normalizeDomain,
-  normalizeIngestRecipientIdentity,
-} from './recipient-identity';
+import type { IngestAddressDirectoryResult, IngestRecipientIdentity } from "../shared/types";
+import { isDnsName, normalizeDomain, normalizeIngestRecipientIdentity } from "./recipient-identity";
 
 export interface IngestAddressDirectoryQuery {
   readonly sql: string;
@@ -19,18 +12,16 @@ export interface IngestAddressDirectoryDatabase {
 
 export interface IngestAddressDirectory {
   /** Always returns a typed outcome; storage failures become unavailable. */
-  resolve(
-    identity: IngestRecipientIdentity,
-  ): Promise<IngestAddressDirectoryResult>;
+  resolve(identity: IngestRecipientIdentity): Promise<IngestAddressDirectoryResult>;
 }
 
 export interface IngestAddressDirectoryRow {
   readonly tenant_id: string;
   readonly policy_domain: string;
-  readonly ingest_mode: 'central' | 'per-zone';
-  readonly address_kind: 'central-token' | 'per-zone-domain';
+  readonly ingest_mode: "central" | "per-zone";
+  readonly address_kind: "central-token" | "per-zone-domain";
   readonly address_key: string;
-  readonly state: 'active' | 'inactive' | 'removed';
+  readonly state: "active" | "inactive" | "removed";
 }
 
 const DIRECTORY_QUERY = `
@@ -45,14 +36,12 @@ export function createIngestAddressDirectory(
   return {
     async resolve(identity): Promise<IngestAddressDirectoryResult> {
       const normalizedIdentity = normalizeIngestRecipientIdentity(identity);
-      if (normalizedIdentity === null) return { status: 'unknown' };
+      if (normalizedIdentity === null) return { status: "unknown" };
 
       const addressKind =
-        normalizedIdentity.kind === 'central-token'
-          ? 'central-token'
-          : 'per-zone-domain';
+        normalizedIdentity.kind === "central-token" ? "central-token" : "per-zone-domain";
       const addressKey =
-        normalizedIdentity.kind === 'central-token'
+        normalizedIdentity.kind === "central-token"
           ? normalizedIdentity.reportToken
           : normalizedIdentity.recipientDomain;
 
@@ -64,10 +53,10 @@ export function createIngestAddressDirectory(
         return classifyDirectoryRows(rows, normalizedIdentity);
       } catch (error: unknown) {
         if (error instanceof InvalidDirectoryRowError) {
-          return { status: 'ambiguous' };
+          return { status: "ambiguous" };
         }
         return {
-          status: 'unavailable',
+          status: "unavailable",
           detail: directoryErrorDetail(error),
         };
       }
@@ -75,9 +64,7 @@ export function createIngestAddressDirectory(
   };
 }
 
-export function createD1IngestAddressDirectory(
-  database: D1Database,
-): IngestAddressDirectory {
+export function createD1IngestAddressDirectory(database: D1Database): IngestAddressDirectory {
   return createIngestAddressDirectory({
     async all<T>(query: IngestAddressDirectoryQuery): Promise<readonly T[]> {
       const result = await database
@@ -101,14 +88,14 @@ function classifyDirectoryRows(
   identity: IngestRecipientIdentity,
 ): IngestAddressDirectoryResult {
   const rows = values.map((value) => normalizeDirectoryRow(value, identity));
-  if (rows.length === 0) return { status: 'unknown' };
+  if (rows.length === 0) return { status: "unknown" };
 
-  const activeRows = rows.filter((row) => row.state === 'active');
-  if (activeRows.length > 1) return { status: 'ambiguous' };
+  const activeRows = rows.filter((row) => row.state === "active");
+  if (activeRows.length > 1) return { status: "ambiguous" };
   const active = activeRows[0];
   if (active !== undefined) {
     return {
-      status: 'resolved',
+      status: "resolved",
       tenantId: active.tenant_id,
       policyDomain: active.policy_domain,
       ingestMode: active.ingest_mode,
@@ -118,11 +105,11 @@ function classifyDirectoryRows(
   const states = new Set(rows.map((row) => row.state));
   if (states.size === 1) {
     const state = rows[0]?.state;
-    if (state === 'inactive' || state === 'removed') return { status: state };
+    if (state === "inactive" || state === "removed") return { status: state };
   }
   // A mixed historical lifecycle or a malformed collision cannot be assigned
   // to one permanent outcome safely.
-  return { status: 'ambiguous' };
+  return { status: "ambiguous" };
 }
 
 function normalizeDirectoryRow(
@@ -132,43 +119,36 @@ function normalizeDirectoryRow(
   if (!isRecord(value)) throw invalidDirectoryRow();
   const tenantId = nonEmptyText(value.tenant_id);
   const policyDomain =
-    typeof value.policy_domain === 'string'
-      ? normalizeDomain(value.policy_domain)
-      : null;
+    typeof value.policy_domain === "string" ? normalizeDomain(value.policy_domain) : null;
   const ingestMode = value.ingest_mode;
   const addressKind = value.address_kind;
   const addressKey =
-    typeof value.address_key === 'string'
-      ? normalizeDomain(value.address_key)
-      : null;
+    typeof value.address_key === "string" ? normalizeDomain(value.address_key) : null;
   const state = value.state;
-  const expectedKind =
-    identity.kind === 'central-token' ? 'central-token' : 'per-zone-domain';
+  const expectedKind = identity.kind === "central-token" ? "central-token" : "per-zone-domain";
   const expectedKey =
-    identity.kind === 'central-token'
-      ? identity.reportToken
-      : identity.recipientDomain;
+    identity.kind === "central-token" ? identity.reportToken : identity.recipientDomain;
 
   if (tenantId === null || policyDomain === null || !isDnsName(policyDomain)) {
     throw invalidDirectoryRow();
   }
-  if (ingestMode !== 'central' && ingestMode !== 'per-zone') {
+  if (ingestMode !== "central" && ingestMode !== "per-zone") {
     throw invalidDirectoryRow();
   }
-  if (addressKind !== 'central-token' && addressKind !== 'per-zone-domain') {
+  if (addressKind !== "central-token" && addressKind !== "per-zone-domain") {
     throw invalidDirectoryRow();
   }
   if (addressKind !== expectedKind || addressKey !== expectedKey) {
     throw invalidDirectoryRow();
   }
-  if (state !== 'active' && state !== 'inactive' && state !== 'removed') {
+  if (state !== "active" && state !== "inactive" && state !== "removed") {
     throw invalidDirectoryRow();
   }
 
   if (
-    (addressKind === 'central-token' && ingestMode !== 'central') ||
-    (addressKind === 'per-zone-domain' &&
-      (ingestMode !== 'per-zone' || addressKey !== policyDomain))
+    (addressKind === "central-token" && ingestMode !== "central") ||
+    (addressKind === "per-zone-domain" &&
+      (ingestMode !== "per-zone" || addressKey !== policyDomain))
   ) {
     throw invalidDirectoryRow();
   }
@@ -184,11 +164,7 @@ function normalizeDirectoryRow(
 }
 
 function nonEmptyText(value: unknown): string | null {
-  if (
-    typeof value !== 'string' ||
-    value.length === 0 ||
-    value.trim() !== value
-  ) {
+  if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
     return null;
   }
   return value;
@@ -196,8 +172,8 @@ function nonEmptyText(value: unknown): string | null {
 
 class InvalidDirectoryRowError extends Error {
   constructor() {
-    super('address directory returned an invalid row');
-    this.name = 'InvalidDirectoryRowError';
+    super("address directory returned an invalid row");
+    this.name = "InvalidDirectoryRowError";
   }
 }
 
@@ -207,12 +183,12 @@ function invalidDirectoryRow(): InvalidDirectoryRowError {
 
 function directoryErrorDetail(error: unknown): string {
   const detail =
-    error instanceof Error && error.message.trim() !== ''
+    error instanceof Error && error.message.trim() !== ""
       ? error.message
-      : 'address directory lookup failed';
+      : "address directory lookup failed";
   return detail.slice(0, 240);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

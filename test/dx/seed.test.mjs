@@ -1,38 +1,35 @@
 /* global URL */
 
-import { readFileSync, readdirSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
-const seed = readFileSync(
-  join(repositoryRoot, 'test', 'fixtures', 'dx', 'seed.sql'),
-  'utf8',
-);
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
+const seed = readFileSync(join(repositoryRoot, "test", "fixtures", "dx", "seed.sql"), "utf8");
 
 function counts(database) {
   return Object.fromEntries(
     [
-      'tenant',
-      'monitored_domain',
-      'ingest_address',
-      'report',
-      'dmarc_row',
-      'dmarc_auth_dkim',
-      'dmarc_auth_spf',
-      'source',
-      'source_label',
-      'assessment_run',
-      'assessment_finding',
-      'mta_sts_policy',
-      'tlsrpt_policy',
-      'tlsrpt_failure',
-      'alert_rule',
-      'alert_event',
+      "tenant",
+      "monitored_domain",
+      "ingest_address",
+      "report",
+      "dmarc_row",
+      "dmarc_auth_dkim",
+      "dmarc_auth_spf",
+      "source",
+      "source_label",
+      "assessment_run",
+      "assessment_finding",
+      "mta_sts_policy",
+      "tlsrpt_policy",
+      "tlsrpt_failure",
+      "alert_rule",
+      "alert_event",
     ].map((table) => [
       table,
       database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count,
@@ -40,17 +37,15 @@ function counts(database) {
   );
 }
 
-describe('local seed fixture', () => {
-  it('is repeatable and contains only synthetic reserved-domain data', () => {
-    const database = new DatabaseSync(':memory:');
+describe("local seed fixture", () => {
+  it("is repeatable and contains only synthetic reserved-domain data", () => {
+    const database = new DatabaseSync(":memory:");
 
     try {
       for (const migration of readdirSync(migrationsDirectory)
-        .filter((name) => name.endsWith('.sql'))
+        .filter((name) => name.endsWith(".sql"))
         .sort()) {
-        database.exec(
-          readFileSync(join(migrationsDirectory, migration), 'utf8'),
-        );
+        database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
       }
       database.exec(seed);
       const firstCounts = counts(database);
@@ -58,12 +53,9 @@ describe('local seed fixture', () => {
 
       expect(counts(database)).toEqual(firstCounts);
       expect(
-        database
-          .prepare(
-            "SELECT domain FROM monitored_domain WHERE tenant_id = 'default'",
-          )
-          .get().domain,
-      ).toBe('example.invalid');
+        database.prepare("SELECT domain FROM monitored_domain WHERE tenant_id = 'default'").get()
+          .domain,
+      ).toBe("example.invalid");
       expect(
         database
           .prepare(
@@ -73,9 +65,9 @@ describe('local seed fixture', () => {
           )
           .get(),
       ).toEqual({
-        ingest_mode: 'central',
-        address_kind: 'central-token',
-        state: 'active',
+        ingest_mode: "central",
+        address_kind: "central-token",
+        state: "active",
       });
       expect(
         database
@@ -84,7 +76,7 @@ describe('local seed fixture', () => {
              WHERE tenant_id = 'default' AND id = 9201`,
           )
           .get(),
-      ).toEqual({ outcome: 'complete' });
+      ).toEqual({ outcome: "complete" });
       expect(seed).not.toMatch(/tenant_id\s*=\s*['"]demo['"]/i);
       expect(seed).not.toMatch(/@(?:gmail|outlook|yahoo)\./i);
       expect(seed).not.toMatch(/\b(?:account|zone|tenant)-[0-9a-f]{8,}\b/i);

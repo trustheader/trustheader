@@ -1,34 +1,32 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   handleReportArchiveRequest,
   handleReportImportRequest,
   type ReportArchiveDependencies,
   type ReportImportDependencies,
-} from '../../src/api/report-import';
-import type { MonitoredDomainStore } from '../../src/data/domains';
-import type { ReportArchiveReference } from '../../src/features/reports/models';
-import type { ArchiveBucket, ArchiveRawInput } from '../../src/storage/archive';
-import type { MonitoredDomainRow } from '../../src/shared/types';
+} from "../../src/api/report-import";
+import type { MonitoredDomainStore } from "../../src/data/domains";
+import type { ReportArchiveReference } from "../../src/features/reports/models";
+import type { ArchiveBucket, ArchiveRawInput } from "../../src/storage/archive";
+import type { MonitoredDomainRow } from "../../src/shared/types";
 
-const TOKEN = 'b'.repeat(48);
-const OBJECT_KEY =
-  'raw/dmarc-aggregate/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.xml';
-const SHA256 = 'c'.repeat(64);
-const RECEIVED_AT = '2026-08-19T12:00:00.000Z';
-const AGGREGATE_XML =
-  '<feedback><report_metadata/><policy_published/></feedback>';
+const TOKEN = "b".repeat(48);
+const OBJECT_KEY = "raw/dmarc-aggregate/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.xml";
+const SHA256 = "c".repeat(64);
+const RECEIVED_AT = "2026-08-19T12:00:00.000Z";
+const AGGREGATE_XML = "<feedback><report_metadata/><policy_published/></feedback>";
 const accessEnvironment = {
-  ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
-  ACCESS_POLICY_AUD: 'a'.repeat(32),
+  ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+  ACCESS_POLICY_AUD: "a".repeat(32),
 };
 
 function monitoredDomain(): MonitoredDomainRow {
   return {
-    tenant_id: 'tenant-a',
-    domain: 'policy.example.invalid',
-    added_at: '2026-08-18T00:00:00.000Z',
-    ingest_mode: 'central',
+    tenant_id: "tenant-a",
+    domain: "policy.example.invalid",
+    added_at: "2026-08-18T00:00:00.000Z",
+    ingest_mode: "central",
     report_token: TOKEN,
     is_active: 1,
   };
@@ -41,15 +39,11 @@ function domainStore(row: MonitoredDomainRow | null = monitoredDomain()) {
     insert: vi.fn(() => Promise.resolve()),
     update: vi.fn(() => Promise.resolve(true)),
     remove: vi.fn(() => Promise.resolve(true)),
-    retainedCounts: vi.fn(() =>
-      Promise.resolve({ reports: 0, assessmentRuns: 0 }),
-    ),
+    retainedCounts: vi.fn(() => Promise.resolve({ reports: 0, assessmentRuns: 0 })),
   } satisfies MonitoredDomainStore;
 }
 
-function archiveBucket(
-  getResult: Awaited<ReturnType<ArchiveBucket['get']>> = null,
-) {
+function archiveBucket(getResult: Awaited<ReturnType<ArchiveBucket["get"]>> = null) {
   return {
     put: vi.fn(() => Promise.resolve({})),
     get: vi.fn(() => Promise.resolve(getResult)),
@@ -57,24 +51,20 @@ function archiveBucket(
   } satisfies ArchiveBucket;
 }
 
-function dependencies(
-  overrides: Partial<ReportImportDependencies> = {},
-): ReportImportDependencies {
+function dependencies(overrides: Partial<ReportImportDependencies> = {}): ReportImportDependencies {
   return {
     accessEnvironment,
     accessVerification: {
-      verifyToken: vi.fn(() => Promise.resolve({ sub: 'user-1' })),
+      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
     },
-    tenantId: 'tenant-a',
-    reportingDomain: 'reports.example.invalid',
+    tenantId: "tenant-a",
+    reportingDomain: "reports.example.invalid",
     domains: domainStore(),
     archive: archiveBucket(),
     queue: { send: vi.fn(() => Promise.resolve()) },
     maxRawBytes: 1024,
     now: () => new Date(RECEIVED_AT),
-    archivePayload: vi.fn(() =>
-      Promise.resolve({ r2Key: OBJECT_KEY, sha256: SHA256 }),
-    ),
+    archivePayload: vi.fn(() => Promise.resolve({ r2Key: OBJECT_KEY, sha256: SHA256 })),
     ...overrides,
   };
 }
@@ -82,15 +72,15 @@ function dependencies(
 function importRequest(
   body: BodyInit = AGGREGATE_XML,
   headers: HeadersInit = {
-    'content-type': 'application/xml; charset=utf-8',
+    "content-type": "application/xml; charset=utf-8",
   },
 ): Request {
   const requestHeaders = new Headers(headers);
-  requestHeaders.set('cf-access-jwt-assertion', 'synthetic-access-token');
+  requestHeaders.set("cf-access-jwt-assertion", "synthetic-access-token");
   return new Request(
-    'https://dashboard.example.invalid/api/v1/reports/import?policyDomain=policy.example.invalid',
+    "https://dashboard.example.invalid/api/v1/reports/import?policyDomain=policy.example.invalid",
     {
-      method: 'POST',
+      method: "POST",
       headers: requestHeaders,
       body,
     },
@@ -102,36 +92,33 @@ async function dataOf(response: Response): Promise<Record<string, unknown>> {
   return body.data;
 }
 
-describe('operator report import API', () => {
-  it('authenticates before reading the body or touching storage', async () => {
+describe("operator report import API", () => {
+  it("authenticates before reading the body or touching storage", async () => {
     const domains = domainStore();
     const request = new Request(
-      'https://dashboard.example.invalid/api/v1/reports/import?policyDomain=policy.example.invalid',
+      "https://dashboard.example.invalid/api/v1/reports/import?policyDomain=policy.example.invalid",
       {
-        method: 'POST',
-        headers: { 'content-type': 'application/xml' },
+        method: "POST",
+        headers: { "content-type": "application/xml" },
         body: AGGREGATE_XML,
       },
     );
-    const response = await handleReportImportRequest(
-      request,
-      dependencies({ domains }),
-    );
+    const response = await handleReportImportRequest(request, dependencies({ domains }));
 
     expect(response.status).toBe(401);
     expect(domains.find).not.toHaveBeenCalled();
   });
 
-  it('archives first with sentinel metadata and then queues an unchanged IngestMessage', async () => {
+  it("archives first with sentinel metadata and then queues an unchanged IngestMessage", async () => {
     const order: string[] = [];
     const archiveInputs: ArchiveRawInput[] = [];
     const archivePayload = vi.fn((input: ArchiveRawInput) => {
-      order.push('archive');
+      order.push("archive");
       archiveInputs.push(input);
       return Promise.resolve({ r2Key: OBJECT_KEY, sha256: SHA256 });
     });
     const send = vi.fn(() => {
-      order.push('queue');
+      order.push("queue");
       return Promise.resolve();
     });
     const response = await handleReportImportRequest(
@@ -140,35 +127,35 @@ describe('operator report import API', () => {
     );
 
     expect(response.status).toBe(202);
-    expect(order).toEqual(['archive', 'queue']);
+    expect(order).toEqual(["archive", "queue"]);
     const input = archiveInputs[0];
     expect(input).toMatchObject({
-      reportType: 'dmarc-aggregate',
+      reportType: "dmarc-aggregate",
       receivedAt: RECEIVED_AT,
-      extension: 'xml',
-      envelopeFrom: 'operator-upload@invalid',
+      extension: "xml",
+      envelopeFrom: "operator-upload@invalid",
       envelopeTo: `${TOKEN}@reports.example.invalid`,
       messageId: null,
       rawSize: AGGREGATE_XML.length,
-      ingestOrigin: 'operator-upload',
+      ingestOrigin: "operator-upload",
     });
     expect(send).toHaveBeenCalledWith({
-      tenantId: 'tenant-a',
+      tenantId: "tenant-a",
       r2Key: OBJECT_KEY,
-      reportTypeHint: 'dmarc-aggregate',
-      envelopeFrom: 'operator-upload@invalid',
+      reportTypeHint: "dmarc-aggregate",
+      envelopeFrom: "operator-upload@invalid",
       envelopeTo: `${TOKEN}@reports.example.invalid`,
       messageId: null,
       receivedAt: RECEIVED_AT,
       rawSize: AGGREGATE_XML.length,
       sha256: SHA256,
-      ingestOrigin: 'operator-upload',
+      ingestOrigin: "operator-upload",
     });
     expect(await dataOf(response)).toEqual({
       import: {
-        source: 'operator-upload',
+        source: "operator-upload",
         objectKey: OBJECT_KEY,
-        detectedFormat: 'dmarc-aggregate',
+        detectedFormat: "dmarc-aggregate",
         rawSize: AGGREGATE_XML.length,
         sha256: SHA256,
         queued: true,
@@ -177,12 +164,12 @@ describe('operator report import API', () => {
     });
   });
 
-  it('returns a recoverable queued false outcome when enqueue fails after archive', async () => {
+  it("returns a recoverable queued false outcome when enqueue fails after archive", async () => {
     const response = await handleReportImportRequest(
       importRequest(),
       dependencies({
         queue: {
-          send: vi.fn(() => Promise.reject(new Error('queue unavailable'))),
+          send: vi.fn(() => Promise.reject(new Error("queue unavailable"))),
         },
       }),
     );
@@ -195,10 +182,8 @@ describe('operator report import API', () => {
     expect(data.import.rejectedReason).toBeTruthy();
   });
 
-  it('rejects an inactive or unmonitored domain before archive writes', async () => {
-    const archivePayload = vi.fn(() =>
-      Promise.resolve({ r2Key: OBJECT_KEY, sha256: SHA256 }),
-    );
+  it("rejects an inactive or unmonitored domain before archive writes", async () => {
+    const archivePayload = vi.fn(() => Promise.resolve({ r2Key: OBJECT_KEY, sha256: SHA256 }));
     const response = await handleReportImportRequest(
       importRequest(),
       dependencies({ domains: domainStore(null), archivePayload }),
@@ -208,19 +193,17 @@ describe('operator report import API', () => {
     expect(archivePayload).not.toHaveBeenCalled();
   });
 
-  it('rejects declared and actual over-limit bodies before archive writes', async () => {
-    const archivePayload = vi.fn(() =>
-      Promise.resolve({ r2Key: OBJECT_KEY, sha256: SHA256 }),
-    );
+  it("rejects declared and actual over-limit bodies before archive writes", async () => {
+    const archivePayload = vi.fn(() => Promise.resolve({ r2Key: OBJECT_KEY, sha256: SHA256 }));
     const declared = await handleReportImportRequest(
-      importRequest('tiny', {
-        'content-type': 'application/xml',
-        'content-length': '1025',
+      importRequest("tiny", {
+        "content-type": "application/xml",
+        "content-length": "1025",
       }),
       dependencies({ archivePayload }),
     );
     const actual = await handleReportImportRequest(
-      importRequest('x'.repeat(1025)),
+      importRequest("x".repeat(1025)),
       dependencies({ archivePayload }),
     );
 
@@ -230,34 +213,31 @@ describe('operator report import API', () => {
   });
 });
 
-describe('archive reprocess API', () => {
-  it('reconstructs the queue message from metadata without writing or reading the body', async () => {
+describe("archive reprocess API", () => {
+  it("reconstructs the queue message from metadata without writing or reading the body", async () => {
     const getReader = vi.fn();
     const archive = archiveBucket({
       body: { getReader } as unknown as ReadableStream<Uint8Array>,
       customMetadata: {
-        'envelope-from': 'operator-upload@invalid',
-        'envelope-to': `${TOKEN}@reports.example.invalid`,
-        'ingest-origin': 'operator-upload',
-        'message-id': '',
-        'received-at': RECEIVED_AT,
-        'raw-size': '11',
+        "envelope-from": "operator-upload@invalid",
+        "envelope-to": `${TOKEN}@reports.example.invalid`,
+        "ingest-origin": "operator-upload",
+        "message-id": "",
+        "received-at": RECEIVED_AT,
+        "raw-size": "11",
         sha256: SHA256,
       },
     });
     const send = vi.fn(() => Promise.resolve());
     const response = await handleReportImportRequest(
-      new Request(
-        'https://dashboard.example.invalid/api/v1/reports/reprocess',
-        {
-          method: 'POST',
-          headers: {
-            'cf-access-jwt-assertion': 'synthetic-access-token',
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ objectKey: OBJECT_KEY }),
+      new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json",
         },
-      ),
+        body: JSON.stringify({ objectKey: OBJECT_KEY }),
+      }),
       dependencies({ archive, queue: { send } }),
     );
 
@@ -266,36 +246,33 @@ describe('archive reprocess API', () => {
     expect(archive.delete).not.toHaveBeenCalled();
     expect(getReader).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith({
-      tenantId: 'tenant-a',
+      tenantId: "tenant-a",
       r2Key: OBJECT_KEY,
-      reportTypeHint: 'dmarc-aggregate',
-      envelopeFrom: 'operator-upload@invalid',
+      reportTypeHint: "dmarc-aggregate",
+      envelopeFrom: "operator-upload@invalid",
       envelopeTo: `${TOKEN}@reports.example.invalid`,
       messageId: null,
       receivedAt: RECEIVED_AT,
       rawSize: 11,
       sha256: SHA256,
-      ingestOrigin: 'operator-upload',
+      ingestOrigin: "operator-upload",
     });
   });
 
-  it('rejects malformed and absent keys before any body is read', async () => {
+  it("rejects malformed and absent keys before any body is read", async () => {
     const archive = archiveBucket(null);
     const requestFor = (objectKey: string) =>
-      new Request(
-        'https://dashboard.example.invalid/api/v1/reports/reprocess',
-        {
-          method: 'POST',
-          headers: {
-            'cf-access-jwt-assertion': 'synthetic-access-token',
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ objectKey }),
+      new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json",
         },
-      );
+        body: JSON.stringify({ objectKey }),
+      });
 
     const malformed = await handleReportImportRequest(
-      requestFor('../private'),
+      requestFor("../private"),
       dependencies({ archive }),
     );
     const absent = await handleReportImportRequest(
@@ -308,40 +285,37 @@ describe('archive reprocess API', () => {
     expect(archive.get).toHaveBeenCalledTimes(1);
   });
 
-  it('returns the stable error envelope when the archive lookup fails', async () => {
+  it("returns the stable error envelope when the archive lookup fails", async () => {
     const archive = archiveBucket();
-    archive.get.mockRejectedValueOnce(new Error('R2 unavailable'));
+    archive.get.mockRejectedValueOnce(new Error("R2 unavailable"));
     const response = await handleReportImportRequest(
-      new Request(
-        'https://dashboard.example.invalid/api/v1/reports/reprocess',
-        {
-          method: 'POST',
-          headers: {
-            'cf-access-jwt-assertion': 'synthetic-access-token',
-            'content-type': 'application/json; charset=utf-8',
-          },
-          body: JSON.stringify({ objectKey: OBJECT_KEY }),
+      new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json; charset=utf-8",
         },
-      ),
+        body: JSON.stringify({ objectKey: OBJECT_KEY }),
+      }),
       dependencies({ archive }),
     );
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toMatchObject({
-      status: 'error',
-      error: { code: 'internal-error' },
+      status: "error",
+      error: { code: "internal-error" },
     });
   });
 });
 
-describe('raw report retrieval and evidence API', () => {
+describe("raw report retrieval and evidence API", () => {
   function archiveDependencies() {
     return {
       accessEnvironment,
       accessVerification: {
-        verifyToken: vi.fn(() => Promise.resolve({ sub: 'user-1' })),
+        verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
       },
-      tenantId: 'tenant-a',
+      tenantId: "tenant-a",
       reports: {
         getSourceVolume: vi.fn(),
         listAlignmentObservations: vi.fn(),
@@ -350,7 +324,7 @@ describe('raw report retrieval and evidence API', () => {
         findReportArchiveReference: vi.fn(() =>
           Promise.resolve<ReportArchiveReference | null>({
             reportId: 12,
-            reportType: 'dmarc-aggregate',
+            reportType: "dmarc-aggregate",
             r2Key: OBJECT_KEY,
           }),
         ),
@@ -362,11 +336,11 @@ describe('raw report retrieval and evidence API', () => {
             receivedAt: RECEIVED_AT,
             rawSize: 11,
             sha256: SHA256,
-            detectedFormat: 'dmarc-aggregate' as const,
-            schemaGeneration: 'rfc9990',
+            detectedFormat: "dmarc-aggregate" as const,
+            schemaGeneration: "rfc9990",
             warnings: [],
             authenticity: {
-              envelopeFrom: 'receiver@example.invalid',
+              envelopeFrom: "receiver@example.invalid",
               spfAligned: null,
               dkimAligned: null,
               assessedAt: null,
@@ -384,7 +358,7 @@ describe('raw report retrieval and evidence API', () => {
       archive: archiveBucket({
         body: new ReadableStream({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode('raw payload'));
+            controller.enqueue(new TextEncoder().encode("raw payload"));
             controller.close();
           },
         }),
@@ -392,9 +366,9 @@ describe('raw report retrieval and evidence API', () => {
     } satisfies ReportArchiveDependencies;
   }
 
-  function retrievalRequest(suffix: 'raw' | 'evidence', authenticated = true) {
+  function retrievalRequest(suffix: "raw" | "evidence", authenticated = true) {
     const headers = authenticated
-      ? { 'cf-access-jwt-assertion': 'synthetic-access-token' }
+      ? { "cf-access-jwt-assertion": "synthetic-access-token" }
       : undefined;
     return new Request(
       `https://dashboard.example.invalid/api/v1/reports/12/${suffix}`,
@@ -402,86 +376,63 @@ describe('raw report retrieval and evidence API', () => {
     );
   }
 
-  it('authenticates before validating the report ID or touching D1', async () => {
+  it("authenticates before validating the report ID or touching D1", async () => {
     const dependencies = archiveDependencies();
     const response = await handleReportArchiveRequest(
-      new Request(
-        'https://dashboard.example.invalid/api/v1/reports/not-an-id/raw',
-      ),
+      new Request("https://dashboard.example.invalid/api/v1/reports/not-an-id/raw"),
       dependencies,
     );
 
     expect(response.status).toBe(401);
-    expect(
-      dependencies.reports.findReportArchiveReference,
-    ).not.toHaveBeenCalled();
+    expect(dependencies.reports.findReportArchiveReference).not.toHaveBeenCalled();
   });
 
-  it('resolves the report through tenant-scoped D1 before streaming hostile bytes', async () => {
+  it("resolves the report through tenant-scoped D1 before streaming hostile bytes", async () => {
     const dependencies = archiveDependencies();
-    const response = await handleReportArchiveRequest(
-      retrievalRequest('raw'),
-      dependencies,
-    );
+    const response = await handleReportArchiveRequest(retrievalRequest("raw"), dependencies);
 
     expect(response.status).toBe(200);
-    expect(
-      dependencies.reports.findReportArchiveReference,
-    ).toHaveBeenCalledWith('tenant-a', 12);
+    expect(dependencies.reports.findReportArchiveReference).toHaveBeenCalledWith("tenant-a", 12);
     expect(dependencies.archive.get).toHaveBeenCalledWith(OBJECT_KEY);
-    expect(response.headers.get('content-type')).toBe(
-      'application/octet-stream',
-    );
-    expect(response.headers.get('content-disposition')).toBe(
+    expect(response.headers.get("content-type")).toBe("application/octet-stream");
+    expect(response.headers.get("content-disposition")).toBe(
       'attachment; filename="report-12.bin"',
     );
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-    await expect(response.text()).resolves.toBe('raw payload');
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    await expect(response.text()).resolves.toBe("raw payload");
   });
 
-  it('does not read R2 when the tenant-scoped report row is absent', async () => {
+  it("does not read R2 when the tenant-scoped report row is absent", async () => {
     const dependencies = archiveDependencies();
     dependencies.reports.findReportArchiveReference.mockResolvedValueOnce(null);
 
-    const response = await handleReportArchiveRequest(
-      retrievalRequest('raw'),
-      dependencies,
-    );
+    const response = await handleReportArchiveRequest(retrievalRequest("raw"), dependencies);
 
     expect(response.status).toBe(404);
     expect(dependencies.archive.get).not.toHaveBeenCalled();
   });
 
-  it('returns resource-not-found when a present report points at a missing archive object', async () => {
+  it("returns resource-not-found when a present report points at a missing archive object", async () => {
     const dependencies = archiveDependencies();
     dependencies.archive.get.mockResolvedValueOnce(null);
-    const response = await handleReportArchiveRequest(
-      retrievalRequest('raw'),
-      dependencies,
-    );
+    const response = await handleReportArchiveRequest(retrievalRequest("raw"), dependencies);
 
     expect(response.status).toBe(404);
     await expect(response.json()).resolves.toMatchObject({
-      error: { code: 'resource-not-found' },
+      error: { code: "resource-not-found" },
     });
   });
 
-  it('returns persisted evidence without touching the archive body', async () => {
+  it("returns persisted evidence without touching the archive body", async () => {
     const dependencies = archiveDependencies();
-    const response = await handleReportArchiveRequest(
-      retrievalRequest('evidence'),
-      dependencies,
-    );
+    const response = await handleReportArchiveRequest(retrievalRequest("evidence"), dependencies);
 
     expect(response.status).toBe(200);
-    expect(dependencies.reports.findReportEvidence).toHaveBeenCalledWith(
-      'tenant-a',
-      12,
-    );
+    expect(dependencies.reports.findReportEvidence).toHaveBeenCalledWith("tenant-a", 12);
     expect(dependencies.archive.get).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toMatchObject({
-      status: 'ok',
+      status: "ok",
       data: { evidence: { reportId: 12, rawSize: 11 } },
     });
   });

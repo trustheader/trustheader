@@ -1,41 +1,41 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   createMtaStsPublicationService,
   type MtaStsDnsWriter,
   type MtaStsPolicyRepository,
   type MtaStsPolicyVersion,
-} from '../../src/mta-sts/publication';
-import type { MtaStsPolicyDocument } from '../../src/shared/types';
+} from "../../src/mta-sts/publication";
+import type { MtaStsPolicyDocument } from "../../src/shared/types";
 
-describe('MTA-STS publication', () => {
-  it('persists the served body before publishing its TXT id', async () => {
+describe("MTA-STS publication", () => {
+  it("persists the served body before publishing its TXT id", async () => {
     const events: string[] = [];
     const repository = memoryRepository(events);
     const dnsWriter: MtaStsDnsWriter = {
       publishPolicyId(domain, policyId) {
-        expect(events).toEqual(['store:Version2']);
+        expect(events).toEqual(["store:Version2"]);
         events.push(`dns:${domain}:${policyId}`);
         return Promise.resolve();
       },
       removePolicyId: () => Promise.resolve(),
     };
     const service = createMtaStsPublicationService(repository, dnsWriter, {
-      now: () => new Date('2026-08-20T00:00:00.000Z'),
-      nextPolicyId: () => 'Version3',
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
+      nextPolicyId: () => "Version3",
     });
 
-    const result = await service.publish('tenant-a', policy());
+    const result = await service.publish("tenant-a", policy());
 
-    expect(result).toEqual({ status: 'published' });
+    expect(result).toEqual({ status: "published" });
     expect(events).toEqual([
-      'store:Version2',
-      'dns:example.invalid:Version2',
-      'published:Version2',
+      "store:Version2",
+      "dns:example.invalid:Version2",
+      "published:Version2",
     ]);
   });
 
-  it('leaves the body served and retries the same pending id after DNS failure', async () => {
+  it("leaves the body served and retries the same pending id after DNS failure", async () => {
     const events: string[] = [];
     let attempts = 0;
     const service = createMtaStsPublicationService(
@@ -45,39 +45,39 @@ describe('MTA-STS publication', () => {
           events.push(`dns:${policyId}`);
           attempts += 1;
           if (attempts === 1) {
-            return Promise.reject(new Error('synthetic DNS failure'));
+            return Promise.reject(new Error("synthetic DNS failure"));
           }
           return Promise.resolve();
         },
         removePolicyId: () => Promise.resolve(),
       },
-      { now: () => new Date('2026-08-20T00:00:00.000Z') },
+      { now: () => new Date("2026-08-20T00:00:00.000Z") },
     );
 
-    await expect(service.publish('tenant-a', policy())).resolves.toEqual({
-      status: 'pending',
+    await expect(service.publish("tenant-a", policy())).resolves.toEqual({
+      status: "pending",
     });
-    await expect(
-      service.retry('tenant-a', 'example.invalid', 'Version2'),
-    ).resolves.toEqual({ status: 'published' });
+    await expect(service.retry("tenant-a", "example.invalid", "Version2")).resolves.toEqual({
+      status: "published",
+    });
 
     expect(events).toEqual([
-      'store:Version2',
-      'dns:Version2',
-      'dns:Version2',
-      'published:Version2',
+      "store:Version2",
+      "dns:Version2",
+      "dns:Version2",
+      "published:Version2",
     ]);
   });
 
-  it('rejects a retry for a pending version that is no longer the served projection', async () => {
+  it("rejects a retry for a pending version that is no longer the served projection", async () => {
     const dnsWriter: MtaStsDnsWriter = {
-      publishPolicyId: () => Promise.reject(new Error('must not publish')),
+      publishPolicyId: () => Promise.reject(new Error("must not publish")),
       removePolicyId: () => Promise.resolve(),
     };
     const pending = {
-      tenantId: 'tenant-a',
+      tenantId: "tenant-a",
       document: policy(),
-      createdAt: '2026-08-20T00:00:00.000Z',
+      createdAt: "2026-08-20T00:00:00.000Z",
       publishedAt: null,
     };
     const repository: MtaStsPolicyRepository = {
@@ -86,7 +86,7 @@ describe('MTA-STS publication', () => {
       findCurrent: () =>
         Promise.resolve({
           ...pending,
-          document: { ...pending.document, policyId: 'Version3' },
+          document: { ...pending.document, policyId: "Version3" },
         }),
       markPublished: () => Promise.resolve(false),
       claimRemoval: () => Promise.resolve(false),
@@ -94,12 +94,12 @@ describe('MTA-STS publication', () => {
     };
     const service = createMtaStsPublicationService(repository, dnsWriter);
 
-    await expect(
-      service.retry('tenant-a', 'example.invalid', 'Version2'),
-    ).rejects.toThrow('no longer the current served policy');
+    await expect(service.retry("tenant-a", "example.invalid", "Version2")).rejects.toThrow(
+      "no longer the current served policy",
+    );
   });
 
-  it('rejects malformed domains, modes, and MX patterns before writing or publishing', async () => {
+  it("rejects malformed domains, modes, and MX patterns before writing or publishing", async () => {
     const events: string[] = [];
     const service = createMtaStsPublicationService(
       memoryRepository(events),
@@ -107,29 +107,23 @@ describe('MTA-STS publication', () => {
     );
     const invalidMx = {
       ...policy(),
-      mxPatterns: ['mx..example.invalid'],
-      body: 'version: STSv1\r\nmode: enforce\r\nmx: mx..example.invalid\r\nmax_age: 86400\r\n',
+      mxPatterns: ["mx..example.invalid"],
+      body: "version: STSv1\r\nmode: enforce\r\nmx: mx..example.invalid\r\nmax_age: 86400\r\n",
     };
-    const invalidDomain = { ...policy(), domain: 'example..invalid' };
+    const invalidDomain = { ...policy(), domain: "example..invalid" };
     const invalidMode = {
       ...policy(),
-      mode: 'unexpected' as 'enforce',
-      body: 'version: STSv1\r\nmode: unexpected\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n',
+      mode: "unexpected" as "enforce",
+      body: "version: STSv1\r\nmode: unexpected\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
     };
 
-    await expect(service.publish('tenant-a', invalidMx)).rejects.toThrow(
-      'invalid',
-    );
-    await expect(service.publish('tenant-a', invalidDomain)).rejects.toThrow(
-      'invalid',
-    );
-    await expect(service.publish('tenant-a', invalidMode)).rejects.toThrow(
-      'invalid',
-    );
+    await expect(service.publish("tenant-a", invalidMx)).rejects.toThrow("invalid");
+    await expect(service.publish("tenant-a", invalidDomain)).rejects.toThrow("invalid");
+    await expect(service.publish("tenant-a", invalidMode)).rejects.toThrow("invalid");
     expect(events).toEqual([]);
   });
 
-  it('serializes overlapping publications for one tenant and domain', async () => {
+  it("serializes overlapping publications for one tenant and domain", async () => {
     const events: string[] = [];
     let releaseFirstDns: (() => void) | undefined;
     const firstDns = new Promise<void>((resolve) => {
@@ -138,30 +132,30 @@ describe('MTA-STS publication', () => {
     const service = createMtaStsPublicationService(memoryRepository(events), {
       publishPolicyId(_domain, policyId) {
         events.push(`dns:${policyId}`);
-        return policyId === 'Version2' ? firstDns : Promise.resolve();
+        return policyId === "Version2" ? firstDns : Promise.resolve();
       },
       removePolicyId: () => Promise.resolve(),
     });
 
-    const first = service.publish('tenant-a', policy());
+    const first = service.publish("tenant-a", policy());
     await flush();
-    const second = service.publish('tenant-a', policy('Version3'));
+    const second = service.publish("tenant-a", policy("Version3"));
     await flush();
 
-    expect(events).toEqual(['store:Version2', 'dns:Version2']);
+    expect(events).toEqual(["store:Version2", "dns:Version2"]);
     releaseFirstDns?.();
     await Promise.all([first, second]);
     expect(events).toEqual([
-      'store:Version2',
-      'dns:Version2',
-      'published:Version2',
-      'store:Version3',
-      'dns:Version3',
-      'published:Version3',
+      "store:Version2",
+      "dns:Version2",
+      "published:Version2",
+      "store:Version3",
+      "dns:Version3",
+      "published:Version3",
     ]);
   });
 
-  it('rejects a second service instance before it can replace a pending body', async () => {
+  it("rejects a second service instance before it can replace a pending body", async () => {
     const events: string[] = [];
     const repository = durableRepository(events);
     let releaseDns: (() => void) | undefined;
@@ -171,29 +165,25 @@ describe('MTA-STS publication', () => {
     const dnsWriter: MtaStsDnsWriter = {
       publishPolicyId(_domain, policyId) {
         events.push(`dns:${policyId}`);
-        return policyId === 'Version2' ? firstDns : Promise.resolve();
+        return policyId === "Version2" ? firstDns : Promise.resolve();
       },
       removePolicyId: () => Promise.resolve(),
     };
     const firstService = createMtaStsPublicationService(repository, dnsWriter);
     const secondService = createMtaStsPublicationService(repository, dnsWriter);
 
-    const first = firstService.publish('tenant-a', policy());
+    const first = firstService.publish("tenant-a", policy());
     await flush();
-    await expect(
-      secondService.publish('tenant-a', policy('Version3')),
-    ).rejects.toThrow('already pending');
-    expect(events).toEqual(['store:Version2', 'dns:Version2']);
+    await expect(secondService.publish("tenant-a", policy("Version3"))).rejects.toThrow(
+      "already pending",
+    );
+    expect(events).toEqual(["store:Version2", "dns:Version2"]);
     releaseDns?.();
-    await expect(first).resolves.toEqual({ status: 'published' });
-    expect(events).toEqual([
-      'store:Version2',
-      'dns:Version2',
-      'published:Version2',
-    ]);
+    await expect(first).resolves.toEqual({ status: "published" });
+    expect(events).toEqual(["store:Version2", "dns:Version2", "published:Version2"]);
   });
 
-  it('allows another service to retry only the shared pending projection', async () => {
+  it("allows another service to retry only the shared pending projection", async () => {
     const events: string[] = [];
     const repository = durableRepository(events);
     let attempts = 0;
@@ -202,7 +192,7 @@ describe('MTA-STS publication', () => {
         events.push(`dns:${policyId}`);
         attempts += 1;
         return attempts === 1
-          ? Promise.reject(new Error('synthetic DNS failure'))
+          ? Promise.reject(new Error("synthetic DNS failure"))
           : Promise.resolve();
       },
       removePolicyId: () => Promise.resolve(),
@@ -210,52 +200,52 @@ describe('MTA-STS publication', () => {
     const firstService = createMtaStsPublicationService(repository, dnsWriter);
     const secondService = createMtaStsPublicationService(repository, dnsWriter);
 
-    await expect(firstService.publish('tenant-a', policy())).resolves.toEqual({
-      status: 'pending',
+    await expect(firstService.publish("tenant-a", policy())).resolves.toEqual({
+      status: "pending",
     });
-    await expect(
-      secondService.publish('tenant-a', policy('Version3')),
-    ).rejects.toThrow('already pending');
-    await expect(
-      secondService.retry('tenant-a', 'example.invalid', 'Version2'),
-    ).resolves.toEqual({ status: 'published' });
+    await expect(secondService.publish("tenant-a", policy("Version3"))).rejects.toThrow(
+      "already pending",
+    );
+    await expect(secondService.retry("tenant-a", "example.invalid", "Version2")).resolves.toEqual({
+      status: "published",
+    });
     expect(events).toEqual([
-      'store:Version2',
-      'dns:Version2',
-      'dns:Version2',
-      'published:Version2',
+      "store:Version2",
+      "dns:Version2",
+      "dns:Version2",
+      "published:Version2",
     ]);
   });
 
-  it('rolls back a previous body under a fresh policy id', async () => {
+  it("rolls back a previous body under a fresh policy id", async () => {
     const events: string[] = [];
     const service = createMtaStsPublicationService(
       memoryRepository(events),
       successfulDnsWriter(events),
       {
-        now: () => new Date('2026-08-20T00:00:00.000Z'),
-        nextPolicyId: () => 'Rollback3',
+        now: () => new Date("2026-08-20T00:00:00.000Z"),
+        nextPolicyId: () => "Rollback3",
       },
     );
 
-    await service.publish('tenant-a', policy());
-    await expect(
-      service.rollback('tenant-a', 'example.invalid', 'Version2'),
-    ).resolves.toEqual({ status: 'published' });
+    await service.publish("tenant-a", policy());
+    await expect(service.rollback("tenant-a", "example.invalid", "Version2")).resolves.toEqual({
+      status: "published",
+    });
 
     expect(events).toEqual([
-      'store:Version2',
-      'dns:example.invalid:Version2',
-      'published:Version2',
-      'store:Rollback3',
-      'dns:example.invalid:Rollback3',
-      'published:Rollback3',
+      "store:Version2",
+      "dns:example.invalid:Version2",
+      "published:Version2",
+      "store:Rollback3",
+      "dns:example.invalid:Rollback3",
+      "published:Rollback3",
     ]);
   });
 
-  it('publishes mode none before removing the current projection after max_age', async () => {
+  it("publishes mode none before removing the current projection after max_age", async () => {
     const events: string[] = [];
-    let currentTime = new Date('2026-08-20T00:00:00.000Z');
+    let currentTime = new Date("2026-08-20T00:00:00.000Z");
     const service = createMtaStsPublicationService(
       memoryRepository(events),
       {
@@ -270,39 +260,39 @@ describe('MTA-STS publication', () => {
       },
       {
         now: () => currentTime,
-        nextPolicyId: () => 'Removal3',
+        nextPolicyId: () => "Removal3",
       },
     );
 
-    await service.publish('tenant-a', policy('Version2', 2));
-    await service.beginRemoval('tenant-a', 'example.invalid', 2);
-    await expect(
-      service.finalizeRemoval('tenant-a', 'example.invalid'),
-    ).resolves.toEqual({ status: 'not-ready' });
-    currentTime = new Date('2026-08-20T00:00:02.000Z');
-    await expect(
-      service.finalizeRemoval('tenant-a', 'example.invalid'),
-    ).resolves.toEqual({ status: 'removed' });
+    await service.publish("tenant-a", policy("Version2", 2));
+    await service.beginRemoval("tenant-a", "example.invalid", 2);
+    await expect(service.finalizeRemoval("tenant-a", "example.invalid")).resolves.toEqual({
+      status: "not-ready",
+    });
+    currentTime = new Date("2026-08-20T00:00:02.000Z");
+    await expect(service.finalizeRemoval("tenant-a", "example.invalid")).resolves.toEqual({
+      status: "removed",
+    });
 
     expect(events).toEqual([
-      'store:Version2',
-      'dns:example.invalid:Version2',
-      'published:Version2',
-      'store:Removal3',
-      'dns:example.invalid:Removal3',
-      'published:Removal3',
-      'remove:example.invalid',
-      'deleted:Removal3',
+      "store:Version2",
+      "dns:example.invalid:Version2",
+      "published:Version2",
+      "store:Removal3",
+      "dns:example.invalid:Removal3",
+      "published:Removal3",
+      "remove:example.invalid",
+      "deleted:Removal3",
     ]);
   });
 
-  it('does not shorten the previous policy max_age when beginning removal', async () => {
+  it("does not shorten the previous policy max_age when beginning removal", async () => {
     const candidates: MtaStsPolicyVersion[] = [];
     const current: MtaStsPolicyVersion = {
-      tenantId: 'tenant-a',
+      tenantId: "tenant-a",
       document: policy(),
-      createdAt: '2026-08-20T00:00:00.000Z',
-      publishedAt: '2026-08-20T00:00:00.000Z',
+      createdAt: "2026-08-20T00:00:00.000Z",
+      publishedAt: "2026-08-20T00:00:00.000Z",
     };
     const repository: MtaStsPolicyRepository = {
       writeCandidate(version) {
@@ -322,17 +312,17 @@ describe('MTA-STS publication', () => {
         removePolicyId: () => Promise.resolve(),
       },
       {
-        now: () => new Date('2026-08-20T00:00:00.000Z'),
-        nextPolicyId: () => 'Removal3',
+        now: () => new Date("2026-08-20T00:00:00.000Z"),
+        nextPolicyId: () => "Removal3",
       },
     );
 
-    await service.beginRemoval('tenant-a', 'example.invalid', 2);
+    await service.beginRemoval("tenant-a", "example.invalid", 2);
 
     expect(candidates[0]?.document.maxAge).toBe(86400);
   });
 
-  it('serializes final removal ahead of a replacement publication', async () => {
+  it("serializes final removal ahead of a replacement publication", async () => {
     const events: string[] = [];
     let releaseRemoval: (() => void) | undefined;
     const removalStarted = new Promise<void>((resolve) => {
@@ -351,39 +341,39 @@ describe('MTA-STS publication', () => {
         },
       },
       {
-        now: () => new Date('2026-08-20T00:00:00.000Z'),
-        nextPolicyId: () => 'Removal3',
+        now: () => new Date("2026-08-20T00:00:00.000Z"),
+        nextPolicyId: () => "Removal3",
       },
     );
 
-    await service.beginRemoval('tenant-a', 'example.invalid', 0);
-    const finalization = service.finalizeRemoval('tenant-a', 'example.invalid');
+    await service.beginRemoval("tenant-a", "example.invalid", 0);
+    const finalization = service.finalizeRemoval("tenant-a", "example.invalid");
     await flush();
-    const replacement = service.publish('tenant-a', policy('Version4'));
+    const replacement = service.publish("tenant-a", policy("Version4"));
     await flush();
 
     expect(events).toEqual([
-      'store:Removal3',
-      'dns:example.invalid:Removal3',
-      'published:Removal3',
-      'remove:example.invalid',
+      "store:Removal3",
+      "dns:example.invalid:Removal3",
+      "published:Removal3",
+      "remove:example.invalid",
     ]);
     releaseRemoval?.();
-    await expect(finalization).resolves.toEqual({ status: 'removed' });
-    await expect(replacement).resolves.toEqual({ status: 'published' });
+    await expect(finalization).resolves.toEqual({ status: "removed" });
+    await expect(replacement).resolves.toEqual({ status: "published" });
     expect(events).toEqual([
-      'store:Removal3',
-      'dns:example.invalid:Removal3',
-      'published:Removal3',
-      'remove:example.invalid',
-      'deleted:Removal3',
-      'store:Version4',
-      'dns:example.invalid:Version4',
-      'published:Version4',
+      "store:Removal3",
+      "dns:example.invalid:Removal3",
+      "published:Removal3",
+      "remove:example.invalid",
+      "deleted:Removal3",
+      "store:Version4",
+      "dns:example.invalid:Version4",
+      "published:Version4",
     ]);
   });
 
-  it('blocks a second service instance until a claimed removal deletes the projection', async () => {
+  it("blocks a second service instance until a claimed removal deletes the projection", async () => {
     const events: string[] = [];
     const repository = durableRepository(events);
     let releaseRemoval: (() => void) | undefined;
@@ -401,39 +391,36 @@ describe('MTA-STS publication', () => {
       },
     };
     const firstService = createMtaStsPublicationService(repository, dnsWriter, {
-      now: () => new Date('2026-08-20T00:00:00.000Z'),
-      nextPolicyId: () => 'Removal3',
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
+      nextPolicyId: () => "Removal3",
     });
     const secondService = createMtaStsPublicationService(repository, dnsWriter);
 
-    await firstService.beginRemoval('tenant-a', 'example.invalid', 0);
-    const finalization = firstService.finalizeRemoval(
-      'tenant-a',
-      'example.invalid',
-    );
+    await firstService.beginRemoval("tenant-a", "example.invalid", 0);
+    const finalization = firstService.finalizeRemoval("tenant-a", "example.invalid");
     await flush();
-    await expect(
-      secondService.publish('tenant-a', policy('Version4')),
-    ).rejects.toThrow('already pending');
+    await expect(secondService.publish("tenant-a", policy("Version4"))).rejects.toThrow(
+      "already pending",
+    );
     releaseRemoval?.();
-    await expect(finalization).resolves.toEqual({ status: 'removed' });
-    await expect(
-      secondService.publish('tenant-a', policy('Version4')),
-    ).resolves.toEqual({ status: 'published' });
+    await expect(finalization).resolves.toEqual({ status: "removed" });
+    await expect(secondService.publish("tenant-a", policy("Version4"))).resolves.toEqual({
+      status: "published",
+    });
     expect(events).toEqual([
-      'store:Removal3',
-      'dns:example.invalid:Removal3',
-      'published:Removal3',
-      'claim:Removal3',
-      'remove:example.invalid',
-      'deleted:Removal3',
-      'store:Version4',
-      'dns:example.invalid:Version4',
-      'published:Version4',
+      "store:Removal3",
+      "dns:example.invalid:Removal3",
+      "published:Removal3",
+      "claim:Removal3",
+      "remove:example.invalid",
+      "deleted:Removal3",
+      "store:Version4",
+      "dns:example.invalid:Version4",
+      "published:Version4",
     ]);
   });
 
-  it('treats a duplicate finalizer as removed after the other finalizer deleted it', async () => {
+  it("treats a duplicate finalizer as removed after the other finalizer deleted it", async () => {
     const events: string[] = [];
     const repository = durableRepository(events);
     let removeCalls = 0;
@@ -453,49 +440,38 @@ describe('MTA-STS publication', () => {
       },
     };
     const options = {
-      now: () => new Date('2026-08-20T00:00:00.000Z'),
-      nextPolicyId: () => 'Removal3',
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
+      nextPolicyId: () => "Removal3",
     };
-    const firstService = createMtaStsPublicationService(
-      repository,
-      dnsWriter,
-      options,
-    );
-    const secondService = createMtaStsPublicationService(
-      repository,
-      dnsWriter,
-      options,
-    );
+    const firstService = createMtaStsPublicationService(repository, dnsWriter, options);
+    const secondService = createMtaStsPublicationService(repository, dnsWriter, options);
 
-    await firstService.beginRemoval('tenant-a', 'example.invalid', 0);
-    const firstFinalizer = firstService.finalizeRemoval(
-      'tenant-a',
-      'example.invalid',
-    );
+    await firstService.beginRemoval("tenant-a", "example.invalid", 0);
+    const firstFinalizer = firstService.finalizeRemoval("tenant-a", "example.invalid");
     await flush();
-    await expect(
-      secondService.finalizeRemoval('tenant-a', 'example.invalid'),
-    ).resolves.toEqual({ status: 'removed' });
+    await expect(secondService.finalizeRemoval("tenant-a", "example.invalid")).resolves.toEqual({
+      status: "removed",
+    });
     releaseFirstRemoval?.();
-    await expect(firstFinalizer).resolves.toEqual({ status: 'removed' });
+    await expect(firstFinalizer).resolves.toEqual({ status: "removed" });
     expect(events).toEqual([
-      'store:Removal3',
-      'dns:example.invalid:Removal3',
-      'published:Removal3',
-      'claim:Removal3',
-      'remove:example.invalid:1',
-      'claim:Removal3',
-      'remove:example.invalid:2',
-      'deleted:Removal3',
+      "store:Removal3",
+      "dns:example.invalid:Removal3",
+      "published:Removal3",
+      "claim:Removal3",
+      "remove:example.invalid:1",
+      "claim:Removal3",
+      "remove:example.invalid:2",
+      "deleted:Removal3",
     ]);
   });
 
-  it('does not report removal when a conditional delete lost to a current projection', async () => {
+  it("does not report removal when a conditional delete lost to a current projection", async () => {
     const removed = {
-      tenantId: 'tenant-a',
+      tenantId: "tenant-a",
       document: nonePolicy(),
-      createdAt: '2026-08-20T00:00:00.000Z',
-      publishedAt: '2026-08-20T00:00:00.000Z',
+      createdAt: "2026-08-20T00:00:00.000Z",
+      publishedAt: "2026-08-20T00:00:00.000Z",
     };
     let reads = 0;
     const repository: MtaStsPolicyRepository = {
@@ -508,7 +484,7 @@ describe('MTA-STS publication', () => {
             ? removed
             : {
                 ...removed,
-                document: policy('Version4'),
+                document: policy("Version4"),
               },
         );
       },
@@ -521,31 +497,31 @@ describe('MTA-STS publication', () => {
       removePolicyId: () => Promise.resolve(),
     });
 
-    await expect(
-      service.finalizeRemoval('tenant-a', 'example.invalid'),
-    ).resolves.toEqual({ status: 'not-ready' });
+    await expect(service.finalizeRemoval("tenant-a", "example.invalid")).resolves.toEqual({
+      status: "not-ready",
+    });
   });
 });
 
-function policy(policyId = 'Version2', maxAge = 86400): MtaStsPolicyDocument {
+function policy(policyId = "Version2", maxAge = 86400): MtaStsPolicyDocument {
   return {
-    domain: 'example.invalid',
+    domain: "example.invalid",
     policyId,
-    mode: 'enforce',
-    mxPatterns: ['mx.example.invalid'],
+    mode: "enforce",
+    mxPatterns: ["mx.example.invalid"],
     maxAge,
     body: `version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: ${String(maxAge)}\r\n`,
   };
 }
 
-function nonePolicy(policyId = 'Removal3'): MtaStsPolicyDocument {
+function nonePolicy(policyId = "Removal3"): MtaStsPolicyDocument {
   return {
-    domain: 'example.invalid',
+    domain: "example.invalid",
     policyId,
-    mode: 'none',
+    mode: "none",
     mxPatterns: [],
     maxAge: 0,
-    body: 'version: STSv1\r\nmode: none\r\nmax_age: 0\r\n',
+    body: "version: STSv1\r\nmode: none\r\nmax_age: 0\r\n",
   };
 }
 
@@ -576,7 +552,7 @@ function memoryRepository(events: string[]): MtaStsPolicyRepository {
     markPublished(_tenantId, _domain, policyId, publishedAt) {
       const version = versions.get(policyId);
       if (version === undefined) {
-        throw new Error('missing test version');
+        throw new Error("missing test version");
       }
       const published = { ...version, publishedAt };
       versions.set(policyId, published);
@@ -613,15 +589,15 @@ function successfulDnsWriter(events: string[]): MtaStsDnsWriter {
 function durableRepository(events: string[]): MtaStsPolicyRepository {
   const versions = new Map<string, MtaStsPolicyVersion>();
   let current: MtaStsPolicyVersion | null = null;
-  let state: 'ready' | 'pending' | 'removing' = 'ready';
+  let state: "ready" | "pending" | "removing" = "ready";
   return {
     writeCandidate(version) {
-      if (state !== 'ready') {
+      if (state !== "ready") {
         return Promise.resolve(false);
       }
       versions.set(version.document.policyId, version);
       current = version;
-      state = 'pending';
+      state = "pending";
       events.push(`store:${version.document.policyId}`);
       return Promise.resolve(true);
     },
@@ -632,12 +608,12 @@ function durableRepository(events: string[]): MtaStsPolicyRepository {
       return Promise.resolve(current);
     },
     markPublished(_tenantId, _domain, policyId, publishedAt) {
-      if (current?.document.policyId !== policyId || state !== 'pending') {
+      if (current?.document.policyId !== policyId || state !== "pending") {
         return Promise.resolve(false);
       }
       current = { ...current, publishedAt };
       versions.set(policyId, current);
-      state = 'ready';
+      state = "ready";
       events.push(`published:${policyId}`);
       return Promise.resolve(true);
     },
@@ -645,22 +621,22 @@ function durableRepository(events: string[]): MtaStsPolicyRepository {
       if (
         current?.document.policyId !== policyId ||
         current.publishedAt === null ||
-        (state !== 'ready' && state !== 'removing')
+        (state !== "ready" && state !== "removing")
       ) {
         return Promise.resolve(false);
       }
-      if (state === 'ready') {
-        state = 'removing';
+      if (state === "ready") {
+        state = "removing";
       }
       events.push(`claim:${policyId}`);
       return Promise.resolve(true);
     },
     deleteCurrent(_tenantId, _domain, policyId) {
-      if (current?.document.policyId !== policyId || state !== 'removing') {
+      if (current?.document.policyId !== policyId || state !== "removing") {
         return Promise.resolve(false);
       }
       current = null;
-      state = 'ready';
+      state = "ready";
       events.push(`deleted:${policyId}`);
       return Promise.resolve(true);
     },

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   API_V1_ROUTES,
@@ -8,41 +8,28 @@ import {
   handleListReports,
   routeApiV1Request,
   type ApiHandlerDependencies,
-} from '../../src/api/routes';
-import type {
-  ApiAssessmentRepository,
-  ApiReportRepository,
-} from '../../src/api/repository';
+} from "../../src/api/routes";
+import type { ApiAssessmentRepository, ApiReportRepository } from "../../src/api/repository";
 
 const accessEnvironment = {
-  ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
-  ACCESS_POLICY_AUD: 'a'.repeat(32),
+  ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+  ACCESS_POLICY_AUD: "a".repeat(32),
 };
 
-function authenticatedRequest(
-  path: string,
-  method = 'GET',
-  requestBody?: object,
-): Request {
+function authenticatedRequest(path: string, method = "GET", requestBody?: object): Request {
   return new Request(`https://dashboard.example.invalid${path}`, {
     method,
     headers: {
-      'cf-access-jwt-assertion': 'synthetic-access-token',
-      ...(requestBody === undefined
-        ? {}
-        : { 'content-type': 'application/json' }),
+      "cf-access-jwt-assertion": "synthetic-access-token",
+      ...(requestBody === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(requestBody === undefined ? {} : { body: JSON.stringify(requestBody) }),
   });
 }
 
 function repository() {
-  const listReports = vi.fn<ApiReportRepository['listReports']>(() =>
-    Promise.resolve([]),
-  );
-  const findReport = vi.fn<ApiReportRepository['findReport']>(() =>
-    Promise.resolve(null),
-  );
+  const listReports = vi.fn<ApiReportRepository["listReports"]>(() => Promise.resolve([]));
+  const findReport = vi.fn<ApiReportRepository["findReport"]>(() => Promise.resolve(null));
   return {
     reports: { listReports, findReport },
     listReports,
@@ -50,15 +37,13 @@ function repository() {
   };
 }
 
-function dependencies(
-  reports: ApiReportRepository = repository().reports,
-): ApiHandlerDependencies {
+function dependencies(reports: ApiReportRepository = repository().reports): ApiHandlerDependencies {
   return {
     accessEnvironment,
     accessVerification: {
-      verifyToken: vi.fn(() => Promise.resolve({ sub: 'user-1' })),
+      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
     },
-    tenantId: 'tenant-a',
+    tenantId: "tenant-a",
     reports,
   };
 }
@@ -67,85 +52,85 @@ async function body(response: Response): Promise<unknown> {
   return response.json();
 }
 
-describe('API v1 routing and authentication', () => {
-  it('defines the frozen versioned routes', () => {
+describe("API v1 routing and authentication", () => {
+  it("defines the frozen versioned routes", () => {
     expect(API_V1_ROUTES).toEqual([
-      { method: 'GET', path: '/api/v1/overview' },
-      { method: 'GET', path: '/api/v1/reports' },
-      { method: 'GET', path: '/api/v1/reports/:reportId' },
-      { method: 'GET', path: '/api/v1/reports/:reportId/raw' },
-      { method: 'GET', path: '/api/v1/reports/:reportId/evidence' },
+      { method: "GET", path: "/api/v1/overview" },
+      { method: "GET", path: "/api/v1/reports" },
+      { method: "GET", path: "/api/v1/reports/:reportId" },
+      { method: "GET", path: "/api/v1/reports/:reportId/raw" },
+      { method: "GET", path: "/api/v1/reports/:reportId/evidence" },
       {
-        method: 'PUT',
-        path: '/api/v1/reports/:reportId/authenticity-override',
+        method: "PUT",
+        path: "/api/v1/reports/:reportId/authenticity-override",
       },
       {
-        method: 'DELETE',
-        path: '/api/v1/reports/:reportId/authenticity-override',
+        method: "DELETE",
+        path: "/api/v1/reports/:reportId/authenticity-override",
       },
-      { method: 'DELETE', path: '/api/v1/failure-reports' },
-      { method: 'GET', path: '/api/v1/failure-reports/:reportId' },
-      { method: 'DELETE', path: '/api/v1/failure-reports/:reportId' },
-      { method: 'POST', path: '/api/v1/reports/import' },
-      { method: 'POST', path: '/api/v1/reports/reprocess' },
-      { method: 'POST', path: '/api/v1/assessments' },
-      { method: 'GET', path: '/api/v1/assessments' },
-      { method: 'GET', path: '/api/v1/assessments/:runId' },
-      { method: 'GET', path: '/api/v1/export' },
-      { method: 'GET', path: '/api/v1/scheduled-exports' },
-      { method: 'POST', path: '/api/v1/scheduled-exports' },
-      { method: 'GET', path: '/api/v1/scheduled-exports/:scheduleId' },
-      { method: 'PATCH', path: '/api/v1/scheduled-exports/:scheduleId' },
-      { method: 'DELETE', path: '/api/v1/scheduled-exports/:scheduleId' },
+      { method: "DELETE", path: "/api/v1/failure-reports" },
+      { method: "GET", path: "/api/v1/failure-reports/:reportId" },
+      { method: "DELETE", path: "/api/v1/failure-reports/:reportId" },
+      { method: "POST", path: "/api/v1/reports/import" },
+      { method: "POST", path: "/api/v1/reports/reprocess" },
+      { method: "POST", path: "/api/v1/assessments" },
+      { method: "GET", path: "/api/v1/assessments" },
+      { method: "GET", path: "/api/v1/assessments/:runId" },
+      { method: "GET", path: "/api/v1/export" },
+      { method: "GET", path: "/api/v1/scheduled-exports" },
+      { method: "POST", path: "/api/v1/scheduled-exports" },
+      { method: "GET", path: "/api/v1/scheduled-exports/:scheduleId" },
+      { method: "PATCH", path: "/api/v1/scheduled-exports/:scheduleId" },
+      { method: "DELETE", path: "/api/v1/scheduled-exports/:scheduleId" },
       {
-        method: 'GET',
-        path: '/api/v1/scheduled-exports/:scheduleId/artifacts/:artifactId',
+        method: "GET",
+        path: "/api/v1/scheduled-exports/:scheduleId/artifacts/:artifactId",
       },
-      { method: 'GET', path: '/api/v1/report-surface' },
-      { method: 'GET', path: '/api/v1/assessment-surface' },
-      { method: 'GET', path: '/api/v1/sources' },
-      { method: 'GET', path: '/api/v1/sources/onboarding' },
-      { method: 'PATCH', path: '/api/v1/sources/:sourceIp/onboarding' },
-      { method: 'GET', path: '/api/v1/sources/:sourceIp' },
-      { method: 'PATCH', path: '/api/v1/sources/:sourceIp' },
-      { method: 'POST', path: '/api/v1/sources/decisions' },
-      { method: 'GET', path: '/api/v1/sources/:sourceIp/history' },
-      { method: 'GET', path: '/api/v1/sources/:sourceIp/observations' },
-      { method: 'GET', path: '/api/v1/tls' },
-      { method: 'GET', path: '/api/v1/mta-sts/preview' },
-      { method: 'GET', path: '/api/v1/domains' },
-      { method: 'POST', path: '/api/v1/domains' },
-      { method: 'GET', path: '/api/v1/domains/:domain' },
-      { method: 'PATCH', path: '/api/v1/domains/:domain' },
-      { method: 'DELETE', path: '/api/v1/domains/:domain' },
-      { method: 'POST', path: '/api/v1/domains/:domain/verify' },
-      { method: 'GET', path: '/api/v1/domains/:domain/exit' },
-      { method: 'GET', path: '/api/v1/alerts/rules' },
-      { method: 'PATCH', path: '/api/v1/alerts/rules/:ruleId' },
-      { method: 'GET', path: '/api/v1/alerts/channels' },
-      { method: 'POST', path: '/api/v1/alerts/channels' },
-      { method: 'DELETE', path: '/api/v1/alerts/channels/:channelId' },
-      { method: 'POST', path: '/api/v1/alerts/channels/:channelId/test' },
-      { method: 'GET', path: '/api/v1/alerts/history' },
-      { method: 'GET', path: '/api/v1/alerts/digests' },
-      { method: 'GET', path: '/api/v1/rollout' },
-      { method: 'GET', path: '/api/v1/diagnostics' },
+      { method: "GET", path: "/api/v1/report-surface" },
+      { method: "GET", path: "/api/v1/assessment-surface" },
+      { method: "GET", path: "/api/v1/sources" },
+      { method: "GET", path: "/api/v1/sources/onboarding" },
+      { method: "PATCH", path: "/api/v1/sources/:sourceIp/onboarding" },
+      { method: "GET", path: "/api/v1/sources/:sourceIp" },
+      { method: "PATCH", path: "/api/v1/sources/:sourceIp" },
+      { method: "POST", path: "/api/v1/sources/decisions" },
+      { method: "GET", path: "/api/v1/sources/:sourceIp/history" },
+      { method: "GET", path: "/api/v1/sources/:sourceIp/observations" },
+      { method: "GET", path: "/api/v1/tls" },
+      { method: "GET", path: "/api/v1/mta-sts/preview" },
+      { method: "GET", path: "/api/v1/domains" },
+      { method: "POST", path: "/api/v1/domains" },
+      { method: "GET", path: "/api/v1/domains/:domain" },
+      { method: "PATCH", path: "/api/v1/domains/:domain" },
+      { method: "DELETE", path: "/api/v1/domains/:domain" },
+      { method: "POST", path: "/api/v1/domains/:domain/verify" },
+      { method: "GET", path: "/api/v1/domains/:domain/exit" },
+      { method: "GET", path: "/api/v1/alerts/rules" },
+      { method: "PATCH", path: "/api/v1/alerts/rules/:ruleId" },
+      { method: "GET", path: "/api/v1/alerts/channels" },
+      { method: "POST", path: "/api/v1/alerts/channels" },
+      { method: "DELETE", path: "/api/v1/alerts/channels/:channelId" },
+      { method: "POST", path: "/api/v1/alerts/channels/:channelId/test" },
+      { method: "GET", path: "/api/v1/alerts/history" },
+      { method: "GET", path: "/api/v1/alerts/digests" },
+      { method: "GET", path: "/api/v1/rollout" },
+      { method: "GET", path: "/api/v1/diagnostics" },
     ]);
   });
 
-  it('routes authenticity overrides through the authenticated tenant-scoped store', async () => {
+  it("routes authenticity overrides through the authenticated tenant-scoped store", async () => {
     const apply = vi.fn(() =>
-      Promise.resolve({ status: 'applied' as const, replayReference: null }),
+      Promise.resolve({ status: "applied" as const, replayReference: null }),
     );
     const findReportEvidence = vi.fn(() =>
       Promise.resolve({
         evidenceRecorded: false as const,
         reportId: 12,
-        objectKey: 'raw/dmarc-aggregate/2026-08-20/report.xml',
-        receivedAt: '2026-08-20T00:00:00.000Z',
-        detectedFormat: 'dmarc-aggregate' as const,
-        schemaGeneration: 'rfc9990',
-        reason: 'predates-evidence-capture' as const,
+        objectKey: "raw/dmarc-aggregate/2026-08-20/report.xml",
+        receivedAt: "2026-08-20T00:00:00.000Z",
+        detectedFormat: "dmarc-aggregate" as const,
+        schemaGeneration: "rfc9990",
+        reason: "predates-evidence-capture" as const,
         rawSize: null,
         sha256: null,
         warnings: null,
@@ -163,7 +148,7 @@ describe('API v1 routing and authentication', () => {
         delete: vi.fn(() => Promise.resolve()),
       },
       reportImport: {
-        reportingDomain: 'reports.example.invalid',
+        reportingDomain: "reports.example.invalid",
         domains: {} as never,
         archive: {} as never,
         queue,
@@ -172,9 +157,9 @@ describe('API v1 routing and authentication', () => {
     } as unknown as ApiHandlerDependencies;
 
     const response = await routeApiV1Request(
-      authenticatedRequest('/api/v1/reports/12/authenticity-override', 'PUT', {
-        decision: 'exclude',
-        reason: 'Reviewed stored evidence.',
+      authenticatedRequest("/api/v1/reports/12/authenticity-override", "PUT", {
+        decision: "exclude",
+        reason: "Reviewed stored evidence.",
       }),
       deps,
     );
@@ -182,25 +167,25 @@ describe('API v1 routing and authentication', () => {
     expect(response.status).toBe(200);
     expect(apply).toHaveBeenCalledWith(
       expect.objectContaining({
-        tenantId: 'tenant-a',
+        tenantId: "tenant-a",
         reportId: 12,
-        actor: 'user-1',
-        decision: 'exclude',
+        actor: "user-1",
+        decision: "exclude",
       }),
     );
-    expect(findReportEvidence).toHaveBeenCalledWith('tenant-a', 12);
+    expect(findReportEvidence).toHaveBeenCalledWith("tenant-a", 12);
     expect(queue.send).not.toHaveBeenCalled();
   });
 
-  it('returns unknown diagnostics values when no live telemetry reader is configured', async () => {
+  it("returns unknown diagnostics values when no live telemetry reader is configured", async () => {
     const response = await routeApiV1Request(
-      authenticatedRequest('/api/v1/diagnostics'),
+      authenticatedRequest("/api/v1/diagnostics"),
       dependencies(),
     );
 
     expect(response.status).toBe(200);
     await expect(body(response)).resolves.toMatchObject({
-      status: 'ok',
+      status: "ok",
       data: {
         diagnostics: {
           totals: {
@@ -224,88 +209,73 @@ describe('API v1 routing and authentication', () => {
     });
   });
 
-  it('fails closed when rollout storage is not configured', async () => {
+  it("fails closed when rollout storage is not configured", async () => {
     const response = await routeApiV1Request(
-      authenticatedRequest('/api/v1/rollout'),
+      authenticatedRequest("/api/v1/rollout"),
       dependencies(),
     );
 
     expect(response.status).toBe(500);
     await expect(body(response)).resolves.toMatchObject({
-      status: 'error',
-      error: { code: 'configuration-error' },
+      status: "error",
+      error: { code: "configuration-error" },
     });
   });
 
   it.each([
-    [
-      'assessment list',
-      handleAssessmentCollection,
-      '/api/v1/assessments',
-      'GET',
-    ],
-    [
-      'assessment trigger',
-      handleAssessmentCollection,
-      '/api/v1/assessments',
-      'POST',
-    ],
-    ['assessment detail', handleGetAssessment, '/api/v1/assessments/41', 'GET'],
-  ] as const)(
-    'authenticates inside the %s handler',
-    async (_, handler, path, method) => {
-      const listAssessmentRuns = vi.fn(() => Promise.resolve([]));
-      const findAssessmentRun = vi.fn(() => Promise.resolve(null));
-      const assessments: ApiAssessmentRepository = {
-        listAssessmentRuns,
-        findAssessmentRun,
-      };
-      const enqueueSubject = vi.fn(() =>
-        Promise.resolve({
-          enqueued: true,
-          state: 'queued' as const,
-          scheduledFor: Date.now(),
-        }),
-      );
-      const response = await handler(
-        new Request(`https://dashboard.example.invalid${path}`, {
-          method,
-          ...(method === 'POST'
-            ? { body: JSON.stringify({ policyDomain: 'example.invalid' }) }
-            : {}),
-        }),
-        {
-          ...dependencies(),
-          assessments,
-          coordinator: { enqueueSubject },
-        },
-      );
-
-      expect(response.status).toBe(401);
-      expect(listAssessmentRuns).not.toHaveBeenCalled();
-      expect(findAssessmentRun).not.toHaveBeenCalled();
-      expect(enqueueSubject).not.toHaveBeenCalled();
-    },
-  );
-
-  it('accepts exactly the frozen assessment trigger body and returns 202', async () => {
+    ["assessment list", handleAssessmentCollection, "/api/v1/assessments", "GET"],
+    ["assessment trigger", handleAssessmentCollection, "/api/v1/assessments", "POST"],
+    ["assessment detail", handleGetAssessment, "/api/v1/assessments/41", "GET"],
+  ] as const)("authenticates inside the %s handler", async (_, handler, path, method) => {
+    const listAssessmentRuns = vi.fn(() => Promise.resolve([]));
+    const findAssessmentRun = vi.fn(() => Promise.resolve(null));
+    const assessments: ApiAssessmentRepository = {
+      listAssessmentRuns,
+      findAssessmentRun,
+    };
     const enqueueSubject = vi.fn(() =>
       Promise.resolve({
         enqueued: true,
-        state: 'queued' as const,
+        state: "queued" as const,
+        scheduledFor: Date.now(),
+      }),
+    );
+    const response = await handler(
+      new Request(`https://dashboard.example.invalid${path}`, {
+        method,
+        ...(method === "POST" ? { body: JSON.stringify({ policyDomain: "example.invalid" }) } : {}),
+      }),
+      {
+        ...dependencies(),
+        assessments,
+        coordinator: { enqueueSubject },
+      },
+    );
+
+    expect(response.status).toBe(401);
+    expect(listAssessmentRuns).not.toHaveBeenCalled();
+    expect(findAssessmentRun).not.toHaveBeenCalled();
+    expect(enqueueSubject).not.toHaveBeenCalled();
+  });
+
+  it("accepts exactly the frozen assessment trigger body and returns 202", async () => {
+    const enqueueSubject = vi.fn(() =>
+      Promise.resolve({
+        enqueued: true,
+        state: "queued" as const,
         scheduledFor: Date.now(),
       }),
     );
     const deps = { ...dependencies(), coordinator: { enqueueSubject } };
     const accepted = await handleAssessmentCollection(
-      authenticatedRequest('/api/v1/assessments', 'POST', {
-        policyDomain: 'Example.Invalid',
+      authenticatedRequest("/api/v1/assessments", "POST", {
+        policyDomain: "Example.Invalid",
       }),
       deps,
     );
     const rejected = await handleAssessmentCollection(
-      authenticatedRequest('/api/v1/assessments', 'POST', {
-        policyDomain: 'example.invalid',
+      authenticatedRequest("/api/v1/assessments", "POST", {
+        policyDomain: "example.invalid",
         extra: true,
       }),
       deps,
@@ -313,28 +283,28 @@ describe('API v1 routing and authentication', () => {
 
     expect(accepted.status).toBe(202);
     expect(await body(accepted)).toMatchObject({
-      data: { policyDomain: 'example.invalid', status: 'queued' },
+      data: { policyDomain: "example.invalid", status: "queued" },
     });
     expect(rejected.status).toBe(400);
     expect(enqueueSubject).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects an assessment trigger without a JSON media type', async () => {
+  it("rejects an assessment trigger without a JSON media type", async () => {
     const enqueueSubject = vi.fn(() =>
       Promise.resolve({
         enqueued: true,
-        state: 'queued' as const,
+        state: "queued" as const,
         scheduledFor: Date.now(),
       }),
     );
     const response = await handleAssessmentCollection(
-      new Request('https://dashboard.example.invalid/api/v1/assessments', {
-        method: 'POST',
+      new Request("https://dashboard.example.invalid/api/v1/assessments", {
+        method: "POST",
         headers: {
-          'cf-access-jwt-assertion': 'synthetic-access-token',
-          'content-type': 'text/plain',
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "text/plain",
         },
-        body: JSON.stringify({ policyDomain: 'example.invalid' }),
+        body: JSON.stringify({ policyDomain: "example.invalid" }),
       }),
       { ...dependencies(), coordinator: { enqueueSubject } },
     );
@@ -344,69 +314,60 @@ describe('API v1 routing and authentication', () => {
   });
 
   it.each([
-    [
-      'list handler',
-      handleListReports,
-      '/api/v1/reports?policyDomain=example.invalid',
-    ],
-    ['detail handler', handleGetReport, '/api/v1/reports/41'],
-  ])(
-    'authenticates inside the %s before repository access',
-    async (_, handler, path) => {
-      const harness = repository();
-      const response = await handler(
-        new Request(`https://dashboard.example.invalid${path}`),
-        dependencies(harness.reports),
-      );
+    ["list handler", handleListReports, "/api/v1/reports?policyDomain=example.invalid"],
+    ["detail handler", handleGetReport, "/api/v1/reports/41"],
+  ])("authenticates inside the %s before repository access", async (_, handler, path) => {
+    const harness = repository();
+    const response = await handler(
+      new Request(`https://dashboard.example.invalid${path}`),
+      dependencies(harness.reports),
+    );
 
-      expect(response.status).toBe(401);
-      expect(await body(response)).toEqual({
-        apiVersion: 'v1',
-        status: 'error',
-        error: { code: 'authentication-required', message: 'Access denied' },
-      });
-      expect(harness.listReports).not.toHaveBeenCalled();
-      expect(harness.findReport).not.toHaveBeenCalled();
-    },
-  );
+    expect(response.status).toBe(401);
+    expect(await body(response)).toEqual({
+      apiVersion: "v1",
+      status: "error",
+      error: { code: "authentication-required", message: "Access denied" },
+    });
+    expect(harness.listReports).not.toHaveBeenCalled();
+    expect(harness.findReport).not.toHaveBeenCalled();
+  });
 
-  it('routes authenticated requests to the concrete handlers', async () => {
+  it("routes authenticated requests to the concrete handlers", async () => {
     const harness = repository();
     const deps = dependencies(harness.reports);
 
     const listResponse = await routeApiV1Request(
-      authenticatedRequest(
-        '/api/v1/reports?policyDomain=example.invalid&limit=25',
-      ),
+      authenticatedRequest("/api/v1/reports?policyDomain=example.invalid&limit=25"),
       deps,
     );
     const detailResponse = await routeApiV1Request(
-      authenticatedRequest('/api/v1/reports/41'),
+      authenticatedRequest("/api/v1/reports/41"),
       deps,
     );
 
     expect(listResponse.status).toBe(200);
     expect(await body(listResponse)).toEqual({
-      apiVersion: 'v1',
-      status: 'ok',
+      apiVersion: "v1",
+      status: "ok",
       data: { reports: [], nextCursor: null },
     });
-    expect(harness.listReports).toHaveBeenCalledWith('tenant-a', {
-      policyDomain: 'example.invalid',
+    expect(harness.listReports).toHaveBeenCalledWith("tenant-a", {
+      policyDomain: "example.invalid",
       limit: 26,
     });
     expect(detailResponse.status).toBe(404);
-    expect(harness.findReport).toHaveBeenCalledWith('tenant-a', 41);
+    expect(harness.findReport).toHaveBeenCalledWith("tenant-a", 41);
   });
 
-  it('uses bound keyset cursors for report and assessment collection pages', async () => {
+  it("uses bound keyset cursors for report and assessment collection pages", async () => {
     const reports = [
-      reportSummary(3, '2026-08-20T03:00:00.000Z'),
-      reportSummary(2, '2026-08-20T02:00:00.000Z'),
-      reportSummary(1, '2026-08-20T01:00:00.000Z'),
+      reportSummary(3, "2026-08-20T03:00:00.000Z"),
+      reportSummary(2, "2026-08-20T02:00:00.000Z"),
+      reportSummary(1, "2026-08-20T01:00:00.000Z"),
     ];
     const listReports = vi
-      .fn<ApiReportRepository['listReports']>()
+      .fn<ApiReportRepository["listReports"]>()
       .mockResolvedValueOnce(reports)
       .mockResolvedValueOnce([]);
     const reportDeps = dependencies({
@@ -414,9 +375,7 @@ describe('API v1 routing and authentication', () => {
       findReport: vi.fn(() => Promise.resolve(null)),
     });
     const firstReports = await handleListReports(
-      authenticatedRequest(
-        '/api/v1/reports?policyDomain=example.invalid&limit=2',
-      ),
+      authenticatedRequest("/api/v1/reports?policyDomain=example.invalid&limit=2"),
       reportDeps,
     );
     const reportData: {
@@ -430,10 +389,10 @@ describe('API v1 routing and authentication', () => {
       ),
       reportDeps,
     );
-    expect(listReports).toHaveBeenNthCalledWith(2, 'tenant-a', {
-      policyDomain: 'example.invalid',
+    expect(listReports).toHaveBeenNthCalledWith(2, "tenant-a", {
+      policyDomain: "example.invalid",
       limit: 3,
-      cursor: { receivedAt: '2026-08-20T02:00:00.000Z', id: 2 },
+      cursor: { receivedAt: "2026-08-20T02:00:00.000Z", id: 2 },
     });
     const reboundReportCursor = await handleListReports(
       authenticatedRequest(
@@ -445,12 +404,12 @@ describe('API v1 routing and authentication', () => {
     expect(listReports).toHaveBeenCalledTimes(2);
 
     const assessments = [
-      assessmentSummary(3, '2026-08-20T03:00:00.000Z'),
-      assessmentSummary(2, '2026-08-20T02:00:00.000Z'),
-      assessmentSummary(1, '2026-08-20T01:00:00.000Z'),
+      assessmentSummary(3, "2026-08-20T03:00:00.000Z"),
+      assessmentSummary(2, "2026-08-20T02:00:00.000Z"),
+      assessmentSummary(1, "2026-08-20T01:00:00.000Z"),
     ];
     const listAssessmentRuns = vi
-      .fn<ApiAssessmentRepository['listAssessmentRuns']>()
+      .fn<ApiAssessmentRepository["listAssessmentRuns"]>()
       .mockResolvedValueOnce(assessments)
       .mockResolvedValueOnce([]);
     const assessmentDeps = {
@@ -469,9 +428,7 @@ describe('API v1 routing and authentication', () => {
     expect(crossResourceCursor.status).toBe(400);
     expect(listAssessmentRuns).not.toHaveBeenCalled();
     const firstAssessments = await handleAssessmentCollection(
-      authenticatedRequest(
-        '/api/v1/assessments?policyDomain=example.invalid&limit=2',
-      ),
+      authenticatedRequest("/api/v1/assessments?policyDomain=example.invalid&limit=2"),
       assessmentDeps,
     );
     const assessmentData: {
@@ -484,25 +441,25 @@ describe('API v1 routing and authentication', () => {
       ),
       assessmentDeps,
     );
-    expect(listAssessmentRuns).toHaveBeenNthCalledWith(2, 'tenant-a', {
-      policyDomain: 'example.invalid',
+    expect(listAssessmentRuns).toHaveBeenNthCalledWith(2, "tenant-a", {
+      policyDomain: "example.invalid",
       limit: 3,
-      cursor: { startedAt: '2026-08-20T02:00:00.000Z', id: 2 },
+      cursor: { startedAt: "2026-08-20T02:00:00.000Z", id: 2 },
     });
   });
 });
 
-describe('API v1 validation and errors', () => {
+describe("API v1 validation and errors", () => {
   it.each([
-    '/api/v1/reports',
-    '/api/v1/reports?policyDomain=not%20a%20domain',
-    '/api/v1/reports?policyDomain=example.invalid&limit=0',
-    '/api/v1/reports?policyDomain=example.invalid&limit=2&limit=3',
-    '/api/v1/reports?policyDomain=example.invalid&cursor=not-base64',
-    '/api/v1/reports?policyDomain=example.invalid&unknown=value',
-    '/api/v1/reports/not-a-number',
-    '/api/v1/reports/1?unexpected=value',
-  ])('rejects malformed path and query input: %s', async (path) => {
+    "/api/v1/reports",
+    "/api/v1/reports?policyDomain=not%20a%20domain",
+    "/api/v1/reports?policyDomain=example.invalid&limit=0",
+    "/api/v1/reports?policyDomain=example.invalid&limit=2&limit=3",
+    "/api/v1/reports?policyDomain=example.invalid&cursor=not-base64",
+    "/api/v1/reports?policyDomain=example.invalid&unknown=value",
+    "/api/v1/reports/not-a-number",
+    "/api/v1/reports/1?unexpected=value",
+  ])("rejects malformed path and query input: %s", async (path) => {
     const harness = repository();
     const response = await routeApiV1Request(
       authenticatedRequest(path),
@@ -511,95 +468,80 @@ describe('API v1 validation and errors', () => {
 
     expect(response.status).toBe(400);
     expect(await body(response)).toEqual({
-      apiVersion: 'v1',
-      status: 'error',
-      error: { code: 'invalid-request', message: 'Request input is invalid' },
+      apiVersion: "v1",
+      status: "error",
+      error: { code: "invalid-request", message: "Request input is invalid" },
     });
     expect(harness.listReports).not.toHaveBeenCalled();
     expect(harness.findReport).not.toHaveBeenCalled();
   });
 
-  it('rejects a body on the GET-only routes without consuming it', async () => {
+  it("rejects a body on the GET-only routes without consuming it", async () => {
     const harness = repository();
     const request = new Request(
-      'https://dashboard.example.invalid/api/v1/reports?policyDomain=example.invalid',
+      "https://dashboard.example.invalid/api/v1/reports?policyDomain=example.invalid",
       {
-        method: 'POST',
-        headers: { 'cf-access-jwt-assertion': 'synthetic-access-token' },
-        body: '{malformed-json',
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+        body: "{malformed-json",
       },
     );
-    Object.defineProperty(request, 'method', { value: 'GET' });
+    Object.defineProperty(request, "method", { value: "GET" });
 
-    const response = await handleListReports(
-      request,
-      dependencies(harness.reports),
-    );
+    const response = await handleListReports(request, dependencies(harness.reports));
 
     expect(response.status).toBe(400);
     expect(await body(response)).toEqual({
-      apiVersion: 'v1',
-      status: 'error',
-      error: { code: 'invalid-request', message: 'Request input is invalid' },
+      apiVersion: "v1",
+      status: "error",
+      error: { code: "invalid-request", message: "Request input is invalid" },
     });
     expect(harness.listReports).not.toHaveBeenCalled();
   });
 
-  it('returns the same JSON error envelope for method, route, and storage failures', async () => {
+  it("returns the same JSON error envelope for method, route, and storage failures", async () => {
     const failingRepository: ApiReportRepository = {
-      listReports: vi.fn(() =>
-        Promise.reject(new Error('database unavailable')),
-      ),
+      listReports: vi.fn(() => Promise.reject(new Error("database unavailable"))),
       findReport: vi.fn(() => Promise.resolve(null)),
     };
     const deps = dependencies(failingRepository);
 
     const responses = await Promise.all([
       routeApiV1Request(
-        authenticatedRequest(
-          '/api/v1/reports?policyDomain=example.invalid',
-          'POST',
-        ),
+        authenticatedRequest("/api/v1/reports?policyDomain=example.invalid", "POST"),
         deps,
       ),
-      routeApiV1Request(authenticatedRequest('/api/v1/unknown'), deps),
-      routeApiV1Request(
-        authenticatedRequest('/api/v1/reports?policyDomain=example.invalid'),
-        deps,
-      ),
+      routeApiV1Request(authenticatedRequest("/api/v1/unknown"), deps),
+      routeApiV1Request(authenticatedRequest("/api/v1/reports?policyDomain=example.invalid"), deps),
     ]);
 
-    expect(responses.map((response) => response.status)).toEqual([
-      405, 404, 500,
-    ]);
+    expect(responses.map((response) => response.status)).toEqual([405, 404, 500]);
     for (const response of responses) {
-      expect(response.headers.get('content-type')).toBe(
-        'application/json; charset=utf-8',
-      );
-      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(response.headers.get("cache-control")).toBe("no-store");
       const responseBody = await body(response);
       expect(responseBody).toMatchObject({
-        apiVersion: 'v1',
-        status: 'error',
+        apiVersion: "v1",
+        status: "error",
       });
       if (!isRecord(responseBody) || !isRecord(responseBody.error)) {
-        throw new Error('Expected the API error envelope');
+        throw new Error("Expected the API error envelope");
       }
-      expect(typeof responseBody.error.code).toBe('string');
-      expect(typeof responseBody.error.message).toBe('string');
+      expect(typeof responseBody.error.code).toBe("string");
+      expect(typeof responseBody.error.message).toBe("string");
     }
   });
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function reportSummary(id: number, receivedAt: string) {
   return {
     id,
-    reportType: 'dmarc-aggregate' as const,
-    policyDomain: 'example.invalid',
+    reportType: "dmarc-aggregate" as const,
+    policyDomain: "example.invalid",
     periodStart: 1,
     periodEnd: 2,
     receivedAt,
@@ -610,12 +552,12 @@ function reportSummary(id: number, receivedAt: string) {
 function assessmentSummary(id: number, startedAt: string) {
   return {
     id,
-    policyDomain: 'example.invalid',
+    policyDomain: "example.invalid",
     startedAt,
     finishedAt: null,
     score: null,
     grade: null,
-    outcome: 'unknown' as const,
+    outcome: "unknown" as const,
     errorCode: null,
   };
 }

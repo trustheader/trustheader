@@ -1,39 +1,31 @@
-import { narrowAssessmentContext } from '../../context';
-import { defineCheck } from '../../registry';
-import type { Check, Finding } from '../../../shared/types';
-import type { DnsResponse } from '../../../shared/resolver';
+import { narrowAssessmentContext } from "../../context";
+import { defineCheck } from "../../registry";
+import type { Check, Finding } from "../../../shared/types";
+import type { DnsResponse } from "../../../shared/resolver";
 
-import {
-  matchesDsDnskey,
-  parseDnskey,
-  parseDs,
-  parseRrsig,
-  parseWireMessage,
-} from './wire';
+import { matchesDsDnskey, parseDnskey, parseDs, parseRrsig, parseWireMessage } from "./wire";
 
 const check: Check = {
-  id: 'dnssec-records',
-  category: 'dnssec',
-  severity: 'warn',
-  title: 'DNSSEC chain records',
+  id: "dnssec-records",
+  category: "dnssec",
+  severity: "warn",
+  title: "DNSSEC chain records",
   rationale:
-    'DNSSEC deployment needs a matching DS/DNSKEY chain and currently valid signatures, not only an AD bit.',
+    "DNSSEC deployment needs a matching DS/DNSKEY chain and currently valid signatures, not only an AD bit.",
   remediation:
-    'Publish matching DS and DNSKEY records and monitor signature validity before expiration.',
+    "Publish matching DS and DNSKEY records and monitor signature validity before expiration.",
   async run(value): Promise<Finding> {
     const context = narrowAssessmentContext(value);
-    const ds = wire(await wireQuery(context, context.domain, 'DS'));
-    const keys = wire(await wireQuery(context, context.domain, 'DNSKEY'));
-    const signatures = wire(await wireQuery(context, context.domain, 'RRSIG'));
-    const apex = context.domain.replace(/\.$/, '').toLowerCase();
+    const ds = wire(await wireQuery(context, context.domain, "DS"));
+    const keys = wire(await wireQuery(context, context.domain, "DNSKEY"));
+    const signatures = wire(await wireQuery(context, context.domain, "RRSIG"));
+    const apex = context.domain.replace(/\.$/, "").toLowerCase();
     const dsRecords = ds.records
-      .filter((record) => record.section === 'answer')
+      .filter((record) => record.section === "answer")
       .map(parseDs)
-      .filter(
-        (record): record is NonNullable<typeof record> => record !== null,
-      );
+      .filter((record): record is NonNullable<typeof record> => record !== null);
     const keyRecords = keys.records
-      .filter((record) => record.section === 'answer')
+      .filter((record) => record.section === "answer")
       .map((record) => ({ record, key: parseDnskey(record) }))
       .filter(
         (
@@ -44,36 +36,25 @@ const check: Check = {
         } => value.key !== null,
       );
     const rrsigs = signatures.records
-      .filter((record) => record.section === 'answer' && record.name === apex)
+      .filter((record) => record.section === "answer" && record.name === apex)
       .map(parseRrsig)
       .filter(
         (record): record is NonNullable<typeof record> =>
           record !== null && record.typeCovered === 48,
       );
-    if (
-      dsRecords.length === 0 &&
-      keyRecords.length === 0 &&
-      rrsigs.length === 0
-    ) {
-      return result('skipped', 'DNSSEC is not deployed; omitted from scoring.');
+    if (dsRecords.length === 0 && keyRecords.length === 0 && rrsigs.length === 0) {
+      return result("skipped", "DNSSEC is not deployed; omitted from scoring.");
     }
-    if (
-      dsRecords.length === 0 ||
-      keyRecords.length === 0 ||
-      rrsigs.length === 0
-    ) {
+    if (dsRecords.length === 0 || keyRecords.length === 0 || rrsigs.length === 0) {
       return result(
-        'warn',
-        'DNSSEC chain material is incomplete (DS, DNSKEY, and RRSIG are all required).',
+        "warn",
+        "DNSSEC chain material is incomplete (DS, DNSKEY, and RRSIG are all required).",
       );
     }
-    if (
-      context.now === undefined ||
-      context.dnssecExpiryWarningMs === undefined
-    ) {
+    if (context.now === undefined || context.dnssecExpiryWarningMs === undefined) {
       return result(
-        'skipped',
-        'Current time and DNSSEC signature-warning window are required to assess DNSSEC validity.',
+        "skipped",
+        "Current time and DNSSEC signature-warning window are required to assess DNSSEC validity.",
       );
     }
 
@@ -81,11 +62,7 @@ const check: Check = {
     let comparedDs = false;
     for (const delegation of dsRecords) {
       for (const key of keyRecords) {
-        const match = await matchesDsDnskey(
-          delegation,
-          key.key,
-          key.record.name,
-        );
+        const match = await matchesDsDnskey(delegation, key.key, key.record.name);
         if (match !== null) {
           comparedDs = true;
           matchedDs ||= match;
@@ -94,8 +71,8 @@ const check: Check = {
     }
     if (comparedDs && !matchedDs) {
       return result(
-        'fail',
-        'No DS digest matches a published DNSKEY; the delegation may be stale after key rollover.',
+        "fail",
+        "No DS digest matches a published DNSKEY; the delegation may be stale after key rollover.",
       );
     }
     const nowSeconds = Math.floor(context.now / 1_000);
@@ -108,17 +85,17 @@ const check: Check = {
     );
     if (expiring) {
       return result(
-        'warn',
-        'An RRSIG is not yet valid, expired, or within the configured expiry-warning window.',
+        "warn",
+        "An RRSIG is not yet valid, expired, or within the configured expiry-warning window.",
       );
     }
     if (!comparedDs) {
       return result(
-        'skipped',
-        'DNSSEC records found, but the DS digest type is unsupported so digest comparison is not assessable.',
+        "skipped",
+        "DNSSEC records found, but the DS digest type is unsupported so digest comparison is not assessable.",
       );
     }
-    return result('pass', 'DS/DNSKEY digest match and RRSIG timing are valid.');
+    return result("pass", "DS/DNSKEY digest match and RRSIG timing are valid.");
   },
 };
 
@@ -127,24 +104,24 @@ export default defineCheck(check);
 async function wireQuery(
   context: ReturnType<typeof narrowAssessmentContext>,
   name: string,
-  type: 'DS' | 'DNSKEY' | 'RRSIG',
+  type: "DS" | "DNSKEY" | "RRSIG",
 ): Promise<DnsResponse> {
   return context.resolver.query(name, type, {
     dnssec: true,
-    transport: 'wire',
+    transport: "wire",
   });
 }
 
 function wire(response: DnsResponse) {
-  if (response.transport !== 'wire') {
-    throw new Error('Resolver did not return a wire DNS response');
+  if (response.transport !== "wire") {
+    throw new Error("Resolver did not return a wire DNS response");
   }
   return parseWireMessage(response.message);
 }
 
-function result(status: Finding['status'], detail: string): Finding {
+function result(status: Finding["status"], detail: string): Finding {
   return {
-    checkId: 'dnssec-records',
+    checkId: "dnssec-records",
     status,
     observed: null,
     expected: null,

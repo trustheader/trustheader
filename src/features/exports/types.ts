@@ -5,7 +5,7 @@ import type {
   FindingExportRow,
   ReportExportRow,
   SourceExportRow,
-} from '../../api/export';
+} from "../../api/export";
 
 import type {
   ExportArtifactDescriptor as SharedExportArtifactDescriptor,
@@ -17,7 +17,7 @@ import type {
   ExportSchedule as SharedExportSchedule,
   ExportScope as SharedExportScope,
   StoredExportArtifact as SharedStoredExportArtifact,
-} from '../../shared/types';
+} from "../../shared/types";
 
 /** These aliases intentionally point at the frozen shared export contract. */
 export type ExportScope = SharedExportScope;
@@ -32,7 +32,11 @@ export interface DueExportPeriod {
 }
 
 export type ExportDomainPosture =
-  'healthy' | 'action-needed' | 'could-not-check' | 'stale' | 'unchecked';
+  | "healthy"
+  | "action-needed"
+  | "could-not-check"
+  | "stale"
+  | "unchecked";
 
 export interface ExportTotals {
   readonly messageCount: number | null;
@@ -57,10 +61,9 @@ export interface ExportDomainSnapshot {
   readonly detail: string | null;
 }
 
-export type ExportFindingStatus =
-  'pass' | 'fail' | 'warn' | 'info' | 'skipped' | 'error';
+export type ExportFindingStatus = "pass" | "fail" | "warn" | "info" | "skipped" | "error";
 
-export type ExportFindingSeverity = 'critical' | 'warn' | 'info';
+export type ExportFindingSeverity = "critical" | "warn" | "info";
 
 export interface ExportFindingSummary {
   readonly policyDomain: string | null;
@@ -92,15 +95,8 @@ export interface ExportSnapshot {
  * this already-lazy repository; this feature does not introduce another D1
  * query implementation.
  */
-export interface ScheduledExportDataSource extends Pick<
-  ExportRepository,
-  'streamExportRows'
-> {
-  loadSnapshot(
-    tenantId: string,
-    scope: ExportScope,
-    period: ExportPeriod,
-  ): Promise<ExportSnapshot>;
+export interface ScheduledExportDataSource extends Pick<ExportRepository, "streamExportRows"> {
+  loadSnapshot(tenantId: string, scope: ExportScope, period: ExportPeriod): Promise<ExportSnapshot>;
 }
 
 export interface ExportDataStreams {
@@ -138,10 +134,7 @@ export interface ExportArtifactStore {
     descriptor: ExportArtifactDescriptor,
     body: ReadableStream<Uint8Array>,
   ): Promise<StoredExportArtifact>;
-  get(
-    tenantId: string,
-    artifactId: string,
-  ): Promise<DownloadableExportArtifact | null>;
+  get(tenantId: string, artifactId: string): Promise<DownloadableExportArtifact | null>;
   list?(
     tenantId: string,
     scheduleId: string,
@@ -150,8 +143,7 @@ export interface ExportArtifactStore {
   ): Promise<readonly StoredExportArtifact[]>;
 }
 
-export type ExportPeriodClaimState =
-  'claimed' | 'already-running' | 'already-completed';
+export type ExportPeriodClaimState = "claimed" | "already-running" | "already-completed";
 
 export interface ExportPeriodClaim {
   readonly state: ExportPeriodClaimState;
@@ -242,7 +234,7 @@ export interface ScheduledExportDelivery {
 }
 
 export type ExportDeliveryResult = Readonly<{
-  outcome: 'delivered' | 'retryable-failure' | 'permanent-failure';
+  outcome: "delivered" | "retryable-failure" | "permanent-failure";
   statusCode: number | null;
   detail: string | null;
 }>;

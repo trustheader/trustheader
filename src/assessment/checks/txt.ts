@@ -12,9 +12,9 @@ export function decodeTxtPresentation(
   }
 
   let index = 0;
-  let value = '';
+  let value = "";
   while (index < presentation.length) {
-    while (/\s/.test(presentation[index] ?? '')) index += 1;
+    while (/\s/.test(presentation[index] ?? "")) index += 1;
     if (presentation[index] !== '"') return null;
     index += 1;
 
@@ -26,14 +26,14 @@ export function decodeTxtPresentation(
         closed = true;
         break;
       }
-      if (character === '\\') {
+      if (character === "\\") {
         const escaped = decodeEscape(presentation, index);
         if (escaped === null) return null;
         value += escaped.value;
         index = escaped.next;
         continue;
       }
-      value += character ?? '';
+      value += character ?? "";
     }
     if (!closed) return null;
   }
@@ -42,19 +42,19 @@ export function decodeTxtPresentation(
 
 function decodeUnquoted(presentation: string): string | null {
   let index = 0;
-  let value = '';
+  let value = "";
   while (index < presentation.length) {
     const character = presentation[index];
     index += 1;
     if (character === '"') return null;
-    if (character === '\\') {
+    if (character === "\\") {
       const escaped = decodeEscape(presentation, index);
       if (escaped === null) return null;
       value += escaped.value;
       index = escaped.next;
       continue;
     }
-    value += character ?? '';
+    value += character ?? "";
   }
   return value;
 }
@@ -70,5 +70,5 @@ function decodeEscape(
     if (codePoint > 255) return null;
     return { value: String.fromCodePoint(codePoint), next: index + 3 };
   }
-  return { value: presentation[index] ?? '', next: index + 1 };
+  return { value: presentation[index] ?? "", next: index + 1 };
 }

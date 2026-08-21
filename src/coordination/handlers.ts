@@ -1,67 +1,55 @@
-import { createCachedResolver } from '../assessment/cache';
-import type { AssessmentExecutionContext } from '../assessment/context';
-import { loadPublicSuffixIndex } from '../assessment/checks/dmarc/public-suffix';
-import assessmentRegistry from '../assessment/index';
-import { createAssessmentOrchestrator } from '../assessment/orchestrator';
-import type { CheckRegistry } from '../assessment/registry';
-import { scoreFindings } from '../assessment/scoring';
-import { createResolver } from '../shared/resolver';
-import { createD1MonitoredDomainStore } from '../data/domains';
-import { createD1DomainSnapshotStore } from '../data/domain-snapshots';
-import { requiresExternalAuthorization } from '../domains/records';
-import { captureDomainDnsSnapshot } from '../domains/snapshot';
-import { createExternalAuthorizationRecord } from '../ingest/addressing';
-import {
-  resolveStoreFirstSecret,
-  type SecretStoreBinding,
-} from '../security/access';
-import type { ChunkResult, LeaseKind, LeaseKindHandler } from '../shared/types';
+import { createCachedResolver } from "../assessment/cache";
+import type { AssessmentExecutionContext } from "../assessment/context";
+import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import assessmentRegistry from "../assessment/index";
+import { createAssessmentOrchestrator } from "../assessment/orchestrator";
+import type { CheckRegistry } from "../assessment/registry";
+import { scoreFindings } from "../assessment/scoring";
+import { createResolver } from "../shared/resolver";
+import { createD1MonitoredDomainStore } from "../data/domains";
+import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
+import { requiresExternalAuthorization } from "../domains/records";
+import { captureDomainDnsSnapshot } from "../domains/snapshot";
+import { createExternalAuthorizationRecord } from "../ingest/addressing";
+import { resolveStoreFirstSecret, type SecretStoreBinding } from "../security/access";
+import type { ChunkResult, LeaseKind, LeaseKindHandler } from "../shared/types";
 import {
   createD1DkimSelectorDatabase,
   listDkimSelectorObservations,
-} from '../storage/dkim-selectors';
+} from "../storage/dkim-selectors";
 import {
   createAlertChannelDelivery,
   createAlertDigestDelivery,
   createAlertChannelTargetStore,
   createD1AlertChannelDatabase,
-} from '../alerting/channels';
-import { createDurableChatChannelCeiling } from '../alerting/channels/channel-ceiling';
+} from "../alerting/channels";
+import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import {
   createD1IngestHealthVolumeProvider,
   createIngestHealthEvaluator,
-} from '../alerting/evaluators/ingest-health';
+} from "../alerting/evaluators/ingest-health";
 import {
   createD1NewSenderProvider,
   createNewSenderEvaluator,
-} from '../alerting/evaluators/new-sender';
+} from "../alerting/evaluators/new-sender";
 import {
   createComplianceRegressionEvaluator,
   createD1ComplianceRegressionProvider,
-} from '../alerting/evaluators/compliance-regression';
+} from "../alerting/evaluators/compliance-regression";
 import {
   createD1DnsDriftProvider,
   createDnsDriftEvaluator,
-} from '../alerting/evaluators/dns-drift';
+} from "../alerting/evaluators/dns-drift";
 import {
   createD1FailureSpikeProvider,
   createFailureSpikeEvaluator,
-} from '../alerting/evaluators/failure-spike';
-import { AlertEventDispatcher } from '../alerting/engine';
-import {
-  AlertEvaluationEngine,
-  type AlertRuleEvaluatorV1,
-} from '../alerting/evaluation';
-import {
-  AlertMaintenanceProcessor,
-  createD1AlertMaintenanceStore,
-} from '../alerting/maintenance';
-import {
-  createAlertRepository,
-  createD1AlertDatabase,
-} from '../alerting/repository';
-import { createD1TriageDatabase } from '../storage/triage';
-import type { TenantCoordinator } from './tenant-coordinator';
+} from "../alerting/evaluators/failure-spike";
+import { AlertEventDispatcher } from "../alerting/engine";
+import { AlertEvaluationEngine, type AlertRuleEvaluatorV1 } from "../alerting/evaluation";
+import { AlertMaintenanceProcessor, createD1AlertMaintenanceStore } from "../alerting/maintenance";
+import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
+import { createD1TriageDatabase } from "../storage/triage";
+import type { TenantCoordinator } from "./tenant-coordinator";
 
 export type LeaseKindHandlerRegistry = Record<LeaseKind, LeaseKindHandler>;
 
@@ -80,7 +68,7 @@ export interface LeaseHandlerEnvironment {
 
 interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
   readonly EMAIL: SendEmail;
-  readonly TENANT_COORDINATOR: Cloudflare.ProcessorEnv['TENANT_COORDINATOR'];
+  readonly TENANT_COORDINATOR: Cloudflare.ProcessorEnv["TENANT_COORDINATOR"];
   readonly NOTIFICATION_FROM_ADDRESS?: string;
   readonly WEBHOOK_SIGNING_SECRET?: string;
   readonly WEBHOOK_SIGNING_SECRET_STORE?: SecretStoreBinding;
@@ -92,9 +80,9 @@ export function createLeaseKindHandlerRegistry(
 ): LeaseKindHandlerRegistry {
   return {
     assessment: createAssessmentHandler(env),
-    'alert-evaluation': createAlertEvaluationHandler(env),
-    'index-refresh': unavailableHandler('index-refresh'),
-    backfill: unavailableHandler('backfill'),
+    "alert-evaluation": createAlertEvaluationHandler(env),
+    "index-refresh": unavailableHandler("index-refresh"),
+    backfill: unavailableHandler("backfill"),
   };
 }
 
@@ -102,13 +90,11 @@ export function createAlertEvaluationHandler(
   env: AlertingLeaseHandlerEnvironment,
   services: Partial<{
     readonly evaluators: readonly AlertRuleEvaluatorV1[];
-    readonly listPolicyDomains: (
-      tenantId: string,
-    ) => Promise<readonly string[]>;
+    readonly listPolicyDomains: (tenantId: string) => Promise<readonly string[]>;
   }> = {},
 ): LeaseKindHandler {
   return {
-    kind: 'alert-evaluation',
+    kind: "alert-evaluation",
     async runChunk(ctx): Promise<ChunkResult> {
       const database = createD1AlertDatabase(env.DB);
       const repository = createAlertRepository(database);
@@ -161,25 +147,21 @@ export function createAlertEvaluationHandler(
         deadlineAt: ctx.deadlineAt,
       });
       return {
-        outcome: result.errors.length === 0 ? 'complete' : 'partial',
+        outcome: result.errors.length === 0 ? "complete" : "partial",
         cursor: null,
-        errorCode: result.errors.length === 0 ? null : 'rule-evaluation-error',
+        errorCode: result.errors.length === 0 ? null : "rule-evaluation-error",
       };
     },
   };
 }
 
-function defaultAlertEvaluators(
-  database: D1Database,
-): readonly AlertRuleEvaluatorV1[] {
+function defaultAlertEvaluators(database: D1Database): readonly AlertRuleEvaluatorV1[] {
   return [
     createIngestHealthEvaluator(
       createD1IngestHealthVolumeProvider(createD1TriageDatabase(database)),
     ),
     createNewSenderEvaluator(createD1NewSenderProvider(database)),
-    createComplianceRegressionEvaluator(
-      createD1ComplianceRegressionProvider(database),
-    ),
+    createComplianceRegressionEvaluator(createD1ComplianceRegressionProvider(database)),
     createDnsDriftEvaluator(createD1DnsDriftProvider(database)),
     createFailureSpikeEvaluator(createD1FailureSpikeProvider(database)),
   ];
@@ -190,19 +172,15 @@ function alertDelivery(
   coordinator: TenantCoordinator,
   webhookSigningSecret: string | undefined,
 ) {
-  const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
-  const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
-    ? candidate
-    : '';
+  const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? "";
+  const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN) ? candidate : "";
   return createAlertChannelDelivery({
-    channels: createAlertChannelTargetStore(
-      createD1AlertChannelDatabase(env.DB),
-    ),
+    channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB)),
     email: env.EMAIL,
     emailFrom: sender,
     alertHref: alertHref(env.APPLICATION_BASE_URL),
     chatCeiling: createDurableChatChannelCeiling(coordinator),
-    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
   });
@@ -214,20 +192,16 @@ function alertDigestDelivery(
   coordinator: TenantCoordinator,
   webhookSigningSecret: string | undefined,
 ) {
-  const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
-  const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
-    ? candidate
-    : '';
+  const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? "";
+  const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN) ? candidate : "";
   return createAlertDigestDelivery({
-    channels: createAlertChannelTargetStore(
-      createD1AlertChannelDatabase(env.DB),
-    ),
+    channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB)),
     email: env.EMAIL,
     emailFrom: sender,
     tenantId,
     alertHref: alertHref(env.APPLICATION_BASE_URL),
     chatCeiling: createDurableChatChannelCeiling(coordinator),
-    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
   });
@@ -236,16 +210,16 @@ function alertDigestDelivery(
 function alertHref(applicationBaseUrl: string): string {
   const base = new URL(applicationBaseUrl);
   if (
-    base.protocol !== 'https:' ||
-    base.username !== '' ||
-    base.password !== '' ||
-    base.pathname !== '/' ||
-    base.search !== '' ||
-    base.hash !== ''
+    base.protocol !== "https:" ||
+    base.username !== "" ||
+    base.password !== "" ||
+    base.pathname !== "/" ||
+    base.search !== "" ||
+    base.hash !== ""
   ) {
-    throw new Error('application base URL is invalid');
+    throw new Error("application base URL is invalid");
   }
-  return new URL('/alerts', base).toString();
+  return new URL("/alerts", base).toString();
 }
 
 async function listAlertPolicyDomains(
@@ -262,20 +236,15 @@ async function listAlertPolicyDomains(
   return result.results.map((row) => row.domain);
 }
 
-function isNotificationSender(
-  sender: string,
-  reportingDomain: string,
-): boolean {
+function isNotificationSender(sender: string, reportingDomain: string): boolean {
   const domain = reportingDomain.trim().toLowerCase();
-  const at = sender.lastIndexOf('@');
+  const at = sender.lastIndexOf("@");
   const localPart = sender.slice(0, at);
   const safeLocalPart = Array.from(localPart).every((character) => {
     const codePoint = character.codePointAt(0) ?? 0;
-    return codePoint > 0x20 && codePoint !== 0x7f && character !== '@';
+    return codePoint > 0x20 && codePoint !== 0x7f && character !== "@";
   });
-  return (
-    at > 0 && safeLocalPart && sender.slice(at + 1).toLowerCase() === domain
-  );
+  return at > 0 && safeLocalPart && sender.slice(at + 1).toLowerCase() === domain;
 }
 
 function isDailyDigestRun(now: Date): boolean {
@@ -283,17 +252,15 @@ function isDailyDigestRun(now: Date): boolean {
 }
 
 function isEnabledConfig(value: string | undefined): boolean {
-  return value?.trim().toLowerCase() === 'true';
+  return value?.trim().toLowerCase() === "true";
 }
 
-function createAssessmentHandler(
-  env: LeaseHandlerEnvironment,
-): LeaseKindHandler {
+function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler {
   return {
-    kind: 'assessment',
+    kind: "assessment",
     async runChunk(ctx): Promise<ChunkResult> {
       if (ctx.cursor === null) {
-        throw new Error('No assessment subject was dequeued.');
+        throw new Error("No assessment subject was dequeued.");
       }
 
       const deadline = createAssessmentDeadline(ctx.deadlineAt);
@@ -320,7 +287,7 @@ function createAssessmentHandler(
           );
         } catch (error: unknown) {
           if (!deadline.signal.aborted) throw error;
-          throw new Error('Assessment execution was aborted.', {
+          throw new Error("Assessment execution was aborted.", {
             cause: error,
           });
         }
@@ -330,29 +297,24 @@ function createAssessmentHandler(
         );
         if (monitoredDomain !== null) {
           const externalAuthorizationNames =
-            monitoredDomain.ingest_mode === 'central' &&
+            monitoredDomain.ingest_mode === "central" &&
             requiresExternalAuthorization(ctx.cursor, env.REPORTING_DOMAIN)
-              ? [
-                  createExternalAuthorizationRecord(
-                    ctx.cursor,
-                    env.REPORTING_DOMAIN,
-                  ).name,
-                ]
+              ? [createExternalAuthorizationRecord(ctx.cursor, env.REPORTING_DOMAIN).name]
               : [];
           const snapshot = await captureDomainDnsSnapshot({
             tenantId: ctx.tenantId,
             domain: ctx.cursor,
-            trigger: 'scheduled',
+            trigger: "scheduled",
             observedAt: new Date().toISOString(),
             resolver,
             reportingDomain: env.REPORTING_DOMAIN,
-            dkimSelectors: (
-              assessmentInputs.dkimSelectorObservations ?? []
-            ).map((observation) => observation.selector),
+            dkimSelectors: (assessmentInputs.dkimSelectorObservations ?? []).map(
+              (observation) => observation.selector,
+            ),
             externalAuthorizationNames,
           });
           if (deadline.signal.aborted) {
-            throw new Error('Assessment execution was aborted.');
+            throw new Error("Assessment execution was aborted.");
           }
           await createD1DomainSnapshotStore(env.DB).persist(snapshot);
         }
@@ -364,21 +326,17 @@ function createAssessmentHandler(
           fetcher,
           reportingDomain: env.REPORTING_DOMAIN,
           blocklistEnabled: isEnabledConfig(env.BLOCKLIST_ENABLED),
-          ...(env.BLOCKLIST_DQS_KEY === undefined
-            ? {}
-            : { blocklistKey: env.BLOCKLIST_DQS_KEY }),
+          ...(env.BLOCKLIST_DQS_KEY === undefined ? {} : { blocklistKey: env.BLOCKLIST_DQS_KEY }),
           ...assessmentInputs,
         });
         if (deadline.signal.aborted) {
-          throw new Error('Assessment execution was aborted.');
+          throw new Error("Assessment execution was aborted.");
         }
-        const checksById = new Map(
-          assessmentRegistry.checks.map((check) => [check.id, check]),
-        );
+        const checksById = new Map(assessmentRegistry.checks.map((check) => [check.id, check]));
         const weightedFindings = result.findings.map((finding) => {
           const check = checksById.get(finding.checkId);
           if (check === undefined) {
-            throw new Error('Assessment result contains an unknown check.');
+            throw new Error("Assessment result contains an unknown check.");
           }
           return { finding, severity: check.severity };
         });
@@ -431,10 +389,7 @@ function createAssessmentHandler(
 }
 
 type StoredAssessmentInputs = Partial<
-  Pick<
-    AssessmentExecutionContext,
-    'dkimSelectorObservations' | 'publicSuffixIndex'
-  >
+  Pick<AssessmentExecutionContext, "dkimSelectorObservations" | "publicSuffixIndex">
 >;
 
 async function loadStoredAssessmentInputs(
@@ -443,14 +398,8 @@ async function loadStoredAssessmentInputs(
   domain: string,
 ): Promise<StoredAssessmentInputs> {
   const [dkimSelectorObservations, publicSuffixIndex] = await Promise.all([
-    listDkimSelectorObservations(
-      createD1DkimSelectorDatabase(env.DB),
-      tenantId,
-      domain,
-    ),
-    loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }).catch(
-      () => undefined,
-    ),
+    listDkimSelectorObservations(createD1DkimSelectorDatabase(env.DB), tenantId, domain),
+    loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }).catch(() => undefined),
   ]);
   return {
     dkimSelectorObservations,
@@ -458,39 +407,31 @@ async function loadStoredAssessmentInputs(
   };
 }
 
-function settleBeforeAbort<T>(
-  operation: Promise<T>,
-  signal: AbortSignal,
-): Promise<T> {
+function settleBeforeAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
-    return Promise.reject(new Error('Assessment execution was aborted.'));
+    return Promise.reject(new Error("Assessment execution was aborted."));
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => {
-      reject(new Error('Assessment execution was aborted.'));
+      reject(new Error("Assessment execution was aborted."));
     };
-    signal.addEventListener('abort', onAbort, { once: true });
+    signal.addEventListener("abort", onAbort, { once: true });
     void operation.then(
       (result) => {
-        signal.removeEventListener('abort', onAbort);
+        signal.removeEventListener("abort", onAbort);
         resolve(result);
       },
       (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
+        signal.removeEventListener("abort", onAbort);
         reject(
-          error instanceof Error
-            ? error
-            : new Error('Stored assessment input loading failed.'),
+          error instanceof Error ? error : new Error("Stored assessment input loading failed."),
         );
       },
     );
   });
 }
 
-function deadlineBoundRegistry(
-  registry: CheckRegistry,
-  signal: AbortSignal,
-): CheckRegistry {
+function deadlineBoundRegistry(registry: CheckRegistry, signal: AbortSignal): CheckRegistry {
   return {
     checks: registry.checks,
     plugins: registry.plugins,
@@ -534,13 +475,11 @@ function createDeadlineBoundFetcher(signal: AbortSignal): typeof fetch {
     });
 }
 
-function unavailableHandler(
-  kind: Exclude<LeaseKind, 'assessment'>,
-): LeaseKindHandler {
+function unavailableHandler(kind: Exclude<LeaseKind, "assessment">): LeaseKindHandler {
   return {
     kind,
     runChunk(): Promise<ChunkResult> {
-      return Promise.reject(new Error('Lease-kind handler is unavailable.'));
+      return Promise.reject(new Error("Lease-kind handler is unavailable."));
     },
   };
 }

@@ -1,13 +1,9 @@
-import type { ComplianceTrendPoint } from '../../analytics/compliance-trend';
-import type {
-  CheckCategory,
-  FindingStatus,
-  RunOutcome,
-} from '../../shared/types';
-import type { SelectorSnapshotEvidence } from './selector-health';
+import type { ComplianceTrendPoint } from "../../analytics/compliance-trend";
+import type { CheckCategory, FindingStatus, RunOutcome } from "../../shared/types";
+import type { SelectorSnapshotEvidence } from "./selector-health";
 
-export type AssessmentFindingCategory = CheckCategory | 'unknown';
-export type AssessmentFindingSeverity = 'critical' | 'warn' | 'info';
+export type AssessmentFindingCategory = CheckCategory | "unknown";
+export type AssessmentFindingSeverity = "critical" | "warn" | "info";
 
 export interface AssessmentHistoryItem {
   readonly runId: number;
@@ -16,7 +12,7 @@ export interface AssessmentHistoryItem {
   readonly finishedAt: string | null;
   readonly score: number | null;
   readonly grade: string | null;
-  readonly outcome: RunOutcome | 'unknown';
+  readonly outcome: RunOutcome | "unknown";
   readonly errorCode: string | null;
   readonly scoreChange: number | null;
 }
@@ -75,30 +71,29 @@ export interface AssessmentDetailView {
   readonly policyDomain: string;
   readonly startedAt: string;
   readonly finishedAt: string | null;
-  readonly outcome: RunOutcome | 'unknown';
+  readonly outcome: RunOutcome | "unknown";
   readonly errorCode: string | null;
   readonly score: AssessmentScoreView;
   readonly groups: readonly AssessmentFindingGroup[];
   readonly catalogue: readonly AssessmentCatalogueView[];
 }
 
-export type SelectorDiscoverySource =
-  'report-observed' | 'catalogue-probe' | 'operator';
+export type SelectorDiscoverySource = "report-observed" | "catalogue-probe" | "operator";
 
 export type SelectorDnsState =
-  | 'pass'
-  | 'weak'
-  | 'critical'
-  | 'missing'
-  | 'revoked'
-  | 'testing'
-  | 'invalid'
-  | 'error'
-  | 'present'
-  | 'absent'
-  | 'unresolved'
-  | 'ambiguous'
-  | 'not-assessed';
+  | "pass"
+  | "weak"
+  | "critical"
+  | "missing"
+  | "revoked"
+  | "testing"
+  | "invalid"
+  | "error"
+  | "present"
+  | "absent"
+  | "unresolved"
+  | "ambiguous"
+  | "not-assessed";
 
 export interface SelectorAssessmentInput {
   readonly domain: string;
@@ -106,7 +101,7 @@ export interface SelectorAssessmentInput {
   readonly sourceIps: readonly string[];
   readonly firstSeen: number;
   readonly lastSeen: number;
-  readonly posture: Exclude<SelectorDnsState, 'present' | 'not-assessed'>;
+  readonly posture: Exclude<SelectorDnsState, "present" | "not-assessed">;
   readonly key: {
     readonly status: string;
     readonly keyType: string;
@@ -152,7 +147,7 @@ export interface SelectorHealthItem {
 }
 
 export interface SelectorCatalogueCoverageView {
-  readonly method: 'selector-catalogue';
+  readonly method: "selector-catalogue";
   readonly bestEffort: true;
   readonly complete: false;
   readonly limitation: string;

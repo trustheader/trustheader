@@ -9,9 +9,9 @@ export async function readBoundedResponseText(
   exceededMessage: string,
 ): Promise<string> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-    throw new Error('Response body ceiling is invalid.');
+    throw new Error("Response body ceiling is invalid.");
   }
-  const declaredLength = response.headers.get('content-length');
+  const declaredLength = response.headers.get("content-length");
   if (
     declaredLength !== null &&
     /^\d+$/u.test(declaredLength) &&
@@ -19,7 +19,7 @@ export async function readBoundedResponseText(
   ) {
     throw new Error(exceededMessage);
   }
-  if (response.body === null) return '';
+  if (response.body === null) return "";
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -30,7 +30,7 @@ export async function readBoundedResponseText(
       if (chunk.done) break;
       const value: unknown = chunk.value;
       if (!(value instanceof Uint8Array)) {
-        throw new Error('Response body returned a non-binary chunk.');
+        throw new Error("Response body returned a non-binary chunk.");
       }
       total += value.byteLength;
       if (total > maxBytes) {

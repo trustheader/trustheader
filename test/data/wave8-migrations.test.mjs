@@ -1,16 +1,16 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('wave 8 migrations', () => {
-  it('preserves legacy alert rows while adding the frozen retry and digest seams', () => {
-    const database = databaseThrough('0008_alerting.sql');
+describe("wave 8 migrations", () => {
+  it("preserves legacy alert rows while adding the frozen retry and digest seams", () => {
+    const database = databaseThrough("0008_alerting.sql");
     try {
       database.exec(`
         INSERT INTO alert_rule
@@ -26,8 +26,8 @@ describe('wave 8 migrations', () => {
            '2026-08-19T00:00:00.000Z', NULL, NULL, NULL);
       `);
 
-      database.exec(readMigration('0009_source_decisions.sql'));
-      database.exec(readMigration('0010_alerting_state.sql'));
+      database.exec(readMigration("0009_source_decisions.sql"));
+      database.exec(readMigration("0010_alerting_state.sql"));
 
       expect(
         database
@@ -37,16 +37,16 @@ describe('wave 8 migrations', () => {
           )
           .get(),
       ).toEqual({
-        domain: 'example.invalid',
+        domain: "example.invalid",
         event_key: null,
         delivery_state: null,
         claim_token: null,
       });
       expect(
         database
-          .prepare('PRAGMA table_info(alert_event)')
+          .prepare("PRAGMA table_info(alert_event)")
           .all()
-          .find((column) => column.name === 'domain'),
+          .find((column) => column.name === "domain"),
       ).toMatchObject({ notnull: 0 });
 
       database.exec(`
@@ -84,14 +84,14 @@ describe('wave 8 migrations', () => {
              '2026-08-19T01:01:00.000Z', 'delivered', 200, NULL);
         `),
       ).toThrow();
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('keeps old reports valid and rejects foreign warning rows', () => {
-    const database = databaseThrough('0011_report_evidence.sql');
+  it("keeps old reports valid and rejects foreign warning rows", () => {
+    const database = databaseThrough("0011_report_evidence.sql");
     try {
       expect(
         database
@@ -124,14 +124,14 @@ describe('wave 8 migrations', () => {
           VALUES ('tenant-b', 9101, 0, 'mixed-case', NULL, 'Normalised enum');
         `),
       ).toThrow();
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       database.close();
     }
   });
 
-  it('stops rather than fabricating a channel for an unexpected legacy digest', () => {
-    const database = databaseThrough('0008_alerting.sql');
+  it("stops rather than fabricating a channel for an unexpected legacy digest", () => {
+    const database = databaseThrough("0008_alerting.sql");
     try {
       database.exec(`
         INSERT INTO alert_digest
@@ -140,10 +140,8 @@ describe('wave 8 migrations', () => {
           ('default', 'legacy-digest', '2026-08-18T00:00:00.000Z',
            '2026-08-19T00:00:00.000Z', 'pending');
       `);
-      database.exec(readMigration('0009_source_decisions.sql'));
-      expect(() =>
-        database.exec(readMigration('0010_alerting_state.sql')),
-      ).toThrow();
+      database.exec(readMigration("0009_source_decisions.sql"));
+      expect(() => database.exec(readMigration("0010_alerting_state.sql"))).toThrow();
     } finally {
       database.close();
     }
@@ -151,18 +149,18 @@ describe('wave 8 migrations', () => {
 });
 
 function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith('.sql') && name <= lastMigration)
+    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
     .sort()) {
     database.exec(readMigration(migration));
   }
-  expect(database.prepare('PRAGMA foreign_keys').get()).toEqual({
+  expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });
   return database;
 }
 
 function readMigration(name) {
-  return readFileSync(join(migrationsDirectory, name), 'utf8');
+  return readFileSync(join(migrationsDirectory, name), "utf8");
 }

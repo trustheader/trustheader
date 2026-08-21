@@ -1,8 +1,5 @@
-import {
-  AccessTokenInvalidError,
-  type AccessTokenVerifier,
-} from '../../src/security/access';
-import { handleAppRequest } from '../../src/workers/app';
+import { AccessTokenInvalidError, type AccessTokenVerifier } from "../../src/security/access";
+import { handleAppRequest } from "../../src/workers/app";
 
 type LocalAppEnvironment = Parameters<typeof handleAppRequest>[1] & {
   LOCAL_ACCESS_ASSERTION: string;
@@ -11,7 +8,7 @@ type LocalAppEnvironment = Parameters<typeof handleAppRequest>[1] & {
 export function createLocalAccessTokenVerifier(
   expectedAssertion: string | undefined,
 ): AccessTokenVerifier {
-  if (expectedAssertion === undefined || expectedAssertion.trim() === '') {
+  if (expectedAssertion === undefined || expectedAssertion.trim() === "") {
     throw new AccessTokenInvalidError();
   }
   return (token, config) => {
@@ -22,7 +19,7 @@ export function createLocalAccessTokenVerifier(
       aud: config.audience,
       iss: config.issuer,
       exp: Math.floor(Date.now() / 1_000) + 300,
-      type: 'service_token',
+      type: "service_token",
     });
   };
 }

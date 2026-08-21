@@ -5,7 +5,7 @@ import {
   type IngestMetricName,
   type IngestOutcome,
   type IngestStage,
-} from './telemetry';
+} from "./telemetry";
 
 /** Exact deployed script names; a project-wide selector is not a valid query. */
 export const LOKI_STREAM_SELECTORS = Object.freeze({
@@ -23,9 +23,9 @@ export const TEMPO_WORKER_QUERIES = Object.freeze({
 } as const);
 
 export type QueryRange =
-  | '$__interval'
-  | '$__range'
-  | '${established_interval}'
+  | "$__interval"
+  | "$__range"
+  | "${established_interval}"
   | `${number}s`
   | `${number}m`
   | `${number}h`
@@ -36,7 +36,7 @@ export interface MetricQueryFilters {
   readonly outcome?: IngestOutcome;
   readonly domainKey?: string;
   readonly reporterKey?: string;
-  readonly worker?: 'ingest' | 'processor';
+  readonly worker?: "ingest" | "processor";
 }
 
 function quoted(value: string): string {
@@ -46,15 +46,9 @@ function quoted(value: string): string {
 function filterParts(filters: MetricQueryFilters): readonly string[] {
   return [
     ...(filters.stage === undefined ? [] : [`stage=${quoted(filters.stage)}`]),
-    ...(filters.outcome === undefined
-      ? []
-      : [`outcome=${quoted(filters.outcome)}`]),
-    ...(filters.domainKey === undefined
-      ? []
-      : [`domain_key=${quoted(filters.domainKey)}`]),
-    ...(filters.reporterKey === undefined
-      ? []
-      : [`reporter_key=${quoted(filters.reporterKey)}`]),
+    ...(filters.outcome === undefined ? [] : [`outcome=${quoted(filters.outcome)}`]),
+    ...(filters.domainKey === undefined ? [] : [`domain_key=${quoted(filters.domainKey)}`]),
+    ...(filters.reporterKey === undefined ? [] : [`reporter_key=${quoted(filters.reporterKey)}`]),
   ];
 }
 
@@ -63,25 +57,22 @@ export function metricLogPipeline(
   filters: MetricQueryFilters = {},
 ): string {
   const worker =
-    filters.worker ??
-    (metricName === INGEST_METRICS.received.name ? 'ingest' : 'processor');
+    filters.worker ?? (metricName === INGEST_METRICS.received.name ? "ingest" : "processor");
   const filtersText = filterParts(filters)
     .map((filter) => ` | ${filter}`)
-    .join('');
+    .join("");
   return `${LOKI_STREAM_SELECTORS[worker]} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=${quoted(metricName)}${filtersText}`;
 }
 
 export function metricNamesLogPipeline(
   metricNames: readonly IngestMetricName[],
-  worker: 'ingest' | 'processor' = 'processor',
+  worker: "ingest" | "processor" = "processor",
 ): string {
   if (metricNames.length === 0) {
-    throw new Error('metric log pipeline requires at least one metric name');
+    throw new Error("metric log pipeline requires at least one metric name");
   }
   const names = [...new Set(metricNames)];
-  const pattern = names
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
-    .join('|');
+  const pattern = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|");
   return `${LOKI_STREAM_SELECTORS[worker]} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=~${quoted(`^(?:${pattern})$`)}`;
 }
 
@@ -95,7 +86,7 @@ export function metricCountQuery(
 
 export function groupedMetricCountQuery(
   metricName: IngestMetricName,
-  groupBy: 'domain_key' | 'reporter_key' | 'stage' | 'outcome',
+  groupBy: "domain_key" | "reporter_key" | "stage" | "outcome",
   range: QueryRange,
   filters: MetricQueryFilters = {},
 ): string {

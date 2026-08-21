@@ -1,15 +1,14 @@
-import { defaultFetch } from '../shared/fetcher';
-import { Gunzip } from 'fflate';
+import { defaultFetch } from "../shared/fetcher";
+import { Gunzip } from "fflate";
 
 import {
   VersionedDatasetCache,
   VersionedR2Dataset,
   type VersionedR2Bucket,
-} from '../reference-data/versioned-r2';
+} from "../reference-data/versioned-r2";
 
-export const IPTOASN_COMBINED_URL =
-  'https://iptoasn.com/data/ip2asn-combined.tsv.gz';
-export const ASN_DATASET_PREFIX = 'iptoasn';
+export const IPTOASN_COMBINED_URL = "https://iptoasn.com/data/ip2asn-combined.tsv.gz";
+export const ASN_DATASET_PREFIX = "iptoasn";
 
 const HEADER_BYTES = 32;
 const V4_RECORD_BYTES = 20;
@@ -17,10 +16,10 @@ const V6_RECORD_BYTES = 44;
 const FORMAT_VERSION = 1;
 const MAX_COMPRESSED_BYTES = 32 * 1024 * 1024;
 const MAX_DECOMPRESSED_BYTES = 96 * 1024 * 1024;
-const MAGIC = new TextEncoder().encode('ASNIDX01');
+const MAGIC = new TextEncoder().encode("ASNIDX01");
 const CRC32_TABLE = createCrc32Table();
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder('utf-8', {
+const textDecoder = new TextDecoder("utf-8", {
   fatal: true,
   ignoreBOM: false,
 });
@@ -28,7 +27,7 @@ const textDecoder = new TextDecoder('utf-8', {
 export interface AsnLookup {
   readonly asn: number;
   readonly operator: string | null;
-  readonly source: 'iptoasn';
+  readonly source: "iptoasn";
 }
 
 export interface AsnIndex {
@@ -49,7 +48,7 @@ export interface AsnRefreshOptions extends AsnIndexOptions {
 }
 
 export interface AsnRefreshResult {
-  readonly status: 'created' | 'promoted' | 'unchanged';
+  readonly status: "created" | "promoted" | "unchanged";
   readonly ipv4Records: number;
   readonly ipv6Records: number;
 }
@@ -57,7 +56,7 @@ export interface AsnRefreshResult {
 class AsnDatasetValidationError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'AsnDatasetValidationError';
+    this.name = "AsnDatasetValidationError";
   }
 }
 
@@ -155,11 +154,9 @@ class AsnIndexBuilder {
   private ipv6CountValue = 0;
 
   addLine(line: string): void {
-    const fields = line.replace(/\r$/u, '').split('\t');
+    const fields = line.replace(/\r$/u, "").split("\t");
     if (fields.length !== 5) {
-      throw new AsnDatasetValidationError(
-        'Each iptoasn row must contain exactly five columns.',
-      );
+      throw new AsnDatasetValidationError("Each iptoasn row must contain exactly five columns.");
     }
     const [startText, endText, asnText, , operatorText] = fields;
     if (
@@ -168,53 +165,34 @@ class AsnIndexBuilder {
       asnText === undefined ||
       operatorText === undefined
     ) {
-      throw new AsnDatasetValidationError('The iptoasn row is incomplete.');
+      throw new AsnDatasetValidationError("The iptoasn row is incomplete.");
     }
     const asn = parseAsn(asnText);
     const operator = operatorText.trim();
-    if (operator === '') {
-      throw new AsnDatasetValidationError(
-        'The iptoasn operator description must not be empty.',
-      );
+    if (operator === "") {
+      throw new AsnDatasetValidationError("The iptoasn operator description must not be empty.");
     }
 
-    if (startText.includes(':') || endText.includes(':')) {
-      if (!startText.includes(':') || !endText.includes(':')) {
-        throw new AsnDatasetValidationError(
-          'An iptoasn range must use one address family.',
-        );
+    if (startText.includes(":") || endText.includes(":")) {
+      if (!startText.includes(":") || !endText.includes(":")) {
+        throw new AsnDatasetValidationError("An iptoasn range must use one address family.");
       }
       const start = parseIpv6(startText);
       const end = parseIpv6(endText);
       if (compareIpv6(start, end) > 0) {
-        throw new AsnDatasetValidationError(
-          'An iptoasn range start must not exceed its end.',
-        );
+        throw new AsnDatasetValidationError("An iptoasn range start must not exceed its end.");
       }
-      if (
-        this.lastV6Start !== null &&
-        compareIpv6(start, this.lastV6Start) < 0
-      ) {
-        throw new AsnDatasetValidationError(
-          'IPv6 iptoasn ranges must remain sorted.',
-        );
+      if (this.lastV6Start !== null && compareIpv6(start, this.lastV6Start) < 0) {
+        throw new AsnDatasetValidationError("IPv6 iptoasn ranges must remain sorted.");
       }
       if (this.lastV6End !== null && compareIpv6(start, this.lastV6End) <= 0) {
-        throw new AsnDatasetValidationError(
-          'IPv6 iptoasn ranges must not overlap.',
-        );
+        throw new AsnDatasetValidationError("IPv6 iptoasn ranges must not overlap.");
       }
       this.lastV6Start = start;
       this.lastV6End = end;
       if (asn === 0) return;
       const operatorLocation = this.operatorLocation(operator);
-      this.ipv6.appendV6(
-        start,
-        end,
-        asn,
-        operatorLocation.offset,
-        operatorLocation.length,
-      );
+      this.ipv6.appendV6(start, end, asn, operatorLocation.offset, operatorLocation.length);
       this.ipv6CountValue += 1;
       return;
     }
@@ -222,41 +200,29 @@ class AsnIndexBuilder {
     const start = parseIpv4(startText);
     const end = parseIpv4(endText);
     if (start > end) {
-      throw new AsnDatasetValidationError(
-        'An iptoasn range start must not exceed its end.',
-      );
+      throw new AsnDatasetValidationError("An iptoasn range start must not exceed its end.");
     }
     if (this.lastV4Start !== null && start < this.lastV4Start) {
-      throw new AsnDatasetValidationError(
-        'IPv4 iptoasn ranges must remain sorted.',
-      );
+      throw new AsnDatasetValidationError("IPv4 iptoasn ranges must remain sorted.");
     }
     if (this.lastV4End !== null && start <= this.lastV4End) {
-      throw new AsnDatasetValidationError(
-        'IPv4 iptoasn ranges must not overlap.',
-      );
+      throw new AsnDatasetValidationError("IPv4 iptoasn ranges must not overlap.");
     }
     this.lastV4Start = start;
     this.lastV4End = end;
     if (asn === 0) return;
     const operatorLocation = this.operatorLocation(operator);
-    this.ipv4.appendV4(
-      start,
-      end,
-      asn,
-      operatorLocation.offset,
-      operatorLocation.length,
-    );
+    this.ipv4.appendV4(start, end, asn, operatorLocation.offset, operatorLocation.length);
     this.ipv4CountValue += 1;
   }
 
   finish(): Uint8Array {
     if (this.ipv4CountValue === 0 && this.ipv6CountValue === 0) {
-      throw new AsnDatasetValidationError('The iptoasn dataset is empty.');
+      throw new AsnDatasetValidationError("The iptoasn dataset is empty.");
     }
     if (this.ipv4CountValue === 0 || this.ipv6CountValue === 0) {
       throw new AsnDatasetValidationError(
-        'The iptoasn dataset must contain both IPv4 and IPv6 ranges.',
+        "The iptoasn dataset must contain both IPv4 and IPv6 ranges.",
       );
     }
     const ipv4 = this.ipv4.view();
@@ -345,7 +311,7 @@ class DecodedAsnIndex implements AsnIndex {
 
   lookup(address: string): AsnLookup | null {
     try {
-      if (address.includes(':')) return this.lookupV6(parseIpv6(address));
+      if (address.includes(":")) return this.lookupV6(parseIpv6(address));
       return this.lookupV4(parseIpv4(address));
     } catch {
       return null;
@@ -363,12 +329,7 @@ class DecodedAsnIndex implements AsnIndex {
       if (address < start) high = middle - 1;
       else if (address > end) low = middle + 1;
       else
-        return this.resultAt(
-          this.v4Asns,
-          this.v4OperatorOffsets,
-          this.v4OperatorLengths,
-          middle,
-        );
+        return this.resultAt(this.v4Asns, this.v4OperatorOffsets, this.v4OperatorLengths, middle);
     }
     return null;
   }
@@ -384,12 +345,7 @@ class DecodedAsnIndex implements AsnIndex {
       if (compareIpv6(address, start) < 0) high = middle - 1;
       else if (compareIpv6(address, end) > 0) low = middle + 1;
       else
-        return this.resultAt(
-          this.v6Asns,
-          this.v6OperatorOffsets,
-          this.v6OperatorLengths,
-          middle,
-        );
+        return this.resultAt(this.v6Asns, this.v6OperatorOffsets, this.v6OperatorLengths, middle);
     }
     return null;
   }
@@ -418,10 +374,8 @@ class DecodedAsnIndex implements AsnIndex {
     }
     return {
       asn,
-      operator: textDecoder.decode(
-        this.operatorBytes.subarray(offset, offset + length),
-      ),
-      source: 'iptoasn',
+      operator: textDecoder.decode(this.operatorBytes.subarray(offset, offset + length)),
+      source: "iptoasn",
     };
   }
 
@@ -440,7 +394,7 @@ class DecodedAsnIndex implements AsnIndex {
           offset + length > this.operatorBytes.length
         ) {
           throw new AsnDatasetValidationError(
-            'The ASN index contains an invalid operator reference.',
+            "The ASN index contains an invalid operator reference.",
           );
         }
       }
@@ -456,8 +410,8 @@ export function createAsnIndexCache(): VersionedDatasetCache<AsnIndex> {
 
 export function buildAsnIndexFromTsv(tsv: string): Uint8Array {
   const builder = new AsnIndexBuilder();
-  for (const line of tsv.split('\n')) {
-    if (line.replace(/\r$/u, '') === '') continue;
+  for (const line of tsv.split("\n")) {
+    if (line.replace(/\r$/u, "") === "") continue;
     builder.addLine(line);
   }
   return builder.finish();
@@ -465,42 +419,32 @@ export function buildAsnIndexFromTsv(tsv: string): Uint8Array {
 
 export function decodeAsnIndex(bytes: Uint8Array): AsnIndex {
   if (bytes.byteLength < HEADER_BYTES) {
-    throw new AsnDatasetValidationError('The ASN index header is truncated.');
+    throw new AsnDatasetValidationError("The ASN index header is truncated.");
   }
   for (let index = 0; index < MAGIC.length; index += 1) {
     if (bytes[index] !== MAGIC[index]) {
-      throw new AsnDatasetValidationError('The ASN index magic is invalid.');
+      throw new AsnDatasetValidationError("The ASN index magic is invalid.");
     }
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(8, true) !== FORMAT_VERSION) {
-    throw new AsnDatasetValidationError(
-      'The ASN index version is unsupported.',
-    );
+    throw new AsnDatasetValidationError("The ASN index version is unsupported.");
   }
   const ipv4Count = view.getUint32(12, true);
   const ipv6Count = view.getUint32(16, true);
   const operatorBytes = view.getUint32(20, true);
   if (ipv4Count === 0 || ipv6Count === 0) {
-    throw new AsnDatasetValidationError(
-      'The ASN index must contain both IPv4 and IPv6 records.',
-    );
+    throw new AsnDatasetValidationError("The ASN index must contain both IPv4 and IPv6 records.");
   }
   const expectedLength =
-    HEADER_BYTES +
-    ipv4Count * V4_RECORD_BYTES +
-    ipv6Count * V6_RECORD_BYTES +
-    operatorBytes;
-  if (
-    !Number.isSafeInteger(expectedLength) ||
-    expectedLength !== bytes.length
-  ) {
-    throw new AsnDatasetValidationError('The ASN index length is invalid.');
+    HEADER_BYTES + ipv4Count * V4_RECORD_BYTES + ipv6Count * V6_RECORD_BYTES + operatorBytes;
+  if (!Number.isSafeInteger(expectedLength) || expectedLength !== bytes.length) {
+    throw new AsnDatasetValidationError("The ASN index length is invalid.");
   }
   const expectedChecksum = view.getUint32(24, true);
   const actualChecksum = crc32(bytes.subarray(HEADER_BYTES));
   if (expectedChecksum !== actualChecksum) {
-    throw new AsnDatasetValidationError('The ASN index checksum is invalid.');
+    throw new AsnDatasetValidationError("The ASN index checksum is invalid.");
   }
   return new DecodedAsnIndex(bytes, ipv4Count, ipv6Count);
 }
@@ -520,28 +464,24 @@ export async function lookupAsn(
   return indexResult;
 }
 
-export async function refreshAsnIndex(
-  options: AsnRefreshOptions,
-): Promise<AsnRefreshResult> {
+export async function refreshAsnIndex(options: AsnRefreshOptions): Promise<AsnRefreshResult> {
   const fetcher = options.fetcher ?? defaultFetch;
   const response = await fetcher(IPTOASN_COMBINED_URL, {
-    headers: { Accept: 'application/gzip' },
+    headers: { Accept: "application/gzip" },
     signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) {
-    throw new Error(
-      `iptoasn refresh returned HTTP ${String(response.status)}.`,
-    );
+    throw new Error(`iptoasn refresh returned HTTP ${String(response.status)}.`);
   }
   if (response.body === null) {
-    throw new Error('iptoasn refresh returned no gzip response body.');
+    throw new Error("iptoasn refresh returned no gzip response body.");
   }
 
   const builder = new AsnIndexBuilder();
-  let carry = '';
+  let carry = "";
   let compressedBytes = 0;
   let decompressedBytes = 0;
-  const decoder = new TextDecoder('utf-8', {
+  const decoder = new TextDecoder("utf-8", {
     fatal: true,
     ignoreBOM: false,
   });
@@ -550,16 +490,16 @@ export async function refreshAsnIndex(
     decompressedBytes += chunk.byteLength;
     if (decompressedBytes > MAX_DECOMPRESSED_BYTES) {
       throw new AsnDatasetValidationError(
-        'The decompressed iptoasn dataset exceeds the safety ceiling.',
+        "The decompressed iptoasn dataset exceeds the safety ceiling.",
       );
     }
     carry += decoder.decode(chunk, { stream: true });
-    let newline = carry.indexOf('\n');
+    let newline = carry.indexOf("\n");
     while (newline !== -1) {
       const line = carry.slice(0, newline);
       carry = carry.slice(newline + 1);
-      if (line.replace(/\r$/u, '') !== '') builder.addLine(line);
-      newline = carry.indexOf('\n');
+      if (line.replace(/\r$/u, "") !== "") builder.addLine(line);
+      newline = carry.indexOf("\n");
     }
   });
 
@@ -569,12 +509,12 @@ export async function refreshAsnIndex(
       if (chunk.done) break;
       const value: unknown = chunk.value;
       if (!(value instanceof Uint8Array)) {
-        throw new Error('iptoasn returned a non-binary gzip chunk.');
+        throw new Error("iptoasn returned a non-binary gzip chunk.");
       }
       compressedBytes += value.byteLength;
       if (compressedBytes > MAX_COMPRESSED_BYTES) {
         throw new AsnDatasetValidationError(
-          'The compressed iptoasn dataset exceeds the safety ceiling.',
+          "The compressed iptoasn dataset exceeds the safety ceiling.",
         );
       }
       gunzip.push(value, false);
@@ -588,7 +528,7 @@ export async function refreshAsnIndex(
   } finally {
     reader.releaseLock();
   }
-  if (carry.replace(/\r$/u, '') !== '') builder.addLine(carry);
+  if (carry.replace(/\r$/u, "") !== "") builder.addLine(carry);
 
   const promotion = await dataset(options).promote(builder.finish());
   return {
@@ -609,33 +549,31 @@ function dataset(options: AsnIndexOptions): VersionedR2Dataset<AsnIndex> {
 
 function parseAsn(value: string): number {
   if (!/^\d+$/u.test(value)) {
-    throw new AsnDatasetValidationError('The iptoasn ASN must be an integer.');
+    throw new AsnDatasetValidationError("The iptoasn ASN must be an integer.");
   }
   const asn = Number(value);
   if (!Number.isSafeInteger(asn) || asn < 0 || asn > 0xffff_ffff) {
-    throw new AsnDatasetValidationError(
-      'The iptoasn ASN must fit an unsigned 32-bit integer.',
-    );
+    throw new AsnDatasetValidationError("The iptoasn ASN must fit an unsigned 32-bit integer.");
   }
   return asn;
 }
 
 function parseIpv4(value: string): number {
   if (value !== value.trim()) {
-    throw new AsnDatasetValidationError('The IPv4 address is invalid.');
+    throw new AsnDatasetValidationError("The IPv4 address is invalid.");
   }
-  const parts = value.split('.');
+  const parts = value.split(".");
   if (parts.length !== 4) {
-    throw new AsnDatasetValidationError('The IPv4 address is invalid.');
+    throw new AsnDatasetValidationError("The IPv4 address is invalid.");
   }
   let result = 0;
   for (const part of parts) {
     if (!/^\d{1,3}$/u.test(part)) {
-      throw new AsnDatasetValidationError('The IPv4 address is invalid.');
+      throw new AsnDatasetValidationError("The IPv4 address is invalid.");
     }
     const octet = Number(part);
     if (octet > 255) {
-      throw new AsnDatasetValidationError('The IPv4 address is invalid.');
+      throw new AsnDatasetValidationError("The IPv4 address is invalid.");
     }
     result = result * 256 + octet;
   }
@@ -643,41 +581,38 @@ function parseIpv4(value: string): number {
 }
 
 function parseIpv6(value: string): Ipv6Value {
-  if (value !== value.trim() || value === '' || value.includes('%')) {
-    throw new AsnDatasetValidationError('The IPv6 address is invalid.');
+  if (value !== value.trim() || value === "" || value.includes("%")) {
+    throw new AsnDatasetValidationError("The IPv6 address is invalid.");
   }
   let normalized = value.toLowerCase();
-  if (normalized.includes('.')) {
-    const colon = normalized.lastIndexOf(':');
+  if (normalized.includes(".")) {
+    const colon = normalized.lastIndexOf(":");
     if (colon === -1) {
-      throw new AsnDatasetValidationError('The IPv6 address is invalid.');
+      throw new AsnDatasetValidationError("The IPv6 address is invalid.");
     }
     const ipv4 = parseIpv4(normalized.slice(colon + 1));
     normalized = `${normalized.slice(0, colon)}:${(ipv4 >>> 16).toString(16)}:${(ipv4 & 0xffff).toString(16)}`;
   }
-  const separator = normalized.indexOf('::');
-  if (separator !== -1 && normalized.slice(separator + 2).includes('::')) {
-    throw new AsnDatasetValidationError('The IPv6 address is invalid.');
+  const separator = normalized.indexOf("::");
+  if (separator !== -1 && normalized.slice(separator + 2).includes("::")) {
+    throw new AsnDatasetValidationError("The IPv6 address is invalid.");
   }
   const compressed = separator !== -1;
   const leftText = compressed ? normalized.slice(0, separator) : normalized;
-  const rightText = compressed ? normalized.slice(separator + 2) : '';
-  const left = leftText === '' ? [] : leftText.split(':');
-  const right = rightText === '' ? [] : rightText.split(':');
-  if (left.some((part) => part === '') || right.some((part) => part === '')) {
-    throw new AsnDatasetValidationError('The IPv6 address is invalid.');
+  const rightText = compressed ? normalized.slice(separator + 2) : "";
+  const left = leftText === "" ? [] : leftText.split(":");
+  const right = rightText === "" ? [] : rightText.split(":");
+  if (left.some((part) => part === "") || right.some((part) => part === "")) {
+    throw new AsnDatasetValidationError("The IPv6 address is invalid.");
   }
-  if (
-    (!compressed && left.length !== 8) ||
-    (compressed && left.length + right.length >= 8)
-  ) {
-    throw new AsnDatasetValidationError('The IPv6 address is invalid.');
+  if ((!compressed && left.length !== 8) || (compressed && left.length + right.length >= 8)) {
+    throw new AsnDatasetValidationError("The IPv6 address is invalid.");
   }
   const missing = compressed ? 8 - left.length - right.length : 0;
-  const parts = [...left, ...Array<string>(missing).fill('0'), ...right];
+  const parts = [...left, ...Array<string>(missing).fill("0"), ...right];
   const numbers = parts.map((part) => {
     if (!/^[0-9a-f]{1,4}$/u.test(part)) {
-      throw new AsnDatasetValidationError('The IPv6 address is invalid.');
+      throw new AsnDatasetValidationError("The IPv6 address is invalid.");
     }
     return Number.parseInt(part, 16);
   });
@@ -701,7 +636,7 @@ function compareIpv6(left: Ipv6Value, right: Ipv6Value): number {
 }
 
 function gzipError(error: unknown): Error {
-  const detail = error instanceof Error ? ` ${error.message}` : '';
+  const detail = error instanceof Error ? ` ${error.message}` : "";
   return new Error(`Failed to decompress the iptoasn gzip dataset.${detail}`);
 }
 

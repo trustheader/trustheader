@@ -1,18 +1,18 @@
 import type {
   AuthenticityHistoryReport,
   CurrentAuthenticityReport,
-} from '../ingest/authenticity-history';
-import type { ReportAuthenticationProvenance } from '../shared/types';
-import type { ReportType } from '../shared/types';
-import type { RollupPoint } from './analytics';
-import type { ReportDatabase } from './report-writer';
-import type { TenantDatabase, TenantStatement } from '../data/tenant';
-import { assertTenantScopedSql } from '../data/tenant';
+} from "../ingest/authenticity-history";
+import type { ReportAuthenticationProvenance } from "../shared/types";
+import type { ReportType } from "../shared/types";
+import type { RollupPoint } from "./analytics";
+import type { ReportDatabase } from "./report-writer";
+import type { TenantDatabase, TenantStatement } from "../data/tenant";
+import { assertTenantScopedSql } from "../data/tenant";
 import type {
   ReportAuthenticityOverrideMutation,
   ReportAuthenticityOverrideMutationResult,
   ReportAuthenticityOverrideStore,
-} from '../api/report-authenticity';
+} from "../api/report-authenticity";
 
 export interface AuthenticitySqlCommand {
   readonly sql: string;
@@ -35,10 +35,10 @@ export async function listPendingAuthenticityReplayReferences(
   limit = 32,
 ): Promise<readonly PendingAuthenticityReplayReference[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-    throw new Error('Authenticity replay drain limit must be 1 through 100.');
+    throw new Error("Authenticity replay drain limit must be 1 through 100.");
   }
   if (database.all === undefined) {
-    throw new Error('Authenticity replay drain requires bounded D1 reads.');
+    throw new Error("Authenticity replay drain requires bounded D1 reads.");
   }
   const rows = await database.all<Record<string, unknown>>({
     sql: `
@@ -67,10 +67,7 @@ export async function drainPendingAuthenticityReplays(
   enqueue: (reference: PendingAuthenticityReplayReference) => Promise<unknown>,
   limit = 32,
 ): Promise<void> {
-  const pending = await listPendingAuthenticityReplayReferences(
-    database,
-    limit,
-  );
+  const pending = await listPendingAuthenticityReplayReferences(database, limit);
   let enqueueFailures = 0;
   let markingFailures = 0;
   for (const reference of pending) {
@@ -80,11 +77,7 @@ export async function drainPendingAuthenticityReplays(
       enqueueFailures += 1;
     }
     try {
-      await markAuthenticityReplayEnqueueAttempt(
-        database,
-        reference,
-        new Date().toISOString(),
-      );
+      await markAuthenticityReplayEnqueueAttempt(database, reference, new Date().toISOString());
     } catch {
       markingFailures += 1;
     }
@@ -179,13 +172,13 @@ export async function claimPendingAuthenticityReplay(
   readonly points: readonly RollupPoint[];
 } | null> {
   if (database.all === undefined) {
-    throw new Error('Atomic authenticity replay claiming is required.');
+    throw new Error("Atomic authenticity replay claiming is required.");
   }
   const databaseAll = database.all.bind(database);
   const all = <T>(command: AuthenticitySqlCommand) => databaseAll<T>(command);
   const claimTimestamp = claimedAt.trim();
-  if (claimTimestamp === '') {
-    throw new Error('An authenticity replay claim requires a timestamp.');
+  if (claimTimestamp === "") {
+    throw new Error("An authenticity replay claim requires a timestamp.");
   }
   const claimToken = crypto.randomUUID();
   const claims = await all<Record<string, unknown>>({
@@ -210,7 +203,7 @@ export async function claimPendingAuthenticityReplay(
     claims[0].report_id !== reportId ||
     claims[0].claim_token !== claimToken
   ) {
-    throw new Error('Stored authenticity replay claim crossed its boundary.');
+    throw new Error("Stored authenticity replay claim crossed its boundary.");
   }
   const rows = await all<Record<string, unknown>>({
     sql: `
@@ -236,13 +229,7 @@ export async function claimPendingAuthenticityReplay(
     params: [tenantId, reportId, claimToken],
   });
   if (rows.length === 0) {
-    await releaseEmptyAuthenticityReplayClaim(
-      all,
-      tenantId,
-      reportId,
-      claimToken,
-      claimTimestamp,
-    );
+    await releaseEmptyAuthenticityReplayClaim(all, tenantId, reportId, claimToken, claimTimestamp);
     return null;
   }
   return {
@@ -261,30 +248,27 @@ export async function finishAuthenticityReplay(
   reportId: number,
   outcome:
     | {
-        readonly state: 'completed';
+        readonly state: "completed";
         readonly claimToken: string;
         readonly updatedAt: string;
       }
     | {
-        readonly state: 'failed';
+        readonly state: "failed";
         readonly claimToken: string;
         readonly failureDetail: string;
         readonly updatedAt: string;
       },
 ): Promise<void> {
   if (database.all === undefined) {
-    throw new Error('Atomic authenticity replay completion is required.');
+    throw new Error("Atomic authenticity replay completion is required.");
   }
   const claimToken = outcome.claimToken.trim();
-  if (claimToken === '') {
-    throw new Error(
-      'An authenticity replay completion requires a claim token.',
-    );
+  if (claimToken === "") {
+    throw new Error("An authenticity replay completion requires a claim token.");
   }
-  const failureDetail =
-    outcome.state === 'failed' ? outcome.failureDetail.trim() : null;
-  if (outcome.state === 'failed' && failureDetail === '') {
-    throw new Error('A failed authenticity replay requires failure detail.');
+  const failureDetail = outcome.state === "failed" ? outcome.failureDetail.trim() : null;
+  if (outcome.state === "failed" && failureDetail === "") {
+    throw new Error("A failed authenticity replay requires failure detail.");
   }
   const finished = await database.all<Record<string, unknown>>({
     sql: `
@@ -308,7 +292,7 @@ export async function finishAuthenticityReplay(
     finished[0]?.tenant_id !== tenantId ||
     finished[0].report_id !== reportId
   ) {
-    throw new Error('Authenticity replay claim was lost or cancelled.');
+    throw new Error("Authenticity replay claim was lost or cancelled.");
   }
 }
 
@@ -320,7 +304,7 @@ export async function releaseAuthenticityReplayClaim(
   releasedAt: string,
 ): Promise<boolean> {
   if (database.all === undefined) {
-    throw new Error('Atomic authenticity replay release is required.');
+    throw new Error("Atomic authenticity replay release is required.");
   }
   const released = await database.all<Record<string, unknown>>({
     sql: `
@@ -339,7 +323,7 @@ export async function releaseAuthenticityReplayClaim(
     released[0]?.tenant_id !== tenantId ||
     released[0].report_id !== reportId
   ) {
-    throw new Error('Released authenticity replay crossed its boundary.');
+    throw new Error("Released authenticity replay crossed its boundary.");
   }
   return true;
 }
@@ -351,7 +335,7 @@ export async function isAuthenticityReplayClaimActive(
   claimToken: string,
 ): Promise<boolean> {
   if (database.all === undefined) {
-    throw new Error('Authenticity replay claim verification is required.');
+    throw new Error("Authenticity replay claim verification is required.");
   }
   const rows = await database.all<Record<string, unknown>>({
     sql: `
@@ -367,18 +351,14 @@ export async function isAuthenticityReplayClaimActive(
     params: [tenantId, reportId, claimToken],
   });
   if (rows.length === 0) return false;
-  if (
-    rows.length !== 1 ||
-    rows[0]?.tenant_id !== tenantId ||
-    rows[0].report_id !== reportId
-  ) {
-    throw new Error('Stored authenticity replay claim crossed its boundary.');
+  if (rows.length !== 1 || rows[0]?.tenant_id !== tenantId || rows[0].report_id !== reportId) {
+    throw new Error("Stored authenticity replay claim crossed its boundary.");
   }
   return true;
 }
 
 async function releaseEmptyAuthenticityReplayClaim(
-  all: NonNullable<ReportDatabase['all']>,
+  all: NonNullable<ReportDatabase["all"]>,
   tenantId: string,
   reportId: number,
   claimToken: string,
@@ -393,7 +373,7 @@ async function releaseEmptyAuthenticityReplayClaim(
       RETURNING tenant_id, report_id
     `,
     params: [
-      'Replay claim could not load stored aggregate detail.',
+      "Replay claim could not load stored aggregate detail.",
       updatedAt,
       tenantId,
       reportId,
@@ -408,13 +388,11 @@ function replayPointFromRow(
   reportId: number,
 ): RollupPoint {
   if (row.tenant_id !== tenantId || row.report_id !== reportId) {
-    throw new Error('Stored authenticity replay crossed its tenant boundary.');
+    throw new Error("Stored authenticity replay crossed its tenant boundary.");
   }
   const reportType = reportTypeValue(row.report_type);
-  if (reportType !== 'dmarc-aggregate') {
-    throw new Error(
-      'Only aggregate reports can be replayed into DMARC rollups.',
-    );
+  if (reportType !== "dmarc-aggregate") {
+    throw new Error("Only aggregate reports can be replayed into DMARC rollups.");
   }
   return {
     tenantId,
@@ -424,8 +402,8 @@ function replayPointFromRow(
     disposition: requiredString(row.disposition),
     dkimEvaluated: requiredString(row.dkim_evaluated),
     spfEvaluated: requiredString(row.spf_evaluated),
-    reporterOrg: typeof row.reporter_org === 'string' ? row.reporter_org : '',
-    providerKey: typeof row.provider_key === 'string' ? row.provider_key : '',
+    reporterOrg: typeof row.reporter_org === "string" ? row.reporter_org : "",
+    providerKey: typeof row.provider_key === "string" ? row.provider_key : "",
     messageCount: requiredNumber(row.message_count),
   };
 }
@@ -436,12 +414,10 @@ function validateEmptyReplayRow(
   reportId: number,
 ): readonly RollupPoint[] {
   if (row.tenant_id !== tenantId || row.report_id !== reportId) {
-    throw new Error('Stored authenticity replay crossed its tenant boundary.');
+    throw new Error("Stored authenticity replay crossed its tenant boundary.");
   }
-  if (reportTypeValue(row.report_type) !== 'dmarc-aggregate') {
-    throw new Error(
-      'Only aggregate reports can be replayed into DMARC rollups.',
-    );
+  if (reportTypeValue(row.report_type) !== "dmarc-aggregate") {
+    throw new Error("Only aggregate reports can be replayed into DMARC rollups.");
   }
   return [];
 }
@@ -454,7 +430,7 @@ export function createD1ReportAuthenticityOverrideStore(
       mutation: ReportAuthenticityOverrideMutation,
     ): Promise<ReportAuthenticityOverrideMutationResult> {
       const tenantId = mutation.tenantId.trim();
-      if (tenantId === '') throw new Error('Tenant ID is required.');
+      if (tenantId === "") throw new Error("Tenant ID is required.");
       const targetSql = `
         SELECT
           r.tenant_id, r.id, r.report_type, r.r2_key,
@@ -467,35 +443,24 @@ export function createD1ReportAuthenticityOverrideStore(
         WHERE r.tenant_id = ? AND r.id = ?
       `;
       assertTenantScopedSql(targetSql);
-      const value = await database
-        .prepare(targetSql)
-        .bind(tenantId, mutation.reportId)
-        .first();
-      if (value === null) return { status: 'not-found' };
+      const value = await database.prepare(targetSql).bind(tenantId, mutation.reportId).first();
+      if (value === null) return { status: "not-found" };
       const row = record(value);
-      if (row.tenant_id !== tenantId) return { status: 'not-found' };
-      const excludedByDefault = booleanInteger(
-        row.authenticity_excluded_by_default,
-      );
-      const currentDisposition = disposition(
-        row.authenticity_effective_disposition,
-      );
+      if (row.tenant_id !== tenantId) return { status: "not-found" };
+      const excludedByDefault = booleanInteger(row.authenticity_excluded_by_default);
+      const currentDisposition = disposition(row.authenticity_effective_disposition);
       if (excludedByDefault === null || currentDisposition === null) {
-        return { status: 'unavailable' };
+        return { status: "unavailable" };
       }
-      const defaultDisposition = excludedByDefault ? 'exclude' : 'include';
+      const defaultDisposition = excludedByDefault ? "exclude" : "include";
       const nextDisposition =
-        mutation.decision === 'clear' ? defaultDisposition : mutation.decision;
+        mutation.decision === "clear" ? defaultDisposition : mutation.decision;
       const replayState = nullableReplayState(row.replay_state);
-      const replayRequired =
-        nextDisposition === 'include' && defaultDisposition === 'exclude';
-      const needsReplay =
-        replayRequired && (replayState === null || replayState === 'failed');
+      const replayRequired = nextDisposition === "include" && defaultDisposition === "exclude";
+      const needsReplay = replayRequired && (replayState === null || replayState === "failed");
       const shouldQueueReplay =
         replayRequired &&
-        (replayState === null ||
-          replayState === 'pending' ||
-          replayState === 'failed');
+        (replayState === null || replayState === "pending" || replayState === "failed");
       const statements: TenantStatement[] = [];
       const appendSql = `
         INSERT INTO report_authenticity_override (
@@ -563,8 +528,8 @@ export function createD1ReportAuthenticityOverrideStore(
             ),
         );
       } else if (
-        nextDisposition === 'exclude' &&
-        (replayState === 'pending' || replayState === 'in-flight')
+        nextDisposition === "exclude" &&
+        (replayState === "pending" || replayState === "in-flight")
       ) {
         const cancelSql = `
           UPDATE report_authenticity_replay
@@ -584,7 +549,7 @@ export function createD1ReportAuthenticityOverrideStore(
           database
             .prepare(cancelSql)
             .bind(
-              'Replay cancelled by an effective exclusion.',
+              "Replay cancelled by an effective exclusion.",
               mutation.at,
               tenantId,
               mutation.reportId,
@@ -595,28 +560,23 @@ export function createD1ReportAuthenticityOverrideStore(
       statements.push(
         database
           .prepare(updateSql)
-          .bind(
-            nextDisposition,
-            tenantId,
-            mutation.reportId,
-            currentDisposition,
-          ),
+          .bind(nextDisposition, tenantId, mutation.reportId, currentDisposition),
       );
       if (database.batch === undefined) {
-        throw new Error('Atomic D1 batch support is required.');
+        throw new Error("Atomic D1 batch support is required.");
       }
       const results = await database.batch(statements);
       const appendChanges = statementChanges(results[0]);
       const dispositionChanges = statementChanges(results.at(-1));
       if (appendChanges === 0 && dispositionChanges === 0) {
-        return { status: 'conflict' };
+        return { status: "conflict" };
       }
       if (appendChanges !== 1 || dispositionChanges !== 1) {
-        throw new Error('Atomic authenticity override guard was inconsistent.');
+        throw new Error("Atomic authenticity override guard was inconsistent.");
       }
       const reportType = reportTypeValue(row.report_type);
       return {
-        status: 'applied',
+        status: "applied",
         replayReference: shouldQueueReplay
           ? {
               tenantId,
@@ -629,12 +589,10 @@ export function createD1ReportAuthenticityOverrideStore(
   };
 }
 
-function historyReportFromRow(
-  row: Record<string, unknown>,
-): AuthenticityHistoryReport {
+function historyReportFromRow(row: Record<string, unknown>): AuthenticityHistoryReport {
   const source = requiredString(row.authenticity_provenance_source);
-  if (source !== 'email-routing-activity' && source !== 'operator-upload') {
-    throw new Error('Stored report authenticity provenance is invalid.');
+  if (source !== "email-routing-activity" && source !== "operator-upload") {
+    throw new Error("Stored report authenticity provenance is invalid.");
   }
   const provenance: ReportAuthenticationProvenance = {
     source,
@@ -642,15 +600,14 @@ function historyReportFromRow(
     observedAt: requiredString(row.authenticity_provenance_observed_at),
   };
   if (
-    (source === 'email-routing-activity' &&
-      provenance.sourceEventId === null) ||
-    (source === 'operator-upload' && provenance.sourceEventId !== null)
+    (source === "email-routing-activity" && provenance.sourceEventId === null) ||
+    (source === "operator-upload" && provenance.sourceEventId !== null)
   ) {
-    throw new Error('Stored report authenticity provenance is partial.');
+    throw new Error("Stored report authenticity provenance is partial.");
   }
   const disposition = requiredString(row.authenticity_effective_disposition);
-  if (disposition !== 'include' && disposition !== 'exclude') {
-    throw new Error('Stored report authenticity disposition is invalid.');
+  if (disposition !== "include" && disposition !== "exclude") {
+    throw new Error("Stored report authenticity disposition is invalid.");
   }
   return {
     reportType: requiredString(row.report_type),
@@ -669,19 +626,19 @@ function historyReportFromRow(
 
 function emailDomain(value: string): string | null {
   const normalized = value.trim().toLowerCase();
-  const separator = normalized.lastIndexOf('@');
-  if (separator <= 0 || separator !== normalized.indexOf('@')) return null;
+  const separator = normalized.lastIndexOf("@");
+  if (separator <= 0 || separator !== normalized.indexOf("@")) return null;
   const domain = normalizeDomain(normalized.slice(separator + 1));
-  return domain === '' ? null : domain;
+  return domain === "" ? null : domain;
 }
 
 function normalizeDomain(value: string): string {
-  return value.trim().toLowerCase().replace(/\.+$/u, '');
+  return value.trim().toLowerCase().replace(/\.+$/u, "");
 }
 
 function requiredString(value: unknown): string {
-  if (typeof value !== 'string' || value === '') {
-    throw new Error('Stored report authenticity row is incomplete.');
+  if (typeof value !== "string" || value === "") {
+    throw new Error("Stored report authenticity row is incomplete.");
   }
   return value;
 }
@@ -692,8 +649,8 @@ function nullableString(value: unknown): string | null {
 }
 
 function requiredNumber(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error('Stored report authenticity row is incomplete.');
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error("Stored report authenticity row is incomplete.");
   }
   return value;
 }
@@ -701,14 +658,14 @@ function requiredNumber(value: unknown): number {
 function requiredPositiveInteger(value: unknown): number {
   const parsed = requiredNumber(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1) {
-    throw new Error('Stored report authenticity row is incomplete.');
+    throw new Error("Stored report authenticity row is incomplete.");
   }
   return parsed;
 }
 
 function record(value: unknown): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Stored report authenticity row is invalid.');
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Stored report authenticity row is invalid.");
   }
   return value as Record<string, unknown>;
 }
@@ -717,49 +674,42 @@ function booleanInteger(value: unknown): boolean | null {
   return value === 0 ? false : value === 1 ? true : null;
 }
 
-function disposition(value: unknown): 'include' | 'exclude' | null {
-  return value === 'include' || value === 'exclude' ? value : null;
+function disposition(value: unknown): "include" | "exclude" | null {
+  return value === "include" || value === "exclude" ? value : null;
 }
 
 function nullableReplayState(
   value: unknown,
-): 'pending' | 'in-flight' | 'completed' | 'failed' | null {
+): "pending" | "in-flight" | "completed" | "failed" | null {
   if (value === null) return null;
-  if (
-    value === 'pending' ||
-    value === 'in-flight' ||
-    value === 'completed' ||
-    value === 'failed'
-  ) {
+  if (value === "pending" || value === "in-flight" || value === "completed" || value === "failed") {
     return value;
   }
-  throw new Error('Stored report authenticity replay state is invalid.');
+  throw new Error("Stored report authenticity replay state is invalid.");
 }
 
 function statementChanges(value: unknown): number {
   const result = record(value);
   const direct = result.changes;
   const meta =
-    result.meta !== null &&
-    typeof result.meta === 'object' &&
-    !Array.isArray(result.meta)
+    result.meta !== null && typeof result.meta === "object" && !Array.isArray(result.meta)
       ? (result.meta as Record<string, unknown>)
       : null;
   const changes = direct ?? meta?.changes;
-  if (typeof changes !== 'number' || !Number.isSafeInteger(changes)) {
-    throw new Error('D1 batch result did not report statement changes.');
+  if (typeof changes !== "number" || !Number.isSafeInteger(changes)) {
+    throw new Error("D1 batch result did not report statement changes.");
   }
   return changes;
 }
 
 function reportTypeValue(value: unknown): ReportType {
   if (
-    value === 'dmarc-aggregate' ||
-    value === 'dmarc-failure' ||
-    value === 'tlsrpt' ||
-    value === 'unknown'
+    value === "dmarc-aggregate" ||
+    value === "dmarc-failure" ||
+    value === "tlsrpt" ||
+    value === "unknown"
   ) {
     return value;
   }
-  throw new Error('Stored report type is invalid.');
+  throw new Error("Stored report type is invalid.");
 }

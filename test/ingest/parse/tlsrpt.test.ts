@@ -1,42 +1,42 @@
-import { gzipSync } from 'fflate';
-import { describe, expect, it } from 'vitest';
+import { gzipSync } from "fflate";
+import { describe, expect, it } from "vitest";
 
 import {
   parseTlsRptPayload,
   parseTlsRptReport,
   TLS_RPT_RESULT_TYPES,
   TLS_RPT_RESULT_TYPE_MEANINGS,
-} from '../../../src/ingest/parse/tlsrpt';
+} from "../../../src/ingest/parse/tlsrpt";
 
 const encoder = new TextEncoder();
 
 function fixtureBytes(): Uint8Array {
   return encoder.encode(
     JSON.stringify({
-      'organization-name': 'Synthetic Transport Reporter',
-      'date-range': {
-        'start-datetime': '2026-08-17T00:00:00Z',
-        'end-datetime': '2026-08-17T23:59:59Z',
+      "organization-name": "Synthetic Transport Reporter",
+      "date-range": {
+        "start-datetime": "2026-08-17T00:00:00Z",
+        "end-datetime": "2026-08-17T23:59:59Z",
       },
-      'contact-info': 'reports@reporter.example.invalid',
-      'report-id': 'synthetic-tlsrpt-001',
+      "contact-info": "reports@reporter.example.invalid",
+      "report-id": "synthetic-tlsrpt-001",
       policies: [
         {
           policy: {
-            'policy-type': 'sts',
-            'policy-string': ['version: STSv1', 'mode: testing'],
-            'policy-domain': 'example.invalid',
-            'mx-host': '*.mail.example.invalid',
+            "policy-type": "sts",
+            "policy-string": ["version: STSv1", "mode: testing"],
+            "policy-domain": "example.invalid",
+            "mx-host": "*.mail.example.invalid",
           },
           summary: {
-            'total-successful-session-count': 5326,
-            'total-failure-session-count': 303,
+            "total-successful-session-count": 5326,
+            "total-failure-session-count": 303,
           },
-          'failure-details': TLS_RPT_RESULT_TYPES.map((resultType, index) => ({
-            'result-type': resultType,
-            'sending-mta-ip': `192.0.2.${String(index + 1)}`,
-            'receiving-mx-hostname': `mx-${String(index + 1)}.example.invalid`,
-            'failed-session-count': index + 1,
+          "failure-details": TLS_RPT_RESULT_TYPES.map((resultType, index) => ({
+            "result-type": resultType,
+            "sending-mta-ip": `192.0.2.${String(index + 1)}`,
+            "receiving-mx-hostname": `mx-${String(index + 1)}.example.invalid`,
+            "failed-session-count": index + 1,
           })),
         },
       ],
@@ -44,28 +44,28 @@ function fixtureBytes(): Uint8Array {
   );
 }
 
-describe('TLS-RPT parser', () => {
-  it('parses RFC 8460 metadata, policy, summary, and every registered result type', () => {
+describe("TLS-RPT parser", () => {
+  it("parses RFC 8460 metadata, policy, summary, and every registered result type", () => {
     const result = parseTlsRptReport(fixtureBytes());
 
     expect(result.ok).toBe(true);
     expect(result.error).toBeNull();
     expect(result.data).toMatchObject({
-      organizationName: 'Synthetic Transport Reporter',
-      contactInfo: 'reports@reporter.example.invalid',
-      reportId: 'synthetic-tlsrpt-001',
+      organizationName: "Synthetic Transport Reporter",
+      contactInfo: "reports@reporter.example.invalid",
+      reportId: "synthetic-tlsrpt-001",
       dateRange: {
-        startDatetime: '2026-08-17T00:00:00Z',
-        endDatetime: '2026-08-17T23:59:59Z',
+        startDatetime: "2026-08-17T00:00:00Z",
+        endDatetime: "2026-08-17T23:59:59Z",
       },
     });
 
     const policy = result.data?.policies[0];
     expect(policy?.policy).toEqual({
-      policyType: 'sts',
-      policyString: ['version: STSv1', 'mode: testing'],
-      policyDomain: 'example.invalid',
-      mxHost: '*.mail.example.invalid',
+      policyType: "sts",
+      policyString: ["version: STSv1", "mode: testing"],
+      policyDomain: "example.invalid",
+      mxHost: "*.mail.example.invalid",
     });
     expect(policy?.summary).toEqual({
       totalSuccessfulSessionCount: 5326,
@@ -83,31 +83,31 @@ describe('TLS-RPT parser', () => {
     }
   });
 
-  it('normalises enum case and IPv6 while retaining unknown result types', () => {
+  it("normalises enum case and IPv6 while retaining unknown result types", () => {
     const source = JSON.stringify({
-      'organization-name': 'Synthetic Reporter',
-      'date-range': {
-        'start-datetime': '2026-08-17T00:00:00Z',
-        'end-datetime': '2026-08-17T01:00:00Z',
+      "organization-name": "Synthetic Reporter",
+      "date-range": {
+        "start-datetime": "2026-08-17T00:00:00Z",
+        "end-datetime": "2026-08-17T01:00:00Z",
       },
-      'contact-info': 'reports@reporter.example.invalid',
-      'report-id': 'synthetic-unknown-001',
+      "contact-info": "reports@reporter.example.invalid",
+      "report-id": "synthetic-unknown-001",
       policies: [
         {
           policy: {
-            'policy-type': 'STS',
-            'policy-string': [],
-            'policy-domain': 'example.invalid',
+            "policy-type": "STS",
+            "policy-string": [],
+            "policy-domain": "example.invalid",
           },
           summary: {
-            'total-successful-session-count': 0,
-            'total-failure-session-count': 1,
+            "total-successful-session-count": 0,
+            "total-failure-session-count": 1,
           },
-          'failure-details': [
+          "failure-details": [
             {
-              'result-type': 'Future-TLS-Result',
-              'sending-mta-ip': '2001:0DB8:0000:0000:0000:0000:0000:0001',
-              'failed-session-count': 1,
+              "result-type": "Future-TLS-Result",
+              "sending-mta-ip": "2001:0DB8:0000:0000:0000:0000:0000:0001",
+              "failed-session-count": 1,
             },
           ],
         },
@@ -117,51 +117,47 @@ describe('TLS-RPT parser', () => {
     const result = parseTlsRptReport(source);
 
     expect(result.ok).toBe(true);
-    expect(result.data?.policies[0]?.policy.policyType).toBe('sts');
+    expect(result.data?.policies[0]?.policy.policyType).toBe("sts");
     expect(result.data?.policies[0]?.failureDetails[0]).toMatchObject({
-      resultType: 'future-tls-result',
+      resultType: "future-tls-result",
       operationalMeaning: null,
-      sendingMtaIp: '2001:db8::1',
+      sendingMtaIp: "2001:db8::1",
     });
     expect(result.warnings).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ code: 'mixed-case-enum' }),
-        expect.objectContaining({ code: 'unknown-result-type' }),
-        expect.objectContaining({ code: 'ipv6-normalized' }),
+        expect.objectContaining({ code: "mixed-case-enum" }),
+        expect.objectContaining({ code: "unknown-result-type" }),
+        expect.objectContaining({ code: "ipv6-normalized" }),
       ]),
     );
   });
 
-  it('trims MX host arrays and treats empty entries as absent', () => {
+  it("trims MX host arrays and treats empty entries as absent", () => {
     const report = JSON.parse(new TextDecoder().decode(fixtureBytes())) as {
-      policies: { policy: { 'mx-host': unknown } }[];
+      policies: { policy: { "mx-host": unknown } }[];
     };
     const firstPolicy = report.policies[0];
-    if (firstPolicy === undefined) throw new Error('fixture has no policy');
-    firstPolicy.policy['mx-host'] = [
-      ' mx-a.example.invalid ',
-      '   ',
-      'mx-b.example.invalid',
-    ];
+    if (firstPolicy === undefined) throw new Error("fixture has no policy");
+    firstPolicy.policy["mx-host"] = [" mx-a.example.invalid ", "   ", "mx-b.example.invalid"];
 
     const result = parseTlsRptReport(JSON.stringify(report));
 
     expect(result.ok).toBe(true);
     expect(result.data?.policies[0]?.policy.mxHost).toEqual([
-      'mx-a.example.invalid',
-      'mx-b.example.invalid',
+      "mx-a.example.invalid",
+      "mx-b.example.invalid",
     ]);
     expect(result.warnings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          code: 'empty-field',
-          path: 'policies/0/policy/mx-host/1',
+          code: "empty-field",
+          path: "policies/0/policy/mx-host/1",
         }),
       ]),
     );
   });
 
-  it('parses an uncompressed report and a gzip report through the decode limits', async () => {
+  it("parses an uncompressed report and a gzip report through the decode limits", async () => {
     const bytes = fixtureBytes();
     const plain = await parseTlsRptPayload(bytes, {
       maxDecompressedBytes: bytes.byteLength + 1,
@@ -172,35 +168,31 @@ describe('TLS-RPT parser', () => {
 
     expect(plain.ok).toBe(true);
     expect(compressed.ok).toBe(true);
-    expect(compressed.data?.reportId).toBe('synthetic-tlsrpt-001');
+    expect(compressed.data?.reportId).toBe("synthetic-tlsrpt-001");
   });
 
-  it('returns structured failures for malformed JSON and missing required fields', () => {
+  it("returns structured failures for malformed JSON and missing required fields", () => {
     const malformed = parseTlsRptReport('{"organization-name":');
     expect(malformed.ok).toBe(false);
     expect(malformed.data).toBeNull();
     expect(malformed.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'invalid-json' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "invalid-json" })]),
     );
 
     const missing = parseTlsRptReport(
       JSON.stringify({
-        'organization-name': 'Synthetic Reporter',
+        "organization-name": "Synthetic Reporter",
         policies: [],
       }),
     );
     expect(missing.ok).toBe(false);
     expect(missing.data).toBeNull();
     expect(missing.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 'missing-field' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ code: "missing-field" })]),
     );
   });
 
-  it('rejects decompressed output above the configured ceiling', async () => {
+  it("rejects decompressed output above the configured ceiling", async () => {
     const bytes = fixtureBytes();
 
     await expect(
@@ -208,41 +200,41 @@ describe('TLS-RPT parser', () => {
         maxDecompressedBytes: bytes.byteLength - 1,
       }),
     ).rejects.toMatchObject({
-      kind: 'malformed-input',
-      code: 'decompressed-size-exceeded',
+      kind: "malformed-input",
+      code: "decompressed-size-exceeded",
     });
   });
 
-  it('rejects an entity-bearing payload before any report parser sees it', async () => {
+  it("rejects an entity-bearing payload before any report parser sees it", async () => {
     await expect(
       parseTlsRptPayload('<!DOCTYPE report [<!ENTITY x "unsafe">]><report/>'),
     ).rejects.toMatchObject({
-      kind: 'malformed-input',
-      code: 'doctype-or-entity',
+      kind: "malformed-input",
+      code: "doctype-or-entity",
     });
   });
 });
 
-describe('policy-type no-policy-found', () => {
+describe("policy-type no-policy-found", () => {
   function noPolicyFoundBytes(): Uint8Array {
     return encoder.encode(
       JSON.stringify({
-        'organization-name': 'Synthetic Transport Reporter',
-        'date-range': {
-          'start-datetime': '2026-08-17T00:00:00Z',
-          'end-datetime': '2026-08-17T23:59:59Z',
+        "organization-name": "Synthetic Transport Reporter",
+        "date-range": {
+          "start-datetime": "2026-08-17T00:00:00Z",
+          "end-datetime": "2026-08-17T23:59:59Z",
         },
-        'contact-info': 'reports@reporter.example.invalid',
-        'report-id': 'synthetic-tlsrpt-no-policy',
+        "contact-info": "reports@reporter.example.invalid",
+        "report-id": "synthetic-tlsrpt-no-policy",
         policies: [
           {
             policy: {
-              'policy-type': 'no-policy-found',
-              'policy-domain': 'example.invalid',
+              "policy-type": "no-policy-found",
+              "policy-domain": "example.invalid",
             },
             summary: {
-              'total-successful-session-count': 1,
-              'total-failure-session-count': 0,
+              "total-successful-session-count": 1,
+              "total-failure-session-count": 0,
             },
           },
         ],
@@ -250,38 +242,36 @@ describe('policy-type no-policy-found', () => {
     );
   }
 
-  it('accepts a report whose policy carries no policy-string', () => {
+  it("accepts a report whose policy carries no policy-string", () => {
     const result = parseTlsRptReport(noPolicyFoundBytes());
 
     expect(result.error).toBeNull();
     expect(result.ok).toBe(true);
     expect(result.data?.policies).toHaveLength(1);
-    expect(result.data?.policies[0]?.policy.policyType).toBe('no-policy-found');
+    expect(result.data?.policies[0]?.policy.policyType).toBe("no-policy-found");
     expect(result.data?.policies[0]?.policy.policyString).toEqual([]);
-    expect(result.data?.policies[0]?.summary.totalSuccessfulSessionCount).toBe(
-      1,
-    );
+    expect(result.data?.policies[0]?.summary.totalSuccessfulSessionCount).toBe(1);
   });
 
-  it('still requires policy-string when a policy was actually applied', () => {
+  it("still requires policy-string when a policy was actually applied", () => {
     const bytes = encoder.encode(
       JSON.stringify({
-        'organization-name': 'Synthetic Transport Reporter',
-        'date-range': {
-          'start-datetime': '2026-08-17T00:00:00Z',
-          'end-datetime': '2026-08-17T23:59:59Z',
+        "organization-name": "Synthetic Transport Reporter",
+        "date-range": {
+          "start-datetime": "2026-08-17T00:00:00Z",
+          "end-datetime": "2026-08-17T23:59:59Z",
         },
-        'contact-info': 'reports@reporter.example.invalid',
-        'report-id': 'synthetic-tlsrpt-sts-no-string',
+        "contact-info": "reports@reporter.example.invalid",
+        "report-id": "synthetic-tlsrpt-sts-no-string",
         policies: [
           {
             policy: {
-              'policy-type': 'sts',
-              'policy-domain': 'example.invalid',
+              "policy-type": "sts",
+              "policy-domain": "example.invalid",
             },
             summary: {
-              'total-successful-session-count': 1,
-              'total-failure-session-count': 0,
+              "total-successful-session-count": 1,
+              "total-failure-session-count": 0,
             },
           },
         ],

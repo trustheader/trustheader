@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_FAILURE_REPORT_RETENTION_DAYS,
@@ -9,11 +9,11 @@ import {
   purgeFailureReportsForDomain,
   resolveFailureRetentionPolicy,
   type FailureRetentionDatabase,
-} from '../../src/storage/failure-retention';
-import type { SqlCommand } from '../../src/storage/report-writer';
+} from "../../src/storage/failure-retention";
+import type { SqlCommand } from "../../src/storage/report-writer";
 
-describe('failure-report retention policy', () => {
-  it('uses a conservative seven-day default and accepts an explicit bounded override', () => {
+describe("failure-report retention policy", () => {
+  it("uses a conservative seven-day default and accepts an explicit bounded override", () => {
     expect(DEFAULT_FAILURE_REPORT_RETENTION_DAYS).toBe(7);
     expect(resolveFailureRetentionPolicy()).toMatchObject({
       retentionDays: 7,
@@ -22,38 +22,30 @@ describe('failure-report retention policy', () => {
     expect(resolveFailureRetentionPolicy({ retentionDays: 3 })).toMatchObject({
       retentionDays: 3,
     });
-    expect(() => resolveFailureRetentionPolicy({ retentionDays: 0 })).toThrow(
-      'retentionDays',
-    );
-    expect(() => resolveFailureRetentionPolicy({ retentionDays: 366 })).toThrow(
-      'retentionDays',
-    );
-    expect(FAILURE_REPORT_PRIVACY_NOTICE.rawArchive).toContain(
-      'exception to permanent archival',
-    );
+    expect(() => resolveFailureRetentionPolicy({ retentionDays: 0 })).toThrow("retentionDays");
+    expect(() => resolveFailureRetentionPolicy({ retentionDays: 366 })).toThrow("retentionDays");
+    expect(FAILURE_REPORT_PRIVACY_NOTICE.rawArchive).toContain("exception to permanent archival");
   });
 
-  it('tombstones before deleting raw bytes and derived rows', async () => {
+  it("tombstones before deleting raw bytes and derived rows", async () => {
     const events: string[] = [];
     const batches: (readonly SqlCommand[])[] = [];
     const database: FailureRetentionDatabase = {
       first<T>(): Promise<T | null> {
         return Promise.resolve({
-          tenant_id: 'tenant-a',
+          tenant_id: "tenant-a",
           report_id: 77,
-          r2_key: 'raw/dmarc-failure/2026-08-18/synthetic.eml',
+          r2_key: "raw/dmarc-failure/2026-08-18/synthetic.eml",
         } as T);
       },
       all: () => Promise.resolve([]),
       batch(commands) {
         events.push(
           commands.some(({ sql }) =>
-            sql.includes(
-              'INSERT OR IGNORE INTO failure_report_purge_tombstone',
-            ),
+            sql.includes("INSERT OR IGNORE INTO failure_report_purge_tombstone"),
           )
-            ? 'tombstone'
-            : 'derived',
+            ? "tombstone"
+            : "derived",
         );
         batches.push(commands);
         return Promise.resolve();
@@ -70,45 +62,39 @@ describe('failure-report retention policy', () => {
       purgeFailureReport({
         database,
         archive,
-        tenantId: 'tenant-a',
+        tenantId: "tenant-a",
         reportId: 77,
       }),
-    ).resolves.toEqual({ status: 'purged', reportId: 77 });
+    ).resolves.toEqual({ status: "purged", reportId: 77 });
 
     expect(events).toEqual([
-      'tombstone',
-      'raw:raw/dmarc-failure/2026-08-18/synthetic.eml',
-      'derived',
+      "tombstone",
+      "raw:raw/dmarc-failure/2026-08-18/synthetic.eml",
+      "derived",
     ]);
-    expect(batches[0]?.[0]?.sql).toContain(
-      'INSERT OR IGNORE INTO failure_report_purge_tombstone',
-    );
+    expect(batches[0]?.[0]?.sql).toContain("INSERT OR IGNORE INTO failure_report_purge_tombstone");
     expect(batches[0]?.[0]?.params).toEqual([
-      'tenant-a',
-      'raw/dmarc-failure/2026-08-18/synthetic.eml',
+      "tenant-a",
+      "raw/dmarc-failure/2026-08-18/synthetic.eml",
     ]);
     const sql = (batches[1] ?? []).map(({ sql: statement }) => statement);
     expect(sql).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('DELETE FROM report_authenticity_replay'),
-        expect.stringContaining('DELETE FROM report_authenticity_reason'),
-        expect.stringContaining('DELETE FROM report_warning'),
-        expect.stringContaining('DELETE FROM dmarc_failure_report'),
-        expect.stringContaining('DELETE FROM ingest_triage'),
-        expect.stringContaining('DELETE FROM report'),
+        expect.stringContaining("DELETE FROM report_authenticity_replay"),
+        expect.stringContaining("DELETE FROM report_authenticity_reason"),
+        expect.stringContaining("DELETE FROM report_warning"),
+        expect.stringContaining("DELETE FROM dmarc_failure_report"),
+        expect.stringContaining("DELETE FROM ingest_triage"),
+        expect.stringContaining("DELETE FROM report"),
       ]),
     );
     expect(
-      sql.some((statement) =>
-        statement.includes('DELETE FROM report_authenticity_override'),
-      ),
+      sql.some((statement) => statement.includes("DELETE FROM report_authenticity_override")),
     ).toBe(false);
-    expect(
-      (batches[1] ?? []).every(({ params }) => params.includes('tenant-a')),
-    ).toBe(true);
+    expect((batches[1] ?? []).every(({ params }) => params.includes("tenant-a"))).toBe(true);
   });
 
-  it('keeps the tombstone but does not remove derived data when raw deletion fails', async () => {
+  it("keeps the tombstone but does not remove derived data when raw deletion fails", async () => {
     const batches: (readonly SqlCommand[])[] = [];
     const batch = vi.fn((commands: readonly SqlCommand[]) => {
       batches.push(commands);
@@ -117,9 +103,9 @@ describe('failure-report retention policy', () => {
     const database: FailureRetentionDatabase = {
       first<T>(): Promise<T | null> {
         return Promise.resolve({
-          tenant_id: 'tenant-a',
+          tenant_id: "tenant-a",
           report_id: 77,
-          r2_key: 'raw/dmarc-failure/2026-08-18/synthetic.eml',
+          r2_key: "raw/dmarc-failure/2026-08-18/synthetic.eml",
         } as T);
       },
       all: () => Promise.resolve([]),
@@ -129,57 +115,55 @@ describe('failure-report retention policy', () => {
     await expect(
       purgeFailureReport({
         database,
-        archive: { delete: () => Promise.reject(new Error('R2 unavailable')) },
-        tenantId: 'tenant-a',
+        archive: { delete: () => Promise.reject(new Error("R2 unavailable")) },
+        tenantId: "tenant-a",
         reportId: 77,
       }),
-    ).rejects.toThrow('R2 unavailable');
+    ).rejects.toThrow("R2 unavailable");
     expect(batch).toHaveBeenCalledOnce();
-    expect(batches[0]?.[0]?.sql).toContain(
-      'INSERT OR IGNORE INTO failure_report_purge_tombstone',
-    );
+    expect(batches[0]?.[0]?.sql).toContain("INSERT OR IGNORE INTO failure_report_purge_tombstone");
     expect(batches[0]?.[0]?.params).toEqual([
-      'tenant-a',
-      'raw/dmarc-failure/2026-08-18/synthetic.eml',
+      "tenant-a",
+      "raw/dmarc-failure/2026-08-18/synthetic.eml",
     ]);
   });
 
-  it('does not delete raw or derived data when the tombstone write fails', async () => {
+  it("does not delete raw or derived data when the tombstone write fails", async () => {
     const archiveDelete = vi.fn(() => Promise.resolve());
     const database: FailureRetentionDatabase = {
       first<T>(): Promise<T | null> {
         return Promise.resolve({
-          tenant_id: 'tenant-a',
+          tenant_id: "tenant-a",
           report_id: 77,
-          r2_key: 'raw/dmarc-failure/2026-08-18/synthetic.eml',
+          r2_key: "raw/dmarc-failure/2026-08-18/synthetic.eml",
         } as T);
       },
       all: () => Promise.resolve([]),
-      batch: () => Promise.reject(new Error('D1 unavailable')),
+      batch: () => Promise.reject(new Error("D1 unavailable")),
     };
 
     await expect(
       purgeFailureReport({
         database,
         archive: { delete: archiveDelete },
-        tenantId: 'tenant-a',
+        tenantId: "tenant-a",
         reportId: 77,
       }),
-    ).rejects.toThrow('D1 unavailable');
+    ).rejects.toThrow("D1 unavailable");
     expect(archiveDelete).not.toHaveBeenCalled();
   });
 
-  it('tombstones a triage-only archive before deleting raw and triage rows', async () => {
+  it("tombstones a triage-only archive before deleting raw and triage rows", async () => {
     const events: string[] = [];
     const database: FailureRetentionDatabase = {
       first: () => Promise.resolve(null),
       all<T>(command: SqlCommand): Promise<readonly T[]> {
         return Promise.resolve(
-          (command.sql.includes('FROM ingest_triage')
+          (command.sql.includes("FROM ingest_triage")
             ? [
                 {
-                  tenant_id: 'tenant-a',
-                  r2_key: 'raw/unknown/2026-08-01/malformed.eml',
+                  tenant_id: "tenant-a",
+                  r2_key: "raw/unknown/2026-08-01/malformed.eml",
                 },
               ]
             : []) as T[],
@@ -188,12 +172,10 @@ describe('failure-report retention policy', () => {
       batch(commands) {
         events.push(
           commands.some(({ sql }) =>
-            sql.includes(
-              'INSERT OR IGNORE INTO failure_report_purge_tombstone',
-            ),
+            sql.includes("INSERT OR IGNORE INTO failure_report_purge_tombstone"),
           )
-            ? 'tombstone'
-            : 'derived',
+            ? "tombstone"
+            : "derived",
         );
         return Promise.resolve();
       },
@@ -204,32 +186,32 @@ describe('failure-report retention policy', () => {
         database,
         archive: {
           delete() {
-            events.push('raw');
+            events.push("raw");
             return Promise.resolve();
           },
         },
-        tenantId: 'tenant-a',
-        now: new Date('2026-08-20T00:00:00.000Z'),
+        tenantId: "tenant-a",
+        now: new Date("2026-08-20T00:00:00.000Z"),
         retentionDays: 7,
       }),
     ).resolves.toMatchObject({
       triageArchiveTargets: [
         {
-          tenantId: 'tenant-a',
-          r2Key: 'raw/unknown/2026-08-01/malformed.eml',
+          tenantId: "tenant-a",
+          r2Key: "raw/unknown/2026-08-01/malformed.eml",
         },
       ],
     });
-    expect(events).toEqual(['tombstone', 'raw', 'derived']);
+    expect(events).toEqual(["tombstone", "raw", "derived"]);
   });
 
-  it('purges live failure reports archived under raw/unknown but rejects unrelated prefixes', async () => {
-    let key = 'raw/unknown/2026-08-18/live.eml';
+  it("purges live failure reports archived under raw/unknown but rejects unrelated prefixes", async () => {
+    let key = "raw/unknown/2026-08-18/live.eml";
     const deleted: string[] = [];
     const database: FailureRetentionDatabase = {
       first<T>(): Promise<T | null> {
         return Promise.resolve({
-          tenant_id: 'tenant-a',
+          tenant_id: "tenant-a",
           report_id: 77,
           r2_key: key,
         } as T);
@@ -248,34 +230,34 @@ describe('failure-report retention policy', () => {
       purgeFailureReport({
         database,
         archive,
-        tenantId: 'tenant-a',
+        tenantId: "tenant-a",
         reportId: 77,
       }),
-    ).resolves.toEqual({ status: 'purged', reportId: 77 });
-    expect(deleted).toEqual(['raw/unknown/2026-08-18/live.eml']);
+    ).resolves.toEqual({ status: "purged", reportId: 77 });
+    expect(deleted).toEqual(["raw/unknown/2026-08-18/live.eml"]);
 
-    key = 'raw/dmarc-aggregate/2026-08-18/wrong.xml';
+    key = "raw/dmarc-aggregate/2026-08-18/wrong.xml";
     await expect(
       purgeFailureReport({
         database,
         archive,
-        tenantId: 'tenant-a',
+        tenantId: "tenant-a",
         reportId: 77,
       }),
-    ).rejects.toThrow('storage boundary');
+    ).rejects.toThrow("storage boundary");
   });
 
-  it('supports bounded per-domain purge and expiry across raw and derived stores', async () => {
+  it("supports bounded per-domain purge and expiry across raw and derived stores", async () => {
     const targets = [
       {
-        tenant_id: 'tenant-a',
+        tenant_id: "tenant-a",
         report_id: 77,
-        r2_key: 'raw/dmarc-failure/2026-08-01/first.eml',
+        r2_key: "raw/dmarc-failure/2026-08-01/first.eml",
       },
       {
-        tenant_id: 'tenant-a',
+        tenant_id: "tenant-a",
         report_id: 78,
-        r2_key: 'raw/dmarc-failure/2026-08-02/second.eml',
+        r2_key: "raw/dmarc-failure/2026-08-02/second.eml",
       },
     ];
     const allCommands: SqlCommand[] = [];
@@ -283,13 +265,12 @@ describe('failure-report retention policy', () => {
       first<T>(command: SqlCommand): Promise<T | null> {
         const reportId = command.params.at(-1);
         return Promise.resolve(
-          (targets.find((target) => target.report_id === reportId) as T) ??
-            null,
+          (targets.find((target) => target.report_id === reportId) as T) ?? null,
         );
       },
       all<T>(command: SqlCommand): Promise<readonly T[]> {
         allCommands.push(command);
-        if (command.sql.includes('FROM ingest_triage')) {
+        if (command.sql.includes("FROM ingest_triage")) {
           return Promise.resolve([]);
         }
         return Promise.resolve(targets.map((target) => target as T));
@@ -308,23 +289,23 @@ describe('failure-report retention policy', () => {
       purgeFailureReportsForDomain({
         database,
         archive,
-        tenantId: 'tenant-a',
-        policyDomain: 'example.invalid',
+        tenantId: "tenant-a",
+        policyDomain: "example.invalid",
         limit: 16,
       }),
     ).resolves.toEqual({
       purgedReportIds: [77, 78],
       hasMore: false,
     });
-    expect(allCommands[0]?.params).toEqual(['tenant-a', 'example.invalid', 17]);
+    expect(allCommands[0]?.params).toEqual(["tenant-a", "example.invalid", 17]);
 
     deleted.length = 0;
     await expect(
       expireFailureReports({
         database,
         archive,
-        tenantId: 'tenant-a',
-        now: new Date('2026-08-20T00:00:00.000Z'),
+        tenantId: "tenant-a",
+        now: new Date("2026-08-20T00:00:00.000Z"),
         retentionDays: 7,
         limit: 16,
       }),
@@ -333,26 +314,20 @@ describe('failure-report retention policy', () => {
       triageArchiveTargets: [],
       hasMore: false,
     });
-    expect(allCommands[1]?.params).toEqual([
-      'tenant-a',
-      '2026-08-13T00:00:00.000Z',
-      17,
-    ]);
+    expect(allCommands[1]?.params).toEqual(["tenant-a", "2026-08-13T00:00:00.000Z", 17]);
     expect(deleted).toHaveLength(2);
   });
 
-  it('purges already-selected domain targets without point lookups', async () => {
-    const pointLookup = vi.fn(() =>
-      Promise.reject(new Error('point lookup must not run')),
-    );
+  it("purges already-selected domain targets without point lookups", async () => {
+    const pointLookup = vi.fn(() => Promise.reject(new Error("point lookup must not run")));
     const database: FailureRetentionDatabase = {
       first: pointLookup,
       all<T>(): Promise<readonly T[]> {
         return Promise.resolve([
           {
-            tenant_id: 'tenant-a',
+            tenant_id: "tenant-a",
             report_id: 77,
-            r2_key: 'raw/dmarc-failure/2026-08-01/selected.eml',
+            r2_key: "raw/dmarc-failure/2026-08-01/selected.eml",
           } as T,
         ]);
       },
@@ -363,8 +338,8 @@ describe('failure-report retention policy', () => {
       purgeFailureReportsForDomain({
         database,
         archive: { delete: () => Promise.resolve() },
-        tenantId: 'tenant-a',
-        policyDomain: 'example.invalid',
+        tenantId: "tenant-a",
+        policyDomain: "example.invalid",
       }),
     ).resolves.toEqual({ purgedReportIds: [77], hasMore: false });
     expect(pointLookup).not.toHaveBeenCalled();
@@ -372,39 +347,39 @@ describe('failure-report retention policy', () => {
 
   it.each([
     [
-      'manual domain purge',
+      "manual domain purge",
       (database: FailureRetentionDatabase) =>
         purgeFailureReportsForDomain({
           database,
           archive: { delete: () => Promise.resolve() },
-          tenantId: 'tenant-a',
-          policyDomain: 'example.invalid',
+          tenantId: "tenant-a",
+          policyDomain: "example.invalid",
           limit: 17,
         }),
     ],
     [
-      'scheduled expiry',
+      "scheduled expiry",
       (database: FailureRetentionDatabase) =>
         expireFailureReports({
           database,
           archive: { delete: () => Promise.resolve() },
-          tenantId: 'tenant-a',
-          now: new Date('2026-08-20T00:00:00.000Z'),
+          tenantId: "tenant-a",
+          now: new Date("2026-08-20T00:00:00.000Z"),
           retentionDays: 7,
           limit: 17,
         }),
     ],
-  ])('caps %s target work per page', async (_name, run) => {
+  ])("caps %s target work per page", async (_name, run) => {
     const database: FailureRetentionDatabase = {
       first: () => Promise.resolve(null),
       all: () => Promise.resolve([]),
       batch: () => Promise.resolve(),
     };
 
-    await expect(run(database)).rejects.toThrow('1 through 16');
+    await expect(run(database)).rejects.toThrow("1 through 16");
   });
 
-  it('caps a multi-page expiry drain below the Workers subrequest ceiling', async () => {
+  it("caps a multi-page expiry drain below the Workers subrequest ceiling", async () => {
     const database: FailureRetentionDatabase = {
       first: () => Promise.resolve(null),
       all: () => Promise.resolve([]),
@@ -415,17 +390,17 @@ describe('failure-report retention policy', () => {
       drainExpiredFailureReports({
         database,
         archive: { delete: () => Promise.resolve() },
-        tenantId: 'tenant-a',
-        now: new Date('2026-08-20T00:00:00.000Z'),
+        tenantId: "tenant-a",
+        now: new Date("2026-08-20T00:00:00.000Z"),
         retentionDays: 7,
         maxBatches: 101,
       }),
-    ).rejects.toThrow('1 through 100');
+    ).rejects.toThrow("1 through 100");
   });
 
-  it('drains more than one scheduled expiry page within the work budget', async () => {
+  it("drains more than one scheduled expiry page within the work budget", async () => {
     const targets = Array.from({ length: 35 }, (_, index) => ({
-      tenant_id: 'tenant-a',
+      tenant_id: "tenant-a",
       report_id: index + 1,
       r2_key: `raw/dmarc-failure/2026-08-01/report-${String(index + 1)}.eml`,
     }));
@@ -433,25 +408,19 @@ describe('failure-report retention policy', () => {
       first<T>(command: SqlCommand): Promise<T | null> {
         const reportId = command.params.at(-1);
         return Promise.resolve(
-          (targets.find((target) => target.report_id === reportId) as T) ??
-            null,
+          (targets.find((target) => target.report_id === reportId) as T) ?? null,
         );
       },
       all<T>(command: SqlCommand): Promise<readonly T[]> {
-        if (command.sql.includes('FROM ingest_triage'))
-          return Promise.resolve([]);
+        if (command.sql.includes("FROM ingest_triage")) return Promise.resolve([]);
         const limit = command.params.at(-1);
-        if (typeof limit !== 'number') throw new Error('limit missing');
+        if (typeof limit !== "number") throw new Error("limit missing");
         return Promise.resolve(targets.slice(0, limit) as T[]);
       },
       batch(commands): Promise<void> {
-        const deletion = commands.find((command) =>
-          command.sql.includes('DELETE FROM report\n'),
-        );
+        const deletion = commands.find((command) => command.sql.includes("DELETE FROM report\n"));
         const reportId = deletion?.params[1];
-        const index = targets.findIndex(
-          (target) => target.report_id === reportId,
-        );
+        const index = targets.findIndex((target) => target.report_id === reportId);
         if (index >= 0) targets.splice(index, 1);
         return Promise.resolve();
       },
@@ -467,8 +436,8 @@ describe('failure-report retention policy', () => {
             return Promise.resolve();
           },
         },
-        tenantId: 'tenant-a',
-        now: new Date('2026-08-20T00:00:00.000Z'),
+        tenantId: "tenant-a",
+        now: new Date("2026-08-20T00:00:00.000Z"),
         retentionDays: 7,
         limit: 16,
         maxBatches: 4,

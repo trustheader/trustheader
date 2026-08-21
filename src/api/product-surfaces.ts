@@ -1,46 +1,43 @@
-import { createCheckCatalogue } from '../assessment/catalogue';
-import { assessmentRegistry } from '../assessment/index';
+import { createCheckCatalogue } from "../assessment/catalogue";
+import { assessmentRegistry } from "../assessment/index";
 import type {
   FailureReportsRepository,
   ReportBrowserQuery,
   ReportEvidenceRepository,
   ReportsFeatureRepository,
-} from '../features/reports/models';
-import { FAILURE_REPORT_PRIVACY_NOTICE } from '../storage/failure-retention';
-import { buildAlignmentBreakdown } from '../features/reports/projections';
+} from "../features/reports/models";
+import { FAILURE_REPORT_PRIVACY_NOTICE } from "../storage/failure-retention";
+import { buildAlignmentBreakdown } from "../features/reports/projections";
 import type {
   AssessmentFeatureRepository,
   ComplianceTrendResponse,
   SelectorHealthResponse,
-} from '../features/assessments/index';
+} from "../features/assessments/index";
 import {
   projectAssessmentDetail,
   projectAssessmentHistory,
   projectComplianceTrend,
   projectSelectorHealth,
   projectSelectorSnapshotEvidence,
-} from '../features/assessments/index';
-import type {
-  SourceDrilldownResult,
-  SourceDatabase,
-} from '../features/sources/repository';
+} from "../features/assessments/index";
+import type { SourceDrilldownResult, SourceDatabase } from "../features/sources/repository";
 import {
   loadSourceDrilldown,
   loadSourceDecision,
   loadSourceDecisionHistory,
   loadSourceInventory,
   loadSourceObservationPage,
-} from '../features/sources/repository';
-import type { TlsRptAnalyticsRepository } from '../features/tls/analytics-model';
+} from "../features/sources/repository";
+import type { TlsRptAnalyticsRepository } from "../features/tls/analytics-model";
 import {
   AccessConfigurationError,
   AccessTokenMissingError,
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import { parseIpv6 } from '../shared/ip';
-import { apiError, apiSuccess } from './http';
+} from "../security/access";
+import { parseIpv6 } from "../shared/ip";
+import { apiError, apiSuccess } from "./http";
 
 export interface ProductSurfaceDependencies {
   readonly accessEnvironment: AccessEnvironment;
@@ -65,14 +62,13 @@ export async function handleReportSurface(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== 'GET') return methodNotAllowed();
+  if (request.method !== "GET") return methodNotAllowed();
   if (
     request.body !== null ||
     dependencies.reportSurfaces === undefined ||
     dependencies.failureReports === undefined
   ) {
-    return dependencies.reportSurfaces === undefined ||
-      dependencies.failureReports === undefined
+    return dependencies.reportSurfaces === undefined || dependencies.failureReports === undefined
       ? configurationError()
       : invalidRequest();
   }
@@ -85,21 +81,19 @@ export async function handleReportSurface(
       query.policyDomain,
       Math.min(query.limit, 25),
     );
-    const alignmentRows =
-      await dependencies.reportSurfaces.listAlignmentObservations(
-        requiredTenantId(dependencies.tenantId),
-        query.policyDomain,
-        query.limit,
-      );
+    const alignmentRows = await dependencies.reportSurfaces.listAlignmentObservations(
+      requiredTenantId(dependencies.tenantId),
+      query.policyDomain,
+      query.limit,
+    );
     const reports = await dependencies.reportSurfaces.listReportBrowserItems(
       requiredTenantId(dependencies.tenantId),
       query,
     );
-    const triageItems =
-      await dependencies.reportSurfaces.listTriageBrowserItems(
-        requiredTenantId(dependencies.tenantId),
-        query.limit,
-      );
+    const triageItems = await dependencies.reportSurfaces.listTriageBrowserItems(
+      requiredTenantId(dependencies.tenantId),
+      query.limit,
+    );
     const failureReports = await dependencies.failureReports.listFailureReports(
       requiredTenantId(dependencies.tenantId),
       query.policyDomain,
@@ -131,7 +125,7 @@ export async function handleSourceCollection(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== 'GET') return methodNotAllowed();
+  if (request.method !== "GET") return methodNotAllowed();
   if (request.body !== null || [...new URL(request.url).searchParams].length) {
     return invalidRequest();
   }
@@ -153,7 +147,7 @@ export async function handleSourceDetail(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== 'GET') return methodNotAllowed();
+  if (request.method !== "GET") return methodNotAllowed();
   const url = new URL(request.url);
   if (request.body !== null || [...url.searchParams].length) {
     return invalidRequest();
@@ -168,7 +162,7 @@ export async function handleSourceDetail(
       sourceIp,
     );
     if (source === null) {
-      return apiError(404, 'resource-not-found', 'Source not found');
+      return apiError(404, "resource-not-found", "Source not found");
     }
     const decision = await loadSourceDecision(
       dependencies.sourceSurfaces,
@@ -193,14 +187,12 @@ export async function handleSourceObservations(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== 'GET') return methodNotAllowed();
+  if (request.method !== "GET") return methodNotAllowed();
   if (request.body !== null || dependencies.sourceSurfaces === undefined) {
-    return dependencies.sourceSurfaces === undefined
-      ? configurationError()
-      : invalidRequest();
+    return dependencies.sourceSurfaces === undefined ? configurationError() : invalidRequest();
   }
   const url = new URL(request.url);
-  const sourceIp = sourceIpFromSuffixedPath(url.pathname, '/observations');
+  const sourceIp = sourceIpFromSuffixedPath(url.pathname, "/observations");
   const page = observationPageQuery(url);
   if (sourceIp === null || page === null) return invalidRequest();
   try {
@@ -214,17 +206,14 @@ export async function handleSourceObservations(
       },
     );
     if (result === null) {
-      return apiError(404, 'resource-not-found', 'Source not found');
+      return apiError(404, "resource-not-found", "Source not found");
     }
     if (page.after !== null && result.observations.length === 0) {
       return invalidRequest();
     }
     return apiSuccess({
       observations: result.observations,
-      nextCursor:
-        result.next === null
-          ? null
-          : encodeObservationCursor(page.limit, result.next),
+      nextCursor: result.next === null ? null : encodeObservationCursor(page.limit, result.next),
     });
   } catch {
     return internalError();
@@ -237,63 +226,47 @@ export async function handleAssessmentSurface(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== 'GET') return methodNotAllowed();
+  if (request.method !== "GET") return methodNotAllowed();
   if (request.body !== null || dependencies.assessmentSurfaces === undefined) {
-    return dependencies.assessmentSurfaces === undefined
-      ? configurationError()
-      : invalidRequest();
+    return dependencies.assessmentSurfaces === undefined ? configurationError() : invalidRequest();
   }
   const query = assessmentSurfaceQuery(new URL(request.url));
   if (query === null) return invalidRequest();
   try {
     const tenantId = requiredTenantId(dependencies.tenantId);
-    const runs = await dependencies.assessmentSurfaces.listAssessmentRuns(
-      tenantId,
-      {
-        policyDomain: query.policyDomain,
-        limit: 100,
-      },
-    );
+    const runs = await dependencies.assessmentSurfaces.listAssessmentRuns(tenantId, {
+      policyDomain: query.policyDomain,
+      limit: 100,
+    });
     const selectedRunId = query.runId ?? runs[0]?.id;
     const candidateRun =
       selectedRunId === undefined
         ? null
-        : await dependencies.assessmentSurfaces.findAssessmentRun(
-            tenantId,
-            selectedRunId,
-          );
-    const run =
-      candidateRun?.policyDomain === query.policyDomain ? candidateRun : null;
+        : await dependencies.assessmentSurfaces.findAssessmentRun(tenantId, selectedRunId);
+    const run = candidateRun?.policyDomain === query.policyDomain ? candidateRun : null;
     const range = assessmentRange(
       query.policyDomain,
       query.rangeDays,
       (dependencies.now ?? (() => new Date()))(),
     );
-    const selectorRows =
-      await dependencies.assessmentSurfaces.listSelectorPassRateBuckets(
-        tenantId,
-        range,
-      );
-    const [selectorSnapshotHistory, selectorDiscoveryClaims] =
-      await Promise.all([
-        dependencies.assessmentSurfaces.listSelectorSnapshotHistory?.(
-          tenantId,
-          query.policyDomain,
-        ) ?? Promise.resolve([]),
-        dependencies.assessmentSurfaces.listSelectorDiscoveryClaims?.(
-          tenantId,
-          query.policyDomain,
-        ) ?? Promise.resolve([]),
-      ]);
+    const selectorRows = await dependencies.assessmentSurfaces.listSelectorPassRateBuckets(
+      tenantId,
+      range,
+    );
+    const [selectorSnapshotHistory, selectorDiscoveryClaims] = await Promise.all([
+      dependencies.assessmentSurfaces.listSelectorSnapshotHistory?.(tenantId, query.policyDomain) ??
+        Promise.resolve([]),
+      dependencies.assessmentSurfaces.listSelectorDiscoveryClaims?.(tenantId, query.policyDomain) ??
+        Promise.resolve([]),
+    ]);
     const selectorSnapshotEvidence = projectSelectorSnapshotEvidence(
       selectorSnapshotHistory,
       selectorDiscoveryClaims,
     );
-    const trendRows =
-      await dependencies.assessmentSurfaces.listComplianceTrendRows(
-        tenantId,
-        range,
-      );
+    const trendRows = await dependencies.assessmentSurfaces.listComplianceTrendRows(
+      tenantId,
+      range,
+    );
     const selectorHealth: SelectorHealthResponse = projectSelectorHealth(
       query.policyDomain,
       selectorRows,
@@ -308,8 +281,7 @@ export async function handleAssessmentSurface(
     );
     return apiSuccess({
       history: projectAssessmentHistory(runs),
-      detail:
-        run === null ? null : projectAssessmentDetail(run, checkCatalogue),
+      detail: run === null ? null : projectAssessmentDetail(run, checkCatalogue),
       selectorHealth,
       complianceTrend,
     });
@@ -324,18 +296,14 @@ export async function handleTlsSurface(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== 'GET') return methodNotAllowed();
+  if (request.method !== "GET") return methodNotAllowed();
   if (request.body !== null || dependencies.tlsSurfaces === undefined) {
-    return dependencies.tlsSurfaces === undefined
-      ? configurationError()
-      : invalidRequest();
+    return dependencies.tlsSurfaces === undefined ? configurationError() : invalidRequest();
   }
   const query = rangeSurfaceQuery(new URL(request.url));
   if (query === null) return invalidRequest();
   const now = (dependencies.now ?? (() => new Date()))();
-  const receivedSince = new Date(
-    now.getTime() - query.rangeDays * 86_400_000,
-  ).toISOString();
+  const receivedSince = new Date(now.getTime() - query.rangeDays * 86_400_000).toISOString();
   try {
     const analytics = await dependencies.tlsSurfaces.getDomainAnalytics(
       requiredTenantId(dependencies.tenantId),
@@ -361,35 +329,31 @@ async function authenticate(
   } catch (error) {
     if (error instanceof AccessConfigurationError) return configurationError();
     if (error instanceof AccessTokenMissingError) {
-      return apiError(
-        401,
-        'authentication-required',
-        'Authentication is required',
-      );
+      return apiError(401, "authentication-required", "Authentication is required");
     }
-    return apiError(403, 'access-denied', 'Access denied');
+    return apiError(403, "access-denied", "Access denied");
   }
 }
 
 function reportSurfaceQuery(url: URL): ReportBrowserQuery | null {
   for (const key of url.searchParams.keys()) {
     if (
-      key !== 'policyDomain' &&
-      key !== 'limit' &&
-      key !== 'reporter' &&
-      key !== 'reportType' &&
-      key !== 'periodStart' &&
-      key !== 'periodEnd'
+      key !== "policyDomain" &&
+      key !== "limit" &&
+      key !== "reporter" &&
+      key !== "reportType" &&
+      key !== "periodStart" &&
+      key !== "periodEnd"
     ) {
       return null;
     }
   }
-  const policyDomains = url.searchParams.getAll('policyDomain');
-  const limits = url.searchParams.getAll('limit');
-  const reporters = url.searchParams.getAll('reporter');
-  const reportTypes = url.searchParams.getAll('reportType');
-  const periodStarts = url.searchParams.getAll('periodStart');
-  const periodEnds = url.searchParams.getAll('periodEnd');
+  const policyDomains = url.searchParams.getAll("policyDomain");
+  const limits = url.searchParams.getAll("limit");
+  const reporters = url.searchParams.getAll("reporter");
+  const reportTypes = url.searchParams.getAll("reportType");
+  const periodStarts = url.searchParams.getAll("periodStart");
+  const periodEnds = url.searchParams.getAll("periodEnd");
   if (
     policyDomains.length !== 1 ||
     limits.length > 1 ||
@@ -400,8 +364,8 @@ function reportSurfaceQuery(url: URL): ReportBrowserQuery | null {
   ) {
     return null;
   }
-  const policyDomain = normalizedDomain(policyDomains[0] ?? '');
-  const limit = limits.length === 0 ? 100 : normalizedLimit(limits[0] ?? '');
+  const policyDomain = normalizedDomain(policyDomains[0] ?? "");
+  const limit = limits.length === 0 ? 100 : normalizedLimit(limits[0] ?? "");
   const reporter = optionalBoundedText(reporters[0], 200);
   const reportType = reportTypes[0];
   const periodStart = optionalEpoch(periodStarts[0]);
@@ -413,19 +377,17 @@ function reportSurfaceQuery(url: URL): ReportBrowserQuery | null {
     (reportType !== undefined && !isReportType(reportType)) ||
     periodStart === false ||
     periodEnd === false ||
-    (typeof periodStart === 'number' &&
-      typeof periodEnd === 'number' &&
-      periodStart > periodEnd)
+    (typeof periodStart === "number" && typeof periodEnd === "number" && periodStart > periodEnd)
   ) {
     return null;
   }
   return {
     policyDomain,
     limit,
-    ...(typeof reporter === 'string' ? { reporter } : {}),
+    ...(typeof reporter === "string" ? { reporter } : {}),
     ...(reportType === undefined ? {} : { reportType }),
-    ...(typeof periodStart === 'number' ? { periodStart } : {}),
-    ...(typeof periodEnd === 'number' ? { periodEnd } : {}),
+    ...(typeof periodStart === "number" ? { periodStart } : {}),
+    ...(typeof periodEnd === "number" ? { periodEnd } : {}),
   };
 }
 
@@ -435,9 +397,7 @@ function optionalBoundedText(
 ): string | undefined | false {
   if (value === undefined) return undefined;
   const normalized = value.trim();
-  return normalized.length > 0 && normalized.length <= maxLength
-    ? normalized
-    : false;
+  return normalized.length > 0 && normalized.length <= maxLength ? normalized : false;
 }
 
 function optionalEpoch(value: string | undefined): number | undefined | false {
@@ -447,14 +407,12 @@ function optionalEpoch(value: string | undefined): number | undefined | false {
   return Number.isSafeInteger(parsed) ? parsed : false;
 }
 
-function isReportType(
-  value: string,
-): value is NonNullable<ReportBrowserQuery['reportType']> {
+function isReportType(value: string): value is NonNullable<ReportBrowserQuery["reportType"]> {
   return (
-    value === 'dmarc-aggregate' ||
-    value === 'dmarc-failure' ||
-    value === 'tlsrpt' ||
-    value === 'unknown'
+    value === "dmarc-aggregate" ||
+    value === "dmarc-failure" ||
+    value === "tlsrpt" ||
+    value === "unknown"
   );
 }
 
@@ -464,20 +422,20 @@ function assessmentSurfaceQuery(url: URL): {
   readonly runId?: number;
 } | null {
   for (const key of url.searchParams.keys()) {
-    if (key !== 'policyDomain' && key !== 'rangeDays' && key !== 'runId') {
+    if (key !== "policyDomain" && key !== "rangeDays" && key !== "runId") {
       return null;
     }
   }
-  const policyDomains = url.searchParams.getAll('policyDomain');
-  const ranges = url.searchParams.getAll('rangeDays');
-  const runIds = url.searchParams.getAll('runId');
+  const policyDomains = url.searchParams.getAll("policyDomain");
+  const ranges = url.searchParams.getAll("rangeDays");
+  const runIds = url.searchParams.getAll("runId");
   if (policyDomains.length !== 1 || ranges.length > 1 || runIds.length > 1) {
     return null;
   }
-  const policyDomain = normalizedDomain(policyDomains[0] ?? '');
-  const rangeValue = ranges[0] ?? '30';
+  const policyDomain = normalizedDomain(policyDomains[0] ?? "");
+  const rangeValue = ranges[0] ?? "30";
   const rangeDays = Number(rangeValue);
-  const runId = runIds.length === 0 ? null : normalizedId(runIds[0] ?? '');
+  const runId = runIds.length === 0 ? null : normalizedId(runIds[0] ?? "");
   if (
     policyDomain === null ||
     !supportedRangeDays.has(rangeDays) ||
@@ -497,23 +455,19 @@ function rangeSurfaceQuery(url: URL): {
   readonly rangeDays: 7 | 30 | 90;
 } | null {
   for (const key of url.searchParams.keys()) {
-    if (key !== 'policyDomain' && key !== 'rangeDays') return null;
+    if (key !== "policyDomain" && key !== "rangeDays") return null;
   }
-  const policyDomains = url.searchParams.getAll('policyDomain');
-  const ranges = url.searchParams.getAll('rangeDays');
+  const policyDomains = url.searchParams.getAll("policyDomain");
+  const ranges = url.searchParams.getAll("rangeDays");
   if (policyDomains.length !== 1 || ranges.length > 1) return null;
-  const policyDomain = normalizedDomain(policyDomains[0] ?? '');
-  const rangeDays = Number(ranges[0] ?? '30');
+  const policyDomain = normalizedDomain(policyDomains[0] ?? "");
+  const rangeDays = Number(ranges[0] ?? "30");
   return policyDomain !== null && supportedRangeDays.has(rangeDays)
     ? { policyDomain, rangeDays: rangeDays as 7 | 30 | 90 }
     : null;
 }
 
-function assessmentRange(
-  policyDomain: string,
-  rangeDays: 7 | 30 | 90,
-  now: Date,
-) {
+function assessmentRange(policyDomain: string, rangeDays: 7 | 30 | 90, now: Date) {
   const endDate = now.toISOString().slice(0, 10);
   const endEpoch = Math.floor(Date.parse(`${endDate}T23:59:59.999Z`) / 1_000);
   return {
@@ -525,13 +479,11 @@ function assessmentRange(
 }
 
 function sourceIpFromPath(pathname: string): string | null {
-  const encoded = pathname.slice('/api/v1/sources/'.length);
-  if (encoded === '' || encoded.includes('/')) return null;
+  const encoded = pathname.slice("/api/v1/sources/".length);
+  if (encoded === "" || encoded.includes("/")) return null;
   try {
     const decoded = decodeURIComponent(encoded).trim();
-    return decoded === '' || decoded.length > 45 || !isSourceIp(decoded)
-      ? null
-      : decoded;
+    return decoded === "" || decoded.length > 45 || !isSourceIp(decoded) ? null : decoded;
   } catch {
     return null;
   }
@@ -539,19 +491,14 @@ function sourceIpFromPath(pathname: string): string | null {
 
 function isSourceIp(value: string): boolean {
   if (parseIpv6(value) !== null) return true;
-  const parts = value.split('.');
+  const parts = value.split(".");
   return (
     parts.length === 4 &&
-    parts.every(
-      (part) => /^(?:0|[1-9]\d{0,2})$/u.test(part) && Number(part) <= 255,
-    )
+    parts.every((part) => /^(?:0|[1-9]\d{0,2})$/u.test(part) && Number(part) <= 255)
   );
 }
 
-function sourceIpFromSuffixedPath(
-  pathname: string,
-  suffix: string,
-): string | null {
+function sourceIpFromSuffixedPath(pathname: string, suffix: string): string | null {
   if (!pathname.endsWith(suffix)) return null;
   return sourceIpFromPath(pathname.slice(0, -suffix.length));
 }
@@ -568,31 +515,22 @@ function observationPageQuery(url: URL): {
   readonly after: { readonly periodEnd: number; readonly rowId: number } | null;
 } | null {
   for (const key of url.searchParams.keys()) {
-    if (key !== 'limit' && key !== 'cursor') return null;
+    if (key !== "limit" && key !== "cursor") return null;
   }
-  const limits = url.searchParams.getAll('limit');
-  const cursors = url.searchParams.getAll('cursor');
+  const limits = url.searchParams.getAll("limit");
+  const cursors = url.searchParams.getAll("cursor");
   if (limits.length > 1 || cursors.length > 1) return null;
-  const cursor =
-    cursors.length === 0 ? null : decodeObservationCursor(cursors[0] ?? '');
+  const cursor = cursors.length === 0 ? null : decodeObservationCursor(cursors[0] ?? "");
   if (cursors.length === 1 && cursor === null) return null;
-  const explicitLimit =
-    limits.length === 0 ? null : normalizedLimit(limits[0] ?? '');
+  const explicitLimit = limits.length === 0 ? null : normalizedLimit(limits[0] ?? "");
   if (limits.length === 1 && explicitLimit === null) return null;
   const limit = explicitLimit ?? cursor?.limit ?? 50;
-  if (
-    cursor !== null &&
-    explicitLimit !== null &&
-    explicitLimit !== cursor.limit
-  ) {
+  if (cursor !== null && explicitLimit !== null && explicitLimit !== cursor.limit) {
     return null;
   }
   return {
     limit,
-    after:
-      cursor === null
-        ? null
-        : { periodEnd: cursor.periodEnd, rowId: cursor.rowId },
+    after: cursor === null ? null : { periodEnd: cursor.periodEnd, rowId: cursor.rowId },
   };
 }
 
@@ -601,17 +539,14 @@ function encodeObservationCursor(
   next: { readonly periodEnd: number; readonly rowId: number },
 ): string {
   const value: ObservationCursor = { version: 1, limit, ...next };
-  return btoa(JSON.stringify(value))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
+  return btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
 }
 
 function decodeObservationCursor(value: string): ObservationCursor | null {
-  if (value === '' || !/^[A-Za-z0-9_-]+$/u.test(value)) return null;
+  if (value === "" || !/^[A-Za-z0-9_-]+$/u.test(value)) return null;
   try {
-    const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
-    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const base64 = value.replaceAll("-", "+").replaceAll("_", "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
     const parsed = JSON.parse(atob(padded)) as Partial<ObservationCursor>;
     return parsed.version === 1 &&
       Number.isSafeInteger(parsed.limit) &&
@@ -629,10 +564,10 @@ function decodeObservationCursor(value: string): ObservationCursor | null {
 }
 
 function normalizedDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
   return normalized.length > 0 &&
     normalized.length <= 253 &&
-    normalized.split('.').every((label) => domainLabelPattern.test(label))
+    normalized.split(".").every((label) => domainLabelPattern.test(label))
     ? normalized
     : null;
 }
@@ -651,24 +586,24 @@ function normalizedId(value: string): number | null {
 
 function requiredTenantId(value: string): string {
   const normalized = value.trim();
-  if (normalized === '') throw new Error('tenantId is required');
+  if (normalized === "") throw new Error("tenantId is required");
   return normalized;
 }
 
 function methodNotAllowed(): Response {
-  return apiError(405, 'method-not-allowed', 'Method not allowed', {
-    allow: 'GET',
+  return apiError(405, "method-not-allowed", "Method not allowed", {
+    allow: "GET",
   });
 }
 
 function invalidRequest(): Response {
-  return apiError(400, 'invalid-request', 'Request input is invalid');
+  return apiError(400, "invalid-request", "Request input is invalid");
 }
 
 function configurationError(): Response {
-  return apiError(500, 'configuration-error', 'Internal configuration error');
+  return apiError(500, "configuration-error", "Internal configuration error");
 }
 
 function internalError(): Response {
-  return apiError(500, 'internal-error', 'Internal server error');
+  return apiError(500, "internal-error", "Internal server error");
 }

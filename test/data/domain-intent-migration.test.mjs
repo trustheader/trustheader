@@ -1,22 +1,22 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = join(import.meta.dirname, '..', '..');
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = join(import.meta.dirname, "..", "..");
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('domain intent migration 0019', () => {
-  it('adds a nullable constrained operator assertion without changing existing rows', () => {
-    const database = databaseThrough('0018_report_authenticity_shape.sql');
+describe("domain intent migration 0019", () => {
+  it("adds a nullable constrained operator assertion without changing existing rows", () => {
+    const database = databaseThrough("0018_report_authenticity_shape.sql");
     try {
       database.exec(`
         INSERT INTO monitored_domain
           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
         VALUES
-          ('default', 'existing.invalid', '2026-08-20T00:00:00Z', 'central', '${'a'.repeat(48)}', 1);
+          ('default', 'existing.invalid', '2026-08-20T00:00:00Z', 'central', '${"a".repeat(48)}', 1);
       `);
-      database.exec(readMigration('0019_domain_sending_intent.sql'));
+      database.exec(readMigration("0019_domain_sending_intent.sql"));
 
       expect(
         database
@@ -50,9 +50,9 @@ describe('domain intent migration 0019', () => {
 });
 
 function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith('.sql') && name <= lastMigration)
+    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
     .sort()) {
     database.exec(readMigration(migration));
   }
@@ -60,5 +60,5 @@ function databaseThrough(lastMigration) {
 }
 
 function readMigration(name) {
-  return readFileSync(join(migrationsDirectory, name), 'utf8');
+  return readFileSync(join(migrationsDirectory, name), "utf8");
 }

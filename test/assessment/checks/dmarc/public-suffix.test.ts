@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import type {
   VersionedR2Bucket,
   VersionedR2ObjectBody,
-} from '../../../../src/reference-data/versioned-r2';
-import { VersionedDatasetCache } from '../../../../src/reference-data/versioned-r2';
+} from "../../../../src/reference-data/versioned-r2";
+import { VersionedDatasetCache } from "../../../../src/reference-data/versioned-r2";
 import {
   buildPublicSuffixIndex,
   compareDiscoveryWithPublicSuffixIndex,
@@ -12,35 +12,29 @@ import {
   loadPublicSuffixIndex,
   refreshPublicSuffixIndex,
   type PublicSuffixIndex,
-} from '../../../../src/assessment/checks/dmarc/public-suffix';
+} from "../../../../src/assessment/checks/dmarc/public-suffix";
 
 const SAMPLE = `// Mozilla Public License 2.0\ncom\nuk\nco.uk\n*.ck\n!www.ck\n`;
 
-describe('legacy public-suffix comparison index', () => {
-  it('retains source provenance and licence in the derived index', () => {
+describe("legacy public-suffix comparison index", () => {
+  it("retains source provenance and licence in the derived index", () => {
     const encoded = new TextDecoder().decode(buildPublicSuffixIndex(SAMPLE));
 
-    expect(encoded).toContain('MPL-2.0');
-    expect(encoded).toContain(
-      'https://publicsuffix.org/list/public_suffix_list.dat',
-    );
+    expect(encoded).toContain("MPL-2.0");
+    expect(encoded).toContain("https://publicsuffix.org/list/public_suffix_list.dat");
   });
 
-  it('implements exact, wildcard, exception, and default PSL rules', () => {
+  it("implements exact, wildcard, exception, and default PSL rules", () => {
     const index = decodePublicSuffixIndex(buildPublicSuffixIndex(SAMPLE));
 
-    expect(index.organisationalDomain('mail.example.co.uk')).toBe(
-      'example.co.uk',
-    );
-    expect(index.organisationalDomain('a.b.ck')).toBe('a.b.ck');
-    expect(index.organisationalDomain('a.www.ck')).toBe('www.ck');
-    expect(index.organisationalDomain('mail.example.unknown')).toBe(
-      'example.unknown',
-    );
-    expect(index.organisationalDomain('co.uk')).toBeNull();
+    expect(index.organisationalDomain("mail.example.co.uk")).toBe("example.co.uk");
+    expect(index.organisationalDomain("a.b.ck")).toBe("a.b.ck");
+    expect(index.organisationalDomain("a.www.ck")).toBe("www.ck");
+    expect(index.organisationalDomain("mail.example.unknown")).toBe("example.unknown");
+    expect(index.organisationalDomain("co.uk")).toBeNull();
   });
 
-  it('uses the versioned R2 current object and surfaces divergence', async () => {
+  it("uses the versioned R2 current object and surfaces divergence", async () => {
     const bucket = new MemoryBucket();
     await refreshPublicSuffixIndex({
       bucket,
@@ -49,41 +43,39 @@ describe('legacy public-suffix comparison index', () => {
     });
 
     const outcome = await compareDiscoveryWithPublicSuffixIndex(
-      'division.example.co.uk',
-      'division.example.co.uk',
+      "division.example.co.uk",
+      "division.example.co.uk",
       { bucket, cache: new VersionedDatasetCache() },
     );
 
-    expect([...bucket.objects.keys()]).toEqual([
-      'public-suffix-list/current.v1.bin',
-    ]);
+    expect([...bucket.objects.keys()]).toEqual(["public-suffix-list/current.v1.bin"]);
     expect(outcome).toEqual({
-      status: 'compared',
+      status: "compared",
       comparison: {
-        treeWalkOrganisationalDomain: 'division.example.co.uk',
-        pslOrganisationalDomain: 'example.co.uk',
+        treeWalkOrganisationalDomain: "division.example.co.uk",
+        pslOrganisationalDomain: "example.co.uk",
         diverges: true,
       },
     });
   });
 
-  it('reports an unavailable comparison as skipped, never as a pass', async () => {
+  it("reports an unavailable comparison as skipped, never as a pass", async () => {
     await expect(
-      compareDiscoveryWithPublicSuffixIndex('example.test', 'example.test', {
+      compareDiscoveryWithPublicSuffixIndex("example.test", "example.test", {
         bucket: new MemoryBucket(),
         cache: new VersionedDatasetCache(),
       }),
     ).resolves.toEqual({
-      status: 'skipped',
-      reason: 'public-suffix-index-unavailable',
+      status: "skipped",
+      reason: "public-suffix-index-unavailable",
     });
   });
 
-  it('rejects truncated indexes instead of caching partial data', async () => {
+  it("rejects truncated indexes instead of caching partial data", async () => {
     const bucket = new MemoryBucket();
     bucket.objects.set(
-      'public-suffix-list/current.v1.bin',
-      new TextEncoder().encode('PSLIDX01\n1\ncom'),
+      "public-suffix-list/current.v1.bin",
+      new TextEncoder().encode("PSLIDX01\n1\ncom"),
     );
 
     await expect(
@@ -91,9 +83,7 @@ describe('legacy public-suffix comparison index', () => {
         bucket,
         cache: new VersionedDatasetCache<PublicSuffixIndex>(),
       }),
-    ).rejects.toThrow(
-      'No valid public-suffix-list dataset version is available.',
-    );
+    ).rejects.toThrow("No valid public-suffix-list dataset version is available.");
   });
 });
 

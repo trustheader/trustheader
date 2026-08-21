@@ -42,7 +42,7 @@ export function createChannelRateLimiter(
         if (current !== undefined) windows.delete(key);
         if (current === undefined && windows.size >= MAX_TRACKED_WINDOWS) {
           const oldest = windows.keys().next().value;
-          if (typeof oldest === 'string') windows.delete(oldest);
+          if (typeof oldest === "string") windows.delete(oldest);
         }
         windows.set(key, { startedAt: nowMs, count: 1 });
         return true;
@@ -61,6 +61,6 @@ function validateRateLimit(configured: ChannelRateLimit): void {
     !Number.isSafeInteger(configured.windowMs) ||
     configured.windowMs < 1
   ) {
-    throw new Error('alert channel rate limit is invalid');
+    throw new Error("alert channel rate limit is invalid");
   }
 }

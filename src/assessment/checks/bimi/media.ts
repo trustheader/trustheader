@@ -1,27 +1,27 @@
-import { SaxesParser, type SaxesAttributeNS, type SaxesTagNS } from 'saxes';
+import { SaxesParser, type SaxesAttributeNS, type SaxesTagNS } from "saxes";
 
-const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MAX_LOGO_BYTES = 32 * 1024;
 const MAX_XML_DEPTH = 64;
 const MAX_XML_ELEMENTS = 2_048;
 
 const DISALLOWED_ELEMENTS = new Set([
-  'a',
-  'animate',
-  'animateColor',
-  'animateMotion',
-  'animateTransform',
-  'audio',
-  'discard',
-  'foreignObject',
-  'handler',
-  'image',
-  'mpath',
-  'script',
-  'set',
-  'style',
-  'switch',
-  'video',
+  "a",
+  "animate",
+  "animateColor",
+  "animateMotion",
+  "animateTransform",
+  "audio",
+  "discard",
+  "foreignObject",
+  "handler",
+  "image",
+  "mpath",
+  "script",
+  "set",
+  "style",
+  "switch",
+  "video",
 ]);
 
 export interface LogoValidation {
@@ -37,33 +37,29 @@ export async function fetchAndValidateLogo(
   let response: Response;
   try {
     response = await fetcher(url.href, {
-      redirect: 'error',
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    return invalidLogo('Logo retrieval failed.', 0);
+    return invalidLogo("Logo retrieval failed.", 0);
   }
   if (!response.ok) {
-    return invalidLogo('Logo retrieval returned a non-success status.', 0);
+    return invalidLogo("Logo retrieval returned a non-success status.", 0);
   }
 
-  const mediaType = response.headers
-    .get('content-type')
-    ?.split(';', 1)[0]
-    ?.trim()
-    .toLowerCase();
-  if (mediaType !== 'image/svg+xml') {
-    return invalidLogo('Logo content type is not image/svg+xml.', 0);
+  const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mediaType !== "image/svg+xml") {
+    return invalidLogo("Logo content type is not image/svg+xml.", 0);
   }
 
   let receivedBytes: Uint8Array | null;
   try {
     receivedBytes = await readBoundedBody(response, MAX_LOGO_BYTES);
   } catch {
-    return invalidLogo('Logo response body could not be read.', 0);
+    return invalidLogo("Logo response body could not be read.", 0);
   }
   if (receivedBytes === null) {
-    return invalidLogo('Logo exceeds the 32 KiB uncompressed limit.', 0);
+    return invalidLogo("Logo exceeds the 32 KiB uncompressed limit.", 0);
   }
 
   let bytes = receivedBytes;
@@ -71,31 +67,24 @@ export async function fetchAndValidateLogo(
     try {
       const compressedBody = new Response(receivedBytes).body;
       if (compressedBody === null) {
-        return invalidLogo('Compressed logo has no body.', 0);
+        return invalidLogo("Compressed logo has no body.", 0);
       }
-      const decompressed = compressedBody.pipeThrough(
-        new DecompressionStream('gzip'),
-      );
-      const uncompressed = await readBoundedBody(
-        new Response(decompressed),
-        MAX_LOGO_BYTES,
-      );
+      const decompressed = compressedBody.pipeThrough(new DecompressionStream("gzip"));
+      const uncompressed = await readBoundedBody(new Response(decompressed), MAX_LOGO_BYTES);
       if (uncompressed === null) {
-        return invalidLogo('Logo exceeds the 32 KiB uncompressed limit.', 0);
+        return invalidLogo("Logo exceeds the 32 KiB uncompressed limit.", 0);
       }
       bytes = uncompressed;
     } catch {
-      return invalidLogo('Compressed logo is not a valid gzip stream.', 0);
+      return invalidLogo("Compressed logo is not a valid gzip stream.", 0);
     }
   }
 
   let source: string;
   try {
-    source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    return invalidLogo('Logo is not valid UTF-8.', bytes.byteLength);
+    return invalidLogo("Logo is not valid UTF-8.", bytes.byteLength);
   }
 
   const issue = validateSvgProfileSubset(source);
@@ -108,7 +97,7 @@ export async function readBoundedBody(
   response: Response,
   maximumBytes: number,
 ): Promise<Uint8Array | null> {
-  const declaredLength = response.headers.get('content-length');
+  const declaredLength = response.headers.get("content-length");
   if (
     declaredLength !== null &&
     (!/^\d+$/.test(declaredLength) || Number(declaredLength) > maximumBytes)
@@ -149,7 +138,7 @@ export async function readBoundedBody(
 
 function validateSvgProfileSubset(source: string): string | null {
   if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(source)) {
-    return 'DOCTYPE and ENTITY declarations are forbidden.';
+    return "DOCTYPE and ENTITY declarations are forbidden.";
   }
 
   let issue: string | null = null;
@@ -158,27 +147,27 @@ function validateSvgProfileSubset(source: string): string | null {
   let rootCount = 0;
   let titleDepth: number | null = null;
   let titleCount = 0;
-  let titleText = '';
+  let titleText = "";
   const parser = new SaxesParser({ xmlns: true });
 
-  parser.on('doctype', () => {
-    issue ??= 'DOCTYPE declarations are forbidden.';
+  parser.on("doctype", () => {
+    issue ??= "DOCTYPE declarations are forbidden.";
   });
-  parser.on('processinginstruction', () => {
-    issue ??= 'Processing instructions are not permitted in a BIMI logo.';
+  parser.on("processinginstruction", () => {
+    issue ??= "Processing instructions are not permitted in a BIMI logo.";
   });
-  parser.on('error', () => {
-    issue ??= 'Logo is not well-formed XML.';
+  parser.on("error", () => {
+    issue ??= "Logo is not well-formed XML.";
   });
-  parser.on('opentag', (tag: SaxesTagNS) => {
+  parser.on("opentag", (tag: SaxesTagNS) => {
     depth += 1;
     elements += 1;
     if (depth > MAX_XML_DEPTH || elements > MAX_XML_ELEMENTS) {
-      issue ??= 'Logo XML exceeds structural limits.';
+      issue ??= "Logo XML exceeds structural limits.";
       return;
     }
     if (tag.uri !== SVG_NAMESPACE) {
-      issue ??= 'Logo contains an element outside the SVG namespace.';
+      issue ??= "Logo contains an element outside the SVG namespace.";
       return;
     }
     if (DISALLOWED_ELEMENTS.has(tag.local)) {
@@ -189,15 +178,15 @@ function validateSvgProfileSubset(source: string): string | null {
     if (depth === 1) {
       rootCount += 1;
       if (
-        tag.local !== 'svg' ||
-        attributeValue(tag, 'version') !== '1.2' ||
-        attributeValue(tag, 'baseProfile') !== 'tiny-ps'
+        tag.local !== "svg" ||
+        attributeValue(tag, "version") !== "1.2" ||
+        attributeValue(tag, "baseProfile") !== "tiny-ps"
       ) {
-        issue ??= 'Root svg must declare version 1.2 and baseProfile tiny-ps.';
+        issue ??= "Root svg must declare version 1.2 and baseProfile tiny-ps.";
       }
     }
 
-    if (depth === 2 && tag.local === 'title') {
+    if (depth === 2 && tag.local === "title") {
       titleCount += 1;
       titleDepth = depth;
     }
@@ -208,18 +197,18 @@ function validateSvgProfileSubset(source: string): string | null {
       });
     }
   });
-  parser.on('text', (text) => {
+  parser.on("text", (text) => {
     if (titleDepth === depth) {
       titleText += text;
     }
   });
-  parser.on('cdata', (text) => {
+  parser.on("cdata", (text) => {
     if (titleDepth === depth) {
       titleText += text;
     }
   });
-  parser.on('closetag', (tag: SaxesTagNS) => {
-    if (titleDepth === depth && tag.local === 'title') {
+  parser.on("closetag", (tag: SaxesTagNS) => {
+    if (titleDepth === depth && tag.local === "title") {
       titleDepth = null;
     }
     depth -= 1;
@@ -228,53 +217,50 @@ function validateSvgProfileSubset(source: string): string | null {
   try {
     parser.write(source).close();
   } catch {
-    issue ??= 'Logo is not well-formed XML.';
+    issue ??= "Logo is not well-formed XML.";
   }
 
   if (rootCount === 0) {
-    return 'Logo has no SVG root element.';
+    return "Logo has no SVG root element.";
   }
   if (titleCount !== 1 || titleText.trim().length === 0) {
-    return 'Logo must contain exactly one non-empty direct title element.';
+    return "Logo must contain exactly one non-empty direct title element.";
   }
   return issue;
 }
 
 function attributeValue(tag: SaxesTagNS, localName: string): string | null {
   for (const attribute of Object.values(tag.attributes)) {
-    if (attribute.local === localName && attribute.uri === '') {
+    if (attribute.local === localName && attribute.uri === "") {
       return attribute.value;
     }
   }
   return null;
 }
 
-function validateAttribute(
-  attribute: SaxesAttributeNS,
-  reject: (message: string) => void,
-): void {
-  if (attribute.uri === 'http://www.w3.org/2000/xmlns/') {
+function validateAttribute(attribute: SaxesAttributeNS, reject: (message: string) => void): void {
+  if (attribute.uri === "http://www.w3.org/2000/xmlns/") {
     return;
   }
   const localName = attribute.local;
   const value = attribute.value.trim();
   if (/^on/i.test(localName)) {
-    reject('Event-handler attributes are not permitted in a BIMI logo.');
+    reject("Event-handler attributes are not permitted in a BIMI logo.");
   }
-  if (localName === 'href') {
-    reject('Linked resources are not permitted in a BIMI logo.');
+  if (localName === "href") {
+    reject("Linked resources are not permitted in a BIMI logo.");
   }
   if (/url\(\s*(?!#)/i.test(value) || /^(?:https?:|data:)/i.test(value)) {
-    reject('External resources are not permitted in a BIMI logo.');
+    reject("External resources are not permitted in a BIMI logo.");
   }
-  if (localName === 'externalResourcesRequired' && value !== 'false') {
-    reject('externalResourcesRequired may only be false.');
+  if (localName === "externalResourcesRequired" && value !== "false") {
+    reject("externalResourcesRequired may only be false.");
   }
-  if (localName === 'focusable' && value !== 'false') {
-    reject('focusable may only be false.');
+  if (localName === "focusable" && value !== "false") {
+    reject("focusable may only be false.");
   }
-  if (localName === 'zoomAndPan' && value !== 'disable') {
-    reject('zoomAndPan may only be disable.');
+  if (localName === "zoomAndPan" && value !== "disable") {
+    reject("zoomAndPan may only be disable.");
   }
 }
 

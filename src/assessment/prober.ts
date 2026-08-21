@@ -1,44 +1,44 @@
-import type { Finding } from '../shared/types';
+import type { Finding } from "../shared/types";
 
-export const SMTP_PROBE_CONTRACT_VERSION = 'smtp-probe.v1' as const;
+export const SMTP_PROBE_CONTRACT_VERSION = "smtp-probe.v1" as const;
 
 export const SMTP_PROBE_HTTP_CONTRACT = {
-  method: 'POST',
-  path: '/v1/smtp/probes',
-  requestContentType: 'application/json',
-  responseContentType: 'application/json',
+  method: "POST",
+  path: "/v1/smtp/probes",
+  requestContentType: "application/json",
+  responseContentType: "application/json",
   maximumRequestBytes: 32 * 1024,
 } as const;
 
 export const SMTP_PROBE_SECURITY_CONTRACT = {
   authentication: {
     required: true,
-    scheme: 'signed-request-v1',
-    failureMode: 'deny',
-    replayProtection: 'timestamp-and-nonce',
-    bodyIntegrity: 'required',
+    scheme: "signed-request-v1",
+    failureMode: "deny",
+    replayProtection: "timestamp-and-nonce",
+    bodyIntegrity: "required",
     maximumClockSkewSeconds: 60,
   },
   authorization: {
-    targetAllowlist: 'required',
-    tenantScope: 'required',
-    failureMode: 'deny',
+    targetAllowlist: "required",
+    tenantScope: "required",
+    failureMode: "deny",
   },
   abusePrevention: {
     allowedPorts: [25],
-    privateAddressTargets: 'deny',
-    linkLocalTargets: 'deny',
-    loopbackTargets: 'deny',
-    multicastTargets: 'deny',
-    unspecifiedTargets: 'deny',
-    dnsRebindingProtection: 'resolve-and-pin',
-    rateLimit: 'required-per-principal-and-target',
+    privateAddressTargets: "deny",
+    linkLocalTargets: "deny",
+    loopbackTargets: "deny",
+    multicastTargets: "deny",
+    unspecifiedTargets: "deny",
+    dnsRebindingProtection: "resolve-and-pin",
+    rateLimit: "required-per-principal-and-target",
     maximumConcurrentProbesPerPrincipal: 4,
     maximumTargetsPerRequest: 1,
     maximumProbeSeconds: 30,
-    openRelayTesting: 'forbidden',
-    arbitraryCommands: 'forbidden',
-    mailTransactions: 'forbidden',
+    openRelayTesting: "forbidden",
+    arbitraryCommands: "forbidden",
+    mailTransactions: "forbidden",
   },
 } as const;
 
@@ -96,7 +96,7 @@ export interface SmtpTlsResultV1 {
 }
 
 export interface SmtpTlsaResultV1 {
-  readonly status: 'matched' | 'not-matched' | 'not-evaluated';
+  readonly status: "matched" | "not-matched" | "not-evaluated";
   readonly dnssecValidated: boolean;
   readonly matchedRecordIndexes: readonly number[];
   readonly detail: string | null;
@@ -106,7 +106,7 @@ export interface SmtpProbeResultV1 {
   readonly version: typeof SMTP_PROBE_CONTRACT_VERSION;
   readonly requestId: string;
   readonly target: SmtpProbeTargetV1;
-  readonly status: 'completed' | 'failed';
+  readonly status: "completed" | "failed";
   readonly startedAt: string;
   readonly completedAt: string;
   readonly starttls: SmtpStarttlsResultV1;
@@ -122,10 +122,10 @@ export interface SmtpProberClient {
 export function smtpProbeUnavailableFinding(checkId: string): Finding {
   return {
     checkId,
-    status: 'skipped',
+    status: "skipped",
     observed: null,
-    expected: 'A configured external SMTP port-25 prober',
-    detail: 'Live SMTP probing is not configured; this check was not run.',
+    expected: "A configured external SMTP port-25 prober",
+    detail: "Live SMTP probing is not configured; this check was not run.",
   };
 }
 
@@ -139,32 +139,28 @@ export async function runSmtpProbeCheck(input: {
     return smtpProbeUnavailableFinding(input.checkId);
   }
   if (!isSmtpProbeRequestV1(input.request)) {
-    throw new Error('SMTP probe request does not match the frozen contract');
+    throw new Error("SMTP probe request does not match the frozen contract");
   }
   const result: unknown = await input.client.probe(input.request);
   if (!isSmtpProbeResultV1(result)) {
-    throw new Error('SMTP probe result does not match the frozen contract');
+    throw new Error("SMTP probe result does not match the frozen contract");
   }
   if (
     result.requestId !== input.request.requestId ||
     result.target.mxHost !== input.request.target.mxHost ||
     result.target.policyDomain !== input.request.target.policyDomain ||
-    result.tlsa.matchedRecordIndexes.some(
-      (index) => index >= input.request.tlsaRecords.length,
-    )
+    result.tlsa.matchedRecordIndexes.some((index) => index >= input.request.tlsaRecords.length)
   ) {
-    throw new Error('SMTP probe result does not match its request');
+    throw new Error("SMTP probe result does not match its request");
   }
   const finding = await input.evaluate(result);
   if (finding.checkId !== input.checkId) {
-    throw new Error('SMTP probe check returned a finding for another check');
+    throw new Error("SMTP probe check returned a finding for another check");
   }
   return finding;
 }
 
-export function isSmtpProbeRequestV1(
-  value: unknown,
-): value is SmtpProbeRequestV1 {
+export function isSmtpProbeRequestV1(value: unknown): value is SmtpProbeRequestV1 {
   if (!isRecord(value)) return false;
   return (
     value.version === SMTP_PROBE_CONTRACT_VERSION &&
@@ -176,15 +172,13 @@ export function isSmtpProbeRequestV1(
   );
 }
 
-export function isSmtpProbeResultV1(
-  value: unknown,
-): value is SmtpProbeResultV1 {
+export function isSmtpProbeResultV1(value: unknown): value is SmtpProbeResultV1 {
   if (!isRecord(value)) return false;
   if (
     value.version !== SMTP_PROBE_CONTRACT_VERSION ||
     !isRequestId(value.requestId) ||
     !isTarget(value.target) ||
-    (value.status !== 'completed' && value.status !== 'failed') ||
+    (value.status !== "completed" && value.status !== "failed") ||
     !isOrderedTimestamps(value.startedAt, value.completedAt) ||
     !isStarttlsResult(value.starttls) ||
     !isTlsResult(value.tls) ||
@@ -193,9 +187,9 @@ export function isSmtpProbeResultV1(
   ) {
     return false;
   }
-  if (value.status === 'completed' && value.error !== null) return false;
-  if (value.status === 'failed' && value.error === null) return false;
-  if (!value.starttls.negotiated && value.tlsa.status !== 'not-evaluated') {
+  if (value.status === "completed" && value.error !== null) return false;
+  if (value.status === "failed" && value.error === null) return false;
+  if (!value.starttls.negotiated && value.tlsa.status !== "not-evaluated") {
     return false;
   }
   if (value.starttls.negotiated) {
@@ -244,8 +238,8 @@ function isTlsaRecord(value: unknown): value is SmtpProbeTlsaRecordV1 {
 function isStarttlsResult(value: unknown): value is SmtpStarttlsResultV1 {
   return (
     isRecord(value) &&
-    typeof value.advertised === 'boolean' &&
-    typeof value.negotiated === 'boolean' &&
+    typeof value.advertised === "boolean" &&
+    typeof value.negotiated === "boolean" &&
     (value.replyCode === null || isIntegerIn(value.replyCode, 200, 599)) &&
     (value.failure === null || isFailure(value.failure)) &&
     (!value.negotiated || value.failure === null)
@@ -255,25 +249,15 @@ function isStarttlsResult(value: unknown): value is SmtpStarttlsResultV1 {
 function isTlsResult(value: unknown): value is SmtpTlsResultV1 {
   if (!isRecord(value) || !Array.isArray(value.peerCertificates)) return false;
   if (
-    !(
-      value.version === null ||
-      (typeof value.version === 'string' && value.version.length > 0)
-    ) ||
-    !(
-      value.cipher === null ||
-      (typeof value.cipher === 'string' && value.cipher.length > 0)
-    ) ||
-    !(
-      value.peerNameMatched === null ||
-      typeof value.peerNameMatched === 'boolean'
-    ) ||
+    !(value.version === null || (typeof value.version === "string" && value.version.length > 0)) ||
+    !(value.cipher === null || (typeof value.cipher === "string" && value.cipher.length > 0)) ||
+    !(value.peerNameMatched === null || typeof value.peerNameMatched === "boolean") ||
     !(value.leafExpiresAt === null || isTimestamp(value.leafExpiresAt))
   ) {
     return false;
   }
   return value.peerCertificates.every(
-    (certificate, index) =>
-      isCertificate(certificate) && certificate.position === index,
+    (certificate, index) => isCertificate(certificate) && certificate.position === index,
   );
 }
 
@@ -281,11 +265,11 @@ function isCertificate(value: unknown): value is SmtpPeerCertificateV1 {
   return (
     isRecord(value) &&
     Number.isSafeInteger(value.position) &&
-    typeof value.position === 'number' &&
+    typeof value.position === "number" &&
     value.position >= 0 &&
-    typeof value.subject === 'string' &&
-    typeof value.issuer === 'string' &&
-    typeof value.serialNumber === 'string' &&
+    typeof value.subject === "string" &&
+    typeof value.issuer === "string" &&
+    typeof value.serialNumber === "string" &&
     value.serialNumber.length > 0 &&
     isOrderedTimestamps(value.notBefore, value.notAfter) &&
     isHexOfLength(value.sha256Fingerprint, 64) &&
@@ -296,38 +280,36 @@ function isCertificate(value: unknown): value is SmtpPeerCertificateV1 {
 function isTlsaResult(value: unknown): value is SmtpTlsaResultV1 {
   if (
     !isRecord(value) ||
-    (value.status !== 'matched' &&
-      value.status !== 'not-matched' &&
-      value.status !== 'not-evaluated') ||
-    typeof value.dnssecValidated !== 'boolean' ||
+    (value.status !== "matched" &&
+      value.status !== "not-matched" &&
+      value.status !== "not-evaluated") ||
+    typeof value.dnssecValidated !== "boolean" ||
     !Array.isArray(value.matchedRecordIndexes) ||
     !value.matchedRecordIndexes.every(
-      (index) =>
-        typeof index === 'number' && Number.isSafeInteger(index) && index >= 0,
+      (index) => typeof index === "number" && Number.isSafeInteger(index) && index >= 0,
     ) ||
-    !(value.detail === null || typeof value.detail === 'string')
+    !(value.detail === null || typeof value.detail === "string")
   ) {
     return false;
   }
   return (
-    value.status !== 'matched' ||
-    (value.dnssecValidated && value.matchedRecordIndexes.length > 0)
+    value.status !== "matched" || (value.dnssecValidated && value.matchedRecordIndexes.length > 0)
   );
 }
 
 function isFailure(value: unknown): value is SmtpProbeFailureV1 {
   return (
     isRecord(value) &&
-    typeof value.code === 'string' &&
+    typeof value.code === "string" &&
     value.code.length > 0 &&
-    typeof value.detail === 'string' &&
-    typeof value.retryable === 'boolean'
+    typeof value.detail === "string" &&
+    typeof value.retryable === "boolean"
   );
 }
 
 function isHostname(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
+    typeof value === "string" &&
     value.length > 0 &&
     value.length <= 253 &&
     /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/u.test(value)
@@ -336,28 +318,22 @@ function isHostname(value: unknown): value is string {
 
 function isRequestId(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
-      value,
-    )
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)
   );
 }
 
 function isTimestamp(value: unknown): value is string {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 
 function isOrderedTimestamps(start: unknown, end: unknown): boolean {
-  return (
-    isTimestamp(start) &&
-    isTimestamp(end) &&
-    Date.parse(start) <= Date.parse(end)
-  );
+  return isTimestamp(start) && isTimestamp(end) && Date.parse(start) <= Date.parse(end);
 }
 
 function isEvenHex(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
+    typeof value === "string" &&
     value.length > 0 &&
     value.length % 2 === 0 &&
     /^[0-9a-f]+$/iu.test(value)
@@ -365,26 +341,15 @@ function isEvenHex(value: unknown): value is string {
 }
 
 function isHexOfLength(value: unknown, length: number): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length === length &&
-    /^[0-9a-f]+$/iu.test(value)
-  );
+  return typeof value === "string" && value.length === length && /^[0-9a-f]+$/iu.test(value);
 }
 
-function isIntegerIn(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-): boolean {
+function isIntegerIn(value: unknown, minimum: number, maximum: number): boolean {
   return (
-    typeof value === 'number' &&
-    Number.isSafeInteger(value) &&
-    value >= minimum &&
-    value <= maximum
+    typeof value === "number" && Number.isSafeInteger(value) && value >= minimum && value <= maximum
   );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

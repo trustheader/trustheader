@@ -1,8 +1,4 @@
-import type {
-  ParseResult,
-  ParseWarning,
-  SchemaGeneration,
-} from '../../shared/types';
+import type { ParseResult, ParseWarning, SchemaGeneration } from "../../shared/types";
 
 export type { ParseResult, ParseWarning, SchemaGeneration };
 

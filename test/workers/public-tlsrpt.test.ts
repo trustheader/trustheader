@@ -1,43 +1,40 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   TLSRPT_HTTPS_PATH,
   createTlsrptHttpHandler,
   type TlsrptHttpEnvironment,
-} from '../../src/ingest/tlsrpt-http';
-import type { ArchiveBucket } from '../../src/storage/archive';
+} from "../../src/ingest/tlsrpt-http";
+import type { ArchiveBucket } from "../../src/storage/archive";
 
-describe('public TLS report HTTPS ingestion', () => {
+describe("public TLS report HTTPS ingestion", () => {
   it.each([
-    ['application/tlsrpt+json', 'json'],
-    ['application/tlsrpt+gzip', 'gz'],
+    ["application/tlsrpt+json", "json"],
+    ["application/tlsrpt+gzip", "gz"],
   ] as const)(
-    'accepts an unauthenticated %s POST and archives before enqueueing',
+    "accepts an unauthenticated %s POST and archives before enqueueing",
     async (contentType, extension) => {
       const raw = new TextEncoder().encode('{"report-id":"synthetic"}');
       const harness = createHarness();
-      const response = await harness.handler(
-        reportRequest(raw, contentType),
-        harness.environment,
-      );
+      const response = await harness.handler(reportRequest(raw, contentType), harness.environment);
 
       const r2Key = `raw/tlsrpt/2026-08-18/01K2TLSRPT0000000000000000.${extension}`;
       expect(response.status).toBe(201);
       expect(harness.events).toEqual([
         `archive:staging/01K2TLSRPT0000000000000000.${extension}`,
         `archive:${r2Key}`,
-        'queue',
+        "queue",
       ]);
       expect(harness.objects.get(r2Key)).toEqual(raw);
       expect(harness.queued).toEqual([
         {
-          tenantId: 'default',
+          tenantId: "default",
           r2Key,
-          reportTypeHint: 'tlsrpt',
-          envelopeFrom: '',
-          envelopeTo: '',
+          reportTypeHint: "tlsrpt",
+          envelopeFrom: "",
+          envelopeTo: "",
           messageId: null,
-          receivedAt: '2026-08-18T05:06:07.000Z',
+          receivedAt: "2026-08-18T05:06:07.000Z",
           rawSize: raw.byteLength,
           sha256: await sha256(raw),
         },
@@ -45,17 +42,17 @@ describe('public TLS report HTTPS ingestion', () => {
     },
   );
 
-  it('requires injectable rate-limit admission before accepting a write', async () => {
+  it("requires injectable rate-limit admission before accepting a write", async () => {
     const harness = createHarness({ admitted: false });
     const response = await harness.handler(
-      reportRequest(new Uint8Array([0x7b, 0x7d]), 'application/tlsrpt+json'),
+      reportRequest(new Uint8Array([0x7b, 0x7d]), "application/tlsrpt+json"),
       harness.environment,
     );
 
     expect(response.status).toBe(429);
-    expect(response.headers.get('retry-after')).toBe('60');
+    expect(response.headers.get("retry-after")).toBe("60");
     expect(harness.admit).toHaveBeenCalledWith({
-      tenantId: 'default',
+      tenantId: "default",
       clientAddress: null,
     });
     expect(harness.events).toEqual([]);
@@ -63,16 +60,12 @@ describe('public TLS report HTTPS ingestion', () => {
 
   it.each([
     [null, 411],
-    ['0', 400],
-    ['65', 413],
-    ['not-a-number', 400],
-  ])('rejects invalid content length %s with %i', async (length, status) => {
+    ["0", 400],
+    ["65", 413],
+    ["not-a-number", 400],
+  ])("rejects invalid content length %s with %i", async (length, status) => {
     const harness = createHarness({ maximumRawBytes: 64 });
-    const request = reportRequest(
-      new Uint8Array([0x7b, 0x7d]),
-      'application/tlsrpt+json',
-      length,
-    );
+    const request = reportRequest(new Uint8Array([0x7b, 0x7d]), "application/tlsrpt+json", length);
 
     const response = await harness.handler(request, harness.environment);
 
@@ -80,28 +73,22 @@ describe('public TLS report HTTPS ingestion', () => {
     expect(harness.events).toEqual([]);
   });
 
-  it('rejects a streamed payload that overruns a dishonest declared size', async () => {
+  it("rejects a streamed payload that overruns a dishonest declared size", async () => {
     const harness = createHarness({ maximumRawBytes: 8 });
     const response = await harness.handler(
-      reportRequest(
-        new Uint8Array(16).fill(0x61),
-        'application/tlsrpt+json',
-        '8',
-      ),
+      reportRequest(new Uint8Array(16).fill(0x61), "application/tlsrpt+json", "8"),
       harness.environment,
     );
 
     expect(response.status).toBe(413);
     expect(harness.queued).toEqual([]);
-    expect(
-      [...harness.objects.keys()].some((key) => key.startsWith('raw/')),
-    ).toBe(false);
+    expect([...harness.objects.keys()].some((key) => key.startsWith("raw/"))).toBe(false);
   });
 
-  it('rejects unsupported media types and methods without archiving', async () => {
+  it("rejects unsupported media types and methods without archiving", async () => {
     const harness = createHarness();
     const wrongType = await harness.handler(
-      reportRequest(new Uint8Array([0x7b, 0x7d]), 'application/json'),
+      reportRequest(new Uint8Array([0x7b, 0x7d]), "application/json"),
       harness.environment,
     );
     const wrongMethod = await harness.handler(
@@ -111,14 +98,14 @@ describe('public TLS report HTTPS ingestion', () => {
 
     expect(wrongType.status).toBe(415);
     expect(wrongMethod.status).toBe(405);
-    expect(wrongMethod.headers.get('allow')).toBe('POST');
+    expect(wrongMethod.headers.get("allow")).toBe("POST");
     expect(harness.events).toEqual([]);
   });
 
-  it('refuses dashboard routes on the public handler without consulting admission', async () => {
+  it("refuses dashboard routes on the public handler without consulting admission", async () => {
     const harness = createHarness();
     const response = await harness.handler(
-      new Request('https://reports.example.invalid/api/v1/reports'),
+      new Request("https://reports.example.invalid/api/v1/reports"),
       harness.environment,
     );
 
@@ -128,12 +115,7 @@ describe('public TLS report HTTPS ingestion', () => {
   });
 });
 
-function createHarness(
-  options: {
-    admitted?: boolean;
-    maximumRawBytes?: number;
-  } = {},
-) {
+function createHarness(options: { admitted?: boolean; maximumRawBytes?: number } = {}) {
   const events: string[] = [];
   const objects = new Map<string, Uint8Array>();
   const queued: unknown[] = [];
@@ -145,9 +127,7 @@ function createHarness(
     },
     get(key) {
       const value = objects.get(key);
-      return Promise.resolve(
-        value === undefined ? null : { body: streamFrom(value) },
-      );
+      return Promise.resolve(value === undefined ? null : { body: streamFrom(value) });
     },
     delete(key) {
       objects.delete(key);
@@ -158,21 +138,20 @@ function createHarness(
     ARCHIVE: bucket,
     INGEST_QUEUE: {
       send(message) {
-        events.push('queue');
+        events.push("queue");
         queued.push(message);
         return Promise.resolve();
       },
     },
-    DEFAULT_TENANT_ID: 'default',
+    DEFAULT_TENANT_ID: "default",
   };
   const handler = createTlsrptHttpHandler({
     maximumRawBytes: options.maximumRawBytes ?? 64,
     admit,
-    now: () => new Date('2026-08-18T05:06:07.000Z'),
+    now: () => new Date("2026-08-18T05:06:07.000Z"),
     keyGenerator: ({ extension }) =>
       `raw/tlsrpt/2026-08-18/01K2TLSRPT0000000000000000.${extension}`,
-    fixedLengthStreamFactory: () =>
-      new TransformStream<Uint8Array, Uint8Array>(),
+    fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
   });
 
   return { handler, environment, events, objects, queued, admit };
@@ -183,12 +162,12 @@ function reportRequest(
   contentType: string,
   contentLength?: string | null,
 ): Request {
-  const headers = new Headers({ 'content-type': contentType });
+  const headers = new Headers({ "content-type": contentType });
   if (contentLength !== null) {
-    headers.set('content-length', contentLength ?? String(body.byteLength));
+    headers.set("content-length", contentLength ?? String(body.byteLength));
   }
   return new Request(`https://reports.example.invalid${TLSRPT_HTTPS_PATH}`, {
-    method: 'POST',
+    method: "POST",
     headers,
     body,
   });
@@ -203,9 +182,7 @@ function streamFrom(value: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-async function readStream(
-  stream: ReadableStream<Uint8Array>,
-): Promise<Uint8Array> {
+async function readStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let length = 0;
   for await (const chunk of stream) {
@@ -222,8 +199,6 @@ async function readStream(
 }
 
 async function sha256(value: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', value);
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
+  const digest = await crypto.subtle.digest("SHA-256", value);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

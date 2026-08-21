@@ -1079,10 +1079,7 @@
                   "anchorAt": { "type": "string", "format": "date-time" },
                   "enabled": { "type": "boolean", "default": true },
                   "emailChannelId": {
-                    "oneOf": [
-                      { "$ref": "#/components/schemas/AlertChannelId" },
-                      { "type": "null" }
-                    ]
+                    "oneOf": [{ "$ref": "#/components/schemas/AlertChannelId" }, { "type": "null" }]
                   }
                 },
                 "additionalProperties": false
@@ -1147,10 +1144,7 @@
                   "anchorAt": { "type": "string", "format": "date-time" },
                   "enabled": { "type": "boolean" },
                   "emailChannelId": {
-                    "oneOf": [
-                      { "$ref": "#/components/schemas/AlertChannelId" },
-                      { "type": "null" }
-                    ]
+                    "oneOf": [{ "$ref": "#/components/schemas/AlertChannelId" }, { "type": "null" }]
                   }
                 },
                 "additionalProperties": false
@@ -2046,10 +2040,7 @@
                     "type": "boolean"
                   }
                 },
-                "anyOf": [
-                  { "required": ["ingestMode"] },
-                  { "required": ["isActive"] }
-                ],
+                "anyOf": [{ "required": ["ingestMode"] }, { "required": ["isActive"] }],
                 "additionalProperties": false
               }
             }
@@ -2395,10 +2386,7 @@
             "then": {
               "properties": { "interval": { "maximum": 31 } },
               "not": {
-                "anyOf": [
-                  { "required": ["weekday"] },
-                  { "required": ["dayOfMonth"] }
-                ]
+                "anyOf": [{ "required": ["weekday"] }, { "required": ["dayOfMonth"] }]
               }
             }
           },
@@ -2450,10 +2438,7 @@
             "format": "date-time"
           },
           "emailChannelId": {
-            "oneOf": [
-              { "$ref": "#/components/schemas/AlertChannelId" },
-              { "type": "null" }
-            ]
+            "oneOf": [{ "$ref": "#/components/schemas/AlertChannelId" }, { "type": "null" }]
           }
         },
         "additionalProperties": false
@@ -2923,15 +2908,7 @@
       },
       "OverviewActivityItem": {
         "type": "object",
-        "required": [
-          "id",
-          "kind",
-          "title",
-          "detail",
-          "occurredAt",
-          "href",
-          "tone"
-        ],
+        "required": ["id", "kind", "title", "detail", "occurredAt", "href", "tone"],
         "properties": {
           "id": { "type": "string", "minLength": 1 },
           "kind": { "type": "string", "enum": ["alert", "assessment"] },
@@ -3245,12 +3222,7 @@
           },
           "lastOutcome": {
             "type": ["string", "null"],
-            "enum": [
-              "delivered",
-              "retryable-failure",
-              "permanent-failure",
-              null
-            ]
+            "enum": ["delivered", "retryable-failure", "permanent-failure", null]
           }
         },
         "additionalProperties": false
@@ -3305,10 +3277,7 @@
           "ruleType": { "type": "string", "minLength": 1 },
           "eventKey": { "type": ["string", "null"] },
           "policyDomain": {
-            "oneOf": [
-              { "$ref": "#/components/schemas/AlertPolicyDomain" },
-              { "type": "null" }
-            ]
+            "oneOf": [{ "$ref": "#/components/schemas/AlertPolicyDomain" }, { "type": "null" }]
           },
           "eventType": { "type": "string", "minLength": 1 },
           "severity": { "$ref": "#/components/schemas/AlertSeverity" },
@@ -3525,14 +3494,7 @@
       },
       "Finding": {
         "type": "object",
-        "required": [
-          "checkId",
-          "status",
-          "severity",
-          "observed",
-          "expected",
-          "detail"
-        ],
+        "required": ["checkId", "status", "severity", "observed", "expected", "detail"],
         "properties": {
           "checkId": {
             "type": "string"
@@ -3794,13 +3756,7 @@
       },
       "TlsRptTimePoint": {
         "type": "object",
-        "required": [
-          "periodStart",
-          "periodEnd",
-          "mxHost",
-          "successfulSessions",
-          "failedSessions"
-        ],
+        "required": ["periodStart", "periodEnd", "mxHost", "successfulSessions", "failedSessions"],
         "properties": {
           "periodStart": {
             "type": "integer",
@@ -3826,12 +3782,7 @@
       },
       "TlsRptFailureType": {
         "type": "object",
-        "required": [
-          "resultType",
-          "failedSessions",
-          "explanation",
-          "registered"
-        ],
+        "required": ["resultType", "failedSessions", "explanation", "registered"],
         "properties": {
           "resultType": {
             "type": "string"
@@ -3851,13 +3802,7 @@
       },
       "TlsRptFailingMxHost": {
         "type": "object",
-        "required": [
-          "rank",
-          "mxHost",
-          "failureRate",
-          "successfulSessions",
-          "failedSessions"
-        ],
+        "required": ["rank", "mxHost", "failureRate", "successfulSessions", "failedSessions"],
         "properties": {
           "rank": {
             "type": "integer",
@@ -4021,14 +3966,7 @@
       },
       "RequiredDnsRecord": {
         "type": "object",
-        "required": [
-          "kind",
-          "name",
-          "type",
-          "value",
-          "publishedBy",
-          "rationale"
-        ],
+        "required": ["kind", "name", "type", "value", "publishedBy", "rationale"],
         "properties": {
           "kind": {
             "type": "string",
@@ -4056,14 +3994,7 @@
       },
       "RecordVerification": {
         "type": "object",
-        "required": [
-          "kind",
-          "name",
-          "expected",
-          "observed",
-          "status",
-          "detail"
-        ],
+        "required": ["kind", "name", "expected", "observed", "status", "detail"],
         "properties": {
           "kind": {
             "type": "string",

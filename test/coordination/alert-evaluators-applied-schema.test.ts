@@ -1,16 +1,16 @@
-import { env } from 'cloudflare:workers';
-import { applyD1Migrations } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
 
-import { createD1ComplianceRegressionProvider } from '../../src/alerting/evaluators/compliance-regression';
-import { createD1DnsDriftProvider } from '../../src/alerting/evaluators/dns-drift';
-import { createD1FailureSpikeProvider } from '../../src/alerting/evaluators/failure-spike';
-import { createD1IngestHealthVolumeProvider } from '../../src/alerting/evaluators/ingest-health';
-import { createD1NewSenderProvider } from '../../src/alerting/evaluators/new-sender';
-import type { AlertRuleEvaluationContext } from '../../src/alerting/evaluation';
-import { createD1TriageDatabase } from '../../src/storage/triage';
+import { createD1ComplianceRegressionProvider } from "../../src/alerting/evaluators/compliance-regression";
+import { createD1DnsDriftProvider } from "../../src/alerting/evaluators/dns-drift";
+import { createD1FailureSpikeProvider } from "../../src/alerting/evaluators/failure-spike";
+import { createD1IngestHealthVolumeProvider } from "../../src/alerting/evaluators/ingest-health";
+import { createD1NewSenderProvider } from "../../src/alerting/evaluators/new-sender";
+import type { AlertRuleEvaluationContext } from "../../src/alerting/evaluation";
+import { createD1TriageDatabase } from "../../src/storage/triage";
 
-declare module 'cloudflare:test' {
+declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
     TEST_MIGRATIONS: D1Migration[];
@@ -21,19 +21,17 @@ beforeAll(async () => {
   await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
 });
 
-describe('alert evaluator providers against the applied schema', () => {
-  it('executes every mounted provider query without relying on mock SQL', async () => {
-    const tenantId = 'tenant-evaluator-schema';
-    const policyDomain = 'example.invalid';
-    const now = new Date('2026-08-19T12:00:00.000Z');
+describe("alert evaluator providers against the applied schema", () => {
+  it("executes every mounted provider query without relying on mock SQL", async () => {
+    const tenantId = "tenant-evaluator-schema";
+    const policyDomain = "example.invalid";
+    const now = new Date("2026-08-19T12:00:00.000Z");
 
     await expect(
-      createD1IngestHealthVolumeProvider(
-        createD1TriageDatabase(required(env.DB)),
-      ).measure({
+      createD1IngestHealthVolumeProvider(createD1TriageDatabase(required(env.DB))).measure({
         tenantId,
-        baselineStartsAt: '2026-08-11T12:00:00.000Z',
-        comparisonStartsAt: '2026-08-18T12:00:00.000Z',
+        baselineStartsAt: "2026-08-11T12:00:00.000Z",
+        comparisonStartsAt: "2026-08-18T12:00:00.000Z",
         endsAt: now.toISOString(),
       }),
     ).resolves.toEqual({ baselineCount: 0, comparisonCount: 0 });
@@ -45,15 +43,11 @@ describe('alert evaluator providers against the applied schema', () => {
     ).resolves.toBeNull();
 
     await expect(
-      createD1ComplianceRegressionProvider(required(env.DB)).load(
-        tenantId,
-        policyDomain,
-        {
-          baselineStartEpoch: 1_785_801_600,
-          comparisonStartEpoch: 1_787_011_200,
-          endEpoch: 1_787_097_600,
-        },
-      ),
+      createD1ComplianceRegressionProvider(required(env.DB)).load(tenantId, policyDomain, {
+        baselineStartEpoch: 1_785_801_600,
+        comparisonStartEpoch: 1_787_011_200,
+        endEpoch: 1_787_097_600,
+      }),
     ).resolves.toEqual({
       baseline: null,
       comparison: null,
@@ -64,22 +58,15 @@ describe('alert evaluator providers against the applied schema', () => {
     });
 
     await expect(
-      createD1DnsDriftProvider(required(env.DB)).loadConsecutiveSnapshots(
-        tenantId,
-        policyDomain,
-      ),
+      createD1DnsDriftProvider(required(env.DB)).loadConsecutiveSnapshots(tenantId, policyDomain),
     ).resolves.toBeNull();
 
     await expect(
-      createD1FailureSpikeProvider(required(env.DB)).load(
-        tenantId,
-        policyDomain,
-        {
-          baselineStart: new Date('2026-08-04T12:00:00.000Z'),
-          comparisonStart: new Date('2026-08-18T12:00:00.000Z'),
-          comparisonEnd: now,
-        },
-      ),
+      createD1FailureSpikeProvider(required(env.DB)).load(tenantId, policyDomain, {
+        baselineStart: new Date("2026-08-04T12:00:00.000Z"),
+        comparisonStart: new Date("2026-08-18T12:00:00.000Z"),
+        comparisonEnd: now,
+      }),
     ).resolves.toEqual({
       baseline: [],
       comparison: null,
@@ -96,9 +83,9 @@ function evaluationContext(
 ): AlertRuleEvaluationContext {
   const config = {
     configVersion: 1 as const,
-    delivery: 'immediate' as const,
-    scope: 'all' as const,
-    channelIds: ['primary'],
+    delivery: "immediate" as const,
+    scope: "all" as const,
+    channelIds: ["primary"],
     threshold: 5,
     evaluationIntervalSeconds: 3_600,
     dedupeWindowSeconds: 86_400,
@@ -114,15 +101,15 @@ function evaluationContext(
     config,
     rule: {
       ruleId: 17,
-      ruleType: 'new-sender',
+      ruleType: "new-sender",
       enabled: true,
-      severity: 'warn',
+      severity: "warn",
       config,
     },
   };
 }
 
 function required<T>(value: T | undefined): T {
-  if (value === undefined) throw new Error('required test binding is missing');
+  if (value === undefined) throw new Error("required test binding is missing");
   return value;
 }

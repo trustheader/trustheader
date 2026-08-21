@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import { runDueExportSchedules } from '../../../src/features/exports/runner';
+import { runDueExportSchedules } from "../../../src/features/exports/runner";
 import type {
   ExportArtifactStore,
   ExportRow,
@@ -9,14 +9,14 @@ import type {
   ExportSnapshot,
   ScheduledExportDataSource,
   StoredExportArtifact,
-} from '../../../src/features/exports/types';
+} from "../../../src/features/exports/types";
 
 const schedule: ExportSchedule = {
-  scheduleId: 'schedule-1',
-  tenantId: 'tenant-a',
-  scope: { kind: 'all-domains' },
-  cadence: { unit: 'day', interval: 1, atUtc: '09:00' },
-  anchorAt: '2026-08-01T09:00:00Z',
+  scheduleId: "schedule-1",
+  tenantId: "tenant-a",
+  scope: { kind: "all-domains" },
+  cadence: { unit: "day", interval: 1, atUtc: "09:00" },
+  anchorAt: "2026-08-01T09:00:00Z",
   enabled: true,
   lastCompletedPeriodEnd: null,
   emailChannelId: null,
@@ -25,11 +25,11 @@ const schedule: ExportSchedule = {
 const snapshot: ExportSnapshot = {
   scope: schedule.scope,
   period: {
-    key: '2026-08-01T09:00:00.000Z/2026-08-02T09:00:00.000Z',
-    start: '2026-08-01T09:00:00.000Z',
-    end: '2026-08-02T09:00:00.000Z',
+    key: "2026-08-01T09:00:00.000Z/2026-08-02T09:00:00.000Z",
+    start: "2026-08-01T09:00:00.000Z",
+    end: "2026-08-02T09:00:00.000Z",
   },
-  generatedAt: '2026-08-02T09:01:00.000Z',
+  generatedAt: "2026-08-02T09:01:00.000Z",
   totals: {
     messageCount: 0,
     alignedMessageCount: 0,
@@ -51,7 +51,7 @@ function source(calls: string[]): ScheduledExportDataSource {
     },
     streamExportRows(_tenantId, query) {
       calls.push(
-        `rows:${query.resource}:${query.policyDomain ?? 'all'}:${query.from ?? 'none'}:${query.to ?? 'none'}`,
+        `rows:${query.resource}:${query.policyDomain ?? "all"}:${query.from ?? "none"}:${query.to ?? "none"}`,
       );
       return Promise.resolve(emptyAsyncIterable<ExportRow>());
     },
@@ -82,7 +82,7 @@ function stores(calls: string[]): {
     },
     claimPeriod(tenantId, scheduleId, periodKey) {
       calls.push(`claim:${tenantId}:${scheduleId}:${periodKey}`);
-      return Promise.resolve({ state: 'claimed' as const });
+      return Promise.resolve({ state: "claimed" as const });
     },
     completePeriod(_tenantId, _scheduleId, periodKey, artifacts) {
       calls.push(`complete:${periodKey}:${String(artifacts.length)}`);
@@ -111,14 +111,14 @@ function stores(calls: string[]): {
   return { schedules, artifacts, stored };
 }
 
-describe('scheduled export runner', () => {
-  it('claims one due period, stores four artifacts, and completes it', async () => {
+describe("scheduled export runner", () => {
+  it("claims one due period, stores four artifacts, and completes it", async () => {
     const calls: string[] = [];
     const { schedules, artifacts, stored } = stores(calls);
 
     const result = await runDueExportSchedules({
-      tenantId: 'tenant-a',
-      now: new Date('2026-08-02T12:00:00Z'),
+      tenantId: "tenant-a",
+      now: new Date("2026-08-02T12:00:00Z"),
       schedules,
       artifacts,
       source: source(calls),
@@ -126,30 +126,19 @@ describe('scheduled export runner', () => {
 
     expect(result).toMatchObject({ inspected: 1, claimed: 1, generated: 1 });
     expect(result.failures).toEqual([]);
-    expect(stored.map(({ kind }) => kind)).toEqual([
-      'technical',
-      'stakeholder',
-      'csv',
-      'json',
-    ]);
-    expect(calls).toContain(
-      'rows:reports:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z',
-    );
-    expect(calls).toContain(
-      'rows:sources:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z',
-    );
-    expect(calls).toContain(
-      'rows:findings:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z',
-    );
-    expect(calls.some((call) => call.startsWith('complete:'))).toBe(true);
+    expect(stored.map(({ kind }) => kind)).toEqual(["technical", "stakeholder", "csv", "json"]);
+    expect(calls).toContain("rows:reports:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");
+    expect(calls).toContain("rows:sources:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");
+    expect(calls).toContain("rows:findings:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");
+    expect(calls.some((call) => call.startsWith("complete:"))).toBe(true);
   });
 
-  it('does not invoke the source when the cadence is not due', async () => {
+  it("does not invoke the source when the cadence is not due", async () => {
     const calls: string[] = [];
     const { schedules, artifacts } = stores(calls);
     const notDue = {
       ...schedule,
-      lastCompletedPeriodEnd: '2026-08-02T09:00:00.000Z',
+      lastCompletedPeriodEnd: "2026-08-02T09:00:00.000Z",
     };
     schedules.listSchedules = (tenantId) => {
       calls.push(`list:${tenantId}`);
@@ -157,48 +146,46 @@ describe('scheduled export runner', () => {
     };
 
     const result = await runDueExportSchedules({
-      tenantId: 'tenant-a',
-      now: new Date('2026-08-02T12:00:00Z'),
+      tenantId: "tenant-a",
+      now: new Date("2026-08-02T12:00:00Z"),
       schedules,
       artifacts,
       source: source(calls),
     });
 
     expect(result).toMatchObject({ inspected: 1, claimed: 0, generated: 0 });
-    expect(calls.filter((call) => call.startsWith('rows:'))).toEqual([]);
+    expect(calls.filter((call) => call.startsWith("rows:"))).toEqual([]);
   });
 
-  it('keeps a completed run completed when delivery bookkeeping fails', async () => {
+  it("keeps a completed run completed when delivery bookkeeping fails", async () => {
     const calls: string[] = [];
     const { schedules, artifacts } = stores(calls);
     schedules.listSchedules = () =>
-      Promise.resolve([{ ...schedule, emailChannelId: 'email-primary' }]);
+      Promise.resolve([{ ...schedule, emailChannelId: "email-primary" }]);
     schedules.recordDeliveryFailure = () =>
-      Promise.reject(new Error('delivery bookkeeping unavailable'));
+      Promise.reject(new Error("delivery bookkeeping unavailable"));
 
     const result = await runDueExportSchedules({
-      tenantId: 'tenant-a',
-      now: new Date('2026-08-02T12:00:00Z'),
+      tenantId: "tenant-a",
+      now: new Date("2026-08-02T12:00:00Z"),
       schedules,
       artifacts,
       source: source(calls),
       delivery: {
         deliver: () =>
           Promise.resolve({
-            outcome: 'permanent-failure',
+            outcome: "permanent-failure",
             statusCode: null,
-            detail: 'Recipient is not permitted.',
+            detail: "Recipient is not permitted.",
           }),
       },
     });
 
     expect(result.generated).toBe(1);
     expect(result.failures).toHaveLength(1);
-    expect(result.failures[0]?.detail).toContain('Recipient is not permitted.');
-    expect(result.failures[0]?.detail).toContain(
-      'delivery bookkeeping unavailable',
-    );
-    expect(calls.some((call) => call.startsWith('complete:'))).toBe(true);
-    expect(calls.some((call) => call.startsWith('fail:'))).toBe(false);
+    expect(result.failures[0]?.detail).toContain("Recipient is not permitted.");
+    expect(result.failures[0]?.detail).toContain("delivery bookkeeping unavailable");
+    expect(calls.some((call) => call.startsWith("complete:"))).toBe(true);
+    expect(calls.some((call) => call.startsWith("fail:"))).toBe(false);
   });
 });

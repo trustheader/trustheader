@@ -1,6 +1,6 @@
-import { cloudflare } from '@cloudflare/vite-plugin';
-import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { cloudflare } from "@cloudflare/vite-plugin";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
 
 export default defineConfig(({ mode }) => ({
   build: {
@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => ({
               // while every asset still returned 200 — so nothing but a browser
               // catches it. Isolating the package from app code is the win here;
               // subdividing the package is not. Do not reintroduce maxSize.
-              name: 'echarts',
+              name: "echarts",
               test: /node_modules[\\/]echarts[\\/]/,
             },
           ],
@@ -33,21 +33,21 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins:
-    mode === 'test'
+    mode === "test"
       ? []
       : [
           react(),
           cloudflare({
-            configPath: 'scripts/dev/config/app.jsonc',
+            configPath: "scripts/dev/config/app.jsonc",
             remoteBindings: false,
-            persistState: { path: '.wrangler/dx-state' },
+            persistState: { path: ".wrangler/dx-state" },
             auxiliaryWorkers: [
-              { configPath: 'scripts/dev/config/ingest.jsonc', devOnly: true },
+              { configPath: "scripts/dev/config/ingest.jsonc", devOnly: true },
               {
-                configPath: 'scripts/dev/config/processor.jsonc',
+                configPath: "scripts/dev/config/processor.jsonc",
                 devOnly: true,
               },
-              { configPath: 'scripts/dev/config/public.jsonc', devOnly: true },
+              { configPath: "scripts/dev/config/public.jsonc", devOnly: true },
             ],
           }),
         ],

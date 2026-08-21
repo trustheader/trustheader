@@ -1,22 +1,19 @@
-import type {
-  AlertEvaluationSignal,
-  AlertRuleEvaluatorV1,
-} from '../evaluation';
-import { prepareTenantScoped } from '../../data/tenant';
+import type { AlertEvaluationSignal, AlertRuleEvaluatorV1 } from "../evaluation";
+import { prepareTenantScoped } from "../../data/tenant";
 import type {
   DomainDnsSnapshot,
   DomainDnsSnapshotRecord,
   SnapshotRecordKind,
-} from '../../domains/snapshot';
+} from "../../domains/snapshot";
 
-const RULE_TYPE = 'dns-drift-policy-downgrade';
+const RULE_TYPE = "dns-drift-policy-downgrade";
 const DRIFT_RECORD_KINDS = new Set<SnapshotRecordKind>([
-  'dmarc',
-  'spf',
-  'dkim',
-  'mx',
-  'mta-sts',
-  'tls-rpt',
+  "dmarc",
+  "spf",
+  "dkim",
+  "mx",
+  "mta-sts",
+  "tls-rpt",
 ]);
 
 export interface DnsDriftComparison {
@@ -33,10 +30,7 @@ export interface DnsDriftAttributionQuery {
 }
 
 export interface DnsDriftProvider {
-  loadConsecutiveSnapshots(
-    tenantId: string,
-    domain: string,
-  ): Promise<DnsDriftComparison | null>;
+  loadConsecutiveSnapshots(tenantId: string, domain: string): Promise<DnsDriftComparison | null>;
   hasAttributedChange(input: DnsDriftAttributionQuery): Promise<boolean>;
 }
 
@@ -45,25 +39,23 @@ interface SnapshotHeaderRow {
   readonly id: string;
   readonly domain: string;
   readonly observed_at: string;
-  readonly trigger: DomainDnsSnapshot['trigger'];
+  readonly trigger: DomainDnsSnapshot["trigger"];
 }
 
 interface SnapshotRecordRow {
   readonly snapshot_id: string;
-  readonly record_kind: DomainDnsSnapshotRecord['recordKind'];
+  readonly record_kind: DomainDnsSnapshotRecord["recordKind"];
   readonly lookup_name: string;
-  readonly record_type: DomainDnsSnapshotRecord['recordType'];
+  readonly record_type: DomainDnsSnapshotRecord["recordType"];
   readonly selector_key: string;
   readonly answer_index: number;
-  readonly state: DomainDnsSnapshotRecord['state'];
+  readonly state: DomainDnsSnapshotRecord["state"];
   readonly value: string | null;
   readonly preference: number | null;
   readonly error_code: string | null;
 }
 
-export function createD1DnsDriftProvider(
-  database: D1Database,
-): DnsDriftProvider {
+export function createD1DnsDriftProvider(database: D1Database): DnsDriftProvider {
   return {
     async loadConsecutiveSnapshots(tenantId, domain) {
       const result = await prepareTenantScoped(
@@ -103,14 +95,11 @@ export function createD1DnsDriftProvider(
     async hasAttributedChange(input) {
       const previousAt = requiredTimestamp(
         input.previousObservedAt,
-        'previous snapshot observation',
+        "previous snapshot observation",
       );
-      const currentAt = requiredTimestamp(
-        input.currentObservedAt,
-        'current snapshot observation',
-      );
+      const currentAt = requiredTimestamp(input.currentObservedAt, "current snapshot observation");
       if (previousAt > currentAt) {
-        throw new Error('DNS snapshot comparison is out of order');
+        throw new Error("DNS snapshot comparison is out of order");
       }
       const row = await prepareTenantScoped(
         database,
@@ -133,25 +122,19 @@ export function createD1DnsDriftProvider(
   };
 }
 
-export function createDnsDriftEvaluator(
-  provider: DnsDriftProvider,
-): AlertRuleEvaluatorV1 {
+export function createDnsDriftEvaluator(provider: DnsDriftProvider): AlertRuleEvaluatorV1 {
   return {
     ruleType: RULE_TYPE,
     async evaluate(context) {
       if (context.policyDomain === null) {
-        throw new Error('DNS drift evaluation must be domain-scoped');
+        throw new Error("DNS drift evaluation must be domain-scoped");
       }
       const comparison = await provider.loadConsecutiveSnapshots(
         context.tenantId,
         context.policyDomain,
       );
       if (comparison === null) return null;
-      assertComparisonIdentity(
-        comparison,
-        context.tenantId,
-        context.policyDomain,
-      );
+      assertComparisonIdentity(comparison, context.tenantId, context.policyDomain);
       const changes = compareSnapshots(comparison);
       const unattributed: DnsRecordChange[] = [];
       for (const change of changes) {
@@ -171,25 +154,23 @@ export function createDnsDriftEvaluator(
 }
 
 interface ExactAnswer {
-  readonly state: 'present' | 'absent';
+  readonly state: "present" | "absent";
   readonly value: string | null;
   readonly preference: number | null;
 }
 
 interface DnsRecordChange {
-  readonly change: 'removal' | 'modification';
+  readonly change: "removal" | "modification";
   readonly recordKind: SnapshotRecordKind;
   readonly recordName: string;
-  readonly recordType: DomainDnsSnapshotRecord['recordType'];
+  readonly recordType: DomainDnsSnapshotRecord["recordType"];
   readonly selectorKey: string;
   readonly before: readonly ExactAnswer[];
   readonly after: readonly ExactAnswer[];
   readonly policyDowngrade: boolean;
 }
 
-function compareSnapshots(
-  comparison: DnsDriftComparison,
-): readonly DnsRecordChange[] {
+function compareSnapshots(comparison: DnsDriftComparison): readonly DnsRecordChange[] {
   const previous = groupedRecords(comparison.previous.records);
   const current = groupedRecords(comparison.current.records);
   const changes: DnsRecordChange[] = [];
@@ -205,18 +186,17 @@ function compareSnapshots(
     if (first === undefined) continue;
     changes.push({
       change:
-        before.some((answer) => answer.state === 'present') &&
-        after.every((answer) => answer.state === 'absent')
-          ? 'removal'
-          : 'modification',
+        before.some((answer) => answer.state === "present") &&
+        after.every((answer) => answer.state === "absent")
+          ? "removal"
+          : "modification",
       recordKind: first.recordKind,
       recordName: first.lookupName,
       recordType: first.recordType,
       selectorKey: first.selectorKey,
       before,
       after,
-      policyDowngrade:
-        first.recordKind === 'dmarc' && dmarcDowngraded(before, after),
+      policyDowngrade: first.recordKind === "dmarc" && dmarcDowngraded(before, after),
     });
   }
   return changes;
@@ -228,12 +208,9 @@ function groupedRecords(
   const grouped = new Map<string, DomainDnsSnapshotRecord[]>();
   for (const record of records) {
     if (!DRIFT_RECORD_KINDS.has(record.recordKind)) continue;
-    const key = [
-      record.recordKind,
-      record.lookupName,
-      record.recordType,
-      record.selectorKey,
-    ].join('\u0000');
+    const key = [record.recordKind, record.lookupName, record.recordType, record.selectorKey].join(
+      "\u0000",
+    );
     const group = grouped.get(key) ?? [];
     group.push(record);
     grouped.set(key, group);
@@ -242,16 +219,14 @@ function groupedRecords(
 }
 
 function hasUnresolved(records: readonly DomainDnsSnapshotRecord[]): boolean {
-  return records.some((record) => record.state === 'unresolved');
+  return records.some((record) => record.state === "unresolved");
 }
 
-function exactAnswers(
-  records: readonly DomainDnsSnapshotRecord[],
-): readonly ExactAnswer[] {
+function exactAnswers(records: readonly DomainDnsSnapshotRecord[]): readonly ExactAnswer[] {
   return records
     .map((record): ExactAnswer => {
-      if (record.state === 'unresolved') {
-        throw new Error('unresolved DNS answer cannot be compared');
+      if (record.state === "unresolved") {
+        throw new Error("unresolved DNS answer cannot be compared");
       }
       return {
         state: record.state,
@@ -259,13 +234,11 @@ function exactAnswers(
         preference: record.preference,
       };
     })
-    .sort((left, right) =>
-      answerSortKey(left).localeCompare(answerSortKey(right)),
-    );
+    .sort((left, right) => answerSortKey(left).localeCompare(answerSortKey(right)));
 }
 
 function answerSortKey(answer: ExactAnswer): string {
-  return `${answer.state}\u0000${answer.value ?? ''}\u0000${String(answer.preference ?? '')}`;
+  return `${answer.state}\u0000${answer.value ?? ""}\u0000${String(answer.preference ?? "")}`;
 }
 
 interface DmarcPosture {
@@ -274,10 +247,7 @@ interface DmarcPosture {
   readonly percentage: number;
 }
 
-function dmarcDowngraded(
-  before: readonly ExactAnswer[],
-  after: readonly ExactAnswer[],
-): boolean {
+function dmarcDowngraded(before: readonly ExactAnswer[], after: readonly ExactAnswer[]): boolean {
   const previous = dmarcPosture(before);
   const current = dmarcPosture(after);
   return (
@@ -292,12 +262,12 @@ function dmarcDowngraded(
 function dmarcPosture(answers: readonly ExactAnswer[]): DmarcPosture | null {
   const values = answers.filter(
     (answer): answer is ExactAnswer & { readonly value: string } =>
-      answer.state === 'present' && answer.value !== null,
+      answer.state === "present" && answer.value !== null,
   );
   if (values.length !== 1) return null;
   const tags = new Map<string, string>();
-  for (const part of values[0]?.value.split(';') ?? []) {
-    const separator = part.indexOf('=');
+  for (const part of values[0]?.value.split(";") ?? []) {
+    const separator = part.indexOf("=");
     if (separator < 1) continue;
     tags.set(
       part.slice(0, separator).trim().toLowerCase(),
@@ -307,11 +277,11 @@ function dmarcPosture(answers: readonly ExactAnswer[]): DmarcPosture | null {
         .toLowerCase(),
     );
   }
-  if (tags.get('v')?.toLowerCase() !== 'dmarc1') return null;
-  const policy = policyStrength(tags.get('p'));
+  if (tags.get("v")?.toLowerCase() !== "dmarc1") return null;
+  const policy = policyStrength(tags.get("p"));
   if (policy === null) return null;
-  const subdomainPolicy = policyStrength(tags.get('sp')) ?? policy;
-  const percentageText = tags.get('pct');
+  const subdomainPolicy = policyStrength(tags.get("sp")) ?? policy;
+  const percentageText = tags.get("pct");
   const percentage =
     percentageText === undefined
       ? 100
@@ -325,9 +295,9 @@ function dmarcPosture(answers: readonly ExactAnswer[]): DmarcPosture | null {
 }
 
 function policyStrength(policy: string | undefined): number | null {
-  if (policy === 'none') return 0;
-  if (policy === 'quarantine') return 1;
-  if (policy === 'reject') return 2;
+  if (policy === "none") return 0;
+  if (policy === "quarantine") return 1;
+  if (policy === "reject") return 2;
   return null;
 }
 
@@ -338,9 +308,9 @@ function driftSignal(
   const downgrade = changes.some((change) => change.policyDowngrade);
   return {
     value: changes.length,
-    eventType: downgrade ? 'dns-policy-downgrade' : 'dns-record-drift',
+    eventType: downgrade ? "dns-policy-downgrade" : "dns-record-drift",
     eventKey: `${RULE_TYPE}:${comparison.current.domain}:${comparison.current.id}`,
-    severity: downgrade ? 'critical' : 'warn',
+    severity: downgrade ? "critical" : "warn",
     detail: JSON.stringify({
       previousObservedAt: comparison.previous.observedAt,
       currentObservedAt: comparison.current.observedAt,
@@ -379,15 +349,9 @@ function snapshotFromRows(
   });
 }
 
-function assertHeaderIdentity(
-  header: SnapshotHeaderRow,
-  tenantId: string,
-  domain: string,
-): void {
+function assertHeaderIdentity(header: SnapshotHeaderRow, tenantId: string, domain: string): void {
   if (header.tenant_id !== tenantId || header.domain !== domain) {
-    throw new Error(
-      'DNS snapshot read returned a foreign tenant or domain row',
-    );
+    throw new Error("DNS snapshot read returned a foreign tenant or domain row");
   }
 }
 
@@ -398,29 +362,24 @@ function assertComparisonIdentity(
 ): void {
   for (const snapshot of [comparison.previous, comparison.current]) {
     if (snapshot.tenantId !== tenantId || snapshot.domain !== domain) {
-      throw new Error(
-        'DNS drift provider returned a foreign tenant or domain snapshot',
-      );
+      throw new Error("DNS drift provider returned a foreign tenant or domain snapshot");
     }
-    requiredTimestamp(snapshot.observedAt, 'snapshot observation');
+    requiredTimestamp(snapshot.observedAt, "snapshot observation");
   }
-  if (
-    Date.parse(comparison.previous.observedAt) >
-    Date.parse(comparison.current.observedAt)
-  ) {
-    throw new Error('DNS snapshot comparison is out of order');
+  if (Date.parse(comparison.previous.observedAt) > Date.parse(comparison.current.observedAt)) {
+    throw new Error("DNS snapshot comparison is out of order");
   }
 }
 
 function requiredDomain(domain: string): string {
   const value = domain.trim().toLowerCase();
-  if (value === '') throw new Error('DNS drift domain is required');
+  if (value === "") throw new Error("DNS drift domain is required");
   return value;
 }
 
 function requiredRecordName(recordName: string): string {
   const value = recordName.trim().toLowerCase();
-  if (value === '') throw new Error('DNS drift record name is required');
+  if (value === "") throw new Error("DNS drift record name is required");
   return value;
 }
 

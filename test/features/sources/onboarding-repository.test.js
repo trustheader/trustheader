@@ -1,70 +1,70 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import { buildRolloutAssessment } from '../../../src/features/rollout';
+import { buildRolloutAssessment } from "../../../src/features/rollout";
 import {
   applySenderOnboardingResolution,
   loadSenderOnboardingQueue,
   loadSenderInventoryForRollout,
-} from '../../../src/features/sources/onboarding-repository';
+} from "../../../src/features/sources/onboarding-repository";
 
-const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
-describe('durable sender onboarding queue', () => {
-  it('projects tenant-scoped detected evidence and visible queue age', async () => {
+describe("durable sender onboarding queue", () => {
+  it("projects tenant-scoped detected evidence and visible queue age", async () => {
     const sqlite = createDatabase();
     try {
       seedTenantSource(sqlite, {
-        tenantId: 'default',
-        sourceIp: '192.0.2.45',
-        domain: 'example.invalid',
-        firstSeen: '2026-06-01T00:00:00.000Z',
+        tenantId: "default",
+        sourceIp: "192.0.2.45",
+        domain: "example.invalid",
+        firstSeen: "2026-06-01T00:00:00.000Z",
         periodStart: 1_769_904_000,
         periodEnd: 1_772_582_400,
         messageCount: 40,
-        dkim: 'pass',
-        spf: 'fail',
+        dkim: "pass",
+        spf: "fail",
       });
       seedTenantSource(sqlite, {
-        tenantId: 'tenant-b',
-        sourceIp: '192.0.2.45',
-        domain: 'other.invalid',
-        firstSeen: '2026-07-01T00:00:00.000Z',
+        tenantId: "tenant-b",
+        sourceIp: "192.0.2.45",
+        domain: "other.invalid",
+        firstSeen: "2026-07-01T00:00:00.000Z",
         periodStart: 1_772_496_000,
         periodEnd: 1_772_582_400,
         messageCount: 999,
-        dkim: 'fail',
-        spf: 'fail',
+        dkim: "fail",
+        spf: "fail",
       });
 
       const queue = await loadSenderOnboardingQueue(
         sqliteSourceDatabase(sqlite),
-        'default',
-        '2026-08-20T00:00:00.000Z',
+        "default",
+        "2026-08-20T00:00:00.000Z",
       );
 
       expect(queue).toEqual([
         expect.objectContaining({
-          sourceIp: '192.0.2.45',
-          state: 'detected',
+          sourceIp: "192.0.2.45",
+          state: "detected",
           queueAgeDays: 80,
-          stateChangedAt: '2026-06-01T00:00:00.000Z',
+          stateChangedAt: "2026-06-01T00:00:00.000Z",
           messageCount: 40,
-          authentication: { dkim: 'pass', spf: 'fail' },
+          authentication: { dkim: "pass", spf: "fail" },
           enrichment: expect.objectContaining({
-            ptr: 'mail.example.invalid',
+            ptr: "mail.example.invalid",
             asn: 64_500,
-            networkOperator: 'Example Network',
+            networkOperator: "Example Network",
           }),
           policyDomains: [
             expect.objectContaining({
-              domain: 'example.invalid',
+              domain: "example.invalid",
               messageCount: 40,
-              authentication: 'pass',
+              authentication: "pass",
               periodsObserved: 1,
             }),
           ],
@@ -75,62 +75,54 @@ describe('durable sender onboarding queue', () => {
     }
   });
 
-  it('persists investigation and resolution, then feeds the resolution into classification', async () => {
+  it("persists investigation and resolution, then feeds the resolution into classification", async () => {
     const sqlite = createDatabase();
     try {
       seedTenantSource(sqlite, {
-        tenantId: 'default',
-        sourceIp: '192.0.2.45',
-        domain: 'example.invalid',
-        firstSeen: '2026-08-01T00:00:00.000Z',
+        tenantId: "default",
+        sourceIp: "192.0.2.45",
+        domain: "example.invalid",
+        firstSeen: "2026-08-01T00:00:00.000Z",
         periodStart: 1_754_006_400,
         periodEnd: 1_754_092_800,
         messageCount: 4,
-        dkim: 'fail',
-        spf: 'fail',
+        dkim: "fail",
+        spf: "fail",
       });
       const database = sqliteSourceDatabase(sqlite);
 
       await applySenderOnboardingResolution(database, {
-        tenantId: 'default',
-        sourceIp: '192.0.2.45',
-        resolution: { kind: 'needs-investigation' },
-        decidedAt: '2026-08-20T09:00:00.000Z',
-        decidedBy: 'service-token:test',
+        tenantId: "default",
+        sourceIp: "192.0.2.45",
+        resolution: { kind: "needs-investigation" },
+        decidedAt: "2026-08-20T09:00:00.000Z",
+        decidedBy: "service-token:test",
       });
       await expect(
-        loadSenderOnboardingQueue(
-          database,
-          'default',
-          '2026-08-20T10:00:00.000Z',
-        ),
+        loadSenderOnboardingQueue(database, "default", "2026-08-20T10:00:00.000Z"),
       ).resolves.toEqual([
         expect.objectContaining({
-          state: 'needs-investigation',
-          resolution: 'needs-investigation',
-          stateChangedAt: '2026-08-20T09:00:00.000Z',
+          state: "needs-investigation",
+          resolution: "needs-investigation",
+          stateChangedAt: "2026-08-20T09:00:00.000Z",
         }),
       ]);
 
       await applySenderOnboardingResolution(database, {
-        tenantId: 'default',
-        sourceIp: '192.0.2.45',
-        resolution: { kind: 'mark-forwarder' },
-        decidedAt: '2026-08-20T10:00:00.000Z',
-        decidedBy: 'service-token:test',
+        tenantId: "default",
+        sourceIp: "192.0.2.45",
+        resolution: { kind: "mark-forwarder" },
+        decidedAt: "2026-08-20T10:00:00.000Z",
+        decidedBy: "service-token:test",
       });
       await expect(
-        loadSenderOnboardingQueue(
-          database,
-          'default',
-          '2026-08-20T11:00:00.000Z',
-        ),
+        loadSenderOnboardingQueue(database, "default", "2026-08-20T11:00:00.000Z"),
       ).resolves.toEqual([
         expect.objectContaining({
-          state: 'resolved',
-          resolution: 'marked-forwarder',
-          classification: 'forwarder',
-          stateChangedAt: '2026-08-20T10:00:00.000Z',
+          state: "resolved",
+          resolution: "marked-forwarder",
+          classification: "forwarder",
+          stateChangedAt: "2026-08-20T10:00:00.000Z",
         }),
       ]);
 
@@ -140,11 +132,11 @@ describe('durable sender onboarding queue', () => {
            FROM source_decision
            WHERE tenant_id = ? AND source_ip = ?`,
         )
-        .get('default', '192.0.2.45');
+        .get("default", "192.0.2.45");
       expect(decision).toEqual({
-        decision: 'third-party',
+        decision: "third-party",
         tags: '["source-classification:forwarder"]',
-        forwarding_verdict: 'confirmed',
+        forwarding_verdict: "confirmed",
       });
       expect(
         sqlite
@@ -153,7 +145,7 @@ describe('durable sender onboarding queue', () => {
              FROM source_decision_history
              WHERE tenant_id = ? AND source_ip = ?`,
           )
-          .get('default', '192.0.2.45'),
+          .get("default", "192.0.2.45"),
       ).toEqual({ count: 2 });
     } finally {
       sqlite.close();
@@ -161,76 +153,66 @@ describe('durable sender onboarding queue', () => {
   });
 });
 
-describe('complete sender inventory for rollout', () => {
-  it('exports every source with conservative auth status and observation evidence', async () => {
+describe("complete sender inventory for rollout", () => {
+  it("exports every source with conservative auth status and observation evidence", async () => {
     const sqlite = createDatabase();
     try {
       for (let index = 1; index <= 101; index += 1) {
         const octet3 = Math.floor(index / 250);
         const octet4 = (index % 250) + 1;
         seedTenantSource(sqlite, {
-          tenantId: 'default',
+          tenantId: "default",
           sourceIp: `192.0.${String(octet3 + 2)}.${String(octet4)}`,
-          domain: 'example.invalid',
-          firstSeen: '2026-06-01T00:00:00.000Z',
+          domain: "example.invalid",
+          firstSeen: "2026-06-01T00:00:00.000Z",
           periodStart: 1_769_904_000,
           periodEnd: 1_772_582_400,
           messageCount: index,
-          dkim: index === 101 ? 'fail' : index === 100 ? 'temperror' : 'pass',
-          spf: index === 101 ? 'fail' : index === 100 ? 'none' : 'fail',
+          dkim: index === 101 ? "fail" : index === 100 ? "temperror" : "pass",
+          spf: index === 101 ? "fail" : index === 100 ? "none" : "fail",
           reportId: index,
           rowId: index,
         });
       }
       const database = sqliteSourceDatabase(sqlite);
       await applySenderOnboardingResolution(database, {
-        tenantId: 'default',
-        sourceIp: '192.0.2.2',
-        resolution: { kind: 'authorise', spfInclude: null },
-        decidedAt: '2026-08-20T00:00:00.000Z',
-        decidedBy: 'service-token:test',
+        tenantId: "default",
+        sourceIp: "192.0.2.2",
+        resolution: { kind: "authorise", spfInclude: null },
+        decidedAt: "2026-08-20T00:00:00.000Z",
+        decidedBy: "service-token:test",
       });
 
-      const inventory = await loadSenderInventoryForRollout(
-        database,
-        'default',
-        'example.invalid',
-      );
+      const inventory = await loadSenderInventoryForRollout(database, "default", "example.invalid");
 
       expect(inventory?.sources).toHaveLength(101);
       expect(inventory).toMatchObject({
-        domain: 'example.invalid',
-        observedSince: '2026-02-01T00:00:00.000Z',
-        observedUntil: '2026-03-04T00:00:00.000Z',
+        domain: "example.invalid",
+        observedSince: "2026-02-01T00:00:00.000Z",
+        observedUntil: "2026-03-04T00:00:00.000Z",
       });
-      expect(
-        inventory?.sources.find(({ sourceIp }) => sourceIp === '192.0.2.2'),
-      ).toMatchObject({
-        sourceIp: '192.0.2.2',
-        classification: 'authorised-sender',
-        authentication: 'pass',
+      expect(inventory?.sources.find(({ sourceIp }) => sourceIp === "192.0.2.2")).toMatchObject({
+        sourceIp: "192.0.2.2",
+        classification: "authorised-sender",
+        authentication: "pass",
         periodsObserved: 1,
       });
-      expect(
-        inventory?.sources.find(({ sourceIp }) => sourceIp === '192.0.2.102'),
-      ).toMatchObject({
-        authentication: 'fail',
+      expect(inventory?.sources.find(({ sourceIp }) => sourceIp === "192.0.2.102")).toMatchObject({
+        authentication: "fail",
       });
-      expect(
-        inventory?.sources.find(({ sourceIp }) => sourceIp === '192.0.2.101'),
-      ).toMatchObject({
-        authentication: 'unknown',
+      expect(inventory?.sources.find(({ sourceIp }) => sourceIp === "192.0.2.101")).toMatchObject({
+        authentication: "unknown",
       });
 
       const rollout = buildRolloutAssessment({
-        policyDomain: 'example.invalid',
+        policyDomain: "example.invalid",
         inventory,
         reportObservations: [],
         currentPolicy: {
-          record: 'v=DMARC1; p=none; rua=mailto:reports@example.invalid',
-          observedAt: '2026-03-04T00:00:00.000Z',
+          record: "v=DMARC1; p=none; rua=mailto:reports@example.invalid",
+          observedAt: "2026-03-04T00:00:00.000Z",
         },
-        now: '2026-03-05T00:00:00.000Z',
+        now: "2026-03-05T00:00:00.000Z",
       });
       expect(rollout.observationWindow).toMatchObject({
         observedDays: 31,
@@ -238,8 +220,8 @@ describe('complete sender inventory for rollout', () => {
       });
       expect(rollout.blockers).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ kind: 'low-frequency-sender' }),
-          expect.objectContaining({ kind: 'unauthenticated-sender' }),
+          expect.objectContaining({ kind: "low-frequency-sender" }),
+          expect.objectContaining({ kind: "unauthenticated-sender" }),
         ]),
       );
     } finally {
@@ -249,19 +231,10 @@ describe('complete sender inventory for rollout', () => {
 });
 
 function createDatabase() {
-  const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(
-    readFileSync(join(repositoryRoot, 'migrations/0001_initial.sql'), 'utf8'),
-  );
-  sqlite.exec(
-    'ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT',
-  );
-  sqlite.exec(
-    readFileSync(
-      join(repositoryRoot, 'migrations/0009_source_decisions.sql'),
-      'utf8',
-    ),
-  );
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+  sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
+  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"));
   sqlite.exec(`
     INSERT INTO tenant (tenant_id, name, created_at)
     VALUES ('tenant-b', 'Second tenant', '2026-06-01T00:00:00.000Z');
@@ -286,8 +259,8 @@ function seedTenantSource(
     messageCount,
     dkim,
     spf,
-    reportId = tenantId === 'default' ? 1 : 10_001,
-    rowId = tenantId === 'default' ? 1 : 10_001,
+    reportId = tenantId === "default" ? 1 : 10_001,
+    rowId = tenantId === "default" ? 1 : 10_001,
   },
 ) {
   sqlite
@@ -331,9 +304,7 @@ function seedTenantSource(
 function sqliteSourceDatabase(sqlite) {
   return {
     first(query) {
-      return Promise.resolve(
-        sqlite.prepare(query.sql).get(...query.params) ?? null,
-      );
+      return Promise.resolve(sqlite.prepare(query.sql).get(...query.params) ?? null);
     },
     all(query) {
       return Promise.resolve(sqlite.prepare(query.sql).all(...query.params));
@@ -343,16 +314,16 @@ function sqliteSourceDatabase(sqlite) {
       return Promise.resolve();
     },
     batch(queries) {
-      sqlite.exec('BEGIN');
+      sqlite.exec("BEGIN");
       const results = [];
       try {
         for (const query of queries) {
           const result = sqlite.prepare(query.sql).run(...query.params);
           results.push({ changes: Number(result.changes) });
         }
-        sqlite.exec('COMMIT');
+        sqlite.exec("COMMIT");
       } catch (error) {
-        sqlite.exec('ROLLBACK');
+        sqlite.exec("ROLLBACK");
         throw error;
       }
       return Promise.resolve(results);

@@ -1,12 +1,4 @@
-import {
-  Activity,
-  Clock3,
-  Network,
-  Server,
-  ShieldAlert,
-  ShieldCheck,
-  TriangleAlert,
-} from 'lucide-react';
+import { Activity, Clock3, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 
 import {
   Button,
@@ -15,26 +7,26 @@ import {
   StatCard,
   StatusPill,
   Stepper,
-} from '../../client/design-system.jsx';
+} from "../../client/design-system.jsx";
 
 const attentionPresentation = {
-  'action-needed': {
-    label: 'Action needed',
-    tone: 'ember',
+  "action-needed": {
+    label: "Action needed",
+    tone: "ember",
     Icon: ShieldAlert,
   },
-  'could-not-check': {
-    label: 'Could not check',
-    tone: 'warn',
+  "could-not-check": {
+    label: "Could not check",
+    tone: "warn",
     Icon: TriangleAlert,
   },
-  stale: { label: 'Stale', tone: 'warn', Icon: Clock3 },
-  unchecked: { label: 'Not checked', tone: 'neutral', Icon: Clock3 },
+  stale: { label: "Stale", tone: "warn", Icon: Clock3 },
+  unchecked: { label: "Not checked", tone: "neutral", Icon: Clock3 },
 };
 
 const unknownAttentionPresentation = {
-  label: 'Unknown state',
-  tone: 'neutral',
+  label: "Unknown state",
+  tone: "neutral",
   Icon: Clock3,
 };
 
@@ -46,48 +38,41 @@ export default function Overview({ overview }) {
         <p className="eyebrow">Monitoring</p>
         <h1>Overview</h1>
         <p>
-          Current stored posture and observed mail activity across{' '}
-          {overview.monitoredDomains} monitored{' '}
-          {overview.monitoredDomains === 1 ? 'domain' : 'domains'}.
+          Current stored posture and observed mail activity across {overview.monitoredDomains}{" "}
+          monitored {overview.monitoredDomains === 1 ? "domain" : "domains"}.
         </p>
       </div>
 
       <section
         aria-label="Overview statistics"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '1rem',
-          marginBottom: '1.75rem',
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+          gap: "1rem",
+          marginBottom: "1.75rem",
         }}
       >
         <StatCard label="Domains monitored" value={overview.monitoredDomains} />
-        <StatCard
-          label="Messages observed (30d)"
-          value={formatInteger(overview.messageVolume)}
-        />
+        <StatCard label="Messages observed (30d)" value={formatInteger(overview.messageVolume)} />
         <StatCard
           label="Aligned pass rate (30d)"
           value={
             overview.alignedPassRate === null
-              ? 'Unavailable'
+              ? "Unavailable"
               : `${formatPercent(overview.alignedPassRate)}%`
           }
         />
-        <StatCard
-          label="Sending sources (30d)"
-          value={formatInteger(overview.sendingSources)}
-        />
+        <StatCard label="Sending sources (30d)" value={formatInteger(overview.sendingSources)} />
       </section>
 
       <section
         aria-label="Overview activity"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-          gap: '1.5rem',
-          marginBottom: '1.75rem',
-          alignItems: 'start',
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+          gap: "1.5rem",
+          marginBottom: "1.75rem",
+          alignItems: "start",
         }}
       >
         <AttentionPanel items={overview.attention} />
@@ -106,43 +91,42 @@ export function FirstRunOverview() {
         <p className="eyebrow">First run</p>
         <h1>Start by adding a monitored domain</h1>
         <p>
-          Publishing the required DNS records is the point at which reporting
-          can begin. Until then, an empty dashboard is expected.
+          Publishing the required DNS records is the point at which reporting can begin. Until then,
+          an empty dashboard is expected.
         </p>
       </div>
 
-      <div style={{ maxWidth: '40rem', marginBottom: '1.75rem' }}>
+      <div style={{ maxWidth: "40rem", marginBottom: "1.75rem" }}>
         <Stepper steps={onboardingSteps} />
       </div>
 
-      <Panel style={{ maxWidth: '40rem', padding: '1.75rem' }}>
-        <h2 style={{ margin: '0 0 1rem' }}>Set up reporting</h2>
+      <Panel style={{ maxWidth: "40rem", padding: "1.75rem" }}>
+        <h2 style={{ margin: "0 0 1rem" }}>Set up reporting</h2>
         <ol style={onboardingListStyle}>
           <li>
-            <strong>Add a monitored domain.</strong> Choose the domain and the
-            ingest mode that fits its routing.
+            <strong>Add a monitored domain.</strong> Choose the domain and the ingest mode that fits
+            its routing.
           </li>
           <li>
-            <strong>Publish the generated DNS records.</strong> Verification
-            checks the exact records, rather than asking for confirmation.
+            <strong>Publish the generated DNS records.</strong> Verification checks the exact
+            records, rather than asking for confirmation.
           </li>
           <li>
-            <strong>Wait for reports.</strong> Receiver schedules vary, so first
-            data may take several days after verification succeeds.
+            <strong>Wait for reports.</strong> Receiver schedules vary, so first data may take
+            several days after verification succeeds.
           </li>
         </ol>
-        <div style={{ marginTop: '1.5rem' }}>
+        <div style={{ marginTop: "1.5rem" }}>
           <Button as="a" href="/domains/new">
             Add a monitored domain
           </Button>
         </div>
       </Panel>
 
-      <Panel style={{ marginTop: '1.75rem' }}>
+      <Panel style={{ marginTop: "1.75rem" }}>
         <EmptyState title="No reports yet">
-          There are no monitored domains yet. Once a domain is verified, this
-          view will clearly distinguish waiting for reports from a missing DNS
-          record that prevents delivery.
+          There are no monitored domains yet. Once a domain is verified, this view will clearly
+          distinguish waiting for reports from a missing DNS record that prevents delivery.
         </EmptyState>
       </Panel>
     </>
@@ -157,8 +141,8 @@ function AttentionPanel({ items }) {
       </h2>
       {items.length === 0 ? (
         <EmptyState title="No stored domain-health findings">
-          Every current stored snapshot is verified. This does not claim that an
-          unchecked or stale result is healthy.
+          Every current stored snapshot is verified. This does not claim that an unchecked or stale
+          result is healthy.
         </EmptyState>
       ) : (
         <ul style={listStyle}>
@@ -172,17 +156,16 @@ function AttentionPanel({ items }) {
 }
 
 function AttentionRow({ item }) {
-  const presentation =
-    attentionPresentation[item.state] ?? unknownAttentionPresentation;
+  const presentation = attentionPresentation[item.state] ?? unknownAttentionPresentation;
   const Icon = presentation.Icon;
   return (
     <li style={rowStyle}>
       <span style={iconTileStyle} aria-hidden="true">
         <Icon size={16} />
       </span>
-      <a href={item.href} style={{ minWidth: 0, flex: 1, color: 'inherit' }}>
-        <strong style={{ display: 'block' }}>{item.policyDomain}</strong>
-        <span style={{ display: 'block', color: 'var(--color-ink-faint)' }}>
+      <a href={item.href} style={{ minWidth: 0, flex: 1, color: "inherit" }}>
+        <strong style={{ display: "block" }}>{item.policyDomain}</strong>
+        <span style={{ display: "block", color: "var(--color-ink-faint)" }}>
           {attentionDetail(item)}
         </span>
       </a>
@@ -204,29 +187,24 @@ function ActivityPanel({ items }) {
       ) : (
         <ul style={listStyle}>
           {items.map((item) => {
-            const Icon = item.kind === 'assessment' ? ShieldCheck : Activity;
+            const Icon = item.kind === "assessment" ? ShieldCheck : Activity;
             return (
               <li style={rowStyle} key={item.id}>
                 <span style={iconTileStyle} aria-hidden="true">
                   <Icon size={16} />
                 </span>
-                <a
-                  href={item.href}
-                  style={{ minWidth: 0, flex: 1, color: 'inherit' }}
-                >
-                  <strong style={{ display: 'block' }}>{item.title}</strong>
+                <a href={item.href} style={{ minWidth: 0, flex: 1, color: "inherit" }}>
+                  <strong style={{ display: "block" }}>{item.title}</strong>
                   <span
                     style={{
-                      display: 'block',
-                      color: 'var(--color-ink-faint)',
+                      display: "block",
+                      color: "var(--color-ink-faint)",
                     }}
                   >
                     {item.detail}
                   </span>
                 </a>
-                <time dateTime={item.occurredAt}>
-                  {formatDate(item.occurredAt)}
-                </time>
+                <time dateTime={item.occurredAt}>{formatDate(item.occurredAt)}</time>
               </li>
             );
           })}
@@ -238,14 +216,13 @@ function ActivityPanel({ items }) {
 
 function AlignmentTrendPanel({ alignedPassRate }) {
   const rate = alignedPassRate === null ? null : formatPercent(alignedPassRate);
-  const position =
-    alignedPassRate === null ? null : clampPercent(alignedPassRate);
+  const position = alignedPassRate === null ? null : clampPercent(alignedPassRate);
 
   return (
     <Panel
       className="overview-trend-panel"
       aria-labelledby="overview-trend-heading"
-      style={{ padding: '1.5rem' }}
+      style={{ padding: "1.5rem" }}
     >
       <div style={trendHeaderStyle}>
         <div>
@@ -254,28 +231,23 @@ function AlignmentTrendPanel({ alignedPassRate }) {
           </h2>
           <p style={trendCaptionStyle}>Last 30 days · count-weighted</p>
         </div>
-        <span style={trendValueStyle}>
-          {rate === null ? 'Unavailable' : `${rate}%`}
-        </span>
+        <span style={trendValueStyle}>{rate === null ? "Unavailable" : `${rate}%`}</span>
       </div>
 
       {rate === null ? (
         <div style={trendUnavailableStyle} role="note">
-          No evaluated messages were available for the current 30-day window, so
-          an aligned pass rate cannot be calculated.
+          No evaluated messages were available for the current 30-day window, so an aligned pass
+          rate cannot be calculated.
         </div>
       ) : (
         <div
           role="img"
           aria-label={`Current aligned pass rate: ${rate}%. Historical daily series is unavailable.`}
-          style={{ marginTop: '1.25rem' }}
+          style={{ marginTop: "1.25rem" }}
         >
           <div style={trendTrackStyle}>
             <span style={{ ...trendFillStyle, width: `${position}%` }} />
-            <span
-              aria-hidden="true"
-              style={{ ...trendMarkerStyle, left: `${position}%` }}
-            />
+            <span aria-hidden="true" style={{ ...trendMarkerStyle, left: `${position}%` }} />
           </div>
           <div style={trendScaleStyle} aria-hidden="true">
             <span>0%</span>
@@ -283,8 +255,8 @@ function AlignmentTrendPanel({ alignedPassRate }) {
             <span>100%</span>
           </div>
           <p style={trendNoteStyle}>
-            Historical daily points are not included in the overview response;
-            this is a current 30-day aggregate preview.
+            Historical daily points are not included in the overview response; this is a current
+            30-day aggregate preview.
           </p>
         </div>
       )}
@@ -294,39 +266,35 @@ function AlignmentTrendPanel({ alignedPassRate }) {
           <span aria-hidden="true" style={trendLegendDotStyle} />
           <span>Aligned pass rate</span>
         </span>
-        <span>
-          {rate === null ? 'Unavailable' : `${rate}% current 30-day aggregate`}
-        </span>
+        <span>{rate === null ? "Unavailable" : `${rate}% current 30-day aggregate`}</span>
       </div>
     </Panel>
   );
 }
 
 function attentionDetail(item) {
-  if (item.state === 'unchecked') return 'No stored DNS snapshot yet.';
+  if (item.state === "unchecked") return "No stored DNS snapshot yet.";
   const counts = [];
   if (item.actionNeededCount > 0) {
     counts.push(
-      `${item.actionNeededCount} record${item.actionNeededCount === 1 ? '' : 's'} need action`,
+      `${item.actionNeededCount} record${item.actionNeededCount === 1 ? "" : "s"} need action`,
     );
   }
   if (item.uncheckedCount > 0) {
     counts.push(
-      `${item.uncheckedCount} record${item.uncheckedCount === 1 ? '' : 's'} could not be checked`,
+      `${item.uncheckedCount} record${item.uncheckedCount === 1 ? "" : "s"} could not be checked`,
     );
   }
   if (item.stale) counts.push(`Last checked ${formatDate(item.observedAt)}`);
-  return counts.length === 0
-    ? 'Stored status needs review.'
-    : counts.join(' · ');
+  return counts.length === 0 ? "Stored status needs review." : counts.join(" · ");
 }
 
 function formatInteger(value) {
-  return Number(value).toLocaleString('en-GB');
+  return Number(value).toLocaleString("en-GB");
 }
 
 function formatPercent(value) {
-  return Number(value).toLocaleString('en-GB', { maximumFractionDigits: 1 });
+  return Number(value).toLocaleString("en-GB", { maximumFractionDigits: 1 });
 }
 
 function clampPercent(value) {
@@ -334,156 +302,155 @@ function clampPercent(value) {
 }
 
 function formatDate(value) {
-  if (value === null) return 'Unavailable';
+  if (value === null) return "Unavailable";
   const date = new Date(value);
   return Number.isNaN(date.valueOf())
-    ? 'Unavailable'
-    : `${new Intl.DateTimeFormat('en-GB', {
-        dateStyle: 'short',
-        timeStyle: 'medium',
-        timeZone: 'UTC',
+    ? "Unavailable"
+    : `${new Intl.DateTimeFormat("en-GB", {
+        dateStyle: "short",
+        timeStyle: "medium",
+        timeZone: "UTC",
       }).format(date)} UTC`;
 }
 
 const panelHeadingStyle = {
-  padding: '1.1rem 1.25rem .75rem',
+  padding: "1.1rem 1.25rem .75rem",
   margin: 0,
-  fontSize: '1rem',
+  fontSize: "1rem",
 };
 
 const onboardingSteps = [
   {
-    title: 'Add domain',
-    description: 'Choose a monitored domain and its ingest mode.',
+    title: "Add domain",
+    description: "Choose a monitored domain and its ingest mode.",
   },
   {
-    title: 'Publish records',
-    description: 'Publish the exact DNS records generated for reporting.',
+    title: "Publish records",
+    description: "Publish the exact DNS records generated for reporting.",
   },
   {
-    title: 'Wait for reports',
-    description:
-      'Receiver schedules vary, so first data may take several days.',
+    title: "Wait for reports",
+    description: "Receiver schedules vary, so first data may take several days.",
   },
 ];
 
 const onboardingListStyle = {
-  display: 'grid',
-  gap: '.875rem',
-  paddingLeft: '1.25rem',
+  display: "grid",
+  gap: ".875rem",
+  paddingLeft: "1.25rem",
   margin: 0,
-  color: 'var(--color-ink-light)',
-  fontSize: '.875rem',
+  color: "var(--color-ink-light)",
+  fontSize: ".875rem",
   lineHeight: 1.6,
 };
 
-const listStyle = { listStyle: 'none', margin: 0, padding: 0 };
+const listStyle = { listStyle: "none", margin: 0, padding: 0 };
 const rowStyle = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: '.875rem',
-  padding: '.875rem 1.25rem',
-  borderTop: '1px solid var(--color-border)',
-  fontSize: '.8125rem',
+  display: "flex",
+  alignItems: "center",
+  gap: ".875rem",
+  padding: ".875rem 1.25rem",
+  borderTop: "1px solid var(--color-border)",
+  fontSize: ".8125rem",
 };
 const iconTileStyle = {
-  display: 'grid',
-  width: '2.25rem',
-  height: '2.25rem',
+  display: "grid",
+  width: "2.25rem",
+  height: "2.25rem",
   flexShrink: 0,
-  placeItems: 'center',
-  borderRadius: 'var(--radius-lg)',
-  color: 'var(--color-accent)',
-  background: 'var(--color-accent-light)',
+  placeItems: "center",
+  borderRadius: "var(--radius-lg)",
+  color: "var(--color-accent)",
+  background: "var(--color-accent-light)",
 };
 
 const trendHeaderStyle = {
-  display: 'flex',
-  alignItems: 'baseline',
-  justifyContent: 'space-between',
-  gap: '1rem',
-  flexWrap: 'wrap',
+  display: "flex",
+  alignItems: "baseline",
+  justifyContent: "space-between",
+  gap: "1rem",
+  flexWrap: "wrap",
 };
 const trendCaptionStyle = {
-  margin: '.25rem 0 0',
-  color: 'var(--color-ink-faint)',
-  fontSize: '.75rem',
+  margin: ".25rem 0 0",
+  color: "var(--color-ink-faint)",
+  fontSize: ".75rem",
 };
 const trendValueStyle = {
-  color: 'var(--color-ink)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: '1.125rem',
+  color: "var(--color-ink)",
+  fontFamily: "var(--font-mono)",
+  fontSize: "1.125rem",
   fontWeight: 600,
-  fontVariantNumeric: 'tabular-nums',
+  fontVariantNumeric: "tabular-nums",
 };
 const trendTrackStyle = {
-  position: 'relative',
-  height: '.5rem',
-  overflow: 'visible',
-  borderRadius: 'var(--radius-full)',
-  background: 'var(--color-canvas-deep)',
+  position: "relative",
+  height: ".5rem",
+  overflow: "visible",
+  borderRadius: "var(--radius-full)",
+  background: "var(--color-canvas-deep)",
 };
 const trendFillStyle = {
-  display: 'block',
-  height: '100%',
-  borderRadius: 'var(--radius-full)',
-  background: 'var(--color-accent)',
+  display: "block",
+  height: "100%",
+  borderRadius: "var(--radius-full)",
+  background: "var(--color-accent)",
 };
 const trendMarkerStyle = {
-  position: 'absolute',
-  top: '50%',
-  width: '.875rem',
-  height: '.875rem',
-  border: '2px solid var(--color-surface)',
-  borderRadius: 'var(--radius-full)',
-  background: 'var(--color-accent)',
-  boxShadow: '0 0 0 1px var(--color-accent)',
-  transform: 'translate(-50%, -50%)',
+  position: "absolute",
+  top: "50%",
+  width: ".875rem",
+  height: ".875rem",
+  border: "2px solid var(--color-surface)",
+  borderRadius: "var(--radius-full)",
+  background: "var(--color-accent)",
+  boxShadow: "0 0 0 1px var(--color-accent)",
+  transform: "translate(-50%, -50%)",
 };
 const trendScaleStyle = {
-  display: 'flex',
-  justifyContent: 'space-between',
-  gap: '.75rem',
-  marginTop: '.5rem',
-  color: 'var(--color-muted)',
-  fontSize: '.6875rem',
+  display: "flex",
+  justifyContent: "space-between",
+  gap: ".75rem",
+  marginTop: ".5rem",
+  color: "var(--color-muted)",
+  fontSize: ".6875rem",
 };
 const trendNoteStyle = {
-  margin: '.75rem 0 0',
-  color: 'var(--color-muted)',
-  fontSize: '.75rem',
+  margin: ".75rem 0 0",
+  color: "var(--color-muted)",
+  fontSize: ".75rem",
 };
 const trendUnavailableStyle = {
-  marginTop: '1.25rem',
-  padding: '1rem',
-  border: '1px dashed var(--color-border)',
-  borderRadius: 'var(--radius-lg)',
-  color: 'var(--color-muted)',
-  background: 'var(--color-canvas-deep)',
-  fontSize: '.8125rem',
+  marginTop: "1.25rem",
+  padding: "1rem",
+  border: "1px dashed var(--color-border)",
+  borderRadius: "var(--radius-lg)",
+  color: "var(--color-muted)",
+  background: "var(--color-canvas-deep)",
+  fontSize: ".8125rem",
 };
 const trendFooterStyle = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: '.75rem',
-  flexWrap: 'wrap',
-  marginTop: '.75rem',
-  paddingTop: '.75rem',
-  borderTop: '1px solid var(--color-border)',
-  color: 'var(--color-ink-faint)',
-  fontSize: '.75rem',
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: ".75rem",
+  flexWrap: "wrap",
+  marginTop: ".75rem",
+  paddingTop: ".75rem",
+  borderTop: "1px solid var(--color-border)",
+  color: "var(--color-ink-faint)",
+  fontSize: ".75rem",
 };
 const trendLegendStyle = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '.5rem',
-  color: 'var(--color-ink-light)',
+  display: "inline-flex",
+  alignItems: "center",
+  gap: ".5rem",
+  color: "var(--color-ink-light)",
 };
 const trendLegendDotStyle = {
-  width: '.5rem',
-  height: '.5rem',
+  width: ".5rem",
+  height: ".5rem",
   flexShrink: 0,
-  borderRadius: 'var(--radius-full)',
-  background: 'var(--color-accent)',
+  borderRadius: "var(--radius-full)",
+  background: "var(--color-accent)",
 };

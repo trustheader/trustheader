@@ -1,12 +1,12 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ReportsPage, {
   projectAuthenticityViewFromEvidence,
   RawDownloadLink,
   submitReportAuthenticityOverride,
-} from '../../src/client/reports.jsx';
+} from "../../src/client/reports.jsx";
 
 const emptyAlignment = {
   totalMessages: 0,
@@ -19,33 +19,33 @@ const emptyAlignment = {
 };
 
 const failureReportPrivacy = {
-  retained: 'Authentication and domain fields are retained.',
-  discarded: 'Local-parts and message content are discarded.',
-  rawArchive: 'Raw failure reports expire with derived data.',
+  retained: "Authentication and domain fields are retained.",
+  discarded: "Local-parts and message content are discarded.",
+  rawArchive: "Raw failure reports expire with derived data.",
 };
 
 afterEach(() => vi.useRealTimers());
 
-describe('TrustHeader reports screen', () => {
-  it('projects include, exclude, and clear responses into the visible authenticity state', () => {
-    const current = reportForStats('dmarc-aggregate', 2, 12).authenticity;
+describe("TrustHeader reports screen", () => {
+  it("projects include, exclude, and clear responses into the visible authenticity state", () => {
+    const current = reportForStats("dmarc-aggregate", 2, 12).authenticity;
     const baseEvidence = {
       evidenceRecorded: true,
       authenticity: {
-        envelopeFrom: 'receiver.example.invalid',
+        envelopeFrom: "receiver.example.invalid",
         spfAligned: false,
         dkimAligned: false,
-        assessedAt: '2026-08-20T00:00:00.000Z',
-        detail: 'Trusted sender authentication failed.',
+        assessedAt: "2026-08-20T00:00:00.000Z",
+        detail: "Trusted sender authentication failed.",
         provenance: null,
         confidenceScore: 20,
         flagged: true,
         excludedFromAnalyticsByDefault: true,
         reasons: [
           {
-            code: 'sender-authentication-failed',
-            signal: 'concerning',
-            detail: 'Trusted sender authentication failed.',
+            code: "sender-authentication-failed",
+            signal: "concerning",
+            detail: "Trusted sender authentication failed.",
           },
         ],
       },
@@ -55,26 +55,26 @@ describe('TrustHeader reports screen', () => {
       ...baseEvidence,
       authenticity: {
         ...baseEvidence.authenticity,
-        override: override('include', 'pending'),
+        override: override("include", "pending"),
       },
     });
     expect(included).toMatchObject({
-      label: '20 of 100',
+      label: "20 of 100",
       provenanceAvailable: false,
-      effectiveDisposition: 'include',
-      override: { decision: 'include', replayState: 'pending' },
+      effectiveDisposition: "include",
+      override: { decision: "include", replayState: "pending" },
     });
 
     const excluded = projectAuthenticityViewFromEvidence(included, {
       ...baseEvidence,
       authenticity: {
         ...baseEvidence.authenticity,
-        override: override('exclude', 'not-required'),
+        override: override("exclude", "not-required"),
       },
     });
     expect(excluded).toMatchObject({
-      effectiveDisposition: 'exclude',
-      override: { decision: 'exclude', replayState: 'not-required' },
+      effectiveDisposition: "exclude",
+      override: { decision: "exclude", replayState: "not-required" },
     });
 
     const cleared = projectAuthenticityViewFromEvidence(excluded, {
@@ -82,96 +82,77 @@ describe('TrustHeader reports screen', () => {
       authenticity: { ...baseEvidence.authenticity, override: null },
     });
     expect(cleared).toMatchObject({
-      effectiveDisposition: 'exclude',
+      effectiveDisposition: "exclude",
       override: null,
     });
   });
 
-  it('submits authenticated override decisions with an exact request shape', async () => {
+  it("submits authenticated override decisions with an exact request shape", async () => {
     const request = vi.fn(() =>
       Promise.resolve(
         new globalThis.Response(
           JSON.stringify({
-            status: 'ok',
+            status: "ok",
             data: { evidence: { reportId: 12 } },
           }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
+          { status: 200, headers: { "content-type": "application/json" } },
         ),
       ),
     );
 
     await expect(
-      submitReportAuthenticityOverride(
-        12,
-        'include',
-        'Reviewed stored evidence.',
-        request,
-      ),
+      submitReportAuthenticityOverride(12, "include", "Reviewed stored evidence.", request),
     ).resolves.toEqual({ reportId: 12 });
-    expect(request).toHaveBeenCalledWith(
-      '/api/v1/reports/12/authenticity-override',
-      {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          decision: 'include',
-          reason: 'Reviewed stored evidence.',
-        }),
-      },
-    );
+    expect(request).toHaveBeenCalledWith("/api/v1/reports/12/authenticity-override", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        decision: "include",
+        reason: "Reviewed stored evidence.",
+      }),
+    });
 
-    await submitReportAuthenticityOverride(12, 'clear', '', request);
-    expect(request).toHaveBeenLastCalledWith(
-      '/api/v1/reports/12/authenticity-override',
-      { method: 'DELETE' },
-    );
+    await submitReportAuthenticityOverride(12, "clear", "", request);
+    expect(request).toHaveBeenLastCalledWith("/api/v1/reports/12/authenticity-override", {
+      method: "DELETE",
+    });
   });
 
-  it('reports malformed override response JSON without exposing parser details', async () => {
+  it("reports malformed override response JSON without exposing parser details", async () => {
     const request = vi.fn(() =>
       Promise.resolve(
-        new globalThis.Response('{not-json', {
+        new globalThis.Response("{not-json", {
           status: 502,
-          headers: { 'content-type': 'application/json' },
+          headers: { "content-type": "application/json" },
         }),
       ),
     );
 
     await expect(
-      submitReportAuthenticityOverride(
-        12,
-        'exclude',
-        'Reviewed stored evidence.',
-        request,
-      ),
-    ).rejects.toThrow('The authenticity override response was invalid (502).');
+      submitReportAuthenticityOverride(12, "exclude", "Reviewed stored evidence.", request),
+    ).rejects.toThrow("The authenticity override response was invalid (502).");
   });
 
-  it('rejects a successful override envelope with null evidence', async () => {
+  it("rejects a successful override envelope with null evidence", async () => {
     const request = vi.fn(() =>
       Promise.resolve(
-        new globalThis.Response(
-          JSON.stringify({ status: 'ok', data: { evidence: null } }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
+        new globalThis.Response(JSON.stringify({ status: "ok", data: { evidence: null } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
       ),
     );
 
     await expect(
-      submitReportAuthenticityOverride(
-        12,
-        'include',
-        'Reviewed stored evidence.',
-        request,
-      ),
-    ).rejects.toThrow('authenticity override request failed with 200');
+      submitReportAuthenticityOverride(12, "include", "Reviewed stored evidence.", request),
+    ).rejects.toThrow("authenticity override request failed with 200");
   });
 
-  it('renders the TrustHeader header, live stats, named tabs, and queued import acceptance', () => {
+  it("renders the TrustHeader header, live stats, named tabs, and queued import acceptance", () => {
     const markup = renderToStaticMarkup(
       createElement(ReportsPage, {
-        policyDomain: 'example.com',
-        filters: { policyDomain: 'example.com' },
+        policyDomain: "example.com",
+        filters: { policyDomain: "example.com" },
         reports: [],
         failureReports: [],
         failureReportPrivacy,
@@ -180,16 +161,15 @@ describe('TrustHeader reports screen', () => {
         alignment: emptyAlignment,
         importOutcomes: [
           {
-            id: 'one',
-            fileName: 'report.xml',
-            state: 'complete',
+            id: "one",
+            fileName: "report.xml",
+            state: "complete",
             outcome: {
-              source: 'operator-upload',
-              objectKey:
-                'raw/dmarc-aggregate/2026-08-19/01K00000000000000000000000.xml',
-              detectedFormat: 'dmarc-aggregate',
+              source: "operator-upload",
+              objectKey: "raw/dmarc-aggregate/2026-08-19/01K00000000000000000000000.xml",
+              detectedFormat: "dmarc-aggregate",
               rawSize: 42,
-              sha256: 'a'.repeat(64),
+              sha256: "a".repeat(64),
               queued: true,
               rejectedReason: null,
             },
@@ -200,20 +180,20 @@ describe('TrustHeader reports screen', () => {
       }),
     );
 
-    expect(markup).toContain('<h1>Reports</h1>');
+    expect(markup).toContain("<h1>Reports</h1>");
     expect(markup).toContain(
-      'Ingested reports, count-weighted alignment, and anything still waiting on triage, for example.com.',
+      "Ingested reports, count-weighted alignment, and anything still waiting on triage, for example.com.",
     );
-    expect(markup).toContain('Reports shown');
-    expect(markup).toContain('Records processed');
-    expect(markup).toContain('Unresolved payloads');
-    expect(markup).toContain('Failure reports shown');
+    expect(markup).toContain("Reports shown");
+    expect(markup).toContain("Records processed");
+    expect(markup).toContain("Unresolved payloads");
+    expect(markup).toContain("Failure reports shown");
     expect(markup).toContain('role="tablist"');
-    expect(markup).toContain('Ingested reports');
-    expect(markup).toContain('Alignment &amp; volume');
-    expect(markup).toContain('Needs triage');
-    expect(markup).toContain('Queued for parsing');
-    expect(markup).not.toContain('Successfully parsed');
+    expect(markup).toContain("Ingested reports");
+    expect(markup).toContain("Alignment &amp; volume");
+    expect(markup).toContain("Needs triage");
+    expect(markup).toContain("Queued for parsing");
+    expect(markup).not.toContain("Successfully parsed");
     expect(markup).toContain('id="reports-panel"');
     expect(markup).toContain('aria-labelledby="reports-tab"');
     expect(markup).toContain('data-panel="report-import"');
@@ -221,15 +201,12 @@ describe('TrustHeader reports screen', () => {
     expect(markup).toContain('data-panel="triage-items"');
   });
 
-  it('derives every stat from the supplied report and triage data', () => {
+  it("derives every stat from the supplied report and triage data", () => {
     const markup = renderToStaticMarkup(
       createElement(ReportsPage, {
-        policyDomain: 'example.com',
-        filters: { policyDomain: 'example.com' },
-        reports: [
-          reportForStats('dmarc-aggregate', 12, 1),
-          reportForStats('dmarc-failure', 3, 2),
-        ],
+        policyDomain: "example.com",
+        filters: { policyDomain: "example.com" },
+        reports: [reportForStats("dmarc-aggregate", 12, 1), reportForStats("dmarc-failure", 3, 2)],
         failureReports: [failureReportForStats()],
         failureReportPrivacy,
         triageItems: [{ id: 1 }, { id: 2 }],
@@ -248,24 +225,24 @@ describe('TrustHeader reports screen', () => {
     expect(markup.match(/class="stat-card-value">2<\/p>/gu)).toHaveLength(2);
     expect(markup).toContain('class="stat-card-value">15</p>');
     expect(markup).toContain('class="stat-card-value">1</p>');
-    expect(markup).not.toContain('187');
-    expect(markup).not.toContain('28,109');
+    expect(markup).not.toContain("187");
+    expect(markup).not.toContain("28,109");
   });
 
-  it('counts every report in the visible filtered page', () => {
+  it("counts every report in the visible filtered page", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-08-20T12:00:00.000Z'));
+    vi.setSystemTime(new Date("2026-08-20T12:00:00.000Z"));
     const markup = renderToStaticMarkup(
       createElement(ReportsPage, {
-        policyDomain: 'example.com',
-        filters: { policyDomain: 'example.com' },
+        policyDomain: "example.com",
+        filters: { policyDomain: "example.com" },
         reports: [
-          reportForStats('dmarc-aggregate', 12, 1, '2026-08-19T12:00:00.000Z'),
-          reportForStats('dmarc-aggregate', 20, 2, '2026-07-01T12:00:00.000Z'),
+          reportForStats("dmarc-aggregate", 12, 1, "2026-08-19T12:00:00.000Z"),
+          reportForStats("dmarc-aggregate", 20, 2, "2026-07-01T12:00:00.000Z"),
         ],
         failureReports: [
-          failureReportForStats('2026-08-19T12:00:00.000Z'),
-          failureReportForStats('2026-07-01T12:00:00.000Z'),
+          failureReportForStats("2026-08-19T12:00:00.000Z"),
+          failureReportForStats("2026-07-01T12:00:00.000Z"),
         ],
         failureReportPrivacy,
         triageItems: [],
@@ -277,73 +254,62 @@ describe('TrustHeader reports screen', () => {
       }),
     );
 
-    expect(markup).toMatch(
-      /data-stat="ingested"[^]*?class="stat-card-value">2<\/p>/u,
-    );
-    expect(markup).toMatch(
-      /data-stat="failures"[^]*?class="stat-card-value">2<\/p>/u,
-    );
+    expect(markup).toMatch(/data-stat="ingested"[^]*?class="stat-card-value">2<\/p>/u);
+    expect(markup).toMatch(/data-stat="failures"[^]*?class="stat-card-value">2<\/p>/u);
   });
 
-  it('builds raw download links from the tenant-scoped report ID route', () => {
-    const markup = renderToStaticMarkup(
-      createElement(RawDownloadLink, { reportId: 12 }),
-    );
+  it("builds raw download links from the tenant-scoped report ID route", () => {
+    const markup = renderToStaticMarkup(createElement(RawDownloadLink, { reportId: 12 }));
 
     expect(markup).toContain('href="/api/v1/reports/12/raw"');
-    expect(markup).not.toContain('raw/dmarc-aggregate');
+    expect(markup).not.toContain("raw/dmarc-aggregate");
   });
 });
 
-function reportForStats(
-  reportType,
-  recordCount,
-  id,
-  receivedAt = '2026-08-19T12:00:00.000Z',
-) {
+function reportForStats(reportType, recordCount, id, receivedAt = "2026-08-19T12:00:00.000Z") {
   return {
     id,
     reportType,
-    policyDomain: 'example.com',
-    reporterName: 'Example receiver',
+    policyDomain: "example.com",
+    reporterName: "Example receiver",
     periodStart: 1_700_000_000,
     periodEnd: 1_700_086_400,
     receivedAt,
     recordCount,
-    warnings: { state: 'none', items: [] },
+    warnings: { state: "none", items: [] },
     authenticity: {
-      state: 'high',
-      label: 'High',
-      detail: 'Authenticated report',
+      state: "high",
+      label: "High",
+      detail: "Authenticated report",
     },
     archive: {
-      state: 'unavailable',
+      state: "unavailable",
       objectKey: null,
       downloadHref: null,
-      detail: 'Archive unavailable',
+      detail: "Archive unavailable",
     },
   };
 }
 
-function failureReportForStats(receivedAt = '2026-08-19T12:00:00.000Z') {
+function failureReportForStats(receivedAt = "2026-08-19T12:00:00.000Z") {
   const discarded = {
-    state: 'redacted',
+    state: "redacted",
     retainedValue: null,
-    reason: 'Discarded on receipt.',
+    reason: "Discarded on receipt.",
   };
   return {
     id: 1,
-    title: '192.0.2.3',
+    title: "192.0.2.3",
     receivedAt,
-    authFailure: ['dmarc'],
+    authFailure: ["dmarc"],
     originalMailFrom: discarded,
     originalRecipient: discarded,
     messageBody: discarded,
     subject: discarded,
     unnamedHeaders: discarded,
     aggregateCorrelation: {
-      state: 'not-found',
-      detail: 'No aggregate correlation was found.',
+      state: "not-found",
+      detail: "No aggregate correlation was found.",
     },
   };
 }
@@ -351,9 +317,9 @@ function failureReportForStats(receivedAt = '2026-08-19T12:00:00.000Z') {
 function override(decision, replayState) {
   return {
     decision,
-    reason: 'Reviewed stored evidence.',
-    actor: 'operator@example.invalid',
-    at: '2026-08-20T00:01:00.000Z',
+    reason: "Reviewed stored evidence.",
+    actor: "operator@example.invalid",
+    at: "2026-08-20T00:01:00.000Z",
     replayState,
   };
 }

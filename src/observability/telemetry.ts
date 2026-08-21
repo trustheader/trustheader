@@ -1,4 +1,4 @@
-import type { ReportType } from '../shared/types';
+import type { ReportType } from "../shared/types";
 
 /**
  * This module deliberately targets the m7kni stack only.  The Worker config
@@ -6,86 +6,84 @@ import type { ReportType } from '../shared/types';
  * the stack identity here prevents an observability source from being reused
  * for the other stack by accident.
  */
-export const OBSERVABILITY_STACK = 'm7kni' as const;
+export const OBSERVABILITY_STACK = "m7kni" as const;
 export const WORKER_SCRIPT_NAMES = {
-  ingest: 'dmarc-reporties-ingest',
-  processor: 'dmarc-reporties-processor',
-  app: 'dmarc-reporties-app',
-  public: 'dmarc-reporties-public',
+  ingest: "dmarc-reporties-ingest",
+  processor: "dmarc-reporties-processor",
+  app: "dmarc-reporties-app",
+  public: "dmarc-reporties-public",
 } as const;
-export type WorkerScriptName =
-  (typeof WORKER_SCRIPT_NAMES)[keyof typeof WORKER_SCRIPT_NAMES];
-export const TELEMETRY_SCHEMA = 'dmarc-reporties.ingest.telemetry.v1' as const;
-export const INGEST_METRIC_EVENT = 'ingest.metric' as const;
-export const INGEST_METRIC_UNIT = '{report}' as const;
+export type WorkerScriptName = (typeof WORKER_SCRIPT_NAMES)[keyof typeof WORKER_SCRIPT_NAMES];
+export const TELEMETRY_SCHEMA = "dmarc-reporties.ingest.telemetry.v1" as const;
+export const INGEST_METRIC_EVENT = "ingest.metric" as const;
+export const INGEST_METRIC_UNIT = "{report}" as const;
 
 export const INGEST_METRICS = {
   received: {
-    name: 'dmarc.ingest.reports.received',
-    type: 'counter',
+    name: "dmarc.ingest.reports.received",
+    type: "counter",
     unit: INGEST_METRIC_UNIT,
-    description: 'Reports accepted by the email receipt boundary.',
+    description: "Reports accepted by the email receipt boundary.",
   },
   parsed: {
-    name: 'dmarc.ingest.reports.parsed',
-    type: 'counter',
+    name: "dmarc.ingest.reports.parsed",
+    type: "counter",
     unit: INGEST_METRIC_UNIT,
-    description: 'Reports successfully parsed by the queue consumer.',
+    description: "Reports successfully parsed by the queue consumer.",
   },
   deduped: {
-    name: 'dmarc.ingest.reports.deduped',
-    type: 'counter',
+    name: "dmarc.ingest.reports.deduped",
+    type: "counter",
     unit: INGEST_METRIC_UNIT,
-    description: 'Reports identified as already stored.',
+    description: "Reports identified as already stored.",
   },
   failed: {
-    name: 'dmarc.ingest.reports.failed',
-    type: 'counter',
+    name: "dmarc.ingest.reports.failed",
+    type: "counter",
     unit: INGEST_METRIC_UNIT,
-    description: 'Reports that reached a final processing failure.',
+    description: "Reports that reached a final processing failure.",
   },
   unknown: {
-    name: 'dmarc.ingest.reports.unknown',
-    type: 'counter',
+    name: "dmarc.ingest.reports.unknown",
+    type: "counter",
     unit: INGEST_METRIC_UNIT,
-    description: 'Reports or payloads that could not be classified.',
+    description: "Reports or payloads that could not be classified.",
   },
 } as const satisfies Record<
   string,
   {
     readonly name: string;
-    readonly type: 'counter';
+    readonly type: "counter";
     readonly unit: typeof INGEST_METRIC_UNIT;
     readonly description: string;
   }
 >;
 
 export type IngestMetricKey = keyof typeof INGEST_METRICS;
-export type IngestMetricName = (typeof INGEST_METRICS)[IngestMetricKey]['name'];
+export type IngestMetricName = (typeof INGEST_METRICS)[IngestMetricKey]["name"];
 
 /** These dimensions are closed so a caller cannot create unbounded labels. */
-export type IngestStage =
-  'email' | 'queue' | 'decode' | 'parse' | 'storage' | 'dlq';
+export type IngestStage = "email" | "queue" | "decode" | "parse" | "storage" | "dlq";
 
 export type IngestOutcome =
-  | 'accepted'
-  | 'success'
-  | 'duplicate'
-  | 'failed'
-  | 'unknown'
-  | 'retry'
-  | 'dead-letter';
+  | "accepted"
+  | "success"
+  | "duplicate"
+  | "failed"
+  | "unknown"
+  | "retry"
+  | "dead-letter";
 
-export type IngestWorker = 'ingest' | 'processor';
+export type IngestWorker = "ingest" | "processor";
 
 export const INGEST_SPANS = {
-  emailReceipt: 'receive email',
-  queuePublish: 'publish ingest queue',
-  queueProcess: 'process ingest message',
-  decode: 'decode report',
-  parse: 'parse report',
-  storage: 'store report',
-  deadLetter: 'record dead letter',
+  emailReceipt: "receive email",
+  queuePublish: "publish ingest queue",
+  queueProcess: "process ingest message",
+  decode: "decode report",
+  parse: "parse report",
+  storage: "store report",
+  deadLetter: "record dead letter",
 } as const;
 
 export type IngestSpanName = (typeof INGEST_SPANS)[keyof typeof INGEST_SPANS];
@@ -114,8 +112,7 @@ export interface TelemetrySink {
  * telemetry record path while preserving the distinction between an absent
  * binding (`undefined`) and a configured-but-empty one (`''`).
  */
-export type SubjectKeySecretProvider = () =>
-  string | undefined | PromiseLike<string | undefined>;
+export type SubjectKeySecretProvider = () => string | undefined | PromiseLike<string | undefined>;
 export type SubjectKeySecretSource =
   | string
   | undefined
@@ -148,7 +145,7 @@ export interface IngestMetricRecord {
   readonly event: typeof INGEST_METRIC_EVENT;
   readonly timestamp: string;
   readonly metric_name: IngestMetricName;
-  readonly metric_type: 'counter';
+  readonly metric_type: "counter";
   readonly unit: typeof INGEST_METRIC_UNIT;
   readonly value: 1;
   readonly stage: IngestStage;
@@ -190,32 +187,24 @@ export interface IngestTelemetryOptions {
 }
 
 const REPORT_TYPES: readonly ReportType[] = [
-  'dmarc-aggregate',
-  'dmarc-failure',
-  'tlsrpt',
-  'unknown',
+  "dmarc-aggregate",
+  "dmarc-failure",
+  "tlsrpt",
+  "unknown",
 ];
-const STAGES: readonly IngestStage[] = [
-  'email',
-  'queue',
-  'decode',
-  'parse',
-  'storage',
-  'dlq',
-];
+const STAGES: readonly IngestStage[] = ["email", "queue", "decode", "parse", "storage", "dlq"];
 const OUTCOMES: readonly IngestOutcome[] = [
-  'accepted',
-  'success',
-  'duplicate',
-  'failed',
-  'unknown',
-  'retry',
-  'dead-letter',
+  "accepted",
+  "success",
+  "duplicate",
+  "failed",
+  "unknown",
+  "retry",
+  "dead-letter",
 ];
-const WORKERS: readonly IngestWorker[] = ['ingest', 'processor'];
+const WORKERS: readonly IngestWorker[] = ["ingest", "processor"];
 const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const SUBJECT_KEY_PATTERN = /^[0-9a-f]{16}$/u;
 const SUBJECT_INPUT_MAX_LENGTH = 256;
 
@@ -229,42 +218,31 @@ function defaultSink(): TelemetrySink {
 }
 
 function safeCorrelationId(value: string): string {
-  return ULID_PATTERN.test(value) || UUID_PATTERN.test(value)
-    ? value
-    : crypto.randomUUID();
+  return ULID_PATTERN.test(value) || UUID_PATTERN.test(value) ? value : crypto.randomUUID();
 }
 
 function safeReportType(value: ReportType | undefined): ReportType {
-  return value !== undefined && REPORT_TYPES.includes(value)
-    ? value
-    : 'unknown';
+  return value !== undefined && REPORT_TYPES.includes(value) ? value : "unknown";
 }
 
 function safeStage(value: IngestStage): IngestStage {
-  return STAGES.includes(value) ? value : 'queue';
+  return STAGES.includes(value) ? value : "queue";
 }
 
 function safeOutcome(value: IngestOutcome): IngestOutcome {
-  return OUTCOMES.includes(value) ? value : 'failed';
+  return OUTCOMES.includes(value) ? value : "failed";
 }
 
-function safeWorker(
-  value: IngestWorker | undefined,
-  stage: IngestStage,
-): IngestWorker {
+function safeWorker(value: IngestWorker | undefined, stage: IngestStage): IngestWorker {
   if (value !== undefined && WORKERS.includes(value)) return value;
-  return stage === 'email' ? 'ingest' : 'processor';
+  return stage === "email" ? "ingest" : "processor";
 }
 
-function metricNameFor(
-  metric: IngestMetricKey | IngestMetricName,
-): IngestMetricName {
+function metricNameFor(metric: IngestMetricKey | IngestMetricName): IngestMetricName {
   if (Object.hasOwn(INGEST_METRICS, metric)) {
     return INGEST_METRICS[metric as IngestMetricKey].name;
   }
-  const names = Object.values(INGEST_METRICS).map(
-    (definition) => definition.name,
-  );
+  const names = Object.values(INGEST_METRICS).map((definition) => definition.name);
   return names.includes(metric as IngestMetricName)
     ? (metric as IngestMetricName)
     : INGEST_METRICS.failed.name;
@@ -277,13 +255,11 @@ function metricKeyForName(name: IngestMetricName): IngestMetricKey {
   ][]) {
     if (definition.name === name) return key;
   }
-  return 'failed';
+  return "failed";
 }
 
 function bytesToHex(bytes: ArrayBuffer): string {
-  return [...new Uint8Array(bytes)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -294,27 +270,24 @@ function bytesToHex(bytes: ArrayBuffer): string {
  * reversal of low-cardinality domains and reporter addresses.
  */
 export async function opaqueSubjectKey(
-  kind: 'reporter' | 'domain',
+  kind: "reporter" | "domain",
   value: string,
   secret: string,
 ): Promise<string> {
   if (secret.length === 0) {
-    throw new Error('opaque subject keys require a deployment secret');
+    throw new Error("opaque subject keys require a deployment secret");
   }
-  const normalized = value
-    .trim()
-    .toLowerCase()
-    .slice(0, SUBJECT_INPUT_MAX_LENGTH);
+  const normalized = value.trim().toLowerCase().slice(0, SUBJECT_INPUT_MAX_LENGTH);
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
-    'raw',
+    "raw",
     encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
+    { name: "HMAC", hash: "SHA-256" },
     false,
-    ['sign'],
+    ["sign"],
   );
   const digest = await crypto.subtle.sign(
-    'HMAC',
+    "HMAC",
     key,
     encoder.encode(`dmarc-reporties:${kind}:v1:${normalized}`),
   );
@@ -340,10 +313,8 @@ async function safeSubjectKeys(
   const [reporterKey, domainKey] = await Promise.all([
     reporter === undefined
       ? Promise.resolve(undefined)
-      : opaqueSubjectKey('reporter', reporter, secret),
-    domain === undefined
-      ? Promise.resolve(undefined)
-      : opaqueSubjectKey('domain', domain, secret),
+      : opaqueSubjectKey("reporter", reporter, secret),
+    domain === undefined ? Promise.resolve(undefined) : opaqueSubjectKey("domain", domain, secret),
   ]);
   return {
     ...(reporterKey === undefined ? {} : { reporterKey }),
@@ -351,30 +322,26 @@ async function safeSubjectKeys(
   };
 }
 
-function normalizedSubjectInput(
-  value: string | null | undefined,
-): string | undefined {
+function normalizedSubjectInput(value: string | null | undefined): string | undefined {
   if (value === undefined || value === null) return undefined;
   const normalized = value.trim();
-  return normalized === '' ? undefined : normalized;
+  return normalized === "" ? undefined : normalized;
 }
 
 async function resolveSubjectKeySecret(
   source: SubjectKeySecretSource,
 ): Promise<string | undefined> {
-  const resolved = typeof source === 'function' ? source() : source;
+  const resolved = typeof source === "function" ? source() : source;
   const secret = await resolved;
   if (secret === undefined) return undefined;
   if (secret.length === 0) {
-    throw new Error('opaque subject keys require a deployment secret');
+    throw new Error("opaque subject keys require a deployment secret");
   }
   return secret;
 }
 
-function memoizedSubjectKeySecret(
-  source: SubjectKeySecretSource,
-): SubjectKeySecretSource {
-  if (typeof source !== 'function') return source;
+function memoizedSubjectKeySecret(source: SubjectKeySecretSource): SubjectKeySecretSource {
+  if (typeof source !== "function") return source;
   let resolved: Promise<string | undefined> | undefined;
   return () => {
     resolved ??= Promise.resolve(source());
@@ -388,21 +355,17 @@ function spanAttributes(
 ): Record<string, string> {
   const stage = safeStage(input.stage);
   const attributes: Record<string, string> = {
-    'ingest.correlation_id': safeCorrelationId(input.correlationId),
-    'ingest.stage': stage,
-    'ingest.outcome': safeOutcome(input.outcome ?? 'success'),
-    'ingest.report_type': safeReportType(input.reportType),
+    "ingest.correlation_id": safeCorrelationId(input.correlationId),
+    "ingest.stage": stage,
+    "ingest.outcome": safeOutcome(input.outcome ?? "success"),
+    "ingest.report_type": safeReportType(input.reportType),
   };
-  if (keys.reporterKey !== undefined)
-    attributes['ingest.reporter_key'] = keys.reporterKey;
-  if (keys.domainKey !== undefined)
-    attributes['ingest.domain_key'] = keys.domainKey;
+  if (keys.reporterKey !== undefined) attributes["ingest.reporter_key"] = keys.reporterKey;
+  if (keys.domainKey !== undefined) attributes["ingest.domain_key"] = keys.domainKey;
   return attributes;
 }
 
-export function createIngestTelemetry(
-  options: IngestTelemetryOptions = {},
-): IngestTelemetry {
+export function createIngestTelemetry(options: IngestTelemetryOptions = {}): IngestTelemetry {
   const sink = options.sink ?? defaultSink();
   const now = options.now ?? (() => new Date());
   const subjectKeySecret = memoizedSubjectKeySecret(options.subjectKeySecret);
@@ -420,7 +383,7 @@ export function createIngestTelemetry(
       event: INGEST_METRIC_EVENT,
       timestamp: now().toISOString(),
       metric_name: metricName,
-      metric_type: 'counter',
+      metric_type: "counter",
       unit: INGEST_METRIC_UNIT,
       value: 1,
       stage,
@@ -428,9 +391,7 @@ export function createIngestTelemetry(
       correlation_id: safeCorrelationId(input.correlationId),
       report_type: safeReportType(input.reportType),
       worker: safeWorker(input.worker, stage),
-      ...(keys.reporterKey === undefined
-        ? {}
-        : { reporter_key: keys.reporterKey }),
+      ...(keys.reporterKey === undefined ? {} : { reporter_key: keys.reporterKey }),
       ...(keys.domainKey === undefined ? {} : { domain_key: keys.domainKey }),
     });
     sink.write(record);
@@ -452,14 +413,11 @@ export function createIngestTelemetry(
       }
       try {
         const result = await operation();
-        span.setAttribute(
-          'ingest.outcome',
-          safeOutcome(input.outcome ?? 'success'),
-        );
+        span.setAttribute("ingest.outcome", safeOutcome(input.outcome ?? "success"));
         return result;
       } catch (error: unknown) {
         void error;
-        span.setAttribute('ingest.outcome', 'failed');
+        span.setAttribute("ingest.outcome", "failed");
         throw error;
       }
     });
@@ -468,38 +426,38 @@ export function createIngestTelemetry(
   return {
     record,
     received: (input) =>
-      record('received', {
+      record("received", {
         ...input,
-        stage: 'email',
-        outcome: 'accepted',
+        stage: "email",
+        outcome: "accepted",
       }),
     parsed: (input) =>
-      record('parsed', {
+      record("parsed", {
         ...input,
-        stage: 'parse',
-        outcome: 'success',
+        stage: "parse",
+        outcome: "success",
       }),
     deduped: (input) =>
-      record('deduped', {
+      record("deduped", {
         ...input,
-        stage: 'storage',
-        outcome: 'duplicate',
+        stage: "storage",
+        outcome: "duplicate",
       }),
     deadLetter: (input) =>
-      record('failed', {
+      record("failed", {
         ...input,
-        stage: 'dlq',
-        outcome: 'dead-letter',
+        stage: "dlq",
+        outcome: "dead-letter",
       }),
     failed: (input) =>
-      record('failed', {
+      record("failed", {
         ...input,
-        outcome: 'failed',
+        outcome: "failed",
       }),
     unknown: (input) =>
-      record('unknown', {
+      record("unknown", {
         ...input,
-        outcome: 'unknown',
+        outcome: "unknown",
       }),
     withSpan,
   };

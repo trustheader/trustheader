@@ -1,21 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import addressSpacePlugin from '../../../../src/assessment/checks/spf/address-space';
+import addressSpacePlugin from "../../../../src/assessment/checks/spf/address-space";
 import {
   analyzeSpf,
   type SpfAssessmentContext,
-} from '../../../../src/assessment/checks/spf/analyzer';
-import lookupCountPlugin from '../../../../src/assessment/checks/spf/lookup-count';
-import { parseSpfRecord } from '../../../../src/assessment/checks/spf/parser';
-import recordPlugin from '../../../../src/assessment/checks/spf/record';
+} from "../../../../src/assessment/checks/spf/analyzer";
+import lookupCountPlugin from "../../../../src/assessment/checks/spf/lookup-count";
+import { parseSpfRecord } from "../../../../src/assessment/checks/spf/parser";
+import recordPlugin from "../../../../src/assessment/checks/spf/record";
 import secondaryLimitsPlugin, {
   exceedsSecondaryLimits,
-} from '../../../../src/assessment/checks/spf/secondary-limits';
-import type {
-  DnsResponse,
-  RecordType,
-  Resolver,
-} from '../../../../src/shared/resolver';
+} from "../../../../src/assessment/checks/spf/secondary-limits";
+import type { DnsResponse, RecordType, Resolver } from "../../../../src/shared/resolver";
 
 const typeCodes: Readonly<Record<RecordType, number>> = {
   A: 1,
@@ -49,13 +45,13 @@ class FixtureResolver implements Resolver {
   constructor(private readonly fixtures: Readonly<Record<string, Fixture>>) {}
 
   query(name: string, type: RecordType): Promise<DnsResponse> {
-    const normalizedName = name.toLowerCase().replace(/\.$/, '');
+    const normalizedName = name.toLowerCase().replace(/\.$/, "");
     const key = `${normalizedName}|${type}`;
     this.calls.push(key);
     const fixture = this.fixtures[key] ?? {};
     return Promise.resolve({
-      transport: 'json',
-      resolver: 'primary',
+      transport: "json",
+      resolver: "primary",
       message: {
         Status: fixture.status ?? 0,
         ...(fixture.data === undefined
@@ -74,7 +70,7 @@ class FixtureResolver implements Resolver {
 }
 
 function txt(...chunks: readonly string[]): string {
-  return chunks.map((chunk) => JSON.stringify(chunk)).join(' ');
+  return chunks.map((chunk) => JSON.stringify(chunk)).join(" ");
 }
 
 function context(
@@ -82,202 +78,194 @@ function context(
   overrides: Partial<SpfAssessmentContext> = {},
 ): SpfAssessmentContext {
   return {
-    domain: 'sender.test',
+    domain: "sender.test",
     resolver: new FixtureResolver(fixtures),
     ...overrides,
   };
 }
 
-describe('SPF record parsing and retrieval', () => {
-  it('parses the complete mechanism, modifier, qualifier, CIDR and macro grammar', () => {
+describe("SPF record parsing and retrieval", () => {
+  it("parses the complete mechanism, modifier, qualifier, CIDR and macro grammar", () => {
     const parsed = parseSpfRecord(
-      'v=spf1 +include:_spf.sender.test a:mail.sender.test/24//64 mx//64 ptr:ptr.sender.test ip4:192.0.2.0/24 ip6:2001:db8::/48 exists:%{ir}._spf.%{d} ?all redirect=_spf2.sender.test exp=why.%{d} x-note=value',
+      "v=spf1 +include:_spf.sender.test a:mail.sender.test/24//64 mx//64 ptr:ptr.sender.test ip4:192.0.2.0/24 ip6:2001:db8::/48 exists:%{ir}._spf.%{d} ?all redirect=_spf2.sender.test exp=why.%{d} x-note=value",
     );
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.record.mechanisms.map(({ kind }) => kind)).toEqual([
-      'include',
-      'a',
-      'mx',
-      'ptr',
-      'ip4',
-      'ip6',
-      'exists',
-      'all',
+      "include",
+      "a",
+      "mx",
+      "ptr",
+      "ip4",
+      "ip6",
+      "exists",
+      "all",
     ]);
-    expect(parsed.record.modifiers.map(({ name }) => name)).toEqual([
-      'redirect',
-      'exp',
-      'x-note',
-    ]);
+    expect(parsed.record.modifiers.map(({ name }) => name)).toEqual(["redirect", "exp", "x-note"]);
     expect(parsed.record.hasMacro).toBe(true);
   });
 
-  it('keeps an equals macro delimiter inside a mechanism term', () => {
-    const parsed = parseSpfRecord('v=spf1 exists:%{ir=}._spf.sender.test -all');
+  it("keeps an equals macro delimiter inside a mechanism term", () => {
+    const parsed = parseSpfRecord("v=spf1 exists:%{ir=}._spf.sender.test -all");
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.record.mechanisms[0]).toMatchObject({
-      kind: 'exists',
-      domainSpec: '%{ir=}._spf.sender.test',
+      kind: "exists",
+      domainSpec: "%{ir=}._spf.sender.test",
     });
     expect(parsed.record.modifiers).toEqual([]);
   });
 
   it.each([
-    'v=spf1 include',
-    'v=spf1 ip4:192.0.2.999',
-    'v=spf1 ip6:2001:::1',
-    'v=spf1 a/33',
-    'v=spf1 redirect=one.test redirect=two.test',
-    'v=spf1 exists:%{z}.example.test',
-    'v=spf1 unknown-mechanism',
-  ])('rejects malformed grammar: %s', (record) => {
+    "v=spf1 include",
+    "v=spf1 ip4:192.0.2.999",
+    "v=spf1 ip6:2001:::1",
+    "v=spf1 a/33",
+    "v=spf1 redirect=one.test redirect=two.test",
+    "v=spf1 exists:%{z}.example.test",
+    "v=spf1 unknown-mechanism",
+  ])("rejects malformed grammar: %s", (record) => {
     expect(parseSpfRecord(record).ok).toBe(false);
   });
 
   it.each([
-    `v=spf1 a:${'a'.repeat(64)}.sender.test -all`,
-    'v=spf1 a:mail..sender.test -all',
-    'v=spf1 a:-mail.sender.test -all',
-    'v=spf1 a:mail-.sender.test -all',
-  ])('rejects an invalid non-terminal domain-spec label: %s', (record) => {
+    `v=spf1 a:${"a".repeat(64)}.sender.test -all`,
+    "v=spf1 a:mail..sender.test -all",
+    "v=spf1 a:-mail.sender.test -all",
+    "v=spf1 a:mail-.sender.test -all",
+  ])("rejects an invalid non-terminal domain-spec label: %s", (record) => {
     expect(parseSpfRecord(record).ok).toBe(false);
   });
 
-  it('concatenates split TXT character-strings without inserting spaces', async () => {
+  it("concatenates split TXT character-strings without inserting spaces", async () => {
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': { data: [txt('v=spf1 ip4:192.0.2.', '0/24 -all')] },
+        "sender.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.", "0/24 -all")] },
       }),
     );
 
-    expect(analysis.recordState).toBe('valid');
-    expect(analysis.root?.record?.source).toBe('v=spf1 ip4:192.0.2.0/24 -all');
+    expect(analysis.recordState).toBe("valid");
+    expect(analysis.root?.record?.source).toBe("v=spf1 ip4:192.0.2.0/24 -all");
   });
 
-  it('distinguishes absent, malformed, duplicate and legacy records', async () => {
+  it("distinguishes absent, malformed, duplicate and legacy records", async () => {
     const [absent, malformed, duplicate, legacy] = await Promise.all([
       analyzeSpf(context({})),
-      analyzeSpf(
-        context({ 'sender.test|TXT': { data: [txt('v=spf1 include')] } }),
-      ),
+      analyzeSpf(context({ "sender.test|TXT": { data: [txt("v=spf1 include")] } })),
       analyzeSpf(
         context({
-          'sender.test|TXT': {
-            data: [txt('v=spf1 -all'), txt('v=spf1 ip4:192.0.2.1 -all')],
+          "sender.test|TXT": {
+            data: [txt("v=spf1 -all"), txt("v=spf1 ip4:192.0.2.1 -all")],
           },
         }),
       ),
       analyzeSpf(
         context({
-          'sender.test|SPF': { data: [txt('v=spf1 -all')] },
+          "sender.test|SPF": { data: [txt("v=spf1 -all")] },
         }),
       ),
     ]);
 
-    expect(absent.recordState).toBe('absent');
-    expect(malformed.recordState).toBe('malformed');
-    expect(duplicate.recordState).toBe('multiple');
+    expect(absent.recordState).toBe("absent");
+    expect(malformed.recordState).toBe("malformed");
+    expect(duplicate.recordState).toBe("multiple");
     expect(legacy.legacySpfRr).toBe(true);
-    expect(legacy.recordState).toBe('absent');
+    expect(legacy.recordState).toBe("absent");
   });
 });
 
-describe('SPF recursive lookup analysis', () => {
-  it('counts exactly the RFC lookup terms and excludes all, IP literals, and exp', async () => {
+describe("SPF recursive lookup analysis", () => {
+  it("counts exactly the RFC lookup terms and excludes all, IP literals, and exp", async () => {
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': {
+        "sender.test|TXT": {
           data: [
             txt(
-              'v=spf1 include:include.test a mx ptr exists:exists.test ip4:192.0.2.1 ip6:2001:db8::1 exp=why.sender.test redirect=redirect.test',
+              "v=spf1 include:include.test a mx ptr exists:exists.test ip4:192.0.2.1 ip6:2001:db8::1 exp=why.sender.test redirect=redirect.test",
             ),
           ],
         },
-        'include.test|TXT': { data: [txt('v=spf1 -all')] },
-        'redirect.test|TXT': { data: [txt('v=spf1 -all')] },
+        "include.test|TXT": { data: [txt("v=spf1 -all")] },
+        "redirect.test|TXT": { data: [txt("v=spf1 -all")] },
       }),
     );
 
     expect(analysis.lookupCount).toBe(6);
-    expect(
-      analysis.root?.terms
-        .filter(({ lookup }) => lookup)
-        .map(({ kind }) => kind),
-    ).toEqual(['include', 'a', 'mx', 'ptr', 'exists', 'redirect']);
+    expect(analysis.root?.terms.filter(({ lookup }) => lookup).map(({ kind }) => kind)).toEqual([
+      "include",
+      "a",
+      "mx",
+      "ptr",
+      "exists",
+      "redirect",
+    ]);
   });
 
-  it.each([10, 11])(
-    'uses one global lookup budget for %i terms',
-    async (count) => {
-      const terms = Array.from(
-        { length: count },
-        (_, index) => `a:host${String(index + 1)}.sender.test`,
-      ).join(' ');
-      const analysis = await analyzeSpf(
-        context({
-          'sender.test|TXT': { data: [txt(`v=spf1 ${terms} -all`)] },
-        }),
-      );
-
-      expect(analysis.lookupCount).toBe(count);
-      expect(analysis.lookupLimitExceeded).toBe(count === 11);
-    },
-  );
-
-  it('shares the counter through nested includes and exposes the tree', async () => {
+  it.each([10, 11])("uses one global lookup budget for %i terms", async (count) => {
+    const terms = Array.from(
+      { length: count },
+      (_, index) => `a:host${String(index + 1)}.sender.test`,
+    ).join(" ");
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': {
-          data: [txt('v=spf1 include:one.test -all')],
+        "sender.test|TXT": { data: [txt(`v=spf1 ${terms} -all`)] },
+      }),
+    );
+
+    expect(analysis.lookupCount).toBe(count);
+    expect(analysis.lookupLimitExceeded).toBe(count === 11);
+  });
+
+  it("shares the counter through nested includes and exposes the tree", async () => {
+    const analysis = await analyzeSpf(
+      context({
+        "sender.test|TXT": {
+          data: [txt("v=spf1 include:one.test -all")],
         },
-        'one.test|TXT': { data: [txt('v=spf1 include:two.test -all')] },
-        'two.test|TXT': { data: [txt('v=spf1 a:mail.two.test -all')] },
-        'mail.two.test|A': { data: ['192.0.2.10'] },
+        "one.test|TXT": { data: [txt("v=spf1 include:two.test -all")] },
+        "two.test|TXT": { data: [txt("v=spf1 a:mail.two.test -all")] },
+        "mail.two.test|A": { data: ["192.0.2.10"] },
       }),
     );
 
     expect(analysis.lookupCount).toBe(3);
-    expect(analysis.root?.terms[0]?.child?.domain).toBe('one.test');
-    expect(analysis.root?.terms[0]?.child?.terms[0]?.child?.domain).toBe(
-      'two.test',
-    );
+    expect(analysis.root?.terms[0]?.child?.domain).toBe("one.test");
+    expect(analysis.root?.terms[0]?.child?.terms[0]?.child?.domain).toBe("two.test");
   });
 
-  it('follows redirect only when no all mechanism makes it unreachable', async () => {
+  it("follows redirect only when no all mechanism makes it unreachable", async () => {
     const redirected = await analyzeSpf(
       context({
-        'sender.test|TXT': { data: [txt('v=spf1 redirect=target.test')] },
-        'target.test|TXT': { data: [txt('v=spf1 a -all')] },
+        "sender.test|TXT": { data: [txt("v=spf1 redirect=target.test")] },
+        "target.test|TXT": { data: [txt("v=spf1 a -all")] },
       }),
     );
     const ignored = await analyzeSpf(
       context({
-        'sender.test|TXT': {
-          data: [txt('v=spf1 -all redirect=target.test')],
+        "sender.test|TXT": {
+          data: [txt("v=spf1 -all redirect=target.test")],
         },
-        'target.test|TXT': { data: [txt('v=spf1 a -all')] },
+        "target.test|TXT": { data: [txt("v=spf1 a -all")] },
       }),
     );
 
     expect(redirected.lookupCount).toBe(2);
-    expect(redirected.root?.terms.at(-1)?.child?.domain).toBe('target.test');
-    expect(redirected.policyStrength).toBe('fail');
+    expect(redirected.root?.terms.at(-1)?.child?.domain).toBe("target.test");
+    expect(redirected.policyStrength).toBe("fail");
     expect(ignored.lookupCount).toBe(0);
-    expect(ignored.root?.terms.at(-1)?.outcome).toBe('ignored');
+    expect(ignored.root?.terms.at(-1)?.outcome).toBe("ignored");
   });
 
-  it('bounds recursive cycles as a permanent analysis error', async () => {
+  it("bounds recursive cycles as a permanent analysis error", async () => {
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': {
-          data: [txt('v=spf1 include:one.test -all')],
+        "sender.test|TXT": {
+          data: [txt("v=spf1 include:one.test -all")],
         },
-        'one.test|TXT': {
-          data: [txt('v=spf1 include:sender.test -all')],
+        "one.test|TXT": {
+          data: [txt("v=spf1 include:sender.test -all")],
         },
       }),
     );
@@ -286,71 +274,68 @@ describe('SPF recursive lookup analysis', () => {
     expect(analysis.lookupCount).toBe(2);
   });
 
-  it('flags ptr as deprecated even when the global budget stops before it', async () => {
+  it("flags ptr as deprecated even when the global budget stops before it", async () => {
     const expensive = Array.from(
       { length: 10 },
       (_, index) => `a:host${String(index)}.sender.test`,
-    ).join(' ');
+    ).join(" ");
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': { data: [txt(`v=spf1 ${expensive} ptr -all`)] },
+        "sender.test|TXT": { data: [txt(`v=spf1 ${expensive} ptr -all`)] },
       }),
     );
 
     expect(analysis.lookupLimitExceeded).toBe(true);
     expect(analysis.ptrDeprecated).toBe(true);
-    expect(analysis.ptrAddressLimitStatus).toBe('not-assessable');
+    expect(analysis.ptrAddressLimitStatus).toBe("not-assessable");
   });
 });
 
-describe('SPF secondary limits and policy strength', () => {
+describe("SPF secondary limits and policy strength", () => {
   it.each([
-    { addressCount: 9, expectedStatus: 'within-limit' },
-    { addressCount: 10, expectedStatus: 'within-limit' },
-    { addressCount: 11, expectedStatus: 'exceeded' },
+    { addressCount: 9, expectedStatus: "within-limit" },
+    { addressCount: 10, expectedStatus: "within-limit" },
+    { addressCount: 11, expectedStatus: "exceeded" },
   ] as const)(
-    'checks a ptr mechanism with $addressCount address queries against its own limit',
+    "checks a ptr mechanism with $addressCount address queries against its own limit",
     async ({ addressCount, expectedStatus }) => {
       const ptrHostnames = Array.from(
         { length: addressCount },
         (_, index) => `host${String(index)}.sender.test.`,
       );
       const resolver = new FixtureResolver({
-        'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
-        '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+        "sender.test|TXT": { data: [txt("v=spf1 ptr -all")] },
+        "1.2.0.192.in-addr.arpa|PTR": { data: ptrHostnames },
       });
 
       const analysis = await analyzeSpf({
-        domain: 'sender.test',
+        domain: "sender.test",
         resolver,
-        observedSourceIps: ['192.0.2.1'],
+        observedSourceIps: ["192.0.2.1"],
       });
 
       expect(analysis.ptrAddressLimitStatus).toBe(expectedStatus);
-      expect(resolver.calls).toContain('1.2.0.192.in-addr.arpa|PTR');
-      expect(resolver.calls.some((call) => /\|(A|AAAA)$/.test(call))).toBe(
-        false,
-      );
+      expect(resolver.calls).toContain("1.2.0.192.in-addr.arpa|PTR");
+      expect(resolver.calls.some((call) => /\|(A|AAAA)$/.test(call))).toBe(false);
     },
   );
 
-  it('uses the IPv6 reverse name without issuing discarded forward queries', async () => {
-    const reverseName =
-      '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa';
+  it("uses the IPv6 reverse name without issuing discarded forward queries", async () => {
+    const reverseName = "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa";
     const resolver = new FixtureResolver({
-      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
-      [`${reverseName}|PTR`]: { data: ['mail.sender.test.'] },
+      "sender.test|TXT": { data: [txt("v=spf1 ptr -all")] },
+      [`${reverseName}|PTR`]: { data: ["mail.sender.test."] },
     });
 
     const analysis = await analyzeSpf({
-      domain: 'sender.test',
+      domain: "sender.test",
       resolver,
-      observedSourceIps: ['2001:db8::1'],
+      observedSourceIps: ["2001:db8::1"],
     });
 
-    expect(analysis.ptrAddressLimitStatus).toBe('within-limit');
+    expect(analysis.ptrAddressLimitStatus).toBe("within-limit");
     expect(resolver.calls).toContain(`${reverseName}|PTR`);
-    expect(resolver.calls).not.toContain('mail.sender.test|AAAA');
+    expect(resolver.calls).not.toContain("mail.sender.test|AAAA");
   });
 
   it.each([
@@ -358,160 +343,154 @@ describe('SPF secondary limits and policy strength', () => {
     { addressCount: 10, exceeded: false, expectedQueries: 20 },
     { addressCount: 11, exceeded: true, expectedQueries: 0 },
   ])(
-    'checks an mx mechanism with $addressCount address targets against its own limit',
+    "checks an mx mechanism with $addressCount address targets against its own limit",
     async ({ addressCount, exceeded, expectedQueries }) => {
       const mxRecords = Array.from(
         { length: addressCount },
         (_, index) => `${String(index)} mx${String(index)}.sender.test.`,
       );
       const resolver = new FixtureResolver({
-        'sender.test|TXT': { data: [txt('v=spf1 mx ptr -all')] },
-        'sender.test|MX': { data: mxRecords },
+        "sender.test|TXT": { data: [txt("v=spf1 mx ptr -all")] },
+        "sender.test|MX": { data: mxRecords },
       });
-      const analysis = await analyzeSpf({ domain: 'sender.test', resolver });
+      const analysis = await analyzeSpf({ domain: "sender.test", resolver });
 
       expect(analysis.mxAddressLimitExceeded).toBe(exceeded);
-      expect(analysis.ptrAddressLimitStatus).toBe('not-assessable');
+      expect(analysis.ptrAddressLimitStatus).toBe("not-assessable");
       expect(analysis.ptrDeprecated).toBe(true);
       expect(
-        resolver.calls.filter((call) =>
-          /^mx\d+\.sender\.test\|(A|AAAA)$/.test(call),
-        ),
+        resolver.calls.filter((call) => /^mx\d+\.sender\.test\|(A|AAAA)$/.test(call)),
       ).toHaveLength(expectedQueries);
     },
   );
 
-  it('applies the mx address-query limit independently to each mechanism', async () => {
+  it("applies the mx address-query limit independently to each mechanism", async () => {
     const mxRecords = Array.from(
       { length: 6 },
       (_, index) => `${String(index)} mx${String(index)}.sender.test.`,
     );
     const resolver = new FixtureResolver({
-      'sender.test|TXT': {
-        data: [txt('v=spf1 mx:one.sender.test mx:two.sender.test -all')],
+      "sender.test|TXT": {
+        data: [txt("v=spf1 mx:one.sender.test mx:two.sender.test -all")],
       },
-      'one.sender.test|MX': { data: mxRecords },
-      'two.sender.test|MX': { data: mxRecords },
+      "one.sender.test|MX": { data: mxRecords },
+      "two.sender.test|MX": { data: mxRecords },
     });
 
-    const analysis = await analyzeSpf({ domain: 'sender.test', resolver });
+    const analysis = await analyzeSpf({ domain: "sender.test", resolver });
 
     expect(analysis.mxAddressLimitExceeded).toBe(false);
     expect(
-      resolver.calls.filter((call) =>
-        /^mx\d+\.sender\.test\|(A|AAAA)$/.test(call),
-      ),
+      resolver.calls.filter((call) => /^mx\d+\.sender\.test\|(A|AAAA)$/.test(call)),
     ).toHaveLength(24);
   });
 
-  it('memoizes ptr cardinality across repeated ptr mechanisms', async () => {
+  it("memoizes ptr cardinality across repeated ptr mechanisms", async () => {
     const ptrHostnames = Array.from(
       { length: 6 },
       (_, index) => `host${String(index)}.sender.test.`,
     );
     const resolver = new FixtureResolver({
-      'sender.test|TXT': {
-        data: [txt('v=spf1 ptr:one.sender.test ptr:two.sender.test -all')],
+      "sender.test|TXT": {
+        data: [txt("v=spf1 ptr:one.sender.test ptr:two.sender.test -all")],
       },
-      '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+      "1.2.0.192.in-addr.arpa|PTR": { data: ptrHostnames },
     });
 
     const analysis = await analyzeSpf({
-      domain: 'sender.test',
+      domain: "sender.test",
       resolver,
-      observedSourceIps: ['192.0.2.1'],
+      observedSourceIps: ["192.0.2.1"],
     });
 
-    expect(analysis.ptrAddressLimitStatus).toBe('within-limit');
-    expect(resolver.calls.filter((call) => call.endsWith('|PTR'))).toEqual([
-      '1.2.0.192.in-addr.arpa|PTR',
+    expect(analysis.ptrAddressLimitStatus).toBe("within-limit");
+    expect(resolver.calls.filter((call) => call.endsWith("|PTR"))).toEqual([
+      "1.2.0.192.in-addr.arpa|PTR",
     ]);
   });
 
-  it('keeps exceeded evidence when a later observed source is inconclusive', async () => {
+  it("keeps exceeded evidence when a later observed source is inconclusive", async () => {
     const ptrHostnames = Array.from(
       { length: 11 },
       (_, index) => `host${String(index)}.sender.test.`,
     );
     const resolver = new FixtureResolver({
-      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
-      '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+      "sender.test|TXT": { data: [txt("v=spf1 ptr -all")] },
+      "1.2.0.192.in-addr.arpa|PTR": { data: ptrHostnames },
     });
 
     const analysis = await analyzeSpf({
-      domain: 'sender.test',
+      domain: "sender.test",
       resolver,
-      observedSourceIps: ['192.0.2.1', 'not-an-address'],
+      observedSourceIps: ["192.0.2.1", "not-an-address"],
     });
 
-    expect(analysis.ptrAddressLimitStatus).toBe('exceeded');
+    expect(analysis.ptrAddressLimitStatus).toBe("exceeded");
   });
 
-  it('rejects hostile PTR values before they can become resolver names', async () => {
+  it("rejects hostile PTR values before they can become resolver names", async () => {
     const resolver = new FixtureResolver({
-      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
-      '1.2.0.192.in-addr.arpa|PTR': {
-        data: ['valid.sender.test.', 'bad_name.sender.test.', '-bad.test.'],
+      "sender.test|TXT": { data: [txt("v=spf1 ptr -all")] },
+      "1.2.0.192.in-addr.arpa|PTR": {
+        data: ["valid.sender.test.", "bad_name.sender.test.", "-bad.test."],
       },
     });
 
     const analysis = await analyzeSpf({
-      domain: 'sender.test',
+      domain: "sender.test",
       resolver,
-      observedSourceIps: ['192.0.2.1'],
+      observedSourceIps: ["192.0.2.1"],
     });
 
-    expect(analysis.ptrAddressLimitStatus).toBe('within-limit');
+    expect(analysis.ptrAddressLimitStatus).toBe("within-limit");
     expect(resolver.calls).toEqual([
-      'sender.test|TXT',
-      'sender.test|SPF',
-      '1.2.0.192.in-addr.arpa|PTR',
+      "sender.test|TXT",
+      "sender.test|SPF",
+      "1.2.0.192.in-addr.arpa|PTR",
     ]);
   });
 
-  it('bounds source evidence and refuses to claim a complete result after truncation', async () => {
+  it("bounds source evidence and refuses to claim a complete result after truncation", async () => {
     const observedSourceIps = Array.from(
       { length: 21 },
       (_, index) => `192.0.2.${String(index + 1)}`,
     );
     const resolver = new FixtureResolver({
-      'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
+      "sender.test|TXT": { data: [txt("v=spf1 ptr -all")] },
     });
 
     const analysis = await analyzeSpf({
-      domain: 'sender.test',
+      domain: "sender.test",
       resolver,
       observedSourceIps,
     });
 
-    expect(analysis.ptrAddressLimitStatus).toBe('not-assessable');
-    expect(resolver.calls.filter((call) => call.endsWith('|PTR'))).toHaveLength(
-      20,
-    );
+    expect(analysis.ptrAddressLimitStatus).toBe("not-assessable");
+    expect(resolver.calls.filter((call) => call.endsWith("|PTR"))).toHaveLength(20);
   });
 
-  it('classifies an assessable ptr address-limit breach as a secondary-limit failure', () => {
+  it("classifies an assessable ptr address-limit breach as a secondary-limit failure", () => {
     expect(
       exceedsSecondaryLimits({
         mxAddressLimitExceeded: false,
-        ptrAddressLimitStatus: 'exceeded',
+        ptrAddressLimitStatus: "exceeded",
         voidLookupLimitExceeded: false,
       }),
     ).toBe(true);
     expect(
       exceedsSecondaryLimits({
         mxAddressLimitExceeded: false,
-        ptrAddressLimitStatus: 'not-assessable',
+        ptrAddressLimitStatus: "not-assessable",
         voidLookupLimitExceeded: false,
       }),
     ).toBe(false);
   });
 
-  it('counts void terms globally and exceeds the recommended default at three', async () => {
+  it("counts void terms globally and exceeds the recommended default at three", async () => {
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': {
-          data: [txt('v=spf1 a:one.test a:two.test exists:three.test -all')],
+        "sender.test|TXT": {
+          data: [txt("v=spf1 a:one.test a:two.test exists:three.test -all")],
         },
       }),
     );
@@ -521,16 +500,16 @@ describe('SPF secondary limits and policy strength', () => {
   });
 
   it.each([
-    ['+all', 'critical'],
-    ['?all', 'gap'],
-    [undefined, 'gap'],
-    ['~all', 'softfail'],
-    ['-all', 'fail'],
-  ] as const)('classifies %s policy as %s', async (all, expected) => {
-    const suffix = all ?? 'ip4:192.0.2.1';
+    ["+all", "critical"],
+    ["?all", "gap"],
+    [undefined, "gap"],
+    ["~all", "softfail"],
+    ["-all", "fail"],
+  ] as const)("classifies %s policy as %s", async (all, expected) => {
+    const suffix = all ?? "ip4:192.0.2.1";
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': { data: [txt(`v=spf1 ${suffix}`)] },
+        "sender.test|TXT": { data: [txt(`v=spf1 ${suffix}`)] },
       }),
     );
 
@@ -538,63 +517,59 @@ describe('SPF secondary limits and policy strength', () => {
   });
 });
 
-describe('SPF authorization-space analysis', () => {
-  it('unions the full tree without double-counting overlapping prefixes', async () => {
+describe("SPF authorization-space analysis", () => {
+  it("unions the full tree without double-counting overlapping prefixes", async () => {
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': {
-          data: [
-            txt(
-              'v=spf1 ip4:192.0.2.0/24 ip4:192.0.2.0/25 include:child.test -all',
-            ),
-          ],
+        "sender.test|TXT": {
+          data: [txt("v=spf1 ip4:192.0.2.0/24 ip4:192.0.2.0/25 include:child.test -all")],
         },
-        'child.test|TXT': {
-          data: [txt('v=spf1 ip4:198.51.100.0/24 -all')],
+        "child.test|TXT": {
+          data: [txt("v=spf1 ip4:198.51.100.0/24 -all")],
         },
       }),
     );
 
-    expect(analysis.authorizedIpv4Addresses).toBe('512');
-    expect(analysis.authorizedIpv6Addresses).toBe('0');
+    expect(analysis.authorizedIpv4Addresses).toBe("512");
+    expect(analysis.authorizedIpv6Addresses).toBe("0");
   });
 
-  it('flags /8-scale prefixes with the threshold and count explained', async () => {
+  it("flags /8-scale prefixes with the threshold and count explained", async () => {
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': {
-          data: [txt('v=spf1 ip4:10.0.0.0/8 ip6:2001:db8::/32 -all')],
+        "sender.test|TXT": {
+          data: [txt("v=spf1 ip4:10.0.0.0/8 ip6:2001:db8::/32 -all")],
         },
       }),
     );
 
     expect(analysis.overBroadPrefixes.map(({ source }) => source)).toEqual([
-      'ip4:10.0.0.0/8',
-      'ip6:2001:db8::/32',
+      "ip4:10.0.0.0/8",
+      "ip6:2001:db8::/32",
     ]);
   });
 
-  it('reports IP-macro authorization as dynamic and non-enumerable', async () => {
+  it("reports IP-macro authorization as dynamic and non-enumerable", async () => {
     const resolver = new FixtureResolver({
-      'sender.test|TXT': {
-        data: [txt('v=spf1 exists:%{ir}._spf.%{d} -all')],
+      "sender.test|TXT": {
+        data: [txt("v=spf1 exists:%{ir}._spf.%{d} -all")],
       },
     });
-    const analysis = await analyzeSpf({ domain: 'sender.test', resolver });
+    const analysis = await analyzeSpf({ domain: "sender.test", resolver });
 
     expect(analysis.dynamicAuthorization).toBe(true);
     expect(analysis.hasMacro).toBe(true);
-    expect(analysis.nonEnumerableTerms).toContain('exists:%{ir}._spf.%{d}');
-    expect(resolver.calls).not.toContain('%{ir}._spf.%{d}|A');
+    expect(analysis.nonEnumerableTerms).toContain("exists:%{ir}._spf.%{d}");
+    expect(resolver.calls).not.toContain("%{ir}._spf.%{d}|A");
   });
 
-  it('detects likely flattened records and records the staleness risk', async () => {
+  it("detects likely flattened records and records the staleness risk", async () => {
     const analysis = await analyzeSpf(
       context({
-        'sender.test|TXT': {
+        "sender.test|TXT": {
           data: [
             txt(
-              'v=spf1 ip4:192.0.2.1 ip4:192.0.2.2 ip4:192.0.2.3 ip4:192.0.2.4 ip4:192.0.2.5 -all',
+              "v=spf1 ip4:192.0.2.1 ip4:192.0.2.2 ip4:192.0.2.3 ip4:192.0.2.4 ip4:192.0.2.5 -all",
             ),
           ],
         },
@@ -602,48 +577,41 @@ describe('SPF authorization-space analysis', () => {
     );
 
     expect(analysis.likelyFlattened).toBe(true);
-    expect(analysis.flatteningDetail).toContain('stale');
+    expect(analysis.flatteningDetail).toContain("stale");
   });
 });
 
-describe('SPF check plugins', () => {
+describe("SPF check plugins", () => {
   it.each([
-    [recordPlugin, 'spf-record', []],
-    [lookupCountPlugin, 'spf-lookup-count', ['spf-record']],
-    [secondaryLimitsPlugin, 'spf-policy-strength', ['spf-record']],
-    [
-      addressSpacePlugin,
-      'spf-address-space',
-      ['spf-record', 'spf-lookup-count'],
-    ],
-  ] as const)(
-    'exports %s through defineCheck',
-    (plugin, expectedId, prerequisites) => {
-      expect(plugin.check.id).toBe(expectedId);
-      expect(plugin.prerequisites).toEqual(prerequisites);
-      expect(Object.isFrozen(plugin)).toBe(true);
-    },
-  );
+    [recordPlugin, "spf-record", []],
+    [lookupCountPlugin, "spf-lookup-count", ["spf-record"]],
+    [secondaryLimitsPlugin, "spf-policy-strength", ["spf-record"]],
+    [addressSpacePlugin, "spf-address-space", ["spf-record", "spf-lookup-count"]],
+  ] as const)("exports %s through defineCheck", (plugin, expectedId, prerequisites) => {
+    expect(plugin.check.id).toBe(expectedId);
+    expect(plugin.prerequisites).toEqual(prerequisites);
+    expect(Object.isFrozen(plugin)).toBe(true);
+  });
 
-  it('returns skipped rather than pass for an unusable context', async () => {
+  it("returns skipped rather than pass for an unusable context", async () => {
     await expect(recordPlugin.check.run({})).resolves.toMatchObject({
-      checkId: 'spf-record',
-      status: 'skipped',
+      checkId: "spf-record",
+      status: "skipped",
     });
   });
 
-  it('reports policy strength and the display-name spoofing boundary honestly', async () => {
+  it("reports policy strength and the display-name spoofing boundary honestly", async () => {
     const finding = await secondaryLimitsPlugin.check.run(
       context({
-        'sender.test|TXT': { data: [txt('v=spf1 -all')] },
+        "sender.test|TXT": { data: [txt("v=spf1 -all")] },
       }),
     );
 
-    expect(finding.status).toBe('info');
-    expect(finding.detail).toContain('display-name spoofing');
+    expect(finding.status).toBe("info");
+    expect(finding.detail).toContain("display-name spoofing");
   });
 
-  it('reports an observed ptr address-limit breach through the check seam', async () => {
+  it("reports an observed ptr address-limit breach through the check seam", async () => {
     const ptrHostnames = Array.from(
       { length: 11 },
       (_, index) => `host${String(index)}.sender.test.`,
@@ -651,14 +619,14 @@ describe('SPF check plugins', () => {
     const finding = await secondaryLimitsPlugin.check.run(
       context(
         {
-          'sender.test|TXT': { data: [txt('v=spf1 ptr -all')] },
-          '1.2.0.192.in-addr.arpa|PTR': { data: ptrHostnames },
+          "sender.test|TXT": { data: [txt("v=spf1 ptr -all")] },
+          "1.2.0.192.in-addr.arpa|PTR": { data: ptrHostnames },
         },
-        { observedSourceIps: ['192.0.2.1'] },
+        { observedSourceIps: ["192.0.2.1"] },
       ),
     );
 
-    expect(finding.status).toBe('fail');
-    expect(finding.observed).toContain('ptr address limit status=exceeded');
+    expect(finding.status).toBe("fail");
+    expect(finding.observed).toContain("ptr address limit status=exceeded");
   });
 });

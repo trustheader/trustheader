@@ -1,75 +1,68 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import { createArchivedReportProcessor } from '../../src/storage/report-processor';
-import type {
-  ReportDatabase,
-  SqlCommand,
-} from '../../src/storage/report-writer';
-import type { TriageDatabase } from '../../src/storage/triage';
+import { createArchivedReportProcessor } from "../../src/storage/report-processor";
+import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
+import type { TriageDatabase } from "../../src/storage/triage";
 
-describe('report authenticity processor integration', () => {
-  it.each([undefined, 'smtp'] as const)(
-    'does not trust a forged operator envelope sentinel when ingestOrigin is %s',
+describe("report authenticity processor integration", () => {
+  it.each([undefined, "smtp"] as const)(
+    "does not trust a forged operator envelope sentinel when ingestOrigin is %s",
     async (ingestOrigin) => {
-      const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
-        () => Promise.resolve(),
+      const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+        Promise.resolve(),
       );
       const processor = processorWithoutActivity(batch);
 
       await processor.process(
         {
           ...message(),
-          envelopeFrom: 'operator-upload@invalid',
+          envelopeFrom: "operator-upload@invalid",
           ...(ingestOrigin === undefined ? {} : { ingestOrigin }),
         },
         1,
       );
 
       const commands = batch.mock.calls[0]?.[0] ?? [];
-      const reportInsert = commands.find((command) =>
-        command.sql.includes('INSERT INTO report'),
-      );
+      const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report"));
       expect(reportInsert?.params.slice(-7, -4)).toEqual([
-        'email-routing-activity',
-        '2026-08-20T00:00:00.000Z',
+        "email-routing-activity",
+        "2026-08-20T00:00:00.000Z",
         null,
       ]);
-      expect(reportInsert?.params.at(-1)).toBe('include');
+      expect(reportInsert?.params.at(-1)).toBe("include");
     },
   );
 
-  it('uses trusted ingestOrigin for operator-upload provenance', async () => {
-    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
-      () => Promise.resolve(),
+  it("uses trusted ingestOrigin for operator-upload provenance", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
     );
     const processor = processorWithoutActivity(batch);
 
     await processor.process(
       {
         ...message(),
-        ingestOrigin: 'operator-upload',
-        envelopeFrom: 'forged-sender@example.invalid',
+        ingestOrigin: "operator-upload",
+        envelopeFrom: "forged-sender@example.invalid",
       },
       1,
     );
 
     const commands = batch.mock.calls[0]?.[0] ?? [];
-    const reportInsert = commands.find((command) =>
-      command.sql.includes('INSERT INTO report'),
-    );
+    const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report"));
     expect(reportInsert?.params.slice(-7)).toEqual([
-      'operator-upload',
-      '2026-08-20T00:00:00.000Z',
+      "operator-upload",
+      "2026-08-20T00:00:00.000Z",
       null,
       50,
       1,
       0,
-      'include',
+      "include",
     ]);
   });
 
-  it('atomically claims a pending include before concurrent deliveries can write it', async () => {
-    const replay = replayReportDatabase([replayPoint('192.0.2.1', 100)]);
+  it("atomically claims a pending include before concurrent deliveries can write it", async () => {
+    const replay = replayReportDatabase([replayPoint("192.0.2.1", 100)]);
     const analyticsPoints: unknown[] = [];
     const processor = createArchivedReportProcessor({
       archive: archiveWith(aggregateXml()),
@@ -82,39 +75,36 @@ describe('report authenticity processor integration', () => {
       },
       rollupBudgetFactory: () => ({ remaining: 250 }),
       maxDecompressedBytes: 1024 * 1024,
-      now: () => new Date('2026-08-20T00:01:00.000Z'),
+      now: () => new Date("2026-08-20T00:01:00.000Z"),
     });
 
-    await Promise.all([
-      processor.process(message(), 1),
-      processor.process(message(), 2),
-    ]);
+    await Promise.all([processor.process(message(), 1), processor.process(message(), 2)]);
 
     expect(analyticsPoints).toHaveLength(1);
     expect(analyticsPoints[0]).toMatchObject({
       blobs: [
-        'dmarc-aggregate',
-        'example.invalid',
-        '192.0.2.1',
-        'reject',
-        'pass',
-        'fail',
-        'Synthetic Reporter',
-        '',
+        "dmarc-aggregate",
+        "example.invalid",
+        "192.0.2.1",
+        "reject",
+        "pass",
+        "fail",
+        "Synthetic Reporter",
+        "",
       ],
       doubles: [100],
     });
     expect(replay.snapshot()).toMatchObject({
-      state: 'completed',
+      state: "completed",
       failureDetail: null,
       claimCount: 1,
     });
   });
 
-  it('stops before later Analytics writes after observing claim cancellation', async () => {
+  it("stops before later Analytics writes after observing claim cancellation", async () => {
     const replay = replayReportDatabase([
-      replayPoint('192.0.2.1', 60),
-      replayPoint('192.0.2.2', 40),
+      replayPoint("192.0.2.1", 60),
+      replayPoint("192.0.2.2", 40),
     ]);
     let attempts = 0;
     const processor = duplicateReplayProcessor(replay.database, {
@@ -124,18 +114,16 @@ describe('report authenticity processor integration', () => {
       },
     });
 
-    await expect(processor.process(message(), 1)).rejects.toThrow(
-      'claim was lost or cancelled',
-    );
+    await expect(processor.process(message(), 1)).rejects.toThrow("claim was lost or cancelled");
     expect(attempts).toBe(1);
     expect(replay.snapshot()).toMatchObject({
-      state: 'failed',
+      state: "failed",
       claimToken: null,
     });
   });
 
-  it('rearms an unexpected replay failure before the first Analytics write', async () => {
-    const replay = replayReportDatabase([replayPoint('192.0.2.1', 100)], {
+  it("rearms an unexpected replay failure before the first Analytics write", async () => {
+    const replay = replayReportDatabase([replayPoint("192.0.2.1", 100)], {
       activeReadFailureAt: 1,
     });
     const writeDataPoint = vi.fn();
@@ -144,10 +132,10 @@ describe('report authenticity processor integration', () => {
     });
 
     await expect(processor.process(message(), 1)).rejects.toThrow(
-      'synthetic active-claim read failure',
+      "synthetic active-claim read failure",
     );
     expect(replay.snapshot()).toMatchObject({
-      state: 'pending',
+      state: "pending",
       claimToken: null,
       claimCount: 1,
     });
@@ -156,15 +144,15 @@ describe('report authenticity processor integration', () => {
 
     expect(writeDataPoint).toHaveBeenCalledOnce();
     expect(replay.snapshot()).toMatchObject({
-      state: 'completed',
+      state: "completed",
       claimToken: null,
       claimCount: 2,
     });
   });
 
-  it('terminally fails after a partial append when a later D1 read fails', async () => {
+  it("terminally fails after a partial append when a later D1 read fails", async () => {
     const replay = replayReportDatabase(
-      [replayPoint('192.0.2.1', 60), replayPoint('192.0.2.2', 40)],
+      [replayPoint("192.0.2.1", 60), replayPoint("192.0.2.2", 40)],
       { activeReadFailureAt: 2 },
     );
     const writeDataPoint = vi.fn();
@@ -173,23 +161,21 @@ describe('report authenticity processor integration', () => {
     });
 
     await expect(processor.process(message(), 1)).rejects.toThrow(
-      'synthetic active-claim read failure',
+      "synthetic active-claim read failure",
     );
     await processor.process(message(), 2);
 
     expect(writeDataPoint).toHaveBeenCalledOnce();
     expect(replay.snapshot()).toMatchObject({
-      state: 'failed',
+      state: "failed",
       claimToken: null,
       claimCount: 1,
     });
-    expect(replay.snapshot().failureDetail).toContain(
-      'stopped to prevent duplicate points',
-    );
+    expect(replay.snapshot().failureDetail).toContain("stopped to prevent duplicate points");
   });
 
-  it('terminally fails after all appends when the completion write fails', async () => {
-    const replay = replayReportDatabase([replayPoint('192.0.2.1', 100)], {
+  it("terminally fails after all appends when the completion write fails", async () => {
+    const replay = replayReportDatabase([replayPoint("192.0.2.1", 100)], {
       finishFailures: 1,
     });
     const writeDataPoint = vi.fn();
@@ -197,29 +183,27 @@ describe('report authenticity processor integration', () => {
       writeDataPoint,
     });
 
-    await expect(processor.process(message(), 1)).rejects.toThrow(
-      'synthetic finish failure',
-    );
+    await expect(processor.process(message(), 1)).rejects.toThrow("synthetic finish failure");
     await processor.process(message(), 2);
 
     expect(writeDataPoint).toHaveBeenCalledOnce();
     expect(replay.snapshot()).toMatchObject({
-      state: 'failed',
+      state: "failed",
       claimToken: null,
       claimCount: 1,
     });
   });
 
-  it('terminally fails a partial replay without rewriting successful points', async () => {
+  it("terminally fails a partial replay without rewriting successful points", async () => {
     const replay = replayReportDatabase([
-      replayPoint('192.0.2.1', 60),
-      replayPoint('192.0.2.2', 40),
+      replayPoint("192.0.2.1", 60),
+      replayPoint("192.0.2.2", 40),
     ]);
     let attempts = 0;
     const processor = duplicateReplayProcessor(replay.database, {
       writeDataPoint(): void {
         attempts += 1;
-        if (attempts === 2) throw new Error('synthetic analytics failure');
+        if (attempts === 2) throw new Error("synthetic analytics failure");
       },
     });
 
@@ -228,91 +212,75 @@ describe('report authenticity processor integration', () => {
 
     expect(attempts).toBe(2);
     expect(replay.snapshot()).toMatchObject({
-      state: 'failed',
+      state: "failed",
       claimCount: 1,
     });
-    expect(replay.snapshot().failureDetail).toContain('1 failed');
+    expect(replay.snapshot().failureDetail).toContain("1 failed");
   });
 
-  it('terminally fails an overflow replay without rewriting the admitted point', async () => {
+  it("terminally fails an overflow replay without rewriting the admitted point", async () => {
     const replay = replayReportDatabase([
-      replayPoint('192.0.2.1', 60),
-      replayPoint('192.0.2.2', 40),
+      replayPoint("192.0.2.1", 60),
+      replayPoint("192.0.2.2", 40),
     ]);
     const writeDataPoint = vi.fn();
-    const processor = duplicateReplayProcessor(
-      replay.database,
-      { writeDataPoint },
-      1,
-    );
+    const processor = duplicateReplayProcessor(replay.database, { writeDataPoint }, 1);
 
     await processor.process(message(), 1);
     await processor.process(message(), 2);
 
     expect(writeDataPoint).toHaveBeenCalledOnce();
     expect(replay.snapshot()).toMatchObject({
-      state: 'failed',
+      state: "failed",
       claimCount: 1,
     });
-    expect(replay.snapshot().failureDetail).toContain(
-      '1 exceeded the per-message limit',
-    );
+    expect(replay.snapshot().failureDetail).toContain("1 exceeded the per-message limit");
   });
 
-  it('stores trusted receipt provenance without an activity API lookup', async () => {
-    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
-      () => Promise.resolve(),
+  it("stores trusted receipt provenance without an activity API lookup", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
     );
     const processor = processorWithoutActivity(batch);
 
     await processor.process(message(), 1);
 
     const commands = batch.mock.calls[0]?.[0] ?? [];
-    const reportInsert = commands.find((command) =>
-      command.sql.includes('INSERT INTO report'),
-    );
+    const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report"));
     expect(reportInsert?.params.slice(-7, -4)).toEqual([
-      'email-routing-activity',
-      '2026-08-20T00:00:00.000Z',
+      "email-routing-activity",
+      "2026-08-20T00:00:00.000Z",
       null,
     ]);
-    expect(reportInsert?.params.at(-1)).toBe('include');
+    expect(reportInsert?.params.at(-1)).toBe("include");
   });
 
-  it('does not invent a mechanism pass from platform admission', async () => {
-    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(
-      () => Promise.resolve(),
+  it("does not invent a mechanism pass from platform admission", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
     );
     const processor = processorWithoutActivity(batch);
 
     await processor.process(message(), 1);
 
     const commands = batch.mock.calls[0]?.[0] ?? [];
-    const reportInsert = commands.find((command) =>
-      command.sql.includes('INSERT INTO report ('),
-    );
+    const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report ("));
     expect(reportInsert?.params[16]).toBeNull();
     expect(reportInsert?.params[17]).toBeNull();
     expect(reportInsert?.params.slice(20, 23)).toEqual([
-      'email-routing-activity',
-      '2026-08-20T00:00:00.000Z',
+      "email-routing-activity",
+      "2026-08-20T00:00:00.000Z",
       null,
     ]);
 
     const receiptReason = commands.find((command) =>
-      command.sql.includes('INSERT INTO report_authenticity_reason'),
+      command.sql.includes("INSERT INTO report_authenticity_reason"),
     );
-    expect(receiptReason?.params.slice(2, 5)).toEqual([
-      0,
-      'email-routing-receipt',
-      'unknown',
-    ]);
+    expect(receiptReason?.params.slice(2, 5)).toEqual([0, "email-routing-receipt", "unknown"]);
   });
 });
 
-function processorWithoutActivity(
-  batch: (commands: readonly SqlCommand[]) => Promise<void>,
-) {
+function processorWithoutActivity(batch: (commands: readonly SqlCommand[]) => Promise<void>) {
   return createArchivedReportProcessor({
     archive: archiveWith(aggregateXml()),
     reports: reportDatabase(batch),
@@ -320,19 +288,15 @@ function processorWithoutActivity(
     analytics: { writeDataPoint: () => undefined },
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
-    now: () => new Date('2026-08-20T00:01:00.000Z'),
+    now: () => new Date("2026-08-20T00:01:00.000Z"),
   });
 }
 
-function reportDatabase(
-  batch: (commands: readonly SqlCommand[]) => Promise<void>,
-): ReportDatabase {
+function reportDatabase(batch: (commands: readonly SqlCommand[]) => Promise<void>): ReportDatabase {
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
       return Promise.resolve(
-        (command.sql.includes('FROM monitored_domain')
-          ? { is_active: 1 }
-          : null) as T | null,
+        (command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : null) as T | null,
       );
     },
     all: () => Promise.resolve([]),
@@ -352,22 +316,22 @@ function duplicateReplayProcessor(
     analytics,
     rollupBudgetFactory: () => ({ remaining: budget }),
     maxDecompressedBytes: 1024 * 1024,
-    now: () => new Date('2026-08-20T00:01:00.000Z'),
+    now: () => new Date("2026-08-20T00:01:00.000Z"),
   });
 }
 
 function replayPoint(sourceIp: string, messageCount: number) {
   return {
-    tenant_id: 'default',
+    tenant_id: "default",
     report_id: 41,
-    report_type: 'dmarc-aggregate',
-    policy_domain: 'example.invalid',
-    reporter_org: 'Synthetic Reporter',
+    report_type: "dmarc-aggregate",
+    policy_domain: "example.invalid",
+    reporter_org: "Synthetic Reporter",
     source_ip: sourceIp,
-    disposition: 'reject',
-    dkim_evaluated: 'pass',
-    spf_evaluated: 'fail',
-    provider_key: '',
+    disposition: "reject",
+    dkim_evaluated: "pass",
+    spf_evaluated: "fail",
+    provider_key: "",
     message_count: messageCount,
   };
 }
@@ -379,7 +343,7 @@ function replayReportDatabase(
     readonly finishFailures?: number;
   } = {},
 ) {
-  let state: 'pending' | 'in-flight' | 'completed' | 'failed' = 'pending';
+  let state: "pending" | "in-flight" | "completed" | "failed" = "pending";
   let failureDetail: string | null = null;
   let claimToken: string | null = null;
   let claimCount = 0;
@@ -388,76 +352,59 @@ function replayReportDatabase(
   const database: ReportDatabase = {
     first<T>(command: SqlCommand): Promise<T | null> {
       return Promise.resolve(
-        (command.sql.includes('FROM monitored_domain')
-          ? { is_active: 1 }
-          : { id: 41 }) as T,
+        (command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : { id: 41 }) as T,
       );
     },
     async all<T>(command: SqlCommand): Promise<readonly T[]> {
       await Promise.resolve();
       if (command.sql.includes("SET state = 'in-flight'")) {
-        if (state !== 'pending') return [];
-        state = 'in-flight';
+        if (state !== "pending") return [];
+        state = "in-flight";
         claimToken = String(command.params[0]);
         claimCount += 1;
         return [
           {
-            tenant_id: 'default',
+            tenant_id: "default",
             report_id: 41,
             claim_token: claimToken,
           },
         ] as unknown as readonly T[];
       }
-      if (command.sql.includes('SET state = ?')) {
+      if (command.sql.includes("SET state = ?")) {
         if (remainingFinishFailures > 0) {
           remainingFinishFailures -= 1;
-          throw new Error('synthetic finish failure');
+          throw new Error("synthetic finish failure");
         }
-        if (
-          state !== 'in-flight' ||
-          claimToken === null ||
-          command.params[5] !== claimToken
-        ) {
+        if (state !== "in-flight" || claimToken === null || command.params[5] !== claimToken) {
           return [];
         }
         const next = command.params[0];
-        if (next !== 'completed' && next !== 'failed') return [];
+        if (next !== "completed" && next !== "failed") return [];
         state = next;
-        failureDetail =
-          typeof command.params[1] === 'string' ? command.params[1] : null;
+        failureDetail = typeof command.params[1] === "string" ? command.params[1] : null;
         claimToken = null;
-        return [
-          { tenant_id: 'default', report_id: 41 },
-        ] as unknown as readonly T[];
+        return [{ tenant_id: "default", report_id: 41 }] as unknown as readonly T[];
       }
       if (command.sql.includes("SET state = 'pending'")) {
-        if (
-          state !== 'in-flight' ||
-          claimToken === null ||
-          command.params[3] !== claimToken
-        ) {
+        if (state !== "in-flight" || claimToken === null || command.params[3] !== claimToken) {
           return [];
         }
-        state = 'pending';
+        state = "pending";
         failureDetail = null;
         claimToken = null;
-        return [
-          { tenant_id: 'default', report_id: 41 },
-        ] as unknown as readonly T[];
+        return [{ tenant_id: "default", report_id: 41 }] as unknown as readonly T[];
       }
-      if (command.sql.includes('SELECT replay.tenant_id')) {
+      if (command.sql.includes("SELECT replay.tenant_id")) {
         activeReadCount += 1;
         if (activeReadCount === failurePlan.activeReadFailureAt) {
-          throw new Error('synthetic active-claim read failure');
+          throw new Error("synthetic active-claim read failure");
         }
-        return state === 'in-flight' && command.params[2] === claimToken
-          ? ([
-              { tenant_id: 'default', report_id: 41 },
-            ] as unknown as readonly T[])
+        return state === "in-flight" && command.params[2] === claimToken
+          ? ([{ tenant_id: "default", report_id: 41 }] as unknown as readonly T[])
           : [];
       }
-      if (command.sql.includes('detail.source_ip')) {
-        return state === 'in-flight' && command.params[2] === claimToken
+      if (command.sql.includes("detail.source_ip")) {
+        return state === "in-flight" && command.params[2] === claimToken
           ? (points as readonly T[])
           : [];
       }
@@ -468,8 +415,8 @@ function replayReportDatabase(
   return {
     database,
     cancel() {
-      state = 'failed';
-      failureDetail = 'Replay cancelled by an effective exclusion.';
+      state = "failed";
+      failureDetail = "Replay cancelled by an effective exclusion.";
       claimToken = null;
     },
     snapshot: () => ({ state, failureDetail, claimToken, claimCount }),
@@ -502,15 +449,15 @@ function archiveWith(source: string) {
 
 function message() {
   return {
-    tenantId: 'default',
-    r2Key: 'raw/dmarc-aggregate/2026-08-20/authenticity.xml',
-    reportTypeHint: 'dmarc-aggregate' as const,
-    envelopeFrom: 'bounce@receiver.example.invalid',
-    envelopeTo: 'token@reports.example.invalid',
-    messageId: '<report@receiver.example.invalid>',
-    receivedAt: '2026-08-20T00:00:00.000Z',
+    tenantId: "default",
+    r2Key: "raw/dmarc-aggregate/2026-08-20/authenticity.xml",
+    reportTypeHint: "dmarc-aggregate" as const,
+    envelopeFrom: "bounce@receiver.example.invalid",
+    envelopeTo: "token@reports.example.invalid",
+    messageId: "<report@receiver.example.invalid>",
+    receivedAt: "2026-08-20T00:00:00.000Z",
     rawSize: 512,
-    sha256: 'a'.repeat(64),
+    sha256: "a".repeat(64),
   };
 }
 

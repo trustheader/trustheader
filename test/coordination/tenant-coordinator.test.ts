@@ -1,41 +1,37 @@
-import { env } from 'cloudflare:workers';
-import {
-  adminSecretsStore,
-  applyD1Migrations,
-  runInDurableObject,
-} from 'cloudflare:test';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { channelCeilingKey } from '../../src/alerting/channels/channel-ceiling';
-import { createLeaseKindHandlerRegistry } from '../../src/coordination/handlers';
-import type { TenantCoordinator } from '../../src/coordination/tenant-coordinator';
-import { handleAppRequest } from '../../src/workers/app';
+import { env } from "cloudflare:workers";
+import { adminSecretsStore, applyD1Migrations, runInDurableObject } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { channelCeilingKey } from "../../src/alerting/channels/channel-ceiling";
+import { createLeaseKindHandlerRegistry } from "../../src/coordination/handlers";
+import type { TenantCoordinator } from "../../src/coordination/tenant-coordinator";
+import { handleAppRequest } from "../../src/workers/app";
 
 beforeAll(async () => {
   await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
   await adminSecretsStore(required(env.WEBHOOK_SIGNING_SECRET_STORE)).create(
-    'worker-pool-test-webhook-secret',
+    "worker-pool-test-webhook-secret",
   );
 });
 
 beforeEach(async () => {
   const database = required(env.DB);
   await database.batch([
-    database.prepare('DELETE FROM assessment_finding'),
-    database.prepare('DELETE FROM assessment_run'),
-    database.prepare('DELETE FROM coordinator_failure'),
+    database.prepare("DELETE FROM assessment_finding"),
+    database.prepare("DELETE FROM assessment_run"),
+    database.prepare("DELETE FROM coordinator_failure"),
   ]);
-  await resetCoordinator('default');
+  await resetCoordinator("default");
 });
 
-describe('TenantCoordinator alarm failure history', () => {
-  it('records a poison alarm with no dequeued subject as a coordinator failure', async () => {
-    const stub = coordinator('default');
-    await seedAlarm(stub, 'assessment');
+describe("TenantCoordinator alarm failure history", () => {
+  it("records a poison alarm with no dequeued subject as a coordinator failure", async () => {
+    const stub = coordinator("default");
+    await seedAlarm(stub, "assessment");
 
     await expect(
       runInDurableObject(stub, async (instance) => {
         if (instance.alarm === undefined) {
-          throw new Error('TenantCoordinator alarm handler is missing.');
+          throw new Error("TenantCoordinator alarm handler is missing.");
         }
         await instance.alarm({
           retryCount: 5,
@@ -51,18 +47,18 @@ describe('TenantCoordinator alarm failure history', () => {
        FROM coordinator_failure
        WHERE tenant_id = ?`,
       )
-      .bind('default')
+      .bind("default")
       .all();
     const assessmentRuns = await required(env.DB)
-      .prepare('SELECT id FROM assessment_run WHERE tenant_id = ?')
-      .bind('default')
+      .prepare("SELECT id FROM assessment_run WHERE tenant_id = ?")
+      .bind("default")
       .all();
 
     expect(failures.results).toEqual([
       {
-        tenant_id: 'default',
-        kind: 'assessment',
-        error_code: 'poison-alarm',
+        tenant_id: "default",
+        kind: "assessment",
+        error_code: "poison-alarm",
         retry_count: 5,
         cursor: null,
       },
@@ -70,8 +66,8 @@ describe('TenantCoordinator alarm failure history', () => {
     expect(assessmentRuns.results).toEqual([]);
   });
 
-  it('records poison retry state and returns normally', async () => {
-    const stub = coordinator('default');
+  it("records poison retry state and returns normally", async () => {
+    const stub = coordinator("default");
     await runInDurableObject(stub, async (_instance, state) => {
       state.storage.sql.exec(
         `INSERT INTO schedule (kind, next_run_at)
@@ -89,7 +85,7 @@ describe('TenantCoordinator alarm failure history', () => {
 
     await expect(
       runInDurableObject(stub, async (instance) => {
-        if (instance.alarm === undefined) throw new Error('Alarm missing.');
+        if (instance.alarm === undefined) throw new Error("Alarm missing.");
         await instance.alarm({
           retryCount: 5,
           isRetry: true,
@@ -98,21 +94,21 @@ describe('TenantCoordinator alarm failure history', () => {
       }),
     ).resolves.toBeUndefined();
 
-    await expect(stub.getRunState('backfill')).resolves.toMatchObject({
-      status: 'idle',
-      lastOutcome: 'failed',
-      lastErrorCode: 'poison-alarm',
-      cursor: 'page-2',
+    await expect(stub.getRunState("backfill")).resolves.toMatchObject({
+      status: "idle",
+      lastOutcome: "failed",
+      lastErrorCode: "poison-alarm",
+      cursor: "page-2",
     });
   });
 
-  it('returns normally when poison history cannot be written', async () => {
-    const stub = coordinator('tenant-without-poison-history-row');
-    await seedAlarm(stub, 'backfill');
+  it("returns normally when poison history cannot be written", async () => {
+    const stub = coordinator("tenant-without-poison-history-row");
+    await seedAlarm(stub, "backfill");
 
     await expect(
       runInDurableObject(stub, async (instance) => {
-        if (instance.alarm === undefined) throw new Error('Alarm missing.');
+        if (instance.alarm === undefined) throw new Error("Alarm missing.");
         await instance.alarm({
           retryCount: 5,
           isRetry: true,
@@ -121,19 +117,19 @@ describe('TenantCoordinator alarm failure history', () => {
       }),
     ).resolves.toBeUndefined();
 
-    await expect(stub.getRunState('backfill')).resolves.toMatchObject({
-      status: 'idle',
-      lastOutcome: 'failed',
-      lastErrorCode: 'history-write-failed',
+    await expect(stub.getRunState("backfill")).resolves.toMatchObject({
+      status: "idle",
+      lastOutcome: "failed",
+      lastErrorCode: "history-write-failed",
     });
   });
 });
 
-describe('TenantCoordinator lease invariants', () => {
-  it('excludes a second live lease holder', async () => {
-    const stub = coordinator('lease-exclusion');
-    const first = await stub.acquireLease('assessment', 60_000);
-    const second = await stub.acquireLease('assessment', 60_000);
+describe("TenantCoordinator lease invariants", () => {
+  it("excludes a second live lease holder", async () => {
+    const stub = coordinator("lease-exclusion");
+    const first = await stub.acquireLease("assessment", 60_000);
+    const second = await stub.acquireLease("assessment", 60_000);
 
     expect(first.acquired).toBe(true);
     expect(second).toEqual({
@@ -143,94 +139,83 @@ describe('TenantCoordinator lease invariants', () => {
     });
   });
 
-  it('reacquires an expired lease without an explicit release', async () => {
-    const stub = coordinator('lease-expiry');
-    const first = await stub.acquireLease('assessment', 60_000);
-    await expireLease(stub, 'assessment');
-    const successor = await stub.acquireLease('assessment', 60_000);
+  it("reacquires an expired lease without an explicit release", async () => {
+    const stub = coordinator("lease-expiry");
+    const first = await stub.acquireLease("assessment", 60_000);
+    await expireLease(stub, "assessment");
+    const successor = await stub.acquireLease("assessment", 60_000);
 
     expect(successor.acquired).toBe(true);
     expect(successor.leaseId).not.toBe(first.leaseId);
   });
 
-  it('rejects a stale release without releasing its successor', async () => {
-    const stub = coordinator('lease-stale-release');
-    const first = await stub.acquireLease('assessment', 60_000);
-    if (first.leaseId === null)
-      throw new Error('First lease was not acquired.');
-    await expireLease(stub, 'assessment');
-    const successor = await stub.acquireLease('assessment', 60_000);
+  it("rejects a stale release without releasing its successor", async () => {
+    const stub = coordinator("lease-stale-release");
+    const first = await stub.acquireLease("assessment", 60_000);
+    if (first.leaseId === null) throw new Error("First lease was not acquired.");
+    await expireLease(stub, "assessment");
+    const successor = await stub.acquireLease("assessment", 60_000);
 
-    await expect(stub.releaseLease('assessment', first.leaseId)).resolves.toBe(
-      false,
-    );
-    const contender = await stub.acquireLease('assessment', 60_000);
+    await expect(stub.releaseLease("assessment", first.leaseId)).resolves.toBe(false);
+    const contender = await stub.acquireLease("assessment", 60_000);
     expect(contender.acquired).toBe(false);
     expect(contender.expiresAt).toBe(successor.expiresAt);
   });
 });
 
-describe('TenantCoordinator claim invariants', () => {
-  it('suppresses a second claim inside the active window', async () => {
-    const stub = coordinator('claim-suppression');
+describe("TenantCoordinator claim invariants", () => {
+  it("suppresses a second claim inside the active window", async () => {
+    const stub = coordinator("claim-suppression");
     const withinMs = 300_000;
-    const first = await stub.claimEvent('rule:domain:event', 300_000);
-    if (first.claimToken === null) throw new Error('Claim was not acquired.');
+    const first = await stub.claimEvent("rule:domain:event", 300_000);
+    if (first.claimToken === null) throw new Error("Claim was not acquired.");
     const confirmedAtFloor = Date.now();
-    await expect(
-      stub.confirmEvent('rule:domain:event', first.claimToken),
-    ).resolves.toBe(true);
-    const second = await stub.claimEvent('rule:domain:event', withinMs);
+    await expect(stub.confirmEvent("rule:domain:event", first.claimToken)).resolves.toBe(true);
+    const second = await stub.claimEvent("rule:domain:event", withinMs);
 
     expect(first.claimed).toBe(true);
     expect(second.claimed).toBe(false);
     expect(second.claimToken).toBeNull();
-    expect(second.suppressedUntil).toBeGreaterThanOrEqual(
-      confirmedAtFloor + withinMs,
-    );
+    expect(second.suppressedUntil).toBeGreaterThanOrEqual(confirmedAtFloor + withinMs);
     expect(second.suppressedUntil).toBeLessThanOrEqual(Date.now() + withinMs);
   });
 
-  it('reclaims an unconfirmed claim after the grace period', async () => {
-    const stub = coordinator('claim-expiry');
-    const first = await stub.claimEvent('rule:domain:event', 300_000);
+  it("reclaims an unconfirmed claim after the grace period", async () => {
+    const stub = coordinator("claim-expiry");
+    const first = await stub.claimEvent("rule:domain:event", 300_000);
     await runInDurableObject(stub, (_instance, state) => {
       state.storage.sql.exec(
-        'UPDATE event_claim SET claimed_at = 0 WHERE event_key = ?',
-        'rule:domain:event',
+        "UPDATE event_claim SET claimed_at = 0 WHERE event_key = ?",
+        "rule:domain:event",
       );
     });
 
-    const reclaimed = await stub.claimEvent('rule:domain:event', 300_000);
+    const reclaimed = await stub.claimEvent("rule:domain:event", 300_000);
     expect(reclaimed.claimed).toBe(true);
     expect(reclaimed.claimToken).not.toBe(first.claimToken);
   });
 
-  it('releases a claim after a simulated D1 failure', async () => {
-    const stub = coordinator('claim-release');
-    const first = await stub.claimEvent('rule:domain:event', 300_000);
-    if (first.claimToken === null) throw new Error('Claim was not acquired.');
+  it("releases a claim after a simulated D1 failure", async () => {
+    const stub = coordinator("claim-release");
+    const first = await stub.claimEvent("rule:domain:event", 300_000);
+    if (first.claimToken === null) throw new Error("Claim was not acquired.");
 
-    await expect(
-      stub.releaseClaim('rule:domain:event', first.claimToken),
-    ).resolves.toBe(true);
-    await expect(
-      stub.claimEvent('rule:domain:event', 300_000),
-    ).resolves.toMatchObject({ claimed: true });
+    await expect(stub.releaseClaim("rule:domain:event", first.claimToken)).resolves.toBe(true);
+    await expect(stub.claimEvent("rule:domain:event", 300_000)).resolves.toMatchObject({
+      claimed: true,
+    });
   });
 
-  it('shares a channel ceiling across concurrent claims for one tenant', async () => {
-    const stub = coordinator('chat-ceiling-concurrent');
-    const key = channelCeilingKey('primary');
-    const claims = await Promise.all(
-      Array.from({ length: 8 }, () => stub.claimEvent(key, 60_000)),
-    );
+  it("shares a channel ceiling across concurrent claims for one tenant", async () => {
+    const stub = coordinator("chat-ceiling-concurrent");
+    const key = channelCeilingKey("primary");
+    const claims = await Promise.all(Array.from({ length: 8 }, () => stub.claimEvent(key, 60_000)));
     const granted = claims.filter((claim) => claim.claimed);
 
     expect(granted).toHaveLength(1);
     const winner = granted[0];
     if (winner?.claimToken === null || winner === undefined) {
-      throw new Error('Channel ceiling claim was not granted.');
+      throw new Error("Channel ceiling claim was not granted.");
     }
     await expect(stub.confirmEvent(key, winner.claimToken)).resolves.toBe(true);
     await expect(stub.claimEvent(key, 60_000)).resolves.toMatchObject({
@@ -238,16 +223,13 @@ describe('TenantCoordinator claim invariants', () => {
     });
   });
 
-  it('keeps different channels independent within one tenant', async () => {
-    const stub = coordinator('chat-ceiling-channels');
-    const primaryKey = channelCeilingKey('primary');
-    const secondaryKey = channelCeilingKey('secondary');
+  it("keeps different channels independent within one tenant", async () => {
+    const stub = coordinator("chat-ceiling-channels");
+    const primaryKey = channelCeilingKey("primary");
+    const secondaryKey = channelCeilingKey("secondary");
     const primary = await stub.claimEvent(primaryKey, 60_000);
-    if (primary.claimToken === null)
-      throw new Error('Primary was not claimed.');
-    await expect(
-      stub.confirmEvent(primaryKey, primary.claimToken),
-    ).resolves.toBe(true);
+    if (primary.claimToken === null) throw new Error("Primary was not claimed.");
+    await expect(stub.confirmEvent(primaryKey, primary.claimToken)).resolves.toBe(true);
 
     await expect(stub.claimEvent(secondaryKey, 60_000)).resolves.toMatchObject({
       claimed: true,
@@ -257,34 +239,27 @@ describe('TenantCoordinator claim invariants', () => {
     });
   });
 
-  it('keeps the same channel independent across tenant coordinator objects', async () => {
-    const key = channelCeilingKey('primary');
-    const firstTenant = coordinator('chat-ceiling-tenant-a');
-    const secondTenant = coordinator('chat-ceiling-tenant-b');
+  it("keeps the same channel independent across tenant coordinator objects", async () => {
+    const key = channelCeilingKey("primary");
+    const firstTenant = coordinator("chat-ceiling-tenant-a");
+    const secondTenant = coordinator("chat-ceiling-tenant-b");
     const first = await firstTenant.claimEvent(key, 60_000);
-    if (first.claimToken === null)
-      throw new Error('First tenant was not claimed.');
-    await expect(firstTenant.confirmEvent(key, first.claimToken)).resolves.toBe(
-      true,
-    );
+    if (first.claimToken === null) throw new Error("First tenant was not claimed.");
+    await expect(firstTenant.confirmEvent(key, first.claimToken)).resolves.toBe(true);
 
     await expect(secondTenant.claimEvent(key, 60_000)).resolves.toMatchObject({
       claimed: true,
     });
   });
 
-  it('reopens a channel ceiling after its confirmed window expires', async () => {
-    const stub = coordinator('chat-ceiling-expiry');
-    const key = channelCeilingKey('primary');
+  it("reopens a channel ceiling after its confirmed window expires", async () => {
+    const stub = coordinator("chat-ceiling-expiry");
+    const key = channelCeilingKey("primary");
     const first = await stub.claimEvent(key, 60_000);
-    if (first.claimToken === null)
-      throw new Error('Initial claim was not granted.');
+    if (first.claimToken === null) throw new Error("Initial claim was not granted.");
     await expect(stub.confirmEvent(key, first.claimToken)).resolves.toBe(true);
     await runInDurableObject(stub, (_instance, state) => {
-      state.storage.sql.exec(
-        'UPDATE event_claim SET confirmed_at = 0 WHERE event_key = ?',
-        key,
-      );
+      state.storage.sql.exec("UPDATE event_claim SET confirmed_at = 0 WHERE event_key = ?", key);
     });
 
     await expect(stub.claimEvent(key, 60_000)).resolves.toMatchObject({
@@ -293,8 +268,8 @@ describe('TenantCoordinator claim invariants', () => {
   });
 });
 
-describe('TenantCoordinator dispatch invariants', () => {
-  it('runs eligible alert evaluation through the coordinator alarm with tenant cadence', async () => {
+describe("TenantCoordinator dispatch invariants", () => {
+  it("runs eligible alert evaluation through the coordinator alarm with tenant cadence", async () => {
     const database = required(env.DB);
     await database
       .prepare(
@@ -304,12 +279,12 @@ describe('TenantCoordinator dispatch invariants', () => {
                  'central', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 1)`,
       )
       .run();
-    const stub = coordinator('default');
+    const stub = coordinator("default");
 
     try {
-      await stub.scheduleNextRun('alert-evaluation', Date.now());
+      await stub.scheduleNextRun("alert-evaluation", Date.now());
       await runInDurableObject(stub, async (instance) => {
-        if (instance.alarm === undefined) throw new Error('Alarm missing.');
+        if (instance.alarm === undefined) throw new Error("Alarm missing.");
         await instance.alarm({
           retryCount: 0,
           isRetry: false,
@@ -325,12 +300,12 @@ describe('TenantCoordinator dispatch invariants', () => {
         )
         .all<{ scope_kind: string; domain: string | null }>();
       expect(evaluations.results).toContainEqual({
-        scope_kind: 'tenant',
+        scope_kind: "tenant",
         domain: null,
       });
       expect(evaluations.results).toContainEqual({
-        scope_kind: 'domain',
-        domain: 'alert-cadence.invalid',
+        scope_kind: "domain",
+        domain: "alert-cadence.invalid",
       });
     } finally {
       await database
@@ -342,30 +317,28 @@ describe('TenantCoordinator dispatch invariants', () => {
     }
   });
 
-  it('rejects an assessment chunk at its deadline and aborts active I/O', async () => {
+  it("rejects an assessment chunk at its deadline and aborts active I/O", async () => {
     let abortedRequests = 0;
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation((_input, init) => {
-        const signal = init?.signal;
-        return new Promise<Response>((resolve, reject) => {
-          const onAbort = (): void => {
-            abortedRequests += 1;
-            clearTimeout(timer);
-            signal?.removeEventListener('abort', onAbort);
-            reject(new Error('Request aborted by coordinator deadline.'));
-          };
-          const timer = setTimeout(() => {
-            signal?.removeEventListener('abort', onAbort);
-            resolve(
-              new Response(JSON.stringify({ Status: 0, Answer: [] }), {
-                headers: { 'content-type': 'application/dns-json' },
-              }),
-            );
-          }, 200);
-          signal?.addEventListener('abort', onAbort, { once: true });
-        });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      const signal = init?.signal;
+      return new Promise<Response>((resolve, reject) => {
+        const onAbort = (): void => {
+          abortedRequests += 1;
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          reject(new Error("Request aborted by coordinator deadline."));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(
+            new Response(JSON.stringify({ Status: 0, Answer: [] }), {
+              headers: { "content-type": "application/dns-json" },
+            }),
+          );
+        }, 200);
+        signal?.addEventListener("abort", onAbort, { once: true });
       });
+    });
     const deadlineAt = Date.now() + 1_500;
 
     try {
@@ -376,27 +349,25 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
-        APPLICATION_BASE_URL: 'https://app.example.invalid',
+        APPLICATION_BASE_URL: "https://app.example.invalid",
         EMAIL: required(env.EMAIL),
         TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment;
 
       await expect(
         handler.runChunk({
-          tenantId: 'default',
+          tenantId: "default",
           leaseId: crypto.randomUUID(),
-          cursor: 'deadline.invalid',
+          cursor: "deadline.invalid",
           deadlineAt,
         }),
-      ).rejects.toThrow('Assessment execution was aborted.');
+      ).rejects.toThrow("Assessment execution was aborted.");
 
       expect(Date.now()).toBeLessThan(deadlineAt);
       expect(abortedRequests).toBeGreaterThan(0);
       const runs = await required(env.DB)
-        .prepare(
-          'SELECT id FROM assessment_run WHERE tenant_id = ? AND domain = ?',
-        )
-        .bind('default', 'deadline.invalid')
+        .prepare("SELECT id FROM assessment_run WHERE tenant_id = ? AND domain = ?")
+        .bind("default", "deadline.invalid")
         .all();
       expect(runs.results).toEqual([]);
     } finally {
@@ -404,7 +375,7 @@ describe('TenantCoordinator dispatch invariants', () => {
     }
   }, 15_000);
 
-  it('assesses with selector evidence already stored for the domain', async () => {
+  it("assesses with selector evidence already stored for the domain", async () => {
     const database = required(env.DB);
     await database.batch([
       database.prepare(
@@ -442,13 +413,13 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
-        APPLICATION_BASE_URL: 'https://app.example.invalid',
+        APPLICATION_BASE_URL: "https://app.example.invalid",
         EMAIL: required(env.EMAIL),
         TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment.runChunk({
-        tenantId: 'default',
+        tenantId: "default",
         leaseId: crypto.randomUUID(),
-        cursor: 'stored.invalid',
+        cursor: "stored.invalid",
         deadlineAt: Date.now() + 5_000,
       });
 
@@ -463,7 +434,7 @@ describe('TenantCoordinator dispatch invariants', () => {
              AND finding.check_id = 'dkim-observed-selector-records'
            ORDER BY finding.check_id`,
         )
-        .bind('default', 'stored.invalid')
+        .bind("default", "stored.invalid")
         .all<{
           check_id: string;
           status: string;
@@ -471,10 +442,8 @@ describe('TenantCoordinator dispatch invariants', () => {
           detail: string | null;
         }>();
       expect(findings.results).toHaveLength(1);
-      expect(findings.results[0]?.check_id).toBe(
-        'dkim-observed-selector-records',
-      );
-      expect(findings.results[0]?.observed).toContain('selector-a');
+      expect(findings.results[0]?.check_id).toBe("dkim-observed-selector-records");
+      expect(findings.results[0]?.observed).toContain("selector-a");
     } finally {
       fetchSpy.mockRestore();
       await database.batch([
@@ -494,7 +463,7 @@ describe('TenantCoordinator dispatch invariants', () => {
     }
   });
 
-  it('persists a scheduled snapshot before writing assessment history', async () => {
+  it("persists a scheduled snapshot before writing assessment history", async () => {
     const database = required(env.DB);
     await database
       .prepare(
@@ -514,13 +483,13 @@ describe('TenantCoordinator dispatch invariants', () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
-        APPLICATION_BASE_URL: 'https://app.example.invalid',
+        APPLICATION_BASE_URL: "https://app.example.invalid",
         EMAIL: required(env.EMAIL),
         TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
       }).assessment.runChunk({
-        tenantId: 'default',
+        tenantId: "default",
         leaseId: crypto.randomUUID(),
-        cursor: 'scheduled.invalid',
+        cursor: "scheduled.invalid",
         deadlineAt: Date.now() + 10_000,
       });
 
@@ -529,18 +498,18 @@ describe('TenantCoordinator dispatch invariants', () => {
           `SELECT trigger, observed_at FROM domain_dns_snapshot
            WHERE tenant_id = ? AND domain = ?`,
         )
-        .bind('default', 'scheduled.invalid')
+        .bind("default", "scheduled.invalid")
         .all();
       const runs = await database
         .prepare(
           `SELECT started_at FROM assessment_run
            WHERE tenant_id = ? AND domain = ?`,
         )
-        .bind('default', 'scheduled.invalid')
+        .bind("default", "scheduled.invalid")
         .all();
 
       expect(snapshots.results).toHaveLength(1);
-      expect(snapshots.results[0]).toMatchObject({ trigger: 'scheduled' });
+      expect(snapshots.results[0]).toMatchObject({ trigger: "scheduled" });
       expect(runs.results).toHaveLength(1);
     } finally {
       fetchSpy.mockRestore();
@@ -549,30 +518,30 @@ describe('TenantCoordinator dispatch invariants', () => {
           `DELETE FROM monitored_domain
            WHERE tenant_id = ? AND domain = ?`,
         )
-        .bind('default', 'scheduled.invalid')
+        .bind("default", "scheduled.invalid")
         .run();
     }
   }, 15_000);
 
-  it('schedules an immediate continuation while pending work remains', async () => {
-    const stub = coordinator('default');
-    await seedAlarm(stub, 'assessment', ['broken domain', 'later.invalid']);
+  it("schedules an immediate continuation while pending work remains", async () => {
+    const stub = coordinator("default");
+    await seedAlarm(stub, "assessment", ["broken domain", "later.invalid"]);
 
     await runInDurableObject(stub, async (instance, durableState) => {
       const coordinatorInstance = instance as TenantCoordinator;
       await coordinatorInstance.alarm();
-      const state = await coordinatorInstance.getRunState('assessment');
-      expect(state.status).toBe('scheduled');
-      expect(state.cursor).toBe('broken domain');
+      const state = await coordinatorInstance.getRunState("assessment");
+      expect(state.status).toBe("scheduled");
+      expect(state.cursor).toBe("broken domain");
       await expect(durableState.storage.getAlarm()).resolves.not.toBeNull();
-      durableState.storage.sql.exec('DELETE FROM schedule');
-      durableState.storage.sql.exec('DELETE FROM pending_subject');
+      durableState.storage.sql.exec("DELETE FROM schedule");
+      durableState.storage.sql.exec("DELETE FROM pending_subject");
       await durableState.storage.deleteAlarm();
     });
   });
 
-  it('records a post-dequeue throw as a failed run and continues remaining kinds', async () => {
-    const stub = coordinator('default');
+  it("records a post-dequeue throw as a failed run and continues remaining kinds", async () => {
+    const stub = coordinator("default");
     await runInDurableObject(stub, async (_instance, state) => {
       const dueAt = Date.now() - 1;
       state.storage.sql.exec(
@@ -592,8 +561,8 @@ describe('TenantCoordinator dispatch invariants', () => {
     await expect(
       runInDurableObject(stub, async (instance, state) => {
         await (instance as TenantCoordinator).alarm();
-        state.storage.sql.exec('DELETE FROM schedule');
-        state.storage.sql.exec('DELETE FROM pending_subject');
+        state.storage.sql.exec("DELETE FROM schedule");
+        state.storage.sql.exec("DELETE FROM pending_subject");
         await state.storage.deleteAlarm();
       }),
     ).resolves.toBeUndefined();
@@ -604,40 +573,39 @@ describe('TenantCoordinator dispatch invariants', () => {
          FROM assessment_run
          WHERE tenant_id = ?`,
       )
-      .bind('default')
+      .bind("default")
       .all();
     const findings = await required(env.DB)
       .prepare(
         `SELECT assessment_run_id FROM assessment_finding
          WHERE tenant_id = ?`,
       )
-      .bind('default')
+      .bind("default")
       .all();
     expect(failed.results).toHaveLength(1);
     expect(failed.results[0]).toMatchObject({
-      domain: 'not a domain',
-      outcome: 'failed',
-      error_code: 'handler-threw',
+      domain: "not a domain",
+      outcome: "failed",
+      error_code: "handler-threw",
     });
-    expect(
-      isRecord(failed.results[0]) &&
-        typeof failed.results[0].started_at === 'string',
-    ).toBe(true);
+    expect(isRecord(failed.results[0]) && typeof failed.results[0].started_at === "string").toBe(
+      true,
+    );
     expect(findings.results).toEqual([]);
-    const alertState = await stub.getRunState('alert-evaluation');
+    const alertState = await stub.getRunState("alert-evaluation");
     expect(alertState).toMatchObject({
-      lastOutcome: 'complete',
-      status: 'idle',
+      lastOutcome: "complete",
+      status: "idle",
     });
-    expect(typeof alertState.lastStartedAt).toBe('number');
-    await expect(stub.getRunState('assessment')).resolves.toMatchObject({
+    expect(typeof alertState.lastStartedAt).toBe("number");
+    await expect(stub.getRunState("assessment")).resolves.toMatchObject({
       leaseHolder: null,
-      lastOutcome: 'failed',
+      lastOutcome: "failed",
     });
   });
 
-  it('completes a subjectless alert evaluation through the coordinator', async () => {
-    const stub = coordinator('default');
+  it("completes a subjectless alert evaluation through the coordinator", async () => {
+    const stub = coordinator("default");
     await runInDurableObject(stub, async (_instance, state) => {
       state.storage.sql.exec(
         `INSERT INTO schedule (kind, next_run_at)
@@ -650,30 +618,30 @@ describe('TenantCoordinator dispatch invariants', () => {
     await runInDurableObject(stub, async (instance, state) => {
       await (instance as TenantCoordinator).alarm();
       await expect(
-        (instance as TenantCoordinator).getRunState('alert-evaluation'),
+        (instance as TenantCoordinator).getRunState("alert-evaluation"),
       ).resolves.toMatchObject({
-        status: 'idle',
-        lastOutcome: 'complete',
+        status: "idle",
+        lastOutcome: "complete",
         lastErrorCode: null,
       });
-      state.storage.sql.exec('DELETE FROM schedule');
+      state.storage.sql.exec("DELETE FROM schedule");
       await state.storage.deleteAlarm();
     });
   });
 
-  it('reschedules dequeued work when failed-run history cannot be written', async () => {
-    const stub = coordinator('tenant-without-history-row');
-    await seedAlarm(stub, 'assessment', ['broken domain', 'later.invalid']);
+  it("reschedules dequeued work when failed-run history cannot be written", async () => {
+    const stub = coordinator("tenant-without-history-row");
+    await seedAlarm(stub, "assessment", ["broken domain", "later.invalid"]);
 
     await expect(
       runInDurableObject(stub, async (instance, state) => {
         await (instance as TenantCoordinator).alarm();
         await expect(
-          (instance as TenantCoordinator).getRunState('assessment'),
+          (instance as TenantCoordinator).getRunState("assessment"),
         ).resolves.toMatchObject({
-          status: 'scheduled',
-          lastOutcome: 'failed',
-          cursor: 'broken domain',
+          status: "scheduled",
+          lastOutcome: "failed",
+          cursor: "broken domain",
         });
         expect(
           state.storage.sql
@@ -684,31 +652,28 @@ describe('TenantCoordinator dispatch invariants', () => {
             )
             .toArray()
             .map(({ subject }) => subject),
-        ).toEqual(['broken domain', 'later.invalid']);
+        ).toEqual(["broken domain", "later.invalid"]);
         await expect(state.storage.getAlarm()).resolves.not.toBeNull();
-        state.storage.sql.exec('DELETE FROM schedule');
-        state.storage.sql.exec('DELETE FROM pending_subject');
+        state.storage.sql.exec("DELETE FROM schedule");
+        state.storage.sql.exec("DELETE FROM pending_subject");
         await state.storage.deleteAlarm();
       }),
     ).resolves.toBeUndefined();
   });
 
-  it('enqueues each pending subject idempotently', async () => {
-    const stub = coordinator('enqueue-idempotence');
+  it("enqueues each pending subject idempotently", async () => {
+    const stub = coordinator("enqueue-idempotence");
     await runInDurableObject(stub, async (instance, state) => {
       const coordinatorInstance = instance as TenantCoordinator;
-      const firstResult = await coordinatorInstance.enqueueSubject(
-        'assessment',
-        'example.invalid',
-      );
+      const firstResult = await coordinatorInstance.enqueueSubject("assessment", "example.invalid");
       const duplicateResult = await coordinatorInstance.enqueueSubject(
-        'assessment',
-        'example.invalid',
+        "assessment",
+        "example.invalid",
       );
-      expect(firstResult).toMatchObject({ enqueued: true, state: 'queued' });
+      expect(firstResult).toMatchObject({ enqueued: true, state: "queued" });
       expect(duplicateResult).toEqual({
         enqueued: false,
-        state: 'already-queued',
+        state: "already-queued",
         scheduledFor: firstResult.scheduledFor,
       });
       const count = state.storage.sql
@@ -718,32 +683,30 @@ describe('TenantCoordinator dispatch invariants', () => {
         )
         .one().count;
       expect(count).toBe(1);
-      state.storage.sql.exec('DELETE FROM schedule');
-      state.storage.sql.exec('DELETE FROM pending_subject');
+      state.storage.sql.exec("DELETE FROM schedule");
+      state.storage.sql.exec("DELETE FROM pending_subject");
       await state.storage.deleteAlarm();
     });
   });
 });
 
-describe('assessment API coordination round trip', () => {
-  it('returns 202 without assessing inline and later lists the alarm-produced run', async () => {
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+describe("assessment API coordination round trip", () => {
+  it("returns 202 without assessing inline and later lists the alarm-produced run", async () => {
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const verifyToken = vi.fn(() =>
       Promise.resolve({
         aud: audience,
         iss: issuer,
         exp: Math.floor(Date.now() / 1_000) + 60,
-        sub: 'user-1',
+        sub: "user-1",
       }),
     );
-    const namespace = required(
-      env.TENANT_COORDINATOR,
-    ) as DurableObjectNamespace<TenantCoordinator>;
+    const namespace = required(env.TENANT_COORDINATOR) as DurableObjectNamespace<TenantCoordinator>;
     const appEnv = {
       ACCESS_TEAM_DOMAIN: issuer,
       ACCESS_POLICY_AUD: audience,
-      DEFAULT_TENANT_ID: 'default',
+      DEFAULT_TENANT_ID: "default",
       DB: required(env.DB),
       TENANT_COORDINATOR: namespace,
       APP_RATE_LIMITER: {
@@ -752,13 +715,13 @@ describe('assessment API coordination round trip', () => {
     };
 
     const post = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/v1/assessments', {
-        method: 'POST',
+      new Request("https://dashboard.example.invalid/api/v1/assessments", {
+        method: "POST",
         headers: {
-          'cf-access-jwt-assertion': 'verified-by-test-double',
-          'content-type': 'application/json',
+          "cf-access-jwt-assertion": "verified-by-test-double",
+          "content-type": "application/json",
         },
-        body: JSON.stringify({ policyDomain: 'example.invalid' }),
+        body: JSON.stringify({ policyDomain: "example.invalid" }),
       }),
       appEnv,
       { verifyToken },
@@ -766,12 +729,12 @@ describe('assessment API coordination round trip', () => {
 
     expect(post.status).toBe(202);
     await expect(post.json()).resolves.toEqual({
-      apiVersion: 'v1',
-      status: 'ok',
-      data: { policyDomain: 'example.invalid', status: 'queued' },
+      apiVersion: "v1",
+      status: "ok",
+      data: { policyDomain: "example.invalid", status: "queued" },
     });
 
-    const stub = namespace.getByName('default');
+    const stub = namespace.getByName("default");
     const fetchSpy = mockEmptyDnsResponses();
     try {
       await runInDurableObject(stub, async (instance, state) => {
@@ -791,8 +754,8 @@ describe('assessment API coordination round trip', () => {
 
     const get = await handleAppRequest(
       new Request(
-        'https://dashboard.example.invalid/api/v1/assessments?policyDomain=example.invalid',
-        { headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' } },
+        "https://dashboard.example.invalid/api/v1/assessments?policyDomain=example.invalid",
+        { headers: { "cf-access-jwt-assertion": "verified-by-test-double" } },
       ),
       appEnv,
       { verifyToken },
@@ -800,12 +763,12 @@ describe('assessment API coordination round trip', () => {
     expect(get.status).toBe(200);
     const body: unknown = await get.json();
     expect(body).toMatchObject({
-      apiVersion: 'v1',
-      status: 'ok',
+      apiVersion: "v1",
+      status: "ok",
       data: {
         assessments: [
           {
-            policyDomain: 'example.invalid',
+            policyDomain: "example.invalid",
           },
         ],
       },
@@ -816,17 +779,15 @@ describe('assessment API coordination round trip', () => {
       !Array.isArray(body.data.assessments) ||
       !isRecord(body.data.assessments[0])
     ) {
-      throw new Error('Assessment list response has an invalid shape.');
+      throw new Error("Assessment list response has an invalid shape.");
     }
-    expect(['complete', 'partial']).toContain(body.data.assessments[0].outcome);
+    expect(["complete", "partial"]).toContain(body.data.assessments[0].outcome);
     expect(verifyToken).toHaveBeenCalledTimes(4);
   }, 20_000);
 });
 
 function coordinator(name: string) {
-  const namespace = required(
-    env.TENANT_COORDINATOR,
-  ) as DurableObjectNamespace<TenantCoordinator>;
+  const namespace = required(env.TENANT_COORDINATOR) as DurableObjectNamespace<TenantCoordinator>;
   return namespace.getByName(name);
 }
 
@@ -843,15 +804,9 @@ async function resetCoordinator(name: string): Promise<void> {
   });
 }
 
-async function expireLease(
-  stub: ReturnType<typeof coordinator>,
-  kind: string,
-): Promise<void> {
+async function expireLease(stub: ReturnType<typeof coordinator>, kind: string): Promise<void> {
   await runInDurableObject(stub, (_instance, state) => {
-    state.storage.sql.exec(
-      'UPDATE lease SET expires_at = 0 WHERE kind = ?',
-      kind,
-    );
+    state.storage.sql.exec("UPDATE lease SET expires_at = 0 WHERE kind = ?", kind);
   });
 }
 
@@ -862,11 +817,7 @@ async function seedAlarm(
 ): Promise<void> {
   await runInDurableObject(stub, async (_instance, state) => {
     const dueAt = Date.now() - 1;
-    state.storage.sql.exec(
-      'INSERT INTO schedule (kind, next_run_at) VALUES (?, ?)',
-      kind,
-      dueAt,
-    );
+    state.storage.sql.exec("INSERT INTO schedule (kind, next_run_at) VALUES (?, ?)", kind, dueAt);
     for (const subject of subjects) {
       state.storage.sql.exec(
         `INSERT INTO pending_subject (kind, subject, enqueued_at)
@@ -881,20 +832,20 @@ async function seedAlarm(
 }
 
 function required<T>(value: T | undefined): T {
-  if (value === undefined) throw new Error('Required test binding is missing.');
+  if (value === undefined) throw new Error("Required test binding is missing.");
   return value;
 }
 
 function mockEmptyDnsResponses() {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+  return vi.spyOn(globalThis, "fetch").mockImplementation(() =>
     Promise.resolve(
       new Response(JSON.stringify({ Status: 0, Answer: [] }), {
-        headers: { 'content-type': 'application/dns-json' },
+        headers: { "content-type": "application/dns-json" },
       }),
     ),
   );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

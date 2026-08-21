@@ -1,27 +1,27 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import { inspectDkimPublicKey } from '../../../../src/assessment/checks/dkim/key';
-import { parseDkimRecord } from '../../../../src/assessment/checks/dkim/record';
+import { inspectDkimPublicKey } from "../../../../src/assessment/checks/dkim/key";
+import { parseDkimRecord } from "../../../../src/assessment/checks/dkim/record";
 
-describe('DKIM public-key inspection', () => {
-  it('measures an RSA modulus without counting its DER sign byte', async () => {
+describe("DKIM public-key inspection", () => {
+  it("measures an RSA modulus without counting its DER sign byte", async () => {
     const record = parseDkimRecord(`p=${rsaSubjectPublicKeyInfo(2_048)}`);
 
     await expect(inspectDkimPublicKey(record)).resolves.toEqual({
-      status: 'valid',
-      keyType: 'rsa',
+      status: "valid",
+      keyType: "rsa",
       bits: 2_048,
     });
   });
 
-  it('accepts a well-formed raw Ed25519 public key', async () => {
+  it("accepts a well-formed raw Ed25519 public key", async () => {
     const record = parseDkimRecord(
-      'v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=',
+      "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
     );
 
     await expect(inspectDkimPublicKey(record)).resolves.toEqual({
-      status: 'valid',
-      keyType: 'ed25519',
+      status: "valid",
+      keyType: "ed25519",
       bits: 256,
     });
   });
@@ -36,14 +36,13 @@ function rsaSubjectPublicKeyInfo(modulusBits: number): string {
     der(0x02, [new Uint8Array([0x01, 0x00, 0x01])]),
   ]);
   const rsaAlgorithm = new Uint8Array([
-    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01,
-    0x01, 0x05, 0x00,
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
   ]);
   const subjectPublicKeyInfo = der(0x30, [
     rsaAlgorithm,
     der(0x03, [new Uint8Array([0]), rsaPublicKey]),
   ]);
-  let binary = '';
+  let binary = "";
   for (const byte of subjectPublicKeyInfo) binary += String.fromCharCode(byte);
   return btoa(binary);
 }

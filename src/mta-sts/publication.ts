@@ -1,5 +1,5 @@
-import type { MtaStsPolicyDocument } from '../shared/types';
-import { serializeMtaStsPolicy } from './serving';
+import type { MtaStsPolicyDocument } from "../shared/types";
+import { serializeMtaStsPolicy } from "./serving";
 
 export interface MtaStsDnsWriter {
   publishPolicyId(domain: string, policyId: string): Promise<void>;
@@ -21,52 +21,41 @@ export interface MtaStsPolicyRepository {
     domain: string,
     policyId: string,
   ): Promise<MtaStsPolicyVersion | null>;
-  findCurrent(
-    tenantId: string,
-    domain: string,
-  ): Promise<MtaStsPolicyVersion | null>;
+  findCurrent(tenantId: string, domain: string): Promise<MtaStsPolicyVersion | null>;
   markPublished(
     tenantId: string,
     domain: string,
     policyId: string,
     publishedAt: string,
   ): Promise<boolean>;
-  claimRemoval(
-    tenantId: string,
-    domain: string,
-    policyId: string,
-  ): Promise<boolean>;
-  deleteCurrent(
-    tenantId: string,
-    domain: string,
-    policyId: string,
-  ): Promise<boolean>;
+  claimRemoval(tenantId: string, domain: string, policyId: string): Promise<boolean>;
+  deleteCurrent(tenantId: string, domain: string, policyId: string): Promise<boolean>;
 }
 
 export interface MtaStsPublicationService {
   publish(
     tenantId: string,
     document: MtaStsPolicyDocument,
-  ): Promise<{ status: 'published' | 'pending' }>;
+  ): Promise<{ status: "published" | "pending" }>;
   retry(
     tenantId: string,
     domain: string,
     policyId: string,
-  ): Promise<{ status: 'published' | 'pending' }>;
+  ): Promise<{ status: "published" | "pending" }>;
   rollback(
     tenantId: string,
     domain: string,
     priorPolicyId: string,
-  ): Promise<{ status: 'published' | 'pending' }>;
+  ): Promise<{ status: "published" | "pending" }>;
   beginRemoval(
     tenantId: string,
     domain: string,
     maxAge: number,
-  ): Promise<{ status: 'published' | 'pending' }>;
+  ): Promise<{ status: "published" | "pending" }>;
   finalizeRemoval(
     tenantId: string,
     domain: string,
-  ): Promise<{ status: 'removed' | 'pending' | 'not-ready' }>;
+  ): Promise<{ status: "removed" | "pending" | "not-ready" }>;
 }
 
 export interface MtaStsPublicationOptions {
@@ -92,24 +81,18 @@ export function createMtaStsPublicationService(
 
     async retry(tenantId, domain, policyId) {
       return withDomainLock(locks, tenantId, domain, async () => {
-        const version = await repository.findVersion(
-          tenantId,
-          domain,
-          policyId,
-        );
+        const version = await repository.findVersion(tenantId, domain, policyId);
         if (version === null) {
-          throw new Error('MTA-STS policy version was not found.');
+          throw new Error("MTA-STS policy version was not found.");
         }
         assertVersionIdentity(version, tenantId, domain);
         assertValidDocument(version.document);
         if (version.publishedAt !== null) {
-          return { status: 'published' };
+          return { status: "published" };
         }
         const current = await repository.findCurrent(tenantId, domain);
         if (current?.document.policyId !== version.document.policyId) {
-          throw new Error(
-            'Pending MTA-STS policy is no longer the current served policy.',
-          );
+          throw new Error("Pending MTA-STS policy is no longer the current served policy.");
         }
         return publishPendingVersion(repository, dnsWriter, version, now);
       });
@@ -117,19 +100,15 @@ export function createMtaStsPublicationService(
 
     async rollback(tenantId, domain, priorPolicyId) {
       return withDomainLock(locks, tenantId, domain, async () => {
-        const prior = await repository.findVersion(
-          tenantId,
-          domain,
-          priorPolicyId,
-        );
+        const prior = await repository.findVersion(tenantId, domain, priorPolicyId);
         if (prior === null) {
-          throw new Error('MTA-STS policy version was not found.');
+          throw new Error("MTA-STS policy version was not found.");
         }
         assertVersionIdentity(prior, tenantId, domain);
         assertValidDocument(prior.document);
         const policyId = nextPolicyId();
         if (policyId === prior.document.policyId) {
-          throw new Error('Rollback must use a fresh MTA-STS policy id.');
+          throw new Error("Rollback must use a fresh MTA-STS policy id.");
         }
         return publishDocument(
           repository,
@@ -156,7 +135,7 @@ export function createMtaStsPublicationService(
           policyDocument({
             domain,
             policyId,
-            mode: 'none',
+            mode: "none",
             mxPatterns: [],
             maxAge: Math.max(maxAge, current?.document.maxAge ?? maxAge),
           }),
@@ -169,42 +148,32 @@ export function createMtaStsPublicationService(
       return withDomainLock(locks, tenantId, domain, async () => {
         const current = await repository.findCurrent(tenantId, domain);
         if (!matchesVersionIdentity(current, tenantId, domain)) {
-          return { status: 'not-ready' };
+          return { status: "not-ready" };
         }
         const publishedAt = current.publishedAt;
         if (
-          current.document.mode !== 'none' ||
+          current.document.mode !== "none" ||
           publishedAt === null ||
           !isValidDocument(current.document) ||
           !hasElapsed(publishedAt, current.document.maxAge, now())
         ) {
-          return { status: 'not-ready' };
+          return { status: "not-ready" };
         }
-        const claimed = await repository.claimRemoval(
-          tenantId,
-          domain,
-          current.document.policyId,
-        );
+        const claimed = await repository.claimRemoval(tenantId, domain, current.document.policyId);
         if (!claimed) {
-          return { status: 'not-ready' };
+          return { status: "not-ready" };
         }
         try {
           await dnsWriter.removePolicyId(domain);
         } catch {
-          return { status: 'pending' };
+          return { status: "pending" };
         }
-        const deleted = await repository.deleteCurrent(
-          tenantId,
-          domain,
-          current.document.policyId,
-        );
+        const deleted = await repository.deleteCurrent(tenantId, domain, current.document.policyId);
         if (deleted) {
-          return { status: 'removed' };
+          return { status: "removed" };
         }
         const remaining = await repository.findCurrent(tenantId, domain);
-        return remaining === null
-          ? { status: 'removed' }
-          : { status: 'not-ready' };
+        return remaining === null ? { status: "removed" } : { status: "not-ready" };
       });
     },
   };
@@ -216,7 +185,7 @@ async function publishDocument(
   tenantId: string,
   document: MtaStsPolicyDocument,
   now: () => Date,
-): Promise<{ status: 'published' | 'pending' }> {
+): Promise<{ status: "published" | "pending" }> {
   assertValidDocument(document);
   const version: MtaStsPolicyVersion = {
     tenantId,
@@ -226,7 +195,7 @@ async function publishDocument(
   };
   const claimed = await repository.writeCandidate(version);
   if (!claimed) {
-    throw new Error('MTA-STS policy publication is already pending.');
+    throw new Error("MTA-STS policy publication is already pending.");
   }
   return publishPendingVersion(repository, dnsWriter, version, now);
 }
@@ -236,14 +205,11 @@ async function publishPendingVersion(
   dnsWriter: MtaStsDnsWriter,
   version: MtaStsPolicyVersion,
   now: () => Date,
-): Promise<{ status: 'published' | 'pending' }> {
+): Promise<{ status: "published" | "pending" }> {
   try {
-    await dnsWriter.publishPolicyId(
-      version.document.domain,
-      version.document.policyId,
-    );
+    await dnsWriter.publishPolicyId(version.document.domain, version.document.policyId);
   } catch {
-    return { status: 'pending' };
+    return { status: "pending" };
   }
   const marked = await repository.markPublished(
     version.tenantId,
@@ -252,24 +218,16 @@ async function publishPendingVersion(
     now().toISOString(),
   );
   if (marked) {
-    return { status: 'published' };
+    return { status: "published" };
   }
-  const current = await repository.findCurrent(
-    version.tenantId,
-    version.document.domain,
-  );
-  if (
-    current?.document.policyId === version.document.policyId &&
-    current.publishedAt !== null
-  ) {
-    return { status: 'published' };
+  const current = await repository.findCurrent(version.tenantId, version.document.domain);
+  if (current?.document.policyId === version.document.policyId && current.publishedAt !== null) {
+    return { status: "published" };
   }
-  throw new Error('MTA-STS publication lost its durable coordination claim.');
+  throw new Error("MTA-STS publication lost its durable coordination claim.");
 }
 
-function policyDocument(
-  policy: Omit<MtaStsPolicyDocument, 'body'>,
-): MtaStsPolicyDocument {
+function policyDocument(policy: Omit<MtaStsPolicyDocument, "body">): MtaStsPolicyDocument {
   return { ...policy, body: serializeMtaStsPolicy(policy) };
 }
 
@@ -288,7 +246,7 @@ function documentWithPolicyId(
 
 function assertValidDocument(document: MtaStsPolicyDocument): void {
   if (!isValidDocument(document)) {
-    throw new Error('MTA-STS policy document is invalid.');
+    throw new Error("MTA-STS policy document is invalid.");
   }
 }
 
@@ -300,7 +258,7 @@ function isValidDocument(document: MtaStsPolicyDocument): boolean {
     Number.isSafeInteger(document.maxAge) &&
     document.maxAge >= 0 &&
     document.maxAge <= 31_557_600 &&
-    (document.mode === 'none'
+    (document.mode === "none"
       ? document.mxPatterns.length === 0
       : document.mxPatterns.length > 0) &&
     document.mxPatterns.every(validMxPattern) &&
@@ -314,9 +272,7 @@ function assertVersionIdentity(
   domain: string,
 ): void {
   if (version.tenantId !== tenantId || version.document.domain !== domain) {
-    throw new Error(
-      'MTA-STS policy version identity does not match the request.',
-    );
+    throw new Error("MTA-STS policy version identity does not match the request.");
   }
 }
 
@@ -334,7 +290,7 @@ function validDomain(domain: string): boolean {
     domain.length <= 253 &&
     domain === domain.toLowerCase() &&
     domain
-      .split('.')
+      .split(".")
       .every(
         (label) =>
           label.length >= 1 &&
@@ -344,12 +300,12 @@ function validDomain(domain: string): boolean {
   );
 }
 
-function validMode(mode: string): mode is MtaStsPolicyDocument['mode'] {
-  return mode === 'none' || mode === 'testing' || mode === 'enforce';
+function validMode(mode: string): mode is MtaStsPolicyDocument["mode"] {
+  return mode === "none" || mode === "testing" || mode === "enforce";
 }
 
 function validMxPattern(pattern: string): boolean {
-  const domain = pattern.startsWith('*.') ? pattern.slice(2) : pattern;
+  const domain = pattern.startsWith("*.") ? pattern.slice(2) : pattern;
   return domain === domain.toLowerCase() && validDomain(domain);
 }
 
@@ -377,18 +333,11 @@ async function withDomainLock<T>(
   }
 }
 
-function hasElapsed(
-  publishedAt: string,
-  maxAge: number,
-  current: Date,
-): boolean {
+function hasElapsed(publishedAt: string, maxAge: number, current: Date): boolean {
   const publishedAtMs = Date.parse(publishedAt);
-  return (
-    Number.isFinite(publishedAtMs) &&
-    current.getTime() >= publishedAtMs + maxAge * 1_000
-  );
+  return Number.isFinite(publishedAtMs) && current.getTime() >= publishedAtMs + maxAge * 1_000;
 }
 
 function defaultPolicyId(): string {
-  return crypto.randomUUID().replaceAll('-', '');
+  return crypto.randomUUID().replaceAll("-", "");
 }

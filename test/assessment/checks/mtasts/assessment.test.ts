@@ -1,54 +1,47 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import mtasts from '../../../../src/assessment/checks/mtasts/assessment';
-import type { DohJsonMessage, Resolver } from '../../../../src/shared/resolver';
+import mtasts from "../../../../src/assessment/checks/mtasts/assessment";
+import type { DohJsonMessage, Resolver } from "../../../../src/shared/resolver";
 
-describe('MTA-STS assessment', () => {
-  it('passes a valid enforced policy that covers the actual MX hosts', async () => {
+describe("MTA-STS assessment", () => {
+  it("passes a valid enforced policy that covers the actual MX hosts", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=policy2026;"'),
-      ]),
-      'example.invalid|MX': message([
-        answer(15, '10 mx1.mail.invalid.'),
-        answer(15, '20 mx2.mail.invalid.'),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=policy2026;"')]),
+      "example.invalid|MX": message([
+        answer(15, "10 mx1.mail.invalid."),
+        answer(15, "20 mx2.mail.invalid."),
       ]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         policyResponse(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: *.mail.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
+          ["version: STSv1", "mode: enforce", "mx: *.mail.invalid", "max_age: 604800"].join("\r\n"),
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding).toMatchObject({ status: 'pass' });
-    expect(finding.observed).toContain('mode=enforce');
-    expect(finding.observed).toContain('max_age=604800');
-    expect(finding.detail).toContain('certificate');
-    expect(finding.detail).toContain('mta-sts.example.invalid');
+    expect(finding).toMatchObject({ status: "pass" });
+    expect(finding.observed).toContain("mode=enforce");
+    expect(finding.observed).toContain("max_age=604800");
+    expect(finding.detail).toContain("certificate");
+    expect(finding.detail).toContain("mta-sts.example.invalid");
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher.mock.calls[0]?.[0]).toBe(
-      'https://mta-sts.example.invalid/.well-known/mta-sts.txt',
+      "https://mta-sts.example.invalid/.well-known/mta-sts.txt",
     );
-    expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe("manual");
     expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('fails multiple MTA-STS discovery records without fetching', async () => {
+  it("fails multiple MTA-STS discovery records without fetching", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
+      "_mta-sts.example.invalid|TXT": message([
         answer(16, '"v=STSv1; id=first;"'),
         answer(16, '"v=STSv1; id=second;"'),
       ]),
@@ -56,78 +49,65 @@ describe('MTA-STS assessment', () => {
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         policyResponse(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
+          ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
+            "\r\n",
+          ),
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('exactly one');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("exactly one");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('fails a discovery record whose policy id is not alphanumeric', async () => {
+  it("fails a discovery record whose policy id is not alphanumeric", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=bad-id;"'),
-      ]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=bad-id;"')]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         policyResponse(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
+          ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
+            "\r\n",
+          ),
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('syntax');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("syntax");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('fails redirects at the policy path without following them', async () => {
+  it("fails redirects at the policy path without following them", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=redirected;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 mx.example.invalid.')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=redirected;"')]),
+      "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         new Response(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
+          ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
+            "\r\n",
+          ),
           {
             status: 302,
             headers: {
-              location: 'https://elsewhere.invalid/policy',
-              'content-type': 'text/plain',
+              location: "https://elsewhere.invalid/policy",
+              "content-type": "text/plain",
             },
           },
         ),
@@ -135,359 +115,305 @@ describe('MTA-STS assessment', () => {
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
+    expect(finding.status).toBe("fail");
     expect(finding.detail).toMatch(/critical/i);
-    expect(finding.detail).toContain('redirect');
+    expect(finding.detail).toContain("redirect");
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher.mock.calls[0]?.[0]).toBe(
-      'https://mta-sts.example.invalid/.well-known/mta-sts.txt',
+      "https://mta-sts.example.invalid/.well-known/mta-sts.txt",
     );
-    expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe("manual");
     expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('reports an HTTPS rejection as a possible policy-host certificate failure', async () => {
+  it("reports an HTTPS rejection as a possible policy-host certificate failure", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=tlscheck;"'),
-      ]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=tlscheck;"')]),
     });
-    const fetcher = vi.fn<typeof fetch>(() =>
-      Promise.reject(new TypeError('fetch failed')),
-    );
+    const fetcher = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("fetch failed")));
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('certificate');
-    expect(finding.detail).toContain('mta-sts.example.invalid');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("certificate");
+    expect(finding.detail).toContain("mta-sts.example.invalid");
   });
 
-  it('fails the half-configured state where TXT exists but the policy is missing', async () => {
+  it("fails the half-configured state where TXT exists but the policy is missing", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=missingpolicy;"'),
-      ]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=missingpolicy;"')]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         new Response(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
-          { status: 404, headers: { 'content-type': 'text/plain' } },
+          ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
+            "\r\n",
+          ),
+          { status: 404, headers: { "content-type": "text/plain" } },
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('half-configured');
-    expect(finding.observed).toContain('HTTP 404');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("half-configured");
+    expect(finding.observed).toContain("HTTP 404");
   });
 
-  it('fails a policy served with a non-plain media type', async () => {
+  it("fails a policy served with a non-plain media type", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=wrongmedia;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 mx.example.invalid.')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=wrongmedia;"')]),
+      "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         new Response(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
-          { headers: { 'content-type': 'text/html' } },
+          ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
+            "\r\n",
+          ),
+          { headers: { "content-type": "text/html" } },
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('text/plain');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("text/plain");
   });
 
-  it('fails a policy body above the bounded read limit', async () => {
+  it("fails a policy body above the bounded read limit", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=oversized;"'),
-      ]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=oversized;"')]),
+    });
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(policyResponse("x".repeat(65_537))));
+
+    const finding = await mtasts.check.run({
+      domain: "example.invalid",
+      resolver,
+      fetcher,
+    });
+
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("65536-byte");
+  });
+
+  it("fails a policy missing the required STSv1 version field", async () => {
+    const resolver = mappedResolver({
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=noversion;"')]),
+      "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
-      Promise.resolve(policyResponse('x'.repeat(65_537))),
+      Promise.resolve(
+        policyResponse(["mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join("\r\n")),
+      ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('65536-byte');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("syntax");
   });
 
-  it('fails a policy missing the required STSv1 version field', async () => {
+  it("fails when a policy MX pattern has no corresponding published MX host", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=noversion;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 mx.example.invalid.')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=stalemx;"')]),
+      "example.invalid|MX": message([answer(15, "10 live.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         policyResponse(
-          ['mode: enforce', 'mx: mx.example.invalid', 'max_age: 604800'].join(
-            '\r\n',
+          [
+            "version: STSv1",
+            "mode: enforce",
+            "mx: live.example.invalid",
+            "mx: stale.example.invalid",
+            "max_age: 604800",
+          ].join("\r\n"),
+        ),
+      ),
+    );
+
+    const finding = await mtasts.check.run({
+      domain: "example.invalid",
+      resolver,
+      fetcher,
+    });
+
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("stale.example.invalid");
+    expect(finding.detail).toContain("published MX");
+  });
+
+  it("fails when a published MX host is absent from the policy", async () => {
+    const resolver = mappedResolver({
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=uncoveredmx;"')]),
+      "example.invalid|MX": message([
+        answer(15, "10 mx1.example.invalid."),
+        answer(15, "20 mx2.example.invalid."),
+      ]),
+    });
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        policyResponse(
+          ["version: STSv1", "mode: enforce", "mx: mx1.example.invalid", "max_age: 604800"].join(
+            "\r\n",
           ),
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('syntax');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("mx2.example.invalid");
+    expect(finding.detail).toContain("not covered");
   });
 
-  it('fails when a policy MX pattern has no corresponding published MX host', async () => {
+  it("warns that testing mode provides no delivery protection", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=stalemx;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 live.example.invalid.')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=testingmode;"')]),
+      "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         policyResponse(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: live.example.invalid',
-            'mx: stale.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
+          ["version: STSv1", "mode: testing", "mx: mx.example.invalid", "max_age: 604800"].join(
+            "\r\n",
+          ),
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('stale.example.invalid');
-    expect(finding.detail).toContain('published MX');
+    expect(finding.status).toBe("warn");
+    expect(finding.observed).toContain("mode=testing");
+    expect(finding.detail).toContain("no delivery protection");
   });
 
-  it('fails when a published MX host is absent from the policy', async () => {
+  it("warns when max_age is shorter than the RFC range of weeks or greater", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=uncoveredmx;"'),
-      ]),
-      'example.invalid|MX': message([
-        answer(15, '10 mx1.example.invalid.'),
-        answer(15, '20 mx2.example.invalid.'),
-      ]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=shortage;"')]),
+      "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         policyResponse(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx1.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
+          ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 86400"].join(
+            "\r\n",
+          ),
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('mx2.example.invalid');
-    expect(finding.detail).toContain('not covered');
+    expect(finding.status).toBe("warn");
+    expect(finding.observed).toContain("max_age=86400");
+    expect(finding.detail).toContain("shorter than one week");
   });
 
-  it('warns that testing mode provides no delivery protection', async () => {
+  it("fails max_age above the RFC maximum", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=testingmode;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 mx.example.invalid.')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=overlongage;"')]),
+      "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         policyResponse(
-          [
-            'version: STSv1',
-            'mode: testing',
-            'mx: mx.example.invalid',
-            'max_age: 604800',
-          ].join('\r\n'),
+          ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 31557601"].join(
+            "\r\n",
+          ),
         ),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('warn');
-    expect(finding.observed).toContain('mode=testing');
-    expect(finding.detail).toContain('no delivery protection');
+    expect(finding.status).toBe("fail");
+    expect(finding.observed).toContain("max_age=31557601");
+    expect(finding.detail).toContain("31557600");
   });
 
-  it('warns when max_age is shorter than the RFC range of weeks or greater', async () => {
+  it("reports none mode as an intentional no-protection transition", async () => {
     const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=shortage;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 mx.example.invalid.')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=removalstep;"')]),
+      "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
-        policyResponse(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx.example.invalid',
-            'max_age: 86400',
-          ].join('\r\n'),
-        ),
+        policyResponse(["version: STSv1", "mode: none", "max_age: 86400"].join("\r\n")),
       ),
     );
 
     const finding = await mtasts.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
       fetcher,
     });
 
-    expect(finding.status).toBe('warn');
-    expect(finding.observed).toContain('max_age=86400');
-    expect(finding.detail).toContain('shorter than one week');
-  });
-
-  it('fails max_age above the RFC maximum', async () => {
-    const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=overlongage;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 mx.example.invalid.')]),
-    });
-    const fetcher = vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        policyResponse(
-          [
-            'version: STSv1',
-            'mode: enforce',
-            'mx: mx.example.invalid',
-            'max_age: 31557601',
-          ].join('\r\n'),
-        ),
-      ),
-    );
-
-    const finding = await mtasts.check.run({
-      domain: 'example.invalid',
-      resolver,
-      fetcher,
-    });
-
-    expect(finding.status).toBe('fail');
-    expect(finding.observed).toContain('max_age=31557601');
-    expect(finding.detail).toContain('31557600');
-  });
-
-  it('reports none mode as an intentional no-protection transition', async () => {
-    const resolver = mappedResolver({
-      '_mta-sts.example.invalid|TXT': message([
-        answer(16, '"v=STSv1; id=removalstep;"'),
-      ]),
-      'example.invalid|MX': message([answer(15, '10 mx.example.invalid.')]),
-    });
-    const fetcher = vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        policyResponse(
-          ['version: STSv1', 'mode: none', 'max_age: 86400'].join('\r\n'),
-        ),
-      ),
-    );
-
-    const finding = await mtasts.check.run({
-      domain: 'example.invalid',
-      resolver,
-      fetcher,
-    });
-
-    expect(finding.status).toBe('info');
-    expect(finding.observed).toContain('mode=none');
-    expect(finding.detail).toContain('removal transition');
+    expect(finding.status).toBe("info");
+    expect(finding.observed).toContain("mode=none");
+    expect(finding.detail).toContain("removal transition");
   });
 });
 
-function mappedResolver(
-  responses: Readonly<Record<string, DohJsonMessage>>,
-): Resolver {
+function mappedResolver(responses: Readonly<Record<string, DohJsonMessage>>): Resolver {
   return {
     query(name, type) {
       return Promise.resolve({
-        transport: 'json',
-        resolver: 'primary',
+        transport: "json",
+        resolver: "primary",
         message: responses[`${name}|${type}`] ?? message([]),
       });
     },
   };
 }
 
-function message(
-  Answer: readonly { type: number; data: string }[],
-): DohJsonMessage {
+function message(Answer: readonly { type: number; data: string }[]): DohJsonMessage {
   return {
     Status: 0,
     Answer: Answer.map((record) => ({
-      name: 'example.invalid.',
+      name: "example.invalid.",
       TTL: 300,
       ...record,
     })),
@@ -501,6 +427,6 @@ function answer(type: number, data: string) {
 function policyResponse(body: string): Response {
   return new Response(body, {
     status: 200,
-    headers: { 'content-type': 'text/plain; charset=utf-8' },
+    headers: { "content-type": "text/plain; charset=utf-8" },
   });
 }

@@ -1,15 +1,11 @@
-import type { AlertRepository } from '../../alerting/repository';
-import type { DomainDnsSnapshotStore } from '../../data/domain-snapshots';
-import type { MonitoredDomainStore } from '../../data/domains';
-import { prepareTenantScoped, type TenantDatabase } from '../../data/tenant';
-import { requiredRecordsFor } from '../../domains/records';
-import { domainHealthFromSnapshot } from '../../domains/verification';
-import type { IngestMode } from '../../ingest/addressing';
-import type {
-  OverviewAssessmentActivityInput,
-  OverviewInput,
-  OverviewRollupInput,
-} from './model';
+import type { AlertRepository } from "../../alerting/repository";
+import type { DomainDnsSnapshotStore } from "../../data/domain-snapshots";
+import type { MonitoredDomainStore } from "../../data/domains";
+import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import { requiredRecordsFor } from "../../domains/records";
+import { domainHealthFromSnapshot } from "../../domains/verification";
+import type { IngestMode } from "../../ingest/addressing";
+import type { OverviewAssessmentActivityInput, OverviewInput, OverviewRollupInput } from "./model";
 
 const RANGE_DAYS = 30;
 
@@ -26,8 +22,8 @@ export function createD1OverviewRepository(options: {
   readonly now?: () => Date;
 }): OverviewRepository {
   const reportingDomain = options.reportingDomain.trim().toLowerCase();
-  if (reportingDomain === '') {
-    throw new Error('overview reporting domain is required');
+  if (reportingDomain === "") {
+    throw new Error("overview reporting domain is required");
   }
   return {
     async load(tenantId) {
@@ -37,7 +33,7 @@ export function createD1OverviewRepository(options: {
       const domains = [];
       for (const row of domainRows) {
         if (row.tenant_id !== tenant) {
-          throw new Error('overview domain read crossed its tenant boundary');
+          throw new Error("overview domain read crossed its tenant boundary");
         }
         const required = requiredRecordsFor(
           row.domain,
@@ -87,11 +83,9 @@ export function createD1OverviewRepository(options: {
         [tenant, since, until],
       ).all();
       if (rollupRows.results.length > 5_000) {
-        throw new Error('overview rollup row limit exceeded');
+        throw new Error("overview rollup row limit exceeded");
       }
-      const rollups = rollupRows.results.map((value) =>
-        rollupFromRow(value, tenant),
-      );
+      const rollups = rollupRows.results.map((value) => rollupFromRow(value, tenant));
 
       const history = await options.alerts.listHistory(tenant, { limit: 10 });
       const assessmentRows = await prepareTenantScoped(
@@ -115,57 +109,48 @@ export function createD1OverviewRepository(options: {
           detail: event.detail,
           createdAt: event.createdAt,
         })),
-        assessments: assessmentRows.results.map((value) =>
-          assessmentFromRow(value, tenant),
-        ),
+        assessments: assessmentRows.results.map((value) => assessmentFromRow(value, tenant)),
       };
     },
   };
 }
 
 function rollupFromRow(value: unknown, tenantId: string): OverviewRollupInput {
-  const row = tenantRow(value, tenantId, 'overview rollup');
+  const row = tenantRow(value, tenantId, "overview rollup");
   return {
-    _sample_interval: positiveInteger(row.sample_interval, 'sample interval'),
-    messageCount: nonnegativeInteger(row.message_count, 'message count'),
-    sourceIp: nonemptyString(row.source_ip, 'source IP'),
-    dkimEvaluated: nonemptyString(row.dkim_evaluated, 'DKIM result'),
-    spfEvaluated: nonemptyString(row.spf_evaluated, 'SPF result'),
+    _sample_interval: positiveInteger(row.sample_interval, "sample interval"),
+    messageCount: nonnegativeInteger(row.message_count, "message count"),
+    sourceIp: nonemptyString(row.source_ip, "source IP"),
+    dkimEvaluated: nonemptyString(row.dkim_evaluated, "DKIM result"),
+    spfEvaluated: nonemptyString(row.spf_evaluated, "SPF result"),
   };
 }
 
-function assessmentFromRow(
-  value: unknown,
-  tenantId: string,
-): OverviewAssessmentActivityInput {
-  const row = tenantRow(value, tenantId, 'overview assessment');
+function assessmentFromRow(value: unknown, tenantId: string): OverviewAssessmentActivityInput {
+  const row = tenantRow(value, tenantId, "overview assessment");
   const outcome = row.outcome;
   if (
-    outcome !== 'complete' &&
-    outcome !== 'partial' &&
-    outcome !== 'failed' &&
-    outcome !== 'unknown'
+    outcome !== "complete" &&
+    outcome !== "partial" &&
+    outcome !== "failed" &&
+    outcome !== "unknown"
   ) {
-    throw new Error('overview assessment outcome is invalid');
+    throw new Error("overview assessment outcome is invalid");
   }
   return {
-    runId: positiveInteger(row.id, 'assessment id'),
-    policyDomain: nonemptyString(row.domain, 'assessment domain'),
-    score: nullableNumber(row.score, 'assessment score'),
-    grade: nullableString(row.grade, 'assessment grade'),
+    runId: positiveInteger(row.id, "assessment id"),
+    policyDomain: nonemptyString(row.domain, "assessment domain"),
+    score: nullableNumber(row.score, "assessment score"),
+    grade: nullableString(row.grade, "assessment grade"),
     outcome,
-    finishedAt: nullableString(row.finished_at, 'assessment finished time'),
+    finishedAt: nullableString(row.finished_at, "assessment finished time"),
   };
 }
 
-function tenantRow(
-  value: unknown,
-  tenantId: string,
-  label: string,
-): Record<string, unknown> {
+function tenantRow(value: unknown, tenantId: string, label: string): Record<string, unknown> {
   if (
     value === null ||
-    typeof value !== 'object' ||
+    typeof value !== "object" ||
     Array.isArray(value) ||
     (value as Record<string, unknown>).tenant_id !== tenantId
   ) {
@@ -176,7 +161,7 @@ function tenantRow(
 
 function requiredTenant(value: string): string {
   const tenantId = value.trim();
-  if (tenantId === '') throw new Error('overview tenant ID is required');
+  if (tenantId === "") throw new Error("overview tenant ID is required");
   return tenantId;
 }
 
@@ -194,21 +179,21 @@ function nonnegativeInteger(value: unknown, label: string): number {
 }
 
 function nonemptyString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.trim() === '') {
+  if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`${label} is invalid`);
   }
   return value;
 }
 
 function nullableString(value: unknown, label: string): string | null {
-  if (value !== null && typeof value !== 'string') {
+  if (value !== null && typeof value !== "string") {
     throw new Error(`${label} is invalid`);
   }
   return value;
 }
 
 function nullableNumber(value: unknown, label: string): number | null {
-  if (value !== null && typeof value !== 'number') {
+  if (value !== null && typeof value !== "number") {
     throw new Error(`${label} is invalid`);
   }
   return value;

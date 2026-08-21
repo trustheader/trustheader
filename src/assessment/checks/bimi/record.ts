@@ -1,129 +1,112 @@
-import { defaultFetch } from '../../../shared/fetcher';
-import { defineCheck } from '../../registry';
-import { narrowAssessmentContext } from '../../context';
-import { lookupTxt } from '../dmarc/dns';
-import { assessDmarcRecords } from '../dmarc/record';
-import { fetchAndValidateLogo } from './media';
-import { parseBimiAssertion, txtRecords } from './shared';
+import { defaultFetch } from "../../../shared/fetcher";
+import { defineCheck } from "../../registry";
+import { narrowAssessmentContext } from "../../context";
+import { lookupTxt } from "../dmarc/dns";
+import { assessDmarcRecords } from "../dmarc/record";
+import { fetchAndValidateLogo } from "./media";
+import { parseBimiAssertion, txtRecords } from "./shared";
 
-const CHECK_ID = 'bimi-record-logo';
+const CHECK_ID = "bimi-record-logo";
 
 const plugin = defineCheck(
   {
-    id: 'bimi-record-logo',
-    category: 'bimi',
-    severity: 'warn',
-    title: 'BIMI record and logo',
-    rationale:
-      'A valid BIMI assertion can make authenticated mail visually identifiable.',
-    remediation:
-      'Publish a valid BIMI assertion only after DMARC is fully enforced.',
+    id: "bimi-record-logo",
+    category: "bimi",
+    severity: "warn",
+    title: "BIMI record and logo",
+    rationale: "A valid BIMI assertion can make authenticated mail visually identifiable.",
+    remediation: "Publish a valid BIMI assertion only after DMARC is fully enforced.",
     async run(value) {
       const context = narrowAssessmentContext(value);
-      const lookup = await lookupTxt(
-        context.resolver,
-        `_dmarc.${context.domain}`,
-      );
+      const lookup = await lookupTxt(context.resolver, `_dmarc.${context.domain}`);
       const assessment = assessDmarcRecords(lookup.records);
       const record = assessment.records[0];
       const policy = record?.effectivePolicy;
       const percentage = record?.tags.pct;
 
       if (
-        assessment.status !== 'valid' ||
-        (policy !== 'quarantine' && policy !== 'reject') ||
+        assessment.status !== "valid" ||
+        (policy !== "quarantine" && policy !== "reject") ||
         (percentage !== null && percentage !== 100) ||
-        record?.tags.t === 'y'
+        record?.tags.t === "y"
       ) {
         return {
           checkId: CHECK_ID,
-          status: 'fail',
+          status: "fail",
           observed:
-            assessment.status !== 'valid'
-              ? 'No single valid DMARC policy record'
-              : `DMARC policy p=${policy ?? 'none'}; pct=${String(percentage ?? 100)}` +
-                (record?.tags.t === 'y' ? '; test mode y' : ''),
-          expected: 'DMARC policy p=quarantine or p=reject with full coverage',
+            assessment.status !== "valid"
+              ? "No single valid DMARC policy record"
+              : `DMARC policy p=${policy ?? "none"}; pct=${String(percentage ?? 100)}` +
+                (record?.tags.t === "y" ? "; test mode y" : ""),
+          expected: "DMARC policy p=quarantine or p=reject with full coverage",
           detail:
-            'DMARC enforcement is the first BIMI prerequisite; logo retrieval was not attempted.',
+            "DMARC enforcement is the first BIMI prerequisite; logo retrieval was not attempted.",
         };
       }
 
-      const bimiResponse = await context.resolver.query(
-        `default._bimi.${context.domain}`,
-        'TXT',
-      );
+      const bimiResponse = await context.resolver.query(`default._bimi.${context.domain}`, "TXT");
       const assertions = txtRecords(bimiResponse).filter((record) =>
         /^\s*v\s*=\s*BIMI1(?:\s*;|\s*$)/.test(record),
       );
-      const assertion =
-        assertions.length === 1
-          ? parseBimiAssertion(assertions[0] ?? '')
-          : null;
+      const assertion = assertions.length === 1 ? parseBimiAssertion(assertions[0] ?? "") : null;
       if (assertion === null) {
         return {
           checkId: CHECK_ID,
-          status: 'fail',
-          observed: 'No single valid BIMI assertion at the default selector',
-          expected: 'One syntactically valid v=BIMI1 assertion',
-          detail:
-            'The default selector was queried after DMARC enforcement passed.',
+          status: "fail",
+          observed: "No single valid BIMI assertion at the default selector",
+          expected: "One syntactically valid v=BIMI1 assertion",
+          detail: "The default selector was queried after DMARC enforcement passed.",
         };
       }
 
       if (assertion.declined) {
         return {
           checkId: CHECK_ID,
-          status: 'pass',
-          observed:
-            'Valid explicit no-logo declaration at the default selector',
-          expected: 'A valid assertion or an explicit no-logo declaration',
+          status: "pass",
+          observed: "Valid explicit no-logo declaration at the default selector",
+          expected: "A valid assertion or an explicit no-logo declaration",
           detail:
-            'The empty l= and a= values deliberately decline logo publication; this is distinct from an invalid or missing record.',
+            "The empty l= and a= values deliberately decline logo publication; this is distinct from an invalid or missing record.",
         };
       }
 
       if (assertion.location === null) {
         return {
           checkId: CHECK_ID,
-          status: 'info',
-          observed: 'Valid BIMI assertion without a logo location',
-          expected: 'An HTTPS SVG or SVGZ logo location to request display',
-          detail: 'The assertion is syntactically valid but requests no logo.',
+          status: "info",
+          observed: "Valid BIMI assertion without a logo location",
+          expected: "An HTTPS SVG or SVGZ logo location to request display",
+          detail: "The assertion is syntactically valid but requests no logo.",
         };
       }
 
-      const logo = await fetchAndValidateLogo(
-        assertion.location,
-        context.fetcher ?? defaultFetch,
-      );
+      const logo = await fetchAndValidateLogo(assertion.location, context.fetcher ?? defaultFetch);
       if (!logo.ok) {
         return {
           checkId: CHECK_ID,
-          status: 'fail',
+          status: "fail",
           observed: logo.issue,
-          expected:
-            'A bounded image/svg+xml document matching the secure SVG profile',
+          expected: "A bounded image/svg+xml document matching the secure SVG profile",
           detail:
-            'The remotely supplied logo was treated as hostile input and rejected before use.',
+            "The remotely supplied logo was treated as hostile input and rejected before use.",
         };
       }
 
       return {
         checkId: CHECK_ID,
-        status: 'pass',
-        observed: 'Valid BIMI assertion and bounded SVG logo',
-        expected: 'A valid default assertion and secure SVG logo',
+        status: "pass",
+        observed: "Valid BIMI assertion and bounded SVG logo",
+        expected: "A valid default assertion and secure SVG logo",
         detail:
           `The ${String(logo.size)}-byte logo passed the enforced structural and security subset. ` +
-          'The full Relax NG schema validation was not performed, including rendered two-colour verification; linked resources are rejected conservatively. ' +
-          'Only the supplied domain DMARC record is inspected here; organizational-domain equivalence is not independently derived. ' +
-          'Provider display support: Apple Mail, Fastmail, Gmail, Yahoo and Zoho Mail are listed as supporting BIMI; Microsoft is listed as not supporting BIMI. ' +
-          'A supporting provider still applies its own eligibility and local display policy, so a valid assertion never guarantees that a logo will be shown.',
+          "The full Relax NG schema validation was not performed, including rendered two-colour verification; linked resources are rejected conservatively. " +
+          "Only the supplied domain DMARC record is inspected here; organizational-domain equivalence is not independently derived. " +
+          "Provider display support: Apple Mail, Fastmail, Gmail, Yahoo and Zoho Mail are listed as supporting BIMI; Microsoft is listed as not supporting BIMI. " +
+          "A supporting provider still applies its own eligibility and local display policy, so a valid assertion never guarantees that a logo will be shown.",
       };
     },
   },
-  ['dmarc-policy'],
+  ["dmarc-policy"],
 );
 
 export default plugin;

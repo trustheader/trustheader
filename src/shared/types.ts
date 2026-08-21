@@ -1,5 +1,4 @@
-export type ReportType =
-  'dmarc-aggregate' | 'dmarc-failure' | 'tlsrpt' | 'unknown';
+export type ReportType = "dmarc-aggregate" | "dmarc-failure" | "tlsrpt" | "unknown";
 
 export interface IngestMessage {
   tenantId: string;
@@ -12,33 +11,33 @@ export interface IngestMessage {
   rawSize: number;
   sha256: string;
   /** Trusted queue producer channel. Missing legacy values are treated as SMTP. */
-  ingestOrigin?: 'smtp' | 'operator-upload';
+  ingestOrigin?: "smtp" | "operator-upload";
   recipientIdentity?: IngestRecipientIdentity;
 }
 
 export type IngestRecipientIdentity =
   | {
-      kind: 'central-token';
+      kind: "central-token";
       reportToken: string;
       recipientDomain: string;
     }
   | {
-      kind: 'per-zone-domain';
+      kind: "per-zone-domain";
       reportToken: null;
       recipientDomain: string;
     };
 
 export type IngestAddressDirectoryResult =
   | {
-      status: 'resolved';
+      status: "resolved";
       tenantId: string;
       policyDomain: string;
-      ingestMode: 'central' | 'per-zone';
+      ingestMode: "central" | "per-zone";
     }
-  | { status: 'unknown' | 'inactive' | 'removed' | 'ambiguous' }
-  | { status: 'unavailable'; detail: string };
+  | { status: "unknown" | "inactive" | "removed" | "ambiguous" }
+  | { status: "unavailable"; detail: string };
 
-export type SchemaGeneration = 'rfc7489' | 'rfc9990' | 'rfc9991' | 'rfc8460';
+export type SchemaGeneration = "rfc7489" | "rfc9990" | "rfc9991" | "rfc8460";
 
 export interface ParseWarning {
   code: string;
@@ -59,23 +58,22 @@ export type ParsedWarning = ParseWarning;
 export type AssessmentContext = unknown;
 
 export type CheckCategory =
-  | 'spf'
-  | 'dkim'
-  | 'dmarc'
-  | 'mx'
-  | 'dnssec'
-  | 'tls'
-  | 'bimi'
-  | 'arc'
-  | 'hygiene';
+  | "spf"
+  | "dkim"
+  | "dmarc"
+  | "mx"
+  | "dnssec"
+  | "tls"
+  | "bimi"
+  | "arc"
+  | "hygiene";
 
-export type FindingStatus =
-  'pass' | 'fail' | 'warn' | 'info' | 'skipped' | 'error';
+export type FindingStatus = "pass" | "fail" | "warn" | "info" | "skipped" | "error";
 
 export interface Check {
   id: string;
   category: CheckCategory;
-  severity: 'critical' | 'warn' | 'info';
+  severity: "critical" | "warn" | "info";
   title: string;
   rationale: string;
   remediation: string;
@@ -90,12 +88,11 @@ export interface Finding {
   detail: string | null;
 }
 
-export type SelectorKeyType = 'rsa' | 'ed25519' | 'unknown';
+export type SelectorKeyType = "rsa" | "ed25519" | "unknown";
 
-export type SelectorState = 'present' | 'absent' | 'unresolved' | 'ambiguous';
+export type SelectorState = "present" | "absent" | "unresolved" | "ambiguous";
 
-export type SelectorDiscoverySource =
-  'catalogue' | 'observed-in-report' | 'operator';
+export type SelectorDiscoverySource = "catalogue" | "observed-in-report" | "operator";
 
 export interface SelectorEvidence {
   selector: string;
@@ -134,7 +131,7 @@ export interface UnrecordedReportEvidence {
   receivedAt: string;
   detectedFormat: ReportType;
   schemaGeneration: string;
-  reason: 'predates-evidence-capture';
+  reason: "predates-evidence-capture";
   rawSize: null;
   sha256: null;
   warnings: null;
@@ -156,23 +153,23 @@ export interface ReportAuthenticity {
 }
 
 export interface ReportAuthenticationProvenance {
-  source: 'email-routing-activity' | 'operator-upload';
+  source: "email-routing-activity" | "operator-upload";
   sourceEventId: string | null;
   observedAt: string;
 }
 
 export interface ReportAuthenticityReason {
   code: string;
-  signal: 'supporting' | 'concerning' | 'unknown';
+  signal: "supporting" | "concerning" | "unknown";
   detail: string;
 }
 
 export interface ReportAuthenticityOverride {
-  decision: 'include' | 'exclude';
+  decision: "include" | "exclude";
   reason: string;
   actor: string;
   at: string;
-  replayState: 'not-required' | 'pending' | 'completed' | 'failed';
+  replayState: "not-required" | "pending" | "completed" | "failed";
 }
 
 export interface FailureReportRecord {
@@ -194,7 +191,7 @@ export interface FailureReportRecord {
   schemaGeneration: string;
 }
 
-export type MtaStsPolicyMode = 'none' | 'testing' | 'enforce';
+export type MtaStsPolicyMode = "none" | "testing" | "enforce";
 
 export interface MtaStsPolicyDocument {
   domain: string;
@@ -211,45 +208,44 @@ export interface MtaStsPolicyDocument {
  * Provider status strings remain separate because they are evidence and must
  * not be collapsed into the product lifecycle state.
  */
-export type HostedHostnameDesiredState = 'active' | 'deleted';
+export type HostedHostnameDesiredState = "active" | "deleted";
 
 export type HostedHostnameLifecycleState =
-  | 'provisioning'
-  | 'pending'
-  | 'ready'
-  | 'conflict'
-  | 'blocked'
-  | 'moved'
-  | 'retiring'
-  | 'deleted'
-  | 'failed';
+  | "provisioning"
+  | "pending"
+  | "ready"
+  | "conflict"
+  | "blocked"
+  | "moved"
+  | "retiring"
+  | "deleted"
+  | "failed";
 
-export type HostedHostnameValidationMethod =
-  'delegated' | 'http' | 'txt' | 'email';
+export type HostedHostnameValidationMethod = "delegated" | "http" | "txt" | "email";
 
-export type HostedHostnameValidationPurpose = 'ownership' | 'certificate';
+export type HostedHostnameValidationPurpose = "ownership" | "certificate";
 
 export interface HostedHostnameDnsValidationInstruction {
-  readonly kind: 'dns';
+  readonly kind: "dns";
   readonly purpose: HostedHostnameValidationPurpose;
-  readonly method: 'delegated' | 'txt';
-  readonly recordType: 'CNAME' | 'TXT';
+  readonly method: "delegated" | "txt";
+  readonly recordType: "CNAME" | "TXT";
   readonly name: string;
   readonly value: string;
 }
 
 export interface HostedHostnameHttpValidationInstruction {
-  readonly kind: 'http';
+  readonly kind: "http";
   readonly purpose: HostedHostnameValidationPurpose;
-  readonly method: 'http';
+  readonly method: "http";
   readonly url: string;
   readonly body: string;
 }
 
 export interface HostedHostnameEmailValidationInstruction {
-  readonly kind: 'email';
+  readonly kind: "email";
   readonly purpose: HostedHostnameValidationPurpose;
-  readonly method: 'email';
+  readonly method: "email";
   readonly destination: string;
 }
 
@@ -277,12 +273,12 @@ export interface HostedCustomHostname {
 
 export type HostedPolicyHostnameResolution =
   | {
-      readonly status: 'ready';
+      readonly status: "ready";
       readonly tenantId: string;
       readonly policyDomain: string;
     }
-  | { readonly status: 'unknown' | 'unprovisioned' | 'retiring' }
-  | { readonly status: 'unavailable'; readonly detail: string };
+  | { readonly status: "unknown" | "unprovisioned" | "retiring" }
+  | { readonly status: "unavailable"; readonly detail: string };
 
 export interface HostedHostnameQuotaSnapshot {
   readonly used: number;
@@ -299,12 +295,12 @@ export interface HostedHostnameQuotaSnapshot {
  */
 export type ExportScope =
   | {
-      readonly kind: 'policy-domain';
+      readonly kind: "policy-domain";
       readonly policyDomain: string;
     }
-  | { readonly kind: 'all-domains' };
+  | { readonly kind: "all-domains" };
 
-export type ExportCadenceUnit = 'day' | 'week' | 'month';
+export type ExportCadenceUnit = "day" | "week" | "month";
 
 export interface ExportCadence {
   readonly unit: ExportCadenceUnit;
@@ -331,7 +327,7 @@ export interface ExportPeriod {
   readonly end: string;
 }
 
-export type ExportArtifactKind = 'technical' | 'stakeholder' | 'csv' | 'json';
+export type ExportArtifactKind = "technical" | "stakeholder" | "csv" | "json";
 
 export interface ExportArtifactDescriptor {
   readonly tenantId: string;
@@ -348,20 +344,20 @@ export interface StoredExportArtifact extends ExportArtifactDescriptor {
   readonly byteLength: number | null;
 }
 
-export type LeaseKind =
-  'assessment' | 'alert-evaluation' | 'index-refresh' | 'backfill';
+export type LeaseKind = "assessment" | "alert-evaluation" | "index-refresh" | "backfill";
 
-export type RunOutcome = 'complete' | 'partial' | 'failed';
-export type AlertSeverity = 'critical' | 'warn' | 'info';
-export type AlertDeliveryMode = 'immediate' | 'digest';
-export type AlertChannelKind = 'webhook' | 'email' | 'slack' | 'teams';
-export type AlertAttemptOutcome =
-  'delivered' | 'retryable-failure' | 'permanent-failure';
-export type AlertEventDeliveryState =
-  'pending' | 'delivered' | 'digested' | 'failed';
+export type RunOutcome = "complete" | "partial" | "failed";
+export type AlertSeverity = "critical" | "warn" | "info";
+export type AlertDeliveryMode = "immediate" | "digest";
+export type AlertChannelKind = "webhook" | "email" | "slack" | "teams";
+export type AlertAttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
+export type AlertEventDeliveryState = "pending" | "delivered" | "digested" | "failed";
 export type AlertChannelObligationState =
-  'pending' | 'delivered' | 'permanently-failed' | 'exhausted';
-export type AlertDigestState = 'open' | 'pending' | 'delivered' | 'failed';
+  | "pending"
+  | "delivered"
+  | "permanently-failed"
+  | "exhausted";
+export type AlertDigestState = "open" | "pending" | "delivered" | "failed";
 
 export interface AlertSuppression {
   startsAt: string;
@@ -372,7 +368,7 @@ export interface AlertSuppression {
 export interface AlertRuleConfigV1 {
   configVersion: 1;
   delivery: AlertDeliveryMode;
-  scope: 'all' | readonly string[];
+  scope: "all" | readonly string[];
   channelIds: readonly string[];
   threshold: number;
   evaluationIntervalSeconds: number;
@@ -448,7 +444,7 @@ export interface LeaseResult {
 
 export interface RunState {
   kind: LeaseKind;
-  status: 'idle' | 'scheduled' | 'running';
+  status: "idle" | "scheduled" | "running";
   leaseHolder: string | null;
   leaseExpiresAt: number | null;
   nextRunAt: number | null;
@@ -479,7 +475,7 @@ export interface ClaimResult {
 
 export interface EnqueueResult {
   enqueued: boolean;
-  state: 'queued' | 'already-queued' | 'running';
+  state: "queued" | "already-queued" | "running";
   scheduledFor: number | null;
 }
 
@@ -650,7 +646,7 @@ export interface AssessmentFindingRow extends TenantScopedRow {
   assessment_run_id: number;
   check_id: string;
   status: FindingStatus;
-  severity: 'critical' | 'warn' | 'info';
+  severity: "critical" | "warn" | "info";
   observed: string | null;
   expected: string | null;
   detail: string | null;
@@ -695,7 +691,7 @@ export interface HostedCustomHostnameRow extends TenantScopedRow {
 
 export interface ExportScheduleRow extends TenantScopedRow {
   schedule_id: string;
-  scope_kind: ExportScope['kind'];
+  scope_kind: ExportScope["kind"];
   policy_domain: string | null;
   cadence_unit: ExportCadenceUnit;
   cadence_interval: number;
@@ -710,7 +706,7 @@ export interface ExportScheduleRow extends TenantScopedRow {
   updated_at: string;
 }
 
-export type ExportRunState = 'running' | 'completed' | 'failed';
+export type ExportRunState = "running" | "completed" | "failed";
 
 export interface ExportRunRow extends TenantScopedRow {
   schedule_id: string;
@@ -759,7 +755,7 @@ export interface AlertEventRow extends TenantScopedRow {
   alert_rule_id: number;
   domain: string | null;
   event_type: string;
-  severity: 'critical' | 'warn' | 'info';
+  severity: "critical" | "warn" | "info";
   detail: string | null;
   created_at: string;
   delivered_at: string | null;

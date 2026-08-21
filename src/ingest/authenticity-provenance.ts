@@ -1,5 +1,5 @@
-import type { ReportAuthenticationProvenance } from '../shared/types';
-import type { SenderAuthenticationResult } from './authenticity';
+import type { ReportAuthenticationProvenance } from "../shared/types";
+import type { SenderAuthenticationResult } from "./authenticity";
 
 export interface InboundReportEnvelope {
   readonly envelopeFrom: string;
@@ -14,10 +14,10 @@ export interface TrustedAuthenticationEvidence {
   readonly spfAligned: boolean | null;
   readonly dkimAligned: boolean | null;
   readonly reasonCode:
-    | 'email-routing-receipt'
-    | 'email-routing-receipt-unavailable'
-    | 'email-routing-activity-matched'
-    | 'operator-upload';
+    | "email-routing-receipt"
+    | "email-routing-receipt-unavailable"
+    | "email-routing-activity-matched"
+    | "operator-upload";
 }
 
 /**
@@ -30,18 +30,18 @@ export function createEmailRoutingReceiptAuthenticationEvidence(
   envelope: InboundReportEnvelope,
 ): TrustedAuthenticationEvidence {
   if (!Number.isFinite(Date.parse(envelope.receivedAt))) {
-    throw new Error('Email Routing receipt observation time must be RFC 3339.');
+    throw new Error("Email Routing receipt observation time must be RFC 3339.");
   }
   return {
     provenance: {
-      source: 'email-routing-activity',
+      source: "email-routing-activity",
       sourceEventId: null,
       observedAt: envelope.receivedAt,
     },
-    senderAuthentication: 'unknown',
+    senderAuthentication: "unknown",
     spfAligned: null,
     dkimAligned: null,
-    reasonCode: 'email-routing-receipt',
+    reasonCode: "email-routing-receipt",
   };
 }
 
@@ -49,17 +49,17 @@ export function createOperatorUploadAuthenticationEvidence(
   observedAt: string,
 ): TrustedAuthenticationEvidence {
   if (!Number.isFinite(Date.parse(observedAt))) {
-    throw new Error('Operator upload observation time must be RFC 3339.');
+    throw new Error("Operator upload observation time must be RFC 3339.");
   }
   return {
     provenance: {
-      source: 'operator-upload',
+      source: "operator-upload",
       sourceEventId: null,
       observedAt,
     },
-    senderAuthentication: 'unknown',
+    senderAuthentication: "unknown",
     spfAligned: null,
     dkimAligned: null,
-    reasonCode: 'operator-upload',
+    reasonCode: "operator-upload",
   };
 }

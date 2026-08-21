@@ -1,62 +1,53 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync } from "node:fs";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import { handleAppRequest, handleAppScheduled } from '../../src/workers/app';
-import {
-  cleanupCandidate,
-  type DomainCleanupStore,
-} from '../../src/data/domain-cleanup';
+import { handleAppRequest, handleAppScheduled } from "../../src/workers/app";
+import { cleanupCandidate, type DomainCleanupStore } from "../../src/data/domain-cleanup";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 function allowRateLimiter(): RateLimit {
   return { limit: vi.fn(() => Promise.resolve({ success: true })) };
 }
 
-describe('application API integration', () => {
-  it('configures one canonical application base URL on the app Worker', () => {
-    const config = readFileSync(`${repositoryRoot}/wrangler.jsonc`, 'utf8');
+describe("application API integration", () => {
+  it("configures one canonical application base URL on the app Worker", () => {
+    const config = readFileSync(`${repositoryRoot}/wrangler.jsonc`, "utf8");
     const appStart = config.indexOf('"app": {');
     const publicStart = config.indexOf('"public": {', appStart);
     expect(appStart).toBeGreaterThanOrEqual(0);
     expect(publicStart).toBeGreaterThan(appStart);
 
     const appConfig = config.slice(appStart, publicStart);
-    const matches = appConfig.match(
-      /"APPLICATION_BASE_URL"\s*:\s*"https:\/\/[^"/]+"/gu,
-    );
+    const matches = appConfig.match(/"APPLICATION_BASE_URL"\s*:\s*"https:\/\/[^"/]+"/gu);
     expect(matches).toHaveLength(1);
   });
 
-  it('returns the API error envelope before exposing configuration to an unauthenticated caller', async () => {
+  it("returns the API error envelope before exposing configuration to an unauthenticated caller", async () => {
     const response = await handleAppRequest(
-      new Request(
-        'https://dashboard.example.invalid/api/v1/reports?policyDomain=example.invalid',
-      ),
+      new Request("https://dashboard.example.invalid/api/v1/reports?policyDomain=example.invalid"),
       {
-        ACCESS_TEAM_DOMAIN: 'https://example-team.cloudflareaccess.com',
-        ACCESS_POLICY_AUD: 'a'.repeat(32),
+        ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+        ACCESS_POLICY_AUD: "a".repeat(32),
       },
     );
 
     expect(response.status).toBe(401);
-    expect(response.headers.get('content-type')).toBe(
-      'application/json; charset=utf-8',
-    );
-    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
     await expect(response.json()).resolves.toEqual({
-      apiVersion: 'v1',
-      status: 'error',
-      error: { code: 'authentication-required', message: 'Access denied' },
+      apiVersion: "v1",
+      status: "error",
+      error: { code: "authentication-required", message: "Access denied" },
     });
   });
 
-  it('rate limits by the authenticated human or service identity', async () => {
+  it("rate limits by the authenticated human or service identity", async () => {
     const limit = vi.fn(() => Promise.resolve({ success: false }));
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const env = {
       ACCESS_TEAM_DOMAIN: issuer,
       ACCESS_POLICY_AUD: audience,
@@ -64,40 +55,39 @@ describe('application API integration', () => {
     };
 
     const human = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/v1/reports', {
-        headers: { 'cf-access-jwt-assertion': 'human-token' },
+      new Request("https://dashboard.example.invalid/api/v1/reports", {
+        headers: { "cf-access-jwt-assertion": "human-token" },
       }),
       env,
-      { verifyToken: () => Promise.resolve({ sub: 'human-1' }) },
+      { verifyToken: () => Promise.resolve({ sub: "human-1" }) },
     );
     const service = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/v1/reports', {
-        headers: { 'cf-access-jwt-assertion': 'service-token' },
+      new Request("https://dashboard.example.invalid/api/v1/reports", {
+        headers: { "cf-access-jwt-assertion": "service-token" },
       }),
       env,
       {
-        verifyToken: () =>
-          Promise.resolve({ sub: '', common_name: 'automation-1' }),
+        verifyToken: () => Promise.resolve({ sub: "", common_name: "automation-1" }),
       },
     );
 
     expect([human.status, service.status]).toEqual([429, 429]);
     expect(limit.mock.calls).toEqual([
-      [{ key: 'access:subject:human-1' }],
-      [{ key: 'access:service:automation-1' }],
+      [{ key: "access:subject:human-1" }],
+      [{ key: "access:service:automation-1" }],
     ]);
     await expect(human.json()).resolves.toMatchObject({
-      error: { code: 'rate-limit-exceeded' },
+      error: { code: "rate-limit-exceeded" },
     });
   });
 
-  it('fails closed when an authenticated API request has no identity or limiter binding', async () => {
+  it("fails closed when an authenticated API request has no identity or limiter binding", async () => {
     const limit = vi.fn(() => Promise.resolve({ success: true }));
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const request = () =>
-      new Request('https://dashboard.example.invalid/api/v1/reports', {
-        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      new Request("https://dashboard.example.invalid/api/v1/reports", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
       });
 
     const noIdentity = await handleAppRequest(
@@ -115,7 +105,7 @@ describe('application API integration', () => {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
       },
-      { verifyToken: () => Promise.resolve({ sub: 'human-1' }) },
+      { verifyToken: () => Promise.resolve({ sub: "human-1" }) },
     );
     const failedLimiter = await handleAppRequest(
       request(),
@@ -123,10 +113,10 @@ describe('application API integration', () => {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
         APP_RATE_LIMITER: {
-          limit: () => Promise.reject(new Error('limiter unavailable')),
+          limit: () => Promise.reject(new Error("limiter unavailable")),
         },
       },
-      { verifyToken: () => Promise.resolve({ sub: 'human-1' }) },
+      { verifyToken: () => Promise.resolve({ sub: "human-1" }) },
     );
 
     expect(noIdentity.status).toBe(403);
@@ -135,7 +125,7 @@ describe('application API integration', () => {
     expect(limit).not.toHaveBeenCalled();
   });
 
-  it('routes an authenticated API v1 read through the tenant-scoped D1 store', async () => {
+  it("routes an authenticated API v1 read through the tenant-scoped D1 store", async () => {
     const captured: { sql?: string; bindings?: unknown[] } = {};
     const statement = {
       bind(...values: unknown[]) {
@@ -158,27 +148,27 @@ describe('application API integration', () => {
         return statement;
       },
     };
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const verifyToken = vi.fn(() =>
       Promise.resolve({
         aud: audience,
         iss: issuer,
         exp: Math.floor(Date.now() / 1000) + 60,
         nbf: Math.floor(Date.now() / 1000) - 60,
-        sub: 'user-1',
+        sub: "user-1",
       }),
     );
 
     const response = await handleAppRequest(
       new Request(
-        'https://dashboard.example.invalid/api/v1/reports?policyDomain=example.invalid&limit=25',
-        { headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' } },
+        "https://dashboard.example.invalid/api/v1/reports?policyDomain=example.invalid&limit=25",
+        { headers: { "cf-access-jwt-assertion": "verified-by-test-double" } },
       ),
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        DEFAULT_TENANT_ID: 'tenant-a',
+        DEFAULT_TENANT_ID: "tenant-a",
         DB: database,
         APP_RATE_LIMITER: allowRateLimiter(),
       },
@@ -188,20 +178,20 @@ describe('application API integration', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(response.headers.get('x-correlation-id')).toMatch(
+    expect(response.headers.get("x-correlation-id")).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
     );
     await expect(response.json()).resolves.toEqual({
-      apiVersion: 'v1',
-      status: 'ok',
+      apiVersion: "v1",
+      status: "ok",
       data: { reports: [], nextCursor: null },
     });
     expect(captured.sql).toMatch(/WHERE\s+tenant_id\s*=\s*\?/iu);
-    expect(captured.bindings).toEqual(['tenant-a', 'example.invalid', 26]);
+    expect(captured.bindings).toEqual(["tenant-a", "example.invalid", 26]);
     expect(verifyToken).toHaveBeenCalledTimes(2);
   });
 
-  it('mounts the tenant-scoped alert API store in the app Worker', async () => {
+  it("mounts the tenant-scoped alert API store in the app Worker", async () => {
     const captured: { sql?: string; bindings?: unknown[] } = {};
     const statement = {
       bind(...values: unknown[]) {
@@ -218,25 +208,25 @@ describe('application API integration', () => {
         return Promise.resolve({});
       },
     };
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
 
     const response = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/v1/alerts/rules', {
-        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      new Request("https://dashboard.example.invalid/api/v1/alerts/rules", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
       }),
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        DEFAULT_TENANT_ID: 'tenant-a',
+        DEFAULT_TENANT_ID: "tenant-a",
         DB: {
           prepare(sql: string) {
             captured.sql = sql;
             return statement;
           },
         },
-        APPLICATION_BASE_URL: 'https://app.example.invalid',
-        WEBHOOK_SIGNING_SECRET: '',
+        APPLICATION_BASE_URL: "https://app.example.invalid",
+        WEBHOOK_SIGNING_SECRET: "",
         APP_RATE_LIMITER: allowRateLimiter(),
       },
       {
@@ -245,41 +235,38 @@ describe('application API integration', () => {
             aud: audience,
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
-            sub: 'user-1',
+            sub: "user-1",
           }),
       },
     );
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
-      apiVersion: 'v1',
-      status: 'ok',
+      apiVersion: "v1",
+      status: "ok",
       data: { rules: [] },
     });
     expect(captured.sql).toMatch(/FROM alert_rule/iu);
-    expect(captured.bindings).toEqual(['tenant-a']);
+    expect(captured.bindings).toEqual(["tenant-a"]);
   });
 
-  it('rejects an application base URL path prefix through the existing API error envelope', async () => {
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+  it("rejects an application base URL path prefix through the existing API error envelope", async () => {
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const response = await handleAppRequest(
-      new Request(
-        'https://dashboard.example.invalid/api/v1/alerts/channels/primary/test',
-        {
-          method: 'POST',
-          headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
-        },
-      ),
+      new Request("https://dashboard.example.invalid/api/v1/alerts/channels/primary/test", {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        DEFAULT_TENANT_ID: 'tenant-a',
+        DEFAULT_TENANT_ID: "tenant-a",
         DB: alertChannelTestDatabase(),
-        APPLICATION_BASE_URL: 'https://app.example.invalid/prefix',
-        EMAIL: { send: () => Promise.resolve({ messageId: 'sent' }) },
-        NOTIFICATION_FROM_ADDRESS: 'alerts@example.invalid',
-        REPORTING_DOMAIN: 'example.invalid',
+        APPLICATION_BASE_URL: "https://app.example.invalid/prefix",
+        EMAIL: { send: () => Promise.resolve({ messageId: "sent" }) },
+        NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
+        REPORTING_DOMAIN: "example.invalid",
         APP_RATE_LIMITER: allowRateLimiter(),
       },
       {
@@ -288,46 +275,46 @@ describe('application API integration', () => {
             aud: audience,
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
-            sub: 'user-1',
+            sub: "user-1",
           }),
       },
     );
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toMatchObject({
-      status: 'error',
-      error: { code: 'internal-error', message: 'Internal server error' },
+      status: "error",
+      error: { code: "internal-error", message: "Internal server error" },
     });
   });
 
-  it('returns the stable configuration envelope for a malformed import ceiling', async () => {
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+  it("returns the stable configuration envelope for a malformed import ceiling", async () => {
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const response = await handleAppRequest(
       new Request(
-        'https://dashboard.example.invalid/api/v1/reports/import?policyDomain=example.invalid',
+        "https://dashboard.example.invalid/api/v1/reports/import?policyDomain=example.invalid",
         {
-          method: 'POST',
+          method: "POST",
           headers: {
-            'cf-access-jwt-assertion': 'verified-by-test-double',
-            'content-type': 'application/xml',
+            "cf-access-jwt-assertion": "verified-by-test-double",
+            "content-type": "application/xml",
           },
-          body: '<feedback/>',
+          body: "<feedback/>",
         },
       ),
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        DEFAULT_TENANT_ID: 'tenant-a',
+        DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: vi.fn() },
-        REPORTING_DOMAIN: 'reports.example.invalid',
+        REPORTING_DOMAIN: "reports.example.invalid",
         ARCHIVE: {
           put: vi.fn(),
           get: vi.fn(),
           delete: vi.fn(),
         },
         INGEST_QUEUE: { send: vi.fn() },
-        MAX_RAW_REPORT_BYTES: 'invalid',
+        MAX_RAW_REPORT_BYTES: "invalid",
         APP_RATE_LIMITER: allowRateLimiter(),
       },
       {
@@ -336,31 +323,31 @@ describe('application API integration', () => {
             aud: audience,
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
-            sub: 'user-1',
+            sub: "user-1",
           }),
       },
     );
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toMatchObject({
-      status: 'error',
-      error: { code: 'configuration-error' },
+      status: "error",
+      error: { code: "configuration-error" },
     });
   });
 
-  it('treats a whitespace-only reporting domain as absent for overview', async () => {
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+  it("treats a whitespace-only reporting domain as absent for overview", async () => {
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const response = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/v1/overview', {
-        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      new Request("https://dashboard.example.invalid/api/v1/overview", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
       }),
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        DEFAULT_TENANT_ID: 'tenant-a',
+        DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: vi.fn() },
-        REPORTING_DOMAIN: '   ',
+        REPORTING_DOMAIN: "   ",
         APP_RATE_LIMITER: allowRateLimiter(),
       },
       {
@@ -369,33 +356,33 @@ describe('application API integration', () => {
             aud: audience,
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
-            sub: 'user-1',
+            sub: "user-1",
           }),
       },
     );
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toMatchObject({
-      status: 'error',
-      error: { code: 'configuration-error' },
+      status: "error",
+      error: { code: "configuration-error" },
     });
   });
 
-  it('resolves app runtime secrets from Store aliases before constructing API dependencies', async () => {
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+  it("resolves app runtime secrets from Store aliases before constructing API dependencies", async () => {
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
     const accessTeamStore = { get: vi.fn(() => Promise.resolve(issuer)) };
     const accessAudienceStore = {
       get: vi.fn(() => Promise.resolve(audience)),
     };
     const dnsTokenStore = {
-      get: vi.fn(() => Promise.resolve('store-dns-token')),
+      get: vi.fn(() => Promise.resolve("store-dns-token")),
     };
     const zoneIdStore = {
-      get: vi.fn(() => Promise.resolve('store-zone-id')),
+      get: vi.fn(() => Promise.resolve("store-zone-id")),
     };
     const webhookStore = {
-      get: vi.fn(() => Promise.resolve('store-webhook-secret')),
+      get: vi.fn(() => Promise.resolve("store-webhook-secret")),
     };
     const statement = {
       bind() {
@@ -407,30 +394,29 @@ describe('application API integration', () => {
     };
 
     const response = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/v1/alerts/rules', {
-        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      new Request("https://dashboard.example.invalid/api/v1/alerts/rules", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
       }),
       {
-        ACCESS_TEAM_DOMAIN: 'direct-value-must-not-win',
-        ACCESS_POLICY_AUD: 'direct-value-must-not-win',
+        ACCESS_TEAM_DOMAIN: "direct-value-must-not-win",
+        ACCESS_POLICY_AUD: "direct-value-must-not-win",
         ACCESS_TEAM_DOMAIN_STORE: accessTeamStore,
         ACCESS_POLICY_AUD_STORE: accessAudienceStore,
-        REPORT_AUTH_DNS_TOKEN: 'direct-value-must-not-win',
-        REPORT_AUTH_ZONE_ID: 'direct-value-must-not-win',
+        REPORT_AUTH_DNS_TOKEN: "direct-value-must-not-win",
+        REPORT_AUTH_ZONE_ID: "direct-value-must-not-win",
         REPORT_AUTH_DNS_TOKEN_STORE: dnsTokenStore,
         REPORT_AUTH_ZONE_ID_STORE: zoneIdStore,
-        WEBHOOK_SIGNING_SECRET: 'direct-value-must-not-win',
+        WEBHOOK_SIGNING_SECRET: "direct-value-must-not-win",
         WEBHOOK_SIGNING_SECRET_STORE: webhookStore,
-        DEFAULT_TENANT_ID: 'tenant-a',
+        DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: () => statement },
-        APPLICATION_BASE_URL: 'https://app.example.invalid',
+        APPLICATION_BASE_URL: "https://app.example.invalid",
         APP_RATE_LIMITER: {
           limit: () => Promise.resolve({ success: true }),
         },
       },
       {
-        verifyToken: () =>
-          Promise.resolve({ aud: audience, iss: issuer, sub: 'operator' }),
+        verifyToken: () => Promise.resolve({ aud: audience, iss: issuer, sub: "operator" }),
       },
     );
 
@@ -442,48 +428,47 @@ describe('application API integration', () => {
     expect(webhookStore.get).toHaveBeenCalledOnce();
   });
 
-  it('returns a configuration error when a configured non-Access Store binding cannot be read', async () => {
-    const issuer = 'https://example-team.cloudflareaccess.com';
-    const audience = 'a'.repeat(32);
+  it("returns a configuration error when a configured non-Access Store binding cannot be read", async () => {
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
 
     const response = await handleAppRequest(
-      new Request('https://dashboard.example.invalid/api/v1/alerts/rules', {
-        headers: { 'cf-access-jwt-assertion': 'verified-by-test-double' },
+      new Request("https://dashboard.example.invalid/api/v1/alerts/rules", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
       }),
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        REPORT_AUTH_DNS_TOKEN: 'direct-token',
-        REPORT_AUTH_ZONE_ID: 'direct-zone',
+        REPORT_AUTH_DNS_TOKEN: "direct-token",
+        REPORT_AUTH_ZONE_ID: "direct-zone",
         REPORT_AUTH_DNS_TOKEN_STORE: {
-          get: () => Promise.reject(new Error('store unavailable')),
+          get: () => Promise.reject(new Error("store unavailable")),
         },
-        DEFAULT_TENANT_ID: 'tenant-a',
+        DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: vi.fn() },
         APP_RATE_LIMITER: {
           limit: () => Promise.resolve({ success: true }),
         },
       },
       {
-        verifyToken: () =>
-          Promise.resolve({ aud: audience, iss: issuer, sub: 'operator' }),
+        verifyToken: () => Promise.resolve({ aud: audience, iss: issuer, sub: "operator" }),
       },
     );
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toMatchObject({
-      status: 'error',
-      error: { code: 'configuration-error' },
+      status: "error",
+      error: { code: "configuration-error" },
     });
   });
 
-  it('retries due authorization cleanup candidates on the app schedule', async () => {
+  it("retries due authorization cleanup candidates on the app schedule", async () => {
     const candidate = cleanupCandidate({
-      recordName: 'example.invalid._report._dmarc.reports.example.invalid',
-      recordValue: 'v=DMARC1;',
-      policyDomain: 'example.invalid',
-      reportingDomain: 'reports.example.invalid',
-      now: '2026-08-19T00:00:00.000Z',
+      recordName: "example.invalid._report._dmarc.reports.example.invalid",
+      recordValue: "v=DMARC1;",
+      policyDomain: "example.invalid",
+      reportingDomain: "reports.example.invalid",
+      now: "2026-08-19T00:00:00.000Z",
     });
     const due = vi.fn(() => Promise.resolve([candidate]));
     const complete = vi.fn(() => Promise.resolve());
@@ -496,7 +481,7 @@ describe('application API integration', () => {
     } as unknown as DomainCleanupStore;
     const publisher = {
       publish: vi.fn(),
-      remove: vi.fn(() => Promise.resolve({ status: 'deleted' as const })),
+      remove: vi.fn(() => Promise.resolve({ status: "deleted" as const })),
     };
 
     await handleAppScheduled(
@@ -504,25 +489,21 @@ describe('application API integration', () => {
       {
         cleanup,
         publisher,
-        now: () => new Date('2026-08-19T01:00:00.000Z'),
+        now: () => new Date("2026-08-19T01:00:00.000Z"),
       },
     );
 
-    expect(due).toHaveBeenCalledWith('2026-08-19T01:00:00.000Z', 25);
-    expect(publisher.remove.mock.calls).toEqual([
-      [candidate.recordName, candidate.recordValue],
-    ]);
-    expect(complete.mock.calls).toEqual([
-      [candidate, '2026-08-19T01:00:00.000Z'],
-    ]);
+    expect(due).toHaveBeenCalledWith("2026-08-19T01:00:00.000Z", 25);
+    expect(publisher.remove.mock.calls).toEqual([[candidate.recordName, candidate.recordValue]]);
+    expect(complete.mock.calls).toEqual([[candidate, "2026-08-19T01:00:00.000Z"]]);
   });
 
-  it('resolves authorization secrets from Store aliases in scheduled handler context', async () => {
+  it("resolves authorization secrets from Store aliases in scheduled handler context", async () => {
     const dnsTokenStore = {
-      get: vi.fn(() => Promise.resolve('store-dns-token')),
+      get: vi.fn(() => Promise.resolve("store-dns-token")),
     };
     const zoneIdStore = {
-      get: vi.fn(() => Promise.resolve('store-zone-id')),
+      get: vi.fn(() => Promise.resolve("store-zone-id")),
     };
     const cleanup = {
       due: vi.fn(() => Promise.resolve([])),
@@ -531,8 +512,8 @@ describe('application API integration', () => {
     await expect(
       handleAppScheduled(
         {
-          REPORT_AUTH_DNS_TOKEN: 'direct-value-must-not-win',
-          REPORT_AUTH_ZONE_ID: 'direct-value-must-not-win',
+          REPORT_AUTH_DNS_TOKEN: "direct-value-must-not-win",
+          REPORT_AUTH_ZONE_ID: "direct-value-must-not-win",
           REPORT_AUTH_DNS_TOKEN_STORE: dnsTokenStore,
           REPORT_AUTH_ZONE_ID_STORE: zoneIdStore,
         },
@@ -543,20 +524,20 @@ describe('application API integration', () => {
     expect(zoneIdStore.get).toHaveBeenCalledOnce();
   });
 
-  it('continues scheduled cleanup after one candidate throws', async () => {
+  it("continues scheduled cleanup after one candidate throws", async () => {
     const first = cleanupCandidate({
-      recordName: 'first.invalid._report._dmarc.reports.example.invalid',
-      recordValue: 'v=DMARC1;',
-      policyDomain: 'first.invalid',
-      reportingDomain: 'reports.example.invalid',
-      now: '2026-08-19T00:00:00.000Z',
+      recordName: "first.invalid._report._dmarc.reports.example.invalid",
+      recordValue: "v=DMARC1;",
+      policyDomain: "first.invalid",
+      reportingDomain: "reports.example.invalid",
+      now: "2026-08-19T00:00:00.000Z",
     });
     const second = cleanupCandidate({
-      recordName: 'second.invalid._report._dmarc.reports.example.invalid',
-      recordValue: 'v=DMARC1;',
-      policyDomain: 'second.invalid',
-      reportingDomain: 'reports.example.invalid',
-      now: '2026-08-19T00:00:00.000Z',
+      recordName: "second.invalid._report._dmarc.reports.example.invalid",
+      recordValue: "v=DMARC1;",
+      policyDomain: "second.invalid",
+      reportingDomain: "reports.example.invalid",
+      now: "2026-08-19T00:00:00.000Z",
     });
     const complete = vi.fn(() => Promise.resolve());
     const cleanup = {
@@ -570,17 +551,13 @@ describe('application API integration', () => {
       publish: vi.fn(),
       remove: vi
         .fn()
-        .mockRejectedValueOnce(new Error('transport exploded'))
-        .mockResolvedValueOnce({ status: 'already-absent' as const }),
+        .mockRejectedValueOnce(new Error("transport exploded"))
+        .mockResolvedValueOnce({ status: "already-absent" as const }),
     };
-    const error = vi
-      .spyOn(console, 'error')
-      .mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     try {
-      await expect(
-        handleAppScheduled({}, { cleanup, publisher }),
-      ).resolves.toBeUndefined();
+      await expect(handleAppScheduled({}, { cleanup, publisher })).resolves.toBeUndefined();
     } finally {
       error.mockRestore();
     }
@@ -613,10 +590,10 @@ function alertChannelTestDatabase() {
       first() {
         const fullDeliveryRow = /kind, enabled, target/iu.test(sql);
         return Promise.resolve({
-          tenant_id: 'tenant-a',
-          channel_id: 'primary',
-          kind: 'email',
-          target: 'operator@example.invalid',
+          tenant_id: "tenant-a",
+          channel_id: "primary",
+          kind: "email",
+          target: "operator@example.invalid",
           ...(fullDeliveryRow ? { enabled: 1 } : {}),
         });
       },
@@ -646,7 +623,7 @@ function alertChannelTestDatabase() {
             },
           ],
         },
-        { results: [{ tenant_id: 'tenant-a', channel_id: 'primary' }] },
+        { results: [{ tenant_id: "tenant-a", channel_id: "primary" }] },
       ]);
     },
   } as unknown as D1Database;

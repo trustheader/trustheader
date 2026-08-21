@@ -1,137 +1,131 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import { createDelegationExitBundle } from '../../src/onboarding/delegation-exit';
+import { createDelegationExitBundle } from "../../src/onboarding/delegation-exit";
 
-describe('delegation exit bundle', () => {
-  it('exports equivalent direct mail-security records and retained portability data', () => {
+describe("delegation exit bundle", () => {
+  it("exports equivalent direct mail-security records and retained portability data", () => {
     expect(
       createDelegationExitBundle({
-        domain: 'customer.example.invalid',
-        dmarcRecord:
-          'v=DMARC1; p=reject; rua=mailto:aggregate@customer.example.invalid',
+        domain: "customer.example.invalid",
+        dmarcRecord: "v=DMARC1; p=reject; rua=mailto:aggregate@customer.example.invalid",
         mtaStsPolicy: {
-          id: 'Policy2026A',
-          mode: 'enforce',
+          id: "Policy2026A",
+          mode: "enforce",
           maxAgeSeconds: 86400,
-          mxPatterns: ['mx1.customer.example.invalid'],
-          publishedAt: '2026-08-20T20:00:00.000Z',
+          mxPatterns: ["mx1.customer.example.invalid"],
+          publishedAt: "2026-08-20T20:00:00.000Z",
         },
-        tlsRptRecord: 'v=TLSRPTv1; rua=mailto:tls@customer.example.invalid',
+        tlsRptRecord: "v=TLSRPTv1; rua=mailto:tls@customer.example.invalid",
         changeHistory: [
           {
-            at: '2026-08-19T20:00:00.000Z',
-            kind: 'mta-sts-policy',
-            action: 'updated',
-            summary: 'Synthetic policy update.',
+            at: "2026-08-19T20:00:00.000Z",
+            kind: "mta-sts-policy",
+            action: "updated",
+            summary: "Synthetic policy update.",
           },
         ],
       }),
     ).toEqual({
-      domain: 'customer.example.invalid',
+      domain: "customer.example.invalid",
       directRecords: [
         {
-          kind: 'dmarc',
-          name: '_dmarc.customer.example.invalid',
-          type: 'TXT',
-          value:
-            'v=DMARC1; p=reject; rua=mailto:aggregate@customer.example.invalid',
+          kind: "dmarc",
+          name: "_dmarc.customer.example.invalid",
+          type: "TXT",
+          value: "v=DMARC1; p=reject; rua=mailto:aggregate@customer.example.invalid",
         },
         {
-          kind: 'mta-sts',
-          name: '_mta-sts.customer.example.invalid',
-          type: 'TXT',
-          value: 'v=STSv1; id=Policy2026A',
+          kind: "mta-sts",
+          name: "_mta-sts.customer.example.invalid",
+          type: "TXT",
+          value: "v=STSv1; id=Policy2026A",
         },
         {
-          kind: 'tls-rpt',
-          name: '_smtp._tls.customer.example.invalid',
-          type: 'TXT',
-          value: 'v=TLSRPTv1; rua=mailto:tls@customer.example.invalid',
+          kind: "tls-rpt",
+          name: "_smtp._tls.customer.example.invalid",
+          type: "TXT",
+          value: "v=TLSRPTv1; rua=mailto:tls@customer.example.invalid",
         },
       ],
       retainedData: {
         mtaStsPolicy: {
-          id: 'Policy2026A',
-          mode: 'enforce',
+          id: "Policy2026A",
+          mode: "enforce",
           maxAgeSeconds: 86400,
-          mxPatterns: ['mx1.customer.example.invalid'],
-          publishedAt: '2026-08-20T20:00:00.000Z',
-          policyUrl:
-            'https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt',
+          mxPatterns: ["mx1.customer.example.invalid"],
+          publishedAt: "2026-08-20T20:00:00.000Z",
+          policyUrl: "https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt",
           policyBody:
-            'version: STSv1\r\nmode: enforce\r\nmx: mx1.customer.example.invalid\r\nmax_age: 86400\r\n',
+            "version: STSv1\r\nmode: enforce\r\nmx: mx1.customer.example.invalid\r\nmax_age: 86400\r\n",
           policyIdRecord: {
-            kind: 'mta-sts',
-            name: '_mta-sts.customer.example.invalid',
-            type: 'TXT',
-            value: 'v=STSv1; id=Policy2026A',
+            kind: "mta-sts",
+            name: "_mta-sts.customer.example.invalid",
+            type: "TXT",
+            value: "v=STSv1; id=Policy2026A",
           },
-          certificateHostname: 'mta-sts.customer.example.invalid',
+          certificateHostname: "mta-sts.customer.example.invalid",
           trustedCertificateRequired: true,
         },
         changeHistory: [
           {
-            at: '2026-08-19T20:00:00.000Z',
-            kind: 'mta-sts-policy',
-            action: 'updated',
-            summary: 'Synthetic policy update.',
+            at: "2026-08-19T20:00:00.000Z",
+            kind: "mta-sts-policy",
+            action: "updated",
+            summary: "Synthetic policy update.",
           },
         ],
       },
       procedure: [
         {
           order: 1,
-          action: 'download-exit-bundle',
-          detail:
-            'Save the records, MTA-STS policy, and change history outside the service.',
+          action: "download-exit-bundle",
+          detail: "Save the records, MTA-STS policy, and change history outside the service.",
         },
         {
           order: 2,
-          action: 'prepare-direct-mta-sts-endpoint',
+          action: "prepare-direct-mta-sts-endpoint",
           detail:
-            'Serve the exported policy at https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt before changing DNS.',
+            "Serve the exported policy at https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt before changing DNS.",
         },
         {
           order: 3,
-          action: 'publish-direct-records',
-          detail:
-            'Publish the three exported TXT records in the customer-controlled DNS zone.',
+          action: "publish-direct-records",
+          detail: "Publish the three exported TXT records in the customer-controlled DNS zone.",
         },
         {
           order: 4,
-          action: 'verify-direct-control',
-          detail:
-            'Read back the exact TXT records and fetch the direct MTA-STS policy endpoint.',
+          action: "verify-direct-control",
+          detail: "Read back the exact TXT records and fetch the direct MTA-STS policy endpoint.",
         },
         {
           order: 5,
-          action: 'remove-delegation',
+          action: "remove-delegation",
           detail:
-            'Remove the prior delegation only after direct records and policy serving verify.',
+            "Remove the prior delegation only after direct records and policy serving verify.",
         },
       ],
       navigation: {
-        id: 'delegation-exit',
-        label: 'Exit and portability',
-        route: '/domains/customer.example.invalid/exit',
-        summary: 'Download direct DNS records, policy, and change history.',
+        id: "delegation-exit",
+        label: "Exit and portability",
+        route: "/domains/customer.example.invalid/exit",
+        summary: "Download direct DNS records, policy, and change history.",
       },
       requiresPlatformCooperation: false,
     });
   });
 
-  it('exports the complete direct MTA-STS HTTPS configuration', () => {
+  it("exports the complete direct MTA-STS HTTPS configuration", () => {
     const bundle = createDelegationExitBundle({
-      domain: 'customer.example.invalid',
-      dmarcRecord: 'v=DMARC1; p=none',
+      domain: "customer.example.invalid",
+      dmarcRecord: "v=DMARC1; p=none",
       mtaStsPolicy: {
-        id: 'Policy2026A',
-        mode: 'enforce',
+        id: "Policy2026A",
+        mode: "enforce",
         maxAgeSeconds: 86400,
-        mxPatterns: ['mx1.customer.example.invalid'],
-        publishedAt: '2026-08-20T20:00:00.000Z',
+        mxPatterns: ["mx1.customer.example.invalid"],
+        publishedAt: "2026-08-20T20:00:00.000Z",
       },
-      tlsRptRecord: 'v=TLSRPTv1; rua=mailto:tls@customer.example.invalid',
+      tlsRptRecord: "v=TLSRPTv1; rua=mailto:tls@customer.example.invalid",
       changeHistory: [],
     });
 
@@ -139,66 +133,65 @@ describe('delegation exit bundle', () => {
       directRecords: [
         {},
         {
-          kind: 'mta-sts',
-          name: '_mta-sts.customer.example.invalid',
-          type: 'TXT',
-          value: 'v=STSv1; id=Policy2026A',
+          kind: "mta-sts",
+          name: "_mta-sts.customer.example.invalid",
+          type: "TXT",
+          value: "v=STSv1; id=Policy2026A",
         },
         {},
       ],
       retainedData: {
         mtaStsPolicy: {
-          id: 'Policy2026A',
-          policyUrl:
-            'https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt',
+          id: "Policy2026A",
+          policyUrl: "https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt",
           policyBody:
-            'version: STSv1\r\nmode: enforce\r\nmx: mx1.customer.example.invalid\r\nmax_age: 86400\r\n',
+            "version: STSv1\r\nmode: enforce\r\nmx: mx1.customer.example.invalid\r\nmax_age: 86400\r\n",
           policyIdRecord: {
-            kind: 'mta-sts',
-            name: '_mta-sts.customer.example.invalid',
-            type: 'TXT',
-            value: 'v=STSv1; id=Policy2026A',
+            kind: "mta-sts",
+            name: "_mta-sts.customer.example.invalid",
+            type: "TXT",
+            value: "v=STSv1; id=Policy2026A",
           },
-          certificateHostname: 'mta-sts.customer.example.invalid',
+          certificateHostname: "mta-sts.customer.example.invalid",
           trustedCertificateRequired: true,
         },
       },
     });
   });
 
-  it('rejects an MTA-STS policy identifier that cannot form a direct record', () => {
+  it("rejects an MTA-STS policy identifier that cannot form a direct record", () => {
     expect(() =>
       createDelegationExitBundle({
-        domain: 'customer.example.invalid',
-        dmarcRecord: 'v=DMARC1; p=none',
+        domain: "customer.example.invalid",
+        dmarcRecord: "v=DMARC1; p=none",
         mtaStsPolicy: {
-          id: 'not-a-valid-id',
-          mode: 'none',
+          id: "not-a-valid-id",
+          mode: "none",
           maxAgeSeconds: 86400,
           mxPatterns: [],
-          publishedAt: '2026-08-20T20:00:00.000Z',
+          publishedAt: "2026-08-20T20:00:00.000Z",
         },
-        tlsRptRecord: 'v=TLSRPTv1; rua=mailto:tls@customer.example.invalid',
+        tlsRptRecord: "v=TLSRPTv1; rua=mailto:tls@customer.example.invalid",
         changeHistory: [],
       }),
-    ).toThrow('MTA-STS policy id is invalid');
+    ).toThrow("MTA-STS policy id is invalid");
   });
 
-  it('rejects a customer domain that cannot form direct TXT owner names', () => {
+  it("rejects a customer domain that cannot form direct TXT owner names", () => {
     expect(() =>
       createDelegationExitBundle({
-        domain: 'not a domain',
-        dmarcRecord: 'v=DMARC1; p=none',
+        domain: "not a domain",
+        dmarcRecord: "v=DMARC1; p=none",
         mtaStsPolicy: {
-          id: 'Policy2026A',
-          mode: 'none',
+          id: "Policy2026A",
+          mode: "none",
           maxAgeSeconds: 86400,
           mxPatterns: [],
-          publishedAt: '2026-08-20T20:00:00.000Z',
+          publishedAt: "2026-08-20T20:00:00.000Z",
         },
-        tlsRptRecord: 'v=TLSRPTv1; rua=mailto:tls@customer.example.invalid',
+        tlsRptRecord: "v=TLSRPTv1; rua=mailto:tls@customer.example.invalid",
         changeHistory: [],
       }),
-    ).toThrow('Customer domain is invalid');
+    ).toThrow("Customer domain is invalid");
   });
 });

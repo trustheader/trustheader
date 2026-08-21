@@ -1,22 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import algorithm from '../../../../src/assessment/checks/dnssec/algorithm';
-import chainBroken from '../../../../src/assessment/checks/dnssec/chain-broken';
-import records from '../../../../src/assessment/checks/dnssec/records';
+import algorithm from "../../../../src/assessment/checks/dnssec/algorithm";
+import chainBroken from "../../../../src/assessment/checks/dnssec/chain-broken";
+import records from "../../../../src/assessment/checks/dnssec/records";
 import {
   dnskeyKeyTag,
   matchesDsDnskey,
   parseWireMessage,
   type DnskeyData,
-} from '../../../../src/assessment/checks/dnssec/wire';
-import type { Resolver } from '../../../../src/shared/resolver';
+} from "../../../../src/assessment/checks/dnssec/wire";
+import type { Resolver } from "../../../../src/shared/resolver";
 
-describe('DNSSEC checks', () => {
-  it('rejects malformed wire responses before interpreting DNSSEC records', () => {
-    expect(() => parseWireMessage(new ArrayBuffer(3))).toThrow('truncated');
+describe("DNSSEC checks", () => {
+  it("rejects malformed wire responses before interpreting DNSSEC records", () => {
+    expect(() => parseWireMessage(new ArrayBuffer(3))).toThrow("truncated");
   });
 
-  it('recomputes a DS SHA-256 digest from canonical owner wire name and DNSKEY RDATA', async () => {
+  it("recomputes a DS SHA-256 digest from canonical owner wire name and DNSKEY RDATA", async () => {
     const key: DnskeyData = {
       flags: 257,
       algorithm: 13,
@@ -24,18 +24,16 @@ describe('DNSSEC checks', () => {
     };
     const owner = new Uint8Array([
       7,
-      ...new TextEncoder().encode('example'),
+      ...new TextEncoder().encode("example"),
       7,
-      ...new TextEncoder().encode('invalid'),
+      ...new TextEncoder().encode("invalid"),
       0,
     ]);
     const keyData = new Uint8Array([1, 1, 3, 13, 1, 2, 3, 4]);
     const material = new Uint8Array(owner.length + keyData.length);
     material.set(owner);
     material.set(keyData, owner.length);
-    const digest = new Uint8Array(
-      await crypto.subtle.digest('SHA-256', material),
-    );
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
 
     await expect(
       matchesDsDnskey(
@@ -46,12 +44,12 @@ describe('DNSSEC checks', () => {
           digest,
         },
         key,
-        'example.invalid',
+        "example.invalid",
       ),
     ).resolves.toBe(true);
 
     const rootDigest = new Uint8Array(
-      await crypto.subtle.digest('SHA-256', new Uint8Array([0, ...keyData])),
+      await crypto.subtle.digest("SHA-256", new Uint8Array([0, ...keyData])),
     );
     await expect(
       matchesDsDnskey(
@@ -62,93 +60,86 @@ describe('DNSSEC checks', () => {
           digest: rootDigest,
         },
         key,
-        '.',
+        ".",
       ),
     ).resolves.toBe(true);
   });
 
-  it('retains DNS record sections so authority data is not mistaken for an answer', () => {
+  it("retains DNS record sections so authority data is not mistaken for an answer", () => {
     const parsed = parseWireMessage(
       wireMessage({ authority: record(43, new Uint8Array([0, 0, 13, 2])) }),
     );
 
-    expect(parsed.records).toMatchObject([{ section: 'authority', type: 43 }]);
+    expect(parsed.records).toMatchObject([{ section: "authority", type: 43 }]);
   });
 
-  it('marks absent DNSSEC as skipped rather than passing', async () => {
+  it("marks absent DNSSEC as skipped rather than passing", async () => {
     const resolver = wireResolver(() => wireMessage());
 
-    await expect(
-      records.check.run({ domain: 'example.invalid', resolver }),
-    ).resolves.toMatchObject({ status: 'skipped' });
+    await expect(records.check.run({ domain: "example.invalid", resolver })).resolves.toMatchObject(
+      { status: "skipped" },
+    );
   });
 
-  it('detects the validating versus checking-disabled SERVFAIL differential', async () => {
-    const resolver = wireResolver(
-      (_name, _type, checkingDisabled, secondary) => {
-        if (secondary) {
-          return wireMessage({ authenticatedData: true });
-        }
-        return checkingDisabled
-          ? wireMessage({ answer: aRecord() })
-          : wireMessage({ status: 2 });
-      },
-    );
+  it("detects the validating versus checking-disabled SERVFAIL differential", async () => {
+    const resolver = wireResolver((_name, _type, checkingDisabled, secondary) => {
+      if (secondary) {
+        return wireMessage({ authenticatedData: true });
+      }
+      return checkingDisabled ? wireMessage({ answer: aRecord() }) : wireMessage({ status: 2 });
+    });
 
     const finding = await chainBroken.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver,
     });
 
-    expect(finding.status).toBe('fail');
-    expect(finding.detail).toContain('prevents all validating resolution');
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("prevents all validating resolution");
   });
 
-  it('skips AD comparison when the independent resolver does not return NOERROR', async () => {
-    const resolver = wireResolver(
-      (_name, _type, _checkingDisabled, secondary) =>
-        secondary
-          ? wireMessage({ status: 2 })
-          : wireMessage({ authenticatedData: true }),
+  it("skips AD comparison when the independent resolver does not return NOERROR", async () => {
+    const resolver = wireResolver((_name, _type, _checkingDisabled, secondary) =>
+      secondary ? wireMessage({ status: 2 }) : wireMessage({ authenticatedData: true }),
     );
 
     await expect(
-      chainBroken.check.run({ domain: 'example.invalid', resolver }),
-    ).resolves.toMatchObject({ status: 'skipped' });
+      chainBroken.check.run({ domain: "example.invalid", resolver }),
+    ).resolves.toMatchObject({ status: "skipped" });
   });
 
-  it('flags deprecated DNSSEC algorithms and NSEC3 iterations above zero', async () => {
+  it("flags deprecated DNSSEC algorithms and NSEC3 iterations above zero", async () => {
     const deprecatedResolver = wireResolver((_name, type) =>
-      type === 'DNSKEY'
+      type === "DNSKEY"
         ? wireMessage({
             answer: record(48, new Uint8Array([1, 0, 3, 5, 1, 1])),
           })
         : wireMessage(),
     );
     const deprecated = await algorithm.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver: deprecatedResolver,
     });
-    expect(deprecated.status).toBe('warn');
-    expect(deprecated.detail).toContain('RFC 9905');
+    expect(deprecated.status).toBe("warn");
+    expect(deprecated.detail).toContain("RFC 9905");
 
     const nsec3Resolver = wireResolver((_name, type) => {
-      if (type === 'DNSKEY')
+      if (type === "DNSKEY")
         return wireMessage({
           answer: record(48, new Uint8Array([1, 0, 3, 13, 1, 1, 1])),
         });
-      if (type === 'NSEC3')
+      if (type === "NSEC3")
         return wireMessage({
           answer: record(50, new Uint8Array([1, 0, 0, 1, 0, 1, 0])),
         });
       return wireMessage();
     });
     const nsec3 = await algorithm.check.run({
-      domain: 'example.invalid',
+      domain: "example.invalid",
       resolver: nsec3Resolver,
     });
-    expect(nsec3.status).toBe('warn');
-    expect(nsec3.detail).toContain('requires 0');
+    expect(nsec3.status).toBe("warn");
+    expect(nsec3.detail).toContain("requires 0");
   });
 });
 
@@ -163,13 +154,13 @@ function wireResolver(
   return {
     query(name, type, options): Promise<never> {
       return Promise.resolve({
-        transport: 'wire',
-        resolver: options?.resolver ?? 'primary',
+        transport: "wire",
+        resolver: options?.resolver ?? "primary",
         message: response(
           name,
           type,
           options?.checkingDisabled === true,
-          options?.resolver === 'secondary',
+          options?.resolver === "secondary",
         ),
       }) as never;
     },
@@ -186,15 +177,11 @@ function wireMessage(
 ): ArrayBuffer {
   const answer = options.answer;
   const authority = options.authority;
-  const bytes = new Uint8Array(
-    12 + (answer?.length ?? 0) + (authority?.length ?? 0),
-  );
+  const bytes = new Uint8Array(12 + (answer?.length ?? 0) + (authority?.length ?? 0));
   const view = new DataView(bytes.buffer);
   view.setUint16(
     2,
-    0x8000 |
-      (options.authenticatedData === true ? 0x0020 : 0) |
-      (options.status ?? 0),
+    0x8000 | (options.authenticatedData === true ? 0x0020 : 0) | (options.status ?? 0),
   );
   view.setUint16(6, answer === undefined ? 0 : 1);
   view.setUint16(8, authority === undefined ? 0 : 1);

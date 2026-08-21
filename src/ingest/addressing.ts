@@ -1,8 +1,4 @@
-import {
-  isDnsName,
-  normalizeDomain,
-  parseEnvelopeAddress,
-} from './recipient-identity';
+import { isDnsName, normalizeDomain, parseEnvelopeAddress } from "./recipient-identity";
 
 export type FillRandom = (bytes: Uint8Array) => Uint8Array;
 
@@ -16,26 +12,26 @@ export {
   resolveIngestMessageRecipient,
   resolveIngestRecipient,
   sameIngestRecipientIdentity,
-} from './recipient-identity';
+} from "./recipient-identity";
 export type {
   IngestRecipientResolutionMessage,
   ParsedEnvelopeAddress,
-} from './recipient-identity';
+} from "./recipient-identity";
 export {
   createD1IngestAddressDirectory,
   createIngestAddressDirectory,
   resolveIngestAddressDirectory,
-} from './address-directory';
+} from "./address-directory";
 export type {
   IngestAddressDirectory,
   IngestAddressDirectoryDatabase,
   IngestAddressDirectoryQuery,
   IngestAddressDirectoryRow,
-} from './address-directory';
+} from "./address-directory";
 
 const REPORT_TOKEN_PATTERN = /^[a-f0-9]{48}$/;
 
-export type IngestMode = 'central' | 'per-zone';
+export type IngestMode = "central" | "per-zone";
 
 /**
  * Returns whether an SMTP envelope recipient belongs to the configured
@@ -71,12 +67,12 @@ export interface IngestAddressRoute {
 
 export type IngestAddressResolution =
   | {
-      readonly status: 'resolved';
+      readonly status: "resolved";
       readonly tenantId: string;
       readonly domain: string;
       readonly ingestMode: IngestMode;
     }
-  | { readonly status: 'invalid' | 'unknown' | 'removed' | 'ambiguous' };
+  | { readonly status: "invalid" | "unknown" | "removed" | "ambiguous" };
 
 /** Generates a 192-bit token that is safe in an unquoted email local-part. */
 export function generateReportToken(
@@ -84,33 +80,26 @@ export function generateReportToken(
 ): string {
   const bytes = fillRandom(new Uint8Array(24));
   if (bytes.byteLength !== 24) {
-    throw new Error('report-token randomness must contain exactly 24 bytes');
+    throw new Error("report-token randomness must contain exactly 24 bytes");
   }
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
-    '',
-  );
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function createCentralReportAddress(
-  reportToken: string,
-  reportingDomain: string,
-): string {
+export function createCentralReportAddress(reportToken: string, reportingDomain: string): string {
   const normalizedToken = reportToken.trim().toLowerCase();
   const normalizedDomain = normalizeDomain(reportingDomain);
   if (!REPORT_TOKEN_PATTERN.test(normalizedToken)) {
-    throw new Error(
-      'report token must be a 192-bit lowercase hexadecimal value',
-    );
+    throw new Error("report token must be a 192-bit lowercase hexadecimal value");
   }
   if (!isDnsName(normalizedDomain)) {
-    throw new Error('reporting domain is invalid');
+    throw new Error("reporting domain is invalid");
   }
   return `${normalizedToken}@${normalizedDomain}`;
 }
 
 export interface ExternalAuthorizationRecord {
   readonly name: string;
-  readonly value: 'v=DMARC1;';
+  readonly value: "v=DMARC1;";
 }
 
 export function createExternalAuthorizationRecord(
@@ -120,13 +109,13 @@ export function createExternalAuthorizationRecord(
   const policy = toAsciiDnsName(policyDomain);
   const destination = toAsciiDnsName(reportingDomain);
   if (policy === null || destination === null) {
-    throw new Error('external authorization domains are invalid');
+    throw new Error("external authorization domains are invalid");
   }
   const name = `${policy}._report._dmarc.${destination}`;
   if (name.length > 253) {
-    throw new Error('external authorization name exceeds the DNS limit');
+    throw new Error("external authorization name exceeds the DNS limit");
   }
-  return { name, value: 'v=DMARC1;' };
+  return { name, value: "v=DMARC1;" };
 }
 
 export function resolveIngestAddress(
@@ -135,27 +124,25 @@ export function resolveIngestAddress(
   routes: readonly IngestAddressRoute[],
 ): IngestAddressResolution {
   const recipient = parseEnvelopeAddress(envelopeRecipient);
-  if (recipient === null) return { status: 'invalid' };
-  const token = recipient.localPart.split('+').at(-1) ?? '';
+  if (recipient === null) return { status: "invalid" };
+  const token = recipient.localPart.split("+").at(-1) ?? "";
   const isCentral = recipient.domain === normalizeDomain(reportingDomain);
   if (isCentral && !REPORT_TOKEN_PATTERN.test(token)) {
-    return { status: 'invalid' };
+    return { status: "invalid" };
   }
   const matches = routes.filter((route) =>
     isCentral
-      ? route.ingestMode === 'central' &&
-        route.reportToken.toLowerCase() === token
-      : route.ingestMode === 'per-zone' &&
-        normalizeDomain(route.domain) === recipient.domain,
+      ? route.ingestMode === "central" && route.reportToken.toLowerCase() === token
+      : route.ingestMode === "per-zone" && normalizeDomain(route.domain) === recipient.domain,
   );
-  if (matches.length === 0) return { status: 'unknown' };
+  if (matches.length === 0) return { status: "unknown" };
   const active = matches.filter((route) => route.active);
-  if (active.length === 0) return { status: 'removed' };
-  if (active.length > 1) return { status: 'ambiguous' };
+  if (active.length === 0) return { status: "removed" };
+  if (active.length > 1) return { status: "ambiguous" };
   const route = active[0];
-  if (route === undefined) return { status: 'unknown' };
+  if (route === undefined) return { status: "unknown" };
   return {
-    status: 'resolved',
+    status: "resolved",
     tenantId: route.tenantId,
     domain: normalizeDomain(route.domain),
     ingestMode: route.ingestMode,
@@ -163,14 +150,12 @@ export function resolveIngestAddress(
 }
 
 function toAsciiDnsName(value: string): string | null {
-  const candidate = value.trim().replace(/\.$/, '');
-  if (candidate === '' || !/^[\p{L}\p{N}\p{M}.-]+$/u.test(candidate)) {
+  const candidate = value.trim().replace(/\.$/, "");
+  if (candidate === "" || !/^[\p{L}\p{N}\p{M}.-]+$/u.test(candidate)) {
     return null;
   }
   try {
-    const hostname = new URL(`https://${candidate}`).hostname
-      .toLowerCase()
-      .replace(/\.$/, '');
+    const hostname = new URL(`https://${candidate}`).hostname.toLowerCase().replace(/\.$/, "");
     return isDnsName(hostname) && !isIpv4Literal(hostname) ? hostname : null;
   } catch {
     return null;
@@ -178,6 +163,6 @@ function toAsciiDnsName(value: string): string | null {
 }
 
 function isIpv4Literal(value: string): boolean {
-  const labels = value.split('.');
+  const labels = value.split(".");
   return labels.length === 4 && labels.every((label) => /^\d+$/.test(label));
 }

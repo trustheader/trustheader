@@ -1,9 +1,9 @@
-import type { CheckRegistry } from './registry';
-import { narrowAssessmentContext } from './context';
-import type { AssessmentContext, Finding } from '../shared/types';
+import type { CheckRegistry } from "./registry";
+import { narrowAssessmentContext } from "./context";
+import type { AssessmentContext, Finding } from "../shared/types";
 
-export type AssessmentRunTrigger = 'on-demand' | 'scheduled';
-export type AssessmentRunCompleteness = 'complete' | 'partial';
+export type AssessmentRunTrigger = "on-demand" | "scheduled";
+export type AssessmentRunCompleteness = "complete" | "partial";
 
 export interface AssessmentRunResult {
   readonly domain: string;
@@ -32,7 +32,7 @@ export interface AssessmentOrchestratorOptions {
 export class ConcurrentAssessmentRunError extends Error {
   constructor(readonly domain: string) {
     super(`An assessment is already running for ${domain}.`);
-    this.name = 'ConcurrentAssessmentRunError';
+    this.name = "ConcurrentAssessmentRunError";
   }
 }
 
@@ -64,22 +64,18 @@ export function createAssessmentOrchestrator(
       for (const { checkId } of findings) {
         findingCounts.set(checkId, (findingCounts.get(checkId) ?? 0) + 1);
       }
-      const missingCheckIds = [...expectedIds]
-        .filter((id) => !findingIds.has(id))
-        .sort();
-      const unexpectedCheckIds = [...findingIds]
-        .filter((id) => !expectedIds.has(id))
-        .sort();
+      const missingCheckIds = [...expectedIds].filter((id) => !findingIds.has(id)).sort();
+      const unexpectedCheckIds = [...findingIds].filter((id) => !expectedIds.has(id)).sort();
       const duplicateCheckIds = [...findingCounts]
         .filter(([, count]) => count > 1)
         .map(([id]) => id)
         .sort();
       const errorCheckIds = findings
-        .filter(({ status }) => status === 'error')
+        .filter(({ status }) => status === "error")
         .map(({ checkId }) => checkId)
         .sort();
       const skippedCheckIds = findings
-        .filter(({ status }) => status === 'skipped')
+        .filter(({ status }) => status === "skipped")
         .map(({ checkId }) => checkId)
         .sort();
 
@@ -91,8 +87,8 @@ export function createAssessmentOrchestrator(
           duplicateCheckIds.length > 0 ||
           unexpectedCheckIds.length > 0 ||
           errorCheckIds.length > 0
-            ? 'partial'
-            : 'complete',
+            ? "partial"
+            : "complete",
         startedAt,
         finishedAt,
         durationMs: Math.max(0, finishedAt - startedAt),
@@ -109,11 +105,11 @@ export function createAssessmentOrchestrator(
   }
 
   return Object.freeze({
-    runOnDemand: (context: AssessmentContext) => run(context, 'on-demand'),
-    runScheduled: (context: AssessmentContext) => run(context, 'scheduled'),
+    runOnDemand: (context: AssessmentContext) => run(context, "on-demand"),
+    runScheduled: (context: AssessmentContext) => run(context, "scheduled"),
   });
 }
 
 function canonicalDomain(domain: string): string {
-  return domain.toLowerCase().replace(/\.$/, '');
+  return domain.toLowerCase().replace(/\.$/, "");
 }

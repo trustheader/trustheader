@@ -3,27 +3,20 @@ import {
   isSourceClassification,
   parseSourceDecisionTags,
   replaceClassificationOverrideTag,
-} from '../../enrichment/classification-tags';
+} from "../../enrichment/classification-tags";
+import type { SourceClassification, SourceDecisionMutationResult } from "./model";
 import type {
-  SourceClassification,
-  SourceDecisionMutationResult,
-} from './model';
-import {
-  type DurableSenderOnboardingEntry,
-  type SenderAuthenticationStatus,
-  type SenderInventoryInput,
-  type SenderInventorySource,
-  type SenderOnboardingDomainEvidence,
-  type SenderOnboardingResolution,
-  type SenderResolution,
-} from './onboarding';
-import {
-  applySourceDecision,
-  loadSourceDecision,
-  type SourceDatabase,
-} from './repository';
+  DurableSenderOnboardingEntry,
+  SenderAuthenticationStatus,
+  SenderInventoryInput,
+  SenderInventorySource,
+  SenderOnboardingDomainEvidence,
+  SenderOnboardingResolution,
+  SenderResolution,
+} from "./onboarding";
+import { applySourceDecision, loadSourceDecision, type SourceDatabase } from "./repository";
 
-const NEEDS_INVESTIGATION_TAG = 'sender-onboarding:needs-investigation';
+const NEEDS_INVESTIGATION_TAG = "sender-onboarding:needs-investigation";
 
 interface OnboardingEvidenceRow {
   readonly tenant_id: string;
@@ -90,8 +83,8 @@ export async function loadSenderOnboardingQueue(
   tenantIdInput: string,
   nowInput: string = new Date().toISOString(),
 ): Promise<readonly DurableSenderOnboardingEntry[]> {
-  const tenantId = requiredText(tenantIdInput, 'tenant');
-  const now = canonicalTimestamp(nowInput, 'queue read time');
+  const tenantId = requiredText(tenantIdInput, "tenant");
+  const now = canonicalTimestamp(nowInput, "queue read time");
   const rows = await database.all<OnboardingEvidenceRow>({
     sql: `
       SELECT
@@ -166,15 +159,11 @@ export async function applySenderOnboardingResolution(
   database: SourceDatabase,
   write: SenderOnboardingResolutionWrite,
 ): Promise<SourceDecisionMutationResult | null> {
-  const tenantId = requiredText(write.tenantId, 'tenant');
-  const sourceIp = requiredText(write.sourceIp, 'source address');
+  const tenantId = requiredText(write.tenantId, "tenant");
+  const sourceIp = requiredText(write.sourceIp, "source address");
   const current = await loadSourceDecision(database, tenantId, sourceIp);
   if (current === null) return null;
-  const mutation = resolutionMutation(
-    write.resolution,
-    current.tags,
-    current.forwardingVerdict,
-  );
+  const mutation = resolutionMutation(write.resolution, current.tags, current.forwardingVerdict);
   return applySourceDecision(database, {
     tenantId,
     sourceIp,
@@ -196,8 +185,8 @@ export async function loadSenderInventoryForRollout(
   tenantIdInput: string,
   domainInput: string,
 ): Promise<SenderInventoryInput | null> {
-  const tenantId = requiredText(tenantIdInput, 'tenant');
-  const domain = requiredText(domainInput, 'policy domain').toLowerCase();
+  const tenantId = requiredText(tenantIdInput, "tenant");
+  const domain = requiredText(domainInput, "policy domain").toLowerCase();
   const monitored = await database.first<MonitoredDomainRow>({
     sql: `
       SELECT tenant_id, added_at
@@ -253,10 +242,7 @@ export async function loadSenderInventoryForRollout(
   });
   assertRowsTenant(rows, tenantId);
   if (rows.length === 0) {
-    const observedAt = canonicalTimestamp(
-      monitored.added_at,
-      'domain observation start',
-    );
+    const observedAt = canonicalTimestamp(monitored.added_at, "domain observation start");
     return Object.freeze({
       domain,
       observedSince: observedAt,
@@ -268,7 +254,7 @@ export async function loadSenderInventoryForRollout(
   let earliestPeriod = rows[0]?.period_start;
   let latestPeriod = rows[0]?.period_end;
   if (earliestPeriod === undefined || latestPeriod === undefined) {
-    throw new Error('Source inventory unexpectedly contains no rows.');
+    throw new Error("Source inventory unexpectedly contains no rows.");
   }
   for (let index = 1; index < rows.length; index += 1) {
     const row = rows[index];
@@ -312,11 +298,7 @@ function projectQueue(
     current.dkimFailCount += row.dkim_fail_count;
     current.spfPassCount += row.spf_pass_count;
     current.spfFailCount += row.spf_fail_count;
-    if (
-      row.policy_domain !== null &&
-      row.period_start !== null &&
-      row.period_end !== null
-    ) {
+    if (row.policy_domain !== null && row.period_start !== null && row.period_end !== null) {
       current.domains.push(
         Object.freeze({
           domain: row.policy_domain,
@@ -340,23 +322,17 @@ function projectQueue(
       .map(({ first, domains, ...evidence }) => {
         const tags = parseSourceDecisionTags(first.tags);
         const lifecycle = lifecycleFromDecision(first.decision, tags);
-        const firstSeen = canonicalTimestamp(
-          first.source_first_seen,
-          'source first seen',
-        );
+        const firstSeen = canonicalTimestamp(first.source_first_seen, "source first seen");
         return Object.freeze({
           sourceIp: first.ip,
           state: lifecycle.state,
           firstSeen,
-          lastSeen: canonicalTimestamp(
-            first.source_last_seen,
-            'source last seen',
-          ),
+          lastSeen: canonicalTimestamp(first.source_last_seen, "source last seen"),
           queueAgeDays: elapsedWholeDays(firstSeen, now),
           stateChangedAt:
-            lifecycle.state === 'detected' || first.decided_at === null
+            lifecycle.state === "detected" || first.decided_at === null
               ? firstSeen
-              : canonicalTimestamp(first.decided_at, 'onboarding decision'),
+              : canonicalTimestamp(first.decided_at, "onboarding decision"),
           messageCount: evidence.messageCount,
           authentication: Object.freeze({
             dkim: authenticationStatus(
@@ -379,13 +355,9 @@ function projectQueue(
             networkOperator: first.as_org,
           }),
           policyDomains: Object.freeze(
-            domains.sort((left, right) =>
-              left.domain.localeCompare(right.domain),
-            ),
+            domains.sort((left, right) => left.domain.localeCompare(right.domain)),
           ),
-          ...(lifecycle.resolution === null
-            ? {}
-            : { resolution: lifecycle.resolution }),
+          ...(lifecycle.resolution === null ? {} : { resolution: lifecycle.resolution }),
           classification: classificationFromEvidence(
             first.automatic_classification,
             first.decision,
@@ -394,8 +366,7 @@ function projectQueue(
         });
       })
       .sort((left, right) => {
-        const stateOrder =
-          lifecycleOrder(left.state) - lifecycleOrder(right.state);
+        const stateOrder = lifecycleOrder(left.state) - lifecycleOrder(right.state);
         if (stateOrder !== 0) return stateOrder;
         return (
           Date.parse(left.firstSeen) - Date.parse(right.firstSeen) ||
@@ -408,46 +379,41 @@ function projectQueue(
 function resolutionMutation(
   resolution: SenderOnboardingResolution,
   currentTags: readonly string[],
-  currentForwardingVerdict: 'confirmed' | 'rejected' | null,
+  currentForwardingVerdict: "confirmed" | "rejected" | null,
 ): {
-  readonly decision: 'unreviewed' | 'approved' | 'third-party' | 'unauthorized';
+  readonly decision: "unreviewed" | "approved" | "third-party" | "unauthorized";
   readonly tags: readonly string[];
-  readonly forwardingVerdict: 'confirmed' | 'rejected' | null;
+  readonly forwardingVerdict: "confirmed" | "rejected" | null;
 } {
-  const withoutState = currentTags.filter(
-    (tag) => tag !== NEEDS_INVESTIGATION_TAG,
-  );
-  if (resolution.kind === 'needs-investigation') {
+  const withoutState = currentTags.filter((tag) => tag !== NEEDS_INVESTIGATION_TAG);
+  if (resolution.kind === "needs-investigation") {
     return Object.freeze({
-      decision: 'unreviewed' as const,
+      decision: "unreviewed" as const,
       tags: Object.freeze(
-        [
-          ...replaceClassificationOverrideTag(withoutState, null),
-          NEEDS_INVESTIGATION_TAG,
-        ].sort(),
+        [...replaceClassificationOverrideTag(withoutState, null), NEEDS_INVESTIGATION_TAG].sort(),
       ),
       forwardingVerdict: currentForwardingVerdict,
     });
   }
-  if (resolution.kind === 'authorise') {
+  if (resolution.kind === "authorise") {
     return Object.freeze({
-      decision: 'approved' as const,
-      tags: replaceClassificationOverrideTag(withoutState, 'authorised-sender'),
+      decision: "approved" as const,
+      tags: replaceClassificationOverrideTag(withoutState, "authorised-sender"),
       forwardingVerdict: currentForwardingVerdict,
     });
   }
-  if (resolution.kind === 'mark-forwarder') {
+  if (resolution.kind === "mark-forwarder") {
     return Object.freeze({
-      decision: 'third-party' as const,
-      tags: replaceClassificationOverrideTag(withoutState, 'forwarder'),
-      forwardingVerdict: 'confirmed' as const,
+      decision: "third-party" as const,
+      tags: replaceClassificationOverrideTag(withoutState, "forwarder"),
+      forwardingVerdict: "confirmed" as const,
     });
   }
   return Object.freeze({
-    decision: 'unauthorized' as const,
+    decision: "unauthorized" as const,
     // The classifier has no "malicious" state. Unknown is the conservative
     // feedback value; the durable unauthorized decision carries the judgement.
-    tags: replaceClassificationOverrideTag(withoutState, 'unknown'),
+    tags: replaceClassificationOverrideTag(withoutState, "unknown"),
     forwardingVerdict: currentForwardingVerdict,
   });
 }
@@ -456,29 +422,27 @@ function lifecycleFromDecision(
   decision: string | null,
   tags: readonly string[],
 ): {
-  readonly state: 'detected' | 'needs-investigation' | 'resolved';
+  readonly state: "detected" | "needs-investigation" | "resolved";
   readonly resolution: SenderResolution | null;
 } {
-  if (decision === 'approved') {
-    return { state: 'resolved', resolution: 'authorised' };
+  if (decision === "approved") {
+    return { state: "resolved", resolution: "authorised" };
   }
-  if (decision === 'third-party') {
-    return { state: 'resolved', resolution: 'marked-forwarder' };
+  if (decision === "third-party") {
+    return { state: "resolved", resolution: "marked-forwarder" };
   }
-  if (decision === 'unauthorized') {
-    return { state: 'resolved', resolution: 'rejected' };
+  if (decision === "unauthorized") {
+    return { state: "resolved", resolution: "rejected" };
   }
-  if (decision !== null && decision !== 'unreviewed') {
-    throw new Error('Sender onboarding contains an unknown decision.');
+  if (decision !== null && decision !== "unreviewed") {
+    throw new Error("Sender onboarding contains an unknown decision.");
   }
   return tags.includes(NEEDS_INVESTIGATION_TAG)
-    ? { state: 'needs-investigation', resolution: 'needs-investigation' }
-    : { state: 'detected', resolution: null };
+    ? { state: "needs-investigation", resolution: "needs-investigation" }
+    : { state: "detected", resolution: null };
 }
 
-function inventorySourceFromRow(
-  row: InventoryEvidenceRow,
-): SenderInventorySource {
+function inventorySourceFromRow(row: InventoryEvidenceRow): SenderInventorySource {
   return Object.freeze({
     sourceIp: row.source_ip,
     classification: classificationFromEvidence(
@@ -503,9 +467,9 @@ function classificationFromEvidence(
 ): SourceClassification {
   const override = classificationOverrideFromTags(tags);
   if (override !== null) return override;
-  if (decision === 'approved') return 'authorised-sender';
-  if (automatic === null) return 'unknown';
-  return isSourceClassification(automatic) ? automatic : 'unknown';
+  if (decision === "approved") return "authorised-sender";
+  if (automatic === null) return "unknown";
+  return isSourceClassification(automatic) ? automatic : "unknown";
 }
 
 function authenticationStatus(
@@ -513,15 +477,13 @@ function authenticationStatus(
   passCount: number,
   failCount: number,
 ): SenderAuthenticationStatus {
-  if (failCount > 0) return 'fail';
-  if (total > 0 && passCount === total) return 'pass';
-  return 'unknown';
+  if (failCount > 0) return "fail";
+  if (total > 0 && passCount === total) return "pass";
+  return "unknown";
 }
 
-function lifecycleOrder(
-  state: 'detected' | 'needs-investigation' | 'resolved',
-): number {
-  return state === 'detected' ? 0 : state === 'needs-investigation' ? 1 : 2;
+function lifecycleOrder(state: "detected" | "needs-investigation" | "resolved"): number {
+  return state === "detected" ? 0 : state === "needs-investigation" ? 1 : 2;
 }
 
 function elapsedWholeDays(start: string, end: string): number {
@@ -531,7 +493,7 @@ function elapsedWholeDays(start: string, end: string): number {
 
 function epochSecondsToTimestamp(value: number): string {
   if (!Number.isFinite(value) || value < 0) {
-    throw new Error('Source observation period is invalid.');
+    throw new Error("Source observation period is invalid.");
   }
   return new Date(Math.trunc(value) * 1000).toISOString();
 }
@@ -539,7 +501,7 @@ function epochSecondsToTimestamp(value: number): string {
 function canonicalTimestamp(value: string, name: string): string {
   const normalized = value.trim();
   const parsed = new Date(normalized);
-  if (normalized === '' || Number.isNaN(parsed.getTime())) {
+  if (normalized === "" || Number.isNaN(parsed.getTime())) {
     throw new Error(`Source ${name} is invalid.`);
   }
   return parsed.toISOString();
@@ -547,19 +509,16 @@ function canonicalTimestamp(value: string, name: string): string {
 
 function requiredText(value: string, name: string): string {
   const normalized = value.trim();
-  if (normalized === '') throw new Error(`Source ${name} is required.`);
+  if (normalized === "") throw new Error(`Source ${name} is required.`);
   return normalized;
 }
 
-function assertRowsTenant(
-  rows: readonly { readonly tenant_id: string }[],
-  tenantId: string,
-): void {
+function assertRowsTenant(rows: readonly { readonly tenant_id: string }[], tenantId: string): void {
   for (const row of rows) assertTenant(row.tenant_id, tenantId);
 }
 
 function assertTenant(actual: string, expected: string): void {
   if (actual !== expected) {
-    throw new Error('Source onboarding rejected a cross-tenant result.');
+    throw new Error("Source onboarding rejected a cross-tenant result.");
   }
 }

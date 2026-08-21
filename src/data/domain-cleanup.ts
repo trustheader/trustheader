@@ -1,8 +1,8 @@
-import { requiresExternalAuthorization } from '../domains/records';
-import type { AuthorizationPublisher } from '../dns/authorization-publisher';
-import { DEFAULT_TENANT_ID, prepareTenantScoped } from './tenant';
+import { requiresExternalAuthorization } from "../domains/records";
+import type { AuthorizationPublisher } from "../dns/authorization-publisher";
+import { DEFAULT_TENANT_ID, prepareTenantScoped } from "./tenant";
 
-export type CleanupStatus = 'pending' | 'retrying' | 'completed' | 'retained';
+export type CleanupStatus = "pending" | "retrying" | "completed" | "retained";
 
 export interface CleanupCandidate {
   readonly recordName: string;
@@ -27,23 +27,12 @@ export interface CleanupEnqueueInput {
 }
 
 export interface DomainCleanupStore {
-  removeAndEnqueue(
-    tenantId: string,
-    domain: string,
-    input: CleanupEnqueueInput,
-  ): Promise<boolean>;
+  removeAndEnqueue(tenantId: string, domain: string, input: CleanupEnqueueInput): Promise<boolean>;
   due(now: string, limit: number): Promise<readonly CleanupCandidate[]>;
-  hasCentralReference(
-    policyDomain: string,
-    reportingDomain: string,
-  ): Promise<boolean>;
+  hasCentralReference(policyDomain: string, reportingDomain: string): Promise<boolean>;
   complete(candidate: CleanupCandidate, now: string): Promise<void>;
   retain(candidate: CleanupCandidate, now: string): Promise<void>;
-  retry(
-    candidate: CleanupCandidate,
-    now: string,
-    errorCode: string,
-  ): Promise<void>;
+  retry(candidate: CleanupCandidate, now: string, errorCode: string): Promise<void>;
 }
 
 export function cleanupCandidate(input: CleanupEnqueueInput): CleanupCandidate {
@@ -52,7 +41,7 @@ export function cleanupCandidate(input: CleanupEnqueueInput): CleanupCandidate {
     recordValue: input.recordValue,
     policyDomain: input.policyDomain,
     reportingDomain: input.reportingDomain,
-    status: 'pending',
+    status: "pending",
     attemptCount: 0,
     nextAttemptAt: input.now,
     lastError: null,
@@ -68,24 +57,16 @@ export async function processCleanupCandidate(
   candidate: CleanupCandidate,
   now: string,
 ): Promise<void> {
-  if (
-    await store.hasCentralReference(
-      candidate.policyDomain,
-      candidate.reportingDomain,
-    )
-  ) {
+  if (await store.hasCentralReference(candidate.policyDomain, candidate.reportingDomain)) {
     await store.retain(candidate, now);
     return;
   }
-  const outcome = await publisher.remove(
-    candidate.recordName,
-    candidate.recordValue,
-  );
-  if (outcome.status === 'deleted' || outcome.status === 'already-absent') {
+  const outcome = await publisher.remove(candidate.recordName, candidate.recordValue);
+  if (outcome.status === "deleted" || outcome.status === "already-absent") {
     await store.complete(candidate, now);
     return;
   }
-  await store.retry(candidate, now, 'provider-delete-failed');
+  await store.retry(candidate, now, "provider-delete-failed");
 }
 
 type CleanupDatabase = D1Database;
@@ -112,9 +93,7 @@ interface ActiveDomainRow {
 const MAX_DUE_CANDIDATES = 25;
 const MAX_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
 
-export function createD1DomainCleanupStore(
-  database: CleanupDatabase,
-): DomainCleanupStore {
+export function createD1DomainCleanupStore(database: CleanupDatabase): DomainCleanupStore {
   return {
     async removeAndEnqueue(tenantId, domain, input) {
       const retireAddress = prepareTenantScoped(
@@ -197,14 +176,14 @@ export function createD1DomainCleanupStore(
       ).all<ActiveDomainRow>();
       return result.results.some(
         (row) =>
-          row.ingest_mode === 'central' &&
+          row.ingest_mode === "central" &&
           requiresExternalAuthorization(row.domain, reportingDomain),
       );
     },
 
     async complete(candidate, now) {
       await updateCandidate(database, candidate, {
-        status: 'completed',
+        status: "completed",
         updatedAt: now,
         completedAt: now,
         lastError: null,
@@ -213,7 +192,7 @@ export function createD1DomainCleanupStore(
 
     async retain(candidate, now) {
       await updateCandidate(database, candidate, {
-        status: 'retained',
+        status: "retained",
         updatedAt: now,
         completedAt: now,
         lastError: null,
@@ -223,14 +202,12 @@ export function createD1DomainCleanupStore(
     async retry(candidate, now, errorCode) {
       const attemptCount = candidate.attemptCount + 1;
       await updateCandidate(database, candidate, {
-        status: 'retrying',
+        status: "retrying",
         updatedAt: now,
         completedAt: null,
         lastError: sanitisedErrorCode(errorCode),
         attemptCount,
-        nextAttemptAt: new Date(
-          Date.parse(now) + retryDelayMs(attemptCount),
-        ).toISOString(),
+        nextAttemptAt: new Date(Date.parse(now) + retryDelayMs(attemptCount)).toISOString(),
       });
     },
   };
@@ -295,9 +272,7 @@ function candidateFromRow(row: CleanupRow): CleanupCandidate {
 
 function boundedLimit(limit: number): number {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DUE_CANDIDATES) {
-    throw new Error(
-      `Cleanup limit must be between 1 and ${String(MAX_DUE_CANDIDATES)}.`,
-    );
+    throw new Error(`Cleanup limit must be between 1 and ${String(MAX_DUE_CANDIDATES)}.`);
   }
   return limit;
 }
@@ -309,7 +284,5 @@ function retryDelayMs(attemptCount: number): number {
 
 function sanitisedErrorCode(value: string): string {
   const normalized = value.trim();
-  return /^[a-z0-9-]{1,64}$/u.test(normalized)
-    ? normalized
-    : 'provider-delete-failed';
+  return /^[a-z0-9-]{1,64}$/u.test(normalized) ? normalized : "provider-delete-failed";
 }

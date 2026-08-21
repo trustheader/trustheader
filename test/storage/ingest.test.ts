@@ -1,9 +1,9 @@
-import { expect, it } from 'vitest';
+import { expect, it } from "vitest";
 
-import { createLogger } from '../../src/shared/logging';
-import { createIngestHandler } from '../../src/workers/ingest';
+import { createLogger } from "../../src/shared/logging";
+import { createIngestHandler } from "../../src/workers/ingest";
 
-it('archives the hostile email stream before enqueueing its pointer-only message', async () => {
+it("archives the hostile email stream before enqueueing its pointer-only message", async () => {
   const events: string[] = [];
   const objects = new Map<string, Uint8Array>();
   const bucket = {
@@ -13,9 +13,7 @@ it('archives the hostile email stream before enqueueing its pointer-only message
     },
     get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null> {
       const value = objects.get(key);
-      return Promise.resolve(
-        value === undefined ? null : { body: streamFrom(value) },
-      );
+      return Promise.resolve(value === undefined ? null : { body: streamFrom(value) });
     },
     delete(key: string): Promise<void> {
       objects.delete(key);
@@ -25,11 +23,10 @@ it('archives the hostile email stream before enqueueing its pointer-only message
   const queued: unknown[] = [];
   const logs: string[] = [];
   const handler = createIngestHandler({
-    now: () => new Date('2026-08-17T12:34:56.000Z'),
-    keyGenerator: () => 'raw/unknown/2026-08-17/01K2ABCDEF0123456789ABCDEF.eml',
-    fixedLengthStreamFactory: () =>
-      new TransformStream<Uint8Array, Uint8Array>(),
-    logger: createLogger('ingest', {
+    now: () => new Date("2026-08-17T12:34:56.000Z"),
+    keyGenerator: () => "raw/unknown/2026-08-17/01K2ABCDEF0123456789ABCDEF.eml",
+    fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
+    logger: createLogger("ingest", {
       log(message): void {
         logs.push(message);
       },
@@ -44,55 +41,52 @@ it('archives the hostile email stream before enqueueing its pointer-only message
 
   await handler.email(
     {
-      from: 'sender@example.invalid',
-      to: 'recipient@reports.example.invalid',
-      headers: new Headers({ 'message-id': '<message@example.invalid>' }),
-      raw: streamFrom(new TextEncoder().encode('abc')),
+      from: "sender@example.invalid",
+      to: "recipient@reports.example.invalid",
+      headers: new Headers({ "message-id": "<message@example.invalid>" }),
+      raw: streamFrom(new TextEncoder().encode("abc")),
       rawSize: 3,
     },
     {
       ARCHIVE: bucket,
       INGEST_QUEUE: {
         send(message: unknown): Promise<void> {
-          events.push('queue');
+          events.push("queue");
           queued.push(message);
           return Promise.resolve();
         },
       },
-      REPORTING_DOMAIN: 'reports.example.invalid',
-      DEFAULT_TENANT_ID: 'default',
+      REPORTING_DOMAIN: "reports.example.invalid",
+      DEFAULT_TENANT_ID: "default",
     },
   );
 
   expect(events).toEqual([
-    'archive:staging/01K2ABCDEF0123456789ABCDEF.eml',
-    'archive:raw/unknown/2026-08-17/01K2ABCDEF0123456789ABCDEF.eml',
-    'queue',
+    "archive:staging/01K2ABCDEF0123456789ABCDEF.eml",
+    "archive:raw/unknown/2026-08-17/01K2ABCDEF0123456789ABCDEF.eml",
+    "queue",
   ]);
   expect(queued).toEqual([
     {
-      tenantId: 'default',
-      r2Key: 'raw/unknown/2026-08-17/01K2ABCDEF0123456789ABCDEF.eml',
-      reportTypeHint: 'unknown',
-      envelopeFrom: 'sender@example.invalid',
-      envelopeTo: 'recipient@reports.example.invalid',
-      messageId: '<message@example.invalid>',
-      receivedAt: '2026-08-17T12:34:56.000Z',
+      tenantId: "default",
+      r2Key: "raw/unknown/2026-08-17/01K2ABCDEF0123456789ABCDEF.eml",
+      reportTypeHint: "unknown",
+      envelopeFrom: "sender@example.invalid",
+      envelopeTo: "recipient@reports.example.invalid",
+      messageId: "<message@example.invalid>",
+      receivedAt: "2026-08-17T12:34:56.000Z",
       rawSize: 3,
-      ingestOrigin: 'smtp',
-      sha256:
-        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      ingestOrigin: "smtp",
+      sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     },
   ]);
   const records = logs.map(parseLog);
   expect(records.map((record) => record.event)).toEqual([
-    'request-received',
-    'archive-written',
-    'queue-enqueued',
+    "request-received",
+    "archive-written",
+    "queue-enqueued",
   ]);
-  expect(new Set(records.map((record) => record.correlationId))).toHaveLength(
-    1,
-  );
+  expect(new Set(records.map((record) => record.correlationId))).toHaveLength(1);
 });
 
 function streamFrom(value: Uint8Array): ReadableStream<Uint8Array> {
@@ -104,9 +98,7 @@ function streamFrom(value: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-async function readStream(
-  stream: ReadableStream<Uint8Array>,
-): Promise<Uint8Array> {
+async function readStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -135,14 +127,14 @@ function parseLog(message: string): {
   const value = JSON.parse(message) as unknown;
   if (
     !isRecord(value) ||
-    typeof value.event !== 'string' ||
-    typeof value.correlationId !== 'string'
+    typeof value.event !== "string" ||
+    typeof value.correlationId !== "string"
   ) {
-    throw new Error('log record did not match the structured logging shape');
+    throw new Error("log record did not match the structured logging shape");
   }
   return { event: value.event, correlationId: value.correlationId };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

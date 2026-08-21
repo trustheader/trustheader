@@ -1,16 +1,13 @@
-import type {
-  ParsedAggregateReport,
-  ParsedFailureReport,
-} from '../ingest/parse';
+import type { ParsedAggregateReport, ParsedFailureReport } from "../ingest/parse";
 import {
   assessReportAuthenticityFromHistory,
   type CurrentAuthenticityReport,
-} from '../ingest/authenticity-history';
-import type { TrustedAuthenticationEvidence } from '../ingest/authenticity-provenance';
-import { MalformedInput } from '../shared/errors';
-import type { ParseWarning, SchemaGeneration } from '../shared/types';
-import type { RollupPoint } from './analytics';
-import { loadAuthenticityBaseline } from './report-authenticity';
+} from "../ingest/authenticity-history";
+import type { TrustedAuthenticationEvidence } from "../ingest/authenticity-provenance";
+import { MalformedInput } from "../shared/errors";
+import type { ParseWarning, SchemaGeneration } from "../shared/types";
+import type { RollupPoint } from "./analytics";
+import { loadAuthenticityBaseline } from "./report-authenticity";
 
 export interface AggregateReportInput {
   readonly tenantId: string;
@@ -70,35 +67,33 @@ export function createD1ReportDatabase(db: D1Database): ReportDatabase {
       return result.results;
     },
     async batch(commands: readonly SqlCommand[]): Promise<void> {
-      await db.batch(
-        commands.map((command) =>
-          db.prepare(command.sql).bind(...command.params),
-        ),
-      );
+      await db.batch(commands.map((command) => db.prepare(command.sql).bind(...command.params)));
     },
   };
 }
 
 export interface StoredAggregateReport {
-  readonly status: 'stored';
+  readonly status: "stored";
   readonly reportId: number;
   readonly detailRowCount: number;
   readonly rollups: readonly RollupPoint[];
 }
 
 export interface UnmonitoredAggregateReport {
-  readonly status: 'unmonitored';
+  readonly status: "unmonitored";
   readonly policyDomain: string;
 }
 
 export interface DuplicateAggregateReport {
-  readonly status: 'duplicate';
+  readonly status: "duplicate";
   readonly reportId: number;
   readonly detailRowCount: number;
 }
 
 export type AggregateReportWriteResult =
-  StoredAggregateReport | DuplicateAggregateReport | UnmonitoredAggregateReport;
+  | StoredAggregateReport
+  | DuplicateAggregateReport
+  | UnmonitoredAggregateReport;
 
 const insertReportSql = `
   INSERT INTO report (
@@ -165,9 +160,9 @@ const insertFailureReportSql = `
 `;
 
 export type FailureReportWriteResult =
-  | { readonly status: 'stored'; readonly reportId: number }
-  | { readonly status: 'duplicate'; readonly reportId: number }
-  | { readonly status: 'unmonitored'; readonly policyDomain: string };
+  | { readonly status: "stored"; readonly reportId: number }
+  | { readonly status: "duplicate"; readonly reportId: number }
+  | { readonly status: "unmonitored"; readonly policyDomain: string };
 
 export async function writeFailureReport(
   db: ReportDatabase,
@@ -183,12 +178,11 @@ export async function writeFailureReport(
     params: [input.tenantId, fields.policyDomain],
   });
   if (monitored?.is_active !== 1) {
-    return { status: 'unmonitored', policyDomain: fields.policyDomain };
+    return { status: "unmonitored", policyDomain: fields.policyDomain };
   }
 
   const duplicate = await findFailureDuplicate(db, input.tenantId, fields);
-  if (duplicate !== null)
-    return { status: 'duplicate', reportId: duplicate.id };
+  if (duplicate !== null) return { status: "duplicate", reportId: duplicate.id };
 
   const reportId = (options.idGenerator ?? generateIntegerId)();
   const statements: SqlCommand[] = [
@@ -242,14 +236,7 @@ export async function writeFailureReport(
     const safe = safeFailureWarning(warningValue);
     statements.push({
       sql: insertWarningSql,
-      params: [
-        input.tenantId,
-        reportId,
-        warningIndex,
-        safe.code,
-        safe.path,
-        safe.message,
-      ],
+      params: [input.tenantId, reportId, warningIndex, safe.code, safe.path, safe.message],
     });
   }
 
@@ -258,11 +245,11 @@ export async function writeFailureReport(
   } catch (error: unknown) {
     const concurrent = await findFailureDuplicate(db, input.tenantId, fields);
     if (concurrent !== null) {
-      return { status: 'duplicate', reportId: concurrent.id };
+      return { status: "duplicate", reportId: concurrent.id };
     }
     throw error;
   }
-  return { status: 'stored', reportId };
+  return { status: "stored", reportId };
 }
 
 export async function writeAggregateReport(
@@ -279,13 +266,13 @@ export async function writeAggregateReport(
     params: [input.tenantId, fields.policyDomain],
   });
   if (monitored?.is_active !== 1) {
-    return { status: 'unmonitored', policyDomain: fields.policyDomain };
+    return { status: "unmonitored", policyDomain: fields.policyDomain };
   }
 
   const duplicate = await findDuplicate(db, input.tenantId, fields);
   if (duplicate !== null) {
     return {
-      status: 'duplicate',
+      status: "duplicate",
       reportId: duplicate.id,
       detailRowCount: input.report.records.length,
     };
@@ -299,7 +286,7 @@ export async function writeAggregateReport(
     (await input.resolveAuthenticationEvidence?.()) ??
     unavailableAuthenticationEvidence();
   const currentAuthenticity: CurrentAuthenticityReport = {
-    reportType: 'dmarc-aggregate',
+    reportType: "dmarc-aggregate",
     reporterEmail: fields.reporterEmail,
     externalReportId: fields.externalReportId,
     policyDomain: fields.policyDomain,
@@ -307,28 +294,16 @@ export async function writeAggregateReport(
     periodStart: fields.periodStart,
     periodEnd: fields.periodEnd,
     receivedAt: input.receivedAt,
-    volume: input.report.records.reduce(
-      (total, record) => total + (record.row.count ?? 0),
-      0,
-    ),
+    volume: input.report.records.reduce((total, record) => total + (record.row.count ?? 0), 0),
     authenticationEvidence,
   };
-  const history = await loadAuthenticityBaseline(
-    db,
-    input.tenantId,
-    currentAuthenticity,
-  );
-  const historyAssessment = assessReportAuthenticityFromHistory(
-    currentAuthenticity,
-    history,
-  );
+  const history = await loadAuthenticityBaseline(db, input.tenantId, currentAuthenticity);
+  const historyAssessment = assessReportAuthenticityFromHistory(currentAuthenticity, history);
   const assessment = assessmentWithProvenanceReason(
     historyAssessment.assessment,
     authenticationEvidence,
   );
-  const effectiveDisposition = assessment.excludeFromAnalyticsByDefault
-    ? 'exclude'
-    : 'include';
+  const effectiveDisposition = assessment.excludeFromAnalyticsByDefault ? "exclude" : "include";
   const statements: SqlCommand[] = [
     {
       sql: insertReportSql,
@@ -364,10 +339,7 @@ export async function writeAggregateReport(
     },
   ];
 
-  for (const [
-    reasonIndex,
-    authenticityReason,
-  ] of assessment.reasons.entries()) {
+  for (const [reasonIndex, authenticityReason] of assessment.reasons.entries()) {
     statements.push({
       sql: insertAuthenticityReasonSql,
       params: [
@@ -384,14 +356,7 @@ export async function writeAggregateReport(
   for (const [warningIndex, warning] of input.warnings.entries()) {
     statements.push({
       sql: insertWarningSql,
-      params: [
-        input.tenantId,
-        reportId,
-        warningIndex,
-        warning.code,
-        warning.path,
-        warning.message,
-      ],
+      params: [input.tenantId, reportId, warningIndex, warning.code, warning.path, warning.message],
     });
   }
 
@@ -399,14 +364,14 @@ export async function writeAggregateReport(
     const row = requiredRowFields(record);
     rollups.push({
       tenantId: input.tenantId,
-      reportType: 'dmarc-aggregate',
+      reportType: "dmarc-aggregate",
       policyDomain: fields.policyDomain,
       sourceIp: row.sourceIp,
       disposition: row.disposition,
       dkimEvaluated: row.dkimEvaluated,
       spfEvaluated: row.spfEvaluated,
-      reporterOrg: fields.reporterOrg ?? '',
-      providerKey: options.providerKeys?.get(row.sourceIp) ?? '',
+      reporterOrg: fields.reporterOrg ?? "",
+      providerKey: options.providerKeys?.get(row.sourceIp) ?? "",
       messageCount: row.count,
     });
     const rowId = nextId();
@@ -430,14 +395,7 @@ export async function writeAggregateReport(
       if (dkim.domain === null || dkim.result === null) invalidParsedReport();
       statements.push({
         sql: insertDkimSql,
-        params: [
-          input.tenantId,
-          rowId,
-          dkim.domain,
-          dkim.selector,
-          dkim.result,
-          dkim.humanResult,
-        ],
+        params: [input.tenantId, rowId, dkim.domain, dkim.selector, dkim.result, dkim.humanResult],
       });
     }
     for (const spf of record.authResults.spf) {
@@ -446,13 +404,7 @@ export async function writeAggregateReport(
       }
       statements.push({
         sql: insertSpfSql,
-        params: [
-          input.tenantId,
-          rowId,
-          spf.domain,
-          spf.scope ?? 'mfrom',
-          spf.result,
-        ],
+        params: [input.tenantId, rowId, spf.domain, spf.scope ?? "mfrom", spf.result],
       });
     }
     for (const reason of record.row.policyEvaluated.reasons) {
@@ -470,7 +422,7 @@ export async function writeAggregateReport(
     const concurrentDuplicate = await findDuplicate(db, input.tenantId, fields);
     if (concurrentDuplicate !== null) {
       return {
-        status: 'duplicate',
+        status: "duplicate",
         reportId: concurrentDuplicate.id,
         detailRowCount: input.report.records.length,
       };
@@ -478,30 +430,28 @@ export async function writeAggregateReport(
     throw error;
   }
   return {
-    status: 'stored',
+    status: "stored",
     reportId,
     detailRowCount: input.report.records.length,
-    rollups: effectiveDisposition === 'exclude' ? [] : rollups,
+    rollups: effectiveDisposition === "exclude" ? [] : rollups,
   };
 }
 
 function unavailableAuthenticationEvidence(): TrustedAuthenticationEvidence {
   return {
     provenance: null,
-    senderAuthentication: 'unknown',
+    senderAuthentication: "unknown",
     spfAligned: null,
     dkimAligned: null,
-    reasonCode: 'email-routing-receipt-unavailable',
+    reasonCode: "email-routing-receipt-unavailable",
   };
 }
 
 function assessmentWithProvenanceReason(
-  assessment: ReturnType<
-    typeof assessReportAuthenticityFromHistory
-  >['assessment'],
+  assessment: ReturnType<typeof assessReportAuthenticityFromHistory>["assessment"],
   evidence: TrustedAuthenticationEvidence,
-): ReturnType<typeof assessReportAuthenticityFromHistory>['assessment'] {
-  if (evidence.senderAuthentication !== 'unknown') {
+): ReturnType<typeof assessReportAuthenticityFromHistory>["assessment"] {
+  if (evidence.senderAuthentication !== "unknown") {
     return assessment;
   }
   const [senderReason, ...remainingReasons] = assessment.reasons;
@@ -519,18 +469,16 @@ function assessmentWithProvenanceReason(
   };
 }
 
-function provenanceReasonDetail(
-  code: TrustedAuthenticationEvidence['reasonCode'],
-): string {
+function provenanceReasonDetail(code: TrustedAuthenticationEvidence["reasonCode"]): string {
   switch (code) {
-    case 'email-routing-receipt':
-      return 'Email Routing supplied the trusted receipt envelope, but no per-mechanism authentication result.';
-    case 'email-routing-receipt-unavailable':
-      return 'Trusted receipt provenance was unavailable, so sender authentication remains unknown.';
-    case 'operator-upload':
-      return 'The report was uploaded by an operator, so message authentication is unavailable.';
-    case 'email-routing-activity-matched':
-      return 'A trusted platform activity record supplied the sender-authentication result.';
+    case "email-routing-receipt":
+      return "Email Routing supplied the trusted receipt envelope, but no per-mechanism authentication result.";
+    case "email-routing-receipt-unavailable":
+      return "Trusted receipt provenance was unavailable, so sender authentication remains unknown.";
+    case "operator-upload":
+      return "The report was uploaded by an operator, so message authentication is unavailable.";
+    case "email-routing-activity-matched":
+      return "A trusted platform activity record supplied the sender-authentication result.";
   }
 }
 
@@ -540,10 +488,7 @@ function validateEvidenceInput(input: AggregateReportInput): void {
     input.rawSize < 0 ||
     !/^[0-9a-f]{64}$/u.test(input.sha256)
   ) {
-    throw new MalformedInput(
-      'Aggregate report evidence is invalid',
-      'invalid-payload',
-    );
+    throw new MalformedInput("Aggregate report evidence is invalid", "invalid-payload");
   }
 }
 
@@ -566,21 +511,14 @@ function requiredFailureFields(input: FailureReportInput) {
   const received = Date.parse(input.receivedAt);
   if (!Number.isFinite(received)) invalidFailureReport();
   const arrival =
-    input.report.arrivalDate === null
-      ? Number.NaN
-      : Date.parse(input.report.arrivalDate);
+    input.report.arrivalDate === null ? Number.NaN : Date.parse(input.report.arrivalDate);
   return {
     policyDomain,
     reporterDomain: addressDomainForStorage(input.envelopeFrom),
-    externalReportId:
-      input.report.originalEnvelopeId ?? `failure-sha256:${input.sha256}`,
+    externalReportId: input.report.originalEnvelopeId ?? `failure-sha256:${input.sha256}`,
     period: Math.floor((Number.isFinite(arrival) ? arrival : received) / 1000),
-    originalMailFromDomain: optionalFailureDomain(
-      input.report.originalMailFromDomain,
-    ),
-    originalRcptToDomain: optionalFailureDomain(
-      input.report.originalRcptToDomain,
-    ),
+    originalMailFromDomain: optionalFailureDomain(input.report.originalMailFromDomain),
+    originalRcptToDomain: optionalFailureDomain(input.report.originalRcptToDomain),
     dkimDomain: optionalFailureDomain(input.report.dkimDomain),
     dkimIdentityDomain: optionalFailureDomain(input.report.dkimIdentityDomain),
   };
@@ -612,14 +550,12 @@ async function findFailureDuplicate(
 
 function addressDomainForStorage(value: string): string {
   let address = value.trim();
-  if (address === '' || address === '<>') return 'unknown.invalid';
-  if (address.startsWith('<') && address.endsWith('>')) {
+  if (address === "" || address === "<>") return "unknown.invalid";
+  if (address.startsWith("<") && address.endsWith(">")) {
     address = address.slice(1, -1).trim();
   }
-  const separator = address.lastIndexOf('@');
-  const domain = requiredDomain(
-    separator >= 0 ? address.slice(separator + 1) : address,
-  );
+  const separator = address.lastIndexOf("@");
+  const domain = requiredDomain(separator >= 0 ? address.slice(separator + 1) : address);
   if (domain === null) invalidFailureReport();
   return domain;
 }
@@ -632,13 +568,13 @@ function optionalFailureDomain(value: string | null): string | null {
 
 function requiredDomain(value: string | null): string | null {
   if (value === null) return null;
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
   if (
     normalized.length === 0 ||
     normalized.length > 253 ||
     /[\s@<>]/u.test(normalized) ||
     !normalized
-      .split('.')
+      .split(".")
       .every(
         (label) =>
           label.length > 0 &&
@@ -654,25 +590,24 @@ function requiredDomain(value: string | null): string | null {
 function safeFailureWarning(warningValue: ParseWarning): ParseWarning {
   const code = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(warningValue.code)
     ? warningValue.code
-    : 'invalid-parser-warning';
+    : "invalid-parser-warning";
   const path =
-    warningValue.path !== null &&
-    /^message\/feedback-report\/[a-z0-9/-]+$/u.test(warningValue.path)
+    warningValue.path !== null && /^message\/feedback-report\/[a-z0-9/-]+$/u.test(warningValue.path)
       ? warningValue.path
       : null;
   const message =
-    code === 'pre-rfc9991-field'
-      ? 'An RFC 9991 feedback field is absent; the pre-RFC-9991 report was retained.'
-      : code === 'missing-required-field'
-        ? 'A required RFC 6591 feedback field is absent.'
-        : 'The failure-report parser recorded a structural or field-level deviation.';
+    code === "pre-rfc9991-field"
+      ? "An RFC 9991 feedback field is absent; the pre-RFC-9991 report was retained."
+      : code === "missing-required-field"
+        ? "A required RFC 6591 feedback field is absent."
+        : "The failure-report parser recorded a structural or field-level deviation.";
   return { code, path, message };
 }
 
 function invalidFailureReport(): never {
   throw new MalformedInput(
-    'parsed failure report is missing a required safe storage field',
-    'invalid-payload',
+    "parsed failure report is missing a required safe storage field",
+    "invalid-payload",
   );
 }
 
@@ -717,8 +652,7 @@ function requiredReportFields(report: ParsedAggregateReport) {
     externalReportId: reportMetadata.reportId,
     policyDomain: policyPublished.domain,
     discoveryMethod:
-      policyPublished.discoveryMethod === 'psl' ||
-      policyPublished.discoveryMethod === 'treewalk'
+      policyPublished.discoveryMethod === "psl" || policyPublished.discoveryMethod === "treewalk"
         ? policyPublished.discoveryMethod
         : null,
     periodStart: reportMetadata.dateRange.begin,
@@ -726,7 +660,7 @@ function requiredReportFields(report: ParsedAggregateReport) {
   };
 }
 
-function requiredRowFields(record: ParsedAggregateReport['records'][number]) {
+function requiredRowFields(record: ParsedAggregateReport["records"][number]) {
   const { row, identifiers } = record;
   if (
     row.sourceIp === null ||
@@ -750,8 +684,8 @@ function requiredRowFields(record: ParsedAggregateReport['records'][number]) {
 
 function invalidParsedReport(): never {
   throw new MalformedInput(
-    'parsed aggregate report is missing a required storage field',
-    'invalid-payload',
+    "parsed aggregate report is missing a required storage field",
+    "invalid-payload",
   );
 }
 

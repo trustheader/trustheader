@@ -1,11 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from "react";
 
-import {
-  Button,
-  Panel,
-  StatusPill,
-  TextField,
-} from '../../client/design-system.jsx';
+import { Button, Panel, StatusPill, TextField } from "../../client/design-system.jsx";
 
 export default function SourceDrilldown({
   data,
@@ -33,29 +28,25 @@ export default function SourceDrilldown({
           <p className="eyebrow">Source drilldown</p>
           <h1 id="source-heading">{source.ip}</h1>
           <p>
-            Full retained detail history. Permanent raw reports remain in the
-            archive, while this view follows the rolling D1 detail window.
+            Full retained detail history. Permanent raw reports remain in the archive, while this
+            view follows the rolling D1 detail window.
           </p>
         </div>
         <div aria-label="Source actions">
           <Button
             disabled={
               !actionsAvailable ||
-              typeof onApprove !== 'function' ||
+              typeof onApprove !== "function" ||
               decision === null ||
-              decision.decision === 'approved'
+              decision.decision === "approved"
             }
             onClick={() => onApprove?.(source.ip)}
           >
             Approve source
-          </Button>{' '}
+          </Button>{" "}
           <Button
             intent="secondary"
-            disabled={
-              !actionsAvailable ||
-              typeof onTag !== 'function' ||
-              decision === null
-            }
+            disabled={!actionsAvailable || typeof onTag !== "function" || decision === null}
             onClick={() =>
               onTag?.(source.ip, {
                 mutedUntil: thirtyDaysFromNow(),
@@ -63,14 +54,10 @@ export default function SourceDrilldown({
             }
           >
             Mute 30d
-          </Button>{' '}
+          </Button>{" "}
           <Button
             intent="secondary"
-            disabled={
-              !actionsAvailable ||
-              typeof onTag !== 'function' ||
-              decision === null
-            }
+            disabled={!actionsAvailable || typeof onTag !== "function" || decision === null}
             aria-expanded={contextEditorOpen}
             aria-controls="source-context-editor"
             onClick={() => {
@@ -79,14 +66,14 @@ export default function SourceDrilldown({
             }}
           >
             Add tag or note
-          </Button>{' '}
+          </Button>{" "}
           <Button
             intent="secondary"
             disabled={
               !actionsAvailable ||
-              typeof onMarkThirdParty !== 'function' ||
+              typeof onMarkThirdParty !== "function" ||
               decision === null ||
-              decision.decision === 'third-party'
+              decision.decision === "third-party"
             }
             onClick={() => onMarkThirdParty?.(source.ip)}
           >
@@ -104,13 +91,13 @@ export default function SourceDrilldown({
           <div>
             <dt>Network</dt>
             <dd>
-              {source.asn === null ? 'ASN unavailable' : `AS${source.asn}`}
-              {source.networkOperator ? ` · ${source.networkOperator}` : ''}
+              {source.asn === null ? "ASN unavailable" : `AS${source.asn}`}
+              {source.networkOperator ? ` · ${source.networkOperator}` : ""}
             </dd>
           </div>
           <div>
             <dt>PTR</dt>
-            <dd>{source.ptr ?? 'Not available'}</dd>
+            <dd>{source.ptr ?? "Not available"}</dd>
           </div>
           <div>
             <dt>Forward-confirmed DNS</dt>
@@ -142,7 +129,7 @@ export default function SourceDrilldown({
       {decision === null ? null : (
         <>
           <SourceContextEditor
-            key={`${decision.sourceIp}:${decision.decidedAt ?? 'never'}`}
+            key={`${decision.sourceIp}:${decision.decidedAt ?? "never"}`}
             decision={decision}
             focusMute={focusMute}
             hidden={!contextEditorOpen}
@@ -159,7 +146,7 @@ export default function SourceDrilldown({
           <DecisionPanel
             decision={decision}
             history={decisionHistory}
-            actionsAvailable={actionsAvailable && typeof onTag === 'function'}
+            actionsAvailable={actionsAvailable && typeof onTag === "function"}
             onEditMute={() => {
               setFocusMute(true);
               setContextEditorOpen(true);
@@ -177,8 +164,8 @@ export default function SourceDrilldown({
             {labels.map((label) => (
               <li key={label.label}>
                 <strong>{label.label}</strong>
-                {label.isApproved ? ' · approved' : ''}
-                {label.note ? ` — ${label.note}` : ''}
+                {label.isApproved ? " · approved" : ""}
+                {label.note ? ` — ${label.note}` : ""}
                 <small> Updated {label.updatedAt}</small>
               </li>
             ))}
@@ -194,9 +181,8 @@ export default function SourceDrilldown({
           <ul>
             {selectors.map((selector) => (
               <li key={`${selector.domain}:${selector.selector}`}>
-                <strong>{selector.selector}</strong> for {selector.domain} ·{' '}
-                {selector.results.join(', ')} ·{' '}
-                {formatEpoch(selector.firstSeen)} to{' '}
+                <strong>{selector.selector}</strong> for {selector.domain} ·{" "}
+                {selector.results.join(", ")} · {formatEpoch(selector.firstSeen)} to{" "}
                 {formatEpoch(selector.lastSeen)}
               </li>
             ))}
@@ -208,8 +194,8 @@ export default function SourceDrilldown({
         <h2 id="history-heading">Authentication history</h2>
         {data.detailTruncated ? (
           <p className="notice" role="note">
-            This view shows the newest 100 retained detail rows. Use the
-            filtered export path for a larger bounded extract.
+            This view shows the newest 100 retained detail rows. Use the filtered export path for a
+            larger bounded extract.
           </p>
         ) : null}
         <div
@@ -234,30 +220,26 @@ export default function SourceDrilldown({
               {history.map((point) => (
                 <tr key={point.rowId}>
                   <td>
-                    {formatEpoch(point.periodStart)}–
-                    {formatEpoch(point.periodEnd)}
+                    {formatEpoch(point.periodStart)}–{formatEpoch(point.periodEnd)}
                   </td>
                   <td>{point.policyDomain}</td>
                   <td>{point.messageCount}</td>
                   <td>{point.dkimEvaluated}</td>
                   <td>{point.spfEvaluated}</td>
                   <td>
-                    {formatAuth(point.dkimAuthResults, 'DKIM')}
-                    {point.dkimAuthResults.length > 0 &&
-                    point.spfAuthResults.length > 0
-                      ? '; '
-                      : ''}
-                    {formatAuth(point.spfAuthResults, 'SPF')}
+                    {formatAuth(point.dkimAuthResults, "DKIM")}
+                    {point.dkimAuthResults.length > 0 && point.spfAuthResults.length > 0
+                      ? "; "
+                      : ""}
+                    {formatAuth(point.spfAuthResults, "SPF")}
                   </td>
                   <td>
                     {point.overrideReasons.length === 0
-                      ? 'None reported'
+                      ? "None reported"
                       : point.overrideReasons.map((reason) => (
-                          <span key={`${reason.value}:${reason.comment ?? ''}`}>
+                          <span key={`${reason.value}:${reason.comment ?? ""}`}>
                             <strong>{reason.name}</strong>: {reason.meaning}
-                            {reason.comment
-                              ? ` Receiver note: ${reason.comment}`
-                              : ''}
+                            {reason.comment ? ` Receiver note: ${reason.comment}` : ""}
                           </span>
                         ))}
                   </td>
@@ -267,14 +249,8 @@ export default function SourceDrilldown({
           </table>
         </div>
         {historyHasMore ? (
-          <button
-            type="button"
-            disabled={historyLoading}
-            onClick={() => onLoadMoreHistory?.()}
-          >
-            {historyLoading
-              ? 'Loading older observations…'
-              : 'Load older observations'}
+          <button type="button" disabled={historyLoading} onClick={() => onLoadMoreHistory?.()}>
+            {historyLoading ? "Loading older observations…" : "Load older observations"}
           </button>
         ) : null}
         {historyError ? (
@@ -295,39 +271,31 @@ export function normalizeSourceContext(tagsText, noteText, mutedUntilText) {
   const tags = [
     ...new Set(
       tagsText
-        .split(',')
+        .split(",")
         .map((tag) => tag.trim().toLowerCase())
-        .filter((tag) => tag !== ''),
+        .filter((tag) => tag !== ""),
     ),
   ];
   if (tags.length > 16) {
-    return { error: 'Use no more than 16 tags.' };
+    return { error: "Use no more than 16 tags." };
   }
   if (noteText.length > 1000) {
-    return { error: 'Keep the note to 1,000 characters or fewer.' };
+    return { error: "Keep the note to 1,000 characters or fewer." };
   }
   const note = noteText.trim();
   const mutedUntil = normalizedMuteTimestamp(mutedUntilText);
   if (mutedUntil === undefined) {
-    return { error: 'Choose a valid mute end time or clear the field.' };
+    return { error: "Choose a valid mute end time or clear the field." };
   }
   return {
-    patch: { tags, note: note === '' ? null : note, mutedUntil },
+    patch: { tags, note: note === "" ? null : note, mutedUntil },
   };
 }
 
-export function SourceContextEditor({
-  decision,
-  focusMute,
-  hidden = false,
-  onSave,
-  onCancel,
-}) {
-  const [tagsText, setTagsText] = useState(decision.tags.join(', '));
-  const [noteText, setNoteText] = useState(decision.note ?? '');
-  const [mutedUntilText, setMutedUntilText] = useState(
-    localDateTime(decision.mutedUntil),
-  );
+export function SourceContextEditor({ decision, focusMute, hidden = false, onSave, onCancel }) {
+  const [tagsText, setTagsText] = useState(decision.tags.join(", "));
+  const [noteText, setNoteText] = useState(decision.note ?? "");
+  const [mutedUntilText, setMutedUntilText] = useState(localDateTime(decision.mutedUntil));
   const [error, setError] = useState(null);
   const muteInput = useRef(null);
 
@@ -337,11 +305,7 @@ export function SourceContextEditor({
 
   function submit(event) {
     event.preventDefault();
-    const normalized = normalizeSourceContext(
-      tagsText,
-      noteText,
-      mutedUntilText,
-    );
+    const normalized = normalizeSourceContext(tagsText, noteText, mutedUntilText);
     if (normalized.error !== undefined) {
       setError(normalized.error);
       return;
@@ -376,7 +340,7 @@ export function SourceContextEditor({
         onChange={(event) => setMutedUntilText(event.currentTarget.value)}
         hint="Leave blank for not muted. Muting suppresses alerts, never source data."
       />
-      <Button intent="ghost" onClick={() => setMutedUntilText('')}>
+      <Button intent="ghost" onClick={() => setMutedUntilText("")}>
         Clear mute
       </Button>
       <TextField
@@ -393,7 +357,7 @@ export function SourceContextEditor({
           {error}
         </p>
       )}
-      <Button type="submit">Save context</Button>{' '}
+      <Button type="submit">Save context</Button>{" "}
       <Button intent="ghost" onClick={onCancel}>
         Cancel
       </Button>
@@ -402,34 +366,27 @@ export function SourceContextEditor({
 }
 
 function localDateTime(value) {
-  if (value === null) return '';
+  if (value === null) return "";
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
+  if (Number.isNaN(date.getTime())) return "";
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
 }
 
 function normalizedMuteTimestamp(value) {
-  if (value === '') return null;
+  if (value === "") return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-function ForwardingPanel({
-  forwarding,
-  sourceIp,
-  actionsAvailable,
-  decision,
-  onDecision,
-}) {
+function ForwardingPanel({ forwarding, sourceIp, actionsAvailable, decision, onDecision }) {
   return (
     <Panel aria-labelledby="forwarding-heading">
       <p className="eyebrow">Heuristic, not certainty</p>
       <h2 id="forwarding-heading">{forwardingLabel(forwarding.label)}</h2>
       <p>
-        Confidence: <strong>{forwarding.confidence}</strong>. Most failure
-        traffic is forwarding, not attack, so the two patterns are kept separate
-        and the evidence is shown.
+        Confidence: <strong>{forwarding.confidence}</strong>. Most failure traffic is forwarding,
+        not attack, so the two patterns are kept separate and the evidence is shown.
       </p>
       <ul>
         {forwarding.signals.map((signal) => (
@@ -437,30 +394,30 @@ function ForwardingPanel({
         ))}
       </ul>
       <p>
-        Likely forwarded: {forwarding.likelyForwardedMessages} messages. Likely
-        unauthorised: {forwarding.likelyUnauthorisedMessages} messages.
+        Likely forwarded: {forwarding.likelyForwardedMessages} messages. Likely unauthorised:{" "}
+        {forwarding.likelyUnauthorisedMessages} messages.
       </p>
       <Button
         intent="secondary"
         disabled={
           !actionsAvailable ||
-          typeof onDecision !== 'function' ||
+          typeof onDecision !== "function" ||
           decision === null ||
-          decision.forwardingVerdict === 'confirmed'
+          decision.forwardingVerdict === "confirmed"
         }
-        onClick={() => onDecision?.(sourceIp, 'confirmed')}
+        onClick={() => onDecision?.(sourceIp, "confirmed")}
       >
         Confirm classification
-      </Button>{' '}
+      </Button>{" "}
       <Button
         intent="secondary"
         disabled={
           !actionsAvailable ||
-          typeof onDecision !== 'function' ||
+          typeof onDecision !== "function" ||
           decision === null ||
-          decision.forwardingVerdict === 'rejected'
+          decision.forwardingVerdict === "rejected"
         }
-        onClick={() => onDecision?.(sourceIp, 'rejected')}
+        onClick={() => onDecision?.(sourceIp, "rejected")}
       >
         Reject classification
       </Button>
@@ -478,18 +435,16 @@ function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
           {decisionLabel(decision.decision)}
         </StatusPill>
         {neverReviewed
-          ? ' Never reviewed.'
+          ? " Never reviewed."
           : ` Decided ${decision.decidedAt} by ${decision.decidedBy}.`}
       </p>
       <p>
-        Tags: {decision.tags.length === 0 ? 'None' : decision.tags.join(', ')}
-        {' · '}Note: {decision.note ?? 'None'}
+        Tags: {decision.tags.length === 0 ? "None" : decision.tags.join(", ")}
+        {" · "}Note: {decision.note ?? "None"}
       </p>
       <p>
-        Alert mute:{' '}
-        {decision.mutedUntil === null
-          ? 'Not muted'
-          : `Muted until ${decision.mutedUntil}`}
+        Alert mute:{" "}
+        {decision.mutedUntil === null ? "Not muted" : `Muted until ${decision.mutedUntil}`}
       </p>
       <Button intent="ghost" disabled={!actionsAvailable} onClick={onEditMute}>
         Set alert mute
@@ -501,15 +456,13 @@ function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
         <ol>
           {history.map((entry) => (
             <li key={`${entry.at}:${entry.by}`}>
-              {entry.at} · {entry.by} · {decisionLabel(entry.fromDecision)} to{' '}
+              {entry.at} · {entry.by} · {decisionLabel(entry.fromDecision)} to{" "}
               {decisionLabel(entry.toDecision)}
-              {entry.tagsAdded.length > 0
-                ? ` · tags added: ${entry.tagsAdded.join(', ')}`
-                : ''}
+              {entry.tagsAdded.length > 0 ? ` · tags added: ${entry.tagsAdded.join(", ")}` : ""}
               {entry.tagsRemoved.length > 0
-                ? ` · tags removed: ${entry.tagsRemoved.join(', ')}`
-                : ''}
-              {entry.noteChanged ? ' · note changed' : ''}
+                ? ` · tags removed: ${entry.tagsRemoved.join(", ")}`
+                : ""}
+              {entry.noteChanged ? " · note changed" : ""}
             </li>
           ))}
         </ol>
@@ -519,20 +472,20 @@ function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
 }
 
 function decisionLabel(decision) {
-  if (decision === 'third-party') return 'Third-party';
-  if (decision === 'unauthorized') return 'Unauthorised';
+  if (decision === "third-party") return "Third-party";
+  if (decision === "unauthorized") return "Unauthorised";
   return `${decision.slice(0, 1).toUpperCase()}${decision.slice(1)}`;
 }
 
 function decisionTone(decision) {
-  if (decision === 'approved' || decision === 'third-party') return 'success';
-  if (decision === 'unauthorized') return 'ember';
-  return 'neutral';
+  if (decision === "approved" || decision === "third-party") return "success";
+  if (decision === "unauthorized") return "ember";
+  return "neutral";
 }
 
 function formatBoolean(value) {
-  if (value === null) return 'Not available';
-  return value ? 'Confirmed' : 'Not confirmed';
+  if (value === null) return "Not available";
+  return value ? "Confirmed" : "Not confirmed";
 }
 
 function formatEpoch(value) {
@@ -540,7 +493,7 @@ function formatEpoch(value) {
 }
 
 function formatAuth(results, mechanism) {
-  if (results.length === 0) return '';
+  if (results.length === 0) return "";
   return results
     .map((result) => {
       const identity = result.selector
@@ -548,11 +501,11 @@ function formatAuth(results, mechanism) {
         : `${result.scope ?? mechanism}.${result.domain}`;
       return `${mechanism} ${identity}: ${result.result}`;
     })
-    .join(', ');
+    .join(", ");
 }
 
 function forwardingLabel(label) {
-  if (label === 'likely-forwarded') return 'Likely forwarded traffic';
-  if (label === 'likely-unauthorised') return 'Likely unauthorised traffic';
-  return 'Inconclusive forwarding pattern';
+  if (label === "likely-forwarded") return "Likely forwarded traffic";
+  if (label === "likely-unauthorised") return "Likely unauthorised traffic";
+  return "Inconclusive forwarding pattern";
 }

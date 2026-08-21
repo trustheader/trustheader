@@ -1,84 +1,77 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AlertsDashboard,
   NewRuleUnavailableAction,
   alertApiRequest,
   buildRulePatch,
-} from '../../src/client/alerts.jsx';
+} from "../../src/client/alerts.jsx";
 
-describe('alerts dashboard', () => {
-  it('explains why new rule creation is unavailable without title-only text', () => {
-    const markup = renderToStaticMarkup(
-      createElement(NewRuleUnavailableAction),
-    );
+describe("alerts dashboard", () => {
+  it("explains why new rule creation is unavailable without title-only text", () => {
+    const markup = renderToStaticMarkup(createElement(NewRuleUnavailableAction));
 
     expect(markup).toContain('disabled=""');
-    expect(markup).toContain(
-      'aria-describedby="new-rule-unavailable-description"',
-    );
-    expect(markup).toContain('Custom rule creation is not available yet.');
-    expect(markup).not.toContain('title=');
+    expect(markup).toContain('aria-describedby="new-rule-unavailable-description"');
+    expect(markup).toContain("Custom rule creation is not available yet.");
+    expect(markup).not.toContain("title=");
   });
 
-  it('uses the injected bound request function for API calls', async () => {
+  it("uses the injected bound request function for API calls", async () => {
     const request = vi.fn(() =>
       Promise.resolve(
-        new globalThis.Response(
-          JSON.stringify({ status: 'ok', data: { rules: [] } }),
-          { headers: { 'content-type': 'application/json' } },
-        ),
+        new globalThis.Response(JSON.stringify({ status: "ok", data: { rules: [] } }), {
+          headers: { "content-type": "application/json" },
+        }),
       ),
     );
 
-    await expect(
-      alertApiRequest('/api/v1/alerts/rules', {}, request),
-    ).resolves.toEqual({
+    await expect(alertApiRequest("/api/v1/alerts/rules", {}, request)).resolves.toEqual({
       rules: [],
     });
     expect(request).toHaveBeenCalledWith(
-      '/api/v1/alerts/rules',
-      expect.objectContaining({ headers: { accept: 'application/json' } }),
+      "/api/v1/alerts/rules",
+      expect.objectContaining({ headers: { accept: "application/json" } }),
     );
   });
 
-  it('builds only frozen mutable rule fields', () => {
+  it("builds only frozen mutable rule fields", () => {
     expect(
       buildRulePatch({
         enabled: true,
-        severity: 'warn',
-        delivery: 'digest',
-        scope: 'all',
-        channelIds: ['primary'],
-        threshold: '5',
+        severity: "warn",
+        delivery: "digest",
+        scope: "all",
+        channelIds: ["primary"],
+        threshold: "5",
         parameters: { consecutiveRuns: 2 },
       }),
     ).toEqual({
       enabled: true,
-      severity: 'warn',
-      delivery: 'digest',
-      scope: 'all',
-      channelIds: ['primary'],
+      severity: "warn",
+      delivery: "digest",
+      scope: "all",
+      channelIds: ["primary"],
       threshold: 5,
       parameters: { consecutiveRuns: 2 },
     });
   });
 
-  it('keeps tenant-wide scope focusable and explains why it cannot change', () => {
+  it("keeps tenant-wide scope focusable and explains why it cannot change", () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {
         rules: [
           {
             ruleId: 9,
-            ruleType: 'ingest-pipeline-health',
+            ruleType: "ingest-pipeline-health",
             enabled: true,
-            severity: 'critical',
+            severity: "critical",
             config: {
               configVersion: 1,
-              delivery: 'immediate',
-              scope: 'all',
+              delivery: "immediate",
+              scope: "all",
               channelIds: [],
               threshold: 1,
               evaluationIntervalSeconds: 300,
@@ -102,25 +95,23 @@ describe('alerts dashboard', () => {
       /<input(?=[^>]*value="all \(tenant-wide\)")(?=[^>]*readOnly="")(?=[^>]*aria-describedby="rule-scope-9-description")[^>]*>/u,
     );
     expect(markup).toContain('id="rule-scope-9-description"');
-    expect(markup).toContain(
-      'Ingest pipeline health always covers every monitored domain.',
-    );
+    expect(markup).toContain("Ingest pipeline health always covers every monitored domain.");
   });
 
-  it('shows rules, redacted channels, attempts, terminal failures, and digests', () => {
+  it("shows rules, redacted channels, attempts, terminal failures, and digests", () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {
         rules: [
           {
             ruleId: 7,
-            ruleType: 'assessment-regression',
+            ruleType: "assessment-regression",
             enabled: true,
-            severity: 'warn',
+            severity: "warn",
             config: {
               configVersion: 1,
-              delivery: 'digest',
-              scope: 'all',
-              channelIds: ['primary'],
+              delivery: "digest",
+              scope: "all",
+              channelIds: ["primary"],
               threshold: 5,
               evaluationIntervalSeconds: 3600,
               dedupeWindowSeconds: 3600,
@@ -131,11 +122,11 @@ describe('alerts dashboard', () => {
         ],
         channels: [
           {
-            channelId: 'primary',
-            kind: 'webhook',
+            channelId: "primary",
+            kind: "webhook",
             enabled: true,
-            targetPreview: 'https://hooks.example.invalid/••••••••',
-            createdAt: '2026-08-19T12:00:00.000Z',
+            targetPreview: "https://hooks.example.invalid/••••••••",
+            createdAt: "2026-08-19T12:00:00.000Z",
             lastAttemptAt: null,
             lastOutcome: null,
           },
@@ -144,37 +135,37 @@ describe('alerts dashboard', () => {
           {
             eventId: 12,
             ruleId: 7,
-            ruleType: 'assessment-regression',
-            eventKey: 'stable-key',
-            policyDomain: 'example.invalid',
-            eventType: 'regression',
-            severity: 'warn',
-            detail: 'Score declined.',
-            createdAt: '2026-08-19T12:01:00.000Z',
-            deliveryState: 'failed',
+            ruleType: "assessment-regression",
+            eventKey: "stable-key",
+            policyDomain: "example.invalid",
+            eventType: "regression",
+            severity: "warn",
+            detail: "Score declined.",
+            createdAt: "2026-08-19T12:01:00.000Z",
+            deliveryState: "failed",
             attempts: [
               {
-                attemptId: 'attempt-1',
+                attemptId: "attempt-1",
                 eventId: 12,
                 digestId: null,
-                channelId: 'primary',
+                channelId: "primary",
                 attemptNumber: 3,
-                at: '2026-08-19T12:02:00.000Z',
-                outcome: 'permanent-failure',
+                at: "2026-08-19T12:02:00.000Z",
+                outcome: "permanent-failure",
                 statusCode: 400,
-                detail: 'Destination rejected the request.',
+                detail: "Destination rejected the request.",
               },
             ],
           },
         ],
         digests: [
           {
-            digestId: 'digest-1',
-            channelId: 'primary',
-            periodStart: '2026-08-18T00:00:00.000Z',
-            periodEnd: '2026-08-19T00:00:00.000Z',
+            digestId: "digest-1",
+            channelId: "primary",
+            periodStart: "2026-08-18T00:00:00.000Z",
+            periodEnd: "2026-08-19T00:00:00.000Z",
             eventIds: [12],
-            state: 'failed',
+            state: "failed",
             attempts: [],
           },
         ],
@@ -185,24 +176,24 @@ describe('alerts dashboard', () => {
       }),
     );
 
-    expect(markup).toContain('>Rules</button>');
-    expect(markup).toContain('assessment-regression');
-    expect(markup).toContain('https://hooks.example.invalid/••••••••');
-    expect(markup).toContain('Test');
-    expect(markup).toContain('Remove');
+    expect(markup).toContain(">Rules</button>");
+    expect(markup).toContain("assessment-regression");
+    expect(markup).toContain("https://hooks.example.invalid/••••••••");
+    expect(markup).toContain("Test");
+    expect(markup).toContain("Remove");
     expect(markup).toContain('id="alert-history-heading"');
-    expect(markup).toContain('Alert events and their delivery state');
-    expect(markup).toContain('Per-channel daily digest deliveries');
-    expect(markup).toContain('Event count');
-    expect(markup).toContain('Score declined.');
-    expect(markup).toContain('permanent-failure');
-    expect(markup).toContain('400');
-    expect(markup).toContain('Events: 12');
-    expect(markup).toContain('failed');
+    expect(markup).toContain("Alert events and their delivery state");
+    expect(markup).toContain("Per-channel daily digest deliveries");
+    expect(markup).toContain("Event count");
+    expect(markup).toContain("Score declined.");
+    expect(markup).toContain("permanent-failure");
+    expect(markup).toContain("400");
+    expect(markup).toContain("Events: 12");
+    expect(markup).toContain("failed");
     expect(markup.match(/Score declined\./gu)).toHaveLength(1);
-    expect(
-      markup.match(/2026-08-18T00:00:00\.000Z to 2026-08-19T00:00:00\.000Z/gu),
-    ).toHaveLength(1);
-    expect(markup).not.toContain('<article');
+    expect(markup.match(/2026-08-18T00:00:00\.000Z to 2026-08-19T00:00:00\.000Z/gu)).toHaveLength(
+      1,
+    );
+    expect(markup).not.toContain("<article");
   });
 });

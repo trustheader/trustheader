@@ -2,8 +2,8 @@ import type {
   AlertEvaluationSignal,
   AlertRuleEvaluationContext,
   AlertRuleEvaluatorV1,
-} from '../evaluation';
-import { prepareTenantScoped } from '../../data/tenant';
+} from "../evaluation";
+import { prepareTenantScoped } from "../../data/tenant";
 
 /**
  * Five aggregate-report messages is deliberately conservative: DMARC rows
@@ -15,16 +15,14 @@ export const DEFAULT_NEW_SENDER_VOLUME_FLOOR = 5;
 export const DEFAULT_NEW_SENDER_COMPARISON_DAYS = 1;
 
 export interface NewSenderProvider {
-  load(
-    context: AlertRuleEvaluationContext,
-  ): Promise<NewSenderObservation | null>;
+  load(context: AlertRuleEvaluationContext): Promise<NewSenderObservation | null>;
 }
 
 export interface NewSenderObservation {
   readonly sourceIp: string;
   readonly messageCount: number;
   readonly seenBeforeWindow: boolean;
-  readonly decision: 'unreviewed' | 'approved' | 'third-party' | 'unauthorized';
+  readonly decision: "unreviewed" | "approved" | "third-party" | "unauthorized";
   readonly mutedUntil: string | null;
   readonly ptr: string | null;
   readonly fcrdnsOk: boolean | null;
@@ -45,51 +43,37 @@ interface NewSenderRow {
   readonly as_org: string | null;
   readonly provider_key: string | null;
   readonly classification: string | null;
-  readonly decision: NewSenderObservation['decision'];
+  readonly decision: NewSenderObservation["decision"];
   readonly muted_until: string | null;
   readonly dkim_pass_messages: number;
   readonly spf_pass_messages: number;
 }
 
-export function createD1NewSenderProvider(
-  database: D1Database,
-): NewSenderProvider {
+export function createD1NewSenderProvider(database: D1Database): NewSenderProvider {
   return {
     async load(context) {
       if (context.policyDomain === null) return null;
       const comparisonDays =
-        context.config.comparisonWindowDays ??
-        DEFAULT_NEW_SENDER_COMPARISON_DAYS;
+        context.config.comparisonWindowDays ?? DEFAULT_NEW_SENDER_COMPARISON_DAYS;
       if (!Number.isSafeInteger(comparisonDays) || comparisonDays < 1) {
-        throw new Error(
-          'new-sender comparison window must be a positive integer',
-        );
+        throw new Error("new-sender comparison window must be a positive integer");
       }
-      const comparisonStart = new Date(
-        context.now.getTime() - comparisonDays * 86_400_000,
-      );
-      const row = (await prepareTenantScoped(
-        database,
-        context.tenantId,
-        NEW_SENDER_QUERY,
-        [
-          context.policyDomain,
-          comparisonStart.toISOString(),
-          context.now.toISOString(),
-          context.config.threshold,
-          context.rule.ruleId,
-        ],
-      ).first()) as NewSenderRow | null;
+      const comparisonStart = new Date(context.now.getTime() - comparisonDays * 86_400_000);
+      const row = (await prepareTenantScoped(database, context.tenantId, NEW_SENDER_QUERY, [
+        context.policyDomain,
+        comparisonStart.toISOString(),
+        context.now.toISOString(),
+        context.config.threshold,
+        context.rule.ruleId,
+      ]).first()) as NewSenderRow | null;
       return row === null ? null : observationFromRow(row);
     },
   };
 }
 
-export function createNewSenderEvaluator(
-  provider: NewSenderProvider,
-): AlertRuleEvaluatorV1 {
+export function createNewSenderEvaluator(provider: NewSenderProvider): AlertRuleEvaluatorV1 {
   return {
-    ruleType: 'new-sender',
+    ruleType: "new-sender",
     async evaluate(context) {
       if (context.policyDomain === null) return null;
       const observation = await provider.load(context);
@@ -98,14 +82,14 @@ export function createNewSenderEvaluator(
       if (
         observation.seenBeforeWindow ||
         observation.messageCount < context.config.threshold ||
-        observation.decision === 'approved' ||
+        observation.decision === "approved" ||
         isActivelyMuted(observation.mutedUntil, context.now)
       ) {
         return null;
       }
       const signal: AlertEvaluationSignal = {
         value: observation.messageCount,
-        eventType: 'new-sender',
+        eventType: "new-sender",
         eventKey: `${String(context.rule.ruleId)}:${context.policyDomain}:new-sender:${observation.sourceIp}`,
         severity: context.rule.severity,
         detail: JSON.stringify({
@@ -226,14 +210,14 @@ function observationFromRow(row: NewSenderRow): NewSenderObservation {
 
 function validateObservation(observation: NewSenderObservation): void {
   if (
-    observation.sourceIp.trim() === '' ||
+    observation.sourceIp.trim() === "" ||
     !validCount(observation.messageCount) ||
     !validCount(observation.dkimPassMessages) ||
     !validCount(observation.spfPassMessages) ||
     observation.dkimPassMessages > observation.messageCount ||
     observation.spfPassMessages > observation.messageCount
   ) {
-    throw new Error('new-sender observation is invalid');
+    throw new Error("new-sender observation is invalid");
   }
 }
 
@@ -245,16 +229,15 @@ function isActivelyMuted(mutedUntil: string | null, now: Date): boolean {
   if (mutedUntil === null) return false;
   const end = Date.parse(mutedUntil);
   if (!Number.isFinite(end)) {
-    throw new Error('new-sender mute timestamp is invalid');
+    throw new Error("new-sender mute timestamp is invalid");
   }
   return end > now.getTime();
 }
 
-function comparisonDays(config: AlertRuleEvaluationContext['config']): number {
-  const value =
-    config.comparisonWindowDays ?? DEFAULT_NEW_SENDER_COMPARISON_DAYS;
+function comparisonDays(config: AlertRuleEvaluationContext["config"]): number {
+  const value = config.comparisonWindowDays ?? DEFAULT_NEW_SENDER_COMPARISON_DAYS;
   if (!Number.isSafeInteger(value) || value < 1) {
-    throw new Error('new-sender comparison window must be a positive integer');
+    throw new Error("new-sender comparison window must be a positive integer");
   }
   return value;
 }

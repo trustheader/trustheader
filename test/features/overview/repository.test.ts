@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
-import { createD1OverviewRepository } from '../../../src/features/overview';
-import type { TenantDatabase } from '../../../src/data/tenant';
+import { createD1OverviewRepository } from "../../../src/features/overview";
+import type { TenantDatabase } from "../../../src/data/tenant";
 
-describe('overview repository', () => {
-  it('loads exact stored rollups with tenant-first weighted aggregation', async () => {
+describe("overview repository", () => {
+  it("loads exact stored rollups with tenant-first weighted aggregation", async () => {
     const queries: { sql: string; values: unknown[] }[] = [];
     const database: TenantDatabase = {
       prepare(sql) {
@@ -19,15 +19,15 @@ describe('overview repository', () => {
           run: () => Promise.resolve(),
           all: () =>
             Promise.resolve({
-              results: sql.includes('FROM dmarc_row')
+              results: sql.includes("FROM dmarc_row")
                 ? [
                     {
-                      tenant_id: 'tenant-a',
+                      tenant_id: "tenant-a",
                       sample_interval: 1,
                       message_count: 12,
-                      source_ip: '192.0.2.1',
-                      dkim_evaluated: 'pass',
-                      spf_evaluated: 'fail',
+                      source_ip: "192.0.2.1",
+                      dkim_evaluated: "pass",
+                      spf_evaluated: "fail",
                     },
                   ]
                 : [],
@@ -44,38 +44,36 @@ describe('overview repository', () => {
       alerts: {
         listHistory: vi.fn(() => Promise.resolve([])),
       } as never,
-      reportingDomain: 'reports.example.invalid',
-      now: () => new Date('2026-08-19T12:00:00.000Z'),
+      reportingDomain: "reports.example.invalid",
+      now: () => new Date("2026-08-19T12:00:00.000Z"),
     });
 
-    const result = await repository.load('tenant-a');
+    const result = await repository.load("tenant-a");
 
     expect(result.rollups).toEqual([
       {
         _sample_interval: 1,
         messageCount: 12,
-        sourceIp: '192.0.2.1',
-        dkimEvaluated: 'pass',
-        spfEvaluated: 'fail',
+        sourceIp: "192.0.2.1",
+        dkimEvaluated: "pass",
+        spfEvaluated: "fail",
       },
     ]);
-    const rollupQuery = queries.find(({ sql }) =>
-      sql.includes('FROM dmarc_row'),
-    );
-    expect(rollupQuery?.sql).toContain('SUM(row.count)');
-    expect(rollupQuery?.sql).not.toContain('COUNT(*)');
-    expect(rollupQuery?.sql).toContain('LIMIT 5001');
-    expect(rollupQuery?.values.slice(0, 2)).toEqual(['tenant-a', 'tenant-a']);
+    const rollupQuery = queries.find(({ sql }) => sql.includes("FROM dmarc_row"));
+    expect(rollupQuery?.sql).toContain("SUM(row.count)");
+    expect(rollupQuery?.sql).not.toContain("COUNT(*)");
+    expect(rollupQuery?.sql).toContain("LIMIT 5001");
+    expect(rollupQuery?.values.slice(0, 2)).toEqual(["tenant-a", "tenant-a"]);
   });
 
-  it('uses the 5,001st grouped row as a fail-visible truncation sentinel', async () => {
+  it("uses the 5,001st grouped row as a fail-visible truncation sentinel", async () => {
     const rollup = {
-      tenant_id: 'tenant-a',
+      tenant_id: "tenant-a",
       sample_interval: 1,
       message_count: 1,
-      source_ip: '192.0.2.1',
-      dkim_evaluated: 'pass',
-      spf_evaluated: 'pass',
+      source_ip: "192.0.2.1",
+      dkim_evaluated: "pass",
+      spf_evaluated: "pass",
     };
     const database: TenantDatabase = {
       prepare(sql) {
@@ -87,9 +85,7 @@ describe('overview repository', () => {
           run: () => Promise.resolve(),
           all: () =>
             Promise.resolve({
-              results: sql.includes('FROM dmarc_row')
-                ? Array(5_001).fill(rollup)
-                : [],
+              results: sql.includes("FROM dmarc_row") ? Array(5_001).fill(rollup) : [],
             }),
         };
       },
@@ -99,12 +95,10 @@ describe('overview repository', () => {
       domains: { list: vi.fn(() => Promise.resolve([])) } as never,
       snapshots: {} as never,
       alerts: { listHistory: vi.fn(() => Promise.resolve([])) } as never,
-      reportingDomain: 'reports.example.invalid',
-      now: () => new Date('2026-08-19T12:00:00.000Z'),
+      reportingDomain: "reports.example.invalid",
+      now: () => new Date("2026-08-19T12:00:00.000Z"),
     });
 
-    await expect(repository.load('tenant-a')).rejects.toThrow(
-      'overview rollup row limit exceeded',
-    );
+    await expect(repository.load("tenant-a")).rejects.toThrow("overview rollup row limit exceeded");
   });
 });

@@ -4,14 +4,10 @@ import {
   type FindingExportRow,
   type ReportExportRow,
   type SourceExportRow,
-} from '../../api/export';
-import {
-  calculateDueExportPeriod,
-  canonicalExportPeriod,
-  validateExportSchedule,
-} from './cadence';
-import { renderStakeholderSummary, renderTechnicalReport } from './formats';
-import { createCsvBundleStream, createJsonBundleStream } from './streaming';
+} from "../../api/export";
+import { calculateDueExportPeriod, canonicalExportPeriod, validateExportSchedule } from "./cadence";
+import { renderStakeholderSummary, renderTechnicalReport } from "./formats";
+import { createCsvBundleStream, createJsonBundleStream } from "./streaming";
 import type {
   ExportArtifactDescriptor,
   ExportDataStreams,
@@ -24,19 +20,18 @@ import type {
   RunDueExportsResult,
   ScheduledExportDelivery,
   StoredExportArtifact,
-} from './types';
+} from "./types";
 
-const REPORT_CONTENT_TYPE = 'text/markdown; charset=utf-8';
-const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8';
-const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';
+const REPORT_CONTENT_TYPE = "text/markdown; charset=utf-8";
+const CSV_CONTENT_TYPE = "text/csv; charset=utf-8";
+const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
 export async function runDueExportSchedules(
   options: RunDueExportsOptions,
 ): Promise<RunDueExportsResult> {
   const tenantId = requiredTenant(options.tenantId);
   const now = options.now ?? new Date();
-  if (!Number.isFinite(now.getTime()))
-    throw new Error('export clock time is invalid');
+  if (!Number.isFinite(now.getTime())) throw new Error("export clock time is invalid");
 
   const schedules = await options.schedules.listSchedules(tenantId);
   let claimed = 0;
@@ -53,12 +48,12 @@ export async function runDueExportSchedules(
     try {
       schedule = validateExportSchedule(candidate);
       if (schedule.tenantId !== tenantId) {
-        throw new Error('export schedule crossed its tenant boundary');
+        throw new Error("export schedule crossed its tenant boundary");
       }
     } catch (error) {
       failures.push({
         scheduleId: candidate.scheduleId,
-        periodKey: 'invalid',
+        periodKey: "invalid",
         detail: errorMessage(error),
       });
       continue;
@@ -85,7 +80,7 @@ export async function runDueExportSchedules(
       });
       continue;
     }
-    if (claim.state !== 'claimed') {
+    if (claim.state !== "claimed") {
       skipped += 1;
       continue;
     }
@@ -102,11 +97,7 @@ export async function runDueExportSchedules(
       stored = [];
       for (const artifact of plan.artifacts) {
         stored.push(
-          await options.artifacts.put(
-            tenantId,
-            artifact.descriptor,
-            await artifact.open(),
-          ),
+          await options.artifacts.put(tenantId, artifact.descriptor, await artifact.open()),
         );
       }
       await options.schedules.completePeriod(
@@ -185,9 +176,9 @@ async function deliverCompletedExport(
     period,
     artifacts,
   );
-  if (delivery.outcome === 'delivered') return null;
+  if (delivery.outcome === "delivered") return null;
 
-  let detail = delivery.detail ?? 'Scheduled export email delivery failed.';
+  let detail = delivery.detail ?? "Scheduled export email delivery failed.";
   if (options.schedules.recordDeliveryFailure !== undefined) {
     try {
       await options.schedules.recordDeliveryFailure(
@@ -211,24 +202,24 @@ async function deliverScheduledExport(
   period: ExportPeriod,
   artifacts: readonly StoredExportArtifact[],
 ): Promise<{
-  readonly outcome: 'delivered' | 'retryable-failure' | 'permanent-failure';
+  readonly outcome: "delivered" | "retryable-failure" | "permanent-failure";
   readonly statusCode: number | null;
   readonly detail: string | null;
 }> {
   if (delivery === undefined) {
     return {
-      outcome: 'permanent-failure',
+      outcome: "permanent-failure",
       statusCode: null,
-      detail: 'Scheduled export email delivery is not configured.',
+      detail: "Scheduled export email delivery is not configured.",
     };
   }
   try {
     return await delivery.deliver(tenantId, schedule, period, artifacts);
   } catch {
     return {
-      outcome: 'retryable-failure',
+      outcome: "retryable-failure",
       statusCode: null,
-      detail: 'Scheduled export email delivery failed.',
+      detail: "Scheduled export email delivery failed.",
     };
   }
 }
@@ -236,21 +227,16 @@ async function deliverScheduledExport(
 export async function createGeneratedExportPlan(options: {
   readonly schedule: ExportSchedule;
   readonly period: ExportPeriod;
-  readonly source: RunDueExportsOptions['source'];
+  readonly source: RunDueExportsOptions["source"];
   readonly createdAt: string;
 }): Promise<GeneratedExportPlan> {
   const schedule = validateExportSchedule(options.schedule);
   const period = canonicalExportPeriod(options.period);
-  if (schedule.tenantId.trim() === '')
-    throw new Error('export schedule tenant ID is invalid');
+  if (schedule.tenantId.trim() === "") throw new Error("export schedule tenant ID is invalid");
 
-  const snapshot = await options.source.loadSnapshot(
-    schedule.tenantId,
-    schedule.scope,
-    period,
-  );
+  const snapshot = await options.source.loadSnapshot(schedule.tenantId, schedule.scope, period);
   if (snapshot.period.key !== period.key) {
-    throw new Error('scheduled export snapshot period does not match claim');
+    throw new Error("scheduled export snapshot period does not match claim");
   }
   const technical = renderTechnicalReport(snapshot);
   const stakeholder = renderStakeholderSummary(snapshot);
@@ -263,7 +249,7 @@ export async function createGeneratedExportPlan(options: {
       staticArtifact(
         schedule,
         period,
-        'technical',
+        "technical",
         `scheduled-technical-${periodStamp(period)}.md`,
         REPORT_CONTENT_TYPE,
         () => textStream(technical),
@@ -272,7 +258,7 @@ export async function createGeneratedExportPlan(options: {
       staticArtifact(
         schedule,
         period,
-        'stakeholder',
+        "stakeholder",
         `scheduled-summary-${periodStamp(period)}.md`,
         REPORT_CONTENT_TYPE,
         () => textStream(stakeholder),
@@ -282,19 +268,14 @@ export async function createGeneratedExportPlan(options: {
         descriptor: descriptor(
           schedule,
           period,
-          'csv',
+          "csv",
           `scheduled-data-${periodStamp(period)}.csv`,
           CSV_CONTENT_TYPE,
           options.createdAt,
         ),
         async open() {
           return createCsvBundleStream(
-            await dataStreams(
-              options.source,
-              schedule.tenantId,
-              schedule.scope,
-              period,
-            ),
+            await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
           );
         },
       },
@@ -302,19 +283,14 @@ export async function createGeneratedExportPlan(options: {
         descriptor: descriptor(
           schedule,
           period,
-          'json',
+          "json",
           `scheduled-data-${periodStamp(period)}.json`,
           JSON_CONTENT_TYPE,
           options.createdAt,
         ),
         async open() {
           return createJsonBundleStream(
-            await dataStreams(
-              options.source,
-              schedule.tenantId,
-              schedule.scope,
-              period,
-            ),
+            await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
           );
         },
       },
@@ -323,13 +299,12 @@ export async function createGeneratedExportPlan(options: {
 }
 
 async function dataStreams(
-  source: RunDueExportsOptions['source'],
+  source: RunDueExportsOptions["source"],
   tenantId: string,
   scope: ExportScope,
   period: ExportPeriod,
 ): Promise<ExportDataStreams> {
-  const policyDomain =
-    scope.kind === 'policy-domain' ? scope.policyDomain : undefined;
+  const policyDomain = scope.kind === "policy-domain" ? scope.policyDomain : undefined;
   const filters = {
     from: period.start,
     // The existing export seam treats an instant upper bound as inclusive;
@@ -338,20 +313,20 @@ async function dataStreams(
     ...(policyDomain === undefined ? {} : { policyDomain }),
   };
   const reports = await source.streamExportRows(tenantId, {
-    resource: 'reports',
-    format: 'json',
+    resource: "reports",
+    format: "json",
     limit: MAX_EXPORT_LIMIT,
     ...filters,
   });
   const sources = await source.streamExportRows(tenantId, {
-    resource: 'sources',
-    format: 'json',
+    resource: "sources",
+    format: "json",
     limit: MAX_EXPORT_LIMIT,
     ...filters,
   });
   const findings = await source.streamExportRows(tenantId, {
-    resource: 'findings',
-    format: 'json',
+    resource: "findings",
+    format: "json",
     limit: MAX_EXPORT_LIMIT,
     ...filters,
   });
@@ -362,12 +337,10 @@ async function dataStreams(
   };
 }
 
-async function* reportRows(
-  rows: AsyncIterable<ExportRow>,
-): AsyncIterable<ReportExportRow> {
+async function* reportRows(rows: AsyncIterable<ExportRow>): AsyncIterable<ReportExportRow> {
   for await (const row of rows) {
-    if (!('report_type' in row)) {
-      throw new Error('Scheduled report row does not match reports query');
+    if (!("report_type" in row)) {
+      throw new Error("Scheduled report row does not match reports query");
     }
     yield {
       id: row.id,
@@ -386,12 +359,10 @@ async function* reportRows(
   }
 }
 
-async function* sourceRows(
-  rows: AsyncIterable<ExportRow>,
-): AsyncIterable<SourceExportRow> {
+async function* sourceRows(rows: AsyncIterable<ExportRow>): AsyncIterable<SourceExportRow> {
   for await (const row of rows) {
-    if (!('ip' in row)) {
-      throw new Error('Scheduled source row does not match sources query');
+    if (!("ip" in row)) {
+      throw new Error("Scheduled source row does not match sources query");
     }
     yield {
       ip: row.ip,
@@ -407,12 +378,10 @@ async function* sourceRows(
   }
 }
 
-async function* findingRows(
-  rows: AsyncIterable<ExportRow>,
-): AsyncIterable<FindingExportRow> {
+async function* findingRows(rows: AsyncIterable<ExportRow>): AsyncIterable<FindingExportRow> {
   for await (const row of rows) {
-    if (!('assessment_run_id' in row)) {
-      throw new Error('Scheduled finding row does not match findings query');
+    if (!("assessment_run_id" in row)) {
+      throw new Error("Scheduled finding row does not match findings query");
     }
     yield {
       assessment_run_id: row.assessment_run_id,
@@ -429,21 +398,14 @@ async function* findingRows(
 function staticArtifact(
   schedule: ExportSchedule,
   period: ExportPeriod,
-  kind: 'technical' | 'stakeholder',
+  kind: "technical" | "stakeholder",
   filename: string,
   contentType: string,
   openBody: () => ReadableStream<Uint8Array>,
   createdAt: string,
 ): GeneratedExportArtifact {
   return {
-    descriptor: descriptor(
-      schedule,
-      period,
-      kind,
-      filename,
-      contentType,
-      createdAt,
-    ),
+    descriptor: descriptor(schedule, period, kind, filename, contentType, createdAt),
     open() {
       return openBody();
     },
@@ -453,7 +415,7 @@ function staticArtifact(
 function descriptor(
   schedule: ExportSchedule,
   period: ExportPeriod,
-  kind: 'technical' | 'stakeholder' | 'csv' | 'json',
+  kind: "technical" | "stakeholder" | "csv" | "json",
   filename: string,
   contentType: string,
   createdAt: string,
@@ -486,17 +448,17 @@ function periodStamp(period: ExportPeriod): string {
 function previousInstant(value: string): string {
   const milliseconds = Date.parse(value);
   if (!Number.isFinite(milliseconds) || milliseconds <= 0) {
-    throw new Error('scheduled export period end is invalid');
+    throw new Error("scheduled export period end is invalid");
   }
   return new Date(milliseconds - 1).toISOString();
 }
 
 function requiredTenant(value: string): string {
   const tenant = value.trim();
-  if (tenant === '') throw new Error('export tenant ID is invalid');
+  if (tenant === "") throw new Error("export tenant ID is invalid");
   return tenant;
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'scheduled export failed';
+  return error instanceof Error ? error.message : "scheduled export failed";
 }

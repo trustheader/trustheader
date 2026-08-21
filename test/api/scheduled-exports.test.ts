@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   handleScheduledExportsRequest,
   type ScheduledExportsApiStore,
-} from '../../src/api/scheduled-exports';
+} from "../../src/api/scheduled-exports";
 import type {
   ExportArtifactCursor,
   ExportPageRequest,
@@ -11,38 +11,37 @@ import type {
   ExportRunCursor,
   ExportSchedule,
   StoredExportArtifact,
-} from '../../src/features/exports/types';
+} from "../../src/features/exports/types";
 
-const schedules = [schedule('schedule-1'), schedule('schedule-2')];
-const runs = [run('2026-08-03T00:00:00.000Z'), run('2026-08-02T00:00:00.000Z')];
+const schedules = [schedule("schedule-1"), schedule("schedule-2")];
+const runs = [run("2026-08-03T00:00:00.000Z"), run("2026-08-02T00:00:00.000Z")];
 const artifacts = [
-  artifact('artifact-2', '2026-08-03T00:01:00.000Z'),
-  artifact('artifact-1', '2026-08-02T00:01:00.000Z'),
+  artifact("artifact-2", "2026-08-03T00:01:00.000Z"),
+  artifact("artifact-1", "2026-08-02T00:01:00.000Z"),
 ];
 
-describe('scheduled export API pagination', () => {
-  it('pages schedules with an opaque cursor and bounded store query', async () => {
-    const listSchedules = vi.fn(
-      (_tenantId: string, page?: ExportPageRequest<string>) =>
-        Promise.resolve(page?.after === undefined ? schedules : [schedules[1]]),
+describe("scheduled export API pagination", () => {
+  it("pages schedules with an opaque cursor and bounded store query", async () => {
+    const listSchedules = vi.fn((_tenantId: string, page?: ExportPageRequest<string>) =>
+      Promise.resolve(page?.after === undefined ? schedules : [schedules[1]]),
     );
     const store = apiStore({ listSchedules });
 
     const first = await handleScheduledExportsRequest(
-      request('/api/v1/scheduled-exports?limit=1'),
+      request("/api/v1/scheduled-exports?limit=1"),
       dependencies(store),
     );
     const firstBody = await first.json();
     if (
       !isRecord(firstBody) ||
       !isRecord(firstBody.data) ||
-      typeof firstBody.data.nextCursor !== 'string'
+      typeof firstBody.data.nextCursor !== "string"
     ) {
-      throw new Error('first schedule page was invalid');
+      throw new Error("first schedule page was invalid");
     }
     expect(firstBody.data.schedules).toEqual([schedules[0]]);
     expect(firstBody.data.nextCursor).toEqual(expect.any(String));
-    expect(listSchedules).toHaveBeenCalledWith('tenant-a', {
+    expect(listSchedules).toHaveBeenCalledWith("tenant-a", {
       limit: 2,
     });
 
@@ -55,19 +54,16 @@ describe('scheduled export API pagination', () => {
     await expect(second.json()).resolves.toMatchObject({
       data: { schedules: [schedules[1]], nextCursor: null },
     });
-    expect(listSchedules).toHaveBeenLastCalledWith('tenant-a', {
+    expect(listSchedules).toHaveBeenLastCalledWith("tenant-a", {
       limit: 2,
-      after: 'schedule-1',
+      after: "schedule-1",
     });
   });
 
-  it('pages run and artifact history together without re-querying exhausted lists', async () => {
+  it("pages run and artifact history together without re-querying exhausted lists", async () => {
     const listRuns = vi.fn(
-      (
-        _tenantId: string,
-        _scheduleId: string,
-        page?: ExportPageRequest<ExportRunCursor>,
-      ) => Promise.resolve(page?.after === undefined ? runs : [runs[1]]),
+      (_tenantId: string, _scheduleId: string, page?: ExportPageRequest<ExportRunCursor>) =>
+        Promise.resolve(page?.after === undefined ? runs : [runs[1]]),
     );
     const list = vi.fn(
       (
@@ -75,22 +71,21 @@ describe('scheduled export API pagination', () => {
         _scheduleId: string,
         _periodKey: string | undefined,
         page?: ExportPageRequest<ExportArtifactCursor>,
-      ) =>
-        Promise.resolve(page?.after === undefined ? artifacts : [artifacts[1]]),
+      ) => Promise.resolve(page?.after === undefined ? artifacts : [artifacts[1]]),
     );
     const store = apiStore({ listRuns, list });
 
     const first = await handleScheduledExportsRequest(
-      request('/api/v1/scheduled-exports/schedule-1?limit=1'),
+      request("/api/v1/scheduled-exports/schedule-1?limit=1"),
       dependencies(store),
     );
     const firstBody = await first.json();
     if (
       !isRecord(firstBody) ||
       !isRecord(firstBody.data) ||
-      typeof firstBody.data.nextCursor !== 'string'
+      typeof firstBody.data.nextCursor !== "string"
     ) {
-      throw new Error('first detail page was invalid');
+      throw new Error("first detail page was invalid");
     }
     expect(firstBody.data).toMatchObject({
       schedule: schedules[0],
@@ -115,16 +110,16 @@ describe('scheduled export API pagination', () => {
     const firstRun = runs[0];
     const firstArtifact = artifacts[0];
     if (firstRun === undefined || firstArtifact === undefined) {
-      throw new Error('pagination fixtures are incomplete');
+      throw new Error("pagination fixtures are incomplete");
     }
-    expect(listRuns).toHaveBeenLastCalledWith('tenant-a', 'schedule-1', {
+    expect(listRuns).toHaveBeenLastCalledWith("tenant-a", "schedule-1", {
       limit: 2,
       after: {
         periodEnd: firstRun.periodEnd,
         periodKey: firstRun.periodKey,
       },
     });
-    expect(list).toHaveBeenLastCalledWith('tenant-a', 'schedule-1', undefined, {
+    expect(list).toHaveBeenLastCalledWith("tenant-a", "schedule-1", undefined, {
       limit: 2,
       after: {
         createdAt: firstArtifact.createdAt,
@@ -137,26 +132,24 @@ describe('scheduled export API pagination', () => {
 function dependencies(exports: ScheduledExportsApiStore) {
   return {
     accessEnvironment: {
-      ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
-      ACCESS_POLICY_AUD: 'a'.repeat(32),
+      ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+      ACCESS_POLICY_AUD: "a".repeat(32),
     },
     accessVerification: {
-      verifyToken: () => Promise.resolve({ sub: 'user-1' }),
+      verifyToken: () => Promise.resolve({ sub: "user-1" }),
     },
-    tenantId: 'tenant-a',
+    tenantId: "tenant-a",
     exports,
   };
 }
 
 function request(path: string): Request {
   return new Request(`https://dashboard.example.invalid${path}`, {
-    headers: { 'cf-access-jwt-assertion': 'synthetic-access-token' },
+    headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
   });
 }
 
-function apiStore(
-  overrides: Record<string, unknown>,
-): ScheduledExportsApiStore {
+function apiStore(overrides: Record<string, unknown>): ScheduledExportsApiStore {
   return {
     listSchedules: () => Promise.resolve(schedules),
     getSchedule: () => Promise.resolve(schedules[0]),
@@ -173,10 +166,10 @@ function apiStore(
 function schedule(scheduleId: string): ExportSchedule {
   return {
     scheduleId,
-    tenantId: 'tenant-a',
-    scope: { kind: 'all-domains' },
-    cadence: { unit: 'day', interval: 1, atUtc: '00:00' },
-    anchorAt: '2026-08-01T00:00:00.000Z',
+    tenantId: "tenant-a",
+    scope: { kind: "all-domains" },
+    cadence: { unit: "day", interval: 1, atUtc: "00:00" },
+    anchorAt: "2026-08-01T00:00:00.000Z",
     enabled: true,
     lastCompletedPeriodEnd: null,
     emailChannelId: null,
@@ -184,15 +177,15 @@ function schedule(scheduleId: string): ExportSchedule {
 }
 
 function run(periodEnd: string): ExportRun {
-  const periodStart = '2026-08-01T00:00:00.000Z';
+  const periodStart = "2026-08-01T00:00:00.000Z";
   return {
-    tenantId: 'tenant-a',
-    scheduleId: 'schedule-1',
+    tenantId: "tenant-a",
+    scheduleId: "schedule-1",
     periodKey: `${periodStart}/${periodEnd}`,
     periodStart,
     periodEnd,
-    state: 'completed',
-    claimedAt: '2026-08-01T00:01:00.000Z',
+    state: "completed",
+    claimedAt: "2026-08-01T00:01:00.000Z",
     completedAt: periodEnd,
     failedAt: null,
     failureDetail: null,
@@ -202,17 +195,17 @@ function run(periodEnd: string): ExportRun {
 function artifact(artifactId: string, createdAt: string): StoredExportArtifact {
   return {
     artifactId,
-    tenantId: 'tenant-a',
-    scheduleId: 'schedule-1',
-    periodKey: 'period-1',
-    kind: 'json',
+    tenantId: "tenant-a",
+    scheduleId: "schedule-1",
+    periodKey: "period-1",
+    kind: "json",
     filename: `${artifactId}.json`,
-    contentType: 'application/json',
+    contentType: "application/json",
     byteLength: 2,
     createdAt,
   };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

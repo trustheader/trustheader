@@ -5,12 +5,12 @@ import {
   type CommunitySupplementCache,
   type LookalikeCronResult,
   KvLookalikeDismissalStore,
-} from '../assessment/checks/lookalike';
-import { loadPublicSuffixIndex } from '../assessment/checks/dmarc/public-suffix';
-import { defaultFetch } from '../shared/fetcher';
+} from "../assessment/checks/lookalike";
+import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import { defaultFetch } from "../shared/fetcher";
 
-const SCHEDULER_KEY_PREFIX = 'lookalike:scheduler:v1';
-const CURSOR_KEY_PREFIX = 'lookalike:cursor:v1';
+const SCHEDULER_KEY_PREFIX = "lookalike:scheduler:v1";
+const CURSOR_KEY_PREFIX = "lookalike:cursor:v1";
 const DEFAULT_MAX_DOMAINS = 8;
 const DEFAULT_MAX_QUERIES = 16;
 const DEFAULT_CONCURRENCY = 4;
@@ -78,23 +78,18 @@ export async function runScheduledLookalikeMonitoring(
     DEFAULT_MAX_DOMAINS,
     1,
     64,
-    'LOOKALIKE_MAX_DOMAINS',
+    "LOOKALIKE_MAX_DOMAINS",
   );
   const maxQueries = boundedConfig(
     env.LOOKALIKE_CT_QUERY_BUDGET,
     DEFAULT_MAX_QUERIES,
     1,
     100,
-    'LOOKALIKE_CT_QUERY_BUDGET',
+    "LOOKALIKE_CT_QUERY_BUDGET",
   );
   const schedulerKey = scheduleKey(tenantId);
   const scheduleCursor = await readScheduleCursor(env.CACHE, schedulerKey);
-  const rows = await listDomains(
-    env.DB,
-    tenantId,
-    scheduleCursor?.domain ?? null,
-    maxDomains,
-  );
+  const rows = await listDomains(env.DB, tenantId, scheduleCursor?.domain ?? null, maxDomains);
   if (rows.length === 0) {
     await env.CACHE.delete(schedulerKey);
     return {
@@ -115,7 +110,7 @@ export async function runScheduledLookalikeMonitoring(
   });
   const dismissalStore = new KvLookalikeDismissalStore(env.CACHE);
   const community = createCommunityCache(env.CACHE);
-  const communityEndpoint = env.LOOKALIKE_COMMUNITY_ENDPOINT?.trim() ?? '';
+  const communityEndpoint = env.LOOKALIKE_COMMUNITY_ENDPOINT?.trim() ?? "";
   let findings = 0;
   let unavailableQueries = 0;
   let domainsExamined = 0;
@@ -132,7 +127,7 @@ export async function runScheduledLookalikeMonitoring(
       const cursorKey = candidateCursorKey(tenantId, domain);
       const cursor = await readCandidateCursor(env.CACHE, cursorKey);
       const result = await runLookalikeCron({
-        trigger: 'cron',
+        trigger: "cron",
         domain,
         primary,
         tenantId,
@@ -141,7 +136,7 @@ export async function runScheduledLookalikeMonitoring(
         maxQueries,
         startAt: cursor?.nextStartAt ?? 0,
         concurrency: DEFAULT_CONCURRENCY,
-        ...(communityEndpoint === ''
+        ...(communityEndpoint === ""
           ? {}
           : {
               community: {
@@ -163,9 +158,9 @@ export async function runScheduledLookalikeMonitoring(
         console.error(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: 'error',
-            event: 'lookalike-monitoring-cursor-failed',
-            worker: 'processor',
+            level: "error",
+            event: "lookalike-monitoring-cursor-failed",
+            worker: "processor",
             tenantId,
             domain,
           }),
@@ -178,9 +173,7 @@ export async function runScheduledLookalikeMonitoring(
   }
 
   const exhaustedDomainPage =
-    !stoppedByBudget &&
-    domainsExamined === rows.length &&
-    rows.length < maxDomains;
+    !stoppedByBudget && domainsExamined === rows.length && rows.length < maxDomains;
   if (exhaustedDomainPage) {
     await env.CACHE.delete(schedulerKey);
   }
@@ -226,7 +219,7 @@ async function listDomains(
 function createCommunityCache(kv: KVNamespace): LookalikeCommunityCache {
   return {
     async get(key: string): Promise<CachedCommunitySupplement | null> {
-      return kv.get<CachedCommunitySupplement>(key, 'json');
+      return kv.get<CachedCommunitySupplement>(key, "json");
     },
     async put(key: string, value: CachedCommunitySupplement): Promise<void> {
       await kv.put(key, JSON.stringify(value));
@@ -238,12 +231,8 @@ async function readScheduleCursor(
   kv: KVNamespace,
   key: string,
 ): Promise<LookalikeScheduleCursor | null> {
-  const value = await kv.get<LookalikeScheduleCursor>(key, 'json');
-  return value !== null &&
-    typeof value.domain === 'string' &&
-    value.domain !== ''
-    ? value
-    : null;
+  const value = await kv.get<LookalikeScheduleCursor>(key, "json");
+  return value !== null && typeof value.domain === "string" && value.domain !== "" ? value : null;
 }
 
 async function persistScheduleCursor(
@@ -258,10 +247,8 @@ async function readCandidateCursor(
   kv: KVNamespace,
   key: string,
 ): Promise<LookalikeCandidateCursor | null> {
-  const value = await kv.get<LookalikeCandidateCursor>(key, 'json');
-  return value !== null &&
-    Number.isSafeInteger(value.nextStartAt) &&
-    value.nextStartAt >= 0
+  const value = await kv.get<LookalikeCandidateCursor>(key, "json");
+  return value !== null && Number.isSafeInteger(value.nextStartAt) && value.nextStartAt >= 0
     ? value
     : null;
 }
@@ -269,25 +256,18 @@ async function readCandidateCursor(
 async function persistCandidateCursor(
   kv: KVNamespace,
   key: string,
-  result: Pick<LookalikeCronResult, 'nextStartAt' | 'exhausted'>,
+  result: Pick<LookalikeCronResult, "nextStartAt" | "exhausted">,
 ): Promise<void> {
-  await kv.put(
-    key,
-    JSON.stringify({ nextStartAt: result.exhausted ? 0 : result.nextStartAt }),
-  );
+  await kv.put(key, JSON.stringify({ nextStartAt: result.exhausted ? 0 : result.nextStartAt }));
 }
 
-function logLookalikeResult(
-  tenantId: string,
-  domain: string,
-  result: LookalikeCronResult,
-): void {
+function logLookalikeResult(tenantId: string, domain: string, result: LookalikeCronResult): void {
   console.log(
     JSON.stringify({
       timestamp: new Date().toISOString(),
-      level: 'info',
-      event: 'lookalike-monitoring-complete',
-      worker: 'processor',
+      level: "info",
+      event: "lookalike-monitoring-complete",
+      worker: "processor",
       tenantId,
       domain,
       findings: result.findings.length,
@@ -299,20 +279,16 @@ function logLookalikeResult(
   );
 }
 
-function logLookalikeDomainFailure(
-  tenantId: string,
-  domain: string,
-  error: unknown,
-): void {
+function logLookalikeDomainFailure(tenantId: string, domain: string, error: unknown): void {
   console.error(
     JSON.stringify({
       timestamp: new Date().toISOString(),
-      level: 'error',
-      event: 'lookalike-monitoring-domain-failed',
-      worker: 'processor',
+      level: "error",
+      event: "lookalike-monitoring-domain-failed",
+      worker: "processor",
       tenantId,
       domain,
-      error: error instanceof Error ? error.name : 'unknown-error',
+      error: error instanceof Error ? error.name : "unknown-error",
     }),
   );
 }
@@ -326,12 +302,12 @@ function candidateCursorKey(tenantId: string, domain: string): string {
 }
 
 function isEnabled(value: string | undefined): boolean {
-  return value?.trim().toLowerCase() === 'true';
+  return value?.trim().toLowerCase() === "true";
 }
 
 function requiredTenantId(value: string): string {
   const tenantId = value.trim();
-  if (tenantId === '') throw new Error('DEFAULT_TENANT_ID is invalid.');
+  if (tenantId === "") throw new Error("DEFAULT_TENANT_ID is invalid.");
   return tenantId;
 }
 
@@ -342,12 +318,10 @@ function boundedConfig(
   maximum: number,
   name: string,
 ): number {
-  if (value === undefined || value.trim() === '') return fallback;
+  if (value === undefined || value.trim() === "") return fallback;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < minimum || parsed > maximum) {
-    throw new Error(
-      `${name} must be an integer from ${String(minimum)} to ${String(maximum)}.`,
-    );
+    throw new Error(`${name} must be an integer from ${String(minimum)} to ${String(maximum)}.`);
   }
   return parsed;
 }

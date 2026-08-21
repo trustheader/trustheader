@@ -1,8 +1,8 @@
-import { Gunzip, gunzipSync } from 'fflate';
+import { Gunzip, gunzipSync } from "fflate";
 
-import { concatBytes, toUint8Array } from './bytes';
-import { asDecodeError, DecodeError } from './errors';
-import { normalizeDecodeLimits, type DecodeLimits } from './limits';
+import { concatBytes, toUint8Array } from "./bytes";
+import { asDecodeError, DecodeError } from "./errors";
+import { normalizeDecodeLimits, type DecodeLimits } from "./limits";
 
 export async function decompressGzip(
   source: Uint8Array,
@@ -25,30 +25,21 @@ export async function decompressGzipStream(
   const resolved = normalizeDecodeLimits(limits);
   const compressed = await readCompressed(stream, resolved.maxCompressedBytes);
 
-  if (typeof DecompressionStream === 'function') {
+  if (typeof DecompressionStream === "function") {
     try {
-      return await decompressWithNative(
-        compressed,
-        resolved.maxDecompressedBytes,
-      );
+      return await decompressWithNative(compressed, resolved.maxDecompressedBytes);
     } catch (error: unknown) {
-      if (
-        error instanceof DecodeError &&
-        error.code === 'decompressed-size-exceeded'
-      ) {
+      if (error instanceof DecodeError && error.code === "decompressed-size-exceeded") {
         throw error;
       }
       const trimmed = trimTrailingLineBreaks(compressed);
       if (trimmed.byteLength !== compressed.byteLength) {
         try {
-          return await decompressWithNative(
-            trimmed,
-            resolved.maxDecompressedBytes,
-          );
+          return await decompressWithNative(trimmed, resolved.maxDecompressedBytes);
         } catch (trimmedError: unknown) {
           if (
             trimmedError instanceof DecodeError &&
-            trimmedError.code === 'decompressed-size-exceeded'
+            trimmedError.code === "decompressed-size-exceeded"
           ) {
             throw trimmedError;
           }
@@ -76,13 +67,13 @@ async function readCompressed(
       if (compressedSize > maxCompressedBytes) {
         throw new DecodeError(
           `compressed input exceeds ${String(maxCompressedBytes)} bytes`,
-          'compressed-size-exceeded',
+          "compressed-size-exceeded",
         );
       }
       chunks.push(new Uint8Array(chunk));
     }
   } catch (error: unknown) {
-    throw asDecodeError(error, 'invalid-gzip', 'gzip stream is malformed');
+    throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
   } finally {
     reader.releaseLock();
   }
@@ -93,9 +84,7 @@ async function decompressWithNative(
   compressed: Uint8Array,
   maxDecompressedBytes: number,
 ): Promise<Uint8Array> {
-  const decompressed = streamFrom(compressed).pipeThrough(
-    new DecompressionStream('gzip'),
-  );
+  const decompressed = streamFrom(compressed).pipeThrough(new DecompressionStream("gzip"));
   const reader = decompressed.getReader();
   const chunks: Uint8Array[] = [];
   let outputSize = 0;
@@ -107,23 +96,20 @@ async function decompressWithNative(
       if (outputSize > maxDecompressedBytes) {
         throw new DecodeError(
           `decompressed output exceeds ${String(maxDecompressedBytes)} bytes`,
-          'decompressed-size-exceeded',
+          "decompressed-size-exceeded",
         );
       }
       chunks.push(new Uint8Array(next.value));
     }
   } catch (error: unknown) {
-    throw asDecodeError(error, 'invalid-gzip', 'gzip stream is malformed');
+    throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
   } finally {
     reader.releaseLock();
   }
   return concatBytes(chunks);
 }
 
-function decompressWithFflate(
-  compressed: Uint8Array,
-  maxDecompressedBytes: number,
-): Uint8Array {
+function decompressWithFflate(compressed: Uint8Array, maxDecompressedBytes: number): Uint8Array {
   const outputChunks: Uint8Array[] = [];
   let outputSize = 0;
   const decoder = new Gunzip((chunk) => {
@@ -132,7 +118,7 @@ function decompressWithFflate(
     if (outputSize > maxDecompressedBytes) {
       throw new DecodeError(
         `decompressed output exceeds ${String(maxDecompressedBytes)} bytes`,
-        'decompressed-size-exceeded',
+        "decompressed-size-exceeded",
       );
     }
     outputChunks.push(new Uint8Array(chunk));
@@ -141,17 +127,17 @@ function decompressWithFflate(
   try {
     decoder.push(compressed, true);
   } catch (error: unknown) {
-    throw asDecodeError(error, 'invalid-gzip', 'gzip stream is malformed');
+    throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
   }
   try {
     const checked = gunzipSync(compressed, {
       out: new Uint8Array(outputSize),
     });
     if (checked.byteLength !== outputSize) {
-      throw new Error('gzip output length did not match the streaming result');
+      throw new Error("gzip output length did not match the streaming result");
     }
   } catch (error: unknown) {
-    throw asDecodeError(error, 'invalid-gzip', 'gzip stream is malformed');
+    throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
   }
 
   return concatBytes(outputChunks);

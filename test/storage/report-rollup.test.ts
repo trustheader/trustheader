@@ -1,20 +1,13 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi } from "vitest";
 
-import type { RollupPoint } from '../../src/storage/analytics';
-import {
-  createRollupBudget,
-  writeReportRollups,
-} from '../../src/storage/report-rollup';
+import type { RollupPoint } from "../../src/storage/analytics";
+import { createRollupBudget, writeReportRollups } from "../../src/storage/report-rollup";
 
-it('writes every point when an invocation reaches the 250 point limit', async () => {
+it("writes every point when an invocation reaches the 250 point limit", async () => {
   const analytics = { writeDataPoint: vi.fn() };
   const points = Array.from({ length: 250 }, (_, index) => rollupPoint(index));
 
-  const result = await writeReportRollups(
-    analytics,
-    points,
-    createRollupBudget(),
-  );
+  const result = await writeReportRollups(analytics, points, createRollupBudget());
 
   expect(result).toEqual({
     attempted: 250,
@@ -25,7 +18,7 @@ it('writes every point when an invocation reaches the 250 point limit', async ()
   expect(analytics.writeDataPoint).toHaveBeenCalledTimes(250);
 });
 
-it('returns an explicit overflow count instead of silently truncating point 251', async () => {
+it("returns an explicit overflow count instead of silently truncating point 251", async () => {
   const analytics = { writeDataPoint: vi.fn() };
   const result = await writeReportRollups(
     analytics,
@@ -42,10 +35,10 @@ it('returns an explicit overflow count instead of silently truncating point 251'
   expect(analytics.writeDataPoint).toHaveBeenCalledTimes(250);
 });
 
-it('isolates a rejected analytics write from the durable report outcome', async () => {
+it("isolates a rejected analytics write from the durable report outcome", async () => {
   const analytics = {
     writeDataPoint(): void {
-      throw new Error('analytics unavailable');
+      throw new Error("analytics unavailable");
     },
   };
 
@@ -56,15 +49,15 @@ it('isolates a rejected analytics write from the durable report outcome', async 
 
 function rollupPoint(index: number): RollupPoint {
   return {
-    tenantId: 'default',
-    reportType: 'dmarc-aggregate',
-    policyDomain: 'example.invalid',
+    tenantId: "default",
+    reportType: "dmarc-aggregate",
+    policyDomain: "example.invalid",
     sourceIp: `192.0.2.${String(index % 255)}`,
-    disposition: 'none',
-    dkimEvaluated: 'pass',
-    spfEvaluated: 'pass',
-    reporterOrg: 'Synthetic Reporter',
-    providerKey: '',
+    disposition: "none",
+    dkimEvaluated: "pass",
+    spfEvaluated: "pass",
+    reporterOrg: "Synthetic Reporter",
+    providerKey: "",
     messageCount: 1,
   };
 }

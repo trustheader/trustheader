@@ -1,140 +1,137 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 
-import {
-  assessForwarding,
-  presentOverrideReason,
-} from '../../../src/features/sources/model';
+import { assessForwarding, presentOverrideReason } from "../../../src/features/sources/model";
 import SourceDrilldown, {
   normalizeSourceContext,
   SourceContextEditor,
-} from '../../../src/features/sources/source-drilldown.jsx';
-import SourceInventory from '../../../src/features/sources/source-inventory.jsx';
+} from "../../../src/features/sources/source-drilldown.jsx";
+import SourceInventory from "../../../src/features/sources/source-inventory.jsx";
 
-describe('source inventory component', () => {
-  it('provides a real ASN control and renders only the selected network', () => {
+describe("source inventory component", () => {
+  it("provides a real ASN control and renders only the selected network", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceInventory, {
         sources: [
-          source('192.0.2.1', 64_500, 'Example Network', 20),
-          source('2001:db8::1', 64_501, 'Second Network', 10),
+          source("192.0.2.1", 64_500, "Example Network", 20),
+          source("2001:db8::1", 64_501, "Second Network", 10),
         ],
         selectedAsn: 64_501,
         onAsnChange: vi.fn(),
       }),
     );
 
-    expect(markup).toContain('Filter sources by ASN');
-    expect(markup).toContain('AS64501 · Second Network');
-    expect(markup).toContain('2001:db8::1');
+    expect(markup).toContain("Filter sources by ASN");
+    expect(markup).toContain("AS64501 · Second Network");
+    expect(markup).toContain("2001:db8::1");
     expect(markup).not.toContain('href="/sources/192.0.2.1"');
   });
 
-  it('renders an explicit notice when the inventory is truncated', () => {
+  it("renders an explicit notice when the inventory is truncated", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceInventory, {
-        sources: [source('192.0.2.1', 64_500, 'Example Network', 20)],
+        sources: [source("192.0.2.1", 64_500, "Example Network", 20)],
         truncated: true,
-        selectedAsn: 'all',
+        selectedAsn: "all",
         onAsnChange: vi.fn(),
       }),
     );
 
-    expect(markup).toContain('Showing the first 100 sources');
-    expect(markup).toContain('inventory is truncated');
+    expect(markup).toContain("Showing the first 100 sources");
+    expect(markup).toContain("inventory is truncated");
   });
 
-  it('renders bounded bulk decision controls when selection is wired', () => {
+  it("renders bounded bulk decision controls when selection is wired", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceInventory, {
-        sources: [source('192.0.2.1', 64_500, 'Example Network', 20)],
-        selectedSourceIps: ['192.0.2.1'],
+        sources: [source("192.0.2.1", 64_500, "Example Network", 20)],
+        selectedSourceIps: ["192.0.2.1"],
         onSelectionChange: vi.fn(),
         onBulkDecision: vi.fn(),
         busy: true,
       }),
     );
 
-    expect(markup).toContain('Select 192.0.2.1');
-    expect(markup).toContain('1 source selected');
-    expect(markup).toContain('Approve selected');
-    expect(markup).toContain('Mark selected third-party');
+    expect(markup).toContain("Select 192.0.2.1");
+    expect(markup).toContain("1 source selected");
+    expect(markup).toContain("Approve selected");
+    expect(markup).toContain("Mark selected third-party");
     expect(markup).toMatch(/aria-label="Select 192\.0\.2\.1"[^>]*disabled=""/);
     expect(markup).toMatch(/disabled=""[^>]*>Approve selected<\/button>/);
   });
 
-  it('renders network panels with source metadata and honest status pills', () => {
+  it("renders network panels with source metadata and honest status pills", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceInventory, {
         sources: [
           {
-            ...source('192.0.2.1', 64_500, 'Example Network', 120),
-            ptr: 'mail.example.invalid',
-            automaticClassification: 'authorised-sender',
+            ...source("192.0.2.1", 64_500, "Example Network", 120),
+            ptr: "mail.example.invalid",
+            automaticClassification: "authorised-sender",
           },
-          source('192.0.2.2', 64_500, 'Example Network', 4),
+          source("192.0.2.2", 64_500, "Example Network", 4),
         ],
-        selectedSourceIps: ['192.0.2.2'],
+        selectedSourceIps: ["192.0.2.2"],
         onSelectionChange: vi.fn(),
       }),
     );
 
-    expect(markup).not.toContain('<table');
+    expect(markup).not.toContain("<table");
     expect(markup).toContain('role="list"');
     expect(markup).toContain('<article class="panel panel-default"');
-    expect(markup).toContain('<code>192.0.2.1</code>');
-    expect(markup).toContain('mail.example.invalid');
-    expect(markup).toContain('120 messages · last seen 18 Aug 2026');
-    expect(markup).toContain('status-pill-success');
-    expect(markup).toContain('Aligned');
-    expect(markup).toContain('status-pill-ember');
-    expect(markup).toContain('Needs review');
-    expect(markup).toContain('No PTR record');
-    expect(markup).toContain('Select 192.0.2.2');
+    expect(markup).toContain("<code>192.0.2.1</code>");
+    expect(markup).toContain("mail.example.invalid");
+    expect(markup).toContain("120 messages · last seen 18 Aug 2026");
+    expect(markup).toContain("status-pill-success");
+    expect(markup).toContain("Aligned");
+    expect(markup).toContain("status-pill-ember");
+    expect(markup).toContain("Needs review");
+    expect(markup).toContain("No PTR record");
+    expect(markup).toContain("Select 192.0.2.2");
   });
 });
 
-describe('source drilldown component', () => {
-  it('normalizes inline context and preserves an explicit mute instant', () => {
+describe("source drilldown component", () => {
+  it("normalizes inline context and preserves an explicit mute instant", () => {
     expect(
       normalizeSourceContext(
-        ' Transactional, expected, transactional ',
-        ' Expected sender ',
-        '2026-08-20T13:30:00Z',
+        " Transactional, expected, transactional ",
+        " Expected sender ",
+        "2026-08-20T13:30:00Z",
       ),
     ).toEqual({
       patch: {
-        tags: ['transactional', 'expected'],
-        note: 'Expected sender',
-        mutedUntil: '2026-08-20T13:30:00.000Z',
+        tags: ["transactional", "expected"],
+        note: "Expected sender",
+        mutedUntil: "2026-08-20T13:30:00.000Z",
       },
     });
-    expect(normalizeSourceContext('', ' ', '')).toEqual({
+    expect(normalizeSourceContext("", " ", "")).toEqual({
       patch: { tags: [], note: null, mutedUntil: null },
     });
   });
 
-  it('rejects more than 16 tags and notes over 1,000 characters', () => {
+  it("rejects more than 16 tags and notes over 1,000 characters", () => {
     expect(
       normalizeSourceContext(
-        Array.from({ length: 17 }, (_, index) => `tag-${index}`).join(','),
-        '',
-        '',
+        Array.from({ length: 17 }, (_, index) => `tag-${index}`).join(","),
+        "",
+        "",
       ),
-    ).toEqual({ error: 'Use no more than 16 tags.' });
-    expect(normalizeSourceContext('', 'x'.repeat(1001), '')).toEqual({
-      error: 'Keep the note to 1,000 characters or fewer.',
+    ).toEqual({ error: "Use no more than 16 tags." });
+    expect(normalizeSourceContext("", "x".repeat(1001), "")).toEqual({
+      error: "Keep the note to 1,000 characters or fewer.",
     });
   });
 
-  it('renders accessible inline controls for tags, notes, and nullable mute time', () => {
+  it("renders accessible inline controls for tags, notes, and nullable mute time", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceContextEditor, {
         decision: {
-          sourceIp: '192.0.2.1',
-          tags: ['transactional'],
-          note: 'Expected sender',
+          sourceIp: "192.0.2.1",
+          tags: ["transactional"],
+          note: "Expected sender",
           mutedUntil: null,
         },
         focusMute: false,
@@ -143,65 +140,65 @@ describe('source drilldown component', () => {
       }),
     );
 
-    expect(markup).toContain('Tag or annotate this source');
+    expect(markup).toContain("Tag or annotate this source");
     expect(markup).toContain('name="source-tags"');
     expect(markup).toContain('name="source-note"');
     expect(markup).toContain('maxLength="1000"');
     expect(markup).toContain('name="source-muted-until"');
     expect(markup).toContain('type="datetime-local"');
-    expect(markup).toContain('Clear mute');
-    expect(markup).toContain('Save context');
+    expect(markup).toContain("Clear mute");
+    expect(markup).toContain("Save context");
   });
 
-  it('renders selectors, raw auth, unknown overrides, heuristic limits, and operator actions', () => {
+  it("renders selectors, raw auth, unknown overrides, heuristic limits, and operator actions", () => {
     const history = [
       {
         rowId: 11,
         reportId: 7,
-        policyDomain: 'example.invalid',
+        policyDomain: "example.invalid",
         periodStart: 1_787_011_200,
         periodEnd: 1_787_097_600,
         messageCount: 40,
-        disposition: 'none',
-        dkimEvaluated: 'pass',
-        spfEvaluated: 'fail',
+        disposition: "none",
+        dkimEvaluated: "pass",
+        spfEvaluated: "fail",
         dkimAuthResults: [
           {
-            domain: 'example.invalid',
-            selector: 'selector-a',
+            domain: "example.invalid",
+            selector: "selector-a",
             scope: null,
-            result: 'pass',
+            result: "pass",
             humanResult: null,
           },
         ],
         spfAuthResults: [],
-        overrideReasons: [presentOverrideReason('arc', 'receiver-specific')],
+        overrideReasons: [presentOverrideReason("arc", "receiver-specific")],
       },
     ];
     const markup = renderToStaticMarkup(
       createElement(SourceDrilldown, {
         data: {
-          source: source('192.0.2.1', 64_500, 'Example Network', 40),
+          source: source("192.0.2.1", 64_500, "Example Network", 40),
           history,
           selectors: [
             {
-              domain: 'example.invalid',
-              selector: 'selector-a',
+              domain: "example.invalid",
+              selector: "selector-a",
               firstSeen: 1_787_011_200,
               lastSeen: 1_787_097_600,
-              results: ['pass'],
+              results: ["pass"],
             },
           ],
           labels: [
             {
-              label: 'transactional',
-              note: 'Expected sender',
+              label: "transactional",
+              note: "Expected sender",
               isApproved: true,
-              createdAt: '2026-08-17T00:00:00.000Z',
-              updatedAt: '2026-08-18T00:00:00.000Z',
+              createdAt: "2026-08-17T00:00:00.000Z",
+              updatedAt: "2026-08-18T00:00:00.000Z",
             },
           ],
-          historyScope: 'retained-detail-window',
+          historyScope: "retained-detail-window",
           detailTruncated: false,
         },
         forwarding: assessForwarding(history),
@@ -210,11 +207,11 @@ describe('source drilldown component', () => {
         onMarkThirdParty: vi.fn(),
         onForwardingDecision: vi.fn(),
         historyHasMore: true,
-        historyError: 'temporary failure',
+        historyError: "temporary failure",
         onLoadMoreHistory: vi.fn(),
         decision: {
-          sourceIp: '192.0.2.1',
-          decision: 'unreviewed',
+          sourceIp: "192.0.2.1",
+          decision: "unreviewed",
           tags: [],
           note: null,
           mutedUntil: null,
@@ -226,37 +223,37 @@ describe('source drilldown component', () => {
       }),
     );
 
-    expect(markup).toContain('Full retained detail history');
-    expect(markup).toContain('DKIM selectors seen from this source');
-    expect(markup).toContain('selector-a');
-    expect(markup).toContain('DKIM selector-a.example.invalid: pass');
-    expect(markup).toContain('Unrecognised override: arc');
-    expect(markup).toContain('receiver-specific');
-    expect(markup).toContain('Heuristic, not certainty');
-    expect(markup).toContain('Most failure traffic is forwarding, not attack');
-    expect(markup).toContain('Confirm classification');
-    expect(markup).toContain('Reject classification');
-    expect(markup).toContain('Approve source');
-    expect(markup).toContain('Mute 30d');
-    expect(markup).toContain('Decision: Unreviewed');
-    expect(markup).toContain('Mark third-party');
+    expect(markup).toContain("Full retained detail history");
+    expect(markup).toContain("DKIM selectors seen from this source");
+    expect(markup).toContain("selector-a");
+    expect(markup).toContain("DKIM selector-a.example.invalid: pass");
+    expect(markup).toContain("Unrecognised override: arc");
+    expect(markup).toContain("receiver-specific");
+    expect(markup).toContain("Heuristic, not certainty");
+    expect(markup).toContain("Most failure traffic is forwarding, not attack");
+    expect(markup).toContain("Confirm classification");
+    expect(markup).toContain("Reject classification");
+    expect(markup).toContain("Approve source");
+    expect(markup).toContain("Mute 30d");
+    expect(markup).toContain("Decision: Unreviewed");
+    expect(markup).toContain("Mark third-party");
     expect(markup).toContain('aria-controls="source-context-editor"');
     expect(markup).toMatch(/id="source-context-editor"[^>]*hidden=""/);
-    expect(markup).toContain('Load older observations');
-    expect(markup).toContain('Use the button to retry');
-    expect(markup).toContain('Never reviewed');
-    expect(markup).toContain('No operator decision has been recorded');
+    expect(markup).toContain("Load older observations");
+    expect(markup).toContain("Use the button to retry");
+    expect(markup).toContain("Never reviewed");
+    expect(markup).toContain("No operator decision has been recorded");
   });
 
-  it('disables mutations until the current decision is available', () => {
+  it("disables mutations until the current decision is available", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceDrilldown, {
         data: {
-          source: source('192.0.2.1', 64_500, 'Example Network', 1),
+          source: source("192.0.2.1", 64_500, "Example Network", 1),
           history: [],
           selectors: [],
           labels: [],
-          historyScope: 'retained-detail-window',
+          historyScope: "retained-detail-window",
           detailTruncated: false,
         },
         forwarding: assessForwarding([]),
@@ -265,16 +262,14 @@ describe('source drilldown component', () => {
     );
 
     for (const label of [
-      'Approve source',
-      'Mute 30d',
-      'Add tag or note',
-      'Mark third-party',
-      'Confirm classification',
-      'Reject classification',
+      "Approve source",
+      "Mute 30d",
+      "Add tag or note",
+      "Mark third-party",
+      "Confirm classification",
+      "Reject classification",
     ]) {
-      expect(markup).toMatch(
-        new RegExp(`<button[^>]*disabled=""[^>]*>${label}</button>`),
-      );
+      expect(markup).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*>${label}</button>`));
     }
   });
 });
@@ -288,8 +283,8 @@ function source(ip, asn, networkOperator, messageCount) {
     networkOperator,
     providerKey: null,
     automaticClassification: null,
-    firstSeen: '2026-08-01T00:00:00.000Z',
-    lastSeen: '2026-08-18T00:00:00.000Z',
+    firstSeen: "2026-08-01T00:00:00.000Z",
+    lastSeen: "2026-08-18T00:00:00.000Z",
     messageCount,
   };
 }

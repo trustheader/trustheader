@@ -1,24 +1,24 @@
 import {
   DKIM_SELECTOR_CATALOGUE,
   expandDkimSelectorCatalogue,
-} from '../assessment/checks/dkim/selector-sweep';
-import type { RecordType, Resolver } from '../shared/resolver';
+} from "../assessment/checks/dkim/selector-sweep";
+import type { RecordType, Resolver } from "../shared/resolver";
 
-export type SnapshotTrigger = 'onboarding' | 'scheduled' | 'on-demand';
-export type SnapshotRecordState = 'present' | 'absent' | 'unresolved';
+export type SnapshotTrigger = "onboarding" | "scheduled" | "on-demand";
+export type SnapshotRecordState = "present" | "absent" | "unresolved";
 export type SnapshotRecordKind =
-  | 'dmarc'
-  | 'spf'
-  | 'dkim'
-  | 'mx'
-  | 'mta-sts'
-  | 'tls-rpt'
-  | 'external-authorization';
+  | "dmarc"
+  | "spf"
+  | "dkim"
+  | "mx"
+  | "mta-sts"
+  | "tls-rpt"
+  | "external-authorization";
 
 export interface DomainDnsSnapshotRecord {
   readonly recordKind: SnapshotRecordKind;
   readonly lookupName: string;
-  readonly recordType: 'TXT' | 'MX';
+  readonly recordType: "TXT" | "MX";
   readonly selectorKey: string;
   readonly answerIndex: number;
   readonly state: SnapshotRecordState;
@@ -66,29 +66,29 @@ export async function captureDomainDnsSnapshot(
   const observedAt = options.observedAt ?? new Date().toISOString();
   const lookups: SnapshotLookup[] = [
     {
-      recordKind: 'dmarc',
+      recordKind: "dmarc",
       lookupName: `_dmarc.${domain}`,
-      recordType: 'TXT',
-      selectorKey: '',
+      recordType: "TXT",
+      selectorKey: "",
     },
     {
-      recordKind: 'spf',
+      recordKind: "spf",
       lookupName: domain,
-      recordType: 'TXT',
-      selectorKey: '',
+      recordType: "TXT",
+      selectorKey: "",
     },
-    { recordKind: 'mx', lookupName: domain, recordType: 'MX', selectorKey: '' },
+    { recordKind: "mx", lookupName: domain, recordType: "MX", selectorKey: "" },
     {
-      recordKind: 'mta-sts',
+      recordKind: "mta-sts",
       lookupName: `_mta-sts.${domain}`,
-      recordType: 'TXT',
-      selectorKey: '',
+      recordType: "TXT",
+      selectorKey: "",
     },
     {
-      recordKind: 'tls-rpt',
+      recordKind: "tls-rpt",
       lookupName: `_smtp._tls.${domain}`,
-      recordType: 'TXT',
-      selectorKey: '',
+      recordType: "TXT",
+      selectorKey: "",
     },
   ];
 
@@ -98,10 +98,10 @@ export async function captureDomainDnsSnapshot(
     if (externalAuthorizationNames.has(lookupName)) continue;
     externalAuthorizationNames.add(lookupName);
     lookups.push({
-      recordKind: 'external-authorization',
+      recordKind: "external-authorization",
       lookupName,
-      recordType: 'TXT',
-      selectorKey: '',
+      recordType: "TXT",
+      selectorKey: "",
     });
     if (externalAuthorizationNames.size === MAX_EXTERNAL_AUTHORIZATION_NAMES) {
       break;
@@ -111,12 +111,12 @@ export async function captureDomainDnsSnapshot(
   for (const selector of dkimSelectors(
     options.dkimSelectors,
     observedAt,
-    options.trigger === 'scheduled',
+    options.trigger === "scheduled",
   )) {
     lookups.push({
-      recordKind: 'dkim',
+      recordKind: "dkim",
       lookupName: `${selector}._domainkey.${domain}`,
-      recordType: 'TXT',
+      recordType: "TXT",
       selectorKey: selector,
     });
   }
@@ -125,7 +125,7 @@ export async function captureDomainDnsSnapshot(
 
   return Object.freeze({
     id: options.id ?? crypto.randomUUID(),
-    tenantId: requiredText(options.tenantId, 'tenant id'),
+    tenantId: requiredText(options.tenantId, "tenant id"),
     domain,
     observedAt,
     trigger: options.trigger,
@@ -152,9 +152,8 @@ async function captureLookups(
       }
     }
   }
-  const workers = Array.from(
-    { length: Math.min(SNAPSHOT_LOOKUP_WINDOW, lookups.length) },
-    () => worker(),
+  const workers = Array.from({ length: Math.min(SNAPSHOT_LOOKUP_WINDOW, lookups.length) }, () =>
+    worker(),
   );
   await Promise.all(workers);
   return captured.flat();
@@ -163,7 +162,7 @@ async function captureLookups(
 interface SnapshotLookup {
   readonly recordKind: SnapshotRecordKind;
   readonly lookupName: string;
-  readonly recordType: 'TXT' | 'MX';
+  readonly recordType: "TXT" | "MX";
   readonly selectorKey: string;
 }
 
@@ -173,29 +172,26 @@ async function captureLookup(
 ): Promise<readonly DomainDnsSnapshotRecord[]> {
   try {
     const response = await resolver.query(lookup.lookupName, lookup.recordType);
-    if (response.transport !== 'json')
-      return [unresolved(lookup, 'inconclusive-response')];
+    if (response.transport !== "json") return [unresolved(lookup, "inconclusive-response")];
     if (response.message.Status === 3) return [absent(lookup)];
-    if (response.message.Status !== 0)
-      return [unresolved(lookup, 'inconclusive-response')];
+    if (response.message.Status !== 0) return [unresolved(lookup, "inconclusive-response")];
     const answers = (response.message.Answer ?? []).filter(
       (answer) => answer.type === recordTypeCode(lookup.recordType),
     );
     if (answers.length === 0) return [absent(lookup)];
     return answers.map((answer, answerIndex) => {
-      const preference =
-        lookup.recordType === 'MX' ? mxPreference(answer.data) : null;
+      const preference = lookup.recordType === "MX" ? mxPreference(answer.data) : null;
       return Object.freeze({
         ...lookup,
         answerIndex,
-        state: 'present' as const,
+        state: "present" as const,
         value: answer.data,
         preference,
         errorCode: null,
       });
     });
   } catch {
-    return [unresolved(lookup, 'dns-error')];
+    return [unresolved(lookup, "dns-error")];
   }
 }
 
@@ -203,7 +199,7 @@ function absent(lookup: SnapshotLookup): DomainDnsSnapshotRecord {
   return Object.freeze({
     ...lookup,
     answerIndex: 0,
-    state: 'absent',
+    state: "absent",
     value: null,
     preference: null,
     errorCode: null,
@@ -212,12 +208,12 @@ function absent(lookup: SnapshotLookup): DomainDnsSnapshotRecord {
 
 function unresolved(
   lookup: SnapshotLookup,
-  errorCode: 'dns-error' | 'inconclusive-response',
+  errorCode: "dns-error" | "inconclusive-response",
 ): DomainDnsSnapshotRecord {
   return Object.freeze({
     ...lookup,
     answerIndex: 0,
-    state: 'unresolved',
+    state: "unresolved",
     value: null,
     preference: null,
     errorCode,
@@ -230,10 +226,9 @@ function dkimSelectors(
   includeRotations: boolean,
 ): readonly string[] {
   const candidates = includeRotations
-    ? expandDkimSelectorCatalogue(
-        DKIM_SELECTOR_CATALOGUE,
-        Date.parse(observedAt),
-      ).map((candidate) => candidate.selector)
+    ? expandDkimSelectorCatalogue(DKIM_SELECTOR_CATALOGUE, Date.parse(observedAt)).map(
+        (candidate) => candidate.selector,
+      )
     : DKIM_SELECTOR_CATALOGUE.staticSelectors.map((entry) => entry.selector);
   const selectors = [...(observed ?? []), ...candidates];
   const seen = new Set<string>();
@@ -253,7 +248,7 @@ function validSelector(value: string): boolean {
 }
 
 function recordTypeCode(type: RecordType): number {
-  return type === 'TXT' ? 16 : 15;
+  return type === "TXT" ? 16 : 15;
 }
 
 function mxPreference(value: string): number | null {
@@ -264,21 +259,15 @@ function mxPreference(value: string): number | null {
 }
 
 function normalizedDomain(value: string): string {
-  const normalized = requiredText(value, 'domain')
-    .replace(/\.$/u, '')
-    .toLowerCase();
-  if (
-    normalized.length > 253 ||
-    normalized.includes('..') ||
-    /\s/u.test(normalized)
-  ) {
-    throw new Error('Snapshot domain is invalid.');
+  const normalized = requiredText(value, "domain").replace(/\.$/u, "").toLowerCase();
+  if (normalized.length > 253 || normalized.includes("..") || /\s/u.test(normalized)) {
+    throw new Error("Snapshot domain is invalid.");
   }
   return normalized;
 }
 
 function requiredText(value: string, name: string): string {
   const normalized = value.trim();
-  if (normalized === '') throw new Error(`Snapshot ${name} is invalid.`);
+  if (normalized === "") throw new Error(`Snapshot ${name} is invalid.`);
   return normalized;
 }

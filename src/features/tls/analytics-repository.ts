@@ -1,8 +1,8 @@
-import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
+import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import {
   TLS_RPT_RESULT_TYPE_MEANINGS,
   type TlsRptRegisteredResultType,
-} from '../../ingest/parse/tlsrpt';
+} from "../../ingest/parse/tlsrpt";
 import type {
   TlsRptAnalytics,
   TlsRptAnalyticsQuery,
@@ -11,7 +11,7 @@ import type {
   TlsRptFailureType,
   TlsRptReporterCoverage,
   TlsRptTimePoint,
-} from './analytics-model';
+} from "./analytics-model";
 
 const MAX_RESULT_ROWS = 5_000;
 
@@ -111,18 +111,12 @@ export function createD1TlsRptAnalyticsRepository(
       const failingMxRows = await runQuery(database, scope, failingMxHostsSql);
       const reporterRows = await runQuery(database, scope, reporterCoverageSql);
 
-      const timeSeries = timeSeriesRows.map((row) =>
-        timePointFromRow(row, scope.tenantId),
-      );
-      const failureTypes = failureRows.map((row) =>
-        failureTypeFromRow(row, scope.tenantId),
-      );
+      const timeSeries = timeSeriesRows.map((row) => timePointFromRow(row, scope.tenantId));
+      const failureTypes = failureRows.map((row) => failureTypeFromRow(row, scope.tenantId));
       const failingMxHosts = failingMxRows.map((row, index) =>
         failingMxHostFromRow(row, scope.tenantId, index),
       );
-      const reporters = reporterRows.map((row) =>
-        reporterFromRow(row, scope.tenantId),
-      );
+      const reporters = reporterRows.map((row) => reporterFromRow(row, scope.tenantId));
 
       return {
         policyDomain: scope.policyDomain,
@@ -143,21 +137,18 @@ interface ValidatedScope {
   readonly receivedSince: string;
 }
 
-function validatedScope(
-  tenantId: string,
-  query: TlsRptAnalyticsQuery,
-): ValidatedScope {
+function validatedScope(tenantId: string, query: TlsRptAnalyticsQuery): ValidatedScope {
   const normalizedTenantId = tenantId.trim();
   if (normalizedTenantId.length === 0) {
-    throw new Error('tenantId is required for every TLS-RPT analytics query');
+    throw new Error("tenantId is required for every TLS-RPT analytics query");
   }
   const policyDomain = query.policyDomain.trim().toLowerCase();
   if (policyDomain.length === 0) {
-    throw new Error('policyDomain is required for TLS-RPT analytics');
+    throw new Error("policyDomain is required for TLS-RPT analytics");
   }
   const receivedSinceTimestamp = Date.parse(query.receivedSince);
   if (!Number.isFinite(receivedSinceTimestamp)) {
-    throw new Error('receivedSince must be a valid date-time');
+    throw new Error("receivedSince must be a valid date-time");
   }
   return {
     tenantId: normalizedTenantId,
@@ -177,9 +168,7 @@ async function runQuery(
     .bind(scope.tenantId, scope.policyDomain, scope.receivedSince)
     .all();
   if (result.results.length > MAX_RESULT_ROWS) {
-    throw new Error(
-      'TLS-RPT analytics range exceeds the bounded query result size',
-    );
+    throw new Error("TLS-RPT analytics range exceeds the bounded query result size");
   }
   return result.results;
 }
@@ -187,30 +176,24 @@ async function runQuery(
 function timePointFromRow(value: unknown, tenantId: string): TlsRptTimePoint {
   const row = tenantRow(value, tenantId);
   return {
-    periodStart: nonnegativeInteger(row.period_start, 'period_start'),
-    periodEnd: nonnegativeInteger(row.period_end, 'period_end'),
+    periodStart: nonnegativeInteger(row.period_start, "period_start"),
+    periodEnd: nonnegativeInteger(row.period_end, "period_end"),
     policyMxTargets: policyMxTargets(row.policy_mx_targets),
-    successfulSessions: nonnegativeInteger(
-      row.successful_sessions,
-      'successful_sessions',
-    ),
-    failedSessions: nonnegativeInteger(row.failed_sessions, 'failed_sessions'),
+    successfulSessions: nonnegativeInteger(row.successful_sessions, "successful_sessions"),
+    failedSessions: nonnegativeInteger(row.failed_sessions, "failed_sessions"),
   };
 }
 
-function failureTypeFromRow(
-  value: unknown,
-  tenantId: string,
-): TlsRptFailureType {
+function failureTypeFromRow(value: unknown, tenantId: string): TlsRptFailureType {
   const row = tenantRow(value, tenantId);
-  const resultType = nonemptyString(row.result_type, 'result_type');
+  const resultType = nonemptyString(row.result_type, "result_type");
   const registered = isRegisteredResultType(resultType);
   return {
     resultType,
-    failedSessions: nonnegativeInteger(row.failed_sessions, 'failed_sessions'),
+    failedSessions: nonnegativeInteger(row.failed_sessions, "failed_sessions"),
     explanation: registered
       ? asSentence(TLS_RPT_RESULT_TYPE_MEANINGS[resultType])
-      : 'The reporting sender supplied a result type this version does not recognise. Review the stored failure detail.',
+      : "The reporting sender supplied a result type this version does not recognise. Review the stored failure detail.",
     registered,
   };
 }
@@ -223,29 +206,20 @@ function failingMxHostFromRow(
   const row = tenantRow(value, tenantId);
   return {
     rank: index + 1,
-    mxHost: nonemptyString(row.receiving_mx_hostname, 'receiving_mx_hostname'),
-    failedSessions: nonnegativeInteger(row.failed_sessions, 'failed_sessions'),
+    mxHost: nonemptyString(row.receiving_mx_hostname, "receiving_mx_hostname"),
+    failedSessions: nonnegativeInteger(row.failed_sessions, "failed_sessions"),
   };
 }
 
-function reporterFromRow(
-  value: unknown,
-  tenantId: string,
-): TlsRptReporterCoverage {
+function reporterFromRow(value: unknown, tenantId: string): TlsRptReporterCoverage {
   const row = tenantRow(value, tenantId);
   return {
-    reporter: nonemptyString(row.reporter, 'reporter'),
-    reportCount: nonnegativeInteger(row.report_count, 'report_count'),
-    firstPeriodStart: nonnegativeInteger(
-      row.first_period_start,
-      'first_period_start',
-    ),
-    lastPeriodEnd: nonnegativeInteger(row.last_period_end, 'last_period_end'),
-    successfulSessions: nonnegativeInteger(
-      row.successful_sessions,
-      'successful_sessions',
-    ),
-    failedSessions: nonnegativeInteger(row.failed_sessions, 'failed_sessions'),
+    reporter: nonemptyString(row.reporter, "reporter"),
+    reportCount: nonnegativeInteger(row.report_count, "report_count"),
+    firstPeriodStart: nonnegativeInteger(row.first_period_start, "first_period_start"),
+    lastPeriodEnd: nonnegativeInteger(row.last_period_end, "last_period_end"),
+    successfulSessions: nonnegativeInteger(row.successful_sessions, "successful_sessions"),
+    failedSessions: nonnegativeInteger(row.failed_sessions, "failed_sessions"),
   };
 }
 
@@ -261,13 +235,13 @@ function sumSessions(points: readonly TlsRptTimePoint[]) {
 
 function tenantRow(value: unknown, tenantId: string): Record<string, unknown> {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
-    throw new Error('TLS-RPT analytics query crossed its tenant boundary');
+    throw new Error("TLS-RPT analytics query crossed its tenant boundary");
   }
   return value;
 }
 
 function nonemptyString(value: unknown, field: string): string {
-  if (typeof value !== 'string' || value.trim().length === 0) {
+  if (typeof value !== "string" || value.trim().length === 0) {
     throw new Error(`TLS-RPT analytics returned an invalid ${field}`);
   }
   return value;
@@ -275,12 +249,12 @@ function nonemptyString(value: unknown, field: string): string {
 
 function policyMxTargets(value: unknown): readonly string[] {
   if (value === null) return Object.freeze([]);
-  const targets = nonemptyString(value, 'policy_mx_targets')
-    .split(',')
+  const targets = nonemptyString(value, "policy_mx_targets")
+    .split(",")
     .map((target) => target.trim().toLowerCase())
-    .filter((target) => target !== '');
+    .filter((target) => target !== "");
   if (targets.length === 0) {
-    throw new Error('TLS-RPT analytics returned invalid policy_mx_targets');
+    throw new Error("TLS-RPT analytics returned invalid policy_mx_targets");
   }
   return Object.freeze([...new Set(targets)]);
 }
@@ -292,17 +266,15 @@ function nonnegativeInteger(value: unknown, field: string): number {
   return value as number;
 }
 
-function isRegisteredResultType(
-  value: string,
-): value is TlsRptRegisteredResultType {
+function isRegisteredResultType(value: string): value is TlsRptRegisteredResultType {
   return Object.hasOwn(TLS_RPT_RESULT_TYPE_MEANINGS, value);
 }
 
 function asSentence(value: string): string {
   const sentence = `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
-  return sentence.endsWith('.') ? sentence : `${sentence}.`;
+  return sentence.endsWith(".") ? sentence : `${sentence}.`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

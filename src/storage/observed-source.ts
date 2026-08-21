@@ -1,7 +1,7 @@
 import type {
   ObservedSourceEnrichmentSink,
   SourceEnrichmentWrite,
-} from '../enrichment/observed-source';
+} from "../enrichment/observed-source";
 
 export interface ObservedSourceSqlCommand {
   readonly sql: string;
@@ -12,9 +12,7 @@ export interface ObservedSourceDatabase {
   run(command: ObservedSourceSqlCommand): Promise<void>;
 }
 
-export function createD1ObservedSourceDatabase(
-  database: D1Database,
-): ObservedSourceDatabase {
+export function createD1ObservedSourceDatabase(database: D1Database): ObservedSourceDatabase {
   return {
     async run(command): Promise<void> {
       await database
@@ -35,9 +33,7 @@ export function createObservedSourceEnrichmentSink(
   };
 }
 
-export function observedSourceUpsert(
-  enrichment: SourceEnrichmentWrite,
-): ObservedSourceSqlCommand {
+export function observedSourceUpsert(enrichment: SourceEnrichmentWrite): ObservedSourceSqlCommand {
   return {
     sql: `
       INSERT INTO source (

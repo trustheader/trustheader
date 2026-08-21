@@ -1,26 +1,17 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi } from "vitest";
 
-import { PermanentQueueFailure } from '../../src/storage/queue-consumer';
+import { PermanentQueueFailure } from "../../src/storage/queue-consumer";
 import {
   createArchivedReportProcessor,
   rollupTriageIssues,
-} from '../../src/storage/report-processor';
-import type {
-  ReportDatabase,
-  SqlCommand,
-} from '../../src/storage/report-writer';
-import type {
-  TriageDatabase,
-  TriageSqlCommand,
-} from '../../src/storage/triage';
+} from "../../src/storage/report-processor";
+import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
+import type { TriageDatabase, TriageSqlCommand } from "../../src/storage/triage";
 
-it('triages a parsed report missing required storage fields as permanent', async () => {
+it("triages a parsed report missing required storage fields as permanent", async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const failed = vi.fn<
-    (
-      message: { readonly r2Key: string },
-      stage: 'decode' | 'parse' | 'storage',
-    ) => Promise<void>
+    (message: { readonly r2Key: string }, stage: "decode" | "parse" | "storage") => Promise<void>
   >(() => Promise.resolve());
   const processor = createArchivedReportProcessor({
     archive: archiveWith(aggregateMessage({ includeReporterEmail: false })),
@@ -33,7 +24,7 @@ it('triages a parsed report missing required storage fields as permanent', async
     },
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
-    now: () => new Date('2026-08-18T03:00:00.000Z'),
+    now: () => new Date("2026-08-18T03:00:00.000Z"),
     telemetry: {
       parsed: () => Promise.resolve(),
       deduped: () => Promise.resolve(),
@@ -44,25 +35,25 @@ it('triages a parsed report missing required storage fields as permanent', async
 
   let failure: unknown;
   try {
-    await processor.process(messageBody('missing-email'), 1);
+    await processor.process(messageBody("missing-email"), 1);
   } catch (error: unknown) {
     failure = error;
   }
 
   expect(failure).toBeInstanceOf(PermanentQueueFailure);
-  expect(failure).toMatchObject({ code: 'invalid-payload' });
+  expect(failure).toMatchObject({ code: "invalid-payload" });
   expect(triageCommands).toHaveLength(1);
   expect(triageCommands[0]?.params).toEqual(
-    expect.arrayContaining(['malformed', 'invalid-payload']),
+    expect.arrayContaining(["malformed", "invalid-payload"]),
   );
   expect(failed).toHaveBeenCalledOnce();
-  expect(failed.mock.calls[0]?.[0].r2Key).toContain('missing-email');
-  expect(failed.mock.calls[0]?.[1]).toBe('storage');
+  expect(failed.mock.calls[0]?.[0].r2Key).toContain("missing-email");
+  expect(failed.mock.calls[0]?.[1]).toBe("storage");
 });
 
-it('stores a directly archived aggregate XML report', async () => {
+it("stores a directly archived aggregate XML report", async () => {
   const reports = storingReportDatabase();
-  const batch = vi.spyOn(reports, 'batch');
+  const batch = vi.spyOn(reports, "batch");
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(aggregateXml({ includeReporterEmail: true })),
@@ -79,8 +70,8 @@ it('stores a directly archived aggregate XML report', async () => {
 
   await processor.process(
     {
-      ...messageBody('direct-aggregate'),
-      r2Key: 'raw/dmarc-aggregate/2026-08-18/direct-aggregate.xml',
+      ...messageBody("direct-aggregate"),
+      r2Key: "raw/dmarc-aggregate/2026-08-18/direct-aggregate.xml",
     },
     1,
   );
@@ -89,16 +80,16 @@ it('stores a directly archived aggregate XML report', async () => {
   expect(triageCommands).toHaveLength(1);
   expect(triageCommands[0]?.sql).toContain("reprocess_status = 'resolved'");
   expect(triageCommands[0]?.params).toEqual([
-    'default',
-    'raw/dmarc-aggregate/2026-08-18/direct-aggregate.xml',
+    "default",
+    "raw/dmarc-aggregate/2026-08-18/direct-aggregate.xml",
     0,
     expect.any(String),
   ]);
 });
 
-it('dispatches and stores a pre-RFC-9991 failure report with compatibility warnings', async () => {
+it("dispatches and stores a pre-RFC-9991 failure report with compatibility warnings", async () => {
   const reports = storingReportDatabase();
-  const batch = vi.spyOn(reports, 'batch');
+  const batch = vi.spyOn(reports, "batch");
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(failureMessage({ includeAuthFailure: true })),
@@ -111,37 +102,32 @@ it('dispatches and stores a pre-RFC-9991 failure report with compatibility warni
 
   await processor.process(
     {
-      ...messageBody('failure-stored'),
-      r2Key: 'raw/dmarc-failure/2026-08-18/failure-stored.eml',
-      reportTypeHint: 'dmarc-failure',
+      ...messageBody("failure-stored"),
+      r2Key: "raw/dmarc-failure/2026-08-18/failure-stored.eml",
+      reportTypeHint: "dmarc-failure",
     },
     1,
   );
 
   expect(batch).toHaveBeenCalledOnce();
   const commands = batch.mock.calls[0]?.[0] ?? [];
-  expect(commands.some(({ sql }) => sql.includes('dmarc_failure_report'))).toBe(
-    true,
-  );
+  expect(commands.some(({ sql }) => sql.includes("dmarc_failure_report"))).toBe(true);
   expect(
     commands.some(
-      ({ sql, params }) =>
-        sql.includes('report_warning') && params.includes('pre-rfc9991-field'),
+      ({ sql, params }) => sql.includes("report_warning") && params.includes("pre-rfc9991-field"),
     ),
   ).toBe(true);
   const persisted = JSON.stringify(commands.map(({ params }) => params));
-  expect(persisted).not.toContain('private-sender');
-  expect(persisted).not.toContain('private-recipient');
-  expect(persisted).not.toContain('private subject');
-  expect(persisted).not.toContain('private body');
-  expect(
-    triageCommands.every(({ params }) => !params.includes('unsupported')),
-  ).toBe(true);
+  expect(persisted).not.toContain("private-sender");
+  expect(persisted).not.toContain("private-recipient");
+  expect(persisted).not.toContain("private subject");
+  expect(persisted).not.toContain("private body");
+  expect(triageCommands.every(({ params }) => !params.includes("unsupported"))).toBe(true);
 });
 
-it('records duplicate failure receipts as resolved expiry references', async () => {
+it("records duplicate failure receipts as resolved expiry references", async () => {
   const reports = duplicateFailureReportDatabase();
-  const batch = vi.spyOn(reports, 'batch');
+  const batch = vi.spyOn(reports, "batch");
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(failureMessage({ includeAuthFailure: true })),
@@ -150,40 +136,36 @@ it('records duplicate failure receipts as resolved expiry references', async () 
     analytics: { writeDataPoint: () => undefined },
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
-    now: () => new Date('2026-08-18T03:00:00.000Z'),
+    now: () => new Date("2026-08-18T03:00:00.000Z"),
   });
   const pointer = {
-    ...messageBody('failure-duplicate'),
-    r2Key: 'raw/unknown/2026-08-18/failure-duplicate.eml',
-    reportTypeHint: 'dmarc-failure' as const,
+    ...messageBody("failure-duplicate"),
+    r2Key: "raw/unknown/2026-08-18/failure-duplicate.eml",
+    reportTypeHint: "dmarc-failure" as const,
   };
 
   await processor.process(pointer, 2);
 
   expect(batch).not.toHaveBeenCalled();
   const durableReferences = triageCommands.filter(({ sql }) =>
-    sql.includes('INSERT INTO ingest_triage'),
+    sql.includes("INSERT INTO ingest_triage"),
   );
   expect(durableReferences.length).toBeGreaterThan(0);
-  expect(
-    durableReferences.every(({ sql }) =>
-      sql.includes("reprocess_status = 'resolved'"),
-    ),
-  ).toBe(true);
-  expect(
-    durableReferences.every(({ params }) => params.includes('duplicate')),
-  ).toBe(true);
+  expect(durableReferences.every(({ sql }) => sql.includes("reprocess_status = 'resolved'"))).toBe(
+    true,
+  );
+  expect(durableReferences.every(({ params }) => params.includes("duplicate"))).toBe(true);
   const persisted = JSON.stringify(durableReferences);
   expect(persisted).toContain(pointer.r2Key);
-  expect(persisted).not.toContain('private-sender');
-  expect(persisted).not.toContain('private-recipient');
+  expect(persisted).not.toContain("private-sender");
+  expect(persisted).not.toContain("private-recipient");
 });
 
-it.each(['failure-first', 'aggregate-first'] as const)(
-  'treats a mixed %s message as failure-sensitive before writing any report',
+it.each(["failure-first", "aggregate-first"] as const)(
+  "treats a mixed %s message as failure-sensitive before writing any report",
   async (order) => {
     const reports = storingReportDatabase();
-    const batch = vi.spyOn(reports, 'batch');
+    const batch = vi.spyOn(reports, "batch");
     const processor = createArchivedReportProcessor({
       archive: archiveWith(mixedFailureMessage(order)),
       reports,
@@ -197,19 +179,19 @@ it.each(['failure-first', 'aggregate-first'] as const)(
       processor.process(
         {
           ...messageBody(`mixed-${order}`),
-          reportTypeHint: 'unknown',
+          reportTypeHint: "unknown",
         },
         1,
       ),
-    ).rejects.toMatchObject({ code: 'failure-parse-failed' });
+    ).rejects.toMatchObject({ code: "failure-parse-failed" });
 
     expect(batch).not.toHaveBeenCalled();
   },
 );
 
-it('triages every attachment when a failure hint has no failure child', async () => {
+it("triages every attachment when a failure hint has no failure child", async () => {
   const reports = storingReportDatabase();
-  const batch = vi.spyOn(reports, 'batch');
+  const batch = vi.spyOn(reports, "batch");
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(hintedFailureWithoutFailureChildMessage()),
@@ -223,34 +205,30 @@ it('triages every attachment when a failure hint has no failure child', async ()
   await expect(
     processor.process(
       {
-        ...messageBody('hinted-failure-missing-child'),
-        r2Key: 'raw/unknown/2026-08-18/hinted-failure-missing-child.eml',
-        reportTypeHint: 'dmarc-failure',
+        ...messageBody("hinted-failure-missing-child"),
+        r2Key: "raw/unknown/2026-08-18/hinted-failure-missing-child.eml",
+        reportTypeHint: "dmarc-failure",
       },
       1,
     ),
-  ).rejects.toMatchObject({ code: 'failure-child-missing' });
+  ).rejects.toMatchObject({ code: "failure-child-missing" });
 
   expect(batch).not.toHaveBeenCalled();
-  const auditRows = triageCommands.filter(({ sql }) =>
-    sql.includes('INSERT INTO ingest_triage'),
-  );
+  const auditRows = triageCommands.filter(({ sql }) => sql.includes("INSERT INTO ingest_triage"));
   expect(auditRows).toHaveLength(2);
-  expect(
-    auditRows.every(({ params }) => params.includes('failure-child-missing')),
-  ).toBe(true);
+  expect(auditRows.every(({ params }) => params.includes("failure-child-missing"))).toBe(true);
   expect(auditRows.every(({ params }) => params[6] === null)).toBe(true);
   expect(auditRows.every(({ params }) => params[7] === null)).toBe(true);
   const persisted = JSON.stringify(auditRows);
-  expect(persisted).not.toContain('sender@');
-  expect(persisted).not.toContain('recipient@');
-  expect(persisted).not.toContain('aggregate.xml');
-  expect(persisted).not.toContain('tls.json');
+  expect(persisted).not.toContain("sender@");
+  expect(persisted).not.toContain("recipient@");
+  expect(persisted).not.toContain("aggregate.xml");
+  expect(persisted).not.toContain("tls.json");
 });
 
-it('stores every report child from a failure-sensitive mixed archive', async () => {
+it("stores every report child from a failure-sensitive mixed archive", async () => {
   const reports = storingReportDatabase();
-  const batch = vi.spyOn(reports, 'batch');
+  const batch = vi.spyOn(reports, "batch");
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(mixedStoredReportsMessage()),
@@ -261,9 +239,9 @@ it('stores every report child from a failure-sensitive mixed archive', async () 
     maxDecompressedBytes: 1024 * 1024,
   });
   const pointer = {
-    ...messageBody('mixed-stored-children'),
-    r2Key: 'raw/unknown/2026-08-18/mixed-stored-children.eml',
-    reportTypeHint: 'unknown' as const,
+    ...messageBody("mixed-stored-children"),
+    r2Key: "raw/unknown/2026-08-18/mixed-stored-children.eml",
+    reportTypeHint: "unknown" as const,
   };
 
   await processor.process(pointer, 1);
@@ -272,25 +250,21 @@ it('stores every report child from a failure-sensitive mixed archive', async () 
     commands.filter(({ sql }) => /INSERT INTO report\s*\(/u.test(sql)),
   );
   expect(reportInserts.map(({ sql }) => reportTypeFromInsert(sql))).toEqual([
-    'dmarc-failure',
-    'dmarc-aggregate',
-    'tlsrpt',
+    "dmarc-failure",
+    "dmarc-aggregate",
+    "tlsrpt",
   ]);
-  expect(
-    reportInserts.every(({ params }) => params.includes(pointer.r2Key)),
-  ).toBe(true);
-  expect(
-    JSON.stringify(batch.mock.calls.map(([commands]) => commands)),
-  ).not.toContain('sender@example.invalid');
+  expect(reportInserts.every(({ params }) => params.includes(pointer.r2Key))).toBe(true);
+  expect(JSON.stringify(batch.mock.calls.map(([commands]) => commands))).not.toContain(
+    "sender@example.invalid",
+  );
   expect(triageCommands).toHaveLength(3);
-  expect(
-    triageCommands.every(({ sql }) =>
-      sql.includes("reprocess_status = 'resolved'"),
-    ),
-  ).toBe(true);
+  expect(triageCommands.every(({ sql }) => sql.includes("reprocess_status = 'resolved'"))).toBe(
+    true,
+  );
 });
 
-it('triages a malformed failure report with safe warnings and no unsupported outcome', async () => {
+it("triages a malformed failure report with safe warnings and no unsupported outcome", async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(failureMessage({ includeAuthFailure: false })),
@@ -304,34 +278,34 @@ it('triages a malformed failure report with safe warnings and no unsupported out
   await expect(
     processor.process(
       {
-        ...messageBody('failure-malformed'),
-        r2Key: 'raw/dmarc-failure/2026-08-18/failure-malformed.eml',
-        reportTypeHint: 'dmarc-failure',
+        ...messageBody("failure-malformed"),
+        r2Key: "raw/dmarc-failure/2026-08-18/failure-malformed.eml",
+        reportTypeHint: "dmarc-failure",
       },
       1,
     ),
-  ).rejects.toMatchObject({ code: 'failure-parse-failed' });
+  ).rejects.toMatchObject({ code: "failure-parse-failed" });
 
   expect(triageCommands).toHaveLength(2);
   const serialized = JSON.stringify(triageCommands.map(({ params }) => params));
   expect(triageCommands[0]?.params).toEqual(
-    expect.arrayContaining(['malformed', 'failure-parse-failed']),
+    expect.arrayContaining(["malformed", "failure-parse-failed"]),
   );
-  expect(serialized).toContain('missing-required-field');
-  expect(serialized).toContain('failure-sibling-withheld');
-  expect(serialized).not.toContain('unsupported');
-  expect(serialized).not.toContain('sender@');
-  expect(serialized).not.toContain('recipient@');
-  expect(serialized).not.toContain('private-');
+  expect(serialized).toContain("missing-required-field");
+  expect(serialized).toContain("failure-sibling-withheld");
+  expect(serialized).not.toContain("unsupported");
+  expect(serialized).not.toContain("sender@");
+  expect(serialized).not.toContain("recipient@");
+  expect(serialized).not.toContain("private-");
 });
 
-it('discards failure-report attachment metadata from triage', async () => {
+it("discards failure-report attachment metadata from triage", async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(
       failureMessage({
         includeAuthFailure: false,
-        attachmentFilename: 'private-sender@example.invalid.eml',
+        attachmentFilename: "private-sender@example.invalid.eml",
       }),
     ),
     reports: unusedReportDatabase(),
@@ -344,30 +318,30 @@ it('discards failure-report attachment metadata from triage', async () => {
   await expect(
     processor.process(
       {
-        ...messageBody('failure-hostile-metadata'),
-        r2Key: 'raw/dmarc-failure/2026-08-18/hostile-metadata.eml',
-        reportTypeHint: 'dmarc-failure',
+        ...messageBody("failure-hostile-metadata"),
+        r2Key: "raw/dmarc-failure/2026-08-18/hostile-metadata.eml",
+        reportTypeHint: "dmarc-failure",
       },
       1,
     ),
-  ).rejects.toMatchObject({ code: 'failure-parse-failed' });
+  ).rejects.toMatchObject({ code: "failure-parse-failed" });
 
   expect(triageCommands).toHaveLength(2);
   expect(triageCommands.every(({ params }) => params[6] === null)).toBe(true);
   expect(triageCommands.every(({ params }) => params[7] === null)).toBe(true);
-  expect(
-    JSON.stringify(triageCommands.map(({ params }) => params)),
-  ).not.toContain('private-sender');
+  expect(JSON.stringify(triageCommands.map(({ params }) => params))).not.toContain(
+    "private-sender",
+  );
 });
 
-it('retries when the exceptional triage-resolution write fails after storage', async () => {
+it("retries when the exceptional triage-resolution write fails after storage", async () => {
   const reports = storingReportDatabase();
-  const batch = vi.spyOn(reports, 'batch');
+  const batch = vi.spyOn(reports, "batch");
   const processor = createArchivedReportProcessor({
     archive: archiveWith(aggregateXml({ includeReporterEmail: true })),
     reports,
     triage: {
-      run: () => Promise.reject(new Error('triage resolve unavailable')),
+      run: () => Promise.reject(new Error("triage resolve unavailable")),
       all: () => Promise.resolve([]),
       first: () => Promise.resolve(null),
     },
@@ -379,16 +353,16 @@ it('retries when the exceptional triage-resolution write fails after storage', a
   await expect(
     processor.process(
       {
-        ...messageBody('direct-resolve-failure'),
-        r2Key: 'raw/dmarc-aggregate/2026-08-18/direct-resolve-failure.xml',
+        ...messageBody("direct-resolve-failure"),
+        r2Key: "raw/dmarc-aggregate/2026-08-18/direct-resolve-failure.xml",
       },
       1,
     ),
-  ).rejects.toThrow('triage resolve unavailable');
+  ).rejects.toThrow("triage resolve unavailable");
   expect(batch).toHaveBeenCalledOnce();
 });
 
-it('triages an entity-bearing directly archived payload as permanent', async () => {
+it("triages an entity-bearing directly archived payload as permanent", async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
     archive: archiveWith(
@@ -403,16 +377,16 @@ it('triages an entity-bearing directly archived payload as permanent', async () 
     },
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
-    now: () => new Date('2026-08-18T03:00:00.000Z'),
+    now: () => new Date("2026-08-18T03:00:00.000Z"),
   });
 
   let failure: unknown;
   try {
     await processor.process(
       {
-        ...messageBody('direct-entity'),
-        r2Key: 'raw/unknown/2026-08-18/direct-entity.xml',
-        reportTypeHint: 'unknown',
+        ...messageBody("direct-entity"),
+        r2Key: "raw/unknown/2026-08-18/direct-entity.xml",
+        reportTypeHint: "unknown",
       },
       1,
     );
@@ -421,19 +395,17 @@ it('triages an entity-bearing directly archived payload as permanent', async () 
   }
 
   expect(failure).toBeInstanceOf(PermanentQueueFailure);
-  expect(failure).toMatchObject({ code: 'doctype-or-entity' });
+  expect(failure).toMatchObject({ code: "doctype-or-entity" });
   expect(triageCommands).toHaveLength(1);
   expect(triageCommands[0]?.params).toEqual(
-    expect.arrayContaining(['malformed', 'doctype-or-entity']),
+    expect.arrayContaining(["malformed", "doctype-or-entity"]),
   );
 });
 
-it('enforces the configured raw ceiling on a directly archived payload', async () => {
+it("enforces the configured raw ceiling on a directly archived payload", async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const processor = createArchivedReportProcessor({
-    archive: archiveWith(
-      '<feedback><report_metadata/><policy_published/></feedback>',
-    ),
+    archive: archiveWith("<feedback><report_metadata/><policy_published/></feedback>"),
     reports: unusedReportDatabase(),
     triage: capturingTriageDatabase(triageCommands),
     analytics: { writeDataPoint: () => undefined },
@@ -445,16 +417,16 @@ it('enforces the configured raw ceiling on a directly archived payload', async (
   await expect(
     processor.process(
       {
-        ...messageBody('direct-too-large'),
-        r2Key: 'raw/unknown/2026-08-18/direct-too-large.xml',
+        ...messageBody("direct-too-large"),
+        r2Key: "raw/unknown/2026-08-18/direct-too-large.xml",
       },
       1,
     ),
-  ).rejects.toMatchObject({ code: 'compressed-size-exceeded' });
+  ).rejects.toMatchObject({ code: "compressed-size-exceeded" });
   expect(triageCommands).toHaveLength(1);
 });
 
-it('gives each queue message a fresh rollup budget', async () => {
+it("gives each queue message a fresh rollup budget", async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const points: unknown[] = [];
   const processor = createArchivedReportProcessor({
@@ -470,18 +442,16 @@ it('gives each queue message a fresh rollup budget', async () => {
     maxDecompressedBytes: 1024 * 1024,
   });
 
-  await processor.process(messageBody('first'), 1);
-  await processor.process(messageBody('second'), 1);
+  await processor.process(messageBody("first"), 1);
+  await processor.process(messageBody("second"), 1);
 
   expect(points).toHaveLength(2);
-  expect(
-    triageCommands.some((command) =>
-      command.params.includes('rollup-cap-exceeded'),
-    ),
-  ).toBe(false);
+  expect(triageCommands.some((command) => command.params.includes("rollup-cap-exceeded"))).toBe(
+    false,
+  );
 });
 
-it('stores one report row when the same parsed queue pointer is replayed', async () => {
+it("stores one report row when the same parsed queue pointer is replayed", async () => {
   const reportRows: StoredReportRow[] = [];
   const analyticsPoints: unknown[] = [];
   const enrichedSources: unknown[] = [];
@@ -501,45 +471,45 @@ it('stores one report row when the same parsed queue pointer is replayed', async
       return Promise.resolve();
     },
   });
-  const pointer = messageBody('replayed');
+  const pointer = messageBody("replayed");
 
   await processor.process(pointer, 1);
   await processor.process(pointer, 2);
 
   expect(reportRows).toHaveLength(1);
   expect(reportRows[0]).toMatchObject({
-    tenantId: 'default',
-    reporterEmail: 'reports@reporter.example.invalid',
-    externalReportId: 'synthetic-report',
+    tenantId: "default",
+    reporterEmail: "reports@reporter.example.invalid",
+    externalReportId: "synthetic-report",
   });
   expect(analyticsPoints).toHaveLength(1);
   expect(enrichedSources).toEqual([
     {
-      tenantId: 'default',
-      ip: '192.0.2.1',
-      observedAt: '2026-08-18T01:00:00.000Z',
+      tenantId: "default",
+      ip: "192.0.2.1",
+      observedAt: "2026-08-18T01:00:00.000Z",
     },
   ]);
 });
 
-it('turns failed and overflowed rollups into explicit triage issues', () => {
+it("turns failed and overflowed rollups into explicit triage issues", () => {
   expect(rollupTriageIssues({ failed: 2, overflow: 3 })).toEqual([
     {
-      kind: 'rollup-failed',
-      errorCode: 'rollup-write-failed',
-      errorDetail: '2 rollup points failed to write',
+      kind: "rollup-failed",
+      errorCode: "rollup-write-failed",
+      errorDetail: "2 rollup points failed to write",
     },
     {
-      kind: 'rollup-overflow',
-      errorCode: 'rollup-cap-exceeded',
-      errorDetail: '3 rollup points require reprocessing',
+      kind: "rollup-overflow",
+      errorCode: "rollup-cap-exceeded",
+      errorDetail: "3 rollup points require reprocessing",
     },
   ]);
 });
 
-it('keeps a stored report usable when optional source enrichment fails', async () => {
+it("keeps a stored report usable when optional source enrichment fails", async () => {
   const reports = storingReportDatabase();
-  const batch = vi.spyOn(reports, 'batch');
+  const batch = vi.spyOn(reports, "batch");
   const processor = createArchivedReportProcessor({
     archive: archiveWith(aggregateMessage({ includeReporterEmail: true })),
     reports,
@@ -551,7 +521,7 @@ it('keeps a stored report usable when optional source enrichment fails', async (
     },
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
-    enrichSource: () => Promise.reject(new Error('source store unavailable')),
+    enrichSource: () => Promise.reject(new Error("source store unavailable")),
     logger: {
       info: () => undefined,
       warn: () => undefined,
@@ -559,7 +529,7 @@ it('keeps a stored report usable when optional source enrichment fails', async (
     },
   });
 
-  await processor.process(messageBody('enrichment-failed'), 1);
+  await processor.process(messageBody("enrichment-failed"), 1);
   expect(batch).toHaveBeenCalledOnce();
 });
 
@@ -581,16 +551,16 @@ function archiveWith(source: string) {
 
 function unusedReportDatabase(): ReportDatabase {
   return {
-    first: () => Promise.reject(new Error('database should not be queried')),
-    batch: () => Promise.reject(new Error('database should not be queried')),
+    first: () => Promise.reject(new Error("database should not be queried")),
+    batch: () => Promise.reject(new Error("database should not be queried")),
   };
 }
 
 function storingReportDatabase(): ReportDatabase {
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
-      const result = command.sql.includes('FROM monitored_domain')
-        ? { tenant_id: 'default', is_active: 1 }
+      const result = command.sql.includes("FROM monitored_domain")
+        ? { tenant_id: "default", is_active: 1 }
         : null;
       return Promise.resolve(result as T | null);
     },
@@ -601,26 +571,22 @@ function storingReportDatabase(): ReportDatabase {
 function duplicateFailureReportDatabase(): ReportDatabase {
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
-      const result = command.sql.includes('FROM monitored_domain')
-        ? { tenant_id: 'default', is_active: 1 }
-        : command.sql.includes('SELECT id FROM report')
+      const result = command.sql.includes("FROM monitored_domain")
+        ? { tenant_id: "default", is_active: 1 }
+        : command.sql.includes("SELECT id FROM report")
           ? { id: 77 }
           : null;
       return Promise.resolve(result as T | null);
     },
-    batch: () => Promise.reject(new Error('duplicate must not be rewritten')),
+    batch: () => Promise.reject(new Error("duplicate must not be rewritten")),
   };
 }
 
 function reportTypeFromInsert(sql: string): string {
-  for (const reportType of [
-    'dmarc-failure',
-    'dmarc-aggregate',
-    'tlsrpt',
-  ] as const) {
+  for (const reportType of ["dmarc-failure", "dmarc-aggregate", "tlsrpt"] as const) {
     if (sql.includes(`'${reportType}'`)) return reportType;
   }
-  throw new Error('report insert has no recognised report type');
+  throw new Error("report insert has no recognised report type");
 }
 
 interface StoredReportRow {
@@ -637,16 +603,10 @@ function replayAwareReportDatabase(rows: StoredReportRow[]): ReportDatabase {
     all: () => Promise.resolve([]),
     first<T>(command: SqlCommand): Promise<T | null> {
       let result: Record<string, unknown> | null = null;
-      if (command.sql.includes('FROM monitored_domain')) {
+      if (command.sql.includes("FROM monitored_domain")) {
         result = { is_active: 1 };
-      } else if (command.sql.includes('FROM report')) {
-        const [
-          tenantId,
-          reporterEmail,
-          externalReportId,
-          periodStart,
-          periodEnd,
-        ] = command.params;
+      } else if (command.sql.includes("FROM report")) {
+        const [tenantId, reporterEmail, externalReportId, periodStart, periodEnd] = command.params;
         const row = rows.find(
           (candidate) =>
             candidate.tenantId === tenantId &&
@@ -660,10 +620,8 @@ function replayAwareReportDatabase(rows: StoredReportRow[]): ReportDatabase {
       return Promise.resolve((result ?? null) as T | null);
     },
     batch(commands: readonly SqlCommand[]): Promise<void> {
-      const insert = commands.find((command) =>
-        command.sql.includes('INSERT INTO report'),
-      );
-      if (insert === undefined) throw new Error('report insert is required');
+      const insert = commands.find((command) => command.sql.includes("INSERT INTO report"));
+      if (insert === undefined) throw new Error("report insert is required");
       rows.push({
         id: requiredNumber(insert.params[0]),
         tenantId: requiredString(insert.params[1]),
@@ -678,12 +636,12 @@ function replayAwareReportDatabase(rows: StoredReportRow[]): ReportDatabase {
 }
 
 function requiredString(value: unknown): string {
-  if (typeof value !== 'string') throw new Error('string value is required');
+  if (typeof value !== "string") throw new Error("string value is required");
   return value;
 }
 
 function requiredNumber(value: unknown): number {
-  if (typeof value !== 'number') throw new Error('number value is required');
+  if (typeof value !== "number") throw new Error("number value is required");
   return value;
 }
 
@@ -700,39 +658,39 @@ function capturingTriageDatabase(commands: TriageSqlCommand[]): TriageDatabase {
 
 function messageBody(suffix: string) {
   return {
-    tenantId: 'default',
+    tenantId: "default",
     r2Key: `raw/dmarc-aggregate/2026-08-18/${suffix}.eml`,
-    reportTypeHint: 'dmarc-aggregate' as const,
-    envelopeFrom: 'sender@example.invalid',
-    envelopeTo: 'recipient@example.invalid',
+    reportTypeHint: "dmarc-aggregate" as const,
+    envelopeFrom: "sender@example.invalid",
+    envelopeTo: "recipient@example.invalid",
     messageId: null,
-    receivedAt: '2026-08-18T01:00:00.000Z',
+    receivedAt: "2026-08-18T01:00:00.000Z",
     rawSize: 3,
-    sha256: 'a'.repeat(64),
+    sha256: "a".repeat(64),
   };
 }
 
 function aggregateMessage(options: { includeReporterEmail: boolean }): string {
   const xml = aggregateXml(options);
   return [
-    'From: sender@example.invalid',
-    'To: recipient@example.invalid',
+    "From: sender@example.invalid",
+    "To: recipient@example.invalid",
     'Content-Type: multipart/mixed; boundary="b"',
-    '',
-    '--b',
-    'Content-Type: application/xml',
+    "",
+    "--b",
+    "Content-Type: application/xml",
     'Content-Disposition: attachment; filename="report.xml"',
-    '',
+    "",
     xml,
-    '--b--',
-    '',
-  ].join('\r\n');
+    "--b--",
+    "",
+  ].join("\r\n");
 }
 
 function aggregateXml(options: { includeReporterEmail: boolean }): string {
   const email = options.includeReporterEmail
-    ? '<email>reports@reporter.example.invalid</email>'
-    : '';
+    ? "<email>reports@reporter.example.invalid</email>"
+    : "";
   return `<feedback>
     <report_metadata>
       <org_name>Synthetic Reporter</org_name>
@@ -756,182 +714,178 @@ function failureMessage(options: {
   attachmentFilename?: string;
 }): string {
   return [
-    'From: sender@example.invalid',
-    'To: recipient@example.invalid',
-    'MIME-Version: 1.0',
+    "From: sender@example.invalid",
+    "To: recipient@example.invalid",
+    "MIME-Version: 1.0",
     'Content-Type: multipart/report; report-type=feedback-report; boundary="arf"',
-    '',
-    '--arf',
-    'Content-Type: text/plain; charset=utf-8',
-    '',
-    'private diagnostic',
-    '--arf',
-    'Content-Type: message/feedback-report',
+    "",
+    "--arf",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "private diagnostic",
+    "--arf",
+    "Content-Type: message/feedback-report",
     ...(options.attachmentFilename === undefined
       ? []
-      : [
-          `Content-Disposition: attachment; filename="${options.attachmentFilename}"`,
-        ]),
-    '',
-    'Feedback-Type: auth-failure',
-    'User-Agent: report-generator/1.0',
-    'Version: 1',
-    ...(options.includeAuthFailure ? ['Auth-Failure: dmarc'] : []),
-    'Original-Envelope-Id: synthetic-failure',
-    'Reporting-MTA: dns; receiver.example.invalid',
-    'Original-Mail-From: private-sender@sender.example.invalid',
-    'Original-Rcpt-To: private-recipient@recipient.example.invalid',
-    'Reported-Domain: example.invalid',
-    'Source-IP: 192.0.2.8',
-    '--arf',
-    'Content-Type: message/rfc822',
-    '',
-    'From: private-sender@sender.example.invalid',
-    'To: private-recipient@recipient.example.invalid',
-    'Subject: private subject',
-    '',
-    'private body',
-    '--arf--',
-    '',
-  ].join('\r\n');
+      : [`Content-Disposition: attachment; filename="${options.attachmentFilename}"`]),
+    "",
+    "Feedback-Type: auth-failure",
+    "User-Agent: report-generator/1.0",
+    "Version: 1",
+    ...(options.includeAuthFailure ? ["Auth-Failure: dmarc"] : []),
+    "Original-Envelope-Id: synthetic-failure",
+    "Reporting-MTA: dns; receiver.example.invalid",
+    "Original-Mail-From: private-sender@sender.example.invalid",
+    "Original-Rcpt-To: private-recipient@recipient.example.invalid",
+    "Reported-Domain: example.invalid",
+    "Source-IP: 192.0.2.8",
+    "--arf",
+    "Content-Type: message/rfc822",
+    "",
+    "From: private-sender@sender.example.invalid",
+    "To: private-recipient@recipient.example.invalid",
+    "Subject: private subject",
+    "",
+    "private body",
+    "--arf--",
+    "",
+  ].join("\r\n");
 }
 
-function mixedFailureMessage(
-  order: 'failure-first' | 'aggregate-first',
-): string {
+function mixedFailureMessage(order: "failure-first" | "aggregate-first"): string {
   const failurePart = [
-    'Content-Type: message/feedback-report',
-    '',
-    'Feedback-Type: auth-failure',
-    'User-Agent: report-generator/1.0',
-    'Version: 1',
-    'Auth-Failure: dmarc',
-    'Original-Envelope-Id: mixed-failure',
-    'Original-Mail-From: private-sender@sender.example.invalid',
-    'Original-Rcpt-To: private-recipient@recipient.example.invalid',
-    'Reported-Domain: example.invalid',
-    'Source-IP: 192.0.2.8',
-  ].join('\r\n');
+    "Content-Type: message/feedback-report",
+    "",
+    "Feedback-Type: auth-failure",
+    "User-Agent: report-generator/1.0",
+    "Version: 1",
+    "Auth-Failure: dmarc",
+    "Original-Envelope-Id: mixed-failure",
+    "Original-Mail-From: private-sender@sender.example.invalid",
+    "Original-Rcpt-To: private-recipient@recipient.example.invalid",
+    "Reported-Domain: example.invalid",
+    "Source-IP: 192.0.2.8",
+  ].join("\r\n");
   const aggregatePart = [
-    'Content-Type: application/xml',
+    "Content-Type: application/xml",
     'Content-Disposition: attachment; filename="aggregate.xml"',
-    '',
+    "",
     aggregateXml({ includeReporterEmail: true }),
-  ].join('\r\n');
+  ].join("\r\n");
   const originalPart = [
-    'Content-Type: message/rfc822',
-    '',
-    'From: private-sender@sender.example.invalid',
-    'To: private-recipient@recipient.example.invalid',
-    'Subject: private subject',
-    '',
-    'private body',
-  ].join('\r\n');
+    "Content-Type: message/rfc822",
+    "",
+    "From: private-sender@sender.example.invalid",
+    "To: private-recipient@recipient.example.invalid",
+    "Subject: private subject",
+    "",
+    "private body",
+  ].join("\r\n");
   const parts =
-    order === 'failure-first'
+    order === "failure-first"
       ? [failurePart, originalPart, aggregatePart]
       : [aggregatePart, failurePart, originalPart];
   return [
-    'From: sender@example.invalid',
-    'To: recipient@example.invalid',
-    'MIME-Version: 1.0',
+    "From: sender@example.invalid",
+    "To: recipient@example.invalid",
+    "MIME-Version: 1.0",
     'Content-Type: multipart/report; report-type=feedback-report; boundary="mixed"',
-    '',
-    ...parts.flatMap((part) => ['--mixed', part]),
-    '--mixed--',
-    '',
-  ].join('\r\n');
+    "",
+    ...parts.flatMap((part) => ["--mixed", part]),
+    "--mixed--",
+    "",
+  ].join("\r\n");
 }
 
 function mixedStoredReportsMessage(): string {
   const tlsReport = JSON.stringify({
-    'organization-name': 'Synthetic Transport Reporter',
-    'date-range': {
-      'start-datetime': '2026-08-17T00:00:00Z',
-      'end-datetime': '2026-08-17T23:59:59Z',
+    "organization-name": "Synthetic Transport Reporter",
+    "date-range": {
+      "start-datetime": "2026-08-17T00:00:00Z",
+      "end-datetime": "2026-08-17T23:59:59Z",
     },
-    'contact-info': 'reports@reporter.example.invalid',
-    'report-id': 'synthetic-tlsrpt-mixed',
+    "contact-info": "reports@reporter.example.invalid",
+    "report-id": "synthetic-tlsrpt-mixed",
     policies: [
       {
         policy: {
-          'policy-type': 'sts',
-          'policy-string': ['version: STSv1', 'mode: testing'],
-          'policy-domain': 'example.invalid',
+          "policy-type": "sts",
+          "policy-string": ["version: STSv1", "mode: testing"],
+          "policy-domain": "example.invalid",
         },
         summary: {
-          'total-successful-session-count': 1,
-          'total-failure-session-count': 0,
+          "total-successful-session-count": 1,
+          "total-failure-session-count": 0,
         },
       },
     ],
   });
   return [
-    'From: sender@example.invalid',
-    'To: recipient@example.invalid',
-    'MIME-Version: 1.0',
+    "From: sender@example.invalid",
+    "To: recipient@example.invalid",
+    "MIME-Version: 1.0",
     'Content-Type: multipart/mixed; boundary="mixed-reports"',
-    '',
-    '--mixed-reports',
-    'Content-Type: message/rfc822',
+    "",
+    "--mixed-reports",
+    "Content-Type: message/rfc822",
     'Content-Disposition: attachment; filename="failure.eml"',
-    '',
+    "",
     failureMessage({ includeAuthFailure: true }),
-    '--mixed-reports',
-    'Content-Type: application/xml',
+    "--mixed-reports",
+    "Content-Type: application/xml",
     'Content-Disposition: attachment; filename="aggregate.xml"',
-    '',
+    "",
     aggregateXml({ includeReporterEmail: true }),
-    '--mixed-reports',
-    'Content-Type: application/tlsrpt+json',
+    "--mixed-reports",
+    "Content-Type: application/tlsrpt+json",
     'Content-Disposition: attachment; filename="tls.json"',
-    '',
+    "",
     tlsReport,
-    '--mixed-reports--',
-    '',
-  ].join('\r\n');
+    "--mixed-reports--",
+    "",
+  ].join("\r\n");
 }
 
 function hintedFailureWithoutFailureChildMessage(): string {
   const tlsReport = JSON.stringify({
-    'organization-name': 'Synthetic Transport Reporter',
-    'date-range': {
-      'start-datetime': '2026-08-17T00:00:00Z',
-      'end-datetime': '2026-08-17T23:59:59Z',
+    "organization-name": "Synthetic Transport Reporter",
+    "date-range": {
+      "start-datetime": "2026-08-17T00:00:00Z",
+      "end-datetime": "2026-08-17T23:59:59Z",
     },
-    'contact-info': 'reports@reporter.example.invalid',
-    'report-id': 'synthetic-tlsrpt-hinted-failure',
+    "contact-info": "reports@reporter.example.invalid",
+    "report-id": "synthetic-tlsrpt-hinted-failure",
     policies: [
       {
         policy: {
-          'policy-type': 'sts',
-          'policy-string': ['version: STSv1', 'mode: testing'],
-          'policy-domain': 'example.invalid',
+          "policy-type": "sts",
+          "policy-string": ["version: STSv1", "mode: testing"],
+          "policy-domain": "example.invalid",
         },
         summary: {
-          'total-successful-session-count': 1,
-          'total-failure-session-count': 0,
+          "total-successful-session-count": 1,
+          "total-failure-session-count": 0,
         },
       },
     ],
   });
   return [
-    'From: sender@example.invalid',
-    'To: recipient@example.invalid',
-    'MIME-Version: 1.0',
+    "From: sender@example.invalid",
+    "To: recipient@example.invalid",
+    "MIME-Version: 1.0",
     'Content-Type: multipart/mixed; boundary="hinted-failure"',
-    '',
-    '--hinted-failure',
-    'Content-Type: application/xml',
+    "",
+    "--hinted-failure",
+    "Content-Type: application/xml",
     'Content-Disposition: attachment; filename="aggregate.xml"',
-    '',
+    "",
     aggregateXml({ includeReporterEmail: true }),
-    '--hinted-failure',
-    'Content-Type: application/tlsrpt+json',
+    "--hinted-failure",
+    "Content-Type: application/tlsrpt+json",
     'Content-Disposition: attachment; filename="tls.json"',
-    '',
+    "",
     tlsReport,
-    '--hinted-failure--',
-    '',
-  ].join('\r\n');
+    "--hinted-failure--",
+    "",
+  ].join("\r\n");
 }

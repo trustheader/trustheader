@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createIngestTelemetry,
@@ -11,11 +11,11 @@ import {
   WORKER_SCRIPT_NAMES,
   type IngestMetricRecord,
   type WorkerSpan,
-} from '../../src/observability';
+} from "../../src/observability";
 
-const CORRELATION_ID = '01K2ABCDEF0123456789ABCDEF';
-const NOW = new Date('2026-08-20T10:00:00.000Z');
-const TEST_SUBJECT_KEY_SECRET = 'fictional-test-only-subject-key-secret';
+const CORRELATION_ID = "01K2ABCDEF0123456789ABCDEF";
+const NOW = new Date("2026-08-20T10:00:00.000Z");
+const TEST_SUBJECT_KEY_SECRET = "fictional-test-only-subject-key-secret";
 
 function sinkFor(records: IngestMetricRecord[]) {
   return {
@@ -25,26 +25,26 @@ function sinkFor(records: IngestMetricRecord[]) {
   };
 }
 
-describe('ingest telemetry metrics', () => {
-  it('falls back safely for inherited object property names', async () => {
+describe("ingest telemetry metrics", () => {
+  it("falls back safely for inherited object property names", async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({
       sink: sinkFor(records),
       now: () => NOW,
     });
 
-    await telemetry.record('constructor' as never, {
+    await telemetry.record("constructor" as never, {
       correlationId: CORRELATION_ID,
-      reportType: 'unknown',
-      stage: 'parse',
-      outcome: 'failed',
+      reportType: "unknown",
+      stage: "parse",
+      outcome: "failed",
     });
 
     expect(records).toHaveLength(1);
     expect(records[0]?.metric_name).toBe(INGEST_METRICS.failed.name);
   });
 
-  it('emits the five stable counters with bounded dimensions and units', async () => {
+  it("emits the five stable counters with bounded dimensions and units", async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({
       sink: sinkFor(records),
@@ -54,39 +54,39 @@ describe('ingest telemetry metrics', () => {
 
     await telemetry.received({
       correlationId: CORRELATION_ID,
-      reportType: 'dmarc-aggregate',
-      reporter: 'reporter@example.invalid',
-      domain: 'domain.example.invalid',
-      worker: 'ingest',
+      reportType: "dmarc-aggregate",
+      reporter: "reporter@example.invalid",
+      domain: "domain.example.invalid",
+      worker: "ingest",
     });
     await telemetry.parsed({
       correlationId: CORRELATION_ID,
-      reportType: 'dmarc-aggregate',
-      reporter: 'reporter@example.invalid',
-      domain: 'domain.example.invalid',
+      reportType: "dmarc-aggregate",
+      reporter: "reporter@example.invalid",
+      domain: "domain.example.invalid",
     });
     await telemetry.deduped({
       correlationId: CORRELATION_ID,
-      reportType: 'dmarc-aggregate',
-      reporter: 'reporter@example.invalid',
-      domain: 'domain.example.invalid',
+      reportType: "dmarc-aggregate",
+      reporter: "reporter@example.invalid",
+      domain: "domain.example.invalid",
     });
     await telemetry.failed({
       correlationId: CORRELATION_ID,
-      reportType: 'dmarc-aggregate',
-      domain: 'domain.example.invalid',
-      stage: 'dlq',
+      reportType: "dmarc-aggregate",
+      domain: "domain.example.invalid",
+      stage: "dlq",
     });
     await telemetry.deadLetter({
       correlationId: CORRELATION_ID,
-      reportType: 'dmarc-aggregate',
-      domain: 'domain.example.invalid',
+      reportType: "dmarc-aggregate",
+      domain: "domain.example.invalid",
     });
     await telemetry.unknown({
       correlationId: CORRELATION_ID,
-      reportType: 'unknown',
-      stage: 'parse',
-      domain: 'domain.example.invalid',
+      reportType: "unknown",
+      stage: "parse",
+      domain: "domain.example.invalid",
     });
 
     expect(records.map((record) => record.metric_name)).toEqual([
@@ -98,81 +98,73 @@ describe('ingest telemetry metrics', () => {
       INGEST_METRICS.unknown.name,
     ]);
     expect(records).toMatchObject([
-      { stage: 'email', outcome: 'accepted', worker: 'ingest' },
-      { stage: 'parse', outcome: 'success', worker: 'processor' },
-      { stage: 'storage', outcome: 'duplicate', worker: 'processor' },
-      { stage: 'dlq', outcome: 'failed', worker: 'processor' },
-      { stage: 'dlq', outcome: 'dead-letter', worker: 'processor' },
-      { stage: 'parse', outcome: 'unknown', worker: 'processor' },
+      { stage: "email", outcome: "accepted", worker: "ingest" },
+      { stage: "parse", outcome: "success", worker: "processor" },
+      { stage: "storage", outcome: "duplicate", worker: "processor" },
+      { stage: "dlq", outcome: "failed", worker: "processor" },
+      { stage: "dlq", outcome: "dead-letter", worker: "processor" },
+      { stage: "parse", outcome: "unknown", worker: "processor" },
     ]);
     for (const record of records) {
       expect(record).toMatchObject({
         schema: TELEMETRY_SCHEMA,
         service_name:
-          record.worker === 'ingest'
-            ? WORKER_SCRIPT_NAMES.ingest
-            : WORKER_SCRIPT_NAMES.processor,
+          record.worker === "ingest" ? WORKER_SCRIPT_NAMES.ingest : WORKER_SCRIPT_NAMES.processor,
         event: INGEST_METRIC_EVENT,
         timestamp: NOW.toISOString(),
-        metric_type: 'counter',
+        metric_type: "counter",
         unit: INGEST_METRIC_UNIT,
         value: 1,
         correlation_id: CORRELATION_ID,
       });
-      expect(record.reporter_key ?? record.domain_key).toMatch(
-        /^[0-9a-f]{16}$/u,
-      );
-      expect(JSON.stringify(record)).not.toContain('reporter@example.invalid');
-      expect(JSON.stringify(record)).not.toContain('domain.example.invalid');
-      expect(JSON.stringify(record)).not.toContain('192.0.2.1');
+      expect(record.reporter_key ?? record.domain_key).toMatch(/^[0-9a-f]{16}$/u);
+      expect(JSON.stringify(record)).not.toContain("reporter@example.invalid");
+      expect(JSON.stringify(record)).not.toContain("domain.example.invalid");
+      expect(JSON.stringify(record)).not.toContain("192.0.2.1");
     }
   });
 
-  it('uses stable opaque keys with a deployment secret', async () => {
+  it("uses stable opaque keys with a deployment secret", async () => {
     const domainKey = await opaqueSubjectKey(
-      'domain',
-      'domain.example.invalid',
+      "domain",
+      "domain.example.invalid",
       TEST_SUBJECT_KEY_SECRET,
     );
     const sameDomainKey = await opaqueSubjectKey(
-      'domain',
-      'DOMAIN.EXAMPLE.INVALID',
+      "domain",
+      "DOMAIN.EXAMPLE.INVALID",
       TEST_SUBJECT_KEY_SECRET,
     );
     const reporterKey = await opaqueSubjectKey(
-      'reporter',
-      'domain.example.invalid',
+      "reporter",
+      "domain.example.invalid",
       TEST_SUBJECT_KEY_SECRET,
     );
 
     expect(domainKey).toMatch(/^[0-9a-f]{16}$/u);
     expect(domainKey).toBe(sameDomainKey);
     expect(reporterKey).not.toBe(domainKey);
-    expect(domainKey).not.toContain('domain');
+    expect(domainKey).not.toContain("domain");
     await expect(
-      opaqueSubjectKey(
-        'domain',
-        'domain.example.invalid',
-        'different-fictional-test-only-secret',
-      ),
+      opaqueSubjectKey("domain", "domain.example.invalid", "different-fictional-test-only-secret"),
     ).resolves.not.toBe(domainKey);
   });
 
-  it('omits subject dimensions without a deployment secret', async () => {
+  it("omits subject dimensions without a deployment secret", async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({ sink: sinkFor(records) });
 
     await telemetry.received({
       correlationId: CORRELATION_ID,
-      reporter: 'reporter@example.invalid',
-      domain: 'domain.example.invalid',
+      reporter: "reporter@example.invalid",
+      domain: "domain.example.invalid",
     });
 
-    expect(records[0]).not.toHaveProperty('reporter_key');
-    expect(records[0]).not.toHaveProperty('domain_key');
+    expect(records[0]).not.toHaveProperty("reporter_key");
+    expect(records[0]).not.toHaveProperty("domain_key");
   });
 
-  it('resolves an async subject-key secret at emission time', async () => {
+  it("resolves an async subject-key secret at emission time", async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({
       sink: sinkFor(records),
@@ -181,19 +173,17 @@ describe('ingest telemetry metrics', () => {
 
     await telemetry.received({
       correlationId: CORRELATION_ID,
-      reporter: 'reporter@example.invalid',
-      domain: 'domain.example.invalid',
+      reporter: "reporter@example.invalid",
+      domain: "domain.example.invalid",
     });
 
     expect(records[0]?.reporter_key).toMatch(/^[0-9a-f]{16}$/u);
     expect(records[0]?.domain_key).toMatch(/^[0-9a-f]{16}$/u);
-    expect(JSON.stringify(records[0])).not.toContain(
-      'reporter@example.invalid',
-    );
-    expect(JSON.stringify(records[0])).not.toContain('domain.example.invalid');
+    expect(JSON.stringify(records[0])).not.toContain("reporter@example.invalid");
+    expect(JSON.stringify(records[0])).not.toContain("domain.example.invalid");
   });
 
-  it('resolves the subject-key secret once per telemetry instance', async () => {
+  it("resolves the subject-key secret once per telemetry instance", async () => {
     const provider = vi.fn(() => Promise.resolve(TEST_SUBJECT_KEY_SECRET));
     const telemetry = createIngestTelemetry({
       sink: sinkFor([]),
@@ -202,17 +192,17 @@ describe('ingest telemetry metrics', () => {
 
     await telemetry.received({
       correlationId: CORRELATION_ID,
-      domain: 'first.example.invalid',
+      domain: "first.example.invalid",
     });
     await telemetry.parsed({
       correlationId: CORRELATION_ID,
-      domain: 'second.example.invalid',
+      domain: "second.example.invalid",
     });
 
     expect(provider).toHaveBeenCalledOnce();
   });
 
-  it('omits subject dimensions when an async secret is absent', async () => {
+  it("omits subject dimensions when an async secret is absent", async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({
       sink: sinkFor(records),
@@ -221,33 +211,33 @@ describe('ingest telemetry metrics', () => {
 
     await telemetry.received({
       correlationId: CORRELATION_ID,
-      reporter: 'reporter@example.invalid',
-      domain: 'domain.example.invalid',
+      reporter: "reporter@example.invalid",
+      domain: "domain.example.invalid",
     });
 
-    expect(records[0]).not.toHaveProperty('reporter_key');
-    expect(records[0]).not.toHaveProperty('domain_key');
+    expect(records[0]).not.toHaveProperty("reporter_key");
+    expect(records[0]).not.toHaveProperty("domain_key");
   });
 
-  it('fails loudly when the configured subject-key secret is empty', async () => {
+  it("fails loudly when the configured subject-key secret is empty", async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({
       sink: sinkFor(records),
-      subjectKeySecret: () => Promise.resolve(''),
+      subjectKeySecret: () => Promise.resolve(""),
     });
 
     await expect(
       telemetry.received({
         correlationId: CORRELATION_ID,
-        reporter: 'reporter@example.invalid',
-        domain: 'domain.example.invalid',
+        reporter: "reporter@example.invalid",
+        domain: "domain.example.invalid",
       }),
-    ).rejects.toThrow('opaque subject keys require a deployment secret');
+    ).rejects.toThrow("opaque subject keys require a deployment secret");
     expect(records).toHaveLength(0);
   });
 
-  it('does not resolve the subject-key secret when no subject is present', async () => {
-    const provider = vi.fn(() => Promise.resolve(''));
+  it("does not resolve the subject-key secret when no subject is present", async () => {
+    const provider = vi.fn(() => Promise.resolve(""));
     const telemetry = createIngestTelemetry({
       sink: sinkFor([]),
       subjectKeySecret: provider,
@@ -256,15 +246,15 @@ describe('ingest telemetry metrics', () => {
     await expect(
       telemetry.failed({
         correlationId: CORRELATION_ID,
-        stage: 'queue',
+        stage: "queue",
       }),
-    ).resolves.toMatchObject({ outcome: 'failed' });
+    ).resolves.toMatchObject({ outcome: "failed" });
     expect(provider).not.toHaveBeenCalled();
   });
 });
 
-describe('ingest telemetry tracing', () => {
-  it('propagates one correlation id across email, queue and storage spans', async () => {
+describe("ingest telemetry tracing", () => {
+  it("propagates one correlation id across email, queue and storage spans", async () => {
     const spans: { name: string; attributes: Record<string, string> }[] = [];
     const tracing = {
       enterSpan<T>(name: string, callback: (span: WorkerSpan) => T): T {
@@ -288,9 +278,9 @@ describe('ingest telemetry tracing', () => {
       INGEST_SPANS.emailReceipt,
       {
         correlationId: CORRELATION_ID,
-        stage: 'email',
-        reportType: 'unknown',
-        domain: 'domain.example.invalid',
+        stage: "email",
+        reportType: "unknown",
+        domain: "domain.example.invalid",
       },
       () => undefined,
     );
@@ -298,9 +288,9 @@ describe('ingest telemetry tracing', () => {
       INGEST_SPANS.queueProcess,
       {
         correlationId: CORRELATION_ID,
-        stage: 'queue',
-        reportType: 'dmarc-aggregate',
-        domain: 'domain.example.invalid',
+        stage: "queue",
+        reportType: "dmarc-aggregate",
+        domain: "domain.example.invalid",
       },
       () => undefined,
     );
@@ -308,9 +298,9 @@ describe('ingest telemetry tracing', () => {
       INGEST_SPANS.storage,
       {
         correlationId: CORRELATION_ID,
-        stage: 'storage',
-        reportType: 'dmarc-aggregate',
-        domain: 'domain.example.invalid',
+        stage: "storage",
+        reportType: "dmarc-aggregate",
+        domain: "domain.example.invalid",
       },
       () => undefined,
     );
@@ -320,18 +310,16 @@ describe('ingest telemetry tracing', () => {
       INGEST_SPANS.queueProcess,
       INGEST_SPANS.storage,
     ]);
-    expect(
-      new Set(spans.map((span) => span.attributes['ingest.correlation_id'])),
-    ).toEqual(new Set([CORRELATION_ID]));
+    expect(new Set(spans.map((span) => span.attributes["ingest.correlation_id"]))).toEqual(
+      new Set([CORRELATION_ID]),
+    );
     for (const span of spans) {
-      expect(span.attributes['ingest.domain_key']).toMatch(/^[0-9a-f]{16}$/u);
-      expect(JSON.stringify(span.attributes)).not.toContain(
-        'domain.example.invalid',
-      );
+      expect(span.attributes["ingest.domain_key"]).toMatch(/^[0-9a-f]{16}$/u);
+      expect(JSON.stringify(span.attributes)).not.toContain("domain.example.invalid");
     }
   });
 
-  it('marks a span failed when the wrapped operation throws', async () => {
+  it("marks a span failed when the wrapped operation throws", async () => {
     const attributes: Record<string, string> = {};
     const tracing = {
       enterSpan<T>(_name: string, callback: (span: WorkerSpan) => T): T {
@@ -347,12 +335,12 @@ describe('ingest telemetry tracing', () => {
     await expect(
       telemetry.withSpan(
         INGEST_SPANS.parse,
-        { correlationId: CORRELATION_ID, stage: 'parse' },
+        { correlationId: CORRELATION_ID, stage: "parse" },
         () => {
-          throw new Error('not emitted');
+          throw new Error("not emitted");
         },
       ),
-    ).rejects.toThrow('not emitted');
-    expect(attributes['ingest.outcome']).toBe('failed');
+    ).rejects.toThrow("not emitted");
+    expect(attributes["ingest.outcome"]).toBe("failed");
   });
 });

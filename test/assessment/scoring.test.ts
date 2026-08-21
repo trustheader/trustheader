@@ -1,12 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import {
-  scoreFindings,
-  type WeightedFinding,
-} from '../../src/assessment/scoring';
-import type { Finding } from '../../src/shared/types';
+import { scoreFindings, type WeightedFinding } from "../../src/assessment/scoring";
+import type { Finding } from "../../src/shared/types";
 
-function finding(checkId: string, status: Finding['status']): Finding {
+function finding(checkId: string, status: Finding["status"]): Finding {
   return {
     checkId,
     status,
@@ -16,62 +13,62 @@ function finding(checkId: string, status: Finding['status']): Finding {
   };
 }
 
-describe('assessment scoring', () => {
-  it('weights outcomes by severity and exposes the full derivation', () => {
+describe("assessment scoring", () => {
+  it("weights outcomes by severity and exposes the full derivation", () => {
     const result = scoreFindings([
-      { finding: finding('dkim-key', 'warn'), severity: 'warn' },
-      { finding: finding('dmarc-policy', 'pass'), severity: 'critical' },
-      { finding: finding('spf-record', 'fail'), severity: 'info' },
-      { finding: finding('mx-note', 'info'), severity: 'info' },
-      { finding: finding('dnssec-chain', 'error'), severity: 'critical' },
+      { finding: finding("dkim-key", "warn"), severity: "warn" },
+      { finding: finding("dmarc-policy", "pass"), severity: "critical" },
+      { finding: finding("spf-record", "fail"), severity: "info" },
+      { finding: finding("mx-note", "info"), severity: "info" },
+      { finding: finding("dnssec-chain", "error"), severity: "critical" },
     ]);
 
     expect(result).toEqual({
       score: 50,
-      grade: 'F',
+      grade: "F",
       earnedWeight: 13.5,
       availableWeight: 27,
       components: [
         {
-          checkId: 'dkim-key',
-          status: 'warn',
-          severity: 'warn',
+          checkId: "dkim-key",
+          status: "warn",
+          severity: "warn",
           weight: 5,
           credit: 0.5,
           earnedWeight: 2.5,
           included: true,
         },
         {
-          checkId: 'dmarc-policy',
-          status: 'pass',
-          severity: 'critical',
+          checkId: "dmarc-policy",
+          status: "pass",
+          severity: "critical",
           weight: 10,
           credit: 1,
           earnedWeight: 10,
           included: true,
         },
         {
-          checkId: 'dnssec-chain',
-          status: 'error',
-          severity: 'critical',
+          checkId: "dnssec-chain",
+          status: "error",
+          severity: "critical",
           weight: 10,
           credit: 0,
           earnedWeight: 0,
           included: true,
         },
         {
-          checkId: 'mx-note',
-          status: 'info',
-          severity: 'info',
+          checkId: "mx-note",
+          status: "info",
+          severity: "info",
           weight: 1,
           credit: 1,
           earnedWeight: 1,
           included: true,
         },
         {
-          checkId: 'spf-record',
-          status: 'fail',
-          severity: 'info',
+          checkId: "spf-record",
+          status: "fail",
+          severity: "info",
           weight: 1,
           credit: 0,
           earnedWeight: 0,
@@ -81,14 +78,14 @@ describe('assessment scoring', () => {
     });
   });
 
-  it('excludes skipped checks from both the numerator and denominator', () => {
+  it("excludes skipped checks from both the numerator and denominator", () => {
     const withoutSkipped: WeightedFinding[] = [
-      { finding: finding('dmarc-policy', 'pass'), severity: 'critical' },
-      { finding: finding('spf-record', 'warn'), severity: 'warn' },
+      { finding: finding("dmarc-policy", "pass"), severity: "critical" },
+      { finding: finding("spf-record", "warn"), severity: "warn" },
     ];
     const withSkipped: WeightedFinding[] = [
       ...withoutSkipped,
-      { finding: finding('dnssec-chain', 'skipped'), severity: 'critical' },
+      { finding: finding("dnssec-chain", "skipped"), severity: "critical" },
     ];
 
     expect(scoreFindings(withSkipped)).toMatchObject({
@@ -97,9 +94,9 @@ describe('assessment scoring', () => {
       availableWeight: scoreFindings(withoutSkipped).availableWeight,
     });
     expect(scoreFindings(withSkipped).components).toContainEqual({
-      checkId: 'dnssec-chain',
-      status: 'skipped',
-      severity: 'critical',
+      checkId: "dnssec-chain",
+      status: "skipped",
+      severity: "critical",
       weight: 10,
       credit: 0,
       earnedWeight: 0,
@@ -107,11 +104,9 @@ describe('assessment scoring', () => {
     });
   });
 
-  it('returns no score or grade when every check is skipped', () => {
+  it("returns no score or grade when every check is skipped", () => {
     expect(
-      scoreFindings([
-        { finding: finding('dnssec-chain', 'skipped'), severity: 'critical' },
-      ]),
+      scoreFindings([{ finding: finding("dnssec-chain", "skipped"), severity: "critical" }]),
     ).toMatchObject({
       score: null,
       grade: null,
@@ -120,14 +115,12 @@ describe('assessment scoring', () => {
     });
   });
 
-  it('is deterministic for identical findings in a different input order', () => {
+  it("is deterministic for identical findings in a different input order", () => {
     const findings: WeightedFinding[] = [
-      { finding: finding('spf-record', 'fail'), severity: 'warn' },
-      { finding: finding('dmarc-policy', 'pass'), severity: 'critical' },
+      { finding: finding("spf-record", "fail"), severity: "warn" },
+      { finding: finding("dmarc-policy", "pass"), severity: "critical" },
     ];
 
-    expect(scoreFindings(findings)).toEqual(
-      scoreFindings([...findings].reverse()),
-    );
+    expect(scoreFindings(findings)).toEqual(scoreFindings([...findings].reverse()));
   });
 });

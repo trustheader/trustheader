@@ -1,15 +1,11 @@
-import type { CachedResolver } from '../assessment/cache';
-import type { AsnLookup } from './asn-index';
-import {
-  resolveReverseDns,
-  type ReverseDnsResult,
-  type ReverseDnsState,
-} from './reverse-dns';
+import type { CachedResolver } from "../assessment/cache";
+import type { AsnLookup } from "./asn-index";
+import { resolveReverseDns, type ReverseDnsResult, type ReverseDnsState } from "./reverse-dns";
 
 export const ASN_ENRICHMENT_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const ASN_CACHE_VERSION = 1;
-const ASN_CACHE_PREFIX = 'source-enrichment/asn/v1';
+const ASN_CACHE_PREFIX = "source-enrichment/asn/v1";
 
 export interface ObservedSource {
   readonly tenantId: string;
@@ -23,16 +19,12 @@ export interface SourceEnrichmentWrite extends ObservedSource {
   readonly reverse_dns_state: ReverseDnsState;
   readonly asn: number | null;
   readonly operator: string | null;
-  readonly asn_source: AsnLookup['source'] | null;
+  readonly asn_source: AsnLookup["source"] | null;
 }
 
 export interface ObservedSourceEnrichmentCache {
   get(key: string): Promise<string | null>;
-  put(
-    key: string,
-    value: string,
-    options: { expirationTtl: number },
-  ): Promise<void>;
+  put(key: string, value: string, options: { expirationTtl: number }): Promise<void>;
 }
 
 export interface ObservedSourceEnrichmentSink {
@@ -54,8 +46,8 @@ export interface ObservedSourceEnrichmentResult {
   readonly asn: number | null;
   readonly operator: string | null;
   readonly reverse_dns_state: ReverseDnsState;
-  readonly asn_source: AsnLookup['source'] | null;
-  readonly asn_cache: 'hit' | 'miss' | 'unavailable';
+  readonly asn_source: AsnLookup["source"] | null;
+  readonly asn_cache: "hit" | "miss" | "unavailable";
 }
 
 interface CachedAsnLookup extends AsnLookup {
@@ -65,7 +57,7 @@ interface CachedAsnLookup extends AsnLookup {
 
 interface AsnEnrichment {
   readonly lookup: AsnLookup | null;
-  readonly cacheStatus: ObservedSourceEnrichmentResult['asn_cache'];
+  readonly cacheStatus: ObservedSourceEnrichmentResult["asn_cache"];
 }
 
 /**
@@ -115,11 +107,11 @@ async function resolveReverseDnsFailOpen(
   } catch {
     return {
       address,
-      state: 'lookup-failed',
+      state: "lookup-failed",
       ptr: null,
       forwardAddresses: [],
       platform: null,
-      failure: 'Reverse-DNS enrichment failed.',
+      failure: "Reverse-DNS enrichment failed.",
     };
   }
 }
@@ -130,7 +122,7 @@ async function resolveAsnFailOpen(
 ): Promise<AsnEnrichment> {
   const now = dependencies.now?.() ?? Date.now();
   const key = asnCacheKey(address);
-  let cacheStatus: AsnEnrichment['cacheStatus'] = 'miss';
+  let cacheStatus: AsnEnrichment["cacheStatus"] = "miss";
 
   try {
     const cached = parseCachedAsn(await dependencies.cache.get(key), now);
@@ -141,11 +133,11 @@ async function resolveAsnFailOpen(
           operator: cached.operator,
           source: cached.source,
         },
-        cacheStatus: 'hit',
+        cacheStatus: "hit",
       };
     }
   } catch {
-    cacheStatus = 'unavailable';
+    cacheStatus = "unavailable";
   }
 
   let lookup: AsnLookup | null;
@@ -166,14 +158,14 @@ async function resolveAsnFailOpen(
       expirationTtl: ASN_ENRICHMENT_TTL_SECONDS,
     });
   } catch {
-    cacheStatus = 'unavailable';
+    cacheStatus = "unavailable";
   }
   return { lookup, cacheStatus };
 }
 
 function fcrdnsValue(state: ReverseDnsState): 0 | 1 | null {
-  if (state === 'confirmed') return 1;
-  if (state === 'forward-mismatch') return 0;
+  if (state === "confirmed") return 1;
+  if (state === "forward-mismatch") return 0;
   return null;
 }
 
@@ -181,10 +173,7 @@ function asnCacheKey(address: string): string {
   return `${ASN_CACHE_PREFIX}/${encodeURIComponent(address)}`;
 }
 
-function parseCachedAsn(
-  value: string | null,
-  now: number,
-): CachedAsnLookup | null {
+function parseCachedAsn(value: string | null, now: number): CachedAsnLookup | null {
   if (value === null) return null;
   let parsed: unknown;
   try {
@@ -198,8 +187,8 @@ function parseCachedAsn(
     !isTimestamp(parsed.expiresAt) ||
     parsed.expiresAt <= now ||
     !isAsn(parsed.asn) ||
-    (parsed.operator !== null && typeof parsed.operator !== 'string') ||
-    parsed.source !== 'iptoasn'
+    (parsed.operator !== null && typeof parsed.operator !== "string") ||
+    parsed.source !== "iptoasn"
   ) {
     return null;
   }
@@ -213,18 +202,15 @@ function parseCachedAsn(
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isTimestamp(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isAsn(value: unknown): value is number {
   return (
-    typeof value === 'number' &&
-    Number.isSafeInteger(value) &&
-    value >= 0 &&
-    value <= 0xffff_ffff
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 0xffff_ffff
   );
 }

@@ -1,15 +1,10 @@
-import {
-  apiAccessErrorResponse,
-  apiError,
-  apiSuccess,
-  hasRequestBody,
-} from './http';
+import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import { generateReportToken, type IngestMode } from '../ingest/addressing';
+} from "../security/access";
+import { generateReportToken, type IngestMode } from "../ingest/addressing";
 import {
   normalizeMonitoredDomain,
   reportAddressFor,
@@ -17,29 +12,26 @@ import {
   requiresExternalAuthorization,
   type DomainVerification,
   type RequiredDnsRecord,
-} from '../domains/records';
-import {
-  captureDomainDnsSnapshot,
-  type DomainDnsSnapshot,
-} from '../domains/snapshot';
+} from "../domains/records";
+import { captureDomainDnsSnapshot, type DomainDnsSnapshot } from "../domains/snapshot";
 import {
   domainHealthFromSnapshot,
   verificationFromSnapshot,
   type DomainHealth,
-} from '../domains/verification';
-import type { MonitoredDomainStore } from '../data/domains';
-import type { DomainDnsSnapshotStore } from '../data/domain-snapshots';
+} from "../domains/verification";
+import type { MonitoredDomainStore } from "../data/domains";
+import type { DomainDnsSnapshotStore } from "../data/domain-snapshots";
 import {
   cleanupCandidate,
   processCleanupCandidate,
   type DomainCleanupStore,
-} from '../data/domain-cleanup';
-import type { AuthorizationPublisher } from '../dns/authorization-publisher';
-import { createExternalAuthorizationRecord } from '../ingest/addressing';
-import type { Resolver } from '../shared/resolver';
-import type { MonitoredDomainRow } from '../shared/types';
-import { buildDomainPolicyRecommendation } from '../features/recommendations';
-import type { DelegationExitBundle } from '../onboarding/delegation-exit';
+} from "../data/domain-cleanup";
+import type { AuthorizationPublisher } from "../dns/authorization-publisher";
+import { createExternalAuthorizationRecord } from "../ingest/addressing";
+import type { Resolver } from "../shared/resolver";
+import type { MonitoredDomainRow } from "../shared/types";
+import { buildDomainPolicyRecommendation } from "../features/recommendations";
+import type { DelegationExitBundle } from "../onboarding/delegation-exit";
 
 export interface DelegationExitRecordInput {
   readonly dmarcRecord: string;
@@ -65,11 +57,11 @@ export interface DomainHandlerDependencies {
   readonly createReportToken?: () => string;
 }
 
-export const DOMAINS_PATH = '/api/v1/domains';
+export const DOMAINS_PATH = "/api/v1/domains";
 const DOMAIN_DETAIL_PREFIX = `${DOMAINS_PATH}/`;
-const VERIFY_SUFFIX = '/verify';
-const EXIT_SUFFIX = '/exit';
-const INGEST_MODES = new Set<IngestMode>(['central', 'per-zone']);
+const VERIFY_SUFFIX = "/verify";
+const EXIT_SUFFIX = "/exit";
+const INGEST_MODES = new Set<IngestMode>(["central", "per-zone"]);
 
 export function isDomainsPath(pathname: string): boolean {
   return pathname === DOMAINS_PATH || pathname.startsWith(DOMAIN_DETAIL_PREFIX);
@@ -94,24 +86,18 @@ export async function handleDomainsRequest(
   const snapshots = dependencies.snapshots;
   const reportingDomain = dependencies.reportingDomain?.trim().toLowerCase();
   if (store === undefined || snapshots === undefined || !reportingDomain) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
   if ([...url.searchParams.keys()].length > 0) return invalidRequest();
 
   if (url.pathname === DOMAINS_PATH) {
-    if (request.method === 'GET') {
+    if (request.method === "GET") {
       return listDomains(dependencies, store, reportingDomain);
     }
-    if (request.method === 'POST') {
-      return addDomain(
-        request,
-        dependencies,
-        store,
-        snapshots,
-        reportingDomain,
-      );
+    if (request.method === "POST") {
+      return addDomain(request, dependencies, store, snapshots, reportingDomain);
     }
-    return methodNotAllowed('GET, POST');
+    return methodNotAllowed("GET, POST");
   }
 
   const remainder = url.pathname.slice(DOMAIN_DETAIL_PREFIX.length);
@@ -131,35 +117,24 @@ export async function handleDomainsRequest(
   const domain = normalizeMonitoredDomain(decoded);
   if (domain === null) return invalidRequest();
 
-  if (!isVerify && !isExit && request.method === 'PATCH') {
-    return mutateDomain(
-      request,
-      dependencies,
-      store,
-      snapshots,
-      domain,
-      reportingDomain,
-    );
+  if (!isVerify && !isExit && request.method === "PATCH") {
+    return mutateDomain(request, dependencies, store, snapshots, domain, reportingDomain);
   }
 
   const row = await store.find(dependencies.tenantId, domain);
   if (row?.tenant_id !== dependencies.tenantId) {
-    return apiError(404, 'resource-not-found', 'Monitored domain not found');
+    return apiError(404, "resource-not-found", "Monitored domain not found");
   }
 
   if (isVerify) {
-    if (request.method !== 'POST') return methodNotAllowed('POST');
+    if (request.method !== "POST") return methodNotAllowed("POST");
     return verifyDomain(dependencies, snapshots, row, reportingDomain);
   }
   if (isExit) {
-    if (request.method !== 'GET') return methodNotAllowed('GET');
+    if (request.method !== "GET") return methodNotAllowed("GET");
     if (hasRequestBody(request)) return invalidRequest();
     if (dependencies.loadDelegationExitBundle === undefined) {
-      return apiError(
-        500,
-        'configuration-error',
-        'Internal configuration error',
-      );
+      return apiError(500, "configuration-error", "Internal configuration error");
     }
     const reportAddress = reportAddressFor(
       row.domain,
@@ -172,9 +147,9 @@ export async function handleDomainsRequest(
       row.ingest_mode as IngestMode,
       row.report_token,
       reportingDomain,
-    ).find((record) => record.kind === 'dmarc-policy')?.value;
+    ).find((record) => record.kind === "dmarc-policy")?.value;
     if (dmarcRecord === undefined) {
-      return apiError(500, 'internal-error', 'Internal server error');
+      return apiError(500, "internal-error", "Internal server error");
     }
     try {
       const bundle = await dependencies.loadDelegationExitBundle(
@@ -186,33 +161,23 @@ export async function handleDomainsRequest(
         },
       );
       return bundle === null
-        ? apiError(
-            404,
-            'resource-not-found',
-            'Delegation exit bundle not found',
-          )
+        ? apiError(404, "resource-not-found", "Delegation exit bundle not found")
         : apiSuccess({ bundle });
     } catch {
-      return apiError(500, 'internal-error', 'Internal server error');
+      return apiError(500, "internal-error", "Internal server error");
     }
   }
-  if (request.method === 'GET') {
+  if (request.method === "GET") {
     if (request.body !== null) return invalidRequest();
     return apiSuccess({
-      domain: await detailFor(
-        dependencies,
-        store,
-        snapshots,
-        row,
-        reportingDomain,
-      ),
+      domain: await detailFor(dependencies, store, snapshots, row, reportingDomain),
     });
   }
-  if (request.method === 'DELETE') {
+  if (request.method === "DELETE") {
     if (await hasRequestPayload(request)) return invalidRequest();
     return removeDomain(dependencies, store, row, reportingDomain);
   }
-  return methodNotAllowed('GET, PATCH, DELETE');
+  return methodNotAllowed("GET, PATCH, DELETE");
 }
 
 interface DomainMutationRequest {
@@ -236,7 +201,7 @@ async function mutateDomain(
 
   const row = await store.find(dependencies.tenantId, domain);
   if (row?.tenant_id !== dependencies.tenantId) {
-    return apiError(404, 'resource-not-found', 'Monitored domain not found');
+    return apiError(404, "resource-not-found", "Monitored domain not found");
   }
 
   const currentIngestMode = row.ingest_mode as IngestMode;
@@ -244,10 +209,7 @@ async function mutateDomain(
   const currentIsActive = row.is_active === 1;
   const requestedIsActive = body.isActive ?? currentIsActive;
   const currentIntentionallyNonSending = intentionallyNonSendingFor(row);
-  const requestedIntentionallyNonSending = Object.hasOwn(
-    body,
-    'intentionallyNonSending',
-  )
+  const requestedIntentionallyNonSending = Object.hasOwn(body, "intentionallyNonSending")
     ? (body.intentionallyNonSending ?? null)
     : currentIntentionallyNonSending;
   const currentRecords = requiredRecordsFor(
@@ -285,13 +247,10 @@ async function mutateDomain(
     currentReportAddress,
     resultingReportAddress,
     effect: modeChanged
-      ? ('report-address-changed' as const)
-      : ('report-address-unchanged' as const),
+      ? ("report-address-changed" as const)
+      : ("report-address-unchanged" as const),
     reportTokenPreserved: true as const,
-    requiredRecordChanges: requiredRecordChanges(
-      currentRecords,
-      requestedRecords,
-    ),
+    requiredRecordChanges: requiredRecordChanges(currentRecords, requestedRecords),
     consequence: mutationConsequence({
       modeChanged,
       currentReportAddress,
@@ -305,13 +264,7 @@ async function mutateDomain(
 
   if (body.preview === true) {
     return apiSuccess({
-      domain: await detailFor(
-        dependencies,
-        store,
-        snapshots,
-        row,
-        reportingDomain,
-      ),
+      domain: await detailFor(dependencies, store, snapshots, row, reportingDomain),
       change,
     });
   }
@@ -319,7 +272,7 @@ async function mutateDomain(
     return invalidRequest();
   }
   if (dependencies.createVerificationResolver === undefined) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
 
   try {
@@ -328,17 +281,13 @@ async function mutateDomain(
       row.domain,
       requestedIngestMode,
       requestedIsActive ? 1 : 0,
-      requestedIntentionallyNonSending === null
-        ? null
-        : requestedIntentionallyNonSending
-          ? 1
-          : 0,
+      requestedIntentionallyNonSending === null ? null : requestedIntentionallyNonSending ? 1 : 0,
     );
     if (!updated) {
-      return apiError(404, 'resource-not-found', 'Monitored domain not found');
+      return apiError(404, "resource-not-found", "Monitored domain not found");
     }
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
 
   if (modeChanged) {
@@ -353,75 +302,57 @@ async function mutateDomain(
     ingest_mode: requestedIngestMode,
     is_active: requestedIsActive ? 1 : 0,
     intentionally_non_sending:
-      requestedIntentionallyNonSending === null
-        ? null
-        : requestedIntentionallyNonSending
-          ? 1
-          : 0,
+      requestedIntentionallyNonSending === null ? null : requestedIntentionallyNonSending ? 1 : 0,
   };
   try {
-    await captureAndPersist(
-      dependencies,
-      snapshots,
-      updatedRow,
-      reportingDomain,
-      'on-demand',
-    );
+    await captureAndPersist(dependencies, snapshots, updatedRow, reportingDomain, "on-demand");
   } catch {
     // The domain mutation is already committed. Snapshot refresh is best-effort
     // here so a transient follow-up failure cannot invite a duplicate mutation.
   }
   return apiSuccess({
-    domain: await detailFor(
-      dependencies,
-      store,
-      snapshots,
-      updatedRow,
-      reportingDomain,
-    ),
+    domain: await detailFor(dependencies, store, snapshots, updatedRow, reportingDomain),
     change,
   });
 }
 
-async function parseMutationBody(
-  request: Request,
-): Promise<DomainMutationRequest | null> {
+async function parseMutationBody(request: Request): Promise<DomainMutationRequest | null> {
   let value: unknown;
   try {
     value = await request.json();
   } catch {
     return null;
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
   const record = value as Record<string, unknown>;
   const allowed = new Set([
-    'ingestMode',
-    'isActive',
-    'preview',
-    'acknowledgeAddressChange',
-    'intentionallyNonSending',
+    "ingestMode",
+    "isActive",
+    "preview",
+    "acknowledgeAddressChange",
+    "intentionallyNonSending",
   ]);
   if (
     Object.keys(record).some((key) => !allowed.has(key)) ||
-    (!Object.hasOwn(record, 'ingestMode') &&
-      !Object.hasOwn(record, 'isActive') &&
-      !Object.hasOwn(record, 'intentionallyNonSending'))
+    (!Object.hasOwn(record, "ingestMode") &&
+      !Object.hasOwn(record, "isActive") &&
+      !Object.hasOwn(record, "intentionallyNonSending"))
   ) {
     return null;
   }
   if (
     (record.ingestMode !== undefined &&
-      (typeof record.ingestMode !== 'string' ||
+      (typeof record.ingestMode !== "string" ||
         !INGEST_MODES.has(record.ingestMode as IngestMode))) ||
-    (record.isActive !== undefined && typeof record.isActive !== 'boolean') ||
+    (record.isActive !== undefined && typeof record.isActive !== "boolean") ||
     (record.intentionallyNonSending !== undefined &&
       record.intentionallyNonSending !== null &&
-      typeof record.intentionallyNonSending !== 'boolean') ||
-    (record.preview !== undefined && typeof record.preview !== 'boolean') ||
+      typeof record.intentionallyNonSending !== "boolean") ||
+    (record.preview !== undefined && typeof record.preview !== "boolean") ||
     (record.acknowledgeAddressChange !== undefined &&
-      typeof record.acknowledgeAddressChange !== 'boolean')
+      typeof record.acknowledgeAddressChange !== "boolean")
   ) {
     return null;
   }
@@ -432,22 +363,19 @@ function requiredRecordChanges(
   current: readonly RequiredDnsRecord[],
   requested: readonly RequiredDnsRecord[],
 ) {
-  const key = (record: RequiredDnsRecord) =>
-    `${record.kind}\u0000${record.name}`;
+  const key = (record: RequiredDnsRecord) => `${record.kind}\u0000${record.name}`;
   const currentByKey = new Map(current.map((record) => [key(record), record]));
-  const requestedByKey = new Map(
-    requested.map((record) => [key(record), record]),
-  );
+  const requestedByKey = new Map(requested.map((record) => [key(record), record]));
   const changes = [];
   for (const record of requested) {
     const previous = currentByKey.get(key(record));
     changes.push({
       action:
         previous === undefined
-          ? ('publish' as const)
+          ? ("publish" as const)
           : previous.value === record.value
-            ? ('unchanged' as const)
-            : ('update' as const),
+            ? ("unchanged" as const)
+            : ("update" as const),
       record,
       previousValue: previous?.value ?? null,
     });
@@ -455,7 +383,7 @@ function requiredRecordChanges(
   for (const record of current) {
     if (requestedByKey.has(key(record))) continue;
     changes.push({
-      action: 'withdraw' as const,
+      action: "withdraw" as const,
       record,
       previousValue: record.value,
     });
@@ -470,29 +398,25 @@ async function reconcilePlatformRecords(
 ): Promise<void> {
   if (publisher === undefined) return;
   const platformRecords = (records: readonly RequiredDnsRecord[]) =>
-    records.filter((record) => record.publishedBy === 'platform');
+    records.filter((record) => record.publishedBy === "platform");
   const next = platformRecords(requested);
   for (const record of platformRecords(current)) {
     if (
-      next.some(
-        (candidate) =>
-          candidate.name === record.name && candidate.value === record.value,
-      )
+      next.some((candidate) => candidate.name === record.name && candidate.value === record.value)
     ) {
       continue;
     }
     try {
       await publisher.remove(record.name, record.value);
     } catch {
-      continue;
+      // DNS cleanup is best-effort; verification reports records that remain.
     }
   }
   const previous = platformRecords(current);
   for (const record of next) {
     if (
       previous.some(
-        (candidate) =>
-          candidate.name === record.name && candidate.value === record.value,
+        (candidate) => candidate.name === record.name && candidate.value === record.value,
       )
     ) {
       continue;
@@ -500,7 +424,7 @@ async function reconcilePlatformRecords(
     try {
       await publisher.publish(record.name, record.value);
     } catch {
-      continue;
+      // DNS publication is best-effort; verification reports records that are absent.
     }
   }
 }
@@ -518,24 +442,21 @@ function mutationConsequence(input: {
     return `The report address changes from ${input.currentReportAddress} to ${input.resultingReportAddress}. Receivers keep sending to the published address until its DNS record is updated, so reports sent to the old address will no longer be attributed after that change.`;
   }
   if (input.currentIsActive && !input.requestedIsActive) {
-    return 'Deactivation retains the domain, report token, stored reports, assessment history and raw archive. It changes no DNS, so receivers keep sending while new arrivals are archived as unknown rather than attributed.';
+    return "Deactivation retains the domain, report token, stored reports, assessment history and raw archive. It changes no DNS, so receivers keep sending while new arrivals are archived as unknown rather than attributed.";
   }
   if (!input.currentIsActive && input.requestedIsActive) {
-    return 'Reactivation changes no DNS and restores attribution for reports arriving from this point onward. Reports received while inactive remain archived as unknown.';
+    return "Reactivation changes no DNS and restores attribution for reports arriving from this point onward. Reports received while inactive remain archived as unknown.";
   }
-  if (
-    input.currentIntentionallyNonSending !==
-    input.requestedIntentionallyNonSending
-  ) {
+  if (input.currentIntentionallyNonSending !== input.requestedIntentionallyNonSending) {
     if (input.requestedIntentionallyNonSending === true) {
-      return 'This marks the domain as intentionally non-sending. It changes no DNS by itself; the recommendation remains withheld if stored reports show observed mail.';
+      return "This marks the domain as intentionally non-sending. It changes no DNS by itself; the recommendation remains withheld if stored reports show observed mail.";
     }
     if (input.requestedIntentionallyNonSending === false) {
-      return 'This marks the domain as sending. It changes no DNS by itself; publishable recommendations still require assessment and sender evidence.';
+      return "This marks the domain as sending. It changes no DNS by itself; publishable recommendations still require assessment and sender evidence.";
     }
-    return 'This clears the operator assertion about sending intent. It changes no DNS by itself, and recommendations are withheld until intent is established again.';
+    return "This clears the operator assertion about sending intent. It changes no DNS by itself, and recommendations are withheld until intent is established again.";
   }
-  return 'The requested values already match this domain, so its report address, attribution and DNS records stay unchanged.';
+  return "The requested values already match this domain, so its report address, attribution and DNS records stay unchanged.";
 }
 
 async function listDomains(
@@ -553,19 +474,12 @@ async function listDomains(
         row.report_token,
         reportingDomain,
       );
-      const snapshot = await dependencies.snapshots?.latest(
-        dependencies.tenantId,
-        row.domain,
-      );
+      const snapshot = await dependencies.snapshots?.latest(dependencies.tenantId, row.domain);
       domains.push(
         summaryFor(
           row,
           reportingDomain,
-          domainHealthFromSnapshot(
-            required,
-            snapshot ?? null,
-            dependencies.now?.() ?? new Date(),
-          ),
+          domainHealthFromSnapshot(required, snapshot ?? null, dependencies.now?.() ?? new Date()),
         ),
       );
     }
@@ -573,7 +487,7 @@ async function listDomains(
       domains,
     });
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
 }
 
@@ -590,22 +504,15 @@ async function addDomain(
   } catch {
     return invalidRequest();
   }
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return invalidRequest();
   }
   const keys = Object.keys(body);
-  if (
-    keys.length !== 2 ||
-    !keys.includes('domain') ||
-    !keys.includes('ingestMode')
-  ) {
+  if (keys.length !== 2 || !keys.includes("domain") || !keys.includes("ingestMode")) {
     return invalidRequest();
   }
   const record = body as { domain: unknown; ingestMode: unknown };
-  if (
-    typeof record.domain !== 'string' ||
-    typeof record.ingestMode !== 'string'
-  ) {
+  if (typeof record.domain !== "string" || typeof record.ingestMode !== "string") {
     return invalidRequest();
   }
   const domain = normalizeMonitoredDomain(record.domain);
@@ -616,7 +523,7 @@ async function addDomain(
 
   const existing = await store.find(dependencies.tenantId, domain);
   if (existing !== null) {
-    return apiError(400, 'invalid-request', 'That domain is already monitored');
+    return apiError(400, "invalid-request", "That domain is already monitored");
   }
 
   const createToken = dependencies.createReportToken ?? generateReportToken;
@@ -624,15 +531,9 @@ async function addDomain(
   const addedAt = (dependencies.now?.() ?? new Date()).toISOString();
 
   try {
-    await store.insert(
-      dependencies.tenantId,
-      domain,
-      ingestMode,
-      reportToken,
-      addedAt,
-    );
+    await store.insert(dependencies.tenantId, domain, ingestMode, reportToken, addedAt);
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
 
   const row: MonitoredDomainRow = {
@@ -647,34 +548,17 @@ async function addDomain(
 
   // Section 9.1 fixes the existing ordering: the row exists before the
   // idempotent platform DNS write, and capture precedes response guidance.
-  const records = requiredRecordsFor(
-    domain,
-    ingestMode,
-    reportToken,
-    reportingDomain,
-  );
+  const records = requiredRecordsFor(domain, ingestMode, reportToken, reportingDomain);
   await publishPlatformRecords(dependencies, records);
   try {
-    await captureAndPersist(
-      dependencies,
-      snapshots,
-      row,
-      reportingDomain,
-      'onboarding',
-    );
+    await captureAndPersist(dependencies, snapshots, row, reportingDomain, "onboarding");
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
 
   return apiSuccess(
     {
-      domain: await detailFor(
-        dependencies,
-        store,
-        snapshots,
-        row,
-        reportingDomain,
-      ),
+      domain: await detailFor(dependencies, store, snapshots, row, reportingDomain),
     },
     201,
   );
@@ -687,13 +571,13 @@ async function publishPlatformRecords(
   const publisher = dependencies.authorizationPublisher;
   if (publisher === undefined) return;
   for (const record of records) {
-    if (record.publishedBy !== 'platform') continue;
+    if (record.publishedBy !== "platform") continue;
     try {
       // A DNS write failure must never fail the add. Verification is the
       // feedback path: it reports the record as absent and can be retried.
       await publisher.publish(record.name, record.value);
     } catch {
-      continue;
+      // Preserve the add; verification is the retryable feedback path.
     }
   }
 }
@@ -705,19 +589,13 @@ async function verifyDomain(
   reportingDomain: string,
 ): Promise<Response> {
   if (dependencies.createVerificationResolver === undefined) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
   let snapshot: DomainDnsSnapshot;
   try {
-    snapshot = await captureAndPersist(
-      dependencies,
-      snapshots,
-      row,
-      reportingDomain,
-      'on-demand',
-    );
+    snapshot = await captureAndPersist(dependencies, snapshots, row, reportingDomain, "on-demand");
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
   const verification = verificationFromSnapshot(
     requiredRecordsFor(
@@ -729,7 +607,7 @@ async function verifyDomain(
     snapshot,
   );
   if (verification === null) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
   return apiSuccess({ domain: row.domain, verification });
 }
@@ -741,20 +619,12 @@ async function removeDomain(
   reportingDomain: string,
 ): Promise<Response> {
   try {
-    const retained = await store.retainedCounts(
-      dependencies.tenantId,
-      row.domain,
-    );
+    const retained = await store.retainedCounts(dependencies.tenantId, row.domain);
     const cleanupRequired =
-      row.ingest_mode === 'central' &&
-      requiresExternalAuthorization(row.domain, reportingDomain);
+      row.ingest_mode === "central" && requiresExternalAuthorization(row.domain, reportingDomain);
     const cleanup = dependencies.cleanup;
     if (cleanupRequired && cleanup === undefined) {
-      return apiError(
-        500,
-        'configuration-error',
-        'Internal configuration error',
-      );
+      return apiError(500, "configuration-error", "Internal configuration error");
     }
     const now = (dependencies.now?.() ?? new Date()).toISOString();
     const authorization = cleanupRequired
@@ -781,14 +651,10 @@ async function removeDomain(
             now,
           });
     if (!removed) {
-      return apiError(404, 'resource-not-found', 'Monitored domain not found');
+      return apiError(404, "resource-not-found", "Monitored domain not found");
     }
     const publisher = dependencies.authorizationPublisher;
-    if (
-      candidate !== null &&
-      cleanup !== undefined &&
-      publisher !== undefined
-    ) {
+    if (candidate !== null && cleanup !== undefined && publisher !== undefined) {
       try {
         await processCleanupCandidate(cleanup, publisher, candidate, now);
       } catch {
@@ -801,7 +667,7 @@ async function removeDomain(
       removal: removalOutcome(retained.reports, retained.assessmentRuns),
     });
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
 }
 
@@ -815,12 +681,7 @@ function summaryFor(
     domain: row.domain,
     ingestMode,
     reportingDomain,
-    reportAddress: reportAddressFor(
-      row.domain,
-      ingestMode,
-      row.report_token,
-      reportingDomain,
-    ),
+    reportAddress: reportAddressFor(row.domain, ingestMode, row.report_token, reportingDomain),
     addedAt: row.added_at,
     isActive: row.is_active === 1,
     intentionallyNonSending: intentionallyNonSendingFor(row),
@@ -835,10 +696,7 @@ async function detailFor(
   row: MonitoredDomainRow,
   reportingDomain: string,
 ) {
-  const retained = await store.retainedCounts(
-    dependencies.tenantId,
-    row.domain,
-  );
+  const retained = await store.retainedCounts(dependencies.tenantId, row.domain);
   const required = requiredRecordsFor(
     row.domain,
     row.ingest_mode as IngestMode,
@@ -848,40 +706,32 @@ async function detailFor(
   const snapshot = await snapshots.latest(dependencies.tenantId, row.domain);
   const verification = verificationFromSnapshot(required, snapshot);
   const observedMessageCount =
-    (await store.observedMessageCount?.(dependencies.tenantId, row.domain)) ??
-    null;
+    (await store.observedMessageCount?.(dependencies.tenantId, row.domain)) ?? null;
   const recommendation = buildDomainPolicyRecommendation({
     policyDomain: row.domain,
     intentionallyNonSending: intentionallyNonSendingFor(row),
     observedMessageCount,
-    currentSnapshot:
-      snapshot === null
-        ? null
-        : { domain: row.domain, records: snapshot.records },
+    currentSnapshot: snapshot === null ? null : { domain: row.domain, records: snapshot.records },
     dmarc: {
-      state: 'unavailable',
+      state: "unavailable",
       policy: null,
       existingSubdomainPolicy: null,
       nonExistentSubdomainPolicy: null,
       detail:
-        'Assessment-backed DMARC policy evidence is not available on this domain detail read.',
+        "Assessment-backed DMARC policy evidence is not available on this domain detail read.",
     },
     spf: {
-      state: 'unavailable',
+      state: "unavailable",
       recommendedRecord: null,
       detail:
-        'Stored sending-platform evidence does not determine an exact SPF record on this domain detail read.',
+        "Stored sending-platform evidence does not determine an exact SPF record on this domain detail read.",
     },
   });
   return {
     ...summaryFor(
       row,
       reportingDomain,
-      domainHealthFromSnapshot(
-        required,
-        snapshot,
-        dependencies.now?.() ?? new Date(),
-      ),
+      domainHealthFromSnapshot(required, snapshot, dependencies.now?.() ?? new Date()),
     ),
     requiredRecords: withSuggestions(required, verification),
     verification,
@@ -901,11 +751,10 @@ async function captureAndPersist(
   snapshots: DomainDnsSnapshotStore,
   row: MonitoredDomainRow,
   reportingDomain: string,
-  trigger: 'onboarding' | 'on-demand',
+  trigger: "onboarding" | "on-demand",
 ): Promise<DomainDnsSnapshot> {
   const createResolver = dependencies.createVerificationResolver;
-  if (createResolver === undefined)
-    throw new Error('Snapshot resolver is unavailable.');
+  if (createResolver === undefined) throw new Error("Snapshot resolver is unavailable.");
   const required = requiredRecordsFor(
     row.domain,
     row.ingest_mode as IngestMode,
@@ -920,7 +769,7 @@ async function captureAndPersist(
     resolver: createResolver(),
     reportingDomain,
     externalAuthorizationNames: required
-      .filter((record) => record.kind === 'external-authorization')
+      .filter((record) => record.kind === "external-authorization")
       .map((record) => record.name),
   });
   await snapshots.persist(snapshot);
@@ -965,19 +814,19 @@ function removalOutcome(reports: number, assessmentRuns: number) {
     reportsRetained: reports,
     assessmentRunsRetained: assessmentRuns,
     archiveRetained: true as const,
-    ingestDisposition: 'rejected-as-unknown' as const,
-    summary: `Removing this domain stops attributing new mail to it. ${String(reports)} stored report${reports === 1 ? '' : 's'} and ${String(assessmentRuns)} assessment run${assessmentRuns === 1 ? '' : 's'} are retained, and the raw archive is never deleted. Reports arriving afterwards are recorded as unknown rather than attributed.`,
+    ingestDisposition: "rejected-as-unknown" as const,
+    summary: `Removing this domain stops attributing new mail to it. ${String(reports)} stored report${reports === 1 ? "" : "s"} and ${String(assessmentRuns)} assessment run${assessmentRuns === 1 ? "" : "s"} are retained, and the raw archive is never deleted. Reports arriving afterwards are recorded as unknown rather than attributed.`,
   };
 }
 
 function invalidRequest(): Response {
-  return apiError(400, 'invalid-request', 'Request input is invalid');
+  return apiError(400, "invalid-request", "Request input is invalid");
 }
 
 async function hasRequestPayload(request: Request): Promise<boolean> {
   if (request.body === null) return false;
 
-  const contentLength = request.headers.get('content-length');
+  const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     if (!/^\d+$/.test(contentLength.trim())) return true;
     return Number(contentLength) > 0;
@@ -988,8 +837,7 @@ async function hasRequestPayload(request: Request): Promise<boolean> {
     // An Access-authenticated request can reach workerd with an empty stream
     // instead of a null body. Probe without buffering attacker-controlled data.
     for (let reads = 0; reads < 8; reads += 1) {
-      const { done, value } =
-        (await reader.read()) as ReadableStreamReadResult<Uint8Array>;
+      const { done, value } = (await reader.read()) as ReadableStreamReadResult<Uint8Array>;
       if (done) return false;
       if (value.byteLength > 0) return true;
     }
@@ -1000,5 +848,5 @@ async function hasRequestPayload(request: Request): Promise<boolean> {
 }
 
 function methodNotAllowed(allow: string): Response {
-  return apiError(405, 'method-not-allowed', 'Method not allowed', { allow });
+  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }

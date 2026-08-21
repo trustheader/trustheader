@@ -1,8 +1,5 @@
-import type {
-  IngestAddressDirectoryResult,
-  IngestRecipientIdentity,
-} from '../shared/types';
-import type { IngestAddressDirectory } from './address-directory';
+import type { IngestAddressDirectoryResult, IngestRecipientIdentity } from "../shared/types";
+import type { IngestAddressDirectory } from "./address-directory";
 
 const REPORT_TOKEN_PATTERN = /^[a-f0-9]{48}$/u;
 
@@ -15,15 +12,13 @@ export interface ParsedEnvelopeAddress {
  * Parses only the SMTP envelope address. This function deliberately performs
  * no directory or other binding lookup, so it is safe to call from email().
  */
-export function parseEnvelopeAddress(
-  value: unknown,
-): ParsedEnvelopeAddress | null {
-  if (typeof value !== 'string') return null;
+export function parseEnvelopeAddress(value: unknown): ParsedEnvelopeAddress | null {
+  if (typeof value !== "string") return null;
   const normalized = value.trim().toLowerCase();
-  const separator = normalized.lastIndexOf('@');
+  const separator = normalized.lastIndexOf("@");
   if (
     separator <= 0 ||
-    separator !== normalized.indexOf('@') ||
+    separator !== normalized.indexOf("@") ||
     separator === normalized.length - 1 ||
     separator > 64 ||
     normalized.length > 254
@@ -32,10 +27,7 @@ export function parseEnvelopeAddress(
   }
   const localPart = normalized.slice(0, separator);
   const domain = normalizeDomain(normalized.slice(separator + 1));
-  if (
-    !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/u.test(localPart) ||
-    !isDnsName(domain)
-  ) {
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/u.test(localPart) || !isDnsName(domain)) {
     return null;
   }
   return { localPart, domain };
@@ -50,19 +42,14 @@ export function parseIngestRecipientIdentity(
   reportingDomain: unknown,
 ): IngestRecipientIdentity | null {
   const recipient = parseEnvelopeAddress(envelopeRecipient);
-  if (recipient === null || typeof reportingDomain !== 'string') return null;
+  if (recipient === null || typeof reportingDomain !== "string") return null;
 
   const normalizedReportingDomain = normalizeDomain(reportingDomain);
-  if (
-    isDnsName(normalizedReportingDomain) &&
-    recipient.domain === normalizedReportingDomain
-  ) {
-    const reportToken = recipient.localPart.slice(
-      recipient.localPart.lastIndexOf('+') + 1,
-    );
+  if (isDnsName(normalizedReportingDomain) && recipient.domain === normalizedReportingDomain) {
+    const reportToken = recipient.localPart.slice(recipient.localPart.lastIndexOf("+") + 1);
     if (!REPORT_TOKEN_PATTERN.test(reportToken)) return null;
     return {
-      kind: 'central-token',
+      kind: "central-token",
       reportToken,
       recipientDomain: normalizedReportingDomain,
     };
@@ -72,57 +59,41 @@ export function parseIngestRecipientIdentity(
   // The reporting-domain namespace gate is owned by the email Worker; this
   // parser only extracts the identity and does not perform that gate again.
   return {
-    kind: 'per-zone-domain',
+    kind: "per-zone-domain",
     reportToken: null,
     recipientDomain: recipient.domain,
   };
 }
 
-export function normalizeIngestRecipientIdentity(
-  value: unknown,
-): IngestRecipientIdentity | null {
-  if (!isRecord(value) || typeof value.kind !== 'string') return null;
-  if (value.kind === 'central-token') {
-    if (
-      typeof value.reportToken !== 'string' ||
-      typeof value.recipientDomain !== 'string'
-    ) {
+export function normalizeIngestRecipientIdentity(value: unknown): IngestRecipientIdentity | null {
+  if (!isRecord(value) || typeof value.kind !== "string") return null;
+  if (value.kind === "central-token") {
+    if (typeof value.reportToken !== "string" || typeof value.recipientDomain !== "string") {
       return null;
     }
     const reportToken = value.reportToken.toLowerCase();
     const recipientDomain = normalizeDomain(value.recipientDomain);
-    if (
-      !REPORT_TOKEN_PATTERN.test(reportToken) ||
-      !isDnsName(recipientDomain)
-    ) {
+    if (!REPORT_TOKEN_PATTERN.test(reportToken) || !isDnsName(recipientDomain)) {
       return null;
     }
-    return { kind: 'central-token', reportToken, recipientDomain };
+    return { kind: "central-token", reportToken, recipientDomain };
   }
-  if (value.kind === 'per-zone-domain') {
-    if (
-      value.reportToken !== null ||
-      typeof value.recipientDomain !== 'string'
-    ) {
+  if (value.kind === "per-zone-domain") {
+    if (value.reportToken !== null || typeof value.recipientDomain !== "string") {
       return null;
     }
     const recipientDomain = normalizeDomain(value.recipientDomain);
     if (!isDnsName(recipientDomain)) return null;
-    return { kind: 'per-zone-domain', reportToken: null, recipientDomain };
+    return { kind: "per-zone-domain", reportToken: null, recipientDomain };
   }
   return null;
 }
 
-export function isIngestRecipientIdentity(
-  value: unknown,
-): value is IngestRecipientIdentity {
+export function isIngestRecipientIdentity(value: unknown): value is IngestRecipientIdentity {
   return normalizeIngestRecipientIdentity(value) !== null;
 }
 
-export function sameIngestRecipientIdentity(
-  left: unknown,
-  right: unknown,
-): boolean {
+export function sameIngestRecipientIdentity(left: unknown, right: unknown): boolean {
   const normalizedLeft = normalizeIngestRecipientIdentity(left);
   const normalizedRight = normalizeIngestRecipientIdentity(right);
   if (normalizedLeft === null || normalizedRight === null) return false;
@@ -149,29 +120,24 @@ export interface IngestRecipientResolutionMessage {
  */
 export async function resolveIngestRecipient(
   message: IngestRecipientResolutionMessage,
-  directory: Pick<IngestAddressDirectory, 'resolve'>,
+  directory: Pick<IngestAddressDirectory, "resolve">,
   reportingDomain: string,
 ): Promise<IngestAddressDirectoryResult> {
-  const envelopeIdentity = parseIngestRecipientIdentity(
-    message.envelopeTo,
-    reportingDomain,
-  );
+  const envelopeIdentity = parseIngestRecipientIdentity(message.envelopeTo, reportingDomain);
   const hasIdentity = message.recipientIdentity !== undefined;
   let identity: IngestRecipientIdentity;
 
   if (hasIdentity) {
-    const suppliedIdentity = normalizeIngestRecipientIdentity(
-      message.recipientIdentity,
-    );
+    const suppliedIdentity = normalizeIngestRecipientIdentity(message.recipientIdentity);
     if (suppliedIdentity === null || envelopeIdentity === null) {
-      return { status: 'unknown' };
+      return { status: "unknown" };
     }
     if (!sameIngestRecipientIdentity(suppliedIdentity, envelopeIdentity)) {
-      return { status: 'ambiguous' };
+      return { status: "ambiguous" };
     }
     identity = suppliedIdentity;
   } else {
-    if (envelopeIdentity === null) return { status: 'unknown' };
+    if (envelopeIdentity === null) return { status: "unknown" };
     identity = envelopeIdentity;
   }
 
@@ -179,15 +145,15 @@ export async function resolveIngestRecipient(
   try {
     result = await directory.resolve(identity);
   } catch (error: unknown) {
-    return { status: 'unavailable', detail: directoryErrorDetail(error) };
+    return { status: "unavailable", detail: directoryErrorDetail(error) };
   }
-  if (result.status !== 'resolved') return result;
+  if (result.status !== "resolved") return result;
 
   // The old queue shape carries a tenant id, while the email handler cannot
   // perform a tenant lookup. Do not let a legacy value silently route a report
   // across tenants; new messages use the directory's tenant as authority.
   if (!hasIdentity && message.tenantId !== result.tenantId) {
-    return { status: 'ambiguous' };
+    return { status: "ambiguous" };
   }
   return result;
 }
@@ -195,7 +161,7 @@ export async function resolveIngestRecipient(
 export const resolveIngestMessageRecipient = resolveIngestRecipient;
 
 export function normalizeDomain(value: string): string {
-  return value.trim().toLowerCase().replace(/\.$/u, '');
+  return value.trim().toLowerCase().replace(/\.$/u, "");
 }
 
 export function isDnsName(value: string): boolean {
@@ -203,7 +169,7 @@ export function isDnsName(value: string): boolean {
     value.length > 0 &&
     value.length <= 253 &&
     value
-      .split('.')
+      .split(".")
       .every(
         (label) =>
           label.length > 0 &&
@@ -215,12 +181,12 @@ export function isDnsName(value: string): boolean {
 
 function directoryErrorDetail(error: unknown): string {
   const detail =
-    error instanceof Error && error.message.trim() !== ''
+    error instanceof Error && error.message.trim() !== ""
       ? error.message
-      : 'address directory lookup failed';
+      : "address directory lookup failed";
   return detail.slice(0, 240);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

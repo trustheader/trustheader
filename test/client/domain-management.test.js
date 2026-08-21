@@ -1,6 +1,6 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
 
 import {
   buildDomainMutationBody,
@@ -15,66 +15,62 @@ import {
   delegationExitHref,
   IngestModeDisclosure,
   MtastsPreview,
-} from '../../src/client/domain-management.jsx';
+} from "../../src/client/domain-management.jsx";
 
-describe('ingest mode disclosure', () => {
-  it('shows side-by-side address patterns, mail destinations, and the inbound-mail consequence', () => {
+describe("ingest mode disclosure", () => {
+  it("shows side-by-side address patterns, mail destinations, and the inbound-mail consequence", () => {
     const markup = renderToStaticMarkup(
       createElement(IngestModeDisclosure, {
-        domain: 'example.invalid',
+        domain: "example.invalid",
         open: true,
         onDismiss: () => {},
       }),
     );
 
-    expect(markup).toContain('Central routing');
-    expect(markup).toContain('Per-domain routing');
-    expect(markup).toContain('r-example-invalid@reports.trustheader.example');
-    expect(markup).toContain('reports@example.invalid');
-    expect(markup).toContain('Report mail lands at TrustHeader reporting mail');
-    expect(markup).toContain('Report mail lands in your inbound mail');
-    expect(markup).toContain('requires you to operate inbound mail');
-    expect(markup).toContain('does not require you to operate inbound mail');
+    expect(markup).toContain("Central routing");
+    expect(markup).toContain("Per-domain routing");
+    expect(markup).toContain("r-example-invalid@reports.trustheader.example");
+    expect(markup).toContain("reports@example.invalid");
+    expect(markup).toContain("Report mail lands at TrustHeader reporting mail");
+    expect(markup).toContain("Report mail lands in your inbound mail");
+    expect(markup).toContain("requires you to operate inbound mail");
+    expect(markup).toContain("does not require you to operate inbound mail");
     expect(markup).toContain('aria-label="Dismiss ingest mode explanation"');
     expect(markup).toContain('id="ingest-mode-explanation"');
   });
 });
 
-describe('delegation exit entry point', () => {
-  it('links the selected domain to its encoded exit route with an explicit label', () => {
+describe("delegation exit entry point", () => {
+  it("links the selected domain to its encoded exit route with an explicit label", () => {
     const markup = renderToStaticMarkup(
       createElement(DelegationExitLink, {
-        domain: 'customer.example.invalid',
+        domain: "customer.example.invalid",
       }),
     );
 
-    expect(markup).toContain('Exit and portability');
+    expect(markup).toContain("Exit and portability");
     expect(markup).toContain('href="/domains/customer.example.invalid/exit"');
-    expect(markup).toContain(
-      'aria-label="Open exit and portability for customer.example.invalid"',
-    );
+    expect(markup).toContain('aria-label="Open exit and portability for customer.example.invalid"');
   });
 
-  it('encodes domain labels before constructing the exit path', () => {
-    expect(delegationExitHref('customer.example.invalid')).toBe(
-      '/domains/customer.example.invalid/exit',
+  it("encodes domain labels before constructing the exit path", () => {
+    expect(delegationExitHref("customer.example.invalid")).toBe(
+      "/domains/customer.example.invalid/exit",
     );
-    expect(delegationExitHref('customer.example.invalid/path')).toBe(
-      '/domains/customer.example.invalid%2Fpath/exit',
+    expect(delegationExitHref("customer.example.invalid/path")).toBe(
+      "/domains/customer.example.invalid%2Fpath/exit",
     );
   });
 });
 
-describe('domain management handoff structure', () => {
-  it('renders the monitored-domains heading, refresh action, and two-column setup', () => {
+describe("domain management handoff structure", () => {
+  it("renders the monitored-domains heading, refresh action, and two-column setup", () => {
     const markup = renderToStaticMarkup(createElement(DomainManagement));
 
-    expect(markup).toContain('<h1>Monitored domains</h1>');
-    expect(markup).toContain(
-      'Add a domain, publish the records it needs, then verify what',
-    );
+    expect(markup).toContain("<h1>Monitored domains</h1>");
+    expect(markup).toContain("Add a domain, publish the records it needs, then verify what");
     expect(markup).toContain('aria-label="Refresh monitored domains"');
-    expect(markup).toContain('>Refresh</button>');
+    expect(markup).toContain(">Refresh</button>");
     expect(markup).toContain('class="setup-grid domain-setup-grid"');
     expect(markup).toContain('class="panel panel-default domain-add-panel"');
     expect(markup).toContain('class="panel panel-flush domain-list-panel"');
@@ -82,78 +78,76 @@ describe('domain management handoff structure', () => {
     expect(markup).toContain('aria-controls="ingest-mode-explanation"');
   });
 
-  it('renders radio-style ingest cards without changing their contract values', () => {
+  it("renders radio-style ingest cards without changing their contract values", () => {
     const markup = renderToStaticMarkup(createElement(DomainManagement));
 
-    expect(markup).toContain(
-      'class="choice ingest-mode-card ingest-mode-card-selected"',
-    );
+    expect(markup).toContain('class="choice ingest-mode-card ingest-mode-card-selected"');
     expect(markup).toContain('class="choice ingest-mode-card"');
     expect(markup).toContain('value="central"');
     expect(markup).toContain('value="per-zone"');
-    expect(markup).toContain('Central routing');
-    expect(markup).toContain('Per-domain routing');
+    expect(markup).toContain("Central routing");
+    expect(markup).toContain("Per-domain routing");
   });
 });
 
-describe('MTA-STS preview surface', () => {
-  it('shows the generated body, DNS record, live MX records, and testing mode without publication', () => {
+describe("MTA-STS preview surface", () => {
+  it("shows the generated body, DNS record, live MX records, and testing mode without publication", () => {
     const markup = renderToStaticMarkup(
       createElement(MtastsPreview, {
         state: {
-          domain: 'example.invalid',
-          status: 'ready',
+          domain: "example.invalid",
+          status: "ready",
           preview: {
-            status: 'preview',
+            status: "preview",
             requiresPublicationConfirmation: true,
-            domain: 'example.invalid',
-            mode: 'testing',
-            mx: ['mx1.example.invalid'],
-            dnsRecord: 'v=STSv1; id=abc123',
-            body: 'version: STSv1\r\nmode: testing\r\nmx: mx1.example.invalid\r\n',
+            domain: "example.invalid",
+            mode: "testing",
+            mx: ["mx1.example.invalid"],
+            dnsRecord: "v=STSv1; id=abc123",
+            body: "version: STSv1\r\nmode: testing\r\nmx: mx1.example.invalid\r\n",
           },
         },
       }),
     );
 
-    expect(markup).toContain('MTA-STS policy preview');
-    expect(markup).toContain('testing');
-    expect(markup).toContain('mx1.example.invalid');
-    expect(markup).toContain('v=STSv1; id=abc123');
-    expect(markup).toContain('version: STSv1');
-    expect(markup).toContain('Preview only');
+    expect(markup).toContain("MTA-STS policy preview");
+    expect(markup).toContain("testing");
+    expect(markup).toContain("mx1.example.invalid");
+    expect(markup).toContain("v=STSv1; id=abc123");
+    expect(markup).toContain("version: STSv1");
+    expect(markup).toContain("Preview only");
     expect(markup).not.toContain('type="checkbox"');
     expect(markup).not.toMatch(/<button[^>]*>[^<]*publish/i);
   });
 
-  it('fails closed when a ready preview response is malformed', () => {
+  it("fails closed when a ready preview response is malformed", () => {
     const markup = renderToStaticMarkup(
       createElement(MtastsPreview, {
         state: {
-          domain: 'example.invalid',
-          status: 'ready',
+          domain: "example.invalid",
+          status: "ready",
           preview: {
-            mode: 'testing',
+            mode: "testing",
             mx: null,
-            dnsRecord: 'v=STSv1; id=abc123',
-            body: 'version: STSv1\r\n',
+            dnsRecord: "v=STSv1; id=abc123",
+            body: "version: STSv1\r\n",
           },
         },
       }),
     );
 
     expect(markup).toContain('role="alert"');
-    expect(markup).toContain('preview response was invalid');
+    expect(markup).toContain("preview response was invalid");
   });
 });
 
-describe('domain health consumer', () => {
-  it('renders status, staleness, and observation time accessibly', () => {
+describe("domain health consumer", () => {
+  it("renders status, staleness, and observation time accessibly", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainHealthIndicator, {
         health: {
-          status: 'incomplete',
-          observedAt: '2026-08-18T12:00:00.000Z',
+          status: "incomplete",
+          observedAt: "2026-08-18T12:00:00.000Z",
           isStale: true,
           staleAfterHours: 36,
           actionNeededCount: 2,
@@ -162,197 +156,178 @@ describe('domain health consumer', () => {
       }),
     );
 
-    expect(markup).toContain('Action needed');
-    expect(markup).toContain('Stale');
-    expect(markup).toContain('2 records need action');
-    expect(markup).toContain('1 record could not be checked');
+    expect(markup).toContain("Action needed");
+    expect(markup).toContain("Stale");
+    expect(markup).toContain("2 records need action");
+    expect(markup).toContain("1 record could not be checked");
     expect(markup).toMatch(/aria-label="[^"]*Action needed[^"]*2026/);
     expect(markup).toMatch(/[!?✓◇]/);
   });
 
-  it('keeps a never-checked domain distinct from an observed health state', () => {
-    const markup = renderToStaticMarkup(
-      createElement(DomainHealthIndicator, { health: null }),
-    );
+  it("keeps a never-checked domain distinct from an observed health state", () => {
+    const markup = renderToStaticMarkup(createElement(DomainHealthIndicator, { health: null }));
 
-    expect(markup).toContain('Not yet checked');
+    expect(markup).toContain("Not yet checked");
     expect(markup).toContain('aria-label="Health: Not yet checked"');
     expect(markup).toContain('aria-hidden="true">◇</span>');
-    expect(markup).not.toContain('Observed');
+    expect(markup).not.toContain("Observed");
   });
 
-  it('renders the exact external authorisation state as accessible text', () => {
+  it("renders the exact external authorisation state as accessible text", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainHealthIndicator, {
         health: {
-          status: 'incomplete',
-          observedAt: '2026-08-20T00:00:00.000Z',
+          status: "incomplete",
+          observedAt: "2026-08-20T00:00:00.000Z",
           isStale: false,
           staleAfterHours: 36,
           actionNeededCount: 1,
           uncheckedCount: 0,
-          externalAuthorization: { required: true, status: 'missing' },
+          externalAuthorization: { required: true, status: "missing" },
         },
       }),
     );
 
-    expect(markup).toContain('External authorisation: Missing');
-    expect(markup).toMatch(
-      /aria-label="[^"]*External authorisation: Missing[^"]*"/,
-    );
+    expect(markup).toContain("External authorisation: Missing");
+    expect(markup).toMatch(/aria-label="[^"]*External authorisation: Missing[^"]*"/);
   });
 
-  it('makes a missing authorisation actionable when observed volume is zero', () => {
+  it("makes a missing authorisation actionable when observed volume is zero", () => {
     const markup = renderToStaticMarkup(
       createElement(ExternalAuthorizationNotice, {
         health: {
-          externalAuthorization: { required: true, status: 'missing' },
+          externalAuthorization: { required: true, status: "missing" },
         },
         requiredRecords: [
           {
-            kind: 'external-authorization',
-            name: 'policy.example.invalid._report._dmarc.reports.example.invalid',
-            value: 'v=DMARC1;',
+            kind: "external-authorization",
+            name: "policy.example.invalid._report._dmarc.reports.example.invalid",
+            value: "v=DMARC1;",
           },
         ],
         observedMessageCount: 0,
       }),
     );
 
-    expect(markup).toContain('External report authorisation is missing');
-    expect(markup).toContain('No report volume has been observed');
-    expect(markup).toContain('zero volume alone does not prove a failure');
+    expect(markup).toContain("External report authorisation is missing");
+    expect(markup).toContain("No report volume has been observed");
+    expect(markup).toContain("zero volume alone does not prove a failure");
     expect(markup).toContain('role="alert"');
-    expect(markup).toContain(
-      'policy.example.invalid._report._dmarc.reports.example.invalid',
-    );
+    expect(markup).toContain("policy.example.invalid._report._dmarc.reports.example.invalid");
   });
 
-  it('keeps a mismatched authorisation prominent even when reports are observed', () => {
+  it("keeps a mismatched authorisation prominent even when reports are observed", () => {
     const markup = renderToStaticMarkup(
       createElement(ExternalAuthorizationNotice, {
         health: {
-          externalAuthorization: { required: true, status: 'mismatch' },
+          externalAuthorization: { required: true, status: "mismatch" },
         },
         observedMessageCount: 12,
       }),
     );
 
-    expect(markup).toContain('External report authorisation does not match');
-    expect(markup).toContain('Report volume has been observed');
+    expect(markup).toContain("External report authorisation does not match");
+    expect(markup).toContain("Report volume has been observed");
     expect(markup).toContain('role="alert"');
   });
 
-  it('says that an unresolved authorisation could not be checked when volume is zero', () => {
+  it("says that an unresolved authorisation could not be checked when volume is zero", () => {
     const markup = renderToStaticMarkup(
       createElement(ExternalAuthorizationNotice, {
         health: {
-          externalAuthorization: { required: true, status: 'unverifiable' },
+          externalAuthorization: { required: true, status: "unverifiable" },
         },
         observedMessageCount: 0,
       }),
     );
 
-    expect(markup).toContain('could not be checked');
-    expect(markup).toContain('No report volume has been observed');
-    expect(markup).toContain(
-      'zero volume does not prove this record is missing',
-    );
+    expect(markup).toContain("could not be checked");
+    expect(markup).toContain("No report volume has been observed");
+    expect(markup).toContain("zero volume does not prove this record is missing");
     expect(markup).toContain('role="status"');
   });
 
-  it('does not present an authorisation warning when the record is not required', () => {
+  it("does not present an authorisation warning when the record is not required", () => {
     const markup = renderToStaticMarkup(
       createElement(ExternalAuthorizationNotice, {
         health: {
-          externalAuthorization: { required: false, status: 'not-required' },
+          externalAuthorization: { required: false, status: "not-required" },
         },
         observedMessageCount: 0,
       }),
     );
 
-    expect(markup).toBe('');
+    expect(markup).toBe("");
   });
 });
 
-describe('domain mutation consumer contract', () => {
+describe("domain mutation consumer contract", () => {
   const current = {
-    ingestMode: 'central',
+    ingestMode: "central",
     isActive: true,
     intentionallyNonSending: null,
   };
   const modeChange = {
-    ingestMode: 'per-zone',
+    ingestMode: "per-zone",
     isActive: true,
     intentionallyNonSending: null,
   };
 
-  it('uses only changed PATCH fields and previews before applying a mode change', () => {
-    expect(
-      buildDomainMutationBody(current, modeChange, { preview: true }),
-    ).toEqual({ ingestMode: 'per-zone', preview: true });
+  it("uses only changed PATCH fields and previews before applying a mode change", () => {
+    expect(buildDomainMutationBody(current, modeChange, { preview: true })).toEqual({
+      ingestMode: "per-zone",
+      preview: true,
+    });
     expect(canApplyDomainChange(current, modeChange, null, false)).toBe(false);
-    expect(
-      canApplyDomainChange(current, modeChange, { consequence: 'DNS' }, false),
-    ).toBe(false);
-    expect(
-      canApplyDomainChange(current, modeChange, { consequence: 'DNS' }, true),
-    ).toBe(true);
+    expect(canApplyDomainChange(current, modeChange, { consequence: "DNS" }, false)).toBe(false);
+    expect(canApplyDomainChange(current, modeChange, { consequence: "DNS" }, true)).toBe(true);
     expect(
       buildDomainMutationBody(current, modeChange, {
         acknowledgeAddressChange: true,
       }),
     ).toEqual({
-      ingestMode: 'per-zone',
+      ingestMode: "per-zone",
       acknowledgeAddressChange: true,
     });
   });
 
-  it('sends an explicit non-sending intent without changing routing', () => {
+  it("sends an explicit non-sending intent without changing routing", () => {
     const requested = { ...current, intentionallyNonSending: true };
 
     expect(buildDomainMutationBody(current, requested)).toEqual({
       intentionallyNonSending: true,
     });
     expect(canApplyDomainChange(current, requested, null, false)).toBe(false);
-    expect(
-      canApplyDomainChange(
-        current,
-        requested,
-        { consequence: 'intent' },
-        false,
-      ),
-    ).toBe(true);
+    expect(canApplyDomainChange(current, requested, { consequence: "intent" }, false)).toBe(true);
   });
 
-  it('renders the full preview consequence and DNS record changes', () => {
+  it("renders the full preview consequence and DNS record changes", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainChangePreviewPanel, {
         preview: {
-          currentIngestMode: 'central',
-          requestedIngestMode: 'per-zone',
+          currentIngestMode: "central",
+          requestedIngestMode: "per-zone",
           currentIsActive: true,
           requestedIsActive: true,
-          currentReportAddress: 'reports.example.invalid',
-          resultingReportAddress: 'example.invalid',
-          effect: 'report-address-changed',
+          currentReportAddress: "reports.example.invalid",
+          resultingReportAddress: "example.invalid",
+          effect: "report-address-changed",
           reportTokenPreserved: true,
           requiredRecordChanges: [
             {
-              action: 'update',
+              action: "update",
               record: {
-                kind: 'dmarc-policy',
-                name: '_dmarc.example.invalid',
-                type: 'TXT',
-                value: 'v=DMARC1; rua=mailto:example.invalid',
-                publishedBy: 'customer',
-                rationale: 'Keep aggregate reporting pointed at this domain.',
+                kind: "dmarc-policy",
+                name: "_dmarc.example.invalid",
+                type: "TXT",
+                value: "v=DMARC1; rua=mailto:example.invalid",
+                publishedBy: "customer",
+                rationale: "Keep aggregate reporting pointed at this domain.",
               },
-              previousValue: 'v=DMARC1; rua=mailto:old.example.invalid',
+              previousValue: "v=DMARC1; rua=mailto:old.example.invalid",
             },
           ],
-          consequence:
-            'Receivers will use the new address after the DNS changes propagate.',
+          consequence: "Receivers will use the new address after the DNS changes propagate.",
         },
         modeChanged: true,
         acknowledged: false,
@@ -363,35 +338,35 @@ describe('domain mutation consumer contract', () => {
       }),
     );
 
-    expect(markup).toContain('Receivers will use the new address');
-    expect(markup).toContain('reports.example.invalid');
-    expect(markup).toContain('example.invalid');
-    expect(markup).toContain('Preserved');
-    expect(markup).toContain('update');
-    expect(markup).toContain('v=DMARC1; rua=mailto:old.example.invalid');
-    expect(markup).toContain('requires the DNS changes shown above');
+    expect(markup).toContain("Receivers will use the new address");
+    expect(markup).toContain("reports.example.invalid");
+    expect(markup).toContain("example.invalid");
+    expect(markup).toContain("Preserved");
+    expect(markup).toContain("update");
+    expect(markup).toContain("v=DMARC1; rua=mailto:old.example.invalid");
+    expect(markup).toContain("requires the DNS changes shown above");
   });
 });
 
-describe('domain recommendation consumer', () => {
-  it('does not expose copy actions while recommendation evidence is incomplete', () => {
+describe("domain recommendation consumer", () => {
+  it("does not expose copy actions while recommendation evidence is incomplete", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainRecommendation, {
         recommendation: {
           complete: false,
           group: {
-            title: 'Policy recommendation evidence unavailable',
-            reason: 'Intent cannot be determined.',
+            title: "Policy recommendation evidence unavailable",
+            reason: "Intent cannot be determined.",
             records: [
               {
-                id: 'spf',
-                name: 'example.invalid',
-                type: 'TXT',
-                reason: 'Sending evidence is unavailable.',
-                recommendedValue: 'v=spf1 -all',
+                id: "spf",
+                name: "example.invalid",
+                type: "TXT",
+                reason: "Sending evidence is unavailable.",
+                recommendedValue: "v=spf1 -all",
                 risk: {
-                  level: 'critical',
-                  detail: 'Review before publishing.',
+                  level: "critical",
+                  detail: "Review before publishing.",
                 },
               },
             ],
@@ -400,37 +375,36 @@ describe('domain recommendation consumer', () => {
       }),
     );
 
-    expect(markup).toContain('Recommendation evidence is incomplete');
-    expect(markup).toContain('v=spf1 -all');
-    expect(markup).not.toContain('<button');
+    expect(markup).toContain("Recommendation evidence is incomplete");
+    expect(markup).toContain("v=spf1 -all");
+    expect(markup).not.toContain("<button");
   });
 });
 
-describe('DNS record copy safety', () => {
-  it('requires an explicit merged value before making a DMARC value copyable', () => {
+describe("DNS record copy safety", () => {
+  it("requires an explicit merged value before making a DMARC value copyable", () => {
     const record = {
-      kind: 'dmarc-policy',
-      name: '_dmarc.example.invalid',
-      value: 'v=DMARC1; p=none',
+      kind: "dmarc-policy",
+      name: "_dmarc.example.invalid",
+      value: "v=DMARC1; p=none",
     };
 
     expect(
       copyValueForRecord(record, {
-        status: 'missing',
+        status: "missing",
         suggestedValue: null,
       }),
-    ).toBe('v=DMARC1; p=none');
+    ).toBe("v=DMARC1; p=none");
     expect(
       copyValueForRecord(record, {
-        status: 'mismatch',
+        status: "mismatch",
         suggestedValue: null,
       }),
     ).toBeNull();
     expect(
       copyValueForRecord(record, {
-        suggestedValue:
-          'v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid',
+        suggestedValue: "v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid",
       }),
-    ).toBe('v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid');
+    ).toBe("v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid");
   });
 });

@@ -1,8 +1,6 @@
-export type SelectorEvidenceState =
-  'present' | 'absent' | 'unresolved' | 'ambiguous';
+export type SelectorEvidenceState = "present" | "absent" | "unresolved" | "ambiguous";
 
-export type SelectorEvidenceProvenance =
-  'catalogue' | 'operator' | 'observed-in-report';
+export type SelectorEvidenceProvenance = "catalogue" | "operator" | "observed-in-report";
 
 /**
  * One DNS snapshot's complete RRset for a selector. `answers` contains TXT
@@ -11,7 +9,7 @@ export type SelectorEvidenceProvenance =
 export interface SelectorSnapshotInput {
   readonly selector: string;
   readonly observedAt: string;
-  readonly state: Exclude<SelectorEvidenceState, 'ambiguous'>;
+  readonly state: Exclude<SelectorEvidenceState, "ambiguous">;
   readonly answers: readonly string[];
 }
 
@@ -25,7 +23,7 @@ export interface SelectorSnapshotEvidence {
   readonly state: SelectorEvidenceState;
   readonly answerCount: number;
   readonly observedAt: string;
-  readonly keyType: 'rsa' | 'ed25519' | 'unknown' | null;
+  readonly keyType: "rsa" | "ed25519" | "unknown" | null;
   readonly keyBits: number | null;
   readonly isRevoked: boolean | null;
   readonly isTestMode: boolean | null;
@@ -49,7 +47,7 @@ export function projectSelectorSnapshotEvidence(
     const selector = requiredSelector(snapshot.selector);
     const observedAt = requiredTimestamp(snapshot.observedAt);
     if (!Array.isArray(snapshot.answers)) {
-      throw new Error('Selector snapshot answers are invalid');
+      throw new Error("Selector snapshot answers are invalid");
     }
     const history = histories.get(selector) ?? [];
     history.push({ ...snapshot, selector, observedAt });
@@ -60,7 +58,7 @@ export function projectSelectorSnapshotEvidence(
   for (const claim of claims) {
     const selector = requiredSelector(claim.selector);
     if (!isProvenance(claim.discoveredBy)) {
-      throw new Error('Selector discovery provenance is invalid');
+      throw new Error("Selector discovery provenance is invalid");
     }
     const current = provenance.get(selector);
     if (
@@ -75,11 +73,7 @@ export function projectSelectorSnapshotEvidence(
     [...histories.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([selector, history]) =>
-        evidenceFromHistory(
-          selector,
-          history,
-          provenance.get(selector) ?? 'catalogue',
-        ),
+        evidenceFromHistory(selector, history, provenance.get(selector) ?? "catalogue"),
       ),
   );
 }
@@ -95,7 +89,7 @@ function evidenceFromHistory(
       left.observedAt.localeCompare(right.observedAt),
   );
   const latest = ordered.at(-1);
-  if (latest === undefined) throw new Error('Selector history is empty');
+  if (latest === undefined) throw new Error("Selector history is empty");
 
   let firstObservedAt: string | null = null;
   let lastChangedAt: string | null = null;
@@ -127,11 +121,11 @@ function currentEvidence(
   snapshot: SelectorSnapshotInput,
 ): Omit<
   SelectorSnapshotEvidence,
-  'selector' | 'firstObservedAt' | 'lastChangedAt' | 'discoveredBy'
+  "selector" | "firstObservedAt" | "lastChangedAt" | "discoveredBy"
 > {
-  if (snapshot.state === 'unresolved') {
+  if (snapshot.state === "unresolved") {
     return {
-      state: 'unresolved',
+      state: "unresolved",
       answerCount: 0,
       observedAt: snapshot.observedAt,
       keyType: null,
@@ -141,9 +135,9 @@ function currentEvidence(
       flags: Object.freeze([]),
     };
   }
-  if (snapshot.state === 'absent') {
+  if (snapshot.state === "absent") {
     return {
-      state: 'absent',
+      state: "absent",
       answerCount: 0,
       observedAt: snapshot.observedAt,
       keyType: null,
@@ -155,7 +149,7 @@ function currentEvidence(
   }
   if (snapshot.answers.length !== 1) {
     return {
-      state: 'ambiguous',
+      state: "ambiguous",
       answerCount: snapshot.answers.length,
       observedAt: snapshot.observedAt,
       keyType: null,
@@ -165,49 +159,45 @@ function currentEvidence(
       flags: Object.freeze([]),
     };
   }
-  const record = parseDkimRecord(snapshot.answers[0] ?? '');
+  const record = parseDkimRecord(snapshot.answers[0] ?? "");
   return {
-    state: 'present',
+    state: "present",
     answerCount: 1,
     observedAt: snapshot.observedAt,
     keyType: record.keyType,
-    keyBits:
-      record.keyType === 'ed25519' || record.key === null
-        ? null
-        : keyBits(record.key),
-    isRevoked: record.key === '',
-    isTestMode: record.flags.includes('y'),
+    keyBits: record.keyType === "ed25519" || record.key === null ? null : keyBits(record.key),
+    isRevoked: record.key === "",
+    isTestMode: record.flags.includes("y"),
     flags: Object.freeze(record.flags),
   };
 }
 
 function selectorMaterial(snapshot: SelectorSnapshotInput): string | null {
-  if (snapshot.state !== 'present' || snapshot.answers.length !== 1)
-    return null;
-  const record = parseDkimRecord(snapshot.answers[0] ?? '');
-  return `${record.keyType ?? 'unknown'}:${record.key ?? ''}`;
+  if (snapshot.state !== "present" || snapshot.answers.length !== 1) return null;
+  const record = parseDkimRecord(snapshot.answers[0] ?? "");
+  return `${record.keyType ?? "unknown"}:${record.key ?? ""}`;
 }
 
 function parseDkimRecord(value: string): {
-  readonly keyType: 'rsa' | 'ed25519' | 'unknown' | null;
+  readonly keyType: "rsa" | "ed25519" | "unknown" | null;
   readonly key: string | null;
   readonly flags: readonly string[];
 } {
   const joined = joinTxtCharacterStrings(value);
   const tags = new Map<string, string>();
-  for (const segment of joined.split(';')) {
-    const [name, ...rest] = segment.split('=');
+  for (const segment of joined.split(";")) {
+    const [name, ...rest] = segment.split("=");
     if (name === undefined || rest.length === 0) continue;
-    tags.set(name.trim().toLowerCase(), rest.join('=').trim());
+    tags.set(name.trim().toLowerCase(), rest.join("=").trim());
   }
-  const keyType = tags.get('k')?.toLowerCase() ?? 'rsa';
-  const flags = (tags.get('t') ?? '')
-    .split(':')
+  const keyType = tags.get("k")?.toLowerCase() ?? "rsa";
+  const flags = (tags.get("t") ?? "")
+    .split(":")
     .map((flag) => flag.trim().toLowerCase())
-    .filter((flag) => flag !== '');
+    .filter((flag) => flag !== "");
   return {
-    keyType: keyType === 'rsa' || keyType === 'ed25519' ? keyType : 'unknown',
-    key: tags.get('p') ?? null,
+    keyType: keyType === "rsa" || keyType === "ed25519" ? keyType : "unknown",
+    key: tags.get("p") ?? null,
     flags,
   };
 }
@@ -215,18 +205,14 @@ function parseDkimRecord(value: string): {
 function joinTxtCharacterStrings(value: string): string {
   const quoted = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/gu)];
   if (quoted.length === 0) return value.trim();
-  return quoted
-    .map((match) => (match[1] ?? '').replace(/\\(.)/gu, '$1'))
-    .join('');
+  return quoted.map((match) => (match[1] ?? "").replace(/\\(.)/gu, "$1")).join("");
 }
 
 function keyBits(key: string): number | null {
-  const normalized = key.replace(/\s/gu, '');
-  if (normalized === '') return null;
+  const normalized = key.replace(/\s/gu, "");
+  if (normalized === "") return null;
   try {
-    const decoded = Uint8Array.from(atob(normalized), (character) =>
-      character.charCodeAt(0),
-    );
+    const decoded = Uint8Array.from(atob(normalized), (character) => character.charCodeAt(0));
     const outer = readDer(decoded, 0);
     if (outer?.tag !== 0x30) return null;
     const first = readDer(decoded, outer.contentStart);
@@ -241,10 +227,7 @@ function keyBits(key: string): number | null {
     const value = decoded.slice(modulus.contentStart, modulus.next);
     const significant = value.find((octet) => octet !== 0);
     if (significant === undefined) return null;
-    return (
-      (value.length - value.indexOf(significant) - 1) * 8 +
-      bitLength(significant)
-    );
+    return (value.length - value.indexOf(significant) - 1) * 8 + bitLength(significant);
   } catch {
     return null;
   }
@@ -279,11 +262,7 @@ function readDer(bytes: Uint8Array, offset: number): DerElement | null {
     return next <= bytes.length ? { tag, contentStart, next } : null;
   }
   const lengthBytes = firstLength & 0x7f;
-  if (
-    lengthBytes === 0 ||
-    lengthBytes > 4 ||
-    offset + 2 + lengthBytes > bytes.length
-  ) {
+  if (lengthBytes === 0 || lengthBytes > 4 || offset + 2 + lengthBytes > bytes.length) {
     return null;
   }
   let length = 0;
@@ -306,28 +285,24 @@ function bitLength(value: number): number {
 }
 
 function isProvenance(value: string): value is SelectorEvidenceProvenance {
-  return (
-    value === 'catalogue' ||
-    value === 'operator' ||
-    value === 'observed-in-report'
-  );
+  return value === "catalogue" || value === "operator" || value === "observed-in-report";
 }
 
 function provenanceStrength(value: SelectorEvidenceProvenance): number {
-  if (value === 'observed-in-report') return 3;
-  if (value === 'operator') return 2;
+  if (value === "observed-in-report") return 3;
+  if (value === "operator") return 2;
   return 1;
 }
 
 function requiredSelector(value: string): string {
   const normalized = value.trim().toLowerCase();
-  if (normalized === '') throw new Error('Selector is required');
+  if (normalized === "") throw new Error("Selector is required");
   return normalized;
 }
 
 function requiredTimestamp(value: string): string {
   if (Number.isNaN(Date.parse(value))) {
-    throw new Error('Selector snapshot timestamp is invalid');
+    throw new Error("Selector snapshot timestamp is invalid");
   }
   return value;
 }

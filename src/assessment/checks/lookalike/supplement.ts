@@ -1,6 +1,6 @@
-import { readBoundedResponseText } from '../../../shared/bounded-response';
-import { defaultFetch } from '../../../shared/fetcher';
-import type { CtIssuance } from './ct';
+import { readBoundedResponseText } from "../../../shared/bounded-response";
+import { defaultFetch } from "../../../shared/fetcher";
+import type { CtIssuance } from "./ct";
 
 export interface CommunitySupplementCache {
   get(key: string): Promise<CachedCommunitySupplement | null>;
@@ -13,7 +13,7 @@ export interface CachedCommunitySupplement {
 }
 
 export interface CommunitySupplementOptions {
-  readonly trigger: 'cron' | 'request';
+  readonly trigger: "cron" | "request";
   /** Tenant scope prevents one deployment tenant reading another's cache. */
   readonly tenantId?: string;
   readonly search: string;
@@ -25,10 +25,10 @@ export interface CommunitySupplementOptions {
 }
 
 export interface CommunitySupplementResult {
-  readonly status: 'fresh' | 'stale' | 'unavailable';
+  readonly status: "fresh" | "stale" | "unavailable";
   readonly issuances: readonly CtIssuance[];
   readonly observedAt: string | null;
-  readonly reason: 'provider-error' | 'invalid-response' | 'stale-cache' | null;
+  readonly reason: "provider-error" | "invalid-response" | "stale-cache" | null;
 }
 
 const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -42,21 +42,19 @@ const MAX_RESPONSE_BYTES = 1_048_576;
 export async function refreshCommunitySupplement(
   options: CommunitySupplementOptions,
 ): Promise<CommunitySupplementResult> {
-  if (options.trigger !== 'cron') {
-    throw new Error('Community Certificate Transparency search is cron-only.');
+  if (options.trigger !== "cron") {
+    throw new Error("Community Certificate Transparency search is cron-only.");
   }
   const now = options.now ?? Date.now;
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
   if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1) {
-    throw new Error(
-      'Community Certificate Transparency freshness window is invalid.',
-    );
+    throw new Error("Community Certificate Transparency freshness window is invalid.");
   }
   const key = supplementCacheKey(options.search, options.tenantId);
   const cached = await options.cache.get(key);
   if (cached !== null && isFreshCached(cached, now(), maxAgeMs)) {
     return {
-      status: 'fresh',
+      status: "fresh",
       issuances: cached.issuances,
       observedAt: cached.observedAt,
       reason: null,
@@ -66,18 +64,18 @@ export async function refreshCommunitySupplement(
   const fetcher = options.fetcher ?? defaultFetch;
   try {
     const endpoint = parseEndpoint(options.endpoint);
-    endpoint.searchParams.set('q', options.search);
-    endpoint.searchParams.set('output', 'json');
+    endpoint.searchParams.set("q", options.search);
+    endpoint.searchParams.set("output", "json");
     const response = await fetcher(endpoint, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
+      method: "GET",
+      headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(15_000),
     });
-    if (!response.ok) throw new Error('Community CT search failed.');
+    if (!response.ok) throw new Error("Community CT search failed.");
     const body = await readBoundedResponseText(
       response,
       MAX_RESPONSE_BYTES,
-      'Community CT response exceeded its safety ceiling.',
+      "Community CT response exceeded its safety ceiling.",
     );
     const issuances = parseCommunityIssuances(body, now(), maxAgeMs);
     if (issuances === null) {
@@ -90,7 +88,7 @@ export async function refreshCommunitySupplement(
     });
     await options.cache.put(key, value);
     return {
-      status: 'fresh',
+      status: "fresh",
       issuances: value.issuances,
       observedAt,
       reason: null,
@@ -98,28 +96,22 @@ export async function refreshCommunitySupplement(
   } catch (error: unknown) {
     if (cached !== null && cached.issuances.length > 0) {
       return {
-        status: 'stale',
+        status: "stale",
         issuances: cached.issuances,
         observedAt: cached.observedAt,
-        reason: 'stale-cache',
+        reason: "stale-cache",
       };
     }
     return {
-      status: 'unavailable',
+      status: "unavailable",
       issuances: Object.freeze([]),
       observedAt: null,
-      reason:
-        error instanceof InvalidSupplementError
-          ? 'invalid-response'
-          : 'provider-error',
+      reason: error instanceof InvalidSupplementError ? "invalid-response" : "provider-error",
     };
   }
 }
 
-export function supplementCacheKey(
-  search: string,
-  tenantId = 'default',
-): string {
+export function supplementCacheKey(search: string, tenantId = "default"): string {
   return `lookalike:ct-supplement:v1:${encodeURIComponent(tenantId)}:${encodeURIComponent(search.toLowerCase())}`;
 }
 
@@ -144,11 +136,11 @@ function parseCommunityIssuances(
     const notAfter = item.not_after;
     const names = item.name_value;
     if (
-      (typeof idValue !== 'string' && typeof idValue !== 'number') ||
-      typeof entryTimestamp !== 'string' ||
-      typeof notBefore !== 'string' ||
-      typeof notAfter !== 'string' ||
-      typeof names !== 'string'
+      (typeof idValue !== "string" && typeof idValue !== "number") ||
+      typeof entryTimestamp !== "string" ||
+      typeof notBefore !== "string" ||
+      typeof notAfter !== "string" ||
+      typeof names !== "string"
     ) {
       return null;
     }
@@ -167,9 +159,9 @@ function parseCommunityIssuances(
       continue;
     }
     const dnsNames = names
-      .split('\n')
-      .map((name) => name.trim().toLowerCase().replace(/^\*\./u, ''))
-      .filter((name) => name !== '');
+      .split("\n")
+      .map((name) => name.trim().toLowerCase().replace(/^\*\./u, ""))
+      .filter((name) => name !== "");
     if (dnsNames.length === 0) continue;
     result.push({
       id: `community-${String(idValue)}`,
@@ -193,11 +185,7 @@ function isFreshCached(
   maxAgeMs: number,
 ): boolean {
   const observed = Date.parse(cached.observedAt);
-  return (
-    Number.isFinite(observed) &&
-    observed <= nowMs &&
-    nowMs - observed <= maxAgeMs
-  );
+  return Number.isFinite(observed) && observed <= nowMs && nowMs - observed <= maxAgeMs;
 }
 
 function parseEndpoint(value: string): URL {
@@ -205,21 +193,21 @@ function parseEndpoint(value: string): URL {
   try {
     parsed = new URL(value);
   } catch {
-    throw new Error('Community CT endpoint is invalid.');
+    throw new Error("Community CT endpoint is invalid.");
   }
   if (
-    parsed.protocol !== 'https:' ||
-    parsed.username !== '' ||
-    parsed.password !== '' ||
-    parsed.hash !== ''
+    parsed.protocol !== "https:" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.hash !== ""
   ) {
-    throw new Error('Community CT endpoint is invalid.');
+    throw new Error("Community CT endpoint is invalid.");
   }
   return parsed;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === "object" && value !== null;
 }
 
 class InvalidSupplementError extends Error {}

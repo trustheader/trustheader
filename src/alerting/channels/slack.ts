@@ -1,5 +1,5 @@
-import type { AlertDispatchRequest } from '../engine';
-import type { FrozenAlertDigest } from '../maintenance';
+import type { AlertDispatchRequest } from "../engine";
+import type { FrozenAlertDigest } from "../maintenance";
 import {
   boundedText,
   digestSummary,
@@ -7,24 +7,24 @@ import {
   escapeSlackText,
   notificationTitle,
   severityLabel,
-} from './presentation';
+} from "./presentation";
 
 export interface SlackTextObject {
-  readonly type: 'plain_text' | 'mrkdwn';
+  readonly type: "plain_text" | "mrkdwn";
   readonly text: string;
 }
 
 export interface SlackField {
-  readonly type: 'mrkdwn';
+  readonly type: "mrkdwn";
   readonly text: string;
 }
 
 export interface SlackBlock {
-  readonly type: 'header' | 'section' | 'actions';
+  readonly type: "header" | "section" | "actions";
   readonly text?: SlackTextObject;
   readonly fields?: readonly SlackField[];
   readonly elements?: readonly {
-    readonly type: 'button';
+    readonly type: "button";
     readonly text: SlackTextObject;
     readonly url: string;
     readonly action_id: string;
@@ -50,32 +50,32 @@ export function renderSlackAlert(
     text: `TrustHeader Slack alert — ${severity}: ${finding} for ${domain}. Open in TrustHeader: ${alertHref}`,
     blocks: [
       {
-        type: 'header',
-        text: { type: 'plain_text', text: 'TrustHeader alert' },
+        type: "header",
+        text: { type: "plain_text", text: "TrustHeader alert" },
       },
       {
-        type: 'section',
+        type: "section",
         fields: [
-          { type: 'mrkdwn', text: `*Finding*\n${escapeSlackText(finding)}` },
-          { type: 'mrkdwn', text: `*Severity*\n${severity}` },
-          { type: 'mrkdwn', text: `*Domain*\n${escapeSlackText(domain)}` },
+          { type: "mrkdwn", text: `*Finding*\n${escapeSlackText(finding)}` },
+          { type: "mrkdwn", text: `*Severity*\n${severity}` },
+          { type: "mrkdwn", text: `*Domain*\n${escapeSlackText(domain)}` },
         ],
       },
       {
-        type: 'section',
+        type: "section",
         text: {
-          type: 'mrkdwn',
+          type: "mrkdwn",
           text: `<${alertHref}|Open in TrustHeader alerts>`,
         },
       },
       {
-        type: 'actions',
+        type: "actions",
         elements: [
           {
-            type: 'button',
-            text: { type: 'plain_text', text: 'Open in TrustHeader' },
+            type: "button",
+            text: { type: "plain_text", text: "Open in TrustHeader" },
             url: alertHref,
-            action_id: 'open-trustheader-alert',
+            action_id: "open-trustheader-alert",
           },
         ],
       },
@@ -95,15 +95,8 @@ export function renderSlackDigest(
     const candidate = `• *${escapeSlackText(domain)}* — ${escapeSlackText(finding)} (${severityLabel(member.severity)})`;
     const nextIncluded = included + 1;
     const omittedAfterCandidate = digest.members.length - nextIncluded;
-    const omittedLine =
-      omittedAfterCandidate > 0
-        ? omittedDigestLine(omittedAfterCandidate)
-        : null;
-    const candidateText = [
-      ...lines,
-      candidate,
-      ...(omittedLine ? [omittedLine] : []),
-    ].join('\n');
+    const omittedLine = omittedAfterCandidate > 0 ? omittedDigestLine(omittedAfterCandidate) : null;
+    const candidateText = [...lines, candidate, ...(omittedLine ? [omittedLine] : [])].join("\n");
     if (candidateText.length > SLACK_SECTION_TEXT_LIMIT) break;
     lines.push(candidate);
     included = nextIncluded;
@@ -115,34 +108,34 @@ export function renderSlackDigest(
     text: `TrustHeader Slack daily digest — ${summary}. Open in TrustHeader: ${alertHref}`,
     blocks: [
       {
-        type: 'header',
-        text: { type: 'plain_text', text: 'TrustHeader daily alert digest' },
+        type: "header",
+        text: { type: "plain_text", text: "TrustHeader daily alert digest" },
       },
       {
-        type: 'section',
+        type: "section",
         fields: [
           {
-            type: 'mrkdwn',
+            type: "mrkdwn",
             text: `*Period start*\n${boundedText(digest.periodStart, 64)}`,
           },
           {
-            type: 'mrkdwn',
+            type: "mrkdwn",
             text: `*Period end*\n${boundedText(digest.periodEnd, 64)}`,
           },
         ],
       },
       {
-        type: 'section',
-        text: { type: 'mrkdwn', text: lines.join('\n') || 'No alerts.' },
+        type: "section",
+        text: { type: "mrkdwn", text: lines.join("\n") || "No alerts." },
       },
       {
-        type: 'actions',
+        type: "actions",
         elements: [
           {
-            type: 'button',
-            text: { type: 'plain_text', text: 'Open in TrustHeader' },
+            type: "button",
+            text: { type: "plain_text", text: "Open in TrustHeader" },
             url: alertHref,
-            action_id: 'open-trustheader-alert-digest',
+            action_id: "open-trustheader-alert-digest",
           },
         ],
       },
@@ -152,6 +145,6 @@ export function renderSlackDigest(
 
 function omittedDigestLine(count: number): string {
   return count === 1
-    ? '• 1 additional alert is in TrustHeader.'
+    ? "• 1 additional alert is in TrustHeader."
     : `• ${String(count)} additional alerts are in TrustHeader.`;
 }

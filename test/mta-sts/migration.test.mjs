@@ -1,16 +1,16 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
 
-describe('MTA-STS policy history migration', () => {
-  it('materializes the pre-existing inactive policy for active domains only', () => {
-    const database = databaseThrough('0014_mta_sts_versions.sql');
+describe("MTA-STS policy history migration", () => {
+  it("materializes the pre-existing inactive policy for active domains only", () => {
+    const database = databaseThrough("0014_mta_sts_versions.sql");
     try {
       database.exec(`
         INSERT INTO monitored_domain
@@ -23,10 +23,7 @@ describe('MTA-STS policy history migration', () => {
       `);
 
       database.exec(
-        readFileSync(
-          join(migrationsDirectory, '0015_mta_sts_legacy_none.sql'),
-          'utf8',
-        ),
+        readFileSync(join(migrationsDirectory, "0015_mta_sts_legacy_none.sql"), "utf8"),
       );
 
       expect(
@@ -38,10 +35,10 @@ describe('MTA-STS policy history migration', () => {
           .all(),
       ).toEqual([
         {
-          domain: 'active.example.invalid',
-          policy_id: 'Wave10LegacyNone',
-          mode: 'none',
-          mx_patterns: '[]',
+          domain: "active.example.invalid",
+          policy_id: "Wave10LegacyNone",
+          mode: "none",
+          mx_patterns: "[]",
           max_age: 86400,
         },
       ]);
@@ -54,9 +51,9 @@ describe('MTA-STS policy history migration', () => {
           .all(),
       ).toEqual([
         {
-          domain: 'active.example.invalid',
-          policy_id: 'Wave10LegacyNone',
-          body: 'version: STSv1\r\nmode: none\r\nmax_age: 86400\r\n',
+          domain: "active.example.invalid",
+          policy_id: "Wave10LegacyNone",
+          body: "version: STSv1\r\nmode: none\r\nmax_age: 86400\r\n",
         },
       ]);
     } finally {
@@ -64,8 +61,8 @@ describe('MTA-STS policy history migration', () => {
     }
   });
 
-  it('retains exact pending bodies under a tenant-scoped policy-id history', () => {
-    const database = databaseThrough('0014_mta_sts_versions.sql');
+  it("retains exact pending bodies under a tenant-scoped policy-id history", () => {
+    const database = databaseThrough("0014_mta_sts_versions.sql");
     try {
       database.exec(`
         INSERT INTO monitored_domain
@@ -89,7 +86,7 @@ describe('MTA-STS policy history migration', () => {
           )
           .get(),
       ).toEqual({
-        body: 'version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n',
+        body: "version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
         published_at: null,
       });
       expect(() =>
@@ -107,8 +104,8 @@ describe('MTA-STS policy history migration', () => {
     }
   });
 
-  it('supports idempotent removal claims and conditional delete after DNS removal', () => {
-    const database = databaseThrough('0014_mta_sts_versions.sql');
+  it("supports idempotent removal claims and conditional delete after DNS removal", () => {
+    const database = databaseThrough("0014_mta_sts_versions.sql");
     try {
       database.exec(`
         INSERT INTO monitored_domain
@@ -135,11 +132,11 @@ describe('MTA-STS policy history migration', () => {
           AND (published_at NOT LIKE 'removing:%' OR published_at = ?)
       `);
       const claimValues = [
-        'removing:Removal3',
-        'default',
-        'removal.example.invalid',
-        'Removal3',
-        'removing:Removal3',
+        "removing:Removal3",
+        "default",
+        "removal.example.invalid",
+        "Removal3",
+        "removing:Removal3",
       ];
       expect(claim.run(...claimValues).changes).toBe(1);
       expect(claim.run(...claimValues).changes).toBe(1);
@@ -148,12 +145,7 @@ describe('MTA-STS policy history migration', () => {
         DELETE FROM mta_sts_policy
         WHERE tenant_id = ? AND domain = ? AND policy_id = ? AND published_at = ?
       `);
-      const deleteValues = [
-        'default',
-        'removal.example.invalid',
-        'Removal3',
-        'removing:Removal3',
-      ];
+      const deleteValues = ["default", "removal.example.invalid", "Removal3", "removing:Removal3"];
       expect(deleteCurrent.run(...deleteValues).changes).toBe(1);
       expect(deleteCurrent.run(...deleteValues).changes).toBe(0);
       expect(
@@ -163,7 +155,7 @@ describe('MTA-STS policy history migration', () => {
              WHERE tenant_id = 'default' AND domain = 'removal.example.invalid'`,
           )
           .get(),
-      ).toEqual({ body: 'version: STSv1\r\nmode: none\r\nmax_age: 0\r\n' });
+      ).toEqual({ body: "version: STSv1\r\nmode: none\r\nmax_age: 0\r\n" });
     } finally {
       database.close();
     }
@@ -171,11 +163,11 @@ describe('MTA-STS policy history migration', () => {
 });
 
 function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith('.sql') && name <= lastMigration)
+    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
     .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), 'utf8'));
+    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
   }
   return database;
 }

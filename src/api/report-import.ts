@@ -7,39 +7,38 @@ import {
   type ArchiveRawInput,
   type ArchivedRaw,
   type FixedLengthStreamFactory,
-} from '../storage/archive';
-import { disambiguateReport } from '../ingest/decode';
-import { reportAddressFor } from '../domains/records';
-import type { IngestMode } from '../ingest/addressing';
-import type { MonitoredDomainStore } from '../data/domains';
+} from "../storage/archive";
+import { disambiguateReport } from "../ingest/decode";
+import { reportAddressFor } from "../domains/records";
+import type { IngestMode } from "../ingest/addressing";
+import type { MonitoredDomainStore } from "../data/domains";
 import type {
   ReportEvidenceRepository,
   ReportsFeatureRepository,
-} from '../features/reports/models';
+} from "../features/reports/models";
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import type { IngestMessage, ReportType } from '../shared/types';
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+} from "../security/access";
+import type { IngestMessage, ReportType } from "../shared/types";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
-export const REPORT_IMPORT_PATH = '/api/v1/reports/import';
-export const REPORT_REPROCESS_PATH = '/api/v1/reports/reprocess';
+export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
+export const REPORT_REPROCESS_PATH = "/api/v1/reports/reprocess";
 export const REPORT_RAW_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/raw$/u;
-export const REPORT_EVIDENCE_PATH_PATTERN =
-  /^\/api\/v1\/reports\/([^/]+)\/evidence$/u;
-const OPERATOR_UPLOAD_FROM = 'operator-upload@invalid';
+export const REPORT_EVIDENCE_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/evidence$/u;
+const OPERATOR_UPLOAD_FROM = "operator-upload@invalid";
 const archiveKeyPattern =
   /^raw\/(dmarc-aggregate|dmarc-failure|tlsrpt|unknown)\/(\d{4}-\d{2}-\d{2})\/([0-9A-HJKMNP-TV-Z]{26})\.(gz|zip|xml|json|eml)$/u;
 
-const mediaTypes = new Map<string, ArchiveKeyInput['extension']>([
-  ['message/rfc822', 'eml'],
-  ['application/gzip', 'gz'],
-  ['application/zip', 'zip'],
-  ['application/xml', 'xml'],
-  ['text/xml', 'xml'],
-  ['application/json', 'json'],
+const mediaTypes = new Map<string, ArchiveKeyInput["extension"]>([
+  ["message/rfc822", "eml"],
+  ["application/gzip", "gz"],
+  ["application/zip", "zip"],
+  ["application/xml", "xml"],
+  ["text/xml", "xml"],
+  ["application/json", "json"],
 ]);
 
 export interface ReportImportDependencies {
@@ -78,9 +77,9 @@ export async function handleReportArchiveRequest(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (request.method !== 'GET') {
-    return apiError(405, 'method-not-allowed', 'Method not allowed', {
-      allow: 'GET',
+  if (request.method !== "GET") {
+    return apiError(405, "method-not-allowed", "Method not allowed", {
+      allow: "GET",
     });
   }
   const url = new URL(request.url);
@@ -90,7 +89,7 @@ export async function handleReportArchiveRequest(
   const rawMatch = REPORT_RAW_PATH_PATTERN.exec(url.pathname);
   const evidenceMatch = REPORT_EVIDENCE_PATH_PATTERN.exec(url.pathname);
   if (rawMatch === null && evidenceMatch === null) {
-    return apiError(404, 'route-not-found', 'API route not found');
+    return apiError(404, "route-not-found", "API route not found");
   }
   const reportId = pathReportId((rawMatch ?? evidenceMatch)?.[1]);
   if (reportId === null) return invalidRequest();
@@ -113,7 +112,7 @@ async function rawReport(
     return internalError();
   }
   if (reference === null) return reportResourceNotFound();
-  let archived: Awaited<ReturnType<ArchiveBucket['get']>>;
+  let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;
   try {
     archived = await dependencies.archive.get(reference.r2Key);
   } catch {
@@ -123,10 +122,10 @@ async function rawReport(
   return new Response(archived.body, {
     status: 200,
     headers: {
-      'cache-control': 'no-store',
-      'content-disposition': `attachment; filename="report-${String(reportId)}.bin"`,
-      'content-type': 'application/octet-stream',
-      'x-content-type-options': 'nosniff',
+      "cache-control": "no-store",
+      "content-disposition": `attachment; filename="report-${String(reportId)}.bin"`,
+      "content-type": "application/octet-stream",
+      "x-content-type-options": "nosniff",
     },
   });
 }
@@ -137,16 +136,11 @@ async function reportEvidence(
 ): Promise<Response> {
   let evidence;
   try {
-    evidence = await dependencies.reports.findReportEvidence(
-      dependencies.tenantId,
-      reportId,
-    );
+    evidence = await dependencies.reports.findReportEvidence(dependencies.tenantId, reportId);
   } catch {
     return internalError();
   }
-  return evidence === null
-    ? reportResourceNotFound()
-    : apiSuccess({ evidence });
+  return evidence === null ? reportResourceNotFound() : apiSuccess({ evidence });
 }
 
 function pathReportId(value: string | undefined): number | null {
@@ -156,7 +150,7 @@ function pathReportId(value: string | undefined): number | null {
 }
 
 function reportResourceNotFound(): Response {
-  return apiError(404, 'resource-not-found', 'Report archive not found');
+  return apiError(404, "resource-not-found", "Report archive not found");
 }
 
 export async function handleReportImportRequest(
@@ -172,12 +166,12 @@ export async function handleReportImportRequest(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (request.method !== 'POST') return methodNotAllowed();
+  if (request.method !== "POST") return methodNotAllowed();
   return new URL(request.url).pathname === REPORT_IMPORT_PATH
     ? importReport(request, dependencies)
     : new URL(request.url).pathname === REPORT_REPROCESS_PATH
       ? reprocessReport(request, dependencies)
-      : apiError(404, 'route-not-found', 'API route not found');
+      : apiError(404, "route-not-found", "API route not found");
 }
 
 async function importReport(
@@ -185,26 +179,18 @@ async function importReport(
   dependencies: ReportImportDependencies,
 ): Promise<Response> {
   const url = new URL(request.url);
-  const domains = url.searchParams.getAll('policyDomain');
-  if (
-    [...url.searchParams.keys()].some((key) => key !== 'policyDomain') ||
-    domains.length !== 1
-  ) {
+  const domains = url.searchParams.getAll("policyDomain");
+  if ([...url.searchParams.keys()].some((key) => key !== "policyDomain") || domains.length !== 1) {
     return invalidRequest();
   }
-  const extension = mediaTypes.get(
-    mediaTypeOf(request.headers.get('content-type')),
-  );
-  const policyDomain = normalizeDomain(domains[0] ?? '');
-  const declaredLength = declaredBodyLength(
-    request.headers.get('content-length'),
-  );
+  const extension = mediaTypes.get(mediaTypeOf(request.headers.get("content-type")));
+  const policyDomain = normalizeDomain(domains[0] ?? "");
+  const declaredLength = declaredBodyLength(request.headers.get("content-length"));
   if (
     extension === undefined ||
     policyDomain === null ||
     declaredLength === false ||
-    (typeof declaredLength === 'number' &&
-      declaredLength > dependencies.maxRawBytes) ||
+    (typeof declaredLength === "number" && declaredLength > dependencies.maxRawBytes) ||
     request.body === null
   ) {
     return invalidRequest();
@@ -221,10 +207,7 @@ async function importReport(
 
   let bytes: Uint8Array;
   try {
-    bytes = await readBounded(
-      request.body as ReadableStream<Uint8Array>,
-      dependencies.maxRawBytes,
-    );
+    bytes = await readBounded(request.body as ReadableStream<Uint8Array>, dependencies.maxRawBytes);
   } catch {
     return invalidRequest();
   }
@@ -252,7 +235,7 @@ async function importReport(
       envelopeTo,
       messageId: null,
       rawSize: bytes.byteLength,
-      ingestOrigin: 'operator-upload',
+      ingestOrigin: "operator-upload",
       keyGenerator: dependencies.keyGenerator ?? createArchiveKeyGenerator(),
       ...(dependencies.fixedLengthStreamFactory === undefined
         ? {}
@@ -271,7 +254,7 @@ async function importReport(
     receivedAt,
     rawSize: bytes.byteLength,
     sha256: archived.sha256,
-    ingestOrigin: 'operator-upload',
+    ingestOrigin: "operator-upload",
   };
   let queued = true;
   let rejectedReason: string | null = null;
@@ -279,13 +262,12 @@ async function importReport(
     await dependencies.queue.send(message);
   } catch {
     queued = false;
-    rejectedReason =
-      'The archived report could not be queued; reprocess it from the archive.';
+    rejectedReason = "The archived report could not be queued; reprocess it from the archive.";
   }
   return apiSuccess(
     {
       import: {
-        source: 'operator-upload',
+        source: "operator-upload",
         objectKey: archived.r2Key,
         detectedFormat,
         rawSize: bytes.byteLength,
@@ -303,10 +285,7 @@ async function reprocessReport(
   dependencies: ReportImportDependencies,
 ): Promise<Response> {
   const url = new URL(request.url);
-  if (
-    [...url.searchParams].length !== 0 ||
-    !isJson(request.headers.get('content-type'))
-  ) {
+  if ([...url.searchParams].length !== 0 || !isJson(request.headers.get("content-type"))) {
     return invalidRequest();
   }
   let body: unknown;
@@ -315,23 +294,19 @@ async function reprocessReport(
   } catch {
     return invalidRequest();
   }
-  if (
-    !isRecord(body) ||
-    Object.keys(body).length !== 1 ||
-    typeof body.objectKey !== 'string'
-  ) {
+  if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.objectKey !== "string") {
     return invalidRequest();
   }
   const match = archiveKeyPattern.exec(body.objectKey);
   if (match === null) return invalidRequest();
-  let archived: Awaited<ReturnType<ArchiveBucket['get']>>;
+  let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;
   try {
     archived = await dependencies.archive.get(body.objectKey);
   } catch {
     return internalError();
   }
   if (archived === null) {
-    return apiError(404, 'resource-not-found', 'Archive object not found');
+    return apiError(404, "resource-not-found", "Archive object not found");
   }
   const metadata = archived.customMetadata;
   const message = ingestMessageFromMetadata(
@@ -347,13 +322,12 @@ async function reprocessReport(
     await dependencies.queue.send(message);
   } catch {
     queued = false;
-    rejectedReason =
-      'The archived report could not be queued; retry reprocess later.';
+    rejectedReason = "The archived report could not be queued; retry reprocess later.";
   }
   return apiSuccess(
     {
       import: {
-        source: 'archive-reprocess',
+        source: "archive-reprocess",
         objectKey: body.objectKey,
         detectedFormat: message.reportTypeHint,
         rawSize: message.rawSize,
@@ -382,19 +356,16 @@ function ingestMessageFromMetadata(
   };
 }
 
-function detectReportType(
-  bytes: Uint8Array,
-  extension: ArchiveKeyInput['extension'],
-): ReportType {
+function detectReportType(bytes: Uint8Array, extension: ArchiveKeyInput["extension"]): ReportType {
   // This is a cheap upload hint. MIME and compressed containers are re-verified
   // by the queue consumer after the immutable archive write.
-  if (extension === 'eml' || extension === 'gz' || extension === 'zip') {
-    return 'unknown';
+  if (extension === "eml" || extension === "gz" || extension === "zip") {
+    return "unknown";
   }
   try {
     return disambiguateReport({ bytes }).reportType;
   } catch {
-    return 'unknown';
+    return "unknown";
   }
 }
 
@@ -410,8 +381,7 @@ async function readBounded(
       const next = await reader.read();
       if (next.done) break;
       total += next.value.byteLength;
-      if (total > maximum)
-        throw new Error('request body exceeds the ingest ceiling');
+      if (total > maximum) throw new Error("request body exceeds the ingest ceiling");
       chunks.push(new Uint8Array(next.value));
     }
   } finally {
@@ -436,10 +406,8 @@ function streamFrom(bytes: Uint8Array): ReadableStream<Uint8Array> {
 }
 
 function normalizeDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, '');
-  return normalized.length > 0 &&
-    normalized.length <= 253 &&
-    !/\s|\.\./u.test(normalized)
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
+  return normalized.length > 0 && normalized.length <= 253 && !/\s|\.\./u.test(normalized)
     ? normalized
     : null;
 }
@@ -452,27 +420,27 @@ function declaredBodyLength(value: string | null): number | undefined | false {
 }
 
 function isJson(value: string | null): boolean {
-  return mediaTypeOf(value) === 'application/json';
+  return mediaTypeOf(value) === "application/json";
 }
 
 function mediaTypeOf(value: string | null): string {
-  return value?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  return value?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function methodNotAllowed(): Response {
-  return apiError(405, 'method-not-allowed', 'Method not allowed', {
-    allow: 'POST',
+  return apiError(405, "method-not-allowed", "Method not allowed", {
+    allow: "POST",
   });
 }
 
 function invalidRequest(): Response {
-  return apiError(400, 'invalid-request', 'Request input is invalid');
+  return apiError(400, "invalid-request", "Request input is invalid");
 }
 
 function internalError(): Response {
-  return apiError(500, 'internal-error', 'Internal server error');
+  return apiError(500, "internal-error", "Internal server error");
 }

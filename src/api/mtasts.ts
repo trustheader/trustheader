@@ -1,19 +1,15 @@
-import { generateMtastsPolicyPreview } from '../assessment/checks/mtasts/generation';
-import type { MonitoredDomainStore } from '../data/domains';
-import { normalizeMonitoredDomain } from '../domains/records';
+import { generateMtastsPolicyPreview } from "../assessment/checks/mtasts/generation";
+import type { MonitoredDomainStore } from "../data/domains";
+import { normalizeMonitoredDomain } from "../domains/records";
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import {
-  DnsResolutionError,
-  type DnsResponse,
-  type Resolver,
-} from '../shared/resolver';
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+} from "../security/access";
+import { DnsResolutionError, type DnsResponse, type Resolver } from "../shared/resolver";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
-export const MTASTS_PREVIEW_PATH = '/api/v1/mta-sts/preview';
+export const MTASTS_PREVIEW_PATH = "/api/v1/mta-sts/preview";
 
 export interface MtastsPreviewDependencies {
   readonly accessEnvironment: AccessEnvironment;
@@ -37,42 +33,36 @@ export async function handleMtastsPreviewRequest(
     return apiAccessErrorResponse(error);
   }
 
-  if (request.method !== 'GET') {
-    return apiError(405, 'method-not-allowed', 'Method not allowed', {
-      allow: 'GET',
+  if (request.method !== "GET") {
+    return apiError(405, "method-not-allowed", "Method not allowed", {
+      allow: "GET",
     });
   }
   if (request.body !== null) return invalidRequest();
 
   const url = new URL(request.url);
   const parameters = [...url.searchParams.keys()];
-  const policyDomains = url.searchParams.getAll('policyDomain');
-  if (
-    parameters.some((key) => key !== 'policyDomain') ||
-    policyDomains.length !== 1
-  ) {
+  const policyDomains = url.searchParams.getAll("policyDomain");
+  if (parameters.some((key) => key !== "policyDomain") || policyDomains.length !== 1) {
     return invalidRequest();
   }
-  const policyDomain = normalizeMonitoredDomain(policyDomains[0] ?? '');
+  const policyDomain = normalizeMonitoredDomain(policyDomains[0] ?? "");
   if (policyDomain === null) return invalidRequest();
 
   const domains = dependencies.domains;
   const createResolver = dependencies.createVerificationResolver;
   if (domains === undefined || createResolver === undefined) {
-    return apiError(500, 'configuration-error', 'Internal configuration error');
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
 
   let monitored;
   try {
     monitored = await domains.find(dependencies.tenantId, policyDomain);
   } catch {
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
-  if (
-    monitored?.tenant_id !== dependencies.tenantId ||
-    monitored.domain !== policyDomain
-  ) {
-    return apiError(404, 'resource-not-found', 'Monitored domain not found');
+  if (monitored?.tenant_id !== dependencies.tenantId || monitored.domain !== policyDomain) {
+    return apiError(404, "resource-not-found", "Monitored domain not found");
   }
 
   let mxResponse: DnsResponse | undefined;
@@ -93,23 +83,19 @@ export async function handleMtastsPreviewRequest(
     if (isUnresolvableMxResponse(mxResponse)) {
       return apiError(
         422,
-        'invalid-request',
-        'MTA-STS preview is unavailable for the current MX state',
+        "invalid-request",
+        "MTA-STS preview is unavailable for the current MX state",
       );
     }
     if (mxResponse !== undefined || error instanceof DnsResolutionError) {
-      return apiError(
-        503,
-        'internal-error',
-        'MTA-STS preview is temporarily unavailable',
-      );
+      return apiError(503, "internal-error", "MTA-STS preview is temporarily unavailable");
     }
-    return apiError(500, 'internal-error', 'Internal server error');
+    return apiError(500, "internal-error", "Internal server error");
   }
 }
 
 function isUnresolvableMxResponse(response: DnsResponse | undefined): boolean {
-  if (response?.transport !== 'json') return false;
+  if (response?.transport !== "json") return false;
   return (
     response.message.Status === 3 ||
     (response.message.Status === 0 &&
@@ -118,5 +104,5 @@ function isUnresolvableMxResponse(response: DnsResponse | undefined): boolean {
 }
 
 function invalidRequest(): Response {
-  return apiError(400, 'invalid-request', 'Invalid request');
+  return apiError(400, "invalid-request", "Invalid request");
 }

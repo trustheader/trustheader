@@ -1,15 +1,15 @@
-import type { JWTPayload } from 'jose';
+import type { JWTPayload } from "jose";
 
-import type { ReportEvidenceRepository } from '../features/reports/models';
+import type { ReportEvidenceRepository } from "../features/reports/models";
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
-} from '../security/access';
-import type { IngestMessage } from '../shared/types';
-import type { ReportType } from '../shared/types';
-import { decodeArchiveMetadata, type ArchiveBucket } from '../storage/archive';
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+} from "../security/access";
+import type { IngestMessage } from "../shared/types";
+import type { ReportType } from "../shared/types";
+import { decodeArchiveMetadata, type ArchiveBucket } from "../storage/archive";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN =
   /^\/api\/v1\/reports\/([^/]+)\/authenticity-override$/u;
@@ -18,16 +18,16 @@ export interface ReportAuthenticityOverrideMutation {
   readonly tenantId: string;
   readonly reportId: number;
   readonly overrideId: string;
-  readonly decision: 'include' | 'exclude' | 'clear';
+  readonly decision: "include" | "exclude" | "clear";
   readonly reason: string;
   readonly actor: string;
   readonly at: string;
 }
 
 export type ReportAuthenticityOverrideMutationResult =
-  | { readonly status: 'not-found' | 'unavailable' | 'conflict' }
+  | { readonly status: "not-found" | "unavailable" | "conflict" }
   | {
-      readonly status: 'applied';
+      readonly status: "applied";
       readonly replayReference: {
         readonly tenantId: string;
         readonly r2Key: string;
@@ -72,19 +72,19 @@ export async function handleReportAuthenticityRequest(
   }
   const actor = accessIdentity(payload);
   const tenantId = dependencies.tenantId.trim();
-  if (actor === null || tenantId === '') return invalidRequest();
+  if (actor === null || tenantId === "") return invalidRequest();
   const url = new URL(request.url);
   const match = REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN.exec(url.pathname);
   const reportId = pathReportId(match?.[1]);
   if (
     reportId === null ||
     [...url.searchParams].length !== 0 ||
-    (request.method !== 'PUT' && request.method !== 'DELETE')
+    (request.method !== "PUT" && request.method !== "DELETE")
   ) {
-    return request.method === 'PUT' || request.method === 'DELETE'
+    return request.method === "PUT" || request.method === "DELETE"
       ? invalidRequest()
-      : apiError(405, 'method-not-allowed', 'Method not allowed', {
-          allow: 'PUT, DELETE',
+      : apiError(405, "method-not-allowed", "Method not allowed", {
+          allow: "PUT, DELETE",
         });
   }
 
@@ -108,17 +108,13 @@ export async function handleReportAuthenticityRequest(
     return internalError();
   }
   switch (result.status) {
-    case 'not-found':
-      return apiError(404, 'resource-not-found', 'Report not found');
-    case 'unavailable':
+    case "not-found":
+      return apiError(404, "resource-not-found", "Report not found");
+    case "unavailable":
       return invalidRequest();
-    case 'conflict':
-      return apiError(
-        409,
-        'invalid-request',
-        'Report disposition changed; retry the override',
-      );
-    case 'applied':
+    case "conflict":
+      return apiError(409, "invalid-request", "Report disposition changed; retry the override");
+    case "applied":
       if (result.replayReference !== null) {
         try {
           await dependencies.enqueueReplay(result.replayReference);
@@ -129,10 +125,7 @@ export async function handleReportAuthenticityRequest(
       break;
   }
   try {
-    const evidence = await dependencies.evidence.findReportEvidence(
-      tenantId,
-      reportId,
-    );
+    const evidence = await dependencies.evidence.findReportEvidence(tenantId, reportId);
     return evidence === null ? internalError() : apiSuccess({ evidence });
   } catch {
     return internalError();
@@ -142,12 +135,12 @@ export async function handleReportAuthenticityRequest(
 export function createArchivedReplayEnqueuer(options: {
   readonly archive: ArchiveBucket;
   readonly queue: { send(message: IngestMessage): Promise<unknown> };
-}): ReportAuthenticityDependencies['enqueueReplay'] {
+}): ReportAuthenticityDependencies["enqueueReplay"] {
   return async (reference): Promise<unknown> => {
     const archived = await options.archive.get(reference.r2Key);
     const metadata = decodeArchiveMetadata(archived?.customMetadata);
     if (archived === null || metadata === null) {
-      throw new Error('Archived replay metadata is unavailable.');
+      throw new Error("Archived replay metadata is unavailable.");
     }
     return options.queue.send({
       tenantId: reference.tenantId,
@@ -159,23 +152,18 @@ export function createArchivedReplayEnqueuer(options: {
 }
 
 async function decisionFromRequest(request: Request): Promise<{
-  decision: 'include' | 'exclude' | 'clear';
+  decision: "include" | "exclude" | "clear";
   reason: string;
 } | null> {
-  if (request.method === 'DELETE') {
+  if (request.method === "DELETE") {
     return request.body === null
       ? {
-          decision: 'clear',
-          reason: 'Operator cleared the active authenticity override.',
+          decision: "clear",
+          reason: "Operator cleared the active authenticity override.",
         }
       : null;
   }
-  if (
-    request.headers
-      .get('content-type')
-      ?.toLowerCase()
-      .startsWith('application/json') !== true
-  ) {
+  if (request.headers.get("content-type")?.toLowerCase().startsWith("application/json") !== true) {
     return null;
   }
   let body: unknown;
@@ -186,17 +174,17 @@ async function decisionFromRequest(request: Request): Promise<{
   }
   if (
     body === null ||
-    typeof body !== 'object' ||
+    typeof body !== "object" ||
     Array.isArray(body) ||
-    Object.keys(body).sort().join(',') !== 'decision,reason'
+    Object.keys(body).sort().join(",") !== "decision,reason"
   ) {
     return null;
   }
   const record = body as Record<string, unknown>;
-  const reason = typeof record.reason === 'string' ? record.reason.trim() : '';
+  const reason = typeof record.reason === "string" ? record.reason.trim() : "";
   if (
-    (record.decision !== 'include' && record.decision !== 'exclude') ||
-    reason === '' ||
+    (record.decision !== "include" && record.decision !== "exclude") ||
+    reason === "" ||
     reason.length > 1000
   ) {
     return null;
@@ -205,9 +193,9 @@ async function decisionFromRequest(request: Request): Promise<{
 }
 
 function accessIdentity(payload: JWTPayload): string | null {
-  for (const key of ['email', 'common_name', 'sub']) {
+  for (const key of ["email", "common_name", "sub"]) {
     const value = payload[key];
-    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
   }
   return null;
 }
@@ -219,9 +207,9 @@ function pathReportId(value: string | undefined): number | null {
 }
 
 function invalidRequest(): Response {
-  return apiError(400, 'invalid-request', 'Request is invalid');
+  return apiError(400, "invalid-request", "Request is invalid");
 }
 
 function internalError(): Response {
-  return apiError(500, 'internal-error', 'Internal server error');
+  return apiError(500, "internal-error", "Internal server error");
 }

@@ -7,8 +7,8 @@ import {
   type FindingExportRow,
   type ReportExportRow,
   type SourceExportRow,
-} from '../../api/export';
-import { assertTenantScopedSql, type TenantDatabase } from '../../data/tenant';
+} from "../../api/export";
+import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 1_000;
@@ -51,17 +51,15 @@ export function createD1ExportRepository(
         const scopedTenantId = requiredTenantId(tenantId);
         validateQuery(query);
         const rows =
-          query.resource === 'reports'
+          query.resource === "reports"
             ? streamReports(database, scopedTenantId, query, pageSize)
-            : query.resource === 'sources'
+            : query.resource === "sources"
               ? streamSources(database, scopedTenantId, query, pageSize)
               : streamFindings(database, scopedTenantId, query, pageSize);
         return Promise.resolve(rows);
       } catch (error) {
         return Promise.reject(
-          error instanceof Error
-            ? error
-            : new Error('Export repository validation failed'),
+          error instanceof Error ? error : new Error("Export repository validation failed"),
         );
       }
     },
@@ -71,7 +69,7 @@ export function createD1ExportRepository(
 async function* streamReports(
   database: TenantDatabase,
   tenantId: string,
-  query: Extract<ExportQuery, { readonly resource: 'reports' }>,
+  query: Extract<ExportQuery, { readonly resource: "reports" }>,
   pageSize: number,
 ): AsyncGenerator<ReportExportRow> {
   const bounds = timeBounds(query.from, query.to);
@@ -79,12 +77,12 @@ async function* streamReports(
   let emitted = 0;
 
   while (emitted < query.limit) {
-    const clauses = ['r.tenant_id = ?'];
+    const clauses = ["r.tenant_id = ?"];
     const values: unknown[] = [];
-    appendValueFilter(clauses, values, 'r.policy_domain', query.policyDomain);
-    appendTimeFilters(clauses, values, 'r.received_at', bounds);
+    appendValueFilter(clauses, values, "r.policy_domain", query.policyDomain);
+    appendTimeFilters(clauses, values, "r.received_at", bounds);
     if (cursor !== undefined) {
-      clauses.push('(r.received_at < ? OR (r.received_at = ? AND r.id < ?))');
+      clauses.push("(r.received_at < ? OR (r.received_at = ? AND r.id < ?))");
       values.push(cursor.receivedAt, cursor.receivedAt, cursor.id);
     }
     const requested = Math.min(pageSize, query.limit - emitted);
@@ -98,7 +96,7 @@ async function* streamReports(
           r.external_report_id, r.policy_domain, r.period_start, r.period_end,
           r.r2_key, r.schema_generation, r.received_at, r.record_count
         FROM report r
-        WHERE ${clauses.join(' AND ')}
+        WHERE ${clauses.join(" AND ")}
         ORDER BY r.received_at DESC, r.id DESC
         LIMIT ?
       `,
@@ -120,7 +118,7 @@ async function* streamReports(
 async function* streamSources(
   database: TenantDatabase,
   tenantId: string,
-  query: Extract<ExportQuery, { readonly resource: 'sources' }>,
+  query: Extract<ExportQuery, { readonly resource: "sources" }>,
   pageSize: number,
 ): AsyncGenerator<SourceExportRow> {
   const bounds = timeBounds(query.from, query.to);
@@ -128,40 +126,35 @@ async function* streamSources(
   let emitted = 0;
 
   while (emitted < query.limit) {
-    const clauses = ['s.tenant_id = ?'];
+    const clauses = ["s.tenant_id = ?"];
     const values: unknown[] = [];
     if (
       query.policyDomain !== undefined ||
       bounds.lower !== undefined ||
       bounds.upper !== undefined
     ) {
-      const observationClauses = ['d.tenant_id = ?', 'd.source_ip = s.ip'];
+      const observationClauses = ["d.tenant_id = ?", "d.source_ip = s.ip"];
       const observationValues: unknown[] = [tenantId];
       appendValueFilter(
         observationClauses,
         observationValues,
-        'r.policy_domain',
+        "r.policy_domain",
         query.policyDomain,
       );
-      appendTimeFilters(
-        observationClauses,
-        observationValues,
-        'r.received_at',
-        bounds,
-      );
+      appendTimeFilters(observationClauses, observationValues, "r.received_at", bounds);
       clauses.push(`
         EXISTS (
           SELECT 1
           FROM dmarc_row d
           INNER JOIN report r
             ON r.tenant_id = d.tenant_id AND r.id = d.report_id
-          WHERE ${observationClauses.join(' AND ')}
+          WHERE ${observationClauses.join(" AND ")}
         )
       `);
       values.push(...observationValues);
     }
     if (cursor !== undefined) {
-      clauses.push('(s.last_seen < ? OR (s.last_seen = ? AND s.ip > ?))');
+      clauses.push("(s.last_seen < ? OR (s.last_seen = ? AND s.ip > ?))");
       values.push(cursor.lastSeen, cursor.lastSeen, cursor.ip);
     }
     const requested = Math.min(pageSize, query.limit - emitted);
@@ -174,7 +167,7 @@ async function* streamSources(
           s.tenant_id, s.ip, s.ptr, s.fcrdns_ok, s.asn, s.as_org,
           s.provider_key, s.classification, s.first_seen, s.last_seen
         FROM source s
-        WHERE ${clauses.join(' AND ')}
+        WHERE ${clauses.join(" AND ")}
         ORDER BY s.last_seen DESC, s.ip ASC
         LIMIT ?
       `,
@@ -196,7 +189,7 @@ async function* streamSources(
 async function* streamFindings(
   database: TenantDatabase,
   tenantId: string,
-  query: Extract<ExportQuery, { readonly resource: 'findings' }>,
+  query: Extract<ExportQuery, { readonly resource: "findings" }>,
   pageSize: number,
 ): AsyncGenerator<FindingExportRow> {
   const bounds = timeBounds(query.from, query.to);
@@ -204,12 +197,12 @@ async function* streamFindings(
   let emitted = 0;
 
   while (emitted < query.limit) {
-    const clauses = ['f.tenant_id = ?'];
+    const clauses = ["f.tenant_id = ?"];
     const values: unknown[] = [];
-    appendValueFilter(clauses, values, 'a.domain', query.policyDomain);
-    appendTimeFilters(clauses, values, 'a.started_at', bounds);
-    appendValueFilter(clauses, values, 'f.status', query.status);
-    appendValueFilter(clauses, values, 'f.severity', query.severity);
+    appendValueFilter(clauses, values, "a.domain", query.policyDomain);
+    appendTimeFilters(clauses, values, "a.started_at", bounds);
+    appendValueFilter(clauses, values, "f.status", query.status);
+    appendValueFilter(clauses, values, "f.severity", query.severity);
     if (cursor !== undefined) {
       clauses.push(`(
         a.started_at < ?
@@ -239,7 +232,7 @@ async function* streamFindings(
         FROM assessment_finding f
         INNER JOIN assessment_run a
           ON a.tenant_id = f.tenant_id AND a.id = f.assessment_run_id
-        WHERE ${clauses.join(' AND ')}
+        WHERE ${clauses.join(" AND ")}
         ORDER BY a.started_at DESC, a.id DESC, f.rowid ASC
         LIMIT ?
       `,
@@ -294,7 +287,7 @@ function appendTimeFilters(
     values.push(bounds.lower);
   }
   if (bounds.upper !== undefined) {
-    clauses.push(`${column} ${bounds.upper.exclusive ? '<' : '<='} ?`);
+    clauses.push(`${column} ${bounds.upper.exclusive ? "<" : "<="} ?`);
     values.push(bounds.upper.value);
   }
 }
@@ -307,9 +300,7 @@ function timeBounds(from?: string, to?: string): TimeBounds {
 }
 
 function lowerTimeBound(value: string): string {
-  return datePattern.test(value)
-    ? `${value}T00:00:00.000Z`
-    : canonicalInstant(value);
+  return datePattern.test(value) ? `${value}T00:00:00.000Z` : canonicalInstant(value);
 }
 
 function upperTimeBound(value: string): {
@@ -326,19 +317,19 @@ function upperTimeBound(value: string): {
 
 function canonicalInstant(value: string): string {
   const milliseconds = Date.parse(value);
-  if (!Number.isFinite(milliseconds)) throw new Error('Export time is invalid');
+  if (!Number.isFinite(milliseconds)) throw new Error("Export time is invalid");
   return new Date(milliseconds).toISOString();
 }
 
 function requiredTenantId(value: string): string {
   const tenantId = value.trim();
-  if (tenantId.length === 0) throw new Error('tenantId is required');
+  if (tenantId.length === 0) throw new Error("tenantId is required");
   return tenantId;
 }
 
 function requiredPageSize(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PAGE_SIZE) {
-    throw new Error('Export page size is invalid');
+    throw new Error("Export page size is invalid");
   }
   return value;
 }
@@ -351,7 +342,7 @@ function validateQuery(query: ExportQuery): void {
     query.limit < 1 ||
     query.limit > MAX_EXPORT_LIMIT
   ) {
-    throw new Error('Export query or limit is invalid');
+    throw new Error("Export query or limit is invalid");
   }
 }
 
@@ -361,17 +352,17 @@ function reportFromD1(value: unknown, tenantId: string): ReportExportRow {
     !isPositiveInteger(row.id) ||
     !isReportType(row.report_type) ||
     !isNullableString(row.reporter_org) ||
-    typeof row.reporter_email !== 'string' ||
-    typeof row.external_report_id !== 'string' ||
-    typeof row.policy_domain !== 'string' ||
+    typeof row.reporter_email !== "string" ||
+    typeof row.external_report_id !== "string" ||
+    typeof row.policy_domain !== "string" ||
     !isNonNegativeInteger(row.period_start) ||
     !isNonNegativeInteger(row.period_end) ||
-    typeof row.r2_key !== 'string' ||
+    typeof row.r2_key !== "string" ||
     !isSchemaGeneration(row.schema_generation) ||
-    typeof row.received_at !== 'string' ||
+    typeof row.received_at !== "string" ||
     !isNonNegativeInteger(row.record_count)
   ) {
-    throw new Error('Export query returned an invalid report row');
+    throw new Error("Export query returned an invalid report row");
   }
   return {
     id: row.id,
@@ -392,17 +383,17 @@ function reportFromD1(value: unknown, tenantId: string): ReportExportRow {
 function sourceFromD1(value: unknown, tenantId: string): SourceExportRow {
   const row = tenantRecord(value, tenantId);
   if (
-    typeof row.ip !== 'string' ||
+    typeof row.ip !== "string" ||
     !isNullableString(row.ptr) ||
     !isNullableFlag(row.fcrdns_ok) ||
     !isNullableInteger(row.asn) ||
     !isNullableString(row.as_org) ||
     !isNullableString(row.provider_key) ||
     !isNullableString(row.classification) ||
-    typeof row.first_seen !== 'string' ||
-    typeof row.last_seen !== 'string'
+    typeof row.first_seen !== "string" ||
+    typeof row.last_seen !== "string"
   ) {
-    throw new Error('Export query returned an invalid source row');
+    throw new Error("Export query returned an invalid source row");
   }
   return {
     ip: row.ip,
@@ -424,16 +415,16 @@ function findingFromD1(
   const row = tenantRecord(value, tenantId);
   if (
     !isPositiveInteger(row.assessment_run_id) ||
-    typeof row.check_id !== 'string' ||
+    typeof row.check_id !== "string" ||
     !isFindingStatus(row.status) ||
     !isFindingSeverity(row.severity) ||
     !isNullableString(row.observed) ||
     !isNullableString(row.expected) ||
     !isNullableString(row.detail) ||
-    typeof row.assessment_started_at !== 'string' ||
+    typeof row.assessment_started_at !== "string" ||
     !isPositiveInteger(row.export_cursor)
   ) {
-    throw new Error('Export query returned an invalid finding row');
+    throw new Error("Export query returned an invalid finding row");
   }
   return {
     row: {
@@ -453,58 +444,51 @@ function findingFromD1(
   };
 }
 
-function tenantRecord(
-  value: unknown,
-  tenantId: string,
-): Record<string, unknown> {
+function tenantRecord(value: unknown, tenantId: string): Record<string, unknown> {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
-    throw new Error('Export query crossed its tenant boundary');
+    throw new Error("Export query crossed its tenant boundary");
   }
   return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isReportType(value: unknown): value is ReportExportRow['report_type'] {
+function isReportType(value: unknown): value is ReportExportRow["report_type"] {
   return (
-    value === 'dmarc-aggregate' ||
-    value === 'dmarc-failure' ||
-    value === 'tlsrpt' ||
-    value === 'unknown'
+    value === "dmarc-aggregate" ||
+    value === "dmarc-failure" ||
+    value === "tlsrpt" ||
+    value === "unknown"
   );
 }
 
-function isSchemaGeneration(
-  value: unknown,
-): value is ReportExportRow['schema_generation'] {
-  return value === 'rfc7489' || value === 'rfc9990' || value === 'rfc8460';
+function isSchemaGeneration(value: unknown): value is ReportExportRow["schema_generation"] {
+  return value === "rfc7489" || value === "rfc9990" || value === "rfc8460";
 }
 
-function isFindingStatus(value: unknown): value is FindingExportRow['status'] {
+function isFindingStatus(value: unknown): value is FindingExportRow["status"] {
   return (
-    value === 'pass' ||
-    value === 'fail' ||
-    value === 'warn' ||
-    value === 'info' ||
-    value === 'skipped' ||
-    value === 'error'
+    value === "pass" ||
+    value === "fail" ||
+    value === "warn" ||
+    value === "info" ||
+    value === "skipped" ||
+    value === "error"
   );
 }
 
-function isFindingSeverity(
-  value: unknown,
-): value is FindingExportRow['severity'] {
-  return value === 'critical' || value === 'warn' || value === 'info';
+function isFindingSeverity(value: unknown): value is FindingExportRow["severity"] {
+  return value === "critical" || value === "warn" || value === "info";
 }
 
 function isPositiveInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && typeof value === 'number' && value > 0;
+  return Number.isSafeInteger(value) && typeof value === "number" && value > 0;
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && typeof value === 'number' && value >= 0;
+  return Number.isSafeInteger(value) && typeof value === "number" && value >= 0;
 }
 
 function isNullableInteger(value: unknown): value is number | null {
@@ -512,7 +496,7 @@ function isNullableInteger(value: unknown): value is number | null {
 }
 
 function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === 'string';
+  return value === null || typeof value === "string";
 }
 
 function isNullableFlag(value: unknown): value is 0 | 1 | null {

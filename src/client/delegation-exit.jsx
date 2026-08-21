@@ -1,41 +1,40 @@
-import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { useState } from "react";
+import { Download } from "lucide-react";
 
-import { Button, ErrorState, Panel, StatusPill } from './design-system.jsx';
+import { Button, ErrorState, Panel, StatusPill } from "./design-system.jsx";
 
-const DOWNLOAD_CONTENT_TYPE = 'application/json;charset=utf-8';
+const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 
 const recordLabels = {
-  dmarc: 'DMARC',
-  'mta-sts': 'MTA-STS',
-  'tls-rpt': 'TLS-RPT',
+  dmarc: "DMARC",
+  "mta-sts": "MTA-STS",
+  "tls-rpt": "TLS-RPT",
 };
 
 const changeHistoryLabels = {
-  dmarc: 'DMARC',
-  'mta-sts-policy': 'MTA-STS policy',
-  'tls-rpt': 'TLS-RPT',
+  dmarc: "DMARC",
+  "mta-sts-policy": "MTA-STS policy",
+  "tls-rpt": "TLS-RPT",
 };
 
 const procedureLabels = {
-  'download-exit-bundle': 'Download and retain the exit bundle',
-  'prepare-direct-mta-sts-endpoint':
-    'Prepare the direct MTA-STS policy endpoint',
-  'publish-direct-records': 'Publish the direct DNS records',
-  'verify-direct-control': 'Verify direct DNS and policy control',
-  'remove-delegation': 'Remove the prior delegation',
+  "download-exit-bundle": "Download and retain the exit bundle",
+  "prepare-direct-mta-sts-endpoint": "Prepare the direct MTA-STS policy endpoint",
+  "publish-direct-records": "Publish the direct DNS records",
+  "verify-direct-control": "Verify direct DNS and policy control",
+  "remove-delegation": "Remove the prior delegation",
 };
 
-const requiredRecordKinds = ['dmarc', 'mta-sts', 'tls-rpt'];
+const requiredRecordKinds = ["dmarc", "mta-sts", "tls-rpt"];
 const requiredProcedureActions = [
-  'download-exit-bundle',
-  'prepare-direct-mta-sts-endpoint',
-  'publish-direct-records',
-  'verify-direct-control',
-  'remove-delegation',
+  "download-exit-bundle",
+  "prepare-direct-mta-sts-endpoint",
+  "publish-direct-records",
+  "verify-direct-control",
+  "remove-delegation",
 ];
-const changeHistoryKinds = ['dmarc', 'mta-sts-policy', 'tls-rpt'];
-const changeHistoryActions = ['published', 'updated', 'withdrawn'];
+const changeHistoryKinds = ["dmarc", "mta-sts-policy", "tls-rpt"];
+const changeHistoryActions = ["published", "updated", "withdrawn"];
 
 /**
  * Keep the export lossless: the producer owns the bundle shape and this
@@ -56,11 +55,11 @@ export function downloadDelegationExitBundle(bundle, environment = globalThis) {
   const BlobConstructor = environment.Blob ?? globalThis.Blob;
   if (
     !document?.body ||
-    typeof document.createElement !== 'function' ||
-    typeof url?.createObjectURL !== 'function' ||
-    typeof BlobConstructor !== 'function'
+    typeof document.createElement !== "function" ||
+    typeof url?.createObjectURL !== "function" ||
+    typeof BlobConstructor !== "function"
   ) {
-    throw new Error('The exit bundle download is unavailable in this browser.');
+    throw new Error("The exit bundle download is unavailable in this browser.");
   }
 
   const filename = `${safeFilenamePart(bundle.domain)}-delegation-exit.json`;
@@ -72,29 +71,26 @@ export function downloadDelegationExitBundle(bundle, environment = globalThis) {
   let inserted = false;
 
   try {
-    link = document.createElement('a');
+    link = document.createElement("a");
     link.href = objectUrl;
     link.download = filename;
-    link.setAttribute?.('aria-label', `Download ${filename}`);
-    if (link.style !== undefined) link.style.display = 'none';
+    link.setAttribute?.("aria-label", `Download ${filename}`);
+    if (link.style !== undefined) link.style.display = "none";
     document.body.appendChild(link);
     inserted = true;
     link.click();
   } finally {
     const cleanup = () => {
-      if (link !== null && typeof link.remove === 'function') {
+      if (link !== null && typeof link.remove === "function") {
         link.remove();
-      } else if (
-        link !== null &&
-        typeof document.body.removeChild === 'function'
-      ) {
+      } else if (link !== null && typeof document.body.removeChild === "function") {
         document.body.removeChild(link);
       }
-      if (typeof url.revokeObjectURL === 'function') {
+      if (typeof url.revokeObjectURL === "function") {
         url.revokeObjectURL(objectUrl);
       }
     };
-    if (inserted && typeof environment.setTimeout === 'function') {
+    if (inserted && typeof environment.setTimeout === "function") {
       environment.setTimeout(cleanup, 0);
     } else {
       cleanup();
@@ -103,44 +99,38 @@ export function downloadDelegationExitBundle(bundle, environment = globalThis) {
 }
 
 export function isDelegationExitBundle(value) {
-  if (value === null || typeof value !== 'object') return false;
+  if (value === null || typeof value !== "object") return false;
   const bundle = value;
   const policy = bundle.retainedData?.mtaStsPolicy;
-  const domain = typeof bundle.domain === 'string' ? bundle.domain.trim() : '';
+  const domain = typeof bundle.domain === "string" ? bundle.domain.trim() : "";
   return (
-    domain !== '' &&
+    domain !== "" &&
     Array.isArray(bundle.directRecords) &&
     bundle.directRecords.length === requiredRecordKinds.length &&
     bundle.directRecords.every(isDirectRecord) &&
     requiredRecordKinds.every(
-      (kind) =>
-        bundle.directRecords.filter((record) => record.kind === kind).length ===
-        1,
+      (kind) => bundle.directRecords.filter((record) => record.kind === kind).length === 1,
     ) &&
-    bundle.directRecords.every((record) =>
-      isExpectedDirectRecord(record, domain),
-    ) &&
+    bundle.directRecords.every((record) => isExpectedDirectRecord(record, domain)) &&
     policy !== null &&
-    typeof policy === 'object' &&
-    typeof policy.id === 'string' &&
+    typeof policy === "object" &&
+    typeof policy.id === "string" &&
     /^[A-Za-z0-9]{1,32}$/u.test(policy.id) &&
-    ['enforce', 'testing', 'none'].includes(policy.mode) &&
+    ["enforce", "testing", "none"].includes(policy.mode) &&
     Number.isSafeInteger(policy.maxAgeSeconds) &&
     policy.maxAgeSeconds >= 0 &&
     policy.maxAgeSeconds <= 31_557_600 &&
     Array.isArray(policy.mxPatterns) &&
-    (policy.mode === 'none' || policy.mxPatterns.length > 0) &&
-    policy.mxPatterns.every(
-      (pattern) => typeof pattern === 'string' && pattern.trim() !== '',
-    ) &&
+    (policy.mode === "none" || policy.mxPatterns.length > 0) &&
+    policy.mxPatterns.every((pattern) => typeof pattern === "string" && pattern.trim() !== "") &&
     isTimestamp(policy.publishedAt) &&
     policy.policyUrl === `https://mta-sts.${domain}/.well-known/mta-sts.txt` &&
-    typeof policy.policyBody === 'string' &&
-    policy.policyBody.trim() !== '' &&
+    typeof policy.policyBody === "string" &&
+    policy.policyBody.trim() !== "" &&
     policy.policyIdRecord !== null &&
-    typeof policy.policyIdRecord === 'object' &&
+    typeof policy.policyIdRecord === "object" &&
     isDirectRecord(policy.policyIdRecord) &&
-    policy.policyIdRecord.kind === 'mta-sts' &&
+    policy.policyIdRecord.kind === "mta-sts" &&
     policy.policyIdRecord.name === `_mta-sts.${domain}` &&
     policy.policyIdRecord.value === `v=STSv1; id=${policy.id}` &&
     policy.certificateHostname === `mta-sts.${domain}` &&
@@ -155,23 +145,20 @@ export function isDelegationExitBundle(value) {
         step.order === index + 1 &&
         step.action === requiredProcedureActions[index],
     ) &&
-    bundle.navigation?.id === 'delegation-exit' &&
-    bundle.navigation.label === 'Exit and portability' &&
+    bundle.navigation?.id === "delegation-exit" &&
+    bundle.navigation.label === "Exit and portability" &&
     bundle.navigation.route === `/domains/${domain}/exit` &&
-    typeof bundle.navigation.summary === 'string' &&
-    bundle.navigation.summary.trim() !== '' &&
+    typeof bundle.navigation.summary === "string" &&
+    bundle.navigation.summary.trim() !== "" &&
     bundle.requiresPlatformCooperation === false
   );
 }
 
-export function DelegationExitPage({
-  bundle = null,
-  onDownload = downloadDelegationExitBundle,
-}) {
+export function DelegationExitPage({ bundle = null, onDownload = downloadDelegationExitBundle }) {
   const [downloadState, setDownloadState] = useState({
-    tone: 'info',
+    tone: "info",
     message:
-      'The complete exit bundle is ready. Save it outside this service before changing DNS or hosting.',
+      "The complete exit bundle is ready. Save it outside this service before changing DNS or hosting.",
   });
 
   if (!isDelegationExitBundle(bundle)) {
@@ -179,8 +166,8 @@ export function DelegationExitPage({
       <div data-screen="delegation-exit">
         <ErrorState title="Exit bundle is unavailable">
           <p>
-            The complete portability export could not be loaded. No partial or
-            synthetic export is available to download.
+            The complete portability export could not be loaded. No partial or synthetic export is
+            available to download.
           </p>
         </ErrorState>
       </div>
@@ -193,17 +180,15 @@ export function DelegationExitPage({
     try {
       onDownload(bundle);
       setDownloadState({
-        tone: 'success',
+        tone: "success",
         message:
-          'Exit bundle downloaded. Retain it outside this service before starting the no-cooperation exit procedure.',
+          "Exit bundle downloaded. Retain it outside this service before starting the no-cooperation exit procedure.",
       });
     } catch (error) {
       setDownloadState({
-        tone: 'error',
+        tone: "error",
         message:
-          error instanceof Error
-            ? error.message
-            : 'The exit bundle could not be downloaded.',
+          error instanceof Error ? error.message : "The exit bundle could not be downloaded.",
       });
     }
   }
@@ -215,8 +200,8 @@ export function DelegationExitPage({
           <p className="eyebrow">Portability</p>
           <h1>Exit and portability</h1>
           <p>
-            Download the complete direct-record, MTA-STS policy, TLS-RPT, and
-            change-history bundle for {bundle.domain}.
+            Download the complete direct-record, MTA-STS policy, TLS-RPT, and change-history bundle
+            for {bundle.domain}.
           </p>
         </div>
         <Button
@@ -243,30 +228,24 @@ export function DelegationExitPage({
       <Panel>
         <StatusPill tone="success">No provider cooperation required</StatusPill>
         <p>
-          This is a self-contained export. No provider cooperation is required
-          beyond downloading and retaining it; the operator controls the
-          replacement host and customer-owned DNS zone.
+          This is a self-contained export. No provider cooperation is required beyond downloading
+          and retaining it; the operator controls the replacement host and customer-owned DNS zone.
         </p>
         <p>
-          The JSON file contains the exact direct records, the complete MTA-STS
-          HTTPS configuration, retained change history, and the ordered exit
-          procedure. Downloading it changes nothing.
+          The JSON file contains the exact direct records, the complete MTA-STS HTTPS configuration,
+          retained change history, and the ordered exit procedure. Downloading it changes nothing.
         </p>
       </Panel>
 
       <div className="page-section-heading">
         <h2 id="delegation-exit-records-heading">Direct records</h2>
         <p>
-          Publish these three TXT records exactly as exported after the direct
-          MTA-STS endpoint is ready.
+          Publish these three TXT records exactly as exported after the direct MTA-STS endpoint is
+          ready.
         </p>
       </div>
       <Panel variant="flush" aria-labelledby="delegation-exit-records-heading">
-        <div
-          className="table-scroll"
-          tabIndex={0}
-          aria-label="Scrollable direct DNS records table"
-        >
+        <div className="table-scroll" tabIndex={0} aria-label="Scrollable direct DNS records table">
           <table>
             <caption>Complete direct mail-security records</caption>
             <thead>
@@ -280,9 +259,7 @@ export function DelegationExitPage({
             <tbody>
               {bundle.directRecords.map((record) => (
                 <tr key={`${record.kind}:${record.name}`}>
-                  <th scope="row">
-                    {recordLabels[record.kind] ?? record.kind}
-                  </th>
+                  <th scope="row">{recordLabels[record.kind] ?? record.kind}</th>
                   <td>
                     <code>{record.name}</code>
                   </td>
@@ -300,8 +277,8 @@ export function DelegationExitPage({
       <div className="page-section-heading">
         <h2 id="delegation-exit-mta-sts-heading">MTA-STS replacement</h2>
         <p>
-          Serve the retained policy body at the literal URL and use a publicly
-          trusted certificate for the literal hostname.
+          Serve the retained policy body at the literal URL and use a publicly trusted certificate
+          for the literal hostname.
         </p>
       </div>
       <Panel aria-labelledby="delegation-exit-mta-sts-heading">
@@ -373,10 +350,7 @@ export function DelegationExitPage({
 
       <div className="page-section-heading">
         <h2 id="delegation-exit-history-heading">Change history</h2>
-        <p>
-          Retain this append-only history with the successor service or
-          operational records.
-        </p>
+        <p>Retain this append-only history with the successor service or operational records.</p>
       </div>
       <Panel variant="flush" aria-labelledby="delegation-exit-history-heading">
         {bundle.retainedData.changeHistory.length === 0 ? (
@@ -399,9 +373,7 @@ export function DelegationExitPage({
               </thead>
               <tbody>
                 {bundle.retainedData.changeHistory.map((entry, index) => (
-                  <tr
-                    key={`${entry.at}:${entry.kind}:${entry.action}:${index}`}
-                  >
+                  <tr key={`${entry.at}:${entry.kind}:${entry.action}:${index}`}>
                     <th scope="row">{entry.at}</th>
                     <td>{changeHistoryLabels[entry.kind] ?? entry.kind}</td>
                     <td>{entry.action}</td>
@@ -415,12 +387,10 @@ export function DelegationExitPage({
       </Panel>
 
       <div className="page-section-heading">
-        <h2 id="delegation-exit-procedure-heading">
-          No-cooperation exit procedure
-        </h2>
+        <h2 id="delegation-exit-procedure-heading">No-cooperation exit procedure</h2>
         <p>
-          Complete these steps in order. Stop before publishing DNS if the
-          direct policy endpoint or certificate is not ready.
+          Complete these steps in order. Stop before publishing DNS if the direct policy endpoint or
+          certificate is not ready.
         </p>
       </div>
       <Panel aria-labelledby="delegation-exit-procedure-heading">
@@ -447,21 +417,21 @@ export default DelegationExitPage;
 function isDirectRecord(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    typeof value === "object" &&
     requiredRecordKinds.includes(value.kind) &&
-    typeof value.name === 'string' &&
-    value.name.trim() !== '' &&
-    value.type === 'TXT' &&
-    typeof value.value === 'string' &&
-    value.value.trim() !== ''
+    typeof value.name === "string" &&
+    value.name.trim() !== "" &&
+    value.type === "TXT" &&
+    typeof value.value === "string" &&
+    value.value.trim() !== ""
   );
 }
 
 function isExpectedDirectRecord(record, domain) {
   const names = {
     dmarc: `_dmarc.${domain}`,
-    'mta-sts': `_mta-sts.${domain}`,
-    'tls-rpt': `_smtp._tls.${domain}`,
+    "mta-sts": `_mta-sts.${domain}`,
+    "tls-rpt": `_smtp._tls.${domain}`,
   };
   return record.name === names[record.kind];
 }
@@ -469,34 +439,34 @@ function isExpectedDirectRecord(record, domain) {
 function isProcedureStep(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    typeof value === "object" &&
     Number.isInteger(value.order) &&
     requiredProcedureActions.includes(value.action) &&
-    typeof value.detail === 'string' &&
-    value.detail.trim() !== ''
+    typeof value.detail === "string" &&
+    value.detail.trim() !== ""
   );
 }
 
 function isChangeHistoryEntry(value) {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    typeof value === "object" &&
     isTimestamp(value.at) &&
     changeHistoryKinds.includes(value.kind) &&
     changeHistoryActions.includes(value.action) &&
-    typeof value.summary === 'string' &&
-    value.summary.trim() !== ''
+    typeof value.summary === "string" &&
+    value.summary.trim() !== ""
   );
 }
 
 function isTimestamp(value) {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 
 function safeFilenamePart(value) {
   const normalized = String(value)
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9.-]+/gu, '-');
-  return normalized.replace(/^-+|-+$/gu, '') || 'domain';
+    .replace(/[^a-z0-9.-]+/gu, "-");
+  return normalized.replace(/^-+|-+$/gu, "") || "domain";
 }

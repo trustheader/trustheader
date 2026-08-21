@@ -1,26 +1,23 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import type {
-  ApiAssessmentRepository,
-  ApiAssessmentRun,
-} from '../../../src/api/repository';
-import type { TenantDatabase } from '../../../src/data/tenant';
-import { createAssessmentFeatureRepository } from '../../../src/features/assessments/repository';
+import type { ApiAssessmentRepository, ApiAssessmentRun } from "../../../src/api/repository";
+import type { TenantDatabase } from "../../../src/data/tenant";
+import { createAssessmentFeatureRepository } from "../../../src/features/assessments/repository";
 
-const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
 interface CapturedQuery {
   readonly sql: string;
   readonly bindings: readonly unknown[];
 }
 
-describe('assessment feature repository', () => {
-  it('requires and binds the tenant first for every assessment data surface', async () => {
+describe("assessment feature repository", () => {
+  it("requires and binds the tenant first for every assessment data surface", async () => {
     const sourceCalls: unknown[][] = [];
     const captures: CapturedQuery[] = [];
     const repository = createAssessmentFeatureRepository(
@@ -28,40 +25,40 @@ describe('assessment feature repository', () => {
       database(captures),
     );
 
-    await repository.listAssessmentRuns('tenant-a', {
-      policyDomain: 'example.invalid',
+    await repository.listAssessmentRuns("tenant-a", {
+      policyDomain: "example.invalid",
       limit: 10,
     });
-    await repository.findAssessmentRun('tenant-a', 91);
-    await repository.listSelectorPassRateBuckets('tenant-a', {
-      policyDomain: 'Example.Invalid',
+    await repository.findAssessmentRun("tenant-a", 91);
+    await repository.listSelectorPassRateBuckets("tenant-a", {
+      policyDomain: "Example.Invalid",
       startEpoch: 1_786_579_200,
       endEpoch: 1_787_184_000,
     });
-    await repository.listComplianceTrendRows('tenant-a', {
-      policyDomain: 'Example.Invalid',
+    await repository.listComplianceTrendRows("tenant-a", {
+      policyDomain: "Example.Invalid",
       startEpoch: 1_786_579_200,
       endEpoch: 1_787_184_000,
     });
 
     expect(sourceCalls).toEqual([
-      ['list', 'tenant-a', 'example.invalid', 10],
-      ['find', 'tenant-a', 91],
+      ["list", "tenant-a", "example.invalid", 10],
+      ["find", "tenant-a", 91],
     ]);
     expect(captures).toHaveLength(2);
     for (const capture of captures) {
       expect(capture.sql).toMatch(/WHERE\s+\w+\.tenant_id\s*=\s*\?/iu);
-      expect(capture.sql).not.toContain('tenant-a');
+      expect(capture.sql).not.toContain("tenant-a");
       expect(capture.bindings).toEqual([
-        'tenant-a',
-        'example.invalid',
+        "tenant-a",
+        "example.invalid",
         1_786_579_200,
         1_787_184_000,
       ]);
     }
   });
 
-  it('rejects an empty tenant before calling storage', async () => {
+  it("rejects an empty tenant before calling storage", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createAssessmentFeatureRepository(
       assessmentRepository([]),
@@ -69,16 +66,16 @@ describe('assessment feature repository', () => {
     );
 
     await expect(
-      repository.listComplianceTrendRows('  ', {
-        policyDomain: 'example.invalid',
+      repository.listComplianceTrendRows("  ", {
+        policyDomain: "example.invalid",
         startEpoch: 1,
         endEpoch: 2,
       }),
-    ).rejects.toThrow('tenantId');
+    ).rejects.toThrow("tenantId");
     expect(captures).toHaveLength(0);
   });
 
-  it('excludes unknown DKIM results from the selector pass-rate denominator', async () => {
+  it("excludes unknown DKIM results from the selector pass-rate denominator", async () => {
     const sqlite = migratedDatabase();
     try {
       seedAssessmentRows(sqlite);
@@ -95,17 +92,17 @@ describe('assessment feature repository', () => {
       );
 
       await expect(
-        repository.listSelectorPassRateBuckets('default', {
-          policyDomain: 'example.invalid',
+        repository.listSelectorPassRateBuckets("default", {
+          policyDomain: "example.invalid",
           startEpoch: 1_787_000_000,
           endEpoch: 1_787_200_000,
         }),
       ).resolves.toEqual([
         {
-          tenantId: 'default',
-          selector: 'selector-a',
-          sourceIp: '192.0.2.45',
-          bucketDate: '2026-08-19',
+          tenantId: "default",
+          selector: "selector-a",
+          sourceIp: "192.0.2.45",
+          bucketDate: "2026-08-19",
           firstSeen: 1_787_011_200,
           lastSeen: 1_787_097_600,
           passMessages: 40,
@@ -117,7 +114,7 @@ describe('assessment feature repository', () => {
     }
   });
 
-  it('counts a repeated selector result for one message row once', async () => {
+  it("counts a repeated selector result for one message row once", async () => {
     const sqlite = migratedDatabase();
     try {
       seedAssessmentRows(sqlite);
@@ -133,21 +130,21 @@ describe('assessment feature repository', () => {
         sqliteTenantDatabase(sqlite),
       );
 
-      const buckets = await repository.listSelectorPassRateBuckets('default', {
-        policyDomain: 'example.invalid',
+      const buckets = await repository.listSelectorPassRateBuckets("default", {
+        policyDomain: "example.invalid",
         startEpoch: 1_787_000_000,
         endEpoch: 1_787_200_000,
       });
 
       expect(buckets).toMatchObject([
-        { selector: 'selector-a', passMessages: 40, totalMessages: 40 },
+        { selector: "selector-a", passMessages: 40, totalMessages: 40 },
       ]);
     } finally {
       sqlite.close();
     }
   });
 
-  it('returns only provable aligned outcomes for the compliance trend', async () => {
+  it("returns only provable aligned outcomes for the compliance trend", async () => {
     const sqlite = migratedDatabase();
     try {
       seedAssessmentRows(sqlite);
@@ -169,23 +166,23 @@ describe('assessment feature repository', () => {
       );
 
       await expect(
-        repository.listComplianceTrendRows('default', {
-          policyDomain: 'example.invalid',
+        repository.listComplianceTrendRows("default", {
+          policyDomain: "example.invalid",
           startEpoch: 1_787_000_000,
           endEpoch: 1_787_200_000,
         }),
       ).resolves.toEqual([
         {
-          bucketDate: '2026-08-19',
-          policyEvaluatedDkim: 'fail',
-          policyEvaluatedSpf: 'fail',
+          bucketDate: "2026-08-19",
+          policyEvaluatedDkim: "fail",
+          policyEvaluatedSpf: "fail",
           messageCount: 20,
           sampleInterval: 1,
         },
         {
-          bucketDate: '2026-08-19',
-          policyEvaluatedDkim: 'pass',
-          policyEvaluatedSpf: 'pass',
+          bucketDate: "2026-08-19",
+          policyEvaluatedDkim: "pass",
+          policyEvaluatedSpf: "pass",
           messageCount: 70,
           sampleInterval: 1,
         },
@@ -195,7 +192,7 @@ describe('assessment feature repository', () => {
     }
   });
 
-  it('excludes reports with an effective exclude disposition from analytics', async () => {
+  it("excludes reports with an effective exclude disposition from analytics", async () => {
     const sqlite = migratedDatabase();
     try {
       seedAssessmentRows(sqlite);
@@ -229,23 +226,19 @@ describe('assessment feature repository', () => {
         sqliteTenantDatabase(sqlite),
       );
       const range = {
-        policyDomain: 'example.invalid',
+        policyDomain: "example.invalid",
         startEpoch: 1_787_000_000,
         endEpoch: 1_787_200_000,
       };
 
-      await expect(
-        repository.listSelectorPassRateBuckets('default', range),
-      ).resolves.toMatchObject([
-        { selector: 'selector-a', passMessages: 40, totalMessages: 40 },
-      ]);
-      await expect(
-        repository.listComplianceTrendRows('default', range),
-      ).resolves.toEqual([
+      await expect(repository.listSelectorPassRateBuckets("default", range)).resolves.toMatchObject(
+        [{ selector: "selector-a", passMessages: 40, totalMessages: 40 }],
+      );
+      await expect(repository.listComplianceTrendRows("default", range)).resolves.toEqual([
         {
-          bucketDate: '2026-08-19',
-          policyEvaluatedDkim: 'pass',
-          policyEvaluatedSpf: 'pass',
+          bucketDate: "2026-08-19",
+          policyEvaluatedDkim: "pass",
+          policyEvaluatedSpf: "pass",
           messageCount: 40,
           sampleInterval: 1,
         },
@@ -259,11 +252,11 @@ describe('assessment feature repository', () => {
 function assessmentRepository(calls: unknown[][]): ApiAssessmentRepository {
   return {
     listAssessmentRuns(tenantId, query) {
-      calls.push(['list', tenantId, query.policyDomain, query.limit]);
+      calls.push(["list", tenantId, query.policyDomain, query.limit]);
       return Promise.resolve([]);
     },
     findAssessmentRun(tenantId, runId) {
-      calls.push(['find', tenantId, runId]);
+      calls.push(["find", tenantId, runId]);
       return Promise.resolve(null as ApiAssessmentRun | null);
     },
   };
@@ -279,14 +272,14 @@ function database(captures: CapturedQuery[]): TenantDatabase {
           return statement;
         },
         first() {
-          throw new Error('Unexpected first() call');
+          throw new Error("Unexpected first() call");
         },
         all() {
           captures.push({ sql, bindings });
           return Promise.resolve({ results: [] });
         },
         run() {
-          throw new Error('Unexpected run() call');
+          throw new Error("Unexpected run() call");
         },
       };
       return statement;
@@ -295,13 +288,9 @@ function database(captures: CapturedQuery[]): TenantDatabase {
 }
 
 function migratedDatabase(): DatabaseSync {
-  const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(
-    readFileSync(join(repositoryRoot, 'migrations/0001_initial.sql'), 'utf8'),
-  );
-  sqlite.exec(
-    'ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT',
-  );
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+  sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
   return sqlite;
 }
 
@@ -338,9 +327,7 @@ function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
           return statement;
         },
         first() {
-          return Promise.resolve(
-            sqlite.prepare(sql).get(...sqliteBindings(bindings)) ?? null,
-          );
+          return Promise.resolve(sqlite.prepare(sql).get(...sqliteBindings(bindings)) ?? null);
         },
         all() {
           return Promise.resolve({
@@ -348,9 +335,7 @@ function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
           });
         },
         run() {
-          return Promise.resolve(
-            sqlite.prepare(sql).run(...sqliteBindings(bindings)),
-          );
+          return Promise.resolve(sqlite.prepare(sql).run(...sqliteBindings(bindings)));
         },
       };
       return statement;
@@ -358,18 +343,16 @@ function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
   };
 }
 
-function sqliteBindings(
-  values: readonly unknown[],
-): (string | number | bigint | null)[] {
+function sqliteBindings(values: readonly unknown[]): (string | number | bigint | null)[] {
   return values.map((value) => {
     if (
       value === null ||
-      typeof value === 'string' ||
-      typeof value === 'number' ||
-      typeof value === 'bigint'
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "bigint"
     ) {
       return value;
     }
-    throw new Error('test database received a non-SQL binding');
+    throw new Error("test database received a non-SQL binding");
   });
 }

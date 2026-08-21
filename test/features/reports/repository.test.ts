@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-import type { TenantDatabase } from '../../../src/data/tenant';
-import { createD1ReportsFeatureRepository } from '../../../src/features/reports/repository';
+import type { TenantDatabase } from "../../../src/data/tenant";
+import { createD1ReportsFeatureRepository } from "../../../src/features/reports/repository";
 
 interface CapturedQuery {
   readonly sql: string;
@@ -42,32 +42,32 @@ function database(
   };
 }
 
-describe('reports feature repository', () => {
-  it('lists tenant-scoped failure reports with a same-source aggregate correlation', async () => {
+describe("reports feature repository", () => {
+  it("lists tenant-scoped failure reports with a same-source aggregate correlation", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               report_id: 77,
-              received_at: '2026-08-18T01:00:00.000Z',
-              feedback_type: 'auth-failure',
+              received_at: "2026-08-18T01:00:00.000Z",
+              feedback_type: "auth-failure",
               auth_failure: '["dmarc"]',
               identity_alignment: null,
-              delivery_result: 'reject',
-              reported_domain: 'example.invalid',
-              source_ip: '192.0.2.8',
+              delivery_result: "reject",
+              reported_domain: "example.invalid",
+              source_ip: "192.0.2.8",
               arrival_date: null,
-              original_envelope_id: 'synthetic-envelope',
-              original_mail_from_domain: 'sender.example.invalid',
-              original_rcpt_to_domain: 'recipient.example.invalid',
+              original_envelope_id: "synthetic-envelope",
+              original_mail_from_domain: "sender.example.invalid",
+              original_rcpt_to_domain: "recipient.example.invalid",
               dkim_domain: null,
               dkim_selector: null,
               dkim_identity_domain: null,
               spf_dns: null,
-              schema_generation: 'rfc9991',
+              schema_generation: "rfc9991",
               aggregate_report_id: 41,
               aggregate_message_count: 12,
             },
@@ -77,60 +77,53 @@ describe('reports feature repository', () => {
       ),
     );
 
-    const reports = await repository.listFailureReports(
-      'tenant-a',
-      'example.invalid',
-      10,
-    );
+    const reports = await repository.listFailureReports("tenant-a", "example.invalid", 10);
 
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({
       id: 77,
-      authFailure: ['dmarc'],
-      originalMailFromDomain: 'sender.example.invalid',
-      originalMailFrom: { state: 'redacted' },
-      messageBody: { state: 'redacted' },
+      authFailure: ["dmarc"],
+      originalMailFromDomain: "sender.example.invalid",
+      originalMailFrom: { state: "redacted" },
+      messageBody: { state: "redacted" },
       aggregateCorrelation: {
-        state: 'matched',
+        state: "matched",
         reportId: 41,
-        sourceIp: '192.0.2.8',
+        sourceIp: "192.0.2.8",
         messageCount: 12,
       },
     });
     expect(captures[0]?.bindings).toEqual([
-      'tenant-a',
-      'tenant-a',
-      'example.invalid',
-      'tenant-a',
-      'example.invalid',
+      "tenant-a",
+      "tenant-a",
+      "example.invalid",
+      "tenant-a",
+      "example.invalid",
       10,
     ]);
-    const capturedSql = captures[0]?.sql ?? '';
-    expect(capturedSql).toContain('dmarc_failure_report');
-    expect(capturedSql).toContain('dmarc_row');
-    expect(
-      capturedSql.slice(
-        0,
-        capturedSql.lastIndexOf('FROM dmarc_failure_report f'),
-      ),
-    ).toContain('AND lower(r.policy_domain) = ?');
-    expect(JSON.stringify(reports)).not.toContain('@');
+    const capturedSql = captures[0]?.sql ?? "";
+    expect(capturedSql).toContain("dmarc_failure_report");
+    expect(capturedSql).toContain("dmarc_row");
+    expect(capturedSql.slice(0, capturedSql.lastIndexOf("FROM dmarc_failure_report f"))).toContain(
+      "AND lower(r.policy_domain) = ?",
+    );
+    expect(JSON.stringify(reports)).not.toContain("@");
   });
 
-  it('returns an explicit not-found correlation when no aggregate source matches', async () => {
+  it("returns an explicit not-found correlation when no aggregate source matches", async () => {
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               report_id: 78,
-              received_at: '2026-08-18T02:00:00.000Z',
-              feedback_type: 'auth-failure',
-              auth_failure: '[]',
+              received_at: "2026-08-18T02:00:00.000Z",
+              feedback_type: "auth-failure",
+              auth_failure: "[]",
               identity_alignment: null,
               delivery_result: null,
-              reported_domain: 'example.invalid',
+              reported_domain: "example.invalid",
               source_ip: null,
               arrival_date: null,
               original_envelope_id: null,
@@ -140,7 +133,7 @@ describe('reports feature repository', () => {
               dkim_selector: null,
               dkim_identity_domain: null,
               spf_dns: null,
-              schema_generation: 'rfc9991',
+              schema_generation: "rfc9991",
               aggregate_report_id: null,
               aggregate_message_count: null,
             },
@@ -150,79 +143,68 @@ describe('reports feature repository', () => {
       ),
     );
 
-    await expect(
-      repository.listFailureReports('tenant-a', 'example.invalid', 10),
-    ).resolves.toEqual([
-      expect.objectContaining({
-        authFailure: [],
-        aggregateCorrelation: {
-          state: 'not-found',
-          detail: 'No aggregate report matched this source and domain.',
-        },
-      }),
-    ]);
+    await expect(repository.listFailureReports("tenant-a", "example.invalid", 10)).resolves.toEqual(
+      [
+        expect.objectContaining({
+          authFailure: [],
+          aggregateCorrelation: {
+            state: "not-found",
+            detail: "No aggregate report matched this source and domain.",
+          },
+        }),
+      ],
+    );
   });
 
-  it('loads one redacted failure-report detail through a tenant-first lookup', async () => {
+  it("loads one redacted failure-report detail through a tenant-first lookup", async () => {
     const captures: CapturedQuery[] = [];
     const row = {
-      tenant_id: 'tenant-a',
+      tenant_id: "tenant-a",
       report_id: 79,
-      received_at: '2026-08-18T03:00:00.000Z',
-      feedback_type: 'auth-failure',
+      received_at: "2026-08-18T03:00:00.000Z",
+      feedback_type: "auth-failure",
       auth_failure: '["dmarc"]',
-      identity_alignment: 'dkim',
+      identity_alignment: "dkim",
       delivery_result: null,
-      reported_domain: 'example.invalid',
-      source_ip: '192.0.2.9',
+      reported_domain: "example.invalid",
+      source_ip: "192.0.2.9",
       arrival_date: null,
       original_envelope_id: null,
-      original_mail_from_domain: 'sender.example.invalid',
+      original_mail_from_domain: "sender.example.invalid",
       original_rcpt_to_domain: null,
       dkim_domain: null,
       dkim_selector: null,
       dkim_identity_domain: null,
       spf_dns: null,
-      schema_generation: 'rfc9991',
+      schema_generation: "rfc9991",
       aggregate_report_id: null,
       aggregate_message_count: null,
     };
-    const repository = createD1ReportsFeatureRepository(
-      database([[row]], captures),
-    );
+    const repository = createD1ReportsFeatureRepository(database([[row]], captures));
 
-    await expect(
-      repository.findFailureReport('tenant-a', 79),
-    ).resolves.toMatchObject({
+    await expect(repository.findFailureReport("tenant-a", 79)).resolves.toMatchObject({
       id: 79,
       originalMailFrom: {
-        state: 'redacted',
-        retainedValue: 'sender.example.invalid',
+        state: "redacted",
+        retainedValue: "sender.example.invalid",
       },
-      subject: { state: 'redacted' },
+      subject: { state: "redacted" },
     });
-    expect(captures[0]?.bindings).toEqual([
-      'tenant-a',
-      79,
-      'tenant-a',
-      'tenant-a',
-      'tenant-a',
-      79,
-    ]);
-    expect(captures[0]?.sql).toContain('target_failure AS');
-    expect(captures[0]?.sql).toContain('INNER JOIN target_failure target');
+    expect(captures[0]?.bindings).toEqual(["tenant-a", 79, "tenant-a", "tenant-a", "tenant-a", 79]);
+    expect(captures[0]?.sql).toContain("target_failure AS");
+    expect(captures[0]?.sql).toContain("INNER JOIN target_failure target");
   });
 
-  it('returns a bounded, count-weighted source ranking with a long tail', async () => {
+  it("returns a bounded, count-weighted source ranking with a long tail", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
-              source_ip: '192.0.2.10',
-              provider_name: 'Example sender',
+              tenant_id: "tenant-a",
+              source_ip: "192.0.2.10",
+              provider_name: "Example sender",
               total_messages: 70,
               pass_messages: 63,
               fail_messages: 7,
@@ -235,8 +217,8 @@ describe('reports feature repository', () => {
               all_unknown_messages: 0,
             },
             {
-              tenant_id: 'tenant-a',
-              source_ip: '192.0.2.20',
+              tenant_id: "tenant-a",
+              source_ip: "192.0.2.20",
               provider_name: null,
               total_messages: 20,
               pass_messages: 12,
@@ -255,13 +237,11 @@ describe('reports feature repository', () => {
       ),
     );
 
-    await expect(
-      repository.getSourceVolume('tenant-a', 'example.invalid', 2),
-    ).resolves.toEqual({
+    await expect(repository.getSourceVolume("tenant-a", "example.invalid", 2)).resolves.toEqual({
       rows: [
         {
-          sourceIp: '192.0.2.10',
-          providerName: 'Example sender',
+          sourceIp: "192.0.2.10",
+          providerName: "Example sender",
           totalMessages: 70,
           passMessages: 63,
           failMessages: 7,
@@ -270,7 +250,7 @@ describe('reports feature repository', () => {
           sourceHref: null,
         },
         {
-          sourceIp: '192.0.2.20',
+          sourceIp: "192.0.2.20",
           providerName: null,
           totalMessages: 20,
           passMessages: 12,
@@ -288,23 +268,18 @@ describe('reports feature repository', () => {
         unknownMessages: 0,
       },
     });
-    expect(captures[0]?.bindings).toEqual([
-      'tenant-a',
-      'tenant-a',
-      'example.invalid',
-      2,
-    ]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "tenant-a", "example.invalid", 2]);
     expect(captures[0]?.sql).toMatch(/SUM\(d\.count\)/u);
   });
 
-  it('returns unknown source volume outside the pass and fail denominator', async () => {
+  it("returns unknown source volume outside the pass and fail denominator", async () => {
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
-              source_ip: '192.0.2.30',
+              tenant_id: "tenant-a",
+              source_ip: "192.0.2.30",
               provider_name: null,
               total_messages: 10,
               pass_messages: 4,
@@ -324,7 +299,7 @@ describe('reports feature repository', () => {
     );
 
     await expect(
-      repository.getSourceVolume('tenant-a', 'example.invalid', 1),
+      repository.getSourceVolume("tenant-a", "example.invalid", 1),
     ).resolves.toMatchObject({
       rows: [
         {
@@ -338,39 +313,39 @@ describe('reports feature repository', () => {
     });
   });
 
-  it('loads raw and evaluated authentication side by side without a cartesian join', async () => {
+  it("loads raw and evaluated authentication side by side without a cartesian join", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               id: 41,
-              source_ip: '192.0.2.10',
+              source_ip: "192.0.2.10",
               count: 9,
-              header_from: 'example.invalid',
-              dkim_evaluated: 'fail',
-              spf_evaluated: 'pass',
+              header_from: "example.invalid",
+              dkim_evaluated: "fail",
+              spf_evaluated: "pass",
             },
           ],
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               dmarc_row_id: 41,
-              domain: 'signing.example.invalid',
-              selector: 'selector',
-              result: 'pass',
+              domain: "signing.example.invalid",
+              selector: "selector",
+              result: "pass",
               human_result: null,
             },
           ],
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               dmarc_row_id: 41,
-              domain: 'example.invalid',
-              scope: 'mfrom',
-              result: 'pass',
+              domain: "example.invalid",
+              scope: "mfrom",
+              result: "pass",
             },
           ],
         ],
@@ -378,42 +353,36 @@ describe('reports feature repository', () => {
       ),
     );
 
-    const rows = await repository.listAlignmentObservations(
-      'tenant-a',
-      'example.invalid',
-      10,
-    );
+    const rows = await repository.listAlignmentObservations("tenant-a", "example.invalid", 10);
 
     expect(rows[0]).toMatchObject({
       id: 41,
-      dkimEvaluated: 'fail',
-      spfEvaluated: 'pass',
-      rawDkim: [{ result: 'pass' }],
-      rawSpf: [{ result: 'pass' }],
+      dkimEvaluated: "fail",
+      spfEvaluated: "pass",
+      rawDkim: [{ result: "pass" }],
+      rawSpf: [{ result: "pass" }],
     });
     expect(captures).toHaveLength(3);
-    expect(captures.every(({ bindings }) => bindings[0] === 'tenant-a')).toBe(
-      true,
-    );
+    expect(captures.every(({ bindings }) => bindings[0] === "tenant-a")).toBe(true);
   });
 
-  it('marks legacy warning and authenticity data unavailable while keeping raw retrieval reachable', async () => {
+  it("marks legacy warning and authenticity data unavailable while keeping raw retrieval reachable", async () => {
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               id: 12,
-              report_type: 'dmarc-aggregate',
-              reporter_org: 'Example receiver',
-              policy_domain: 'example.invalid',
+              report_type: "dmarc-aggregate",
+              reporter_org: "Example receiver",
+              policy_domain: "example.invalid",
               period_start: 1_787_011_200,
               period_end: 1_787_097_600,
-              received_at: '2026-08-18T00:00:00.000Z',
+              received_at: "2026-08-18T00:00:00.000Z",
               record_count: 2,
-              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
-              schema_generation: 'rfc9990',
+              r2_key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+              schema_generation: "rfc9990",
               raw_size: null,
               sha256: null,
               authenticity_envelope_from: null,
@@ -429,55 +398,53 @@ describe('reports feature repository', () => {
       ),
     );
 
-    const [report] = await repository.listReportBrowserItems('tenant-a', {
-      policyDomain: 'example.invalid',
+    const [report] = await repository.listReportBrowserItems("tenant-a", {
+      policyDomain: "example.invalid",
       limit: 25,
     });
 
-    expect(report?.warnings.state).toBe('unavailable');
-    expect(report?.authenticity.state).toBe('unknown');
-    expect(report?.archive.state).toBe('available');
-    expect(report?.archive.downloadHref).toBe('/api/v1/reports/12/raw');
-    expect(report?.archive.objectKey).toBe(
-      'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
-    );
+    expect(report?.warnings.state).toBe("unavailable");
+    expect(report?.authenticity.state).toBe("unknown");
+    expect(report?.archive.state).toBe("available");
+    expect(report?.archive.downloadHref).toBe("/api/v1/reports/12/raw");
+    expect(report?.archive.objectKey).toBe("raw/dmarc-aggregate/2026-08-18/synthetic.xml");
   });
 
-  it('renders persisted warnings and receipt-time authenticity without recomputing them', async () => {
+  it("renders persisted warnings and receipt-time authenticity without recomputing them", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               id: 12,
-              report_type: 'dmarc-aggregate',
-              reporter_org: 'Example receiver',
-              policy_domain: 'example.invalid',
+              report_type: "dmarc-aggregate",
+              reporter_org: "Example receiver",
+              policy_domain: "example.invalid",
               period_start: 1_787_011_200,
               period_end: 1_787_097_600,
-              received_at: '2026-08-18T00:00:00.000Z',
+              received_at: "2026-08-18T00:00:00.000Z",
               record_count: 2,
-              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
-              schema_generation: 'rfc9990',
+              r2_key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+              schema_generation: "rfc9990",
               raw_size: 321,
-              sha256: 'a'.repeat(64),
-              authenticity_envelope_from: 'receiver@example.invalid',
+              sha256: "a".repeat(64),
+              authenticity_envelope_from: "receiver@example.invalid",
               authenticity_spf_aligned: 1,
               authenticity_dkim_aligned: null,
-              authenticity_assessed_at: '2026-08-18T00:00:01.000Z',
-              authenticity_detail: 'SPF aligned at receipt.',
+              authenticity_assessed_at: "2026-08-18T00:00:01.000Z",
+              authenticity_detail: "SPF aligned at receipt.",
             },
           ],
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               report_id: 12,
               warning_index: 0,
-              code: 'unknown-enum',
-              path: 'feedback.record[0]',
-              message: 'An unknown value was retained.',
+              code: "unknown-enum",
+              path: "feedback.record[0]",
+              message: "An unknown value was retained.",
             },
           ],
         ],
@@ -485,40 +452,40 @@ describe('reports feature repository', () => {
       ),
     );
 
-    const [report] = await repository.listReportBrowserItems('tenant-a', {
-      policyDomain: 'example.invalid',
+    const [report] = await repository.listReportBrowserItems("tenant-a", {
+      policyDomain: "example.invalid",
       limit: 25,
     });
 
     expect(report).toMatchObject({
       warnings: {
-        state: 'recorded',
-        items: [{ code: 'unknown-enum', path: 'feedback.record[0]' }],
+        state: "recorded",
+        items: [{ code: "unknown-enum", path: "feedback.record[0]" }],
       },
       authenticity: {
-        state: 'unknown',
-        label: 'Observed at receipt',
-        detail: 'SPF aligned at receipt.',
+        state: "unknown",
+        label: "Observed at receipt",
+        detail: "SPF aligned at receipt.",
       },
       archive: {
-        state: 'available',
-        downloadHref: '/api/v1/reports/12/raw',
+        state: "available",
+        downloadHref: "/api/v1/reports/12/raw",
       },
     });
-    expect(captures[1]?.bindings).toEqual(['tenant-a', 12]);
+    expect(captures[1]?.bindings).toEqual(["tenant-a", 12]);
   });
 
-  it('resolves a raw archive key only through a tenant-scoped report lookup', async () => {
+  it("resolves a raw archive key only through a tenant-scoped report lookup", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               id: 12,
-              report_type: 'dmarc-aggregate',
-              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+              report_type: "dmarc-aggregate",
+              r2_key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
             },
           ],
         ],
@@ -526,32 +493,30 @@ describe('reports feature repository', () => {
       ),
     );
 
-    await expect(
-      repository.findReportArchiveReference('tenant-a', 12),
-    ).resolves.toEqual({
+    await expect(repository.findReportArchiveReference("tenant-a", 12)).resolves.toEqual({
       reportId: 12,
-      reportType: 'dmarc-aggregate',
-      r2Key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
+      reportType: "dmarc-aggregate",
+      r2Key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
     });
-    expect(captures[0]?.bindings).toEqual(['tenant-a', 12]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", 12]);
   });
 
-  it('returns field-complete stored evidence through a tenant-first lookup', async () => {
+  it("returns field-complete stored evidence through a tenant-first lookup", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               id: 12,
-              report_type: 'dmarc-aggregate',
-              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
-              received_at: '2026-08-18T00:00:00.000Z',
-              schema_generation: 'rfc9990',
+              report_type: "dmarc-aggregate",
+              r2_key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+              received_at: "2026-08-18T00:00:00.000Z",
+              schema_generation: "rfc9990",
               raw_size: 321,
-              sha256: 'a'.repeat(64),
-              authenticity_envelope_from: 'receiver@example.invalid',
+              sha256: "a".repeat(64),
+              authenticity_envelope_from: "receiver@example.invalid",
               authenticity_spf_aligned: null,
               authenticity_dkim_aligned: null,
               authenticity_assessed_at: null,
@@ -562,15 +527,15 @@ describe('reports feature repository', () => {
           [],
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               report_id: 12,
-              override_id: 'override-active',
-              decision: 'include',
-              reason: 'Reviewed stored evidence.',
-              actor: 'operator@example.invalid',
-              at: '2026-08-20T00:00:00.000Z',
+              override_id: "override-active",
+              decision: "include",
+              reason: "Reviewed stored evidence.",
+              actor: "operator@example.invalid",
+              at: "2026-08-20T00:00:00.000Z",
               commit_order: 2,
-              replay_state: 'in-flight',
+              replay_state: "in-flight",
             },
           ],
         ],
@@ -578,20 +543,18 @@ describe('reports feature repository', () => {
       ),
     );
 
-    await expect(
-      repository.findReportEvidence('tenant-a', 12),
-    ).resolves.toEqual({
+    await expect(repository.findReportEvidence("tenant-a", 12)).resolves.toEqual({
       evidenceRecorded: true,
       reportId: 12,
-      objectKey: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
-      receivedAt: '2026-08-18T00:00:00.000Z',
+      objectKey: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+      receivedAt: "2026-08-18T00:00:00.000Z",
       rawSize: 321,
-      sha256: 'a'.repeat(64),
-      detectedFormat: 'dmarc-aggregate',
-      schemaGeneration: 'rfc9990',
+      sha256: "a".repeat(64),
+      detectedFormat: "dmarc-aggregate",
+      schemaGeneration: "rfc9990",
       warnings: [],
       authenticity: {
-        envelopeFrom: 'receiver@example.invalid',
+        envelopeFrom: "receiver@example.invalid",
         spfAligned: null,
         dkimAligned: null,
         assessedAt: null,
@@ -602,33 +565,31 @@ describe('reports feature repository', () => {
         excludedFromAnalyticsByDefault: null,
         reasons: null,
         override: {
-          decision: 'include',
-          reason: 'Reviewed stored evidence.',
-          actor: 'operator@example.invalid',
-          at: '2026-08-20T00:00:00.000Z',
-          replayState: 'pending',
+          decision: "include",
+          reason: "Reviewed stored evidence.",
+          actor: "operator@example.invalid",
+          at: "2026-08-20T00:00:00.000Z",
+          replayState: "pending",
         },
       },
     });
-    expect(captures[0]?.bindings).toEqual(['tenant-a', 12]);
-    expect(captures[1]?.bindings).toEqual(['tenant-a', 12]);
-    expect(captures[3]?.sql).toContain(
-      'ORDER BY override.report_id, override.commit_order DESC',
-    );
+    expect(captures[0]?.bindings).toEqual(["tenant-a", 12]);
+    expect(captures[1]?.bindings).toEqual(["tenant-a", 12]);
+    expect(captures[3]?.sql).toContain("ORDER BY override.report_id, override.commit_order DESC");
   });
 
-  it('does not fabricate evidence for a pre-migration report', async () => {
+  it("does not fabricate evidence for a pre-migration report", async () => {
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               id: 12,
-              report_type: 'dmarc-aggregate',
-              r2_key: 'raw/dmarc-aggregate/2026-08-18/synthetic.xml',
-              received_at: '2026-08-18T00:00:00.000Z',
-              schema_generation: 'rfc9990',
+              report_type: "dmarc-aggregate",
+              r2_key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+              received_at: "2026-08-18T00:00:00.000Z",
+              schema_generation: "rfc9990",
               raw_size: null,
               sha256: null,
               authenticity_envelope_from: null,
@@ -643,12 +604,10 @@ describe('reports feature repository', () => {
       ),
     );
 
-    await expect(
-      repository.findReportEvidence('tenant-a', 12),
-    ).resolves.toMatchObject({
+    await expect(repository.findReportEvidence("tenant-a", 12)).resolves.toMatchObject({
       evidenceRecorded: false,
       reportId: 12,
-      reason: 'predates-evidence-capture',
+      reason: "predates-evidence-capture",
       rawSize: null,
       sha256: null,
       warnings: null,
@@ -656,23 +615,23 @@ describe('reports feature repository', () => {
     });
   });
 
-  it('exposes the retained archive key on tenant-scoped triage items', async () => {
+  it("exposes the retained archive key on tenant-scoped triage items", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-a',
+              tenant_id: "tenant-a",
               id: 4,
-              r2_key: 'raw/unknown/2026-08-18/synthetic.eml',
-              report_type_hint: 'unknown',
+              r2_key: "raw/unknown/2026-08-18/synthetic.eml",
+              report_type_hint: "unknown",
               detected_report_type: null,
-              kind: 'unknown',
-              received_at: '2026-08-18T00:00:00.000Z',
-              error_code: 'unrecognised-format',
-              error_detail: 'No supported report was found.',
-              reprocess_status: 'pending',
+              kind: "unknown",
+              received_at: "2026-08-18T00:00:00.000Z",
+              error_code: "unrecognised-format",
+              error_detail: "No supported report was found.",
+              reprocess_status: "pending",
             },
           ],
         ],
@@ -680,39 +639,37 @@ describe('reports feature repository', () => {
       ),
     );
 
-    await expect(
-      repository.listTriageBrowserItems('tenant-a', 10),
-    ).resolves.toEqual([
+    await expect(repository.listTriageBrowserItems("tenant-a", 10)).resolves.toEqual([
       {
         id: 4,
-        objectKey: 'raw/unknown/2026-08-18/synthetic.eml',
-        reportTypeHint: 'unknown',
+        objectKey: "raw/unknown/2026-08-18/synthetic.eml",
+        reportTypeHint: "unknown",
         detectedReportType: null,
-        kind: 'unknown',
-        receivedAt: '2026-08-18T00:00:00.000Z',
-        errorCode: 'unrecognised-format',
-        errorDetail: 'No supported report was found.',
-        reprocessStatus: 'pending',
+        kind: "unknown",
+        receivedAt: "2026-08-18T00:00:00.000Z",
+        errorCode: "unrecognised-format",
+        errorDetail: "No supported report was found.",
+        reprocessStatus: "pending",
       },
     ]);
-    expect(captures[0]?.bindings).toEqual(['tenant-a', 10]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", 10]);
   });
 
-  it('fails closed when any returned row crosses the tenant boundary', async () => {
+  it("fails closed when any returned row crosses the tenant boundary", async () => {
     const repository = createD1ReportsFeatureRepository(
       database(
         [
           [
             {
-              tenant_id: 'tenant-b',
+              tenant_id: "tenant-b",
               id: 1,
-              report_type_hint: 'unknown',
+              report_type_hint: "unknown",
               detected_report_type: null,
-              kind: 'unknown',
-              received_at: '2026-08-18T00:00:00.000Z',
-              error_code: 'unrecognised-format',
-              error_detail: 'No supported report was found.',
-              reprocess_status: 'pending',
+              kind: "unknown",
+              received_at: "2026-08-18T00:00:00.000Z",
+              error_code: "unrecognised-format",
+              error_detail: "No supported report was found.",
+              reprocess_status: "pending",
             },
           ],
         ],
@@ -720,8 +677,8 @@ describe('reports feature repository', () => {
       ),
     );
 
-    await expect(
-      repository.listTriageBrowserItems('tenant-a', 10),
-    ).rejects.toThrow('tenant boundary');
+    await expect(repository.listTriageBrowserItems("tenant-a", 10)).rejects.toThrow(
+      "tenant boundary",
+    );
   });
 });

@@ -5,10 +5,10 @@ import {
   type ArchiveBucket,
   type ArchiveKeyInput,
   type FixedLengthStreamFactory,
-} from '../storage/archive';
-import type { IngestMessage } from '../shared/types';
+} from "../storage/archive";
+import type { IngestMessage } from "../shared/types";
 
-export const TLSRPT_HTTPS_PATH = '/v1/tls' as const;
+export const TLSRPT_HTTPS_PATH = "/v1/tls" as const;
 
 export interface TlsrptHttpEnvironment {
   readonly ARCHIVE: ArchiveBucket;
@@ -23,9 +23,7 @@ export interface TlsrptAdmissionInput {
   readonly clientAddress: string | null;
 }
 
-export type TlsrptRateLimitAdmission = (
-  input: TlsrptAdmissionInput,
-) => Promise<boolean>;
+export type TlsrptRateLimitAdmission = (input: TlsrptAdmissionInput) => Promise<boolean>;
 
 export interface TlsrptHttpHandlerOptions {
   readonly maximumRawBytes: number;
@@ -41,7 +39,7 @@ type TlsrptHttpHandler = (
 ) => Promise<Response>;
 
 interface AcceptedMediaType {
-  readonly extension: 'json' | 'gz';
+  readonly extension: "json" | "gz";
 }
 
 class PayloadTooLargeError extends Error {}
@@ -54,7 +52,7 @@ export function createTlsrptHttpHandler({
   fixedLengthStreamFactory,
 }: TlsrptHttpHandlerOptions): TlsrptHttpHandler {
   if (!Number.isSafeInteger(maximumRawBytes) || maximumRawBytes < 1) {
-    throw new Error('maximumRawBytes must be a positive safe integer');
+    throw new Error("maximumRawBytes must be a positive safe integer");
   }
 
   return async (request, environment) => {
@@ -62,8 +60,8 @@ export function createTlsrptHttpHandler({
     if (url.pathname !== TLSRPT_HTTPS_PATH) {
       return response(404);
     }
-    if (request.method !== 'POST') {
-      return response(405, { allow: 'POST' });
+    if (request.method !== "POST") {
+      return response(405, { allow: "POST" });
     }
     if ([...url.searchParams].length !== 0) {
       return response(400);
@@ -78,21 +76,21 @@ export function createTlsrptHttpHandler({
     try {
       admitted = await admit({
         tenantId,
-        clientAddress: request.headers.get('cf-connecting-ip'),
+        clientAddress: request.headers.get("cf-connecting-ip"),
       });
     } catch {
       return response(503);
     }
     if (!admitted) {
-      return response(429, { 'retry-after': '60' });
+      return response(429, { "retry-after": "60" });
     }
 
-    const mediaType = acceptedMediaType(request.headers.get('content-type'));
+    const mediaType = acceptedMediaType(request.headers.get("content-type"));
     if (mediaType === null) {
       return response(415);
     }
 
-    const contentLength = request.headers.get('content-length');
+    const contentLength = request.headers.get("content-length");
     if (contentLength === null) {
       return response(411);
     }
@@ -113,25 +111,23 @@ export function createTlsrptHttpHandler({
       const archived = await archiveRaw({
         bucket: environment.ARCHIVE,
         raw: enforceMaximumBytes(requestBody, maximumRawBytes),
-        reportType: 'tlsrpt',
+        reportType: "tlsrpt",
         receivedAt,
         extension: mediaType.extension,
-        envelopeFrom: '',
-        envelopeTo: '',
+        envelopeFrom: "",
+        envelopeTo: "",
         messageId: null,
         rawSize,
         keyGenerator,
-        ...(fixedLengthStreamFactory === undefined
-          ? {}
-          : { fixedLengthStreamFactory }),
+        ...(fixedLengthStreamFactory === undefined ? {} : { fixedLengthStreamFactory }),
       });
 
       await environment.INGEST_QUEUE.send({
         tenantId,
         r2Key: archived.r2Key,
-        reportTypeHint: 'tlsrpt',
-        envelopeFrom: '',
-        envelopeTo: '',
+        reportTypeHint: "tlsrpt",
+        envelopeFrom: "",
+        envelopeTo: "",
         messageId: null,
         receivedAt,
         rawSize,
@@ -139,17 +135,10 @@ export function createTlsrptHttpHandler({
       });
       return response(201);
     } catch (error) {
-      if (
-        hasCause(error, (current) => current instanceof PayloadTooLargeError)
-      ) {
+      if (hasCause(error, (current) => current instanceof PayloadTooLargeError)) {
         return response(413);
       }
-      if (
-        hasCause(
-          error,
-          (current) => current instanceof ArchiveSizeMismatchError,
-        )
-      ) {
+      if (hasCause(error, (current) => current instanceof ArchiveSizeMismatchError)) {
         return response(400);
       }
       return response(503);
@@ -158,12 +147,12 @@ export function createTlsrptHttpHandler({
 }
 
 function acceptedMediaType(value: string | null): AcceptedMediaType | null {
-  const mediaType = value?.split(';', 1)[0]?.trim().toLowerCase();
-  if (mediaType === 'application/tlsrpt+json') {
-    return { extension: 'json' };
+  const mediaType = value?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mediaType === "application/tlsrpt+json") {
+    return { extension: "json" };
   }
-  if (mediaType === 'application/tlsrpt+gzip') {
-    return { extension: 'gz' };
+  if (mediaType === "application/tlsrpt+gzip") {
+    return { extension: "gz" };
   }
   return null;
 }
@@ -183,7 +172,7 @@ function enforceMaximumBytes(
     new TransformStream<unknown, Uint8Array>({
       transform(chunk, controller) {
         if (!(chunk instanceof Uint8Array)) {
-          throw new TypeError('TLS report body chunk is not binary data');
+          throw new TypeError("TLS report body chunk is not binary data");
         }
         observedBytes += chunk.byteLength;
         if (observedBytes > maximumRawBytes) {
@@ -207,7 +196,7 @@ function hasCause(value: unknown, matches: (error: Error) => boolean): boolean {
 }
 
 function response(status: number, additionalHeaders?: HeadersInit): Response {
-  const headers = new Headers({ 'cache-control': 'no-store' });
+  const headers = new Headers({ "cache-control": "no-store" });
   if (additionalHeaders !== undefined) {
     new Headers(additionalHeaders).forEach((value, name) => {
       headers.set(name, value);

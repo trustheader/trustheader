@@ -1,129 +1,103 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
 import {
   classifySourceWithPersistedOverride,
   createSourceClassificationOverrideRepository,
   replaceClassificationOverrideTag,
-} from '../../src/enrichment/classification-overrides';
-import type {
-  SourceDatabase,
-  SourceQuery,
-} from '../../src/features/sources/repository';
+} from "../../src/enrichment/classification-overrides";
+import type { SourceDatabase, SourceQuery } from "../../src/features/sources/repository";
 
-describe('persisted source-classification overrides', () => {
-  it.each([
-    'authorised-sender',
-    'forwarder',
-    'misconfigured',
-    'unknown',
-  ] as const)(
-    'encodes any classification without discarding operator tags: %s',
+describe("persisted source-classification overrides", () => {
+  it.each(["authorised-sender", "forwarder", "misconfigured", "unknown"] as const)(
+    "encodes any classification without discarding operator tags: %s",
     (value) => {
-      expect(
-        replaceClassificationOverrideTag(['reviewed', 'mail-flow'], value),
-      ).toEqual(['mail-flow', 'reviewed', `source-classification:${value}`]);
+      expect(replaceClassificationOverrideTag(["reviewed", "mail-flow"], value)).toEqual([
+        "mail-flow",
+        "reviewed",
+        `source-classification:${value}`,
+      ]);
     },
   );
 
-  it('persists by tenant and is respected after a repository reload', async () => {
+  it("persists by tenant and is respected after a repository reload", async () => {
     const database = new MemorySourceDecisionDatabase([
-      ['tenant-a', '192.0.2.45'],
-      ['tenant-b', '192.0.2.45'],
+      ["tenant-a", "192.0.2.45"],
+      ["tenant-b", "192.0.2.45"],
     ]);
     const writer = createSourceClassificationOverrideRepository(database);
 
     await writer.save({
-      tenantId: 'tenant-a',
-      sourceIp: '192.0.2.45',
-      classification: 'forwarder',
-      decidedAt: '2026-08-20T05:00:00.000Z',
-      decidedBy: 'service-token:test',
+      tenantId: "tenant-a",
+      sourceIp: "192.0.2.45",
+      classification: "forwarder",
+      decidedAt: "2026-08-20T05:00:00.000Z",
+      decidedBy: "service-token:test",
     });
 
     const reloaded = createSourceClassificationOverrideRepository(database);
-    await expect(reloaded.load('tenant-a', '192.0.2.45')).resolves.toBe(
-      'forwarder',
-    );
-    await expect(reloaded.load('tenant-b', '192.0.2.45')).resolves.toBeNull();
+    await expect(reloaded.load("tenant-a", "192.0.2.45")).resolves.toBe("forwarder");
+    await expect(reloaded.load("tenant-b", "192.0.2.45")).resolves.toBeNull();
     await expect(
-      classifySourceWithPersistedOverride(
-        reloaded,
-        'tenant-a',
-        '192.0.2.45',
-        automaticInput(),
-      ),
+      classifySourceWithPersistedOverride(reloaded, "tenant-a", "192.0.2.45", automaticInput()),
     ).resolves.toMatchObject({
-      classification: 'forwarder',
-      confidence: 'high',
+      classification: "forwarder",
+      confidence: "high",
       inferred: false,
     });
   });
 
-  it('keeps the automatic unknown result when no persisted override exists', async () => {
+  it("keeps the automatic unknown result when no persisted override exists", async () => {
     const repository = createSourceClassificationOverrideRepository(
-      new MemorySourceDecisionDatabase([['tenant-a', '192.0.2.45']]),
+      new MemorySourceDecisionDatabase([["tenant-a", "192.0.2.45"]]),
     );
 
     await expect(
-      classifySourceWithPersistedOverride(
-        repository,
-        'tenant-a',
-        '192.0.2.45',
-        automaticInput(),
-      ),
+      classifySourceWithPersistedOverride(repository, "tenant-a", "192.0.2.45", automaticInput()),
     ).resolves.toMatchObject({
-      classification: 'unknown',
+      classification: "unknown",
       inferred: true,
     });
   });
 
-  it('uses audit-first atomic statements and D1 result metadata', async () => {
+  it("uses audit-first atomic statements and D1 result metadata", async () => {
     const batches: (readonly SourceQuery[])[] = [];
-    const database = new MemorySourceDecisionDatabase([
-      ['tenant-a', '192.0.2.45'],
-    ]);
+    const database = new MemorySourceDecisionDatabase([["tenant-a", "192.0.2.45"]]);
     database.captureBatches = batches;
 
     await createSourceClassificationOverrideRepository(database).save({
-      tenantId: 'tenant-a',
-      sourceIp: '192.0.2.45',
-      classification: 'forwarder',
-      decidedAt: '2026-08-20T05:00:00.000Z',
-      decidedBy: 'service-token:test',
+      tenantId: "tenant-a",
+      sourceIp: "192.0.2.45",
+      classification: "forwarder",
+      decidedAt: "2026-08-20T05:00:00.000Z",
+      decidedBy: "service-token:test",
     });
 
     expect(batches).toHaveLength(1);
-    expect(batches[0]?.[0]?.sql).toContain(
-      'INSERT INTO source_decision_history',
-    );
-    expect(batches[0]?.[1]?.sql).toContain('INSERT INTO source_decision');
-    expect(batches[0]?.every((query) => !query.sql.includes('changes()'))).toBe(
-      true,
-    );
+    expect(batches[0]?.[0]?.sql).toContain("INSERT INTO source_decision_history");
+    expect(batches[0]?.[1]?.sql).toContain("INSERT INTO source_decision");
+    expect(batches[0]?.every((query) => !query.sql.includes("changes()"))).toBe(true);
   });
 
-  it('does not treat reordered stored tags as an unchanged ordered value', async () => {
-    const database = new MemorySourceDecisionDatabase([
-      ['tenant-a', '192.0.2.45'],
-    ]);
+  it("does not treat reordered stored tags as an unchanged ordered value", async () => {
+    const database = new MemorySourceDecisionDatabase([["tenant-a", "192.0.2.45"]]);
     database.seedDecision({
-      tenantId: 'tenant-a',
-      sourceIp: '192.0.2.45',
-      tags: ['source-classification:forwarder', 'reviewed'],
+      tenantId: "tenant-a",
+      sourceIp: "192.0.2.45",
+      tags: ["source-classification:forwarder", "reviewed"],
     });
 
     await createSourceClassificationOverrideRepository(database).save({
-      tenantId: 'tenant-a',
-      sourceIp: '192.0.2.45',
-      classification: 'forwarder',
-      decidedAt: '2026-08-20T05:00:00.000Z',
-      decidedBy: 'service-token:test',
+      tenantId: "tenant-a",
+      sourceIp: "192.0.2.45",
+      classification: "forwarder",
+      decidedAt: "2026-08-20T05:00:00.000Z",
+      decidedBy: "service-token:test",
     });
 
     expect(database.batchCalls).toBe(1);
-    expect(database.storedTags('tenant-a', '192.0.2.45')).toEqual([
-      'reviewed',
-      'source-classification:forwarder',
+    expect(database.storedTags("tenant-a", "192.0.2.45")).toEqual([
+      "reviewed",
+      "source-classification:forwarder",
     ]);
   });
 });
@@ -131,8 +105,8 @@ describe('persisted source-classification overrides', () => {
 function automaticInput() {
   return {
     forwarding: {
-      label: 'inconclusive' as const,
-      confidence: 'low' as const,
+      label: "inconclusive" as const,
+      confidence: "low" as const,
       signals: [],
       likelyForwardedMessages: 0,
       likelyUnauthorisedMessages: 0,
@@ -147,7 +121,7 @@ function automaticInput() {
 interface StoredDecision {
   readonly tenant_id: string;
   readonly source_ip: string;
-  readonly decision: 'unreviewed';
+  readonly decision: "unreviewed";
   readonly tags: string;
   readonly note: null;
   readonly muted_until: null;
@@ -163,23 +137,17 @@ class MemorySourceDecisionDatabase implements SourceDatabase {
   batchCalls = 0;
 
   constructor(sources: readonly (readonly [string, string])[]) {
-    this.sources = new Set(
-      sources.map(([tenant, source]) => key(tenant, source)),
-    );
+    this.sources = new Set(sources.map(([tenant, source]) => key(tenant, source)));
   }
 
   first<T>(query: SourceQuery): Promise<T | null> {
     const tenant = String(query.params[0]);
     const source = String(query.params[1]);
-    if (query.sql.includes('FROM source_decision')) {
-      return Promise.resolve(
-        (this.decisions.get(key(tenant, source)) ?? null) as T | null,
-      );
+    if (query.sql.includes("FROM source_decision")) {
+      return Promise.resolve((this.decisions.get(key(tenant, source)) ?? null) as T | null);
     }
     return Promise.resolve(
-      (this.sources.has(key(tenant, source))
-        ? { tenant_id: tenant }
-        : null) as T | null,
+      (this.sources.has(key(tenant, source)) ? { tenant_id: tenant } : null) as T | null,
     );
   }
 
@@ -199,13 +167,13 @@ class MemorySourceDecisionDatabase implements SourceDatabase {
     this.decisions.set(key(input.tenantId, input.sourceIp), {
       tenant_id: input.tenantId,
       source_ip: input.sourceIp,
-      decision: 'unreviewed',
+      decision: "unreviewed",
       tags: JSON.stringify(input.tags),
       note: null,
       muted_until: null,
       forwarding_verdict: null,
-      decided_at: '2026-08-20T04:59:00.000Z',
-      decided_by: 'service-token:prior',
+      decided_at: "2026-08-20T04:59:00.000Z",
+      decided_by: "service-token:prior",
     });
   }
 
@@ -219,14 +187,14 @@ class MemorySourceDecisionDatabase implements SourceDatabase {
     this.captureBatches?.push(queries);
     const currentWrite = queries[1];
     if (currentWrite === undefined) return Promise.resolve([]);
-    const inserting = currentWrite.sql.includes('INSERT INTO source_decision');
+    const inserting = currentWrite.sql.includes("INSERT INTO source_decision");
     const values = currentWrite.params;
     const tenant = String(values[inserting ? 0 : 3]);
     const source = String(values[inserting ? 1 : 4]);
     this.decisions.set(key(tenant, source), {
       tenant_id: tenant,
       source_ip: source,
-      decision: 'unreviewed',
+      decision: "unreviewed",
       tags: String(values[inserting ? 2 : 0]),
       note: null,
       muted_until: null,

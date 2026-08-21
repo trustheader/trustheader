@@ -1,33 +1,19 @@
-import { defaultFetch } from '../shared/fetcher';
-import type { AlertChannelKind } from '../api/alerts';
-import type { AlertDispatchRequest } from './engine';
-import type { AlertAttemptOutcome } from './repository';
-import type { AlertDeliveryAttempt } from './repository';
-import { isValidAlertChannelTarget } from './channels/target';
-import {
-  createChannelRateLimiter,
-  type ChannelRateLimit,
-} from './channels/rate-limit';
-import { signWebhookPayload, stableJson } from './channels/signature';
-import {
-  renderSlackAlert,
-  renderSlackDigest,
-  type SlackWebhookPayload,
-} from './channels/slack';
-import {
-  renderTeamsAlert,
-  renderTeamsDigest,
-  type TeamsWorkflowPayload,
-} from './channels/teams';
-import {
-  renderAlertDispatchEmail,
-  renderDailyDigestEmail,
-} from './email-templates';
-import type { EmailLinks } from './email-templates';
-import type { ChatChannelCeiling } from './channels/channel-ceiling';
-import type { FrozenAlertDigest } from './maintenance';
+import { defaultFetch } from "../shared/fetcher";
+import type { AlertChannelKind } from "../api/alerts";
+import type { AlertDispatchRequest } from "./engine";
+import type { AlertAttemptOutcome } from "./repository";
+import type { AlertDeliveryAttempt } from "./repository";
+import { isValidAlertChannelTarget } from "./channels/target";
+import { createChannelRateLimiter, type ChannelRateLimit } from "./channels/rate-limit";
+import { signWebhookPayload, stableJson } from "./channels/signature";
+import { renderSlackAlert, renderSlackDigest, type SlackWebhookPayload } from "./channels/slack";
+import { renderTeamsAlert, renderTeamsDigest, type TeamsWorkflowPayload } from "./channels/teams";
+import { renderAlertDispatchEmail, renderDailyDigestEmail } from "./email-templates";
+import type { EmailLinks } from "./email-templates";
+import type { ChatChannelCeiling } from "./channels/channel-ceiling";
+import type { FrozenAlertDigest } from "./maintenance";
 
-export { isValidAlertChannelTarget } from './channels/target';
+export { isValidAlertChannelTarget } from "./channels/target";
 
 export interface AlertChannelTarget {
   readonly channelId: string;
@@ -49,9 +35,7 @@ export interface AlertChannelDatabase {
   first(query: AlertChannelQuery): Promise<Record<string, unknown> | null>;
 }
 
-export function createD1AlertChannelDatabase(
-  database: D1Database,
-): AlertChannelDatabase {
+export function createD1AlertChannelDatabase(database: D1Database): AlertChannelDatabase {
   return {
     first(query) {
       return database
@@ -68,8 +52,8 @@ export function createAlertChannelTargetStore(
   return {
     async find(tenantId, channelId) {
       const tenant = tenantId.trim();
-      if (tenant === '' || channelId.trim() === '') {
-        throw new Error('alert channel lookup is invalid');
+      if (tenant === "" || channelId.trim() === "") {
+        throw new Error("alert channel lookup is invalid");
       }
       const row = await database.first({
         sql: `
@@ -81,16 +65,16 @@ export function createAlertChannelTargetStore(
       });
       if (row === null) return null;
       if (row.tenant_id !== tenant) {
-        throw new Error('alert channel lookup crossed its tenant boundary');
+        throw new Error("alert channel lookup crossed its tenant boundary");
       }
       if (
         row.channel_id !== channelId ||
         !isChannelKind(row.kind) ||
         (row.enabled !== 0 && row.enabled !== 1) ||
-        typeof row.target !== 'string' ||
-        row.target.trim() === ''
+        typeof row.target !== "string" ||
+        row.target.trim() === ""
       ) {
-        throw new Error('alert channel lookup returned an invalid row');
+        throw new Error("alert channel lookup returned an invalid row");
       }
       return {
         channelId,
@@ -111,15 +95,15 @@ export interface AlertChannelDeliveryResult {
 /** Versioned JSON shape sent to a generic webhook before HMAC signing. */
 export interface AlertWebhookEventPayload {
   readonly schemaVersion: 1;
-  readonly product: 'TrustHeader';
-  readonly destination: 'webhook';
+  readonly product: "TrustHeader";
+  readonly destination: "webhook";
   /** Stable identity for idempotency across retries of one persisted event. */
   readonly notificationId: string;
   /** Null only for a parentless channel test; notificationId remains unique. */
   readonly eventId: number | null;
   readonly ruleType: string;
   readonly eventType: string;
-  readonly severity: AlertDispatchRequest['severity'];
+  readonly severity: AlertDispatchRequest["severity"];
   readonly policyDomain: string | null;
   readonly detail: string | null;
   readonly alertUrl: string;
@@ -127,9 +111,9 @@ export interface AlertWebhookEventPayload {
 
 export interface AlertWebhookDigestPayload {
   readonly schemaVersion: 1;
-  readonly product: 'TrustHeader';
-  readonly destination: 'webhook';
-  readonly notificationType: 'daily-digest';
+  readonly product: "TrustHeader";
+  readonly destination: "webhook";
+  readonly notificationType: "daily-digest";
   /** Stable identity for idempotency across retries of one frozen digest. */
   readonly notificationId: string;
   readonly digestId: string;
@@ -141,7 +125,7 @@ export interface AlertWebhookDigestPayload {
     readonly ruleType: string;
     readonly policyDomain: string | null;
     readonly eventType: string;
-    readonly severity: AlertDispatchRequest['severity'];
+    readonly severity: AlertDispatchRequest["severity"];
     readonly detail: string | null;
     readonly createdAt: string;
   }[];
@@ -152,10 +136,7 @@ export type AlertNotificationIdentity =
   | { readonly eventId: null; readonly notificationId: string };
 
 export interface AlertChannelTestAttemptStore {
-  appendAttempt(
-    tenantId: string,
-    attempt: AlertDeliveryAttempt,
-  ): Promise<AlertDeliveryAttempt>;
+  appendAttempt(tenantId: string, attempt: AlertDeliveryAttempt): Promise<AlertDeliveryAttempt>;
 }
 
 export function createAlertChannelTestDelivery(options: {
@@ -174,13 +155,13 @@ export function createAlertChannelTestDelivery(options: {
       const synthetic: AlertDispatchRequest = {
         tenantId,
         ruleId: 1,
-        ruleType: 'channel-test',
+        ruleType: "channel-test",
         eventKey: null,
         policyDomain: null,
-        eventType: 'channel-test',
-        severity: 'info',
-        detail: 'Synthetic TrustHeader channel test.',
-        delivery: 'immediate',
+        eventType: "channel-test",
+        severity: "info",
+        detail: "Synthetic TrustHeader channel test.",
+        delivery: "immediate",
         channelIds: [channel.channelId],
         dedupeWindowSeconds: 0,
       };
@@ -193,9 +174,9 @@ export function createAlertChannelTestDelivery(options: {
         });
       } catch {
         result = {
-          outcome: 'retryable-failure',
+          outcome: "retryable-failure",
           statusCode: null,
-          detail: 'Channel test delivery failed.',
+          detail: "Channel test delivery failed.",
         };
       }
       return options.attempts.appendAttempt(tenantId, {
@@ -211,11 +192,11 @@ export function createAlertChannelTestDelivery(options: {
   };
 }
 
-type EmailBinding = Pick<SendEmail, 'send'>;
+type EmailBinding = Pick<SendEmail, "send">;
 
 const alertEmailLinks = {
-  surfaceHref: '/alerts',
-  settingsHref: '/alerts',
+  surfaceHref: "/alerts",
+  settingsHref: "/alerts",
 } as const;
 
 export function createAlertChannelDelivery(options: {
@@ -237,13 +218,11 @@ export function createAlertChannelDelivery(options: {
   const request = options.request ?? defaultFetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
-    throw new Error('alert channel timeout is invalid');
+    throw new Error("alert channel timeout is invalid");
   }
   const alertHref = normalizedAlertHref(options.alertHref);
   const chatAlertHref = absoluteHttpsAlertHref(options.alertHref);
-  const webhookSigningSecret = normalizedWebhookSigningSecret(
-    options.webhookSigningSecret,
-  );
+  const webhookSigningSecret = normalizedWebhookSigningSecret(options.webhookSigningSecret);
   const now = options.now ?? (() => new Date());
   const chatRateLimiter = createChannelRateLimiter(options.rateLimit);
   return {
@@ -262,16 +241,11 @@ export function createAlertChannelDelivery(options: {
       if (!isValidAlertChannelTarget(channel.kind, channel.target)) {
         return permanent(`Alert channel ${channelId} has an unsafe target.`);
       }
-      if (channel.kind === 'email') {
-        if (options.emailFrom.trim() === '') {
-          return permanent(
-            'Alert notification sender is not configured safely.',
-          );
+      if (channel.kind === "email") {
+        if (options.emailFrom.trim() === "") {
+          return permanent("Alert notification sender is not configured safely.");
         }
-        const rendered = renderAlertDispatchEmail(
-          event,
-          options.emailLinks ?? alertEmailLinks,
-        );
+        const rendered = renderAlertDispatchEmail(event, options.emailLinks ?? alertEmailLinks);
         try {
           await options.email.send({
             from: options.emailFrom,
@@ -280,12 +254,12 @@ export function createAlertChannelDelivery(options: {
             html: rendered.html,
             text: rendered.text,
           });
-          return { outcome: 'delivered', statusCode: null, detail: null };
+          return { outcome: "delivered", statusCode: null, detail: null };
         } catch (error: unknown) {
           return emailFailure(error);
         }
       }
-      if (channel.kind === 'slack' || channel.kind === 'teams') {
+      if (channel.kind === "slack" || channel.kind === "teams") {
         const ceiling = await reserveChatSlot({
           channelId: channel.channelId,
           localKey: `${event.tenantId}:${channel.channelId}`,
@@ -293,31 +267,25 @@ export function createAlertChannelDelivery(options: {
           ceiling: options.chatCeiling,
           nowMs: now().getTime(),
         });
-        if (ceiling !== 'allowed') {
-          if (ceiling === 'unconfigured') {
+        if (ceiling !== "allowed") {
+          if (ceiling === "unconfigured") {
             return permanent(
               `${channelName(channel.kind)} notifications are disabled because the durable rate ceiling is not configured.`,
             );
           }
           return {
-            outcome: 'retryable-failure',
+            outcome: "retryable-failure",
             statusCode: null,
             detail:
-              ceiling === 'suppressed'
+              ceiling === "suppressed"
                 ? `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`
                 : `${channelName(channel.kind)} notifications are deferred because the durable rate ceiling is unavailable; retry will be coordinated.`,
           };
         }
         const payload =
-          channel.kind === 'slack'
-            ? withOptionalSlackLink(
-                (href) => renderSlackAlert(event, href),
-                chatAlertHref,
-              )
-            : withOptionalTeamsLink(
-                (href) => renderTeamsAlert(event, href),
-                chatAlertHref,
-              );
+          channel.kind === "slack"
+            ? withOptionalSlackLink((href) => renderSlackAlert(event, href), chatAlertHref)
+            : withOptionalTeamsLink((href) => renderTeamsAlert(event, href), chatAlertHref);
         return postJson({
           request,
           target: channel.target,
@@ -357,23 +325,16 @@ export function createAlertDigestDelivery(options: {
   const request = options.request ?? defaultFetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
-    throw new Error('alert channel timeout is invalid');
+    throw new Error("alert channel timeout is invalid");
   }
   const alertHref = normalizedAlertHref(options.alertHref);
   const chatAlertHref = absoluteHttpsAlertHref(options.alertHref);
-  const webhookSigningSecret = normalizedWebhookSigningSecret(
-    options.webhookSigningSecret,
-  );
+  const webhookSigningSecret = normalizedWebhookSigningSecret(options.webhookSigningSecret);
   const now = options.now ?? (() => new Date());
   const chatRateLimiter = createChannelRateLimiter(options.rateLimit);
   return {
-    async deliver(
-      digest: FrozenAlertDigest,
-    ): Promise<AlertChannelDeliveryResult> {
-      const channel = await options.channels.find(
-        options.tenantId,
-        digest.channelId,
-      );
+    async deliver(digest: FrozenAlertDigest): Promise<AlertChannelDeliveryResult> {
+      const channel = await options.channels.find(options.tenantId, digest.channelId);
       if (channel === null) {
         return permanent(`Alert channel ${digest.channelId} does not exist.`);
       }
@@ -381,20 +342,13 @@ export function createAlertDigestDelivery(options: {
         return permanent(`Alert channel ${digest.channelId} is disabled.`);
       }
       if (!isValidAlertChannelTarget(channel.kind, channel.target)) {
-        return permanent(
-          `Alert channel ${digest.channelId} has an unsafe target.`,
-        );
+        return permanent(`Alert channel ${digest.channelId} has an unsafe target.`);
       }
-      if (channel.kind === 'email') {
-        if (options.emailFrom.trim() === '') {
-          return permanent(
-            'Alert notification sender is not configured safely.',
-          );
+      if (channel.kind === "email") {
+        if (options.emailFrom.trim() === "") {
+          return permanent("Alert notification sender is not configured safely.");
         }
-        const rendered = renderDailyDigestEmail(
-          digest,
-          options.emailLinks ?? alertEmailLinks,
-        );
+        const rendered = renderDailyDigestEmail(digest, options.emailLinks ?? alertEmailLinks);
         try {
           await options.email.send({
             from: options.emailFrom,
@@ -403,12 +357,12 @@ export function createAlertDigestDelivery(options: {
             html: rendered.html,
             text: rendered.text,
           });
-          return { outcome: 'delivered', statusCode: null, detail: null };
+          return { outcome: "delivered", statusCode: null, detail: null };
         } catch (error: unknown) {
           return emailFailure(error);
         }
       }
-      if (channel.kind === 'slack' || channel.kind === 'teams') {
+      if (channel.kind === "slack" || channel.kind === "teams") {
         const ceiling = await reserveChatSlot({
           channelId: channel.channelId,
           localKey: `${options.tenantId}:${channel.channelId}`,
@@ -416,31 +370,25 @@ export function createAlertDigestDelivery(options: {
           ceiling: options.chatCeiling,
           nowMs: now().getTime(),
         });
-        if (ceiling !== 'allowed') {
-          if (ceiling === 'unconfigured') {
+        if (ceiling !== "allowed") {
+          if (ceiling === "unconfigured") {
             return permanent(
               `${channelName(channel.kind)} notifications are disabled because the durable rate ceiling is not configured.`,
             );
           }
           return {
-            outcome: 'retryable-failure',
+            outcome: "retryable-failure",
             statusCode: null,
             detail:
-              ceiling === 'suppressed'
+              ceiling === "suppressed"
                 ? `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`
                 : `${channelName(channel.kind)} notifications are deferred because the durable rate ceiling is unavailable; retry will be coordinated.`,
           };
         }
         const payload =
-          channel.kind === 'slack'
-            ? withOptionalSlackLink(
-                (href) => renderSlackDigest(digest, href),
-                chatAlertHref,
-              )
-            : withOptionalTeamsLink(
-                (href) => renderTeamsDigest(digest, href),
-                chatAlertHref,
-              );
+          channel.kind === "slack"
+            ? withOptionalSlackLink((href) => renderSlackDigest(digest, href), chatAlertHref)
+            : withOptionalTeamsLink((href) => renderTeamsDigest(digest, href), chatAlertHref);
         return postJson({
           request,
           target: channel.target,
@@ -470,12 +418,10 @@ export function createAlertWebhookPayload(
   const eventId = validEventIdentity(identity);
   return {
     schemaVersion: 1,
-    product: 'TrustHeader',
-    destination: 'webhook',
+    product: "TrustHeader",
+    destination: "webhook",
     notificationId:
-      identity.eventId === null
-        ? identity.notificationId
-        : `event:${String(identity.eventId)}`,
+      identity.eventId === null ? identity.notificationId : `event:${String(identity.eventId)}`,
     eventId,
     ruleType: event.ruleType,
     eventType: event.eventType,
@@ -492,9 +438,9 @@ export function createAlertWebhookDigestPayload(
 ): AlertWebhookDigestPayload {
   return {
     schemaVersion: 1,
-    product: 'TrustHeader',
-    destination: 'webhook',
-    notificationType: 'daily-digest',
+    product: "TrustHeader",
+    destination: "webhook",
+    notificationType: "daily-digest",
     notificationId: `digest:${digest.digestId}`,
     digestId: digest.digestId,
     periodStart: digest.periodStart,
@@ -512,17 +458,15 @@ export function createAlertWebhookDigestPayload(
   };
 }
 
-function validEventIdentity(
-  identity: AlertNotificationIdentity,
-): number | null {
+function validEventIdentity(identity: AlertNotificationIdentity): number | null {
   if (identity.eventId === null) {
-    if (identity.notificationId.trim() === '') {
-      throw new Error('alert notification identity is invalid');
+    if (identity.notificationId.trim() === "") {
+      throw new Error("alert notification identity is invalid");
     }
     return null;
   }
   if (!Number.isSafeInteger(identity.eventId) || identity.eventId <= 0) {
-    throw new Error('alert notification identity is invalid');
+    throw new Error("alert notification identity is invalid");
   }
   return identity.eventId;
 }
@@ -536,61 +480,58 @@ async function postJson(options: {
   readonly sign: boolean;
 }): Promise<AlertChannelDeliveryResult> {
   const headers: Record<string, string> = {
-    'content-type': 'application/json',
+    "content-type": "application/json",
   };
   if (options.sign) {
     if (options.signingSecret === undefined) {
-      return permanent('Webhook signing is not configured.');
+      return permanent("Webhook signing is not configured.");
     }
     try {
-      headers['x-trustheader-signature'] = await signWebhookPayload(
+      headers["x-trustheader-signature"] = await signWebhookPayload(
         options.body,
         options.signingSecret,
       );
     } catch {
       return {
-        outcome: 'retryable-failure',
+        outcome: "retryable-failure",
         statusCode: null,
-        detail: 'Webhook signing failed.',
+        detail: "Webhook signing failed.",
       };
     }
   }
   try {
     const response = await options.request(options.target, {
-      method: 'POST',
+      method: "POST",
       headers,
       body: options.body,
-      redirect: 'manual',
+      redirect: "manual",
       signal: AbortSignal.timeout(options.timeoutMs),
     });
     if (response.ok) {
       return {
-        outcome: 'delivered',
+        outcome: "delivered",
         statusCode: response.status,
         detail: null,
       };
     }
     const detail = `Channel returned HTTP ${String(response.status)}.`;
     return {
-      outcome: retryableStatus(response.status)
-        ? 'retryable-failure'
-        : 'permanent-failure',
+      outcome: retryableStatus(response.status) ? "retryable-failure" : "permanent-failure",
       statusCode: response.status,
       detail,
     };
   } catch (error: unknown) {
     if (isCloudflareError1024(error)) {
       return {
-        outcome: 'permanent-failure',
+        outcome: "permanent-failure",
         statusCode: null,
-        detail:
-          'Cloudflare error 1024: destination is not reachable from this runtime.',
+        detail: "Cloudflare error 1024: destination is not reachable from this runtime.",
       };
     }
     return {
-      outcome: 'retryable-failure',
+      outcome: "retryable-failure",
       statusCode: null,
-      detail: 'Channel request failed.',
+      detail: "Channel request failed.",
     };
   }
 }
@@ -600,21 +541,21 @@ function retryableStatus(status: number): boolean {
 }
 
 function isCloudflareError1024(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
+  if (typeof error !== "object" || error === null) return false;
   const candidate = error as {
     readonly code?: unknown;
     readonly message?: unknown;
   };
-  if (candidate.code === 1024 || candidate.code === '1024') return true;
+  if (candidate.code === 1024 || candidate.code === "1024") return true;
   return (
-    typeof candidate.message === 'string' &&
+    typeof candidate.message === "string" &&
     /\b1024\b/u.test(candidate.message) &&
     /cloudflare|subrequest|destination/u.test(candidate.message)
   );
 }
 
-function channelName(kind: 'slack' | 'teams'): 'Slack' | 'Microsoft Teams' {
-  return kind === 'slack' ? 'Slack' : 'Microsoft Teams';
+function channelName(kind: "slack" | "teams"): "Slack" | "Microsoft Teams" {
+  return kind === "slack" ? "Slack" : "Microsoft Teams";
 }
 
 async function reserveChatSlot(options: {
@@ -623,47 +564,38 @@ async function reserveChatSlot(options: {
   readonly local: ReturnType<typeof createChannelRateLimiter>;
   readonly ceiling: ChatChannelCeiling | undefined;
   readonly nowMs: number;
-}): Promise<'allowed' | 'suppressed' | 'unavailable' | 'unconfigured'> {
-  if (options.ceiling === undefined) return 'unconfigured';
+}): Promise<"allowed" | "suppressed" | "unavailable" | "unconfigured"> {
+  if (options.ceiling === undefined) return "unconfigured";
   if (!options.local.canAllow(options.localKey, options.nowMs)) {
-    return 'suppressed';
+    return "suppressed";
   }
   try {
-    const reserved = await options.ceiling.reserve(
-      options.channelId,
-      options.local.windowMs,
-    );
-    if (!reserved) return 'suppressed';
+    const reserved = await options.ceiling.reserve(options.channelId, options.local.windowMs);
+    if (!reserved) return "suppressed";
     // The durable coordinator is authoritative across isolates. This local
     // commit is a best-effort hot-isolate damper and occurs only after a
     // successful durable reservation.
-    return options.local.allow(options.localKey, options.nowMs)
-      ? 'allowed'
-      : 'suppressed';
+    return options.local.allow(options.localKey, options.nowMs) ? "allowed" : "suppressed";
   } catch {
-    return 'unavailable';
+    return "unavailable";
   }
 }
 
 function normalizedAlertHref(value: string | undefined): string {
   const normalized = value?.trim();
-  return normalized === undefined || normalized === '' ? '/alerts' : normalized;
+  return normalized === undefined || normalized === "" ? "/alerts" : normalized;
 }
 
-function normalizedWebhookSigningSecret(
-  value: string | undefined,
-): string | undefined {
-  return value === undefined || value.trim() === '' ? undefined : value;
+function normalizedWebhookSigningSecret(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === "" ? undefined : value;
 }
 
 function absoluteHttpsAlertHref(value: string | undefined): string | null {
   const normalized = value?.trim();
-  if (normalized === undefined || normalized === '') return null;
+  if (normalized === undefined || normalized === "") return null;
   try {
     const parsed = new URL(normalized);
-    return parsed.protocol === 'https:' &&
-      parsed.username === '' &&
-      parsed.password === ''
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === ""
       ? parsed.href
       : null;
   } catch {
@@ -675,15 +607,15 @@ function withOptionalSlackLink(
   render: (alertHref: string) => SlackWebhookPayload,
   alertHref: string | null,
 ): SlackWebhookPayload {
-  const payload = render(alertHref ?? '');
+  const payload = render(alertHref ?? "");
   if (alertHref !== null) return payload;
   return {
     ...payload,
-    text: payload.text.replace(/ Open in TrustHeader:.*$/u, ''),
+    text: payload.text.replace(/ Open in TrustHeader:.*$/u, ""),
     blocks: payload.blocks.filter(
       (block) =>
-        block.type !== 'actions' &&
-        block.text?.text.includes('|Open in TrustHeader alerts>') !== true,
+        block.type !== "actions" &&
+        block.text?.text.includes("|Open in TrustHeader alerts>") !== true,
     ),
   };
 }
@@ -692,7 +624,7 @@ function withOptionalTeamsLink(
   render: (alertHref: string) => TeamsWorkflowPayload,
   alertHref: string | null,
 ): TeamsWorkflowPayload {
-  const payload = render(alertHref ?? '');
+  const payload = render(alertHref ?? "");
   if (alertHref !== null) return payload;
   return {
     ...payload,
@@ -704,62 +636,57 @@ function withOptionalTeamsLink(
 }
 
 function permanent(detail: string): AlertChannelDeliveryResult {
-  return { outcome: 'permanent-failure', statusCode: null, detail };
+  return { outcome: "permanent-failure", statusCode: null, detail };
 }
 
 function emailFailure(error: unknown): AlertChannelDeliveryResult {
   const code = emailErrorCode(error);
-  if (code === 'E_RECIPIENT_NOT_ALLOWED') {
-    return permanent('Email recipient is not permitted by the send binding.');
+  if (code === "E_RECIPIENT_NOT_ALLOWED") {
+    return permanent("Email recipient is not permitted by the send binding.");
   }
-  if (code === 'E_RECIPIENT_SUPPRESSED') {
-    return permanent('Email recipient is suppressed by the delivery service.');
+  if (code === "E_RECIPIENT_SUPPRESSED") {
+    return permanent("Email recipient is suppressed by the delivery service.");
   }
   if (
-    code === 'E_VALIDATION_ERROR' ||
-    code === 'E_FIELD_MISSING' ||
-    code === 'E_TOO_MANY_RECIPIENTS' ||
-    code === 'E_TOO_MANY_ATTACHMENTS' ||
-    code === 'E_SENDER_NOT_VERIFIED' ||
-    code === 'E_SENDER_DOMAIN_NOT_AVAILABLE' ||
-    code === 'E_CONTENT_TOO_LARGE' ||
-    code === 'E_HEADER_NOT_ALLOWED'
+    code === "E_VALIDATION_ERROR" ||
+    code === "E_FIELD_MISSING" ||
+    code === "E_TOO_MANY_RECIPIENTS" ||
+    code === "E_TOO_MANY_ATTACHMENTS" ||
+    code === "E_SENDER_NOT_VERIFIED" ||
+    code === "E_SENDER_DOMAIN_NOT_AVAILABLE" ||
+    code === "E_CONTENT_TOO_LARGE" ||
+    code === "E_HEADER_NOT_ALLOWED"
   ) {
-    return permanent('Email delivery configuration was rejected.');
+    return permanent("Email delivery configuration was rejected.");
   }
-  if (code === 'E_DAILY_LIMIT_EXCEEDED') {
+  if (code === "E_DAILY_LIMIT_EXCEEDED") {
     return {
-      outcome: 'retryable-failure',
+      outcome: "retryable-failure",
       statusCode: null,
-      detail: 'Email delivery daily volume limit was reached.',
+      detail: "Email delivery daily volume limit was reached.",
     };
   }
-  if (code === 'E_RATE_LIMIT_EXCEEDED') {
+  if (code === "E_RATE_LIMIT_EXCEEDED") {
     return {
-      outcome: 'retryable-failure',
+      outcome: "retryable-failure",
       statusCode: null,
-      detail: 'Email delivery rate limit was reached.',
+      detail: "Email delivery rate limit was reached.",
     };
   }
   return {
-    outcome: 'retryable-failure',
+    outcome: "retryable-failure",
     statusCode: null,
-    detail: 'Email delivery failed.',
+    detail: "Email delivery failed.",
   };
 }
 
 function emailErrorCode(error: unknown): string | null {
-  if (typeof error !== 'object' || error === null || !('code' in error)) {
+  if (typeof error !== "object" || error === null || !("code" in error)) {
     return null;
   }
-  return typeof error.code === 'string' ? error.code : null;
+  return typeof error.code === "string" ? error.code : null;
 }
 
 function isChannelKind(value: unknown): value is AlertChannelKind {
-  return (
-    value === 'webhook' ||
-    value === 'email' ||
-    value === 'slack' ||
-    value === 'teams'
-  );
+  return value === "webhook" || value === "email" || value === "slack" || value === "teams";
 }

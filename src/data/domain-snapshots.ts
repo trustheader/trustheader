@@ -1,8 +1,5 @@
-import { prepareTenantScoped } from './tenant';
-import type {
-  DomainDnsSnapshot,
-  DomainDnsSnapshotRecord,
-} from '../domains/snapshot';
+import { prepareTenantScoped } from "./tenant";
+import type { DomainDnsSnapshot, DomainDnsSnapshotRecord } from "../domains/snapshot";
 
 export interface DomainDnsSnapshotStore {
   persist(snapshot: DomainDnsSnapshot): Promise<void>;
@@ -16,24 +13,22 @@ interface SnapshotHeaderRow {
   readonly tenant_id: string;
   readonly domain: string;
   readonly observed_at: string;
-  readonly trigger: DomainDnsSnapshot['trigger'];
+  readonly trigger: DomainDnsSnapshot["trigger"];
 }
 
 interface SnapshotRecordRow {
-  readonly record_kind: DomainDnsSnapshotRecord['recordKind'];
+  readonly record_kind: DomainDnsSnapshotRecord["recordKind"];
   readonly lookup_name: string;
-  readonly record_type: DomainDnsSnapshotRecord['recordType'];
+  readonly record_type: DomainDnsSnapshotRecord["recordType"];
   readonly selector_key: string;
   readonly answer_index: number;
-  readonly state: DomainDnsSnapshotRecord['state'];
+  readonly state: DomainDnsSnapshotRecord["state"];
   readonly value: string | null;
   readonly preference: number | null;
   readonly error_code: string | null;
 }
 
-export function createD1DomainSnapshotStore(
-  database: SnapshotDatabase,
-): DomainDnsSnapshotStore {
+export function createD1DomainSnapshotStore(database: SnapshotDatabase): DomainDnsSnapshotStore {
   return {
     async persist(snapshot) {
       const header = prepareTenantScoped(
@@ -83,9 +78,7 @@ export function createD1DomainSnapshotStore(
       ).first()) as SnapshotHeaderRow | null;
       if (header === null) return null;
       if (header.tenant_id !== tenantId) {
-        throw new Error(
-          'domain_dns_snapshot read returned a foreign tenant row',
-        );
+        throw new Error("domain_dns_snapshot read returned a foreign tenant row");
       }
       const result = await prepareTenantScoped(
         database,

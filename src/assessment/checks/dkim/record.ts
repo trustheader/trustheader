@@ -21,17 +21,17 @@ export function parseDkimRecord(raw: string): ParsedDkimRecord {
   const errors: string[] = [];
   const values = new Map<string, string>();
   const unknownTags: Record<string, string> = {};
-  const components = raw.split(';');
+  const components = raw.split(";");
 
   for (let index = 0; index < components.length; index += 1) {
-    const component = components[index]?.trim() ?? '';
-    if (component === '') {
+    const component = components[index]?.trim() ?? "";
+    if (component === "") {
       if (index !== components.length - 1) {
-        errors.push('The record contains an empty tag.');
+        errors.push("The record contains an empty tag.");
       }
       continue;
     }
-    const separator = component.indexOf('=');
+    const separator = component.indexOf("=");
     if (separator < 1) {
       errors.push(`Malformed tag at position ${String(index + 1)}.`);
       continue;
@@ -51,36 +51,34 @@ export function parseDkimRecord(raw: string): ParsedDkimRecord {
   }
 
   const firstTag = firstNonEmptyComponent(components);
-  const versionValue = values.get('v');
+  const versionValue = values.get("v");
   if (versionValue !== undefined) {
     if (firstTag === null || !/^v\s*=/u.test(firstTag)) {
-      errors.push('The v tag must be first when present.');
+      errors.push("The v tag must be first when present.");
     }
-    if (versionValue !== 'DKIM1') {
-      errors.push(
-        `The DKIM version ${versionValue || '(empty)'} is unsupported.`,
-      );
+    if (versionValue !== "DKIM1") {
+      errors.push(`The DKIM version ${versionValue || "(empty)"} is unsupported.`);
     }
   }
-  if (!values.has('p')) errors.push('The p tag is required.');
+  if (!values.has("p")) errors.push("The p tag is required.");
 
-  const keyType = values.get('k') ?? 'rsa';
+  const keyType = values.get("k") ?? "rsa";
   if (!HYPHENATED_WORD.test(keyType)) {
-    errors.push('The k tag contains an invalid key type.');
+    errors.push("The k tag contains an invalid key type.");
   }
-  const publicKey = (values.get('p') ?? '').replace(/\s/g, '');
-  if (publicKey !== '' && !BASE64.test(publicKey)) {
-    errors.push('The p tag is not valid base64 text.');
+  const publicKey = (values.get("p") ?? "").replace(/\s/g, "");
+  if (publicKey !== "" && !BASE64.test(publicKey)) {
+    errors.push("The p tag is not valid base64 text.");
   }
-  const flags = parseList(values.get('t'), 't', [], errors);
-  const hashes = parseList(values.get('h'), 'h', null, errors);
-  const services = parseList(values.get('s'), 's', ['*'], errors);
-  const notes = parseNotes(values.get('n'), errors);
+  const flags = parseList(values.get("t"), "t", [], errors);
+  const hashes = parseList(values.get("h"), "h", null, errors);
+  const services = parseList(values.get("s"), "s", ["*"], errors);
+  const notes = parseNotes(values.get("n"), errors);
 
   return Object.freeze({
     raw,
     tags: Object.freeze({
-      v: versionValue ?? 'DKIM1',
+      v: versionValue ?? "DKIM1",
       k: keyType,
       p: publicKey,
       t: flags,
@@ -91,18 +89,17 @@ export function parseDkimRecord(raw: string): ParsedDkimRecord {
     unknownTags: Object.freeze(unknownTags),
     errors: Object.freeze(errors),
     valid: errors.length === 0,
-    revoked: values.has('p') && publicKey === '',
+    revoked: values.has("p") && publicKey === "",
   });
 }
 
-const KNOWN_TAGS = new Set(['v', 'k', 'p', 't', 'h', 's', 'n']);
+const KNOWN_TAGS = new Set(["v", "k", "p", "t", "h", "s", "n"]);
 const HYPHENATED_WORD = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const BASE64 =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 function firstNonEmptyComponent(components: readonly string[]): string | null {
   for (const component of components) {
-    if (component.trim() !== '') return component.trim();
+    if (component.trim() !== "") return component.trim();
   }
   return null;
 }
@@ -128,28 +125,25 @@ function parseList(
   if (value === undefined) {
     return fallback === null ? null : Object.freeze([...fallback]);
   }
-  const entries = value.split(':').map((entry) => entry.trim());
-  if (entries.some((entry) => !HYPHENATED_WORD.test(entry) && entry !== '*')) {
+  const entries = value.split(":").map((entry) => entry.trim());
+  if (entries.some((entry) => !HYPHENATED_WORD.test(entry) && entry !== "*")) {
     errors.push(`The ${tag} tag contains an invalid list value.`);
   }
   return Object.freeze(entries);
 }
 
-function parseNotes(
-  value: string | undefined,
-  errors: string[],
-): string | null {
+function parseNotes(value: string | undefined, errors: string[]): string | null {
   if (value === undefined) return null;
-  let decoded = '';
+  let decoded = "";
   for (let index = 0; index < value.length; index += 1) {
-    const character = value[index] ?? '';
-    if (character !== '=') {
+    const character = value[index] ?? "";
+    if (character !== "=") {
       decoded += character;
       continue;
     }
     const encoded = value.slice(index + 1, index + 3);
     if (!/^[0-9A-Fa-f]{2}$/.test(encoded)) {
-      errors.push('The n tag contains invalid quoted-printable text.');
+      errors.push("The n tag contains invalid quoted-printable text.");
       return value;
     }
     decoded += String.fromCodePoint(Number.parseInt(encoded, 16));

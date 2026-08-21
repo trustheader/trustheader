@@ -1,29 +1,21 @@
-import {
-  type AssessmentContext,
-  type Check,
-  type CheckCategory,
-  type Finding,
-} from '../shared/types';
+import type { AssessmentContext, Check, CheckCategory, Finding } from "../shared/types";
 
 const CHECK_CATEGORIES: readonly CheckCategory[] = [
-  'spf',
-  'dkim',
-  'dmarc',
-  'mx',
-  'dnssec',
-  'tls',
-  'bimi',
-  'arc',
-  'hygiene',
+  "spf",
+  "dkim",
+  "dmarc",
+  "mx",
+  "dnssec",
+  "tls",
+  "bimi",
+  "arc",
+  "hygiene",
 ];
 
-const CHECK_ID_PATTERN = new RegExp(
-  `^(${CHECK_CATEGORIES.join('|')})-[a-z0-9]+(?:-[a-z0-9]+)*$`,
-);
+const CHECK_ID_PATTERN = new RegExp(`^(${CHECK_CATEGORIES.join("|")})-[a-z0-9]+(?:-[a-z0-9]+)*$`);
 
-const EXECUTION_ERROR_DETAIL = 'Check execution failed.';
-const PREREQUISITE_SKIP_DETAIL =
-  'Skipped because a prerequisite check could not be completed.';
+const EXECUTION_ERROR_DETAIL = "Check execution failed.";
+const PREREQUISITE_SKIP_DETAIL = "Skipped because a prerequisite check could not be completed.";
 
 export interface CheckPlugin {
   readonly check: Check;
@@ -33,10 +25,7 @@ export interface CheckPlugin {
 export interface CheckRegistry {
   readonly checks: readonly Check[];
   readonly plugins: readonly CheckPlugin[];
-  run(
-    context: AssessmentContext,
-    options?: CheckRegistryRunOptions,
-  ): Promise<Finding[]>;
+  run(context: AssessmentContext, options?: CheckRegistryRunOptions): Promise<Finding[]>;
 }
 
 export interface CheckRegistryRunOptions {
@@ -47,10 +36,7 @@ export interface CheckRegistryRunOptions {
  * Wraps a Check with registry-only metadata, keeping the frozen domain
  * interface stable for individual check implementations.
  */
-export function defineCheck(
-  check: Check,
-  prerequisites: readonly string[] = [],
-): CheckPlugin {
+export function defineCheck(check: Check, prerequisites: readonly string[] = []): CheckPlugin {
   return Object.freeze({
     check,
     prerequisites: Object.freeze([...prerequisites]),
@@ -62,9 +48,7 @@ export function defineCheck(
  * dedicated wiring owner. Keep that index separate from this reusable registry
  * implementation so parallel check lanes never edit the same integration file.
  */
-export function createCheckRegistry(
-  moduleMap: Readonly<Record<string, unknown>>,
-): CheckRegistry {
+export function createCheckRegistry(moduleMap: Readonly<Record<string, unknown>>): CheckRegistry {
   const plugins = discoverPlugins(moduleMap);
   const orderedPlugins = topologicallyOrder(plugins);
 
@@ -83,13 +67,13 @@ export function createCheckRegistry(
         }
         const blocked = plugin.prerequisites.some((prerequisiteId) => {
           const status = findings.get(prerequisiteId)?.status;
-          return status === 'skipped' || status === 'error';
+          return status === "skipped" || status === "error";
         });
 
         if (blocked) {
           findings.set(plugin.check.id, {
             checkId: plugin.check.id,
-            status: 'skipped',
+            status: "skipped",
             observed: null,
             expected: null,
             detail: PREREQUISITE_SKIP_DETAIL,
@@ -104,8 +88,7 @@ export function createCheckRegistry(
           );
           findings.set(
             plugin.check.id,
-            normalizeFinding(plugin.check.id, result) ??
-              executionErrorFinding(plugin.check.id),
+            normalizeFinding(plugin.check.id, result) ?? executionErrorFinding(plugin.check.id),
           );
         } catch {
           if (isAborted(options.signal)) {
@@ -132,31 +115,24 @@ export function createCheckRegistry(
   });
 }
 
-function settleBeforeAbort<T>(
-  operation: Promise<T>,
-  signal: AbortSignal | undefined,
-): Promise<T> {
+function settleBeforeAbort<T>(operation: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (signal === undefined) return operation;
   if (signal.aborted) {
-    return Promise.reject(new Error('Assessment execution was aborted.'));
+    return Promise.reject(new Error("Assessment execution was aborted."));
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => {
-      reject(new Error('Assessment execution was aborted.'));
+      reject(new Error("Assessment execution was aborted."));
     };
-    signal.addEventListener('abort', onAbort, { once: true });
+    signal.addEventListener("abort", onAbort, { once: true });
     void operation.then(
       (result) => {
-        signal.removeEventListener('abort', onAbort);
+        signal.removeEventListener("abort", onAbort);
         resolve(result);
       },
       (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(
-          error instanceof Error
-            ? error
-            : new Error('Assessment check execution failed.'),
-        );
+        signal.removeEventListener("abort", onAbort);
+        reject(error instanceof Error ? error : new Error("Assessment check execution failed."));
       },
     );
   });
@@ -166,13 +142,11 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-function discoverPlugins(
-  moduleMap: Readonly<Record<string, unknown>>,
-): CheckPlugin[] {
+function discoverPlugins(moduleMap: Readonly<Record<string, unknown>>): CheckPlugin[] {
   const plugins = Object.entries(moduleMap)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([moduleId, moduleNamespace]) => {
-      if (!isRecord(moduleNamespace) || !('default' in moduleNamespace)) {
+      if (!isRecord(moduleNamespace) || !("default" in moduleNamespace)) {
         throw new Error(`Check module "${moduleId}" has no default export.`);
       }
 
@@ -202,10 +176,8 @@ function discoverPlugins(
 }
 
 function validatePlugin(moduleId: string, value: unknown): CheckPlugin {
-  if (!isRecord(value) || !('check' in value) || !('prerequisites' in value)) {
-    throw new Error(
-      `Check module "${moduleId}" has a malformed default export.`,
-    );
+  if (!isRecord(value) || !("check" in value) || !("prerequisites" in value)) {
+    throw new Error(`Check module "${moduleId}" has a malformed default export.`);
   }
 
   const { check, prerequisites } = value;
@@ -220,10 +192,7 @@ function validatePlugin(moduleId: string, value: unknown): CheckPlugin {
   });
 }
 
-function validateCheck(
-  moduleId: string,
-  value: unknown,
-): asserts value is Check {
+function validateCheck(moduleId: string, value: unknown): asserts value is Check {
   if (!isRecord(value)) {
     throw new Error(`Check module "${moduleId}" has an invalid check.`);
   }
@@ -233,11 +202,11 @@ function validateCheck(
     !isString(id) ||
     !isCheckCategory(category) ||
     !isValidCheckId(id, category) ||
-    (severity !== 'critical' && severity !== 'warn' && severity !== 'info') ||
+    (severity !== "critical" && severity !== "warn" && severity !== "info") ||
     !isString(title) ||
     !isString(rationale) ||
     !isString(remediation) ||
-    typeof run !== 'function'
+    typeof run !== "function"
   ) {
     throw new Error(`Check module "${moduleId}" has an invalid check.`);
   }
@@ -266,7 +235,7 @@ function topologicallyOrder(plugins: readonly CheckPlugin[]): CheckPlugin[] {
   while (ready.length > 0) {
     const id = ready.shift();
     if (id === undefined) {
-      throw new Error('Topological ordering lost a ready check.');
+      throw new Error("Topological ordering lost a ready check.");
     }
 
     const plugin = byId.get(id);
@@ -290,7 +259,7 @@ function topologicallyOrder(plugins: readonly CheckPlugin[]): CheckPlugin[] {
   }
 
   if (ordered.length !== plugins.length) {
-    throw new Error('Check prerequisite graph contains a cycle.');
+    throw new Error("Check prerequisite graph contains a cycle.");
   }
 
   return ordered;
@@ -306,11 +275,11 @@ function insertSorted(ids: string[], id: string): void {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === "object" && value !== null;
 }
 
 function isString(value: unknown): value is string {
-  return typeof value === 'string';
+  return typeof value === "string";
 }
 
 function normalizeFinding(checkId: string, value: unknown): Finding | null {
@@ -337,21 +306,21 @@ function normalizeFinding(checkId: string, value: unknown): Finding | null {
 function executionErrorFinding(checkId: string): Finding {
   return {
     checkId,
-    status: 'error',
+    status: "error",
     observed: null,
     expected: null,
     detail: EXECUTION_ERROR_DETAIL,
   };
 }
 
-function isFindingStatus(value: unknown): value is Finding['status'] {
+function isFindingStatus(value: unknown): value is Finding["status"] {
   return (
-    value === 'pass' ||
-    value === 'fail' ||
-    value === 'warn' ||
-    value === 'info' ||
-    value === 'skipped' ||
-    value === 'error'
+    value === "pass" ||
+    value === "fail" ||
+    value === "warn" ||
+    value === "info" ||
+    value === "skipped" ||
+    value === "error"
   );
 }
 

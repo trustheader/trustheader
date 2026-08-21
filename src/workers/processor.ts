@@ -1,68 +1,64 @@
-import { createCachedResolver } from '../assessment/cache';
-import { lookupAsn, refreshAsnIndex } from '../enrichment/asn-index';
-import { enrichObservedSource } from '../enrichment/observed-source';
-import { refreshPlatformSourceIntelligence } from '../enrichment/platform-refresh';
-import { refreshPublicSuffixIndex } from '../assessment/checks/dmarc/public-suffix';
-import { createD1IngestAddressDirectory } from '../ingest/addressing';
-import { createResolver } from '../shared/resolver';
-import { createArchivedReportProcessor } from '../storage/report-processor';
+import { createCachedResolver } from "../assessment/cache";
+import { lookupAsn, refreshAsnIndex } from "../enrichment/asn-index";
+import { enrichObservedSource } from "../enrichment/observed-source";
+import { refreshPlatformSourceIntelligence } from "../enrichment/platform-refresh";
+import { refreshPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import { createD1IngestAddressDirectory } from "../ingest/addressing";
+import { createResolver } from "../shared/resolver";
+import { createArchivedReportProcessor } from "../storage/report-processor";
 import {
   drainPendingAuthenticityReplays,
   type PendingAuthenticityReplayReference,
-} from '../storage/report-authenticity';
-import { createArchivedReplayEnqueuer } from '../api/report-authenticity';
+} from "../storage/report-authenticity";
+import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
 import {
   type DeadLetterEnvelope,
   type DeadLetterSink,
   processDeadLetterBatch,
   processQueueBatch,
-} from '../storage/queue-consumer';
-import { createD1ReportDatabase } from '../storage/report-writer';
+} from "../storage/queue-consumer";
+import { createD1ReportDatabase } from "../storage/report-writer";
 import {
   createD1FailureRetentionDatabase,
   drainExpiredFailureReports,
   MAX_FAILURE_PURGE_TARGETS_PER_PAGE,
-} from '../storage/failure-retention';
-import { createRollupBudget } from '../storage/report-rollup';
+} from "../storage/failure-retention";
+import { createRollupBudget } from "../storage/report-rollup";
 import {
   createD1ObservedSourceDatabase,
   createObservedSourceEnrichmentSink,
-} from '../storage/observed-source';
-import { createD1TriageDatabase, recordTriage } from '../storage/triage';
-import { createRecipientResolvingProcessor } from '../storage/recipient-resolver';
-import { TenantCoordinator as TenantCoordinatorBase } from '../coordination/tenant-coordinator';
-import {
-  createIngestTelemetry,
-  INGEST_SPANS,
-  type WorkerTracing,
-} from '../observability';
-import { correlationFromR2Key } from '../shared/logging';
-import { runScheduledLookalikeMonitoring } from '../coordination/lookalike';
+} from "../storage/observed-source";
+import { createD1TriageDatabase, recordTriage } from "../storage/triage";
+import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
+import { TenantCoordinator as TenantCoordinatorBase } from "../coordination/tenant-coordinator";
+import { createIngestTelemetry, INGEST_SPANS, type WorkerTracing } from "../observability";
+import { correlationFromR2Key } from "../shared/logging";
+import { runScheduledLookalikeMonitoring } from "../coordination/lookalike";
 import {
   createD1ExportPersistenceDatabase,
   createD1ScheduledExportRepository,
-} from '../features/exports/persistence';
+} from "../features/exports/persistence";
 import {
   createD1ExportTenantLister,
   runScheduledExports,
   type ScheduledExportProcessorResult,
-} from '../features/exports/processor';
-import { createD1ScheduledExportDataSource } from '../features/exports/source';
-import { createScheduledExportDelivery } from '../features/exports/delivery';
+} from "../features/exports/processor";
+import { createD1ScheduledExportDataSource } from "../features/exports/source";
+import { createScheduledExportDelivery } from "../features/exports/delivery";
 import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
   createD1AlertChannelDatabase,
-} from '../alerting/channels';
-import { resolveStoreFirstSecret } from '../security/access';
+} from "../alerting/channels";
+import { resolveStoreFirstSecret } from "../security/access";
 
-export type { IngestMessage, ReportType } from '../shared/types';
+export type { IngestMessage, ReportType } from "../shared/types";
 export class TenantCoordinator extends TenantCoordinatorBase {}
 export {
   PermanentQueueFailure,
   processDeadLetterBatch,
   processQueueBatch,
-} from '../storage/queue-consumer';
+} from "../storage/queue-consumer";
 
 export interface ProcessorHandlerOptions {
   readonly deadLetterSink?: (env: Cloudflare.ProcessorEnv) => DeadLetterSink;
@@ -70,9 +66,9 @@ export interface ProcessorHandlerOptions {
 
 interface ProcessorSecretEnvironment {
   readonly TELEMETRY_SUBJECT_KEY_SECRET?: string;
-  readonly TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, 'get'>;
+  readonly TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
   readonly WEBHOOK_SIGNING_SECRET?: string;
-  readonly WEBHOOK_SIGNING_SECRET_STORE?: Pick<SecretsStoreSecret, 'get'>;
+  readonly WEBHOOK_SIGNING_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
 }
 
 async function telemetrySubjectKeySecret(
@@ -99,16 +95,11 @@ export async function runScheduledExportWork(
     secretEnvironment.WEBHOOK_SIGNING_SECRET,
   );
   const channel = createAlertChannelDelivery({
-    channels: createAlertChannelTargetStore(
-      createD1AlertChannelDatabase(env.DB),
-    ),
+    channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB)),
     email: env.EMAIL,
-    emailFrom: notificationSender(
-      env.NOTIFICATION_FROM_ADDRESS,
-      env.REPORTING_DOMAIN,
-    ),
+    emailFrom: notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN),
     alertHref: scheduledExportAlertHref(env.APPLICATION_BASE_URL),
-    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
   });
@@ -126,10 +117,7 @@ export async function runScheduledExportWork(
 
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
-    async scheduled(
-      controller: ScheduledController,
-      env: Cloudflare.ProcessorEnv,
-    ): Promise<void> {
+    async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
       let firstFailure: unknown;
       try {
         await enqueueScheduledAssessments(env);
@@ -138,9 +126,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.error(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: 'error',
-            event: 'assessment-scheduling-failed',
-            worker: 'processor',
+            level: "error",
+            event: "assessment-scheduling-failed",
+            worker: "processor",
             cron: controller.cron,
           }),
         );
@@ -154,9 +142,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: failedRuns === 0 ? 'info' : 'error',
-            event: 'scheduled-exports-completed',
-            worker: 'processor',
+            level: failedRuns === 0 ? "info" : "error",
+            event: "scheduled-exports-completed",
+            worker: "processor",
             cron: controller.cron,
             tenants: result.tenants,
             failedRuns,
@@ -172,9 +160,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.error(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: 'error',
-            event: 'scheduled-exports-failed',
-            worker: 'processor',
+            level: "error",
+            event: "scheduled-exports-failed",
+            worker: "processor",
             cron: controller.cron,
           }),
         );
@@ -185,9 +173,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           console.log(
             JSON.stringify({
               timestamp: new Date().toISOString(),
-              level: 'info',
-              event: 'lookalike-monitoring-scheduled',
-              worker: 'processor',
+              level: "info",
+              event: "lookalike-monitoring-scheduled",
+              worker: "processor",
               cron: controller.cron,
               ...result,
             }),
@@ -198,9 +186,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.error(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: 'error',
-            event: 'lookalike-monitoring-failed',
-            worker: 'processor',
+            level: "error",
+            event: "lookalike-monitoring-failed",
+            worker: "processor",
             cron: controller.cron,
           }),
         );
@@ -212,9 +200,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.error(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: 'error',
-            event: 'authenticity-replay-drain-failed',
-            worker: 'processor',
+            level: "error",
+            event: "authenticity-replay-drain-failed",
+            worker: "processor",
             cron: controller.cron,
           }),
         );
@@ -226,40 +214,32 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.error(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: 'error',
-            event: 'failure-report-retention-failed',
-            worker: 'processor',
+            level: "error",
+            event: "failure-report-retention-failed",
+            worker: "processor",
             cron: controller.cron,
           }),
         );
       }
       try {
         const result = await refreshAsnIndex({ bucket: env.REFERENCE_DATA });
-        logReferenceDataRefresh('info', 'iptoasn', controller.cron, result);
+        logReferenceDataRefresh("info", "iptoasn", controller.cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
-        logReferenceDataRefresh('error', 'iptoasn', controller.cron, {
-          status: 'unavailable',
+        logReferenceDataRefresh("error", "iptoasn", controller.cron, {
+          status: "unavailable",
         });
       }
       try {
         const result = await refreshPublicSuffixIndex({
           bucket: env.REFERENCE_DATA,
         });
-        logReferenceDataRefresh(
-          'info',
-          'public-suffix-list',
-          controller.cron,
-          result,
-        );
+        logReferenceDataRefresh("info", "public-suffix-list", controller.cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
-        logReferenceDataRefresh(
-          'error',
-          'public-suffix-list',
-          controller.cron,
-          { status: 'unavailable' },
-        );
+        logReferenceDataRefresh("error", "public-suffix-list", controller.cron, {
+          status: "unavailable",
+        });
       }
       try {
         const result = await refreshPlatformSourceIntelligence({
@@ -270,25 +250,17 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             concurrency: 6,
           }),
         });
-        logReferenceDataRefresh(
-          'info',
-          'sending-platform-spf',
-          controller.cron,
-          result,
-        );
+        logReferenceDataRefresh("info", "sending-platform-spf", controller.cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
-        logReferenceDataRefresh(
-          'error',
-          'sending-platform-spf',
-          controller.cron,
-          { status: 'unavailable' },
-        );
+        logReferenceDataRefresh("error", "sending-platform-spf", controller.cron, {
+          status: "unavailable",
+        });
       }
       if (firstFailure !== undefined) {
         throw firstFailure instanceof Error
           ? firstFailure
-          : new Error('Scheduled processor work failed.');
+          : new Error("Scheduled processor work failed.");
       }
     },
     async queue(
@@ -298,13 +270,11 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
     ): Promise<void> {
       const secretEnvironment = env as ProcessorSecretEnvironment;
       const telemetry = createIngestTelemetry({
-        ...(executionContext?.tracing === undefined
-          ? {}
-          : { tracing: executionContext.tracing }),
+        ...(executionContext?.tracing === undefined ? {} : { tracing: executionContext.tracing }),
         subjectKeySecret: () => telemetrySubjectKeySecret(secretEnvironment),
       });
       const triage = createD1TriageDatabase(env.DB);
-      if (batch.queue.endsWith('-dlq')) {
+      if (batch.queue.endsWith("-dlq")) {
         await processDeadLetterBatch(
           batch,
           {
@@ -312,12 +282,11 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               await recordDeadLetter(triage, message);
               try {
                 await telemetry.deadLetter({
-                  correlationId: correlationFromR2Key(message.body.r2Key)
-                    .correlationId,
+                  correlationId: correlationFromR2Key(message.body.r2Key).correlationId,
                   reportType: message.body.reportTypeHint,
                   reporter: message.body.envelopeFrom,
                   domain: message.body.envelopeTo,
-                  worker: 'processor',
+                  worker: "processor",
                 });
               } catch {
                 // DLQ recording remains authoritative if telemetry is down.
@@ -351,9 +320,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         createD1ObservedSourceDatabase(env.DB),
       );
       const correlationIds = new WeakMap<object, string>();
-      const correlationIdFor = (message: {
-        readonly r2Key: string;
-      }): string => {
+      const correlationIdFor = (message: { readonly r2Key: string }): string => {
         const cached = correlationIds.get(message);
         if (cached !== undefined) return cached;
         const created = correlationFromR2Key(message.r2Key).correlationId;
@@ -366,13 +333,10 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         triage,
         analytics: env.ANALYTICS,
         rollupBudgetFactory: createRollupBudget,
-        maxRawBytes: requiredPositiveInteger(
-          env.MAX_RAW_REPORT_BYTES,
-          'MAX_RAW_REPORT_BYTES',
-        ),
+        maxRawBytes: requiredPositiveInteger(env.MAX_RAW_REPORT_BYTES, "MAX_RAW_REPORT_BYTES"),
         maxDecompressedBytes: requiredPositiveInteger(
           env.MAX_DECOMPRESSED_BYTES,
-          'MAX_DECOMPRESSED_BYTES',
+          "MAX_DECOMPRESSED_BYTES",
         ),
         async enrichSource(source): Promise<void> {
           await enrichObservedSource(source, {
@@ -392,7 +356,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               reportType,
               reporter: message.envelopeFrom,
               domain: message.envelopeTo,
-              worker: 'processor',
+              worker: "processor",
             });
           },
           deduped: async (message, reportType) => {
@@ -401,7 +365,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               reportType,
               reporter: message.envelopeFrom,
               domain: message.envelopeTo,
-              worker: 'processor',
+              worker: "processor",
             });
           },
           unknown: async (message) => {
@@ -410,8 +374,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               reportType: message.reportTypeHint,
               reporter: message.envelopeFrom,
               domain: message.envelopeTo,
-              stage: 'parse',
-              worker: 'processor',
+              stage: "parse",
+              worker: "processor",
             });
           },
           failed: async (message, stage) => {
@@ -421,16 +385,13 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               reporter: message.envelopeFrom,
               domain: message.envelopeTo,
               stage,
-              worker: 'processor',
+              worker: "processor",
             });
           },
         },
       });
       const tracedProcessor = {
-        process(
-          message: import('../shared/types').IngestMessage,
-          attempts: number,
-        ) {
+        process(message: import("../shared/types").IngestMessage, attempts: number) {
           return telemetry.withSpan(
             INGEST_SPANS.queueProcess,
             {
@@ -438,8 +399,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               reportType: message.reportTypeHint,
               reporter: message.envelopeFrom,
               domain: message.envelopeTo,
-              stage: 'queue',
-              worker: 'processor',
+              stage: "queue",
+              worker: "processor",
             },
             () =>
               archivedProcessor.process(message, attempts, {
@@ -465,30 +426,26 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
 function notificationSender(sender: string, reportingDomain: string): string {
   const candidate = sender.trim();
   const domain = reportingDomain.trim().toLowerCase();
-  const at = candidate.lastIndexOf('@');
+  const at = candidate.lastIndexOf("@");
   const localPart = candidate.slice(0, at);
   const safeLocalPart = Array.from(localPart).every((character) => {
     const codePoint = character.codePointAt(0) ?? 0;
-    return codePoint > 0x20 && codePoint !== 0x7f && character !== '@';
+    return codePoint > 0x20 && codePoint !== 0x7f && character !== "@";
   });
-  if (
-    at <= 0 ||
-    !safeLocalPart ||
-    candidate.slice(at + 1).toLowerCase() !== domain
-  ) {
-    throw new Error('scheduled export sender is invalid');
+  if (at <= 0 || !safeLocalPart || candidate.slice(at + 1).toLowerCase() !== domain) {
+    throw new Error("scheduled export sender is invalid");
   }
   return candidate;
 }
 
 function scheduledExportAlertHref(applicationBaseUrl: string): string {
   const base = scheduledExportApplicationBase(applicationBaseUrl);
-  return new URL('/scheduled-exports', base).toString();
+  return new URL("/scheduled-exports", base).toString();
 }
 
 function scheduledExportDownloadBase(applicationBaseUrl: string): string {
   return new URL(
-    '/api/v1/scheduled-exports',
+    "/api/v1/scheduled-exports",
     scheduledExportApplicationBase(applicationBaseUrl),
   ).toString();
 }
@@ -496,14 +453,14 @@ function scheduledExportDownloadBase(applicationBaseUrl: string): string {
 function scheduledExportApplicationBase(applicationBaseUrl: string): URL {
   const base = new URL(applicationBaseUrl);
   if (
-    base.protocol !== 'https:' ||
-    base.username !== '' ||
-    base.password !== '' ||
-    base.pathname !== '/' ||
-    base.search !== '' ||
-    base.hash !== ''
+    base.protocol !== "https:" ||
+    base.username !== "" ||
+    base.password !== "" ||
+    base.pathname !== "/" ||
+    base.search !== "" ||
+    base.hash !== ""
   ) {
-    throw new Error('scheduled export application base URL is invalid');
+    throw new Error("scheduled export application base URL is invalid");
   }
   return base;
 }
@@ -515,14 +472,10 @@ export interface FailureRetentionScheduleDependencies {
 export interface AuthenticityReplayScheduleDependencies {
   readonly drain?: (
     database: ReturnType<typeof createD1ReportDatabase>,
-    enqueue: (
-      reference: PendingAuthenticityReplayReference,
-    ) => Promise<unknown>,
+    enqueue: (reference: PendingAuthenticityReplayReference) => Promise<unknown>,
     limit: number,
   ) => Promise<void>;
-  readonly enqueue?: (
-    reference: PendingAuthenticityReplayReference,
-  ) => Promise<unknown>;
+  readonly enqueue?: (reference: PendingAuthenticityReplayReference) => Promise<unknown>;
 }
 
 export async function drainScheduledAuthenticityReplays(
@@ -543,9 +496,7 @@ export async function drainScheduledAuthenticityReplays(
 export function failureRetentionDays(value: string | undefined): number {
   if (value === undefined || !/^[0-9]+$/u.test(value)) return 7;
   const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 365
-    ? parsed
-    : 7;
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 365 ? parsed : 7;
 }
 
 export async function expireScheduledFailureReports(
@@ -556,24 +507,21 @@ export async function expireScheduledFailureReports(
   const configuredRetentionDays = (env as Partial<Cloudflare.ProcessorEnv>)
     .FAILURE_REPORT_RETENTION_DAYS;
   const retentionDays = failureRetentionDays(configuredRetentionDays);
-  if (
-    configuredRetentionDays !== undefined &&
-    String(retentionDays) !== configuredRetentionDays
-  ) {
+  if (configuredRetentionDays !== undefined && String(retentionDays) !== configuredRetentionDays) {
     console.error(
       JSON.stringify({
         timestamp: now.toISOString(),
-        level: 'error',
-        event: 'failure-report-retention-configuration-invalid',
-        worker: 'processor',
+        level: "error",
+        event: "failure-report-retention-configuration-invalid",
+        worker: "processor",
         fallbackRetentionDays: retentionDays,
       }),
     );
   }
   const drain = dependencies.drain ?? drainExpiredFailureReports;
-  const tenants = await env.DB.prepare(
-    'SELECT tenant_id FROM tenant ORDER BY tenant_id',
-  ).all<{ tenant_id: string }>();
+  const tenants = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
+    tenant_id: string;
+  }>();
   const database = createD1FailureRetentionDatabase(env.DB);
   const exhausted: string[] = [];
   for (const row of tenants.results) {
@@ -589,9 +537,9 @@ export async function expireScheduledFailureReports(
     console.log(
       JSON.stringify({
         timestamp: now.toISOString(),
-        level: 'info',
-        event: 'failure-report-retention-completed',
-        worker: 'processor',
+        level: "info",
+        event: "failure-report-retention-completed",
+        worker: "processor",
         tenantId: row.tenant_id,
         purgedReports: result.purgedReportCount,
         purgedTriageArchives: result.purgedTriageArchiveCount,
@@ -610,9 +558,7 @@ export async function expireScheduledFailureReports(
   }
 }
 
-async function enqueueScheduledAssessments(
-  env: Cloudflare.ProcessorEnv,
-): Promise<void> {
+async function enqueueScheduledAssessments(env: Cloudflare.ProcessorEnv): Promise<void> {
   const result = await env.DB.prepare(
     `SELECT domain FROM monitored_domain
      WHERE tenant_id = ? AND is_active = 1
@@ -624,27 +570,27 @@ async function enqueueScheduledAssessments(
     env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>
   ).getByName(env.DEFAULT_TENANT_ID);
   for (const row of result.results) {
-    await coordinator.enqueueSubject('assessment', row.domain);
+    await coordinator.enqueueSubject("assessment", row.domain);
   }
-  await coordinator.scheduleNextRun('alert-evaluation', Date.now());
+  await coordinator.scheduleNextRun("alert-evaluation", Date.now());
 }
 
 function logReferenceDataRefresh(
-  level: 'info' | 'error',
-  dataset: 'iptoasn' | 'public-suffix-list' | 'sending-platform-spf',
+  level: "info" | "error",
+  dataset: "iptoasn" | "public-suffix-list" | "sending-platform-spf",
   cron: string,
   result: object,
 ): void {
   const record = JSON.stringify({
     timestamp: new Date().toISOString(),
     level,
-    event: 'reference-data-refreshed',
-    worker: 'processor',
+    event: "reference-data-refreshed",
+    worker: "processor",
     dataset,
     cron,
     ...result,
   });
-  if (level === 'error') console.error(record);
+  if (level === "error") console.error(record);
   else console.log(record);
 }
 
@@ -654,7 +600,7 @@ async function recordDeadLetter(
 ): Promise<void> {
   await recordTriage(triage, {
     message: message.body,
-    kind: 'dead-letter',
+    kind: "dead-letter",
     detectedReportType: message.body.reportTypeHint,
     attachmentIndex: -1,
     attachmentFilename: null,

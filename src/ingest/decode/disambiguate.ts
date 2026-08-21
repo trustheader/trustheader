@@ -1,11 +1,10 @@
-import { decodeUtf8, toUint8Array, type ByteSource } from './bytes';
-import { assertNoDoctypeOrEntity } from './hardening';
-import { detectFormat, type PayloadFormat } from './magic';
-import { isArfMessage, isArfReportPart, type MimeParseResult } from './mime';
-import { parseXmlRoot } from './xml';
+import { decodeUtf8, toUint8Array, type ByteSource } from "./bytes";
+import { assertNoDoctypeOrEntity } from "./hardening";
+import { detectFormat, type PayloadFormat } from "./magic";
+import { isArfMessage, isArfReportPart, type MimeParseResult } from "./mime";
+import { parseXmlRoot } from "./xml";
 
-export type ReportType =
-  'dmarc-aggregate' | 'dmarc-failure' | 'tlsrpt' | 'unknown';
+export type ReportType = "dmarc-aggregate" | "dmarc-failure" | "tlsrpt" | "unknown";
 
 export interface DisambiguationInput {
   readonly bytes: ByteSource;
@@ -26,9 +25,7 @@ export interface DisambiguationResult {
   };
 }
 
-export function disambiguateReport(
-  input: DisambiguationInput,
-): DisambiguationResult {
+export function disambiguateReport(input: DisambiguationInput): DisambiguationResult {
   const bytes = toUint8Array(input.bytes);
   const format = detectFormat(bytes);
   const diagnostics = {
@@ -45,50 +42,34 @@ export function disambiguateReport(
   const arf = looksLikeArfText(bytes) || mimeArf;
   if (arf) {
     return result(
-      'dmarc-failure',
+      "dmarc-failure",
       format,
-      mimeArf ? 'validated ARF MIME structure' : 'validated ARF fields',
+      mimeArf ? "validated ARF MIME structure" : "validated ARF fields",
       diagnostics,
     );
   }
-  if (format === 'xml') {
+  if (format === "xml") {
     assertNoDoctypeOrEntity(bytes);
     const root = parseXmlRoot(bytes);
     if (
-      root.name === 'feedback' &&
-      (root.namespaceUri === '' ||
-        root.namespaceUri === 'urn:ietf:params:xml:ns:dmarc-2.0') &&
-      root.immediateChildren.has('report_metadata') &&
-      root.immediateChildren.has('policy_published')
+      root.name === "feedback" &&
+      (root.namespaceUri === "" || root.namespaceUri === "urn:ietf:params:xml:ns:dmarc-2.0") &&
+      root.immediateChildren.has("report_metadata") &&
+      root.immediateChildren.has("policy_published")
     ) {
       return result(
-        'dmarc-aggregate',
+        "dmarc-aggregate",
         format,
-        'validated DMARC feedback root structure',
+        "validated DMARC feedback root structure",
         diagnostics,
       );
     }
-    return result(
-      'unknown',
-      format,
-      'XML root is not a known report type',
-      diagnostics,
-    );
+    return result("unknown", format, "XML root is not a known report type", diagnostics);
   }
-  if (format === 'json' && isTlsReportJson(bytes)) {
-    return result(
-      'tlsrpt',
-      format,
-      'validated TLS report root structure',
-      diagnostics,
-    );
+  if (format === "json" && isTlsReportJson(bytes)) {
+    return result("tlsrpt", format, "validated TLS report root structure", diagnostics);
   }
-  return result(
-    'unknown',
-    format,
-    'payload did not match a known report root',
-    diagnostics,
-  );
+  return result("unknown", format, "payload did not match a known report root", diagnostics);
 }
 
 function isTlsReportJson(bytes: Uint8Array): boolean {
@@ -100,60 +81,50 @@ function isTlsReportJson(bytes: Uint8Array): boolean {
   }
   if (!isRecord(value)) return false;
   if (
-    typeof value['organization-name'] !== 'string' ||
-    typeof value['contact-info'] !== 'string' ||
-    typeof value['report-id'] !== 'string' ||
-    value['report-id'].length === 0 ||
-    !isRecord(value['date-range']) ||
+    typeof value["organization-name"] !== "string" ||
+    typeof value["contact-info"] !== "string" ||
+    typeof value["report-id"] !== "string" ||
+    value["report-id"].length === 0 ||
+    !isRecord(value["date-range"]) ||
     !Array.isArray(value.policies) ||
     value.policies.length === 0
   ) {
     return false;
   }
-  const dateRange = value['date-range'];
-  const startDatetime = dateRange['start-datetime'];
-  const endDatetime = dateRange['end-datetime'];
+  const dateRange = value["date-range"];
+  const startDatetime = dateRange["start-datetime"];
+  const endDatetime = dateRange["end-datetime"];
   const startTimestamp = parseRfc3339(startDatetime);
   const endTimestamp = parseRfc3339(endDatetime);
-  if (
-    startTimestamp === null ||
-    endTimestamp === null ||
-    startTimestamp > endTimestamp
-  ) {
+  if (startTimestamp === null || endTimestamp === null || startTimestamp > endTimestamp) {
     return false;
   }
   return value.policies.every(
-    (policy) =>
-      isRecord(policy) &&
-      isTlsPolicy(policy.policy) &&
-      isTlsSummary(policy.summary),
+    (policy) => isRecord(policy) && isTlsPolicy(policy.policy) && isTlsSummary(policy.summary),
   );
 }
 
 function isTlsPolicy(value: unknown): boolean {
   if (
     !isRecord(value) ||
-    typeof value['policy-type'] !== 'string' ||
-    typeof value['policy-domain'] !== 'string'
+    typeof value["policy-type"] !== "string" ||
+    typeof value["policy-domain"] !== "string"
   ) {
     return false;
   }
-  const policyString = value['policy-string'];
-  const policyStringMayBeAbsent =
-    value['policy-type'].trim().toLowerCase() === 'no-policy-found';
+  const policyString = value["policy-string"];
+  const policyStringMayBeAbsent = value["policy-type"].trim().toLowerCase() === "no-policy-found";
   return (
-    (policyStringMayBeAbsent &&
-      (policyString === undefined || policyString === null)) ||
-    (Array.isArray(policyString) &&
-      policyString.every((line) => typeof line === 'string'))
+    (policyStringMayBeAbsent && (policyString === undefined || policyString === null)) ||
+    (Array.isArray(policyString) && policyString.every((line) => typeof line === "string"))
   );
 }
 
 function isTlsSummary(value: unknown): boolean {
   return (
     isRecord(value) &&
-    isNonNegativeInteger(value['total-successful-session-count']) &&
-    isNonNegativeInteger(value['total-failure-session-count'])
+    isNonNegativeInteger(value["total-successful-session-count"]) &&
+    isNonNegativeInteger(value["total-failure-session-count"])
   );
 }
 
@@ -162,7 +133,7 @@ function isNonNegativeInteger(value: unknown): boolean {
 }
 
 function parseRfc3339(value: unknown): number | null {
-  if (typeof value !== 'string') return null;
+  if (typeof value !== "string") return null;
   const match =
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/u.exec(
       value,
@@ -211,14 +182,14 @@ function looksLikeArfText(bytes: Uint8Array): boolean {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function result(
   reportType: ReportType,
   format: PayloadFormat,
   reason: string,
-  diagnostics: DisambiguationResult['diagnostics'],
+  diagnostics: DisambiguationResult["diagnostics"],
 ): DisambiguationResult {
   return { reportType, format, reason, diagnostics };
 }

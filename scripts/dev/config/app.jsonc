@@ -8,34 +8,34 @@
     "directory": "../../../dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": true,
+    "run_worker_first": true
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "dmarc-reporties-local",
-      "migrations_dir": "../../../migrations",
-    },
+      "migrations_dir": "../../../migrations"
+    }
   ],
   "r2_buckets": [
     {
       "binding": "ARCHIVE",
-      "bucket_name": "dmarc-reporties-archive-local",
-    },
+      "bucket_name": "dmarc-reporties-archive-local"
+    }
   ],
   "kv_namespaces": [
     {
       "binding": "CACHE",
-      "id": "local-cache-namespace",
-    },
+      "id": "local-cache-namespace"
+    }
   ],
   "queues": {
     "producers": [
       {
         "binding": "INGEST_QUEUE",
-        "queue": "dmarc-reporties-ingest-local",
-      },
-    ],
+        "queue": "dmarc-reporties-ingest-local"
+      }
+    ]
   },
   "vars": {
     "ACCESS_TEAM_DOMAIN": "https://local.cloudflareaccess.com",
@@ -45,6 +45,6 @@
     "REPORTING_DOMAIN": "reports.example.invalid",
     "DETAIL_RETENTION_DAYS": "730",
     "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
-    "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
-  },
+    "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query"
+  }
 }

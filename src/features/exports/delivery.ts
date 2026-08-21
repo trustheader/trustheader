@@ -1,14 +1,14 @@
-import type { AlertDispatchRequest } from '../../alerting/engine';
+import type { AlertDispatchRequest } from "../../alerting/engine";
 import type {
   AlertChannelDeliveryResult,
   AlertNotificationIdentity,
-} from '../../alerting/channels';
+} from "../../alerting/channels";
 import type {
   ExportPeriod,
   ExportSchedule,
   ScheduledExportDelivery,
   StoredExportArtifact,
-} from './types';
+} from "./types";
 
 /**
  * The scheduled-export path deliberately accepts the existing notification
@@ -34,25 +34,22 @@ export function createScheduledExportDelivery(options: {
       const channelId = schedule.emailChannelId;
       if (channelId === null) {
         return {
-          outcome: 'permanent-failure',
+          outcome: "permanent-failure",
           statusCode: null,
-          detail: 'Scheduled export email channel is not configured.',
+          detail: "Scheduled export email channel is not configured.",
         };
       }
       const notificationId = `scheduled-export:${schedule.scheduleId}:${period.key}`;
       const event: AlertDispatchRequest = {
         tenantId,
         ruleId: 1,
-        ruleType: 'scheduled-export',
+        ruleType: "scheduled-export",
         eventKey: null,
-        policyDomain:
-          schedule.scope.kind === 'policy-domain'
-            ? schedule.scope.policyDomain
-            : null,
-        eventType: 'scheduled-export',
-        severity: 'info',
+        policyDomain: schedule.scope.kind === "policy-domain" ? schedule.scope.policyDomain : null,
+        eventType: "scheduled-export",
+        severity: "info",
         detail: deliveryDetail(schedule, period, artifacts, downloadBasePath),
-        delivery: 'immediate',
+        delivery: "immediate",
         channelIds: [channelId],
         dedupeWindowSeconds: 0,
       };
@@ -78,17 +75,15 @@ function deliveryDetail(
   });
   return [
     `Scheduled export for ${period.start} through ${period.end}.`,
-    links.length === 0
-      ? 'No artifacts were generated.'
-      : `Downloads: ${links.join(', ')}`,
-  ].join(' ');
+    links.length === 0 ? "No artifacts were generated." : `Downloads: ${links.join(", ")}`,
+  ].join(" ");
 }
 
 function normalizeDownloadBasePath(value: string | undefined): string {
-  const path = value?.trim() ?? '/api/v1/scheduled-exports';
-  if (path.startsWith('/')) {
-    if (path.endsWith('/') || path.includes('?') || path.includes('#')) {
-      throw new Error('scheduled export download base path is invalid');
+  const path = value?.trim() ?? "/api/v1/scheduled-exports";
+  if (path.startsWith("/")) {
+    if (path.endsWith("/") || path.includes("?") || path.includes("#")) {
+      throw new Error("scheduled export download base path is invalid");
     }
     return path;
   }
@@ -96,18 +91,18 @@ function normalizeDownloadBasePath(value: string | undefined): string {
   try {
     url = new URL(path);
   } catch {
-    throw new Error('scheduled export download base path is invalid');
+    throw new Error("scheduled export download base path is invalid");
   }
   if (
-    url.protocol !== 'https:' ||
-    url.username !== '' ||
-    url.password !== '' ||
-    url.search !== '' ||
-    url.hash !== '' ||
-    url.pathname === '/' ||
-    url.pathname.endsWith('/')
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.search !== "" ||
+    url.hash !== "" ||
+    url.pathname === "/" ||
+    url.pathname.endsWith("/")
   ) {
-    throw new Error('scheduled export download base path is invalid');
+    throw new Error("scheduled export download base path is invalid");
   }
   return url.toString();
 }

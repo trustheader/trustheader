@@ -1,14 +1,14 @@
-export const THEME_STORAGE_KEY = 'trustheader-theme';
+export const THEME_STORAGE_KEY = "trustheader-theme";
 
-const supportedThemes = new Set(['system', 'light', 'dark']);
+const supportedThemes = new Set(["system", "light", "dark"]);
 
 export function readThemePreference(storage = browserStorage()) {
-  if (storage === null) return 'system';
+  if (storage === null) return "system";
   try {
     const value = storage.getItem(THEME_STORAGE_KEY);
-    return supportedThemes.has(value) ? value : 'system';
+    return supportedThemes.has(value) ? value : "system";
   } catch {
-    return 'system';
+    return "system";
   }
 }
 
@@ -22,7 +22,7 @@ export function writeThemePreference(storage = browserStorage(), theme) {
 }
 
 function browserStorage() {
-  if (typeof globalThis.window === 'undefined') return null;
+  if (typeof globalThis.window === "undefined") return null;
   try {
     return globalThis.window.localStorage ?? null;
   } catch {

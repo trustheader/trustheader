@@ -1,39 +1,39 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, URL } from 'node:url';
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-const migrationsDirectory = join(repositoryRoot, 'migrations');
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const migrationsDirectory = join(repositoryRoot, "migrations");
 const graphTables = [
-  'report',
-  'dmarc_row',
-  'dmarc_auth_dkim',
-  'dmarc_auth_spf',
-  'dmarc_override',
-  'tlsrpt_policy',
-  'tlsrpt_failure',
-  'report_warning',
-  'report_authenticity_reason',
-  'report_authenticity_override',
-  'report_authenticity_replay',
-  'dmarc_failure_report',
+  "report",
+  "dmarc_row",
+  "dmarc_auth_dkim",
+  "dmarc_auth_spf",
+  "dmarc_override",
+  "tlsrpt_policy",
+  "tlsrpt_failure",
+  "report_warning",
+  "report_authenticity_reason",
+  "report_authenticity_override",
+  "report_authenticity_replay",
+  "dmarc_failure_report",
 ];
 
-describe('report identity migration 0016', () => {
-  it('stores independently retrievable aggregate and failure reports with the same external identity', () => {
+describe("report identity migration 0016", () => {
+  it("stores independently retrievable aggregate and failure reports with the same external identity", () => {
     const database = databaseThrough();
 
     try {
       insertReport(database, {
-        reportType: 'dmarc-aggregate',
-        r2Key: 'raw/dmarc-aggregate/2026-08-20/aggregate.xml',
+        reportType: "dmarc-aggregate",
+        r2Key: "raw/dmarc-aggregate/2026-08-20/aggregate.xml",
       });
       insertReport(database, {
-        reportType: 'dmarc-failure',
-        r2Key: 'raw/dmarc-failure/2026-08-20/failure.eml',
+        reportType: "dmarc-failure",
+        r2Key: "raw/dmarc-failure/2026-08-20/failure.eml",
       });
 
       expect(
@@ -51,12 +51,12 @@ describe('report identity migration 0016', () => {
           .all(),
       ).toEqual([
         {
-          report_type: 'dmarc-aggregate',
-          r2_key: 'raw/dmarc-aggregate/2026-08-20/aggregate.xml',
+          report_type: "dmarc-aggregate",
+          r2_key: "raw/dmarc-aggregate/2026-08-20/aggregate.xml",
         },
         {
-          report_type: 'dmarc-failure',
-          r2_key: 'raw/dmarc-failure/2026-08-20/failure.eml',
+          report_type: "dmarc-failure",
+          r2_key: "raw/dmarc-failure/2026-08-20/failure.eml",
         },
       ]);
     } finally {
@@ -64,17 +64,17 @@ describe('report identity migration 0016', () => {
     }
   });
 
-  it('deduplicates replay within one report type', () => {
+  it("deduplicates replay within one report type", () => {
     const database = databaseThrough();
 
     try {
       insertReport(database, {
-        reportType: 'dmarc-failure',
-        r2Key: 'raw/dmarc-failure/2026-08-20/original.eml',
+        reportType: "dmarc-failure",
+        r2Key: "raw/dmarc-failure/2026-08-20/original.eml",
       });
       insertReport(database, {
-        reportType: 'dmarc-failure',
-        r2Key: 'raw/dmarc-failure/2026-08-20/replay.eml',
+        reportType: "dmarc-failure",
+        r2Key: "raw/dmarc-failure/2026-08-20/replay.eml",
       });
 
       expect(
@@ -96,8 +96,8 @@ describe('report identity migration 0016', () => {
     }
   });
 
-  it('round-trips the complete populated dependency graph and catalog', () => {
-    const database = databaseThrough('0015_mta_sts_legacy_none.sql');
+  it("round-trips the complete populated dependency graph and catalog", () => {
+    const database = databaseThrough("0015_mta_sts_legacy_none.sql");
 
     try {
       seedCompleteReportGraph(database);
@@ -108,16 +108,16 @@ describe('report identity migration 0016', () => {
       const foreignKeysBefore = graphForeignKeyInventory(database);
       const reportCountsBefore = reportCounts(database);
 
-      database.exec('BEGIN');
-      database.exec(readMigration('0016_report_identity.sql'));
-      database.exec('COMMIT');
+      database.exec("BEGIN");
+      database.exec(readMigration("0016_report_identity.sql"));
+      database.exec("COMMIT");
 
       expect(graphRows(database)).toEqual(rowsBefore);
       expect(graphColumnInventory(database)).toEqual(columnsBefore);
       expect(graphTriggerInventory(database)).toEqual(triggersBefore);
       expect(graphForeignKeyInventory(database)).toEqual(foreignKeysBefore);
       expect(reportCounts(database)).toEqual(reportCountsBefore);
-      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(
         database
           .prepare(
@@ -130,18 +130,18 @@ describe('report identity migration 0016', () => {
       const indexesAfter = graphIndexInventory(database);
       expect(indexesAfter).toEqual(
         indexesBefore.map((index) =>
-          index.table === 'report' &&
-          index.columns.join(',') ===
-            'tenant_id,reporter_email,external_report_id,period_start,period_end'
+          index.table === "report" &&
+          index.columns.join(",") ===
+            "tenant_id,reporter_email,external_report_id,period_start,period_end"
             ? {
                 ...index,
                 columns: [
-                  'tenant_id',
-                  'report_type',
-                  'reporter_email',
-                  'external_report_id',
-                  'period_start',
-                  'period_end',
+                  "tenant_id",
+                  "report_type",
+                  "reporter_email",
+                  "external_report_id",
+                  "period_start",
+                  "period_end",
                 ],
               }
             : index,
@@ -154,24 +154,22 @@ describe('report identity migration 0016', () => {
 });
 
 function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(':memory:');
+  const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
     .filter(
-      (name) =>
-        name.endsWith('.sql') &&
-        (lastMigration === undefined || name <= lastMigration),
+      (name) => name.endsWith(".sql") && (lastMigration === undefined || name <= lastMigration),
     )
     .sort()) {
     database.exec(readMigration(migration));
   }
-  expect(database.prepare('PRAGMA foreign_keys').get()).toEqual({
+  expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });
   return database;
 }
 
 function readMigration(name) {
-  return readFileSync(join(migrationsDirectory, name), 'utf8');
+  return readFileSync(join(migrationsDirectory, name), "utf8");
 }
 
 function insertReport(database, { reportType, r2Key }) {
@@ -207,7 +205,7 @@ function seedCompleteReportGraph(database) {
       'aggregate@example.invalid', 'aggregate-row', 'example.invalid', 100, 200,
       'raw/dmarc-aggregate/2026-08-20/aggregate.xml', 'rfc9990',
       '2026-08-20T00:00:00Z', 1, 'treewalk', 512,
-      '${'0'.repeat(64)}', 'bounce@example.invalid', 1, 0,
+      '${"0".repeat(64)}', 'bounce@example.invalid', 1, 0,
       '2026-08-20T00:01:00Z', 'safe detail', 'operator-upload',
       '2026-08-20T00:00:30Z', NULL, 75, 1, 1, 'exclude'
     );
@@ -350,14 +348,12 @@ function graphIndexInventory(database) {
         })),
     )
     .sort((left, right) =>
-      `${left.table}:${left.name}`.localeCompare(
-        `${right.table}:${right.name}`,
-      ),
+      `${left.table}:${left.name}`.localeCompare(`${right.table}:${right.name}`),
     );
 }
 
 function graphTriggerInventory(database) {
-  const placeholders = graphTables.map(() => '?').join(', ');
+  const placeholders = graphTables.map(() => "?").join(", ");
   return database
     .prepare(
       `SELECT name, tbl_name, sql FROM sqlite_master
@@ -368,7 +364,7 @@ function graphTriggerInventory(database) {
     .map(({ name, tbl_name, sql }) => ({
       name,
       table: tbl_name,
-      sql: sql.replaceAll(/\s+/g, ' ').trim(),
+      sql: sql.replaceAll(/\s+/g, " ").trim(),
     }));
 }
 
@@ -377,28 +373,17 @@ function graphForeignKeyInventory(database) {
     database
       .prepare(`PRAGMA foreign_key_list(${table})`)
       .all()
-      .map(
-        ({
-          id,
-          seq,
-          table: parent,
-          from,
-          to,
-          on_update,
-          on_delete,
-          match,
-        }) => ({
-          table,
-          id,
-          seq,
-          parent,
-          from,
-          to,
-          on_update,
-          on_delete,
-          match,
-        }),
-      ),
+      .map(({ id, seq, table: parent, from, to, on_update, on_delete, match }) => ({
+        table,
+        id,
+        seq,
+        parent,
+        from,
+        to,
+        on_update,
+        on_delete,
+        match,
+      })),
   );
 }
 

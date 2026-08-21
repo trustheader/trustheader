@@ -1,3 +1,3 @@
-export * from './model';
-export * from './projection';
-export * from './repository';
+export * from "./model";
+export * from "./projection";
+export * from "./repository";

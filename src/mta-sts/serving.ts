@@ -1,6 +1,6 @@
-import type { MtaStsPolicyDocument, MtaStsPolicyMode } from '../shared/types';
+import type { MtaStsPolicyDocument, MtaStsPolicyMode } from "../shared/types";
 
-export const MTA_STS_POLICY_PATH = '/.well-known/mta-sts.txt' as const;
+export const MTA_STS_POLICY_PATH = "/.well-known/mta-sts.txt" as const;
 
 export interface MtaStsPolicyRow {
   tenant_id: string;
@@ -26,15 +26,15 @@ export async function serveMtaStsPolicy(
   request: Request,
   database: MtaStsPolicyReadDatabase,
 ): Promise<Response> {
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
+  if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, {
       status: 405,
-      headers: { allow: 'GET, HEAD' },
+      headers: { allow: "GET, HEAD" },
     });
   }
 
   const url = new URL(request.url);
-  if (url.port !== '') {
+  if (url.port !== "") {
     return new Response(null, { status: 404 });
   }
 
@@ -76,17 +76,17 @@ export async function serveMtaStsPolicy(
     return new Response(null, { status: 503 });
   }
 
-  return new Response(request.method === 'HEAD' ? null : policy.body, {
+  return new Response(request.method === "HEAD" ? null : policy.body, {
     status: 200,
     headers: {
-      'cache-control': 'no-store',
-      'content-type': 'text/plain;charset=utf-8',
+      "cache-control": "no-store",
+      "content-type": "text/plain;charset=utf-8",
     },
   });
 }
 
 export function policyDomainFromHostname(hostname: string): string | null {
-  const prefix = 'mta-sts.';
+  const prefix = "mta-sts.";
   const normalizedHost = hostname.toLowerCase();
   if (!normalizedHost.startsWith(prefix)) {
     return null;
@@ -94,22 +94,18 @@ export function policyDomainFromHostname(hostname: string): string | null {
   return normalizeDomain(normalizedHost.slice(prefix.length));
 }
 
-export function serializeMtaStsPolicy(
-  policy: Omit<MtaStsPolicyDocument, 'body'>,
-): string {
+export function serializeMtaStsPolicy(policy: Omit<MtaStsPolicyDocument, "body">): string {
   const lines = [
-    'version: STSv1',
+    "version: STSv1",
     `mode: ${policy.mode}`,
     ...policy.mxPatterns.map((pattern) => `mx: ${pattern}`),
     `max_age: ${String(policy.maxAge)}`,
-    '',
+    "",
   ];
-  return lines.join('\r\n');
+  return lines.join("\r\n");
 }
 
-function validateStoredPolicy(
-  row: MtaStsPolicyRow | undefined,
-): MtaStsPolicyDocument | null {
+function validateStoredPolicy(row: MtaStsPolicyRow | undefined): MtaStsPolicyDocument | null {
   if (
     row === undefined ||
     !validPolicyId(row.policy_id) ||
@@ -131,10 +127,8 @@ function validateStoredPolicy(
   }
   if (
     !Array.isArray(mxPatterns) ||
-    mxPatterns.some(
-      (value) => typeof value !== 'string' || !validMxPattern(value),
-    ) ||
-    (row.mode === 'none' ? mxPatterns.length !== 0 : mxPatterns.length === 0)
+    mxPatterns.some((value) => typeof value !== "string" || !validMxPattern(value)) ||
+    (row.mode === "none" ? mxPatterns.length !== 0 : mxPatterns.length === 0)
   ) {
     return null;
   }
@@ -151,12 +145,12 @@ function validateStoredPolicy(
 }
 
 function normalizeDomain(domain: string): string | null {
-  const normalized = domain.endsWith('.') ? domain.slice(0, -1) : domain;
+  const normalized = domain.endsWith(".") ? domain.slice(0, -1) : domain;
   if (
     normalized.length === 0 ||
     normalized.length > 253 ||
     /[^a-z0-9.-]/.test(normalized) ||
-    normalized.split('.').some((label) => !validDnsLabel(label))
+    normalized.split(".").some((label) => !validDnsLabel(label))
   ) {
     return null;
   }
@@ -164,11 +158,7 @@ function normalizeDomain(domain: string): string | null {
 }
 
 function validDnsLabel(label: string): boolean {
-  return (
-    label.length >= 1 &&
-    label.length <= 63 &&
-    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
-  );
+  return label.length >= 1 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label);
 }
 
 function validPolicyId(policyId: string): boolean {
@@ -176,10 +166,10 @@ function validPolicyId(policyId: string): boolean {
 }
 
 function validMode(value: string): value is MtaStsPolicyMode {
-  return value === 'none' || value === 'testing' || value === 'enforce';
+  return value === "none" || value === "testing" || value === "enforce";
 }
 
 function validMxPattern(value: string): boolean {
-  const domain = value.startsWith('*.') ? value.slice(2) : value;
+  const domain = value.startsWith("*.") ? value.slice(2) : value;
   return normalizeDomain(domain) !== null;
 }
