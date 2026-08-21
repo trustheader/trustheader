@@ -1,9 +1,9 @@
+import type { ReportAuthenticationProvenance } from "../shared/types";
 import {
   assessReportAuthenticity,
   type ReportAuthenticityAssessment,
   type ReportAuthenticitySignals,
 } from "./authenticity";
-import type { ReportAuthenticationProvenance } from "../shared/types";
 import type { TrustedAuthenticationEvidence } from "./authenticity-provenance";
 
 export type { ReportAuthenticationProvenance } from "../shared/types";
@@ -153,7 +153,7 @@ function selectBaseline(
     .filter((report) => {
       const receivedAt = Date.parse(report.receivedAt);
       return (
-        report.provenance !== null &&
+        isEligibleBaselineProvenance(report.provenance) &&
         report.effectiveDisposition === "include" &&
         emailDomain(report.reporterEmail) === reporterDomain &&
         normalizeDomain(report.policyDomain) === policyDomain &&
@@ -171,6 +171,15 @@ function selectBaseline(
       return true;
     })
     .slice(0, 30);
+}
+
+function isEligibleBaselineProvenance(provenance: ReportAuthenticationProvenance | null): boolean {
+  if (provenance?.source === "operator-upload") return true;
+  return (
+    provenance?.source === "email-routing-activity" &&
+    provenance.sourceEventId !== null &&
+    provenance.sourceEventId.trim() !== ""
+  );
 }
 
 function reportIdentity(

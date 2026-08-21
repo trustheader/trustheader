@@ -337,9 +337,26 @@ it("returns one rollup whose count reconciles with each stored detail row", asyn
     },
   };
 
-  const result = await writeAggregateReport(db, aggregateInput(), {
-    idGenerator: sequentialIds(200),
-  });
+  const result = await writeAggregateReport(
+    db,
+    {
+      ...aggregateInput(),
+      authenticationEvidence: {
+        provenance: {
+          source: "email-routing-activity",
+          sourceEventId: "activity-synthetic-report-1",
+          observedAt: "2026-08-18T01:00:00.000Z",
+        },
+        senderAuthentication: "pass",
+        spfAligned: true,
+        dkimAligned: true,
+        reasonCode: "email-routing-activity-matched",
+      },
+    },
+    {
+      idGenerator: sequentialIds(200),
+    },
+  );
   if (result.status !== "stored") throw new Error("report was not stored");
 
   const storedCounts = (batches[0] ?? [])

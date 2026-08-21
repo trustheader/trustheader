@@ -84,9 +84,46 @@ describe("production report authenticity persistence", () => {
     expect(result.status).toBe("stored");
     const commands = batch.mock.calls[0]?.[0] ?? [];
     const reportInsert = requiredCommand(commands, "INSERT INTO report");
-    expect(reportInsert.params.slice(-7)).toEqual([null, null, null, 50, 1, 0, "include"]);
+    expect(reportInsert.params.slice(-7)).toEqual([null, null, null, 50, 1, 1, "exclude"]);
     const firstReason = requiredCommand(commands, "INSERT INTO report_authenticity_reason");
     expect(firstReason.params[3]).toBe("email-routing-receipt-unavailable");
+  });
+
+  it("includes a uniquely matched platform receipt with an explicit authentication pass", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    const database = authenticityDatabase([], batch);
+
+    const result = await writeAggregateReport(
+      database,
+      aggregateInput({
+        authenticationEvidence: {
+          provenance: {
+            source: "email-routing-activity",
+            sourceEventId: "activity-current",
+            observedAt: "2026-08-20T00:00:30.000Z",
+          },
+          senderAuthentication: "pass",
+          spfAligned: true,
+          dkimAligned: null,
+          reasonCode: "email-routing-activity-matched",
+        },
+      }),
+      { idGenerator: sequentialIds(1925) },
+    );
+
+    expect(result).toMatchObject({ status: "stored", reportId: 1925 });
+    if (result.status !== "stored") throw new Error("Expected a stored report.");
+    expect(result.rollups).toHaveLength(1);
+    const commands = batch.mock.calls[0]?.[0] ?? [];
+    const reportInsert = requiredCommand(commands, "INSERT INTO report");
+    expect(reportInsert.params.slice(-7, -4)).toEqual([
+      "email-routing-activity",
+      "2026-08-20T00:00:30.000Z",
+      "activity-current",
+    ]);
+    expect(reportInsert.params.slice(-2)).toEqual([0, "include"]);
   });
 
   it("stores a repeat aggregate after receipt-level Email Routing provenance", async () => {

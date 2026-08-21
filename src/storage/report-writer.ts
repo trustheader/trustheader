@@ -1,9 +1,9 @@
-import type { ParsedAggregateReport, ParsedFailureReport } from "../ingest/parse";
 import {
   assessReportAuthenticityFromHistory,
   type CurrentAuthenticityReport,
 } from "../ingest/authenticity-history";
 import type { TrustedAuthenticationEvidence } from "../ingest/authenticity-provenance";
+import type { ParsedAggregateReport, ParsedFailureReport } from "../ingest/parse";
 import { MalformedInput } from "../shared/errors";
 import type { ParseWarning, SchemaGeneration } from "../shared/types";
 import type { RollupPoint } from "./analytics";
@@ -303,7 +303,10 @@ export async function writeAggregateReport(
     historyAssessment.assessment,
     authenticationEvidence,
   );
-  const effectiveDisposition = assessment.excludeFromAnalyticsByDefault ? "exclude" : "include";
+  const excludedByDefault =
+    assessment.excludeFromAnalyticsByDefault ||
+    !authenticationEvidenceAllowsDefaultAnalytics(authenticationEvidence);
+  const effectiveDisposition = excludedByDefault ? "exclude" : "include";
   const statements: SqlCommand[] = [
     {
       sql: insertReportSql,
@@ -333,7 +336,7 @@ export async function writeAggregateReport(
         authenticationEvidence.provenance?.sourceEventId ?? null,
         assessment.confidenceScore,
         assessment.flagged ? 1 : 0,
-        assessment.excludeFromAnalyticsByDefault ? 1 : 0,
+        excludedByDefault ? 1 : 0,
         effectiveDisposition,
       ],
     },
@@ -435,6 +438,19 @@ export async function writeAggregateReport(
     detailRowCount: input.report.records.length,
     rollups: effectiveDisposition === "exclude" ? [] : rollups,
   };
+}
+
+function authenticationEvidenceAllowsDefaultAnalytics(
+  evidence: TrustedAuthenticationEvidence,
+): boolean {
+  if (evidence.provenance?.source === "operator-upload") return true;
+  return (
+    evidence.provenance?.source === "email-routing-activity" &&
+    evidence.provenance.sourceEventId !== null &&
+    evidence.provenance.sourceEventId.trim() !== "" &&
+    evidence.reasonCode === "email-routing-activity-matched" &&
+    evidence.senderAuthentication === "pass"
+  );
 }
 
 function unavailableAuthenticationEvidence(): TrustedAuthenticationEvidence {

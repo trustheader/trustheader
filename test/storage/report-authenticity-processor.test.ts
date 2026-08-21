@@ -5,6 +5,26 @@ import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer
 import type { TriageDatabase } from "../../src/storage/triage";
 
 describe("report authenticity processor integration", () => {
+  it("excludes a forged matching MAIL FROM without a unique platform activity match", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    const analyticsPoints: unknown[] = [];
+    const processor = processorWithoutActivity(batch, {
+      writeDataPoint(point): void {
+        analyticsPoints.push(point);
+      },
+    });
+
+    await processor.process(message(), 1);
+
+    const commands = batch.mock.calls[0]?.[0] ?? [];
+    const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report ("));
+    expect(reportInsert?.params.slice(20, 23)).toEqual([null, null, null]);
+    expect(reportInsert?.params.at(-1)).toBe("exclude");
+    expect(analyticsPoints).toEqual([]);
+  });
+
   it.each([undefined, "smtp"] as const)(
     "does not trust a forged operator envelope sentinel when ingestOrigin is %s",
     async (ingestOrigin) => {
@@ -24,12 +44,8 @@ describe("report authenticity processor integration", () => {
 
       const commands = batch.mock.calls[0]?.[0] ?? [];
       const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report"));
-      expect(reportInsert?.params.slice(-7, -4)).toEqual([
-        "email-routing-activity",
-        "2026-08-20T00:00:00.000Z",
-        null,
-      ]);
-      expect(reportInsert?.params.at(-1)).toBe("include");
+      expect(reportInsert?.params.slice(-7, -4)).toEqual([null, null, null]);
+      expect(reportInsert?.params.at(-1)).toBe("exclude");
     },
   );
 
@@ -237,7 +253,7 @@ describe("report authenticity processor integration", () => {
     expect(replay.snapshot().failureDetail).toContain("1 exceeded the per-message limit");
   });
 
-  it("stores trusted receipt provenance without an activity API lookup", async () => {
+  it("records unavailable provenance when no activity lookup exists", async () => {
     const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
       Promise.resolve(),
     );
@@ -247,12 +263,8 @@ describe("report authenticity processor integration", () => {
 
     const commands = batch.mock.calls[0]?.[0] ?? [];
     const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report"));
-    expect(reportInsert?.params.slice(-7, -4)).toEqual([
-      "email-routing-activity",
-      "2026-08-20T00:00:00.000Z",
-      null,
-    ]);
-    expect(reportInsert?.params.at(-1)).toBe("include");
+    expect(reportInsert?.params.slice(-7, -4)).toEqual([null, null, null]);
+    expect(reportInsert?.params.at(-1)).toBe("exclude");
   });
 
   it("does not invent a mechanism pass from platform admission", async () => {
@@ -267,25 +279,28 @@ describe("report authenticity processor integration", () => {
     const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report ("));
     expect(reportInsert?.params[16]).toBeNull();
     expect(reportInsert?.params[17]).toBeNull();
-    expect(reportInsert?.params.slice(20, 23)).toEqual([
-      "email-routing-activity",
-      "2026-08-20T00:00:00.000Z",
-      null,
-    ]);
+    expect(reportInsert?.params.slice(20, 23)).toEqual([null, null, null]);
 
     const receiptReason = commands.find((command) =>
       command.sql.includes("INSERT INTO report_authenticity_reason"),
     );
-    expect(receiptReason?.params.slice(2, 5)).toEqual([0, "email-routing-receipt", "unknown"]);
+    expect(receiptReason?.params.slice(2, 5)).toEqual([
+      0,
+      "email-routing-receipt-unavailable",
+      "unknown",
+    ]);
   });
 });
 
-function processorWithoutActivity(batch: (commands: readonly SqlCommand[]) => Promise<void>) {
+function processorWithoutActivity(
+  batch: (commands: readonly SqlCommand[]) => Promise<void>,
+  analytics: { writeDataPoint(point: unknown): void } = { writeDataPoint: () => undefined },
+) {
   return createArchivedReportProcessor({
     archive: archiveWith(aggregateXml()),
     reports: reportDatabase(batch),
     triage: triageDatabase(),
-    analytics: { writeDataPoint: () => undefined },
+    analytics,
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
     now: () => new Date("2026-08-20T00:01:00.000Z"),

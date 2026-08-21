@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  assessReportAuthenticityFromHistory,
   type AuthenticityHistoryReport,
+  assessReportAuthenticityFromHistory,
   type CurrentAuthenticityReport,
 } from "../../src/ingest/authenticity-history";
 
@@ -137,6 +137,23 @@ describe("report authenticity history", () => {
     const result = assessReportAuthenticityFromHistory(currentReport(), history);
 
     expect(result.baselineCount).toBe(5);
+  });
+
+  it("excludes receipt-only SMTP provenance from the authenticity baseline", () => {
+    const history = historyReports(5);
+    const receiptOnly = requiredHistoryReport(history, 0);
+    if (receiptOnly.provenance === null) throw new Error("Expected baseline provenance.");
+    history[0] = {
+      ...receiptOnly,
+      provenance: {
+        ...receiptOnly.provenance,
+        sourceEventId: null,
+      },
+    };
+
+    const result = assessReportAuthenticityFromHistory(currentReport(), history);
+
+    expect(result.baselineCount).toBe(4);
   });
 
   it("does not include a replayed current report in its own baseline", () => {

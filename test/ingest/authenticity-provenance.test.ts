@@ -6,7 +6,7 @@ import {
 } from "../../src/ingest/authenticity-provenance";
 
 describe("trusted report authentication provenance", () => {
-  it("records the platform-owned Email Routing receipt without inventing mechanism results", () => {
+  it("does not upgrade an Email Routing receipt to trusted activity provenance", () => {
     const result = createEmailRoutingReceiptAuthenticationEvidence({
       envelopeFrom: "bounce@receiver.example.invalid",
       envelopeTo: "token@reports.example.invalid",
@@ -15,15 +15,11 @@ describe("trusted report authentication provenance", () => {
     });
 
     expect(result).toEqual({
-      provenance: {
-        source: "email-routing-activity",
-        sourceEventId: null,
-        observedAt: "2026-08-20T00:00:00.000Z",
-      },
+      provenance: null,
       senderAuthentication: "unknown",
       spfAligned: null,
       dkimAligned: null,
-      reasonCode: "email-routing-receipt",
+      reasonCode: "email-routing-receipt-unavailable",
     });
   });
 

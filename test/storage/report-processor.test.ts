@@ -590,8 +590,8 @@ it("gives each queue message a fresh rollup budget", async () => {
     maxDecompressedBytes: 1024 * 1024,
   });
 
-  await processor.process(messageBody("first"), 1);
-  await processor.process(messageBody("second"), 1);
+  await processor.process({ ...messageBody("first"), ingestOrigin: "operator-upload" }, 1);
+  await processor.process({ ...messageBody("second"), ingestOrigin: "operator-upload" }, 1);
 
   expect(points).toHaveLength(2);
   expect(triageCommands.some((command) => command.params.includes("rollup-cap-exceeded"))).toBe(
@@ -619,7 +619,7 @@ it("stores one report row when the same parsed queue pointer is replayed", async
       return Promise.resolve();
     },
   });
-  const pointer = messageBody("replayed");
+  const pointer = { ...messageBody("replayed"), ingestOrigin: "operator-upload" as const };
 
   await processor.process(pointer, 1);
   await processor.process(pointer, 2);

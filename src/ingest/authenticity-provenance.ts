@@ -21,10 +21,10 @@ export interface TrustedAuthenticationEvidence {
 }
 
 /**
- * Record only what the Email Routing event proves at the Worker boundary.
- * The event supplies a platform-owned envelope, receipt time and size, but the
- * published ForwardableEmailMessage type has no authentication verdict or
- * platform event identifier. MIME headers are deliberately outside this type.
+ * The Email Routing handler exposes receipt envelope data, but no unique
+ * platform activity identifier or authentication verdict. Preserve that
+ * explicit absence instead of upgrading attacker-controlled MAIL FROM data to
+ * trusted activity provenance. MIME headers are deliberately outside this type.
  */
 export function createEmailRoutingReceiptAuthenticationEvidence(
   envelope: InboundReportEnvelope,
@@ -33,15 +33,11 @@ export function createEmailRoutingReceiptAuthenticationEvidence(
     throw new Error("Email Routing receipt observation time must be RFC 3339.");
   }
   return {
-    provenance: {
-      source: "email-routing-activity",
-      sourceEventId: null,
-      observedAt: envelope.receivedAt,
-    },
+    provenance: null,
     senderAuthentication: "unknown",
     spfAligned: null,
     dkimAligned: null,
-    reasonCode: "email-routing-receipt",
+    reasonCode: "email-routing-receipt-unavailable",
   };
 }
 
