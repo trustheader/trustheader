@@ -128,6 +128,7 @@ export interface FailureSpikeInput {
   readonly baseline: readonly FailureRateMeasurement[];
   readonly comparison: FailureRateMeasurement | null;
   readonly tlsFailures: readonly TlsFailureMeasurement[];
+  readonly tlsReportingSenders?: number | null;
   readonly responsibleSources: readonly string[];
   readonly minimumBaselineDays: number;
   readonly minimumSpikePercentagePoints: number;
@@ -137,7 +138,7 @@ export interface FailureSpikeInput {
 export function detectFailureSpikeOrTlsIssue(
   input: FailureSpikeInput,
 ): AlertEvaluationSignal | null {
-  const tls = tlsFailure(input.tlsFailures);
+  const tls = tlsFailure(input.tlsFailures, input.tlsReportingSenders);
   if (tls?.severity === 'critical') return tls;
   const spike = authenticationSpike(input);
   return spike ?? tls;
@@ -193,6 +194,9 @@ function authenticationSpike(
     detail: JSON.stringify({
       baselineFailurePercent: rounded(baselineRate * 100),
       comparisonFailurePercent: rounded(currentRate * 100),
+      multiplier:
+        baselineRate === 0 ? null : rounded(currentRate / baselineRate),
+      mechanism: 'Authentication',
       baselineDays: input.baseline.length,
       responsibleSources: input.responsibleSources,
     }),
@@ -201,6 +205,7 @@ function authenticationSpike(
 
 function tlsFailure(
   failures: readonly TlsFailureMeasurement[],
+  reportingSenders: number | null | undefined,
 ): AlertEvaluationSignal | null {
   const present = failures.filter((failure) => {
     if (
@@ -233,6 +238,11 @@ function tlsFailure(
           ),
         ),
       ],
+      failedSessions: selected.reduce(
+        (total, failure) => total + failure.failedSessions,
+        0,
+      ),
+      reportingSenders: reportingSenders ?? null,
     }),
   };
 }

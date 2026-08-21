@@ -166,6 +166,7 @@ describe('failure-spike evaluator', () => {
           receiving_mx_hostname: 'mx.example.invalid',
         },
       ],
+      [{ tenant_id: 'tenant-a', reporting_senders: 2 }],
     ];
     const database = fakeDatabase(queries, resultSets);
 
@@ -179,12 +180,14 @@ describe('failure-spike evaluator', () => {
       },
     );
 
-    expect(queries).toHaveLength(4);
+    expect(queries).toHaveLength(5);
     for (const query of queries) {
       expect(query.sql).toMatch(/tenant_id\s*=\s*\?/i);
       expect(query.sql).toMatch(/policy_domain\s*=\s*\?/i);
       expect(query.values.slice(0, 2)).toEqual(['tenant-a', 'example.invalid']);
     }
+    expect(queries[4]?.sql).toMatch(/INNER JOIN tlsrpt_failure/iu);
+    expect(queries[4]?.sql).toMatch(/failed_session_count\s*>\s*0/iu);
     expect(input).toEqual({
       baseline: [{ failedMessages: 1, evaluatedMessages: 100 }],
       comparison: { failedMessages: 20, evaluatedMessages: 100 },
@@ -196,6 +199,7 @@ describe('failure-spike evaluator', () => {
           mxHost: 'mx.example.invalid',
         },
       ],
+      tlsReportingSenders: 2,
     });
   });
 

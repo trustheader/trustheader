@@ -71,6 +71,11 @@ import {
   REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN,
   type ReportAuthenticityOverrideStore,
 } from './report-authenticity';
+import {
+  handleScheduledExportsRequest,
+  isScheduledExportsPath,
+  type ScheduledExportsApiStore,
+} from './scheduled-exports';
 
 export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/overview' },
@@ -89,6 +94,15 @@ export const API_V1_ROUTES = [
   { method: 'GET', path: '/api/v1/assessments' },
   { method: 'GET', path: '/api/v1/assessments/:runId' },
   { method: 'GET', path: '/api/v1/export' },
+  { method: 'GET', path: '/api/v1/scheduled-exports' },
+  { method: 'POST', path: '/api/v1/scheduled-exports' },
+  { method: 'GET', path: '/api/v1/scheduled-exports/:scheduleId' },
+  { method: 'PATCH', path: '/api/v1/scheduled-exports/:scheduleId' },
+  { method: 'DELETE', path: '/api/v1/scheduled-exports/:scheduleId' },
+  {
+    method: 'GET',
+    path: '/api/v1/scheduled-exports/:scheduleId/artifacts/:artifactId',
+  },
   { method: 'GET', path: '/api/v1/report-surface' },
   { method: 'GET', path: '/api/v1/assessment-surface' },
   { method: 'GET', path: '/api/v1/sources' },
@@ -107,6 +121,7 @@ export const API_V1_ROUTES = [
   { method: 'PATCH', path: '/api/v1/domains/:domain' },
   { method: 'DELETE', path: '/api/v1/domains/:domain' },
   { method: 'POST', path: '/api/v1/domains/:domain/verify' },
+  { method: 'GET', path: '/api/v1/domains/:domain/exit' },
   { method: 'GET', path: '/api/v1/alerts/rules' },
   { method: 'PATCH', path: '/api/v1/alerts/rules/:ruleId' },
   { method: 'GET', path: '/api/v1/alerts/channels' },
@@ -153,6 +168,7 @@ export interface ApiHandlerDependencies
   readonly assessments?: ApiAssessmentRepository;
   readonly coordinator?: ApiAssessmentCoordinator;
   readonly exports?: ExportRepository;
+  readonly scheduledExports?: ScheduledExportsApiStore;
   readonly reportImport?: Omit<
     ReportImportDependencies,
     'accessEnvironment' | 'accessVerification' | 'tenantId'
@@ -173,7 +189,7 @@ const assessmentSurfacePath = '/api/v1/assessment-surface';
 const sourcesPath = '/api/v1/sources';
 const sourceDetailPrefix = `${sourcesPath}/`;
 const tlsPath = '/api/v1/tls';
-const allowedListQueryKeys = new Set(['policyDomain', 'limit']);
+const allowedListQueryKeys = new Set(['policyDomain', 'limit', 'cursor']);
 const domainLabelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
 export async function routeApiV1Request(
@@ -183,6 +199,16 @@ export async function routeApiV1Request(
   const pathname = new URL(request.url).pathname;
   if (isDomainsPath(pathname)) {
     return handleDomainsRequest(request, dependencies);
+  }
+  if (isScheduledExportsPath(pathname)) {
+    return handleScheduledExportsRequest(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      tenantId: dependencies.tenantId,
+      ...(dependencies.scheduledExports === undefined
+        ? {}
+        : { exports: dependencies.scheduledExports }),
+    });
   }
   if (isAlertsPath(pathname)) {
     return handleAlertsRequest(request, dependencies);
@@ -334,11 +360,26 @@ export async function handleAssessmentCollection(
     const query = assessmentListQueryFromUrl(new URL(request.url));
     if (query === null) return invalidRequest();
     try {
-      const assessments = await dependencies.assessments.listAssessmentRuns(
+      const rows = await dependencies.assessments.listAssessmentRuns(
         requiredTenantId(dependencies.tenantId),
-        query,
+        { ...query, limit: query.limit + 1 },
       );
-      return apiSuccess({ assessments });
+      const assessments = rows.slice(0, query.limit);
+      const last = assessments.at(-1);
+      return apiSuccess({
+        assessments,
+        nextCursor:
+          rows.length > query.limit && last !== undefined
+            ? encodeListCursor({
+                version: 1,
+                resource: 'assessments',
+                policyDomain: query.policyDomain,
+                limit: query.limit,
+                timestamp: last.startedAt,
+                id: last.id,
+              })
+            : null,
+      });
     } catch {
       return apiError(500, 'internal-error', 'Internal server error');
     }
@@ -440,17 +481,32 @@ export async function handleListReports(
     return invalidRequest();
   }
 
-  const query = listQueryFromUrl(new URL(request.url));
+  const query = reportListQueryFromUrl(new URL(request.url));
   if (query === null) {
     return invalidRequest();
   }
 
   try {
-    const reports = await dependencies.reports.listReports(
+    const rows = await dependencies.reports.listReports(
       requiredTenantId(dependencies.tenantId),
-      query,
+      { ...query, limit: query.limit + 1 },
     );
-    return apiSuccess({ reports });
+    const reports = rows.slice(0, query.limit);
+    const last = reports.at(-1);
+    return apiSuccess({
+      reports,
+      nextCursor:
+        rows.length > query.limit && last !== undefined
+          ? encodeListCursor({
+              version: 1,
+              resource: 'reports',
+              policyDomain: query.policyDomain,
+              limit: query.limit,
+              timestamp: last.receivedAt,
+              id: last.id,
+            })
+          : null,
+    });
   } catch {
     return apiError(500, 'internal-error', 'Internal server error');
   }
@@ -498,24 +554,127 @@ export async function handleGetReport(
   }
 }
 
-function listQueryFromUrl(url: URL): ReportListQuery | null {
+interface ListCursor {
+  readonly version: 1;
+  readonly resource: 'reports' | 'assessments';
+  readonly policyDomain: string;
+  readonly limit: number;
+  readonly timestamp: string;
+  readonly id: number;
+}
+
+function reportListQueryFromUrl(url: URL): ReportListQuery | null {
+  const query = listQueryFromUrl(url, 'reports');
+  return query === null
+    ? null
+    : {
+        policyDomain: query.policyDomain,
+        limit: query.limit,
+        ...(query.cursor === null
+          ? {}
+          : {
+              cursor: {
+                receivedAt: query.cursor.timestamp,
+                id: query.cursor.id,
+              },
+            }),
+      };
+}
+
+function listQueryFromUrl(
+  url: URL,
+  resource: ListCursor['resource'],
+): {
+  readonly policyDomain: string;
+  readonly limit: number;
+  readonly cursor: ListCursor | null;
+} | null {
   for (const key of url.searchParams.keys()) {
     if (!allowedListQueryKeys.has(key)) return null;
   }
 
   const policyDomains = url.searchParams.getAll('policyDomain');
   const limits = url.searchParams.getAll('limit');
-  if (policyDomains.length !== 1 || limits.length > 1) return null;
+  const cursors = url.searchParams.getAll('cursor');
+  if (policyDomains.length !== 1 || limits.length > 1 || cursors.length > 1) {
+    return null;
+  }
 
   const policyDomain = normalizedDomain(policyDomains[0]);
-  const limit = limits.length === 0 ? 50 : pageLimit(limits[0]);
-  return policyDomain === null || limit === null
+  const cursor =
+    cursors.length === 0 ? null : decodeListCursor(cursors[0] ?? '');
+  if (cursors.length === 1 && cursor === null) return null;
+  const explicitLimit = limits.length === 0 ? null : pageLimit(limits[0] ?? '');
+  if (limits.length === 1 && explicitLimit === null) return null;
+  const limit = explicitLimit ?? cursor?.limit ?? 50;
+  return policyDomain === null ||
+    (cursor?.resource !== undefined && cursor.resource !== resource) ||
+    (cursor?.policyDomain !== undefined &&
+      cursor.policyDomain !== policyDomain) ||
+    (explicitLimit !== null &&
+      cursor !== null &&
+      explicitLimit !== cursor.limit)
     ? null
-    : { policyDomain, limit };
+    : { policyDomain, limit, cursor };
 }
 
 function assessmentListQueryFromUrl(url: URL): AssessmentListQuery | null {
-  return listQueryFromUrl(url);
+  const query = listQueryFromUrl(url, 'assessments');
+  return query === null
+    ? null
+    : {
+        policyDomain: query.policyDomain,
+        limit: query.limit,
+        ...(query.cursor === null
+          ? {}
+          : {
+              cursor: {
+                startedAt: query.cursor.timestamp,
+                id: query.cursor.id,
+              },
+            }),
+      };
+}
+
+function encodeListCursor(cursor: ListCursor): string {
+  return btoa(JSON.stringify(cursor))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/u, '');
+}
+
+function decodeListCursor(value: string): ListCursor | null {
+  if (value === '' || value.length > 1024 || !/^[A-Za-z0-9_-]+$/u.test(value)) {
+    return null;
+  }
+  try {
+    const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const parsed = JSON.parse(atob(padded)) as Partial<ListCursor>;
+    return parsed.version === 1 &&
+      (parsed.resource === 'reports' || parsed.resource === 'assessments') &&
+      typeof parsed.policyDomain === 'string' &&
+      normalizedDomain(parsed.policyDomain) === parsed.policyDomain &&
+      Number.isSafeInteger(parsed.limit) &&
+      Number(parsed.limit) >= 1 &&
+      Number(parsed.limit) <= 100 &&
+      typeof parsed.timestamp === 'string' &&
+      parsed.timestamp.length <= 64 &&
+      canonicalInstant(parsed.timestamp) &&
+      Number.isSafeInteger(parsed.id) &&
+      Number(parsed.id) >= 1
+      ? (parsed as ListCursor)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function canonicalInstant(value: string): boolean {
+  const timestamp = Date.parse(value);
+  return (
+    Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value
+  );
 }
 
 async function policyDomainFromAssessmentBody(

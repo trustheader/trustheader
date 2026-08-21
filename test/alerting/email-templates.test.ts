@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  alertEmailTemplateKind,
   renderAlertDispatchEmail,
   renderAlertEmail,
   renderDailyDigestEmail,
@@ -208,6 +209,100 @@ describe('TrustHeader email templates', () => {
     expect(rendered.html).not.toContain(hostile);
     expect(rendered.html).not.toContain('authentication-detail');
   });
+
+  it.each([
+    [
+      'new-sender',
+      'new-sender',
+      {
+        sourceIp: '192.0.2.44',
+        messageCount: 340,
+        observationHours: 24,
+        previouslyObserved: false,
+        onboardingUrl: '/sources/192.0.2.44',
+      },
+      '192.0.2.44',
+    ],
+    [
+      'aligned-pass-rate-regression',
+      'compliance-regression',
+      {
+        baselineAlignedPercent: 96.1,
+        comparisonAlignedPercent: 81.9,
+        responsibleSources: ['192.0.2.45', '192.0.2.46'],
+      },
+      '192.0.2.45',
+    ],
+    [
+      'dns-policy-downgrade',
+      'policy-downgrade',
+      {
+        changes: [
+          {
+            recordKind: 'dmarc',
+            policyDowngrade: true,
+            before: [{ state: 'present', value: 'v=DMARC1; p=reject' }],
+            after: [{ state: 'present', value: 'v=DMARC1; p=none' }],
+          },
+        ],
+      },
+      'v=DMARC1; p=reject',
+    ],
+    [
+      'authentication-failure-spike',
+      'failure-spike',
+      {
+        baselineFailurePercent: 3.3,
+        comparisonFailurePercent: 11.2,
+        multiplier: 3.4,
+        baselineDays: 14,
+        mechanism: 'Authentication',
+        responsibleSources: ['192.0.2.47'],
+      },
+      '3.4×',
+    ],
+    [
+      'tls-certificate-expired',
+      'tls-delivery',
+      {
+        resultTypes: ['certificate-expired'],
+        mxHosts: ['mx1.example.invalid'],
+        failedSessions: 17,
+        reportingSenders: 2,
+      },
+      'Failed sessions: 17',
+    ],
+  ] as const)(
+    'maps %s to the designed %s template with typed event detail',
+    (eventType, template, detail, evidence) => {
+      const event = {
+        tenantId: 'default',
+        ruleId: 8,
+        ruleType: 'real-shaped-rule',
+        eventKey: null,
+        policyDomain: 'example.invalid',
+        eventType,
+        severity:
+          eventType === 'new-sender'
+            ? ('warn' as const)
+            : ('critical' as const),
+        detail: JSON.stringify(detail),
+        delivery:
+          eventType === 'new-sender'
+            ? ('digest' as const)
+            : ('immediate' as const),
+        channelIds: ['primary'],
+        dedupeWindowSeconds: 300,
+      };
+      const rendered = renderAlertDispatchEmail(event, links);
+
+      expect(alertEmailTemplateKind(event)).toBe(template);
+      expect(rendered.html).not.toContain('Info alert');
+      expect(rendered.html).not.toContain('Event type:');
+      expect(rendered.text).toContain(evidence);
+      expect(rendered.text).toContain('https://app.example.invalid');
+    },
+  );
 
   it('uses the generic fallback for an unmapped event without blocking delivery detail', () => {
     const hostile = 'raw report authentication detail must not leave the app';

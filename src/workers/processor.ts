@@ -38,6 +38,23 @@ import {
 } from '../observability';
 import { correlationFromR2Key } from '../shared/logging';
 import { runScheduledLookalikeMonitoring } from '../coordination/lookalike';
+import {
+  createD1ExportPersistenceDatabase,
+  createD1ScheduledExportRepository,
+} from '../features/exports/persistence';
+import {
+  createD1ExportTenantLister,
+  runScheduledExports,
+  type ScheduledExportProcessorResult,
+} from '../features/exports/processor';
+import { createD1ScheduledExportDataSource } from '../features/exports/source';
+import { createScheduledExportDelivery } from '../features/exports/delivery';
+import {
+  createAlertChannelDelivery,
+  createAlertChannelTargetStore,
+  createD1AlertChannelDatabase,
+} from '../alerting/channels';
+import { resolveStoreFirstSecret } from '../security/access';
 
 export type { IngestMessage, ReportType } from '../shared/types';
 export class TenantCoordinator extends TenantCoordinatorBase {}
@@ -49,6 +66,62 @@ export {
 
 export interface ProcessorHandlerOptions {
   readonly deadLetterSink?: (env: Cloudflare.ProcessorEnv) => DeadLetterSink;
+}
+
+interface ProcessorSecretEnvironment {
+  readonly TELEMETRY_SUBJECT_KEY_SECRET?: string;
+  readonly TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, 'get'>;
+  readonly WEBHOOK_SIGNING_SECRET?: string;
+  readonly WEBHOOK_SIGNING_SECRET_STORE?: Pick<SecretsStoreSecret, 'get'>;
+}
+
+async function telemetrySubjectKeySecret(
+  env: ProcessorSecretEnvironment,
+): Promise<string | undefined> {
+  try {
+    return await (env.TELEMETRY_SUBJECT_KEY_SECRET_STORE?.get() ??
+      env.TELEMETRY_SUBJECT_KEY_SECRET);
+  } catch {
+    // Queue processing remains authoritative when telemetry enrichment is
+    // unavailable. Omit keyed dimensions until the Store read recovers.
+    return undefined;
+  }
+}
+
+export async function runScheduledExportWork(
+  env: Cloudflare.ProcessorEnv,
+): Promise<ScheduledExportProcessorResult> {
+  const database = createD1ExportPersistenceDatabase(env.DB);
+  const repository = createD1ScheduledExportRepository(database, env.ARCHIVE);
+  const secretEnvironment = env as ProcessorSecretEnvironment;
+  const webhookSigningSecret = await resolveStoreFirstSecret(
+    secretEnvironment.WEBHOOK_SIGNING_SECRET_STORE,
+    secretEnvironment.WEBHOOK_SIGNING_SECRET,
+  );
+  const channel = createAlertChannelDelivery({
+    channels: createAlertChannelTargetStore(
+      createD1AlertChannelDatabase(env.DB),
+    ),
+    email: env.EMAIL,
+    emailFrom: notificationSender(
+      env.NOTIFICATION_FROM_ADDRESS,
+      env.REPORTING_DOMAIN,
+    ),
+    alertHref: scheduledExportAlertHref(env.APPLICATION_BASE_URL),
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
+      ? {}
+      : { webhookSigningSecret }),
+  });
+  return runScheduledExports({
+    listTenantIds: createD1ExportTenantLister(database),
+    schedules: repository,
+    artifacts: repository,
+    source: createD1ScheduledExportDataSource(env.DB),
+    delivery: createScheduledExportDelivery({
+      channel,
+      downloadBasePath: scheduledExportDownloadBase(env.APPLICATION_BASE_URL),
+    }),
+  });
 }
 
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
@@ -67,6 +140,40 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: 'error',
             event: 'assessment-scheduling-failed',
+            worker: 'processor',
+            cron: controller.cron,
+          }),
+        );
+      }
+      try {
+        const result = await runScheduledExportWork(env);
+        const failedRuns = Object.values(result.results).reduce(
+          (count, tenant) => count + tenant.failures.length,
+          result.failures.length,
+        );
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: failedRuns === 0 ? 'info' : 'error',
+            event: 'scheduled-exports-completed',
+            worker: 'processor',
+            cron: controller.cron,
+            tenants: result.tenants,
+            failedRuns,
+          }),
+        );
+        if (failedRuns > 0) {
+          firstFailure ??= new Error(
+            `Scheduled export work failed for ${String(failedRuns)} run(s).`,
+          );
+        }
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: 'error',
+            event: 'scheduled-exports-failed',
             worker: 'processor',
             cron: controller.cron,
           }),
@@ -189,10 +296,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       env: Cloudflare.ProcessorEnv,
       executionContext?: { readonly tracing?: WorkerTracing },
     ): Promise<void> {
+      const secretEnvironment = env as ProcessorSecretEnvironment;
       const telemetry = createIngestTelemetry({
         ...(executionContext?.tracing === undefined
           ? {}
           : { tracing: executionContext.tracing }),
+        subjectKeySecret: () => telemetrySubjectKeySecret(secretEnvironment),
       });
       const triage = createD1TriageDatabase(env.DB);
       if (batch.queue.endsWith('-dlq')) {
@@ -351,6 +460,52 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       );
     },
   };
+}
+
+function notificationSender(sender: string, reportingDomain: string): string {
+  const candidate = sender.trim();
+  const domain = reportingDomain.trim().toLowerCase();
+  const at = candidate.lastIndexOf('@');
+  const localPart = candidate.slice(0, at);
+  const safeLocalPart = Array.from(localPart).every((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint > 0x20 && codePoint !== 0x7f && character !== '@';
+  });
+  if (
+    at <= 0 ||
+    !safeLocalPart ||
+    candidate.slice(at + 1).toLowerCase() !== domain
+  ) {
+    throw new Error('scheduled export sender is invalid');
+  }
+  return candidate;
+}
+
+function scheduledExportAlertHref(applicationBaseUrl: string): string {
+  const base = scheduledExportApplicationBase(applicationBaseUrl);
+  return new URL('/scheduled-exports', base).toString();
+}
+
+function scheduledExportDownloadBase(applicationBaseUrl: string): string {
+  return new URL(
+    '/api/v1/scheduled-exports',
+    scheduledExportApplicationBase(applicationBaseUrl),
+  ).toString();
+}
+
+function scheduledExportApplicationBase(applicationBaseUrl: string): URL {
+  const base = new URL(applicationBaseUrl);
+  if (
+    base.protocol !== 'https:' ||
+    base.username !== '' ||
+    base.password !== '' ||
+    base.pathname !== '/' ||
+    base.search !== '' ||
+    base.hash !== ''
+  ) {
+    throw new Error('scheduled export application base URL is invalid');
+  }
+  return base;
 }
 
 export interface FailureRetentionScheduleDependencies {

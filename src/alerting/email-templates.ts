@@ -46,7 +46,7 @@ export interface FailureSpikeEmail extends IncidentEmailBase {
   readonly multiplier: number | null;
   readonly currentFailurePercent: number | null;
   readonly baselineFailurePercent: number | null;
-  readonly baselineDays: number;
+  readonly baselineDays: number | null;
   readonly responsibleSources: readonly string[];
 }
 
@@ -99,6 +99,8 @@ export type AlertEmailInput =
   | GenericAlertEmail
   | DailyDigestEmail;
 
+export type AlertEmailTemplateKind = AlertEmailInput['kind'];
+
 interface EmailBody {
   readonly subject: string;
   readonly preheader: string;
@@ -135,6 +137,19 @@ export function renderAlertDispatchEmail(
   links: EmailLinks,
 ): RenderedAlertEmail {
   return renderAlertEmail(mappedAlertInput(event, links));
+}
+
+/**
+ * Returns the renderer selected for a persisted alert event. The live
+ * trigger harness uses this to reject the generic fallback before delivery.
+ */
+export function alertEmailTemplateKind(
+  event: AlertDispatchRequest,
+): AlertEmailTemplateKind {
+  return mappedAlertInput(event, {
+    surfaceHref: '/alerts',
+    settingsHref: '/alerts',
+  }).kind;
 }
 
 export function renderDailyDigestEmail(
@@ -209,21 +224,51 @@ function mappedAlertInput(
       policyDomain: event.policyDomain ?? 'All monitored domains',
       previousAlignedPercent: numberField(detail, 'baselineAlignedPercent'),
       currentAlignedPercent: numberField(detail, 'comparisonAlignedPercent'),
-      responsibleSources: [],
+      responsibleSources: stringArrayField(detail, 'responsibleSources'),
+      ...domainLinks(event, links),
+    };
+  }
+  if (event.eventType === 'new-sender') {
+    const sourceIp = stringField(detail, 'sourceIp');
+    const onboardingUrl = stringField(detail, 'onboardingUrl');
+    return {
+      kind: 'new-sender',
+      policyDomain: event.policyDomain ?? 'All monitored domains',
+      sourceIp: sourceIp ?? 'Unavailable',
+      messageCount: numberField(detail, 'messageCount'),
+      observationHours: numberField(detail, 'observationHours'),
+      previouslyObserved: booleanField(detail, 'previouslyObserved'),
       ...links,
+      surfaceHref:
+        onboardingUrl === null
+          ? domainLinks(event, links).surfaceHref
+          : resolveRelativeHref(links.surfaceHref, onboardingUrl),
+    };
+  }
+  if (event.eventType === 'dns-policy-downgrade') {
+    const change = firstPolicyChange(detail);
+    return {
+      kind: 'policy-downgrade',
+      policyDomain: event.policyDomain ?? 'All monitored domains',
+      previousPolicy: policyFromRecord(change?.previousRecord ?? null),
+      currentPolicy: policyFromRecord(change?.currentRecord ?? null),
+      previousRecord: change?.previousRecord ?? null,
+      currentRecord: change?.currentRecord ?? null,
+      trustheaderInitiated: booleanField(detail, 'trustheaderInitiated'),
+      ...domainLinks(event, links),
     };
   }
   if (event.eventType === 'authentication-failure-spike') {
     return {
       kind: 'failure-spike',
       policyDomain: event.policyDomain ?? 'All monitored domains',
-      mechanism: 'Authentication',
-      multiplier: null,
+      mechanism: stringField(detail, 'mechanism') ?? 'Authentication',
+      multiplier: failureMultiplier(detail),
       currentFailurePercent: numberField(detail, 'comparisonFailurePercent'),
       baselineFailurePercent: numberField(detail, 'baselineFailurePercent'),
-      baselineDays: numberField(detail, 'baselineDays') ?? 14,
-      responsibleSources: [],
-      ...links,
+      baselineDays: numberField(detail, 'baselineDays'),
+      responsibleSources: stringArrayField(detail, 'responsibleSources'),
+      ...domainLinks(event, links),
     };
   }
   if (
@@ -233,13 +278,11 @@ function mappedAlertInput(
     return {
       kind: 'tls-delivery',
       policyDomain: event.policyDomain ?? 'All monitored domains',
-      resultType:
-        stringArrayField(detail, 'resultTypes')[0] ??
-        humanEventType(event.eventType),
+      resultType: stringArrayField(detail, 'resultTypes')[0] ?? 'Unavailable',
       mxHost: stringArrayField(detail, 'mxHosts')[0] ?? null,
-      failedSessions: null,
-      reportingSenders: null,
-      ...links,
+      failedSessions: numberField(detail, 'failedSessions'),
+      reportingSenders: numberField(detail, 'reportingSenders'),
+      ...domainLinks(event, links),
     };
   }
   return {
@@ -387,13 +430,17 @@ function failureSpikeBody(input: FailureSpikeEmail): EmailBody {
     input.multiplier === null
       ? 'Unavailable'
       : `${formatNumber(input.multiplier)}×`;
+  const baseline =
+    input.baselineDays === null
+      ? 'the unavailable baseline period'
+      : `the ${String(input.baselineDays)}-day baseline`;
   return incidentBody(input, {
     subject: `${input.mechanism} failure spike for ${input.policyDomain}`,
     preheader: `${input.mechanism} failures increased for ${input.policyDomain}.`,
     category: 'Failure spike',
     tone: 'warn',
     heading: `${input.mechanism} failures spiked for ${input.policyDomain}`,
-    introduction: `TrustHeader detected a statistically significant increase against the ${String(input.baselineDays)}-day baseline.`,
+    introduction: `TrustHeader detected a statistically significant increase against ${baseline}.`,
     evidenceHtml:
       statRow([
         ['Above baseline', multiplier],
@@ -627,14 +674,90 @@ function numberField(
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function stringField(
+  detail: Readonly<Record<string, unknown>>,
+  key: string,
+): string | null {
+  const value = detail[key];
+  return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+function booleanField(
+  detail: Readonly<Record<string, unknown>>,
+  key: string,
+): boolean | null {
+  const value = detail[key];
+  return typeof value === 'boolean' ? value : null;
+}
+
 function stringArrayField(
   detail: Readonly<Record<string, unknown>>,
   key: string,
 ): readonly string[] {
   const value = detail[key];
-  return Array.isArray(value) && value.every((item) => typeof item === 'string')
-    ? value
-    : [];
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is string =>
+      typeof item === 'string' &&
+      item.length <= 253 &&
+      /^[A-Za-z0-9._:-]+$/u.test(item),
+  );
+}
+
+interface PolicyChange {
+  readonly previousRecord: string | null;
+  readonly currentRecord: string | null;
+}
+
+function firstPolicyChange(
+  detail: Readonly<Record<string, unknown>>,
+): PolicyChange | null {
+  const changes = detail.changes;
+  if (!Array.isArray(changes)) return null;
+  for (const change of changes) {
+    if (!isRecord(change)) continue;
+    if (change.recordKind !== 'dmarc' && change.policyDowngrade !== true)
+      continue;
+    return {
+      previousRecord: firstPresentRecord(change.before),
+      currentRecord: firstPresentRecord(change.after),
+    };
+  }
+  return null;
+}
+
+function firstPresentRecord(value: unknown): string | null {
+  if (!Array.isArray(value)) return null;
+  for (const answer of value) {
+    if (!isRecord(answer) || answer.state !== 'present') continue;
+    const record = answer.value;
+    if (typeof record === 'string' && record.trim() !== '') return record;
+  }
+  return null;
+}
+
+function policyFromRecord(value: string | null): string | null {
+  if (value === null) return null;
+  for (const part of value.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 1) continue;
+    if (part.slice(0, separator).trim().toLowerCase() !== 'p') continue;
+    const policy = part.slice(separator + 1).trim();
+    return policy === '' ? null : policy;
+  }
+  return null;
+}
+
+function failureMultiplier(
+  detail: Readonly<Record<string, unknown>>,
+): number | null {
+  const explicit = numberField(detail, 'multiplier');
+  if (explicit !== null) return explicit;
+  const baseline = numberField(detail, 'baselineFailurePercent');
+  const current = numberField(detail, 'comparisonFailurePercent');
+  if (baseline === null || current === null || baseline <= 0) return null;
+  const ratio = current / baseline;
+  return Number.isFinite(ratio) ? ratio : null;
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -669,6 +792,34 @@ function alertHref(base: string, policyDomain: string | null): string {
   if (policyDomain === null) return base;
   const separator = base.includes('?') ? '&' : '?';
   return `${base}${separator}policyDomain=${encodeURIComponent(policyDomain)}`;
+}
+
+function domainLinks(
+  event: AlertDispatchRequest,
+  links: EmailLinks,
+): EmailLinks {
+  return {
+    ...links,
+    surfaceHref: alertHref(links.surfaceHref, event.policyDomain),
+  };
+}
+
+function resolveRelativeHref(base: string, candidate: string): string {
+  const value = candidate.trim();
+  if (value === '') return base;
+  try {
+    const relativeBase = base.startsWith('/') ? 'https://invalid.local' : base;
+    const parsed = new URL(value, relativeBase);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return base;
+    }
+    if (base.startsWith('/') && parsed.origin === 'https://invalid.local') {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.toString();
+  } catch {
+    return base;
+  }
 }
 
 function escape(value: string): string {

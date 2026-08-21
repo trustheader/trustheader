@@ -43,6 +43,8 @@ interface IngestEnvironment {
   OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
   OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
   DEFAULT_TENANT_ID: string;
+  TELEMETRY_SUBJECT_KEY_SECRET?: string;
+  TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, 'get'>;
 }
 
 export interface IngestHandlerOptions {
@@ -53,6 +55,19 @@ export interface IngestHandlerOptions {
 }
 
 const defaultLogger = createLogger('ingest');
+
+async function telemetrySubjectKeySecret(
+  env: IngestEnvironment,
+): Promise<string | undefined> {
+  try {
+    return await (env.TELEMETRY_SUBJECT_KEY_SECRET_STORE?.get() ??
+      env.TELEMETRY_SUBJECT_KEY_SECRET);
+  } catch {
+    // Telemetry is enrichment: a Store outage must not lose an email from the
+    // non-replayable handler. Omit the keyed dimensions until it recovers.
+    return undefined;
+  }
+}
 
 export function createIngestHandler({
   now = () => new Date(),
@@ -73,6 +88,7 @@ export function createIngestHandler({
         ...(executionContext?.tracing === undefined
           ? {}
           : { tracing: executionContext.tracing }),
+        subjectKeySecret: () => telemetrySubjectKeySecret(env),
       });
       const receivedAt = now().toISOString();
       const reportingDomain = env.REPORTING_DOMAIN;

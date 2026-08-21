@@ -9,6 +9,23 @@ export {
 } from './cadence';
 export { createExportDownloadResponse } from './download';
 export { renderStakeholderSummary, renderTechnicalReport } from './formats';
+export {
+  createScheduledExportDelivery,
+  type ScheduledExportAlertChannel,
+} from './delivery';
+export {
+  createD1ExportPersistenceDatabase,
+  createD1ScheduledExportRepository,
+  type ExportPersistenceDatabase,
+  type ExportSqlQuery,
+  type ScheduledExportRepository,
+} from './persistence';
+export {
+  createD1ExportTenantLister,
+  createScheduledExportProcessor,
+  runScheduledExports,
+} from './processor';
+export { createD1ScheduledExportDataSource } from './source';
 export { createGeneratedExportPlan, runDueExportSchedules } from './runner';
 export {
   EXPORT_CSV_HEADERS,

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import AppShell, {
   drawerFocusTarget,
+  loadDelegationExitBundle,
   RouteErrorBoundary,
 } from '../../src/client/app-shell.jsx';
 import { resolveAppRoute } from '../../src/client/routes.js';
@@ -16,6 +17,9 @@ describe('authenticated application shell', () => {
     expect(resolveAppRoute('/domains/example.invalid')).toBe(
       '/domains/:domain',
     );
+    expect(resolveAppRoute('/domains/example.invalid/exit')).toBe(
+      '/domains/:domain/exit',
+    );
     expect(resolveAppRoute('/reports')).toBe('/reports');
     expect(resolveAppRoute('/assessments')).toBe('/assessments');
     expect(resolveAppRoute('/sources')).toBe('/sources');
@@ -24,6 +28,7 @@ describe('authenticated application shell', () => {
     );
     expect(resolveAppRoute('/tls')).toBe('/tls');
     expect(resolveAppRoute('/alerts')).toBe('/alerts');
+    expect(resolveAppRoute('/scheduled-exports')).toBe('/scheduled-exports');
     expect(resolveAppRoute('/rollout')).toBe('/rollout');
     expect(resolveAppRoute('/diagnostics')).toBe('/diagnostics');
   });
@@ -36,6 +41,7 @@ describe('authenticated application shell', () => {
       ['/sources/192.0.2.1', ''],
       ['/tls', '?policyDomain=example.invalid'],
       ['/alerts', ''],
+      ['/scheduled-exports', ''],
     ]) {
       const markup = renderToStaticMarkup(
         createElement(AppShell, { pathname, search }),
@@ -47,6 +53,7 @@ describe('authenticated application shell', () => {
       expect(markup).toContain('href="/sources"');
       expect(markup).toContain('href="/tls');
       expect(markup).toContain('href="/alerts"');
+      expect(markup).toContain('href="/scheduled-exports"');
     }
   });
 
@@ -113,6 +120,18 @@ describe('authenticated application shell', () => {
     expect(markup).toContain('The authenticated view is loading.');
   });
 
+  it('keeps the delegation exit route behind the authenticated shell while its bundle loads', () => {
+    const markup = renderToStaticMarkup(
+      createElement(AppShell, {
+        pathname: '/domains/example.invalid/exit',
+      }),
+    );
+
+    expect(markup).toContain('Loading the delegation exit bundle');
+    expect(markup).toContain('The authenticated view is loading.');
+    expect(markup).toContain('<span>Exit and portability</span>');
+  });
+
   it('shows a recoverable route error when a lazy chunk rejects', () => {
     const boundary = new RouteErrorBoundary({ children: null });
     boundary.state = RouteErrorBoundary.getDerivedStateFromError(
@@ -124,5 +143,44 @@ describe('authenticated application shell', () => {
     expect(markup).toContain('Unable to load this view');
     expect(markup).toContain('Reload view');
     expect(markup).not.toContain('chunk unavailable');
+  });
+});
+
+describe('delegation exit bundle loader', () => {
+  it('requests the encoded domain and consumes the exact success envelope', async () => {
+    const bundle = {
+      domain: 'customer.example.invalid',
+      requiresPlatformCooperation: false,
+    };
+    const calls = [];
+    const request = async (path, options) => {
+      calls.push({ path, options });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'ok', data: { bundle } }),
+      };
+    };
+
+    await expect(
+      loadDelegationExitBundle('customer.example.invalid', request),
+    ).resolves.toEqual(bundle);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toBe('/api/v1/domains/customer.example.invalid/exit');
+    expect(calls[0].options).toEqual({
+      headers: { accept: 'application/json' },
+    });
+  });
+
+  it('rejects a successful response without a bundle object', async () => {
+    const request = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'ok', data: {} }),
+    });
+
+    await expect(
+      loadDelegationExitBundle('customer.example.invalid', request),
+    ).rejects.toThrow('exit bundle response was invalid');
   });
 });

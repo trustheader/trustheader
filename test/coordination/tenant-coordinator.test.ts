@@ -1,5 +1,9 @@
 import { env } from 'cloudflare:workers';
-import { applyD1Migrations, runInDurableObject } from 'cloudflare:test';
+import {
+  adminSecretsStore,
+  applyD1Migrations,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { channelCeilingKey } from '../../src/alerting/channels/channel-ceiling';
 import { createLeaseKindHandlerRegistry } from '../../src/coordination/handlers';
@@ -8,6 +12,9 @@ import { handleAppRequest } from '../../src/workers/app';
 
 beforeAll(async () => {
   await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
+  await adminSecretsStore(required(env.WEBHOOK_SIGNING_SECRET_STORE)).create(
+    'worker-pool-test-webhook-secret',
+  );
 });
 
 beforeEach(async () => {
@@ -727,6 +734,7 @@ describe('assessment API coordination round trip', () => {
         aud: audience,
         iss: issuer,
         exp: Math.floor(Date.now() / 1_000) + 60,
+        sub: 'user-1',
       }),
     );
     const namespace = required(
@@ -738,6 +746,9 @@ describe('assessment API coordination round trip', () => {
       DEFAULT_TENANT_ID: 'default',
       DB: required(env.DB),
       TENANT_COORDINATOR: namespace,
+      APP_RATE_LIMITER: {
+        limit: () => Promise.resolve({ success: true }),
+      },
     };
 
     const post = await handleAppRequest(

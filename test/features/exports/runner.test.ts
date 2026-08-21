@@ -19,6 +19,7 @@ const schedule: ExportSchedule = {
   anchorAt: '2026-08-01T09:00:00Z',
   enabled: true,
   lastCompletedPeriodEnd: null,
+  emailChannelId: null,
 };
 
 const snapshot: ExportSnapshot = {
@@ -165,5 +166,39 @@ describe('scheduled export runner', () => {
 
     expect(result).toMatchObject({ inspected: 1, claimed: 0, generated: 0 });
     expect(calls.filter((call) => call.startsWith('rows:'))).toEqual([]);
+  });
+
+  it('keeps a completed run completed when delivery bookkeeping fails', async () => {
+    const calls: string[] = [];
+    const { schedules, artifacts } = stores(calls);
+    schedules.listSchedules = () =>
+      Promise.resolve([{ ...schedule, emailChannelId: 'email-primary' }]);
+    schedules.recordDeliveryFailure = () =>
+      Promise.reject(new Error('delivery bookkeeping unavailable'));
+
+    const result = await runDueExportSchedules({
+      tenantId: 'tenant-a',
+      now: new Date('2026-08-02T12:00:00Z'),
+      schedules,
+      artifacts,
+      source: source(calls),
+      delivery: {
+        deliver: () =>
+          Promise.resolve({
+            outcome: 'permanent-failure',
+            statusCode: null,
+            detail: 'Recipient is not permitted.',
+          }),
+      },
+    });
+
+    expect(result.generated).toBe(1);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]?.detail).toContain('Recipient is not permitted.');
+    expect(result.failures[0]?.detail).toContain(
+      'delivery bookkeeping unavailable',
+    );
+    expect(calls.some((call) => call.startsWith('complete:'))).toBe(true);
+    expect(calls.some((call) => call.startsWith('fail:'))).toBe(false);
   });
 });

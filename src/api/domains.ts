@@ -1,4 +1,9 @@
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+import {
+  apiAccessErrorResponse,
+  apiError,
+  apiSuccess,
+  hasRequestBody,
+} from './http';
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
@@ -34,6 +39,12 @@ import { createExternalAuthorizationRecord } from '../ingest/addressing';
 import type { Resolver } from '../shared/resolver';
 import type { MonitoredDomainRow } from '../shared/types';
 import { buildDomainPolicyRecommendation } from '../features/recommendations';
+import type { DelegationExitBundle } from '../onboarding/delegation-exit';
+
+export interface DelegationExitRecordInput {
+  readonly dmarcRecord: string;
+  readonly tlsRptRecord: string;
+}
 
 export interface DomainHandlerDependencies {
   readonly accessEnvironment: AccessEnvironment;
@@ -45,6 +56,11 @@ export interface DomainHandlerDependencies {
   readonly cleanup?: DomainCleanupStore;
   readonly authorizationPublisher?: AuthorizationPublisher;
   readonly createVerificationResolver?: () => Resolver;
+  readonly loadDelegationExitBundle?: (
+    tenantId: string,
+    domain: string,
+    records: DelegationExitRecordInput,
+  ) => Promise<DelegationExitBundle | null>;
   readonly now?: () => Date;
   readonly createReportToken?: () => string;
 }
@@ -52,6 +68,7 @@ export interface DomainHandlerDependencies {
 export const DOMAINS_PATH = '/api/v1/domains';
 const DOMAIN_DETAIL_PREFIX = `${DOMAINS_PATH}/`;
 const VERIFY_SUFFIX = '/verify';
+const EXIT_SUFFIX = '/exit';
 const INGEST_MODES = new Set<IngestMode>(['central', 'per-zone']);
 
 export function isDomainsPath(pathname: string): boolean {
@@ -99,9 +116,12 @@ export async function handleDomainsRequest(
 
   const remainder = url.pathname.slice(DOMAIN_DETAIL_PREFIX.length);
   const isVerify = remainder.endsWith(VERIFY_SUFFIX);
+  const isExit = remainder.endsWith(EXIT_SUFFIX);
   const encoded = isVerify
     ? remainder.slice(0, -VERIFY_SUFFIX.length)
-    : remainder;
+    : isExit
+      ? remainder.slice(0, -EXIT_SUFFIX.length)
+      : remainder;
   let decoded: string;
   try {
     decoded = decodeURIComponent(encoded);
@@ -111,7 +131,7 @@ export async function handleDomainsRequest(
   const domain = normalizeMonitoredDomain(decoded);
   if (domain === null) return invalidRequest();
 
-  if (!isVerify && request.method === 'PATCH') {
+  if (!isVerify && !isExit && request.method === 'PATCH') {
     return mutateDomain(
       request,
       dependencies,
@@ -130,6 +150,51 @@ export async function handleDomainsRequest(
   if (isVerify) {
     if (request.method !== 'POST') return methodNotAllowed('POST');
     return verifyDomain(dependencies, snapshots, row, reportingDomain);
+  }
+  if (isExit) {
+    if (request.method !== 'GET') return methodNotAllowed('GET');
+    if (hasRequestBody(request)) return invalidRequest();
+    if (dependencies.loadDelegationExitBundle === undefined) {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
+    const reportAddress = reportAddressFor(
+      row.domain,
+      row.ingest_mode as IngestMode,
+      row.report_token,
+      reportingDomain,
+    );
+    const dmarcRecord = requiredRecordsFor(
+      row.domain,
+      row.ingest_mode as IngestMode,
+      row.report_token,
+      reportingDomain,
+    ).find((record) => record.kind === 'dmarc-policy')?.value;
+    if (dmarcRecord === undefined) {
+      return apiError(500, 'internal-error', 'Internal server error');
+    }
+    try {
+      const bundle = await dependencies.loadDelegationExitBundle(
+        dependencies.tenantId,
+        row.domain,
+        {
+          dmarcRecord,
+          tlsRptRecord: `v=TLSRPTv1; rua=mailto:${reportAddress}`,
+        },
+      );
+      return bundle === null
+        ? apiError(
+            404,
+            'resource-not-found',
+            'Delegation exit bundle not found',
+          )
+        : apiSuccess({ bundle });
+    } catch {
+      return apiError(500, 'internal-error', 'Internal server error');
+    }
   }
   if (request.method === 'GET') {
     if (request.body !== null) return invalidRequest();

@@ -6,7 +6,12 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
 } from '../security/access';
-import { apiAccessErrorResponse, apiError, apiSuccess } from './http';
+import {
+  apiAccessErrorResponse,
+  apiError,
+  apiSuccess,
+  hasRequestBody,
+} from './http';
 
 export const FAILURE_REPORTS_PATH = '/api/v1/failure-reports';
 const FAILURE_REPORT_DETAIL_PREFIX = `${FAILURE_REPORTS_PATH}/`;
@@ -61,7 +66,7 @@ export async function handleFailureReportsRequest(
 
   if (url.pathname === FAILURE_REPORTS_PATH) {
     if (request.method !== 'DELETE') return methodNotAllowed('DELETE');
-    if (request.body !== null) return invalidRequest();
+    if (hasRequestBody(request)) return invalidRequest();
     if (dependencies.purgeDomain === undefined) return configurationError();
     const query = domainPurgeQuery(url);
     if (query === null) return invalidRequest();
@@ -84,7 +89,7 @@ export async function handleFailureReportsRequest(
   if (request.method !== 'GET' && request.method !== 'DELETE') {
     return methodNotAllowed('GET, DELETE');
   }
-  if (request.body !== null) return invalidRequest();
+  if (hasRequestBody(request)) return invalidRequest();
   if (request.method === 'GET') {
     if (dependencies.failureReports === undefined) return configurationError();
     try {

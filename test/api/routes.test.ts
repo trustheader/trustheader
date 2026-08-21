@@ -92,6 +92,15 @@ describe('API v1 routing and authentication', () => {
       { method: 'GET', path: '/api/v1/assessments' },
       { method: 'GET', path: '/api/v1/assessments/:runId' },
       { method: 'GET', path: '/api/v1/export' },
+      { method: 'GET', path: '/api/v1/scheduled-exports' },
+      { method: 'POST', path: '/api/v1/scheduled-exports' },
+      { method: 'GET', path: '/api/v1/scheduled-exports/:scheduleId' },
+      { method: 'PATCH', path: '/api/v1/scheduled-exports/:scheduleId' },
+      { method: 'DELETE', path: '/api/v1/scheduled-exports/:scheduleId' },
+      {
+        method: 'GET',
+        path: '/api/v1/scheduled-exports/:scheduleId/artifacts/:artifactId',
+      },
       { method: 'GET', path: '/api/v1/report-surface' },
       { method: 'GET', path: '/api/v1/assessment-surface' },
       { method: 'GET', path: '/api/v1/sources' },
@@ -110,6 +119,7 @@ describe('API v1 routing and authentication', () => {
       { method: 'PATCH', path: '/api/v1/domains/:domain' },
       { method: 'DELETE', path: '/api/v1/domains/:domain' },
       { method: 'POST', path: '/api/v1/domains/:domain/verify' },
+      { method: 'GET', path: '/api/v1/domains/:domain/exit' },
       { method: 'GET', path: '/api/v1/alerts/rules' },
       { method: 'PATCH', path: '/api/v1/alerts/rules/:ruleId' },
       { method: 'GET', path: '/api/v1/alerts/channels' },
@@ -379,14 +389,106 @@ describe('API v1 routing and authentication', () => {
     expect(await body(listResponse)).toEqual({
       apiVersion: 'v1',
       status: 'ok',
-      data: { reports: [] },
+      data: { reports: [], nextCursor: null },
     });
     expect(harness.listReports).toHaveBeenCalledWith('tenant-a', {
       policyDomain: 'example.invalid',
-      limit: 25,
+      limit: 26,
     });
     expect(detailResponse.status).toBe(404);
     expect(harness.findReport).toHaveBeenCalledWith('tenant-a', 41);
+  });
+
+  it('uses bound keyset cursors for report and assessment collection pages', async () => {
+    const reports = [
+      reportSummary(3, '2026-08-20T03:00:00.000Z'),
+      reportSummary(2, '2026-08-20T02:00:00.000Z'),
+      reportSummary(1, '2026-08-20T01:00:00.000Z'),
+    ];
+    const listReports = vi
+      .fn<ApiReportRepository['listReports']>()
+      .mockResolvedValueOnce(reports)
+      .mockResolvedValueOnce([]);
+    const reportDeps = dependencies({
+      listReports,
+      findReport: vi.fn(() => Promise.resolve(null)),
+    });
+    const firstReports = await handleListReports(
+      authenticatedRequest(
+        '/api/v1/reports?policyDomain=example.invalid&limit=2',
+      ),
+      reportDeps,
+    );
+    const reportData: {
+      data: { reports: unknown[]; nextCursor: string };
+    } = await firstReports.json();
+    expect(reportData.data.reports).toHaveLength(2);
+    expect(reportData.data.nextCursor).toMatch(/^[A-Za-z0-9_-]+$/u);
+    await handleListReports(
+      authenticatedRequest(
+        `/api/v1/reports?policyDomain=example.invalid&limit=2&cursor=${reportData.data.nextCursor}`,
+      ),
+      reportDeps,
+    );
+    expect(listReports).toHaveBeenNthCalledWith(2, 'tenant-a', {
+      policyDomain: 'example.invalid',
+      limit: 3,
+      cursor: { receivedAt: '2026-08-20T02:00:00.000Z', id: 2 },
+    });
+    const reboundReportCursor = await handleListReports(
+      authenticatedRequest(
+        `/api/v1/reports?policyDomain=other.invalid&limit=2&cursor=${reportData.data.nextCursor}`,
+      ),
+      reportDeps,
+    );
+    expect(reboundReportCursor.status).toBe(400);
+    expect(listReports).toHaveBeenCalledTimes(2);
+
+    const assessments = [
+      assessmentSummary(3, '2026-08-20T03:00:00.000Z'),
+      assessmentSummary(2, '2026-08-20T02:00:00.000Z'),
+      assessmentSummary(1, '2026-08-20T01:00:00.000Z'),
+    ];
+    const listAssessmentRuns = vi
+      .fn<ApiAssessmentRepository['listAssessmentRuns']>()
+      .mockResolvedValueOnce(assessments)
+      .mockResolvedValueOnce([]);
+    const assessmentDeps = {
+      ...dependencies(),
+      assessments: {
+        listAssessmentRuns,
+        findAssessmentRun: vi.fn(() => Promise.resolve(null)),
+      },
+    };
+    const crossResourceCursor = await handleAssessmentCollection(
+      authenticatedRequest(
+        `/api/v1/assessments?policyDomain=example.invalid&cursor=${reportData.data.nextCursor}`,
+      ),
+      assessmentDeps,
+    );
+    expect(crossResourceCursor.status).toBe(400);
+    expect(listAssessmentRuns).not.toHaveBeenCalled();
+    const firstAssessments = await handleAssessmentCollection(
+      authenticatedRequest(
+        '/api/v1/assessments?policyDomain=example.invalid&limit=2',
+      ),
+      assessmentDeps,
+    );
+    const assessmentData: {
+      data: { assessments: unknown[]; nextCursor: string };
+    } = await firstAssessments.json();
+    expect(assessmentData.data.assessments).toHaveLength(2);
+    await handleAssessmentCollection(
+      authenticatedRequest(
+        `/api/v1/assessments?policyDomain=example.invalid&cursor=${assessmentData.data.nextCursor}`,
+      ),
+      assessmentDeps,
+    );
+    expect(listAssessmentRuns).toHaveBeenNthCalledWith(2, 'tenant-a', {
+      policyDomain: 'example.invalid',
+      limit: 3,
+      cursor: { startedAt: '2026-08-20T02:00:00.000Z', id: 2 },
+    });
   });
 });
 
@@ -396,6 +498,7 @@ describe('API v1 validation and errors', () => {
     '/api/v1/reports?policyDomain=not%20a%20domain',
     '/api/v1/reports?policyDomain=example.invalid&limit=0',
     '/api/v1/reports?policyDomain=example.invalid&limit=2&limit=3',
+    '/api/v1/reports?policyDomain=example.invalid&cursor=not-base64',
     '/api/v1/reports?policyDomain=example.invalid&unknown=value',
     '/api/v1/reports/not-a-number',
     '/api/v1/reports/1?unexpected=value',
@@ -490,4 +593,29 @@ describe('API v1 validation and errors', () => {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function reportSummary(id: number, receivedAt: string) {
+  return {
+    id,
+    reportType: 'dmarc-aggregate' as const,
+    policyDomain: 'example.invalid',
+    periodStart: 1,
+    periodEnd: 2,
+    receivedAt,
+    recordCount: 1,
+  };
+}
+
+function assessmentSummary(id: number, startedAt: string) {
+  return {
+    id,
+    policyDomain: 'example.invalid',
+    startedAt,
+    finishedAt: null,
+    score: null,
+    grade: null,
+    outcome: 'unknown' as const,
+    errorCode: null,
+  };
 }

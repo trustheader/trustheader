@@ -16,6 +16,7 @@ const dailySchedule: ExportSchedule = {
   anchorAt: '2026-08-01T09:00:00Z',
   enabled: true,
   lastCompletedPeriodEnd: null,
+  emailChannelId: null,
 };
 
 describe('scheduled export cadence', () => {

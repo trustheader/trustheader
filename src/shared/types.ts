@@ -205,6 +205,149 @@ export interface MtaStsPolicyDocument {
   body: string;
 }
 
+/**
+ * Hosted-policy lifecycle shared by the authenticated provisioning surface,
+ * the public Host router, and scheduled certificate/quota reconciliation.
+ * Provider status strings remain separate because they are evidence and must
+ * not be collapsed into the product lifecycle state.
+ */
+export type HostedHostnameDesiredState = 'active' | 'deleted';
+
+export type HostedHostnameLifecycleState =
+  | 'provisioning'
+  | 'pending'
+  | 'ready'
+  | 'conflict'
+  | 'blocked'
+  | 'moved'
+  | 'retiring'
+  | 'deleted'
+  | 'failed';
+
+export type HostedHostnameValidationMethod =
+  'delegated' | 'http' | 'txt' | 'email';
+
+export type HostedHostnameValidationPurpose = 'ownership' | 'certificate';
+
+export interface HostedHostnameDnsValidationInstruction {
+  readonly kind: 'dns';
+  readonly purpose: HostedHostnameValidationPurpose;
+  readonly method: 'delegated' | 'txt';
+  readonly recordType: 'CNAME' | 'TXT';
+  readonly name: string;
+  readonly value: string;
+}
+
+export interface HostedHostnameHttpValidationInstruction {
+  readonly kind: 'http';
+  readonly purpose: HostedHostnameValidationPurpose;
+  readonly method: 'http';
+  readonly url: string;
+  readonly body: string;
+}
+
+export interface HostedHostnameEmailValidationInstruction {
+  readonly kind: 'email';
+  readonly purpose: HostedHostnameValidationPurpose;
+  readonly method: 'email';
+  readonly destination: string;
+}
+
+export type HostedHostnameValidationInstruction =
+  | HostedHostnameDnsValidationInstruction
+  | HostedHostnameHttpValidationInstruction
+  | HostedHostnameEmailValidationInstruction;
+
+export interface HostedCustomHostname {
+  readonly tenantId: string;
+  readonly policyDomain: string;
+  readonly hostname: string;
+  readonly providerId: string | null;
+  readonly desiredState: HostedHostnameDesiredState;
+  readonly lifecycleState: HostedHostnameLifecycleState;
+  readonly validationMethod: HostedHostnameValidationMethod;
+  readonly ownershipStatus: string | null;
+  readonly sslStatus: string | null;
+  readonly validationInstructions: readonly HostedHostnameValidationInstruction[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly nextPollAt: string | null;
+  readonly lastError: string | null;
+}
+
+export type HostedPolicyHostnameResolution =
+  | {
+      readonly status: 'ready';
+      readonly tenantId: string;
+      readonly policyDomain: string;
+    }
+  | { readonly status: 'unknown' | 'unprovisioned' | 'retiring' }
+  | { readonly status: 'unavailable'; readonly detail: string };
+
+export interface HostedHostnameQuotaSnapshot {
+  readonly used: number;
+  readonly included: number;
+  readonly maximum: number;
+  readonly additionalMonthlyUsd: number;
+  readonly observedAt: string;
+}
+
+/**
+ * Durable scheduled-export shapes shared by processor generation and the
+ * authenticated API/download surface. Email delivery names an existing alert
+ * channel so there is one delivery seam rather than a second mail path.
+ */
+export type ExportScope =
+  | {
+      readonly kind: 'policy-domain';
+      readonly policyDomain: string;
+    }
+  | { readonly kind: 'all-domains' };
+
+export type ExportCadenceUnit = 'day' | 'week' | 'month';
+
+export interface ExportCadence {
+  readonly unit: ExportCadenceUnit;
+  readonly interval: number;
+  readonly atUtc: string;
+  readonly weekday?: number;
+  readonly dayOfMonth?: number;
+}
+
+export interface ExportSchedule {
+  readonly scheduleId: string;
+  readonly tenantId: string;
+  readonly scope: ExportScope;
+  readonly cadence: ExportCadence;
+  readonly anchorAt: string;
+  readonly enabled: boolean;
+  readonly lastCompletedPeriodEnd: string | null;
+  readonly emailChannelId: string | null;
+}
+
+export interface ExportPeriod {
+  readonly key: string;
+  readonly start: string;
+  readonly end: string;
+}
+
+export type ExportArtifactKind = 'technical' | 'stakeholder' | 'csv' | 'json';
+
+export interface ExportArtifactDescriptor {
+  readonly tenantId: string;
+  readonly scheduleId: string;
+  readonly periodKey: string;
+  readonly kind: ExportArtifactKind;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly createdAt: string;
+}
+
+export interface StoredExportArtifact extends ExportArtifactDescriptor {
+  readonly artifactId: string;
+  readonly byteLength: number | null;
+}
+
 export type LeaseKind =
   'assessment' | 'alert-evaluation' | 'index-refresh' | 'backfill';
 
@@ -532,6 +675,65 @@ export interface MtaStsPolicyVersionRow extends TenantScopedRow {
   body: string;
   created_at: string;
   published_at: string | null;
+}
+
+export interface HostedCustomHostnameRow extends TenantScopedRow {
+  policy_domain: string;
+  hostname: string;
+  provider_id: string | null;
+  desired_state: HostedHostnameDesiredState;
+  lifecycle_state: HostedHostnameLifecycleState;
+  validation_method: HostedHostnameValidationMethod;
+  ownership_status: string | null;
+  ssl_status: string | null;
+  validation_instructions_json: string;
+  created_at: string;
+  updated_at: string;
+  next_poll_at: string | null;
+  last_error: string | null;
+}
+
+export interface ExportScheduleRow extends TenantScopedRow {
+  schedule_id: string;
+  scope_kind: ExportScope['kind'];
+  policy_domain: string | null;
+  cadence_unit: ExportCadenceUnit;
+  cadence_interval: number;
+  at_utc: string;
+  weekday: number | null;
+  day_of_month: number | null;
+  anchor_at: string;
+  enabled: 0 | 1;
+  last_completed_period_end: string | null;
+  email_channel_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ExportRunState = 'running' | 'completed' | 'failed';
+
+export interface ExportRunRow extends TenantScopedRow {
+  schedule_id: string;
+  period_key: string;
+  period_start: string;
+  period_end: string;
+  state: ExportRunState;
+  claimed_at: string;
+  completed_at: string | null;
+  failed_at: string | null;
+  failure_detail: string | null;
+}
+
+export interface ExportArtifactRow extends TenantScopedRow {
+  artifact_id: string;
+  schedule_id: string;
+  period_key: string;
+  kind: ExportArtifactKind;
+  r2_key: string;
+  filename: string;
+  content_type: string;
+  byte_length: number | null;
+  created_at: string;
 }
 
 export interface SourceLabelRow extends TenantScopedRow {

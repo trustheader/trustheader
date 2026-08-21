@@ -52,8 +52,10 @@ import {
   AccessConfigurationError,
   AccessTokenMissingError,
   authenticateAccessRequest,
+  resolveStoreFirstSecret,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  type SecretStoreBinding,
 } from '../security/access';
 import type { TenantCoordinator } from '../coordination/tenant-coordinator';
 import type { ArchiveBucket } from '../storage/archive';
@@ -66,6 +68,13 @@ import {
   purgeFailureReport,
   purgeFailureReportsForDomain,
 } from '../storage/failure-retention';
+import { enforceAuthenticatedApiRateLimit } from '../api/rate-limit';
+import { createD1MtaStsPolicyRepository } from '../mta-sts/repository';
+import { createDelegationExitBundle } from '../onboarding/delegation-exit';
+import {
+  createD1ExportPersistenceDatabase,
+  createD1ScheduledExportRepository,
+} from '../features/exports/persistence';
 
 export type { Finding, ReportType } from '../shared/types';
 
@@ -80,6 +89,8 @@ interface AppEnvironment extends AccessEnvironment {
   DNS_RESOLVER_SECONDARY?: string;
   REPORT_AUTH_DNS_TOKEN?: string;
   REPORT_AUTH_ZONE_ID?: string;
+  REPORT_AUTH_DNS_TOKEN_STORE?: SecretStoreBinding;
+  REPORT_AUTH_ZONE_ID_STORE?: SecretStoreBinding;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
   ARCHIVE?: ArchiveBucket;
   REFERENCE_DATA?: VersionedR2Bucket;
@@ -88,7 +99,9 @@ interface AppEnvironment extends AccessEnvironment {
   EMAIL?: SendEmail;
   NOTIFICATION_FROM_ADDRESS?: string;
   WEBHOOK_SIGNING_SECRET?: string;
+  WEBHOOK_SIGNING_SECRET_STORE?: SecretStoreBinding;
   APPLICATION_BASE_URL?: string;
+  APP_RATE_LIMITER?: RateLimit;
 }
 
 export interface AppScheduledDependencies {
@@ -108,7 +121,8 @@ export async function handleAppScheduled(
     (env.DB === undefined
       ? undefined
       : createD1DomainCleanupStore(env.DB as D1Database));
-  const publisher = dependencies.publisher ?? authorizationPublisherFor(env);
+  const publisher =
+    dependencies.publisher ?? (await authorizationPublisherFor(env));
   if (cleanup === undefined || publisher === null) {
     throw new Error('Authorization cleanup schedule is not configured.');
   }
@@ -143,11 +157,17 @@ export async function handleAppRequest(
   const url = new URL(request.url);
 
   if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) {
+    let identity;
     try {
-      await authenticateAccessRequest(request, env, verification);
+      identity = await authenticateAccessRequest(request, env, verification);
     } catch (error) {
       return apiAccessErrorResponse(error);
     }
+    const rateLimitRejection = await enforceAuthenticatedApiRateLimit(
+      identity,
+      env.APP_RATE_LIMITER,
+    );
+    if (rateLimitRejection !== null) return rateLimitRejection;
     if (env.DB === undefined) {
       return apiError(
         500,
@@ -168,10 +188,30 @@ export async function handleAppRequest(
     const snapshots = createD1DomainSnapshotStore(env.DB as D1Database);
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
-    const publisher = authorizationPublisherFor(env);
+    let publisher: AuthorizationPublisher | null;
+    let alerts: ReturnType<typeof createAlertApiStore>;
+    try {
+      [publisher, alerts] = await Promise.all([
+        authorizationPublisherFor(env),
+        alertApiStore(env, alertRepository, coordinator),
+      ]);
+    } catch {
+      return apiError(
+        500,
+        'configuration-error',
+        'Internal configuration error',
+      );
+    }
     const reportImport = reportImportFor(env);
     const reportSurfaces = createD1ReportsFeatureRepository(env.DB);
     const archive = env.ARCHIVE;
+    const scheduledExports =
+      archive === undefined
+        ? undefined
+        : createD1ScheduledExportRepository(
+            createD1ExportPersistenceDatabase(env.DB as D1Database),
+            archive as R2Bucket,
+          );
     const reportingDomain = env.REPORTING_DOMAIN?.trim();
     const resolverEndpoints =
       primaryEndpoint === undefined || secondaryEndpoint === undefined
@@ -224,7 +264,7 @@ export async function handleAppRequest(
         env.DB as D1Database,
         env.REFERENCE_DATA,
       ),
-      alerts: alertApiStore(env, alertRepository, coordinator),
+      alerts,
       ...(reportingDomain === undefined || reportingDomain === ''
         ? {}
         : {
@@ -237,10 +277,50 @@ export async function handleAppRequest(
             }),
           }),
       exports: createD1ExportRepository(env.DB),
+      ...(scheduledExports === undefined ? {} : { scheduledExports }),
       ...(reportImport === undefined ? {} : { reportImport }),
       domains,
       snapshots,
       cleanup: createD1DomainCleanupStore(env.DB as D1Database),
+      loadDelegationExitBundle: async (
+        scopeTenantId,
+        policyDomain,
+        records,
+      ) => {
+        const current = await createD1MtaStsPolicyRepository(
+          env.DB as D1Database,
+        ).findCurrent(scopeTenantId, policyDomain);
+        const publishedAt = current?.publishedAt;
+        if (
+          current === null ||
+          publishedAt === undefined ||
+          publishedAt === null ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(
+            publishedAt,
+          )
+        ) {
+          return null;
+        }
+        return createDelegationExitBundle({
+          domain: policyDomain,
+          ...records,
+          mtaStsPolicy: {
+            id: current.document.policyId,
+            mode: current.document.mode,
+            maxAgeSeconds: current.document.maxAge,
+            mxPatterns: current.document.mxPatterns,
+            publishedAt,
+          },
+          changeHistory: [
+            {
+              at: publishedAt,
+              kind: 'mta-sts-policy',
+              action: 'published',
+              summary: 'Current published MTA-STS policy exported.',
+            },
+          ],
+        });
+      },
       ...(reportingDomain === undefined || reportingDomain === ''
         ? {}
         : { reportingDomain }),
@@ -324,11 +404,11 @@ export async function handleAppRequest(
   });
 }
 
-function alertApiStore(
+async function alertApiStore(
   env: AppEnvironment,
   repository: ReturnType<typeof createAlertRepository>,
   coordinator: DurableObjectStub<TenantCoordinator> | undefined,
-) {
+): Promise<ReturnType<typeof createAlertApiStore>> {
   const database = createD1AlertStoreDatabase(env.DB as D1Database);
   const alertHref = canonicalAlertHref(env.APPLICATION_BASE_URL);
   if (alertHref === null) {
@@ -340,6 +420,10 @@ function alertApiStore(
     };
     return createAlertApiStore(database, repository, unavailable);
   }
+  const webhookSigningSecret = await resolveStoreFirstSecret(
+    env.WEBHOOK_SIGNING_SECRET_STORE,
+    env.WEBHOOK_SIGNING_SECRET,
+  );
   const delivery = createAlertChannelDelivery({
     channels: createAlertChannelTargetStore(
       createD1AlertChannelDatabase(env.DB as D1Database),
@@ -357,10 +441,9 @@ function alertApiStore(
     ...(coordinator === undefined
       ? {}
       : { chatCeiling: createDurableChatChannelCeiling(coordinator) }),
-    ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
-    env.WEBHOOK_SIGNING_SECRET === ''
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
       ? {}
-      : { webhookSigningSecret: env.WEBHOOK_SIGNING_SECRET }),
+      : { webhookSigningSecret }),
   });
   return createAlertApiStore(
     database,
@@ -411,11 +494,21 @@ function canonicalAlertHref(value: string | undefined): string | null {
   }
 }
 
-function authorizationPublisherFor(
+async function authorizationPublisherFor(
   env: AppEnvironment,
-): AuthorizationPublisher | null {
-  const apiToken = env.REPORT_AUTH_DNS_TOKEN?.trim();
-  const zoneId = env.REPORT_AUTH_ZONE_ID?.trim();
+): Promise<AuthorizationPublisher | null> {
+  const [apiTokenValue, zoneIdValue] = await Promise.all([
+    resolveStoreFirstSecret(
+      env.REPORT_AUTH_DNS_TOKEN_STORE,
+      env.REPORT_AUTH_DNS_TOKEN,
+    ),
+    resolveStoreFirstSecret(
+      env.REPORT_AUTH_ZONE_ID_STORE,
+      env.REPORT_AUTH_ZONE_ID,
+    ),
+  ]);
+  const apiToken = apiTokenValue?.trim();
+  const zoneId = zoneIdValue?.trim();
   // An empty secret must read as absent; construction would otherwise throw
   // outside the v1 error envelope.
   if (

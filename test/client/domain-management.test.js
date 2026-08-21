@@ -7,9 +7,12 @@ import {
   canApplyDomainChange,
   DomainChangePreviewPanel,
   DomainHealthIndicator,
+  DelegationExitLink,
   DomainRecommendation,
+  ExternalAuthorizationNotice,
   copyValueForRecord,
   default as DomainManagement,
+  delegationExitHref,
   IngestModeDisclosure,
   MtastsPreview,
 } from '../../src/client/domain-management.jsx';
@@ -34,6 +37,31 @@ describe('ingest mode disclosure', () => {
     expect(markup).toContain('does not require you to operate inbound mail');
     expect(markup).toContain('aria-label="Dismiss ingest mode explanation"');
     expect(markup).toContain('id="ingest-mode-explanation"');
+  });
+});
+
+describe('delegation exit entry point', () => {
+  it('links the selected domain to its encoded exit route with an explicit label', () => {
+    const markup = renderToStaticMarkup(
+      createElement(DelegationExitLink, {
+        domain: 'customer.example.invalid',
+      }),
+    );
+
+    expect(markup).toContain('Exit and portability');
+    expect(markup).toContain('href="/domains/customer.example.invalid/exit"');
+    expect(markup).toContain(
+      'aria-label="Open exit and portability for customer.example.invalid"',
+    );
+  });
+
+  it('encodes domain labels before constructing the exit path', () => {
+    expect(delegationExitHref('customer.example.invalid')).toBe(
+      '/domains/customer.example.invalid/exit',
+    );
+    expect(delegationExitHref('customer.example.invalid/path')).toBe(
+      '/domains/customer.example.invalid%2Fpath/exit',
+    );
   });
 });
 
@@ -151,6 +179,99 @@ describe('domain health consumer', () => {
     expect(markup).toContain('aria-label="Health: Not yet checked"');
     expect(markup).toContain('aria-hidden="true">◇</span>');
     expect(markup).not.toContain('Observed');
+  });
+
+  it('renders the exact external authorisation state as accessible text', () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainHealthIndicator, {
+        health: {
+          status: 'incomplete',
+          observedAt: '2026-08-20T00:00:00.000Z',
+          isStale: false,
+          staleAfterHours: 36,
+          actionNeededCount: 1,
+          uncheckedCount: 0,
+          externalAuthorization: { required: true, status: 'missing' },
+        },
+      }),
+    );
+
+    expect(markup).toContain('External authorisation: Missing');
+    expect(markup).toMatch(
+      /aria-label="[^"]*External authorisation: Missing[^"]*"/,
+    );
+  });
+
+  it('makes a missing authorisation actionable when observed volume is zero', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ExternalAuthorizationNotice, {
+        health: {
+          externalAuthorization: { required: true, status: 'missing' },
+        },
+        requiredRecords: [
+          {
+            kind: 'external-authorization',
+            name: 'policy.example.invalid._report._dmarc.reports.example.invalid',
+            value: 'v=DMARC1;',
+          },
+        ],
+        observedMessageCount: 0,
+      }),
+    );
+
+    expect(markup).toContain('External report authorisation is missing');
+    expect(markup).toContain('No report volume has been observed');
+    expect(markup).toContain('zero volume alone does not prove a failure');
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain(
+      'policy.example.invalid._report._dmarc.reports.example.invalid',
+    );
+  });
+
+  it('keeps a mismatched authorisation prominent even when reports are observed', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ExternalAuthorizationNotice, {
+        health: {
+          externalAuthorization: { required: true, status: 'mismatch' },
+        },
+        observedMessageCount: 12,
+      }),
+    );
+
+    expect(markup).toContain('External report authorisation does not match');
+    expect(markup).toContain('Report volume has been observed');
+    expect(markup).toContain('role="alert"');
+  });
+
+  it('says that an unresolved authorisation could not be checked when volume is zero', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ExternalAuthorizationNotice, {
+        health: {
+          externalAuthorization: { required: true, status: 'unverifiable' },
+        },
+        observedMessageCount: 0,
+      }),
+    );
+
+    expect(markup).toContain('could not be checked');
+    expect(markup).toContain('No report volume has been observed');
+    expect(markup).toContain(
+      'zero volume does not prove this record is missing',
+    );
+    expect(markup).toContain('role="status"');
+  });
+
+  it('does not present an authorisation warning when the record is not required', () => {
+    const markup = renderToStaticMarkup(
+      createElement(ExternalAuthorizationNotice, {
+        health: {
+          externalAuthorization: { required: false, status: 'not-required' },
+        },
+        observedMessageCount: 0,
+      }),
+    );
+
+    expect(markup).toBe('');
   });
 });
 

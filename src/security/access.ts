@@ -8,7 +8,16 @@ import {
 
 export const accessJwtHeader = 'cf-access-jwt-assertion';
 
+export type SecretStoreBinding = Pick<SecretsStoreSecret, 'get'>;
+
 export interface AccessEnvironment {
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_POLICY_AUD?: string;
+  ACCESS_TEAM_DOMAIN_STORE?: SecretStoreBinding;
+  ACCESS_POLICY_AUD_STORE?: SecretStoreBinding;
+}
+
+export interface ResolvedAccessEnvironment {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_POLICY_AUD?: string;
 }
@@ -62,7 +71,43 @@ function invalidConfiguration(): never {
   throw new AccessConfigurationError();
 }
 
-export function accessConfigFromEnv(env: AccessEnvironment): AccessConfig {
+export async function resolveStoreFirstSecret(
+  storeBinding: SecretStoreBinding | undefined,
+  directBinding: string | undefined,
+): Promise<string | undefined> {
+  if (storeBinding === undefined) return directBinding;
+  return storeBinding.get();
+}
+
+export async function resolveAccessEnvironment(
+  env: AccessEnvironment,
+): Promise<ResolvedAccessEnvironment> {
+  try {
+    const [teamDomain, audience] = await Promise.all([
+      resolveStoreFirstSecret(
+        env.ACCESS_TEAM_DOMAIN_STORE,
+        env.ACCESS_TEAM_DOMAIN,
+      ),
+      resolveStoreFirstSecret(
+        env.ACCESS_POLICY_AUD_STORE,
+        env.ACCESS_POLICY_AUD,
+      ),
+    ]);
+    return {
+      ...(teamDomain === undefined ? {} : { ACCESS_TEAM_DOMAIN: teamDomain }),
+      ...(audience === undefined ? {} : { ACCESS_POLICY_AUD: audience }),
+    };
+  } catch {
+    // A configured Store binding that cannot be read is an authentication
+    // configuration failure. Falling back here would hide a broken binding
+    // and make the migration's live proof meaningless.
+    return invalidConfiguration();
+  }
+}
+
+export function accessConfigFromEnv(
+  env: ResolvedAccessEnvironment,
+): AccessConfig {
   const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
   const audience = env.ACCESS_POLICY_AUD?.trim();
 
@@ -156,7 +201,7 @@ export async function authenticateAccessRequest(
   env: AccessEnvironment,
   options: AccessVerificationOptions = {},
 ): Promise<JWTPayload> {
-  const config = accessConfigFromEnv(env);
+  const config = accessConfigFromEnv(await resolveAccessEnvironment(env));
   const token = request.headers.get(accessJwtHeader);
   if (token === null || token.trim() === '') {
     throw new AccessTokenMissingError();

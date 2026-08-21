@@ -106,6 +106,9 @@
           },
           {
             "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
           }
         ],
         "responses": {
@@ -123,13 +126,17 @@
                       "properties": {
                         "data": {
                           "type": "object",
-                          "required": ["reports"],
+                          "required": ["reports", "nextCursor"],
                           "properties": {
                             "reports": {
                               "type": "array",
                               "items": {
                                 "$ref": "#/components/schemas/ReportSummary"
                               }
+                            },
+                            "nextCursor": {
+                              "type": ["string", "null"],
+                              "description": "Opaque cursor for the next page, or null when this is the final page."
                             }
                           },
                           "additionalProperties": false
@@ -758,6 +765,9 @@
           },
           {
             "$ref": "#/components/parameters/ListLimit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
           }
         ],
         "responses": {
@@ -775,13 +785,17 @@
                       "properties": {
                         "data": {
                           "type": "object",
-                          "required": ["assessments"],
+                          "required": ["assessments", "nextCursor"],
                           "properties": {
                             "assessments": {
                               "type": "array",
                               "items": {
                                 "$ref": "#/components/schemas/AssessmentSummary"
                               }
+                            },
+                            "nextCursor": {
+                              "type": ["string", "null"],
+                              "description": "Opaque cursor for the next page, or null when this is the final page."
                             }
                           },
                           "additionalProperties": false
@@ -1015,6 +1029,191 @@
                 "schema": {
                   "type": "string"
                 }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/scheduled-exports": {
+      "get": {
+        "operationId": "listScheduledExports",
+        "description": "Lists the authenticated tenant's durable export schedules.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ListLimit" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant-scoped schedule collection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledExportListEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createScheduledExport",
+        "description": "Creates a tenant-scoped export schedule with a configurable cadence and optional existing email channel.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["scope", "cadence", "anchorAt"],
+                "properties": {
+                  "scope": { "$ref": "#/components/schemas/ExportScope" },
+                  "cadence": { "$ref": "#/components/schemas/ExportCadence" },
+                  "anchorAt": { "type": "string", "format": "date-time" },
+                  "enabled": { "type": "boolean", "default": true },
+                  "emailChannelId": {
+                    "oneOf": [
+                      { "$ref": "#/components/schemas/AlertChannelId" },
+                      { "type": "null" }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The persisted export schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledExportScheduleEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/scheduled-exports/{scheduleId}": {
+      "get": {
+        "operationId": "getScheduledExport",
+        "description": "Returns one schedule with its run and artifact history.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ScheduleIdPath" },
+          { "$ref": "#/components/parameters/ListLimit" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant-scoped schedule detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledExportDetailEnvelope"
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      },
+      "patch": {
+        "operationId": "updateScheduledExport",
+        "description": "Updates the cadence, scope, enabled state, or email channel of one schedule.",
+        "parameters": [{ "$ref": "#/components/parameters/ScheduleIdPath" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "minProperties": 1,
+                "properties": {
+                  "scope": { "$ref": "#/components/schemas/ExportScope" },
+                  "cadence": { "$ref": "#/components/schemas/ExportCadence" },
+                  "anchorAt": { "type": "string", "format": "date-time" },
+                  "enabled": { "type": "boolean" },
+                  "emailChannelId": {
+                    "oneOf": [
+                      { "$ref": "#/components/schemas/AlertChannelId" },
+                      { "type": "null" }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledExportScheduleEnvelope"
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteScheduledExport",
+        "description": "Deletes one tenant-scoped schedule when it has no retained run history.",
+        "parameters": [{ "$ref": "#/components/parameters/ScheduleIdPath" }],
+        "responses": {
+          "200": {
+            "description": "The deleted schedule identity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledExportDeleteEnvelope"
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/scheduled-exports/{scheduleId}/artifacts/{artifactId}": {
+      "get": {
+        "operationId": "downloadScheduledExportArtifact",
+        "description": "Downloads one R2-backed artifact after checking its tenant and schedule ownership.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ScheduleIdPath" },
+          { "$ref": "#/components/parameters/ArtifactIdPath" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The selected technical, stakeholder, CSV, or JSON artifact.",
+            "content": {
+              "text/markdown": {
+                "schema": { "type": "string", "format": "binary" }
+              },
+              "text/csv": {
+                "schema": { "type": "string", "format": "binary" }
+              },
+              "application/json": {
+                "schema": { "type": "string", "format": "binary" }
+              },
+              "application/octet-stream": {
+                "schema": { "type": "string", "format": "binary" }
               }
             }
           },
@@ -1945,6 +2144,55 @@
         }
       }
     },
+    "/api/v1/domains/{domain}/exit": {
+      "get": {
+        "operationId": "getDelegationExitBundle",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A self-contained delegation exit bundle for the monitored domain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["bundle"],
+                          "properties": {
+                            "bundle": {
+                              "$ref": "#/components/schemas/DelegationExitBundle"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/domains/{domain}/verify": {
       "post": {
         "operationId": "verifyDomain",
@@ -2027,6 +2275,17 @@
           "default": 50
         }
       },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "Opaque cursor returned by the preceding page. It is bound to the collection, policy domain, and page limit.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
       "ReportId": {
         "name": "reportId",
         "in": "path",
@@ -2044,6 +2303,18 @@
           "type": "integer",
           "minimum": 1
         }
+      },
+      "ScheduleIdPath": {
+        "name": "scheduleId",
+        "in": "path",
+        "required": true,
+        "schema": { "$ref": "#/components/schemas/ScheduleId" }
+      },
+      "ArtifactIdPath": {
+        "name": "artifactId",
+        "in": "path",
+        "required": true,
+        "schema": { "$ref": "#/components/schemas/ArtifactId" }
       }
     },
     "responses": {
@@ -2064,6 +2335,530 @@
         "minLength": 1,
         "maxLength": 253,
         "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$"
+      },
+      "ScheduleId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
+      "ArtifactId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
+      "ExportScope": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "const": "all-domains" }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["kind", "policyDomain"],
+            "properties": {
+              "kind": { "const": "policy-domain" },
+              "policyDomain": { "$ref": "#/components/schemas/Domain" }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ExportCadence": {
+        "type": "object",
+        "required": ["unit", "interval", "atUtc"],
+        "properties": {
+          "unit": {
+            "type": "string",
+            "enum": ["day", "week", "month"]
+          },
+          "interval": { "type": "integer", "minimum": 1 },
+          "atUtc": {
+            "type": "string",
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "weekday": { "type": "integer", "minimum": 0, "maximum": 6 },
+          "dayOfMonth": { "type": "integer", "minimum": 1, "maximum": 28 }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": { "unit": { "const": "day" } },
+              "required": ["unit"]
+            },
+            "then": {
+              "properties": { "interval": { "maximum": 31 } },
+              "not": {
+                "anyOf": [
+                  { "required": ["weekday"] },
+                  { "required": ["dayOfMonth"] }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "unit": { "const": "week" } },
+              "required": ["unit"]
+            },
+            "then": {
+              "required": ["weekday"],
+              "properties": { "interval": { "maximum": 12 } },
+              "not": { "required": ["dayOfMonth"] }
+            }
+          },
+          {
+            "if": {
+              "properties": { "unit": { "const": "month" } },
+              "required": ["unit"]
+            },
+            "then": {
+              "required": ["dayOfMonth"],
+              "properties": { "interval": { "maximum": 12 } },
+              "not": { "required": ["weekday"] }
+            }
+          }
+        ]
+      },
+      "ExportSchedule": {
+        "type": "object",
+        "required": [
+          "scheduleId",
+          "tenantId",
+          "scope",
+          "cadence",
+          "anchorAt",
+          "enabled",
+          "lastCompletedPeriodEnd",
+          "emailChannelId"
+        ],
+        "properties": {
+          "scheduleId": { "$ref": "#/components/schemas/ScheduleId" },
+          "tenantId": { "type": "string", "minLength": 1 },
+          "scope": { "$ref": "#/components/schemas/ExportScope" },
+          "cadence": { "$ref": "#/components/schemas/ExportCadence" },
+          "anchorAt": { "type": "string", "format": "date-time" },
+          "enabled": { "type": "boolean" },
+          "lastCompletedPeriodEnd": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "emailChannelId": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/AlertChannelId" },
+              { "type": "null" }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExportRun": {
+        "type": "object",
+        "required": [
+          "tenantId",
+          "scheduleId",
+          "periodKey",
+          "periodStart",
+          "periodEnd",
+          "state",
+          "claimedAt",
+          "completedAt",
+          "failedAt",
+          "failureDetail"
+        ],
+        "properties": {
+          "tenantId": { "type": "string", "minLength": 1 },
+          "scheduleId": { "type": "string", "minLength": 1 },
+          "periodKey": { "type": "string", "minLength": 1 },
+          "periodStart": { "type": "string", "format": "date-time" },
+          "periodEnd": { "type": "string", "format": "date-time" },
+          "state": {
+            "type": "string",
+            "enum": ["running", "completed", "failed"]
+          },
+          "claimedAt": { "type": "string", "format": "date-time" },
+          "completedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "failedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "failureDetail": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      },
+      "StoredExportArtifact": {
+        "type": "object",
+        "required": [
+          "artifactId",
+          "tenantId",
+          "scheduleId",
+          "periodKey",
+          "kind",
+          "filename",
+          "contentType",
+          "createdAt",
+          "byteLength"
+        ],
+        "properties": {
+          "artifactId": { "type": "string", "minLength": 1 },
+          "tenantId": { "type": "string", "minLength": 1 },
+          "scheduleId": { "type": "string", "minLength": 1 },
+          "periodKey": { "type": "string", "minLength": 1 },
+          "kind": {
+            "type": "string",
+            "enum": ["technical", "stakeholder", "csv", "json"]
+          },
+          "filename": { "type": "string", "minLength": 1 },
+          "contentType": { "type": "string", "minLength": 1 },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "byteLength": { "type": ["integer", "null"], "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "ScheduledExportListEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["schedules", "nextCursor"],
+                "properties": {
+                  "schedules": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "description": "One bounded page ordered by schedule ID.",
+                    "items": { "$ref": "#/components/schemas/ExportSchedule" }
+                  },
+                  "nextCursor": {
+                    "type": ["string", "null"],
+                    "maxLength": 1024,
+                    "description": "Opaque cursor for the next schedule page, or null at the end."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "ScheduledExportScheduleEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["schedule"],
+                "properties": {
+                  "schedule": { "$ref": "#/components/schemas/ExportSchedule" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "ScheduledExportDetailEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["schedule", "runs", "artifacts", "nextCursor"],
+                "properties": {
+                  "schedule": { "$ref": "#/components/schemas/ExportSchedule" },
+                  "runs": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "description": "One bounded page ordered by newest period end.",
+                    "items": { "$ref": "#/components/schemas/ExportRun" }
+                  },
+                  "artifacts": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "description": "One bounded page ordered by newest creation time.",
+                    "items": {
+                      "$ref": "#/components/schemas/StoredExportArtifact"
+                    }
+                  },
+                  "nextCursor": {
+                    "type": ["string", "null"],
+                    "maxLength": 1024,
+                    "description": "Opaque cursor for the next run and artifact page, or null when both histories are exhausted."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "ScheduledExportDeleteEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["scheduleId"],
+                "properties": {
+                  "scheduleId": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "DelegationExitDirectRecord": {
+        "type": "object",
+        "required": ["kind", "name", "type", "value"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["dmarc", "mta-sts", "tls-rpt"]
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "type": { "const": "TXT" },
+          "value": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
+      "DelegationExitMtaStsPolicy": {
+        "type": "object",
+        "required": [
+          "id",
+          "mode",
+          "maxAgeSeconds",
+          "mxPatterns",
+          "publishedAt",
+          "policyUrl",
+          "policyBody",
+          "policyIdRecord",
+          "certificateHostname",
+          "trustedCertificateRequired"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9]+$"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["enforce", "testing", "none"]
+          },
+          "maxAgeSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31557600
+          },
+          "mxPatterns": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "publishedAt": { "type": "string", "format": "date-time" },
+          "policyUrl": { "type": "string", "format": "uri" },
+          "policyBody": { "type": "string", "minLength": 1 },
+          "policyIdRecord": {
+            "$ref": "#/components/schemas/DelegationExitDirectRecord"
+          },
+          "certificateHostname": { "$ref": "#/components/schemas/Domain" },
+          "trustedCertificateRequired": { "const": true }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "mode": { "enum": ["enforce", "testing"] }
+              },
+              "required": ["mode"]
+            },
+            "then": {
+              "properties": {
+                "mxPatterns": { "minItems": 1 }
+              }
+            }
+          }
+        ]
+      },
+      "DelegationExitChangeHistoryEntry": {
+        "type": "object",
+        "required": ["at", "kind", "action", "summary"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "kind": {
+            "type": "string",
+            "enum": ["dmarc", "mta-sts-policy", "tls-rpt"]
+          },
+          "action": {
+            "type": "string",
+            "enum": ["published", "updated", "withdrawn"]
+          },
+          "summary": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
+      "DelegationExitProcedure": {
+        "type": "array",
+        "minItems": 5,
+        "maxItems": 5,
+        "prefixItems": [
+          {
+            "type": "object",
+            "required": ["order", "action", "detail"],
+            "properties": {
+              "order": { "const": 1 },
+              "action": { "const": "download-exit-bundle" },
+              "detail": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["order", "action", "detail"],
+            "properties": {
+              "order": { "const": 2 },
+              "action": { "const": "prepare-direct-mta-sts-endpoint" },
+              "detail": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["order", "action", "detail"],
+            "properties": {
+              "order": { "const": 3 },
+              "action": { "const": "publish-direct-records" },
+              "detail": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["order", "action", "detail"],
+            "properties": {
+              "order": { "const": 4 },
+              "action": { "const": "verify-direct-control" },
+              "detail": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["order", "action", "detail"],
+            "properties": {
+              "order": { "const": 5 },
+              "action": { "const": "remove-delegation" },
+              "detail": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "items": false
+      },
+      "DelegationExitNavigation": {
+        "type": "object",
+        "required": ["id", "label", "route", "summary"],
+        "properties": {
+          "id": { "const": "delegation-exit" },
+          "label": { "const": "Exit and portability" },
+          "route": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
+      "DelegationExitBundle": {
+        "type": "object",
+        "required": [
+          "domain",
+          "directRecords",
+          "retainedData",
+          "procedure",
+          "navigation",
+          "requiresPlatformCooperation"
+        ],
+        "properties": {
+          "domain": { "$ref": "#/components/schemas/Domain" },
+          "directRecords": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/DelegationExitDirectRecord"
+            },
+            "allOf": [
+              {
+                "contains": {
+                  "type": "object",
+                  "required": ["kind"],
+                  "properties": { "kind": { "const": "dmarc" } }
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "type": "object",
+                  "required": ["kind"],
+                  "properties": { "kind": { "const": "mta-sts" } }
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "type": "object",
+                  "required": ["kind"],
+                  "properties": { "kind": { "const": "tls-rpt" } }
+                },
+                "minContains": 1,
+                "maxContains": 1
+              }
+            ]
+          },
+          "retainedData": {
+            "type": "object",
+            "required": ["mtaStsPolicy", "changeHistory"],
+            "properties": {
+              "mtaStsPolicy": {
+                "$ref": "#/components/schemas/DelegationExitMtaStsPolicy"
+              },
+              "changeHistory": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DelegationExitChangeHistoryEntry"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "procedure": {
+            "$ref": "#/components/schemas/DelegationExitProcedure"
+          },
+          "navigation": {
+            "$ref": "#/components/schemas/DelegationExitNavigation"
+          },
+          "requiresPlatformCooperation": { "const": false }
+        },
+        "additionalProperties": false
       },
       "Overview": {
         "type": "object",
@@ -2624,6 +3419,7 @@
                 "enum": [
                   "authentication-required",
                   "access-denied",
+                  "rate-limit-exceeded",
                   "configuration-error",
                   "invalid-request",
                   "method-not-allowed",

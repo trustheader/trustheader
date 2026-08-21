@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
+  CalendarClock,
   ChevronRight,
   FileText,
   LayoutDashboard,
@@ -24,6 +25,7 @@ import {
   Kbd,
   RouteLoadingState,
 } from './design-system.jsx';
+import { defaultFetch } from '../shared/fetcher.ts';
 import { resolveAppRoute } from './routes';
 import {
   readThemePreference,
@@ -32,7 +34,9 @@ import {
 
 const OverviewPage = lazy(() => import('./overview.jsx'));
 const DomainManagement = lazy(() => import('./domain-management.jsx'));
+const DelegationExitPage = lazy(() => import('./delegation-exit.jsx'));
 const AlertsPage = lazy(() => import('./alerts.jsx'));
+const ScheduledExportsPage = lazy(() => import('./scheduled-exports.jsx'));
 const RolloutPage = lazy(() => import('./rollout.jsx'));
 const DiagnosticsPage = lazy(() => import('./diagnostics.jsx'));
 const ReportSurfacePage = lazy(() =>
@@ -94,7 +98,14 @@ const navigation = [
   },
   {
     label: 'Automation',
-    items: [{ href: '/alerts', label: 'Alerts & notifications', icon: Bell }],
+    items: [
+      { href: '/alerts', label: 'Alerts & notifications', icon: Bell },
+      {
+        href: '/scheduled-exports',
+        label: 'Scheduled exports',
+        icon: CalendarClock,
+      },
+    ],
   },
   {
     label: 'Platform',
@@ -276,6 +287,9 @@ export default function AppShell({ pathname = '/', search = '' }) {
           <RouteErrorBoundary key={`${route}:${search}`}>
             <Suspense fallback={<RouteLoadingState />}>
               {route === '/' ? <OverviewPage /> : null}
+              {route === '/domains/:domain/exit' ? (
+                <DelegationExitRoute pathname={pathname} />
+              ) : null}
               {route === '/domains' ||
               route === '/domains/new' ||
               route === '/domains/:domain' ? (
@@ -293,6 +307,7 @@ export default function AppShell({ pathname = '/', search = '' }) {
               ) : null}
               {route === '/tls' ? <TlsSurfacePage search={search} /> : null}
               {route === '/alerts' ? <AlertsPage /> : null}
+              {route === '/scheduled-exports' ? <ScheduledExportsPage /> : null}
               {route === '/rollout' ? <RolloutPage /> : null}
               {route === '/diagnostics' ? <DiagnosticsPage /> : null}
             </Suspense>
@@ -301,6 +316,101 @@ export default function AppShell({ pathname = '/', search = '' }) {
       </div>
     </div>
   );
+}
+
+export async function loadDelegationExitBundle(
+  domain,
+  request = defaultFetch,
+  signal = undefined,
+) {
+  const normalizedDomain = domain.trim();
+  if (normalizedDomain === '') {
+    throw new Error('A monitored domain is required to load the exit bundle.');
+  }
+  const response = await request(
+    `/api/v1/domains/${encodeURIComponent(normalizedDomain)}/exit`,
+    {
+      headers: { accept: 'application/json' },
+      ...(signal === undefined ? {} : { signal }),
+    },
+  );
+  const body = await response.json().catch(() => null);
+  if (
+    !response.ok ||
+    body?.status !== 'ok' ||
+    body?.data?.bundle === null ||
+    typeof body?.data?.bundle !== 'object'
+  ) {
+    throw new Error(
+      body?.error?.message ??
+        (response.ok
+          ? 'The exit bundle response was invalid.'
+          : `The request failed with ${response.status}.`),
+    );
+  }
+  return body.data.bundle;
+}
+
+function DelegationExitRoute({ pathname }) {
+  const domain = domainFromExitPath(pathname);
+  const [state, setState] = useState({ status: 'loading' });
+
+  useEffect(() => {
+    if (domain === null) {
+      setState({
+        status: 'error',
+        message: 'The monitored domain in this exit link is invalid.',
+      });
+      return undefined;
+    }
+
+    const controller = new globalThis.AbortController();
+    let cancelled = false;
+    setState({ status: 'loading' });
+    void loadDelegationExitBundle(domain, defaultFetch, controller.signal)
+      .then((bundle) => {
+        if (!cancelled) setState({ status: 'ready', bundle });
+      })
+      .catch((error) => {
+        if (cancelled || error?.name === 'AbortError') return;
+        setState({
+          status: 'error',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'The exit bundle could not be loaded.',
+        });
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [domain]);
+
+  if (state.status === 'loading') {
+    return <RouteLoadingState label="Loading the delegation exit bundle" />;
+  }
+  if (state.status === 'error') {
+    return (
+      <ErrorState title="Exit bundle could not load">
+        <p>{state.message}</p>
+      </ErrorState>
+    );
+  }
+  return <DelegationExitPage bundle={state.bundle} />;
+}
+
+function domainFromExitPath(pathname) {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  const match = path.match(/^\/domains\/([^/]+)\/exit$/u);
+  if (match?.[1] === undefined) return null;
+  try {
+    const domain = decodeURIComponent(match[1]);
+    return domain.trim() === '' ? null : domain;
+  } catch {
+    return null;
+  }
 }
 
 export class RouteErrorBoundary extends Component {
@@ -364,6 +474,7 @@ function domainSurfaceHref(path, policyDomain) {
 }
 
 function findCurrentLabel(route) {
+  if (route === '/domains/:domain/exit') return 'Exit and portability';
   for (const group of navigation) {
     const item = group.items.find(
       (candidate) => candidate.match?.(route) ?? route === candidate.href,

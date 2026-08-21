@@ -87,6 +87,34 @@ describe('tenant-scoped API repository', () => {
     );
   });
 
+  it('binds report cursor positions into stable timestamp and id keysets', async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createApiReportRepository(
+      createD1TenantReportStore(database([], captures)),
+    );
+
+    await repository.listReports('tenant-a', {
+      policyDomain: 'example.invalid',
+      limit: 26,
+      cursor: { receivedAt: '2026-08-18T00:00:00.000Z', id: 41 },
+    });
+
+    expect(captures[0]?.sql).toMatch(
+      /received_at\s*<\s*\?[\s\S]*received_at\s*=\s*\?[\s\S]*id\s*<\s*\?/iu,
+    );
+    expect(captures[0]?.sql).toMatch(
+      /ORDER BY\s+received_at\s+DESC,\s*id\s+DESC/iu,
+    );
+    expect(captures[0]?.bindings).toEqual([
+      'tenant-a',
+      'example.invalid',
+      '2026-08-18T00:00:00.000Z',
+      '2026-08-18T00:00:00.000Z',
+      41,
+      26,
+    ]);
+  });
+
   it('rejects an empty tenant before preparing a query', async () => {
     const captures: CapturedQuery[] = [];
     const repository = createApiReportRepository(
@@ -145,5 +173,30 @@ describe('tenant-scoped assessment history repository', () => {
       },
     ]);
     expect(captures[0]?.bindings).toEqual(['tenant-a', 'example.invalid', 10]);
+  });
+
+  it('binds assessment cursor positions into stable timestamp and id keysets', async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createApiAssessmentRepository(
+      createD1TenantAssessmentStore(database([], captures)),
+    );
+
+    await repository.listAssessmentRuns('tenant-a', {
+      policyDomain: 'example.invalid',
+      limit: 11,
+      cursor: { startedAt: '2026-08-18T00:00:00.000Z', id: 91 },
+    });
+
+    expect(captures[0]?.sql).toMatch(
+      /started_at\s*<\s*\?[\s\S]*started_at\s*=\s*\?[\s\S]*id\s*<\s*\?/iu,
+    );
+    expect(captures[0]?.bindings).toEqual([
+      'tenant-a',
+      'example.invalid',
+      '2026-08-18T00:00:00.000Z',
+      '2026-08-18T00:00:00.000Z',
+      91,
+      11,
+    ]);
   });
 });

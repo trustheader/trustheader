@@ -11,6 +11,10 @@ import { createD1DomainSnapshotStore } from '../data/domain-snapshots';
 import { requiresExternalAuthorization } from '../domains/records';
 import { captureDomainDnsSnapshot } from '../domains/snapshot';
 import { createExternalAuthorizationRecord } from '../ingest/addressing';
+import {
+  resolveStoreFirstSecret,
+  type SecretStoreBinding,
+} from '../security/access';
 import type { ChunkResult, LeaseKind, LeaseKindHandler } from '../shared/types';
 import {
   createD1DkimSelectorDatabase,
@@ -79,6 +83,7 @@ interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
   readonly TENANT_COORDINATOR: Cloudflare.ProcessorEnv['TENANT_COORDINATOR'];
   readonly NOTIFICATION_FROM_ADDRESS?: string;
   readonly WEBHOOK_SIGNING_SECRET?: string;
+  readonly WEBHOOK_SIGNING_SECRET_STORE?: SecretStoreBinding;
   readonly APPLICATION_BASE_URL: string;
 }
 
@@ -110,11 +115,16 @@ export function createAlertEvaluationHandler(
       const coordinator = env.TENANT_COORDINATOR.getByName(
         ctx.tenantId,
       ) as unknown as TenantCoordinator;
-      const delivery = alertDelivery(env, coordinator);
+      const webhookSigningSecret = await resolveStoreFirstSecret(
+        env.WEBHOOK_SIGNING_SECRET_STORE,
+        env.WEBHOOK_SIGNING_SECRET,
+      );
+      const delivery = alertDelivery(env, coordinator, webhookSigningSecret);
       const digestDelivery = alertDigestDelivery(
         env,
         ctx.tenantId,
         coordinator,
+        webhookSigningSecret,
       );
       const dispatcher = new AlertEventDispatcher({
         coordinator,
@@ -178,6 +188,7 @@ function defaultAlertEvaluators(
 function alertDelivery(
   env: AlertingLeaseHandlerEnvironment,
   coordinator: TenantCoordinator,
+  webhookSigningSecret: string | undefined,
 ) {
   const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
   const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
@@ -191,10 +202,9 @@ function alertDelivery(
     emailFrom: sender,
     alertHref: alertHref(env.APPLICATION_BASE_URL),
     chatCeiling: createDurableChatChannelCeiling(coordinator),
-    ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
-    env.WEBHOOK_SIGNING_SECRET === ''
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
       ? {}
-      : { webhookSigningSecret: env.WEBHOOK_SIGNING_SECRET }),
+      : { webhookSigningSecret }),
   });
 }
 
@@ -202,6 +212,7 @@ function alertDigestDelivery(
   env: AlertingLeaseHandlerEnvironment,
   tenantId: string,
   coordinator: TenantCoordinator,
+  webhookSigningSecret: string | undefined,
 ) {
   const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? '';
   const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN)
@@ -216,10 +227,9 @@ function alertDigestDelivery(
     tenantId,
     alertHref: alertHref(env.APPLICATION_BASE_URL),
     chatCeiling: createDurableChatChannelCeiling(coordinator),
-    ...(env.WEBHOOK_SIGNING_SECRET === undefined ||
-    env.WEBHOOK_SIGNING_SECRET === ''
+    ...(webhookSigningSecret === undefined || webhookSigningSecret === ''
       ? {}
-      : { webhookSigningSecret: env.WEBHOOK_SIGNING_SECRET }),
+      : { webhookSigningSecret }),
   });
 }
 

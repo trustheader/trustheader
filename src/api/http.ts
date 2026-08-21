@@ -8,6 +8,7 @@ export const API_VERSION = 'v1' as const;
 export type ApiErrorCode =
   | 'authentication-required'
   | 'access-denied'
+  | 'rate-limit-exceeded'
   | 'configuration-error'
   | 'invalid-request'
   | 'method-not-allowed'

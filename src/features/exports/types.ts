@@ -7,40 +7,24 @@ import type {
   SourceExportRow,
 } from '../../api/export';
 
-export type ExportScope =
-  | {
-      readonly kind: 'policy-domain';
-      readonly policyDomain: string;
-    }
-  | { readonly kind: 'all-domains' };
+import type {
+  ExportArtifactDescriptor as SharedExportArtifactDescriptor,
+  ExportArtifactKind as SharedExportArtifactKind,
+  ExportCadence as SharedExportCadence,
+  ExportCadenceUnit as SharedExportCadenceUnit,
+  ExportPeriod as SharedExportPeriod,
+  ExportRunState,
+  ExportSchedule as SharedExportSchedule,
+  ExportScope as SharedExportScope,
+  StoredExportArtifact as SharedStoredExportArtifact,
+} from '../../shared/types';
 
-export type ExportCadenceUnit = 'day' | 'week' | 'month';
-
-export interface ExportCadence {
-  readonly unit: ExportCadenceUnit;
-  readonly interval: number;
-  readonly atUtc: string;
-  readonly weekday?: number;
-  readonly dayOfMonth?: number;
-}
-
-export interface ExportSchedule {
-  readonly scheduleId: string;
-  readonly tenantId: string;
-  readonly scope: ExportScope;
-  readonly cadence: ExportCadence;
-  /** The first period boundary. It is also the cadence's calendar anchor. */
-  readonly anchorAt: string;
-  readonly enabled: boolean;
-  /** The end boundary of the last period committed by the durable store. */
-  readonly lastCompletedPeriodEnd: string | null;
-}
-
-export interface ExportPeriod {
-  readonly key: string;
-  readonly start: string;
-  readonly end: string;
-}
+/** These aliases intentionally point at the frozen shared export contract. */
+export type ExportScope = SharedExportScope;
+export type ExportCadenceUnit = SharedExportCadenceUnit;
+export type ExportCadence = SharedExportCadence;
+export type ExportSchedule = SharedExportSchedule;
+export type ExportPeriod = SharedExportPeriod;
 
 export interface DueExportPeriod {
   readonly period: ExportPeriod;
@@ -125,25 +109,27 @@ export interface ExportDataStreams {
   readonly findings: AsyncIterable<FindingExportRow>;
 }
 
-export type ExportArtifactKind = 'technical' | 'stakeholder' | 'csv' | 'json';
-
-export interface ExportArtifactDescriptor {
-  readonly tenantId: string;
-  readonly scheduleId: string;
-  readonly periodKey: string;
-  readonly kind: ExportArtifactKind;
-  readonly filename: string;
-  readonly contentType: string;
-  readonly createdAt: string;
-}
-
-export interface StoredExportArtifact extends ExportArtifactDescriptor {
-  readonly artifactId: string;
-  readonly byteLength: number | null;
-}
+export type ExportArtifactKind = SharedExportArtifactKind;
+export type ExportArtifactDescriptor = SharedExportArtifactDescriptor;
+export type StoredExportArtifact = SharedStoredExportArtifact;
 
 export interface DownloadableExportArtifact extends StoredExportArtifact {
   readonly body: ReadableStream<Uint8Array>;
+}
+
+export interface ExportPageRequest<Cursor> {
+  readonly limit: number;
+  readonly after?: Cursor;
+}
+
+export interface ExportRunCursor {
+  readonly periodEnd: string;
+  readonly periodKey: string;
+}
+
+export interface ExportArtifactCursor {
+  readonly createdAt: string;
+  readonly artifactId: string;
 }
 
 export interface ExportArtifactStore {
@@ -156,6 +142,12 @@ export interface ExportArtifactStore {
     tenantId: string,
     artifactId: string,
   ): Promise<DownloadableExportArtifact | null>;
+  list?(
+    tenantId: string,
+    scheduleId: string,
+    periodKey?: string,
+    page?: ExportPageRequest<ExportArtifactCursor>,
+  ): Promise<readonly StoredExportArtifact[]>;
 }
 
 export type ExportPeriodClaimState =
@@ -165,13 +157,29 @@ export interface ExportPeriodClaim {
   readonly state: ExportPeriodClaimState;
 }
 
+export interface ExportRun {
+  readonly tenantId: string;
+  readonly scheduleId: string;
+  readonly periodKey: string;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+  readonly state: ExportRunState;
+  readonly claimedAt: string;
+  readonly completedAt: string | null;
+  readonly failedAt: string | null;
+  readonly failureDetail: string | null;
+}
+
 /**
  * Root wiring owns the durable implementation. `claimPeriod` must be backed
  * by a tenant-scoped uniqueness boundary over (schedule, period), not a
  * process-local set, because cron delivery is at-least-once.
  */
 export interface ExportScheduleStore {
-  listSchedules(tenantId: string): Promise<readonly ExportSchedule[]>;
+  listSchedules(
+    tenantId: string,
+    page?: ExportPageRequest<string>,
+  ): Promise<readonly ExportSchedule[]>;
   claimPeriod(
     tenantId: string,
     scheduleId: string,
@@ -186,6 +194,14 @@ export interface ExportScheduleStore {
     completedAt: string,
   ): Promise<void>;
   failPeriod(
+    tenantId: string,
+    scheduleId: string,
+    periodKey: string,
+    failedAt: string,
+    detail: string,
+  ): Promise<void>;
+  /** Records a delivery result without changing a successfully generated run. */
+  recordDeliveryFailure?(
     tenantId: string,
     scheduleId: string,
     periodKey: string,
@@ -213,7 +229,23 @@ export interface RunDueExportsOptions {
   readonly schedules: ExportScheduleStore;
   readonly artifacts: ExportArtifactStore;
   readonly source: ScheduledExportDataSource;
+  readonly delivery?: ScheduledExportDelivery;
 }
+
+export interface ScheduledExportDelivery {
+  deliver(
+    tenantId: string,
+    schedule: ExportSchedule,
+    period: ExportPeriod,
+    artifacts: readonly StoredExportArtifact[],
+  ): Promise<ExportDeliveryResult>;
+}
+
+export type ExportDeliveryResult = Readonly<{
+  outcome: 'delivered' | 'retryable-failure' | 'permanent-failure';
+  statusCode: number | null;
+  detail: string | null;
+}>;
 
 export interface RunDueExportsFailure {
   readonly scheduleId: string;

@@ -76,6 +76,7 @@ describe('OpenAPI v1 artifact', () => {
     ).toEqual([
       'authentication-required',
       'access-denied',
+      'rate-limit-exceeded',
       'configuration-error',
       'invalid-request',
       'method-not-allowed',
@@ -89,6 +90,27 @@ describe('OpenAPI v1 artifact', () => {
       maximum: 100,
       default: 50,
     });
+    expect(artifact.components.parameters.Cursor).toMatchObject({
+      name: 'cursor',
+      in: 'query',
+      required: false,
+      schema: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 1024,
+      },
+    });
+    for (const path of ['/api/v1/reports', '/api/v1/assessments']) {
+      const operation = artifact.paths[path].get;
+      expect(operation.parameters).toContainEqual({
+        $ref: '#/components/parameters/Cursor',
+      });
+      const dataSchema =
+        operation.responses['200'].content['application/json'].schema.allOf[1]
+          .properties.data;
+      expect(dataSchema.required).toContain('nextCursor');
+      expect(dataSchema.properties.nextCursor.type).toEqual(['string', 'null']);
+    }
     expect(
       artifact.paths['/api/v1/assessments'].post.requestBody.content[
         'application/json'
@@ -222,6 +244,167 @@ describe('OpenAPI v1 artifact', () => {
       artifact.components.schemas.ExportReport.properties.schema_generation
         .enum,
     ).toEqual(['rfc7489', 'rfc9990', 'rfc8460']);
+  });
+
+  it('defines field-complete scheduled-export request and response schemas', () => {
+    const artifact = readArtifact();
+    const schemas = artifact.components.schemas;
+    const collection = artifact.paths['/api/v1/scheduled-exports'];
+    const detail = artifact.paths['/api/v1/scheduled-exports/{scheduleId}'];
+    const download =
+      artifact.paths[
+        '/api/v1/scheduled-exports/{scheduleId}/artifacts/{artifactId}'
+      ].get;
+
+    expect(schemas.ExportScope.oneOf).toHaveLength(2);
+    expect(schemas.ExportCadence).toMatchObject({
+      required: ['unit', 'interval', 'atUtc'],
+      additionalProperties: false,
+    });
+    expect(schemas.ExportCadence.properties.dayOfMonth.maximum).toBe(28);
+    expect(schemas.ExportSchedule.required).toEqual(
+      expect.arrayContaining([
+        'scheduleId',
+        'scope',
+        'cadence',
+        'anchorAt',
+        'enabled',
+      ]),
+    );
+    expect(schemas.ExportRun.required).toEqual(
+      expect.arrayContaining([
+        'tenantId',
+        'scheduleId',
+        'periodKey',
+        'failedAt',
+        'failureDetail',
+      ]),
+    );
+    expect(schemas.ExportRun.properties).not.toHaveProperty('tenant_id');
+    expect(
+      collection.post.requestBody.content['application/json'].schema.properties
+        .scope,
+    ).toEqual({ $ref: '#/components/schemas/ExportScope' });
+    const nullableAlertChannel = {
+      oneOf: [
+        { $ref: '#/components/schemas/AlertChannelId' },
+        { type: 'null' },
+      ],
+    };
+    expect(
+      collection.post.requestBody.content['application/json'].schema.properties
+        .emailChannelId,
+    ).toEqual(nullableAlertChannel);
+    expect(
+      detail.patch.requestBody.content['application/json'].schema.properties
+        .emailChannelId,
+    ).toEqual(nullableAlertChannel);
+    expect(schemas.ExportSchedule.properties.emailChannelId).toEqual(
+      nullableAlertChannel,
+    );
+    expect(schemas.ScheduleId).toEqual({
+      type: 'string',
+      minLength: 1,
+      maxLength: 128,
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$',
+    });
+    expect(schemas.ArtifactId).toEqual(schemas.ScheduleId);
+    expect(artifact.components.parameters.ScheduleIdPath).toMatchObject({
+      name: 'scheduleId',
+      in: 'path',
+      required: true,
+      schema: { $ref: '#/components/schemas/ScheduleId' },
+    });
+    expect(artifact.components.parameters.ArtifactIdPath).toMatchObject({
+      name: 'artifactId',
+      in: 'path',
+      required: true,
+      schema: { $ref: '#/components/schemas/ArtifactId' },
+    });
+    expect(collection.get.parameters).toEqual([
+      { $ref: '#/components/parameters/ListLimit' },
+      { $ref: '#/components/parameters/Cursor' },
+    ]);
+    expect(detail.get.parameters).toEqual([
+      { $ref: '#/components/parameters/ScheduleIdPath' },
+      { $ref: '#/components/parameters/ListLimit' },
+      { $ref: '#/components/parameters/Cursor' },
+    ]);
+    for (const operation of [detail.patch, detail.delete]) {
+      expect(operation.parameters).toEqual([
+        { $ref: '#/components/parameters/ScheduleIdPath' },
+      ]);
+    }
+    expect(download.parameters).toEqual([
+      { $ref: '#/components/parameters/ScheduleIdPath' },
+      { $ref: '#/components/parameters/ArtifactIdPath' },
+    ]);
+    expect(download.responses['200'].description).toContain('stakeholder');
+    expect(download.responses['200'].description).not.toContain('summary');
+    const listData =
+      schemas.ScheduledExportListEnvelope.allOf[1].properties.data;
+    expect(listData.required).toEqual(['schedules', 'nextCursor']);
+    expect(listData.properties.schedules.maxItems).toBe(100);
+    expect(listData.properties.nextCursor).toMatchObject({
+      type: ['string', 'null'],
+      maxLength: 1024,
+    });
+    const detailData =
+      schemas.ScheduledExportDetailEnvelope.allOf[1].properties.data;
+    expect(detailData.required).toEqual([
+      'schedule',
+      'runs',
+      'artifacts',
+      'nextCursor',
+    ]);
+    expect(detailData.properties.runs.maxItems).toBe(100);
+    expect(detailData.properties.artifacts.maxItems).toBe(100);
+    expect(
+      collection.get.responses['200'].content['application/json'].schema.$ref,
+    ).toBe('#/components/schemas/ScheduledExportListEnvelope');
+    expect(
+      collection.post.responses['201'].content['application/json'].schema.$ref,
+    ).toBe('#/components/schemas/ScheduledExportScheduleEnvelope');
+    expect(
+      detail.get.responses['200'].content['application/json'].schema.$ref,
+    ).toBe('#/components/schemas/ScheduledExportDetailEnvelope');
+    expect(
+      detail.patch.responses['200'].content['application/json'].schema.$ref,
+    ).toBe('#/components/schemas/ScheduledExportScheduleEnvelope');
+    expect(
+      detail.delete.responses['200'].content['application/json'].schema.$ref,
+    ).toBe('#/components/schemas/ScheduledExportDeleteEnvelope');
+    expect(
+      download.responses['200'].content['application/octet-stream'],
+    ).toBeDefined();
+  });
+
+  it('defines the complete delegation exit bundle schema', () => {
+    const artifact = readArtifact();
+    const bundle = artifact.components.schemas.DelegationExitBundle;
+    const response =
+      artifact.paths['/api/v1/domains/{domain}/exit'].get.responses['200'];
+
+    expect(bundle).toMatchObject({
+      required: [
+        'domain',
+        'directRecords',
+        'retainedData',
+        'procedure',
+        'navigation',
+        'requiresPlatformCooperation',
+      ],
+      additionalProperties: false,
+    });
+    expect(bundle.properties.directRecords).toMatchObject({
+      type: 'array',
+      minItems: 3,
+      maxItems: 3,
+    });
+    expect(
+      response.content['application/json'].schema.allOf[1].properties.data
+        .properties.bundle,
+    ).toEqual({ $ref: '#/components/schemas/DelegationExitBundle' });
   });
 
   it('describes the mounted TLS-RPT analytics operation and response shape', () => {

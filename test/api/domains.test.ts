@@ -8,6 +8,7 @@ import type { DomainCleanupStore } from '../../src/data/domain-cleanup';
 import type { DomainDnsSnapshot } from '../../src/domains/snapshot';
 import type { Resolver } from '../../src/shared/resolver';
 import type { MonitoredDomainRow } from '../../src/shared/types';
+import { createDelegationExitBundle } from '../../src/onboarding/delegation-exit';
 
 const REPORTING = 'reports.example.invalid';
 const TOKEN = 'b'.repeat(48);
@@ -236,6 +237,56 @@ describe('domain management API', () => {
     ]);
   });
 
+  it('returns the stored delegation exit bundle for a monitored domain', async () => {
+    const bundle = createDelegationExitBundle({
+      domain: 'other.invalid',
+      dmarcRecord: `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
+      tlsRptRecord: `v=TLSRPTv1; rua=mailto:${TOKEN}@${REPORTING}`,
+      mtaStsPolicy: {
+        id: 'Policy1',
+        mode: 'testing',
+        maxAgeSeconds: 86400,
+        mxPatterns: ['mx.other.invalid'],
+        publishedAt: '2026-08-18T01:00:00.000Z',
+      },
+      changeHistory: [],
+    });
+    const loadDelegationExitBundle = vi.fn(() => Promise.resolve(bundle));
+
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid/exit'),
+      dependencies({
+        domains: store([row()]),
+        loadDelegationExitBundle,
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(dataOf(response)).resolves.toEqual({ bundle });
+    expect(loadDelegationExitBundle).toHaveBeenCalledWith(
+      'tenant-a',
+      'other.invalid',
+      {
+        dmarcRecord: `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
+        tlsRptRecord: `v=TLSRPTv1; rua=mailto:${TOKEN}@${REPORTING}`,
+      },
+    );
+  });
+
+  it('rejects PATCH on a delegation exit route without mutating the domain', async () => {
+    const domains = store([row()]);
+    const response = await handleDomainsRequest(
+      request('/api/v1/domains/other.invalid/exit', 'PATCH', {
+        isActive: false,
+      }),
+      dependencies({ domains }),
+    );
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('GET');
+    expect(domains.update.mock.calls).toHaveLength(0);
+  });
+
   it('keeps missing intent unknown and exposes a non-publishable recommendation', async () => {
     const legacyRow = row();
     delete legacyRow.intentionally_non_sending;
@@ -343,6 +394,7 @@ describe('domain management API', () => {
       staleAfterHours: 36,
       actionNeededCount: 0,
       uncheckedCount: 0,
+      externalAuthorization: { required: true, status: 'published' },
     });
     expect(createResolver).not.toHaveBeenCalled();
   });

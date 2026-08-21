@@ -21,6 +21,7 @@ export interface FailureSpikeEvaluationInput {
     readonly mxHost: string | null;
   }[];
   readonly responsibleSources: readonly string[];
+  readonly tlsReportingSenders?: number | null;
 }
 
 export interface FailureSpikeProvider {
@@ -75,6 +76,12 @@ export function createD1FailureSpikeProvider(
         comparisonStart,
         comparisonEnd,
       ]);
+      const tlsSenderRows = await query(
+        database,
+        tenantId,
+        tlsReportingSendersSql,
+        [domain, comparisonStart, comparisonEnd],
+      );
 
       const baseline = baselineRows.map((value) => rateRow(value, tenantId));
       const comparisonMeasurements = comparisonRows.map((value) =>
@@ -88,6 +95,15 @@ export function createD1FailureSpikeProvider(
         }),
         { failedMessages: 0, evaluatedMessages: 0 },
       );
+      const tlsReportingSenders =
+        tlsSenderRows.length === 0
+          ? null
+          : nullablePositiveInteger(
+              integerField(
+                tenantRow(tlsSenderRows[0], tenantId),
+                'reporting_senders',
+              ),
+            );
       return {
         baseline,
         comparison: comparisonMeasurements.length === 0 ? null : comparison,
@@ -107,6 +123,7 @@ export function createD1FailureSpikeProvider(
             },
           ];
         }),
+        ...(tlsReportingSenders === null ? {} : { tlsReportingSenders }),
       };
     },
   };
@@ -178,6 +195,26 @@ const tlsFailuresSql = `
   LIMIT 5001
 `;
 
+const tlsReportingSendersSql = `
+  SELECT
+    report.tenant_id,
+    COUNT(DISTINCT NULLIF(lower(trim(report.reporter_email)), ''))
+      AS reporting_senders
+  FROM report
+  INNER JOIN tlsrpt_policy AS policy
+    ON policy.tenant_id = report.tenant_id AND policy.report_id = report.id
+  INNER JOIN tlsrpt_failure AS failure
+    ON failure.tenant_id = policy.tenant_id
+   AND failure.tlsrpt_policy_id = policy.id
+  WHERE report.tenant_id = ?
+    AND policy.policy_domain = ?
+    AND report.report_type = 'tlsrpt'
+    AND report.period_end >= ?
+    AND report.period_end < ?
+    AND failure.failed_session_count > 0
+  GROUP BY report.tenant_id
+`;
+
 async function query(
   database: TenantDatabase,
   tenantId: string,
@@ -224,6 +261,10 @@ function integerField(
     throw new Error(`failure-spike ${name} is invalid`);
   }
   return value as number;
+}
+
+function nullablePositiveInteger(value: number): number | null {
+  return value === 0 ? null : value;
 }
 
 function stringField(

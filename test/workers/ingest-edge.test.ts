@@ -1,9 +1,67 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createLogger } from '../../src/shared/logging';
 import { createIngestHandler } from '../../src/workers/ingest';
 
 describe('ingest email edge', () => {
+  it('resolves the telemetry subject key from Secrets Store in handler context', async () => {
+    const archive = memoryArchive();
+    const store = { get: vi.fn(() => Promise.resolve('store-subject-key')) };
+    const consoleLog = vi
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
+    const handler = handlerFor('01K2EDGE00000000000000000B');
+
+    try {
+      await handler.email(
+        email(new TextEncoder().encode('report email')),
+        environment(archive.bucket, () => Promise.resolve(), {
+          TELEMETRY_SUBJECT_KEY_SECRET: 'direct-subject-key',
+          TELEMETRY_SUBJECT_KEY_SECRET_STORE: store,
+        }),
+      );
+    } finally {
+      consoleLog.mockRestore();
+    }
+
+    expect(store.get).toHaveBeenCalledOnce();
+  });
+
+  it('keeps non-replayable email ingest available when the telemetry Store read fails', async () => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const store = {
+      get: vi.fn(() => Promise.reject(new Error('store unavailable'))),
+    };
+    const consoleLog = vi
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
+    const handler = handlerFor('01K2EDGE00000000000000000C');
+
+    try {
+      await handler.email(
+        email(new TextEncoder().encode('report email')),
+        environment(
+          archive.bucket,
+          (message) => {
+            queued.push(message);
+            return Promise.resolve();
+          },
+          {
+            TELEMETRY_SUBJECT_KEY_SECRET: 'direct-value-must-not-win',
+            TELEMETRY_SUBJECT_KEY_SECRET_STORE: store,
+          },
+        ),
+      );
+    } finally {
+      consoleLog.mockRestore();
+    }
+
+    expect(store.get).toHaveBeenCalledOnce();
+    expect(archive.objects).toHaveLength(1);
+    expect(queued).toHaveLength(1);
+  });
+
   it.each([
     ['an apex address', 'person@example.invalid'],
     ['another zone subdomain', 'person@notifications.example.invalid'],
@@ -383,6 +441,8 @@ function environment(
   options: {
     OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
     OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
+    TELEMETRY_SUBJECT_KEY_SECRET?: string;
+    TELEMETRY_SUBJECT_KEY_SECRET_STORE?: { get(): Promise<string> };
   } = {},
 ) {
   return {

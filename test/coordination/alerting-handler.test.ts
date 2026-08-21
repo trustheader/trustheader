@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { createAlertEvaluationHandler } from '../../src/coordination/handlers';
 
@@ -28,6 +28,20 @@ it('treats an empty webhook signing secret as absent in both delivery adapters',
   );
 
   await expect(handler.runChunk(chunk())).rejects.toThrow('database sentinel');
+});
+
+it('resolves the processor webhook signing secret from Store in alarm context', async () => {
+  const store = { get: vi.fn(() => Promise.resolve('store-secret')) };
+  const handler = createAlertEvaluationHandler(
+    alertingEnvironment({
+      WEBHOOK_SIGNING_SECRET: 'direct-secret-must-not-win',
+      WEBHOOK_SIGNING_SECRET_STORE: store,
+    }),
+    { evaluators: [], listPolicyDomains: () => Promise.resolve([]) },
+  );
+
+  await expect(handler.runChunk(chunk())).rejects.toThrow('database sentinel');
+  expect(store.get).toHaveBeenCalledOnce();
 });
 
 function alertingEnvironment(overrides: Readonly<Record<string, unknown>>) {

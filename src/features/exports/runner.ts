@@ -22,6 +22,8 @@ import type {
   GeneratedExportPlan,
   RunDueExportsOptions,
   RunDueExportsResult,
+  ScheduledExportDelivery,
+  StoredExportArtifact,
 } from './types';
 
 const REPORT_CONTENT_TYPE = 'text/markdown; charset=utf-8';
@@ -89,6 +91,7 @@ export async function runDueExportSchedules(
     }
     claimed += 1;
 
+    let stored: StoredExportArtifact[];
     try {
       const plan = await createGeneratedExportPlan({
         schedule,
@@ -96,7 +99,7 @@ export async function runDueExportSchedules(
         source: options.source,
         createdAt: now.toISOString(),
       });
-      const stored = [];
+      stored = [];
       for (const artifact of plan.artifacts) {
         stored.push(
           await options.artifacts.put(
@@ -136,6 +139,25 @@ export async function runDueExportSchedules(
           detail: `failed to record export failure: ${errorMessage(failureError)}`,
         });
       }
+      continue;
+    }
+
+    if (schedule.emailChannelId !== null) {
+      const deliveryFailure = await deliverCompletedExport(
+        options,
+        tenantId,
+        schedule,
+        due.period,
+        stored,
+        now.toISOString(),
+      );
+      if (deliveryFailure !== null) {
+        failures.push({
+          scheduleId: schedule.scheduleId,
+          periodKey: due.period.key,
+          detail: `email: ${deliveryFailure}`,
+        });
+      }
     }
   }
 
@@ -146,6 +168,69 @@ export async function runDueExportSchedules(
     skipped,
     failures,
   };
+}
+
+async function deliverCompletedExport(
+  options: RunDueExportsOptions,
+  tenantId: string,
+  schedule: ExportSchedule,
+  period: ExportPeriod,
+  artifacts: readonly StoredExportArtifact[],
+  attemptedAt: string,
+): Promise<string | null> {
+  const delivery = await deliverScheduledExport(
+    options.delivery,
+    tenantId,
+    schedule,
+    period,
+    artifacts,
+  );
+  if (delivery.outcome === 'delivered') return null;
+
+  let detail = delivery.detail ?? 'Scheduled export email delivery failed.';
+  if (options.schedules.recordDeliveryFailure !== undefined) {
+    try {
+      await options.schedules.recordDeliveryFailure(
+        tenantId,
+        schedule.scheduleId,
+        period.key,
+        attemptedAt,
+        detail,
+      );
+    } catch (error) {
+      detail = `${detail}; failed to record delivery failure: ${errorMessage(error)}`;
+    }
+  }
+  return detail;
+}
+
+async function deliverScheduledExport(
+  delivery: ScheduledExportDelivery | undefined,
+  tenantId: string,
+  schedule: ExportSchedule,
+  period: ExportPeriod,
+  artifacts: readonly StoredExportArtifact[],
+): Promise<{
+  readonly outcome: 'delivered' | 'retryable-failure' | 'permanent-failure';
+  readonly statusCode: number | null;
+  readonly detail: string | null;
+}> {
+  if (delivery === undefined) {
+    return {
+      outcome: 'permanent-failure',
+      statusCode: null,
+      detail: 'Scheduled export email delivery is not configured.',
+    };
+  }
+  try {
+    return await delivery.deliver(tenantId, schedule, period, artifacts);
+  } catch {
+    return {
+      outcome: 'retryable-failure',
+      statusCode: null,
+      detail: 'Scheduled export email delivery failed.',
+    };
+  }
 }
 
 export async function createGeneratedExportPlan(options: {

@@ -11,6 +11,7 @@ const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 const UTC_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/u;
 const MAX_DAILY_INTERVAL = 31;
 const MAX_CALENDAR_INTERVAL = 12;
+const CHANNEL_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 export function validateExportScope(scope: ExportScope): ExportScope {
   const kind: string = scope.kind;
@@ -114,6 +115,13 @@ export function validateExportSchedule(
   if (typeof schedule.enabled !== 'boolean') {
     throw new Error('export schedule enabled flag is invalid');
   }
+  if (
+    schedule.emailChannelId !== null &&
+    (typeof schedule.emailChannelId !== 'string' ||
+      !CHANNEL_ID.test(schedule.emailChannelId))
+  ) {
+    throw new Error('export email channel ID is invalid');
+  }
   if (timeOfDay(anchorAt) !== cadence.atUtc) {
     throw new Error('export anchorAt time does not match cadence atUtc');
   }
@@ -155,6 +163,7 @@ export function validateExportSchedule(
     anchorAt,
     enabled: schedule.enabled,
     lastCompletedPeriodEnd,
+    emailChannelId: schedule.emailChannelId,
   };
 }
 

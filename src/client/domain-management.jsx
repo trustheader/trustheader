@@ -24,6 +24,14 @@ const statusCopy = {
   unverifiable: 'Could not be checked',
 };
 
+const externalAuthorizationCopy = {
+  'not-required': 'Not required',
+  published: 'Published',
+  missing: 'Missing',
+  mismatch: 'Does not match',
+  unverifiable: 'Could not be checked',
+};
+
 const verificationCopy = {
   verified: 'Verified',
   incomplete: 'Action needed',
@@ -50,6 +58,23 @@ const healthCountCopy = (count, singular, plural = `${singular}s`) =>
 function formatObservationTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
+}
+
+export function delegationExitHref(domain) {
+  return `/domains/${encodeURIComponent(domain)}/exit`;
+}
+
+export function DelegationExitLink({ domain }) {
+  return (
+    <Button
+      as="a"
+      intent="ghost"
+      href={delegationExitHref(domain)}
+      aria-label={`Open exit and portability for ${domain}`}
+    >
+      Exit and portability
+    </Button>
+  );
 }
 
 /**
@@ -196,10 +221,22 @@ export function DomainHealthIndicator({ health }) {
   const status = verificationCopy[health.status] ?? 'Unknown';
   const freshness = health.isStale ? 'Stale' : 'Current';
   const observedAt = formatObservationTime(health.observedAt);
+  const externalAuthorizationStatus =
+    externalAuthorizationCopy[health.externalAuthorization?.status] ?? null;
+  const ariaLabel = [
+    `Health: ${status}`,
+    freshness,
+    `observed ${observedAt}`,
+    externalAuthorizationStatus === null
+      ? null
+      : `External authorisation: ${externalAuthorizationStatus}`,
+  ]
+    .filter(Boolean)
+    .join('; ');
   return (
     <span
       className={`domain-health domain-health-${health.status} status-pill status-pill-${healthTone[health.status] ?? 'neutral'}`}
-      aria-label={`Health: ${status}; ${freshness}; observed ${observedAt}`}
+      aria-label={ariaLabel}
     >
       <span className="health-glyph" aria-hidden="true">
         {healthGlyph[health.status] ?? '?'}
@@ -224,7 +261,80 @@ export function DomainHealthIndicator({ health }) {
           'records could not be checked',
         )}
       </span>
+      {externalAuthorizationStatus === null ? null : (
+        <span className="health-external-authorization">
+          External authorisation: {externalAuthorizationStatus}
+        </span>
+      )}
     </span>
+  );
+}
+
+export function ExternalAuthorizationNotice({
+  health,
+  requiredRecords = [],
+  observedMessageCount,
+}) {
+  const authorization = health?.externalAuthorization;
+  if (
+    authorization === undefined ||
+    authorization.status === 'not-required' ||
+    authorization.status === 'published'
+  ) {
+    return null;
+  }
+
+  const record = requiredRecords.find(
+    (candidate) => candidate.kind === 'external-authorization',
+  );
+  const status = externalAuthorizationCopy[authorization.status];
+  const actionNeeded =
+    authorization.status === 'missing' || authorization.status === 'mismatch';
+  const heading = actionNeeded
+    ? authorization.status === 'missing'
+      ? 'External report authorisation is missing'
+      : 'External report authorisation does not match'
+    : 'External report authorisation could not be checked';
+  const volumeMessage = actionNeeded
+    ? observedMessageCount === 0
+      ? 'No report volume has been observed. Check this record first; zero volume alone does not prove a failure.'
+      : typeof observedMessageCount === 'number' && observedMessageCount > 0
+        ? 'Report volume has been observed, but this record still needs attention.'
+        : 'If reports are not arriving, check this record first. Zero volume alone does not prove a failure.'
+    : observedMessageCount === 0
+      ? 'No report volume has been observed, but DNS could not be checked. Retry verification; zero volume does not prove this record is missing.'
+      : 'DNS could not be checked. Retry verification before treating this record as missing; zero volume would not prove that conclusion.';
+
+  return (
+    <section
+      className={`state-card ${actionNeeded ? 'state-problem' : 'state-backfill'} external-authorization-notice external-authorization-${authorization.status}`}
+      role={actionNeeded ? 'alert' : 'status'}
+      aria-labelledby="external-authorization-notice-heading"
+    >
+      <h3 id="external-authorization-notice-heading">{heading}</h3>
+      <p>
+        Status: <strong>{status}</strong>.
+        {record ? (
+          <>
+            {' '}
+            The required record is <code>{record.name}</code> with value{' '}
+            <code>{record.value}</code>.
+          </>
+        ) : null}
+      </p>
+      <p>{volumeMessage}</p>
+      {actionNeeded ? (
+        <p>
+          Publish or correct the platform-provided TXT record, then verify DNS
+          again.
+        </p>
+      ) : (
+        <p>
+          Retry DNS verification before taking remediation action; an
+          unverifiable lookup is not evidence that the record is missing.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -869,12 +979,21 @@ function DomainDetail({
               Reports are sent to <code>{detail.reportAddress}</code>.
             </p>
           </div>
-          {verification === null ? (
-            <DomainHealthIndicator health={detail.health ?? null} />
-          ) : (
-            <VerificationStatusPill verification={verification} />
-          )}
+          <div className="domain-actions domain-detail-actions">
+            {verification === null ? (
+              <DomainHealthIndicator health={detail.health ?? null} />
+            ) : (
+              <VerificationStatusPill verification={verification} />
+            )}
+            <DelegationExitLink domain={detail.domain} />
+          </div>
         </div>
+
+        <ExternalAuthorizationNotice
+          health={detail.health ?? null}
+          requiredRecords={detail.requiredRecords}
+          observedMessageCount={detail.observedMessageCount}
+        />
 
         <section
           className="domain-editor"

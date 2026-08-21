@@ -108,6 +108,20 @@ export interface TelemetrySink {
   write(record: IngestMetricRecord): void;
 }
 
+/**
+ * A subject-key secret may be supplied directly or resolved at emission time.
+ * The resolver form keeps request-scoped/async secret bindings out of the
+ * telemetry record path while preserving the distinction between an absent
+ * binding (`undefined`) and a configured-but-empty one (`''`).
+ */
+export type SubjectKeySecretProvider = () =>
+  string | undefined | PromiseLike<string | undefined>;
+export type SubjectKeySecretSource =
+  | string
+  | undefined
+  | PromiseLike<string | undefined>
+  | SubjectKeySecretProvider;
+
 export interface IngestTelemetryContext {
   readonly correlationId: string;
   readonly reportType?: ReportType;
@@ -166,6 +180,13 @@ export interface IngestTelemetry {
     input: IngestSpanInput,
     operation: () => T | Promise<T>,
   ): Promise<T>;
+}
+
+export interface IngestTelemetryOptions {
+  readonly sink?: TelemetrySink;
+  readonly tracing?: WorkerTracing;
+  readonly subjectKeySecret?: SubjectKeySecretSource;
+  readonly now?: () => Date;
 }
 
 const REPORT_TYPES: readonly ReportType[] = [
@@ -306,27 +327,58 @@ export function isOpaqueSubjectKey(value: string): boolean {
 
 async function safeSubjectKeys(
   input: IngestTelemetryContext,
-  secret: string | undefined,
+  secretSource: SubjectKeySecretSource,
 ): Promise<{
   readonly reporterKey?: string;
   readonly domainKey?: string;
 }> {
-  if (secret === undefined || secret.length === 0) return {};
+  const reporter = normalizedSubjectInput(input.reporter);
+  const domain = normalizedSubjectInput(input.domain);
+  if (reporter === undefined && domain === undefined) return {};
+  const secret = await resolveSubjectKeySecret(secretSource);
+  if (secret === undefined) return {};
   const [reporterKey, domainKey] = await Promise.all([
-    input.reporter === undefined ||
-    input.reporter === null ||
-    input.reporter.trim() === ''
+    reporter === undefined
       ? Promise.resolve(undefined)
-      : opaqueSubjectKey('reporter', input.reporter, secret),
-    input.domain === undefined ||
-    input.domain === null ||
-    input.domain.trim() === ''
+      : opaqueSubjectKey('reporter', reporter, secret),
+    domain === undefined
       ? Promise.resolve(undefined)
-      : opaqueSubjectKey('domain', input.domain, secret),
+      : opaqueSubjectKey('domain', domain, secret),
   ]);
   return {
     ...(reporterKey === undefined ? {} : { reporterKey }),
     ...(domainKey === undefined ? {} : { domainKey }),
+  };
+}
+
+function normalizedSubjectInput(
+  value: string | null | undefined,
+): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const normalized = value.trim();
+  return normalized === '' ? undefined : normalized;
+}
+
+async function resolveSubjectKeySecret(
+  source: SubjectKeySecretSource,
+): Promise<string | undefined> {
+  const resolved = typeof source === 'function' ? source() : source;
+  const secret = await resolved;
+  if (secret === undefined) return undefined;
+  if (secret.length === 0) {
+    throw new Error('opaque subject keys require a deployment secret');
+  }
+  return secret;
+}
+
+function memoizedSubjectKeySecret(
+  source: SubjectKeySecretSource,
+): SubjectKeySecretSource {
+  if (typeof source !== 'function') return source;
+  let resolved: Promise<string | undefined> | undefined;
+  return () => {
+    resolved ??= Promise.resolve(source());
+    return resolved;
   };
 }
 
@@ -349,15 +401,11 @@ function spanAttributes(
 }
 
 export function createIngestTelemetry(
-  options: {
-    readonly sink?: TelemetrySink;
-    readonly tracing?: WorkerTracing;
-    readonly subjectKeySecret?: string;
-    readonly now?: () => Date;
-  } = {},
+  options: IngestTelemetryOptions = {},
 ): IngestTelemetry {
   const sink = options.sink ?? defaultSink();
   const now = options.now ?? (() => new Date());
+  const subjectKeySecret = memoizedSubjectKeySecret(options.subjectKeySecret);
 
   async function record(
     metric: IngestMetricKey | IngestMetricName,
@@ -365,7 +413,7 @@ export function createIngestTelemetry(
   ): Promise<IngestMetricRecord> {
     const metricName = metricNameFor(metric);
     const stage = safeStage(input.stage);
-    const keys = await safeSubjectKeys(input, options.subjectKeySecret);
+    const keys = await safeSubjectKeys(input, subjectKeySecret);
     const record: IngestMetricRecord = Object.freeze({
       schema: TELEMETRY_SCHEMA,
       service_name: WORKER_SCRIPT_NAMES[safeWorker(input.worker, stage)],
@@ -396,7 +444,7 @@ export function createIngestTelemetry(
   ): Promise<T> {
     const tracing = options.tracing;
     if (tracing === undefined) return operation();
-    const keys = await safeSubjectKeys(input, options.subjectKeySecret);
+    const keys = await safeSubjectKeys(input, subjectKeySecret);
 
     return tracing.enterSpan(name, async (span) => {
       for (const [key, value] of Object.entries(spanAttributes(input, keys))) {

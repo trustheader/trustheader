@@ -106,6 +106,44 @@ describe('failure-report detail and manual purge API', () => {
     );
   });
 
+  it('accepts bodyless DELETE requests presented as immediately closed streams', async () => {
+    const deps = dependencies();
+    const runtimeBodylessDelete = (path: string) =>
+      new Request(`https://dashboard.example.invalid${path}`, {
+        method: 'DELETE',
+        headers: {
+          'cf-access-jwt-assertion': 'synthetic-access-token',
+        },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+        // @ts-expect-error undici requires duplex for a stream body
+        duplex: 'half',
+      });
+
+    const report = await handleFailureReportsRequest(
+      runtimeBodylessDelete(`${FAILURE_REPORTS_PATH}/7`),
+      deps,
+    );
+    const domain = await handleFailureReportsRequest(
+      runtimeBodylessDelete(
+        `${FAILURE_REPORTS_PATH}?policyDomain=example.invalid`,
+      ),
+      deps,
+    );
+
+    expect(report.status).toBe(200);
+    expect(domain.status).toBe(200);
+    expect(deps.purgeReport).toHaveBeenCalledWith('tenant-a', 7);
+    expect(deps.purgeDomain).toHaveBeenCalledWith(
+      'tenant-a',
+      'example.invalid',
+      16,
+    );
+  });
+
   it.each([
     request(`${FAILURE_REPORTS_PATH}/0`, 'DELETE'),
     request(`${FAILURE_REPORTS_PATH}/7?extra=true`, 'DELETE'),

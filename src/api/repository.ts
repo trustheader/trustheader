@@ -4,6 +4,10 @@ import type { FindingStatus, ReportType, RunOutcome } from '../shared/types';
 export interface ReportListQuery {
   readonly policyDomain: string;
   readonly limit: number;
+  readonly cursor?: {
+    readonly receivedAt: string;
+    readonly id: number;
+  };
 }
 
 export interface ApiReportSummary {
@@ -41,6 +45,10 @@ export interface ApiReportRepository {
 export interface AssessmentListQuery {
   readonly policyDomain: string;
   readonly limit: number;
+  readonly cursor?: {
+    readonly startedAt: string;
+    readonly id: number;
+  };
 }
 
 export interface ApiAssessmentRunSummary {
@@ -80,15 +88,24 @@ export interface TenantAssessmentStore {
 
 export type ApiAssessmentRepository = TenantAssessmentStore;
 
-const listReportsSql = `
+function listReportsSql(hasCursor: boolean): string {
+  return `
   SELECT
     id, tenant_id, report_type, policy_domain, period_start, period_end,
     received_at, record_count
   FROM report
   WHERE tenant_id = ? AND policy_domain = ?
-  ORDER BY received_at DESC
+  ${
+    hasCursor
+      ? `AND (
+    received_at < ? OR (received_at = ? AND id < ?)
+  )`
+      : ''
+  }
+  ORDER BY received_at DESC, id DESC
   LIMIT ?
 `;
+}
 
 const findReportSql = `
   SELECT
@@ -98,15 +115,24 @@ const findReportSql = `
   WHERE tenant_id = ? AND id = ?
 `;
 
-const listAssessmentRunsSql = `
+function listAssessmentRunsSql(hasCursor: boolean): string {
+  return `
   SELECT
     id, tenant_id, domain, started_at, finished_at, score, grade,
     outcome, error_code
   FROM assessment_run
   WHERE tenant_id = ? AND domain = ?
+  ${
+    hasCursor
+      ? `AND (
+    started_at < ? OR (started_at = ? AND id < ?)
+  )`
+      : ''
+  }
   ORDER BY started_at DESC, id DESC
   LIMIT ?
 `;
+}
 
 const findAssessmentRunSql = `
   SELECT
@@ -131,11 +157,16 @@ export function createD1TenantReportStore(
   return {
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
+      const cursor = query.cursor;
+      const sql = listReportsSql(cursor !== undefined);
       const result = await prepareTenantQuery(
         database,
         scopedTenantId,
-        listReportsSql,
+        sql,
         query.policyDomain,
+        ...(cursor === undefined
+          ? []
+          : [cursor.receivedAt, cursor.receivedAt, cursor.id]),
         query.limit,
       ).all();
       return result.results.map((row) =>
@@ -165,7 +196,8 @@ export function createApiReportRepository(
         query.policyDomain.trim().length === 0 ||
         !Number.isSafeInteger(query.limit) ||
         query.limit < 1 ||
-        query.limit > 100
+        query.limit > 101 ||
+        !validCursor(query.cursor)
       ) {
         throw new Error('Report list query is invalid');
       }
@@ -187,11 +219,16 @@ export function createD1TenantAssessmentStore(
   return {
     async listAssessmentRuns(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
+      const cursor = query.cursor;
+      const sql = listAssessmentRunsSql(cursor !== undefined);
       const result = await prepareTenantQuery(
         database,
         scopedTenantId,
-        listAssessmentRunsSql,
+        sql,
         query.policyDomain,
+        ...(cursor === undefined
+          ? []
+          : [cursor.startedAt, cursor.startedAt, cursor.id]),
         query.limit,
       ).all();
       return result.results.map((row) =>
@@ -234,7 +271,8 @@ export function createApiAssessmentRepository(
         query.policyDomain.trim().length === 0 ||
         !Number.isSafeInteger(query.limit) ||
         query.limit < 1 ||
-        query.limit > 100
+        query.limit > 101 ||
+        !validCursor(query.cursor)
       ) {
         throw new Error('Assessment list query is invalid');
       }
@@ -266,6 +304,28 @@ function requiredTenantId(tenantId: string): string {
     throw new Error('tenantId is required for every API query');
   }
   return normalized;
+}
+
+function validCursor(
+  cursor: ReportListQuery['cursor'] | AssessmentListQuery['cursor'] | undefined,
+): boolean {
+  if (cursor === undefined) return true;
+  const timestamp =
+    'receivedAt' in cursor ? cursor.receivedAt : cursor.startedAt;
+  return (
+    typeof timestamp === 'string' &&
+    timestamp.length <= 64 &&
+    canonicalInstant(timestamp) &&
+    Number.isSafeInteger(cursor.id) &&
+    cursor.id >= 1
+  );
+}
+
+function canonicalInstant(value: string): boolean {
+  const timestamp = Date.parse(value);
+  return (
+    Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value
+  );
 }
 
 function reportSummaryFromRow(

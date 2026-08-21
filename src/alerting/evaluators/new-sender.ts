@@ -123,6 +123,8 @@ export function createNewSenderEvaluator(
             dkimPassMessages: observation.dkimPassMessages,
             spfPassMessages: observation.spfPassMessages,
           },
+          observationHours: comparisonDays(context.config) * 24,
+          previouslyObserved: observation.seenBeforeWindow,
           onboardingUrl: onboardingUrl(observation.sourceIp),
         }),
       };
@@ -246,6 +248,15 @@ function isActivelyMuted(mutedUntil: string | null, now: Date): boolean {
     throw new Error('new-sender mute timestamp is invalid');
   }
   return end > now.getTime();
+}
+
+function comparisonDays(config: AlertRuleEvaluationContext['config']): number {
+  const value =
+    config.comparisonWindowDays ?? DEFAULT_NEW_SENDER_COMPARISON_DAYS;
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error('new-sender comparison window must be a positive integer');
+  }
+  return value;
 }
 
 function onboardingUrl(sourceIp: string): string {

@@ -35,7 +35,9 @@ function database(
           return Promise.resolve(null);
         },
         all(): Promise<{ results: unknown[] }> {
-          return Promise.resolve({ results: [reportRow] });
+          return Promise.resolve({
+            results: sql.includes('FROM export_schedule') ? [] : [reportRow],
+          });
         },
         run(): Promise<unknown> {
           return Promise.resolve({});
@@ -63,6 +65,9 @@ describe('reachable export flow', () => {
         ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
         ACCESS_POLICY_AUD: 'a'.repeat(32),
         DB: database(captures),
+        APP_RATE_LIMITER: {
+          limit: () => Promise.resolve({ success: true }),
+        },
       },
       { verifyToken },
     );
@@ -88,5 +93,41 @@ describe('reachable export flow', () => {
     expect(captures).toHaveLength(1);
     expect(captures[0]?.sql).toContain('WHERE r.tenant_id = ?');
     expect(captures[0]?.values).toEqual(['default', 'example.invalid', 1]);
+  });
+
+  it('lists durable scheduled exports through the mounted app API route', async () => {
+    const captures: { sql: string; values: unknown[] }[] = [];
+    const response = await handleAppRequest(
+      new Request(
+        'https://dashboard.example.invalid/api/v1/scheduled-exports',
+        {
+          headers: {
+            'cf-access-jwt-assertion': 'synthetic-access-token',
+          },
+        },
+      ),
+      {
+        ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
+        ACCESS_POLICY_AUD: 'a'.repeat(32),
+        DB: database(captures),
+        ARCHIVE: {} as R2Bucket,
+        APP_RATE_LIMITER: {
+          limit: () => Promise.resolve({ success: true }),
+        },
+      },
+      { verifyToken: () => Promise.resolve({ sub: 'user-1' }) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      apiVersion: 'v1',
+      status: 'ok',
+      data: { schedules: [], nextCursor: null },
+    });
+    const scheduleQuery = captures.find(({ sql }) =>
+      sql.includes('FROM export_schedule'),
+    );
+    expect(scheduleQuery?.sql).toContain('LIMIT ?2');
+    expect(scheduleQuery?.values).toEqual(['default', 51]);
   });
 });

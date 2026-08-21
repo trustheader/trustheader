@@ -9,6 +9,7 @@ import {
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
+  AccessConfigurationError,
   accessConfigFromEnv,
   authenticateAccessRequest,
   type AccessKeyResolver,
@@ -206,6 +207,72 @@ describe('Access JWT verification', () => {
 });
 
 describe('Access-only authentication', () => {
+  it('prefers request-context Secrets Store values over direct bindings', async () => {
+    const teamStore = { get: vi.fn(() => Promise.resolve(issuer)) };
+    const audienceStore = { get: vi.fn(() => Promise.resolve(audience)) };
+    const verifyToken = vi.fn((_token, config) => Promise.resolve(config));
+
+    await expect(
+      authenticateAccessRequest(
+        new Request('https://dashboard.example.invalid/api/health', {
+          headers: { 'cf-access-jwt-assertion': 'signed-access-token' },
+        }),
+        {
+          ACCESS_TEAM_DOMAIN: 'direct-value-must-not-win',
+          ACCESS_POLICY_AUD: 'direct-value-must-not-win',
+          ACCESS_TEAM_DOMAIN_STORE: teamStore,
+          ACCESS_POLICY_AUD_STORE: audienceStore,
+        },
+        { verifyToken },
+      ),
+    ).resolves.toMatchObject({ issuer, audience });
+    expect(teamStore.get).toHaveBeenCalledOnce();
+    expect(audienceStore.get).toHaveBeenCalledOnce();
+  });
+
+  it('uses direct Access bindings when Store aliases are absent', async () => {
+    const verifyToken = vi.fn(() => Promise.resolve({ source: 'direct' }));
+
+    await expect(
+      authenticateAccessRequest(
+        new Request('https://dashboard.example.invalid/api/health', {
+          headers: { 'cf-access-jwt-assertion': 'signed-access-token' },
+        }),
+        {
+          ACCESS_TEAM_DOMAIN: issuer,
+          ACCESS_POLICY_AUD: audience,
+        },
+        { verifyToken },
+      ),
+    ).resolves.toEqual({ source: 'direct' });
+    expect(verifyToken).toHaveBeenCalledWith(
+      'signed-access-token',
+      expect.objectContaining({ issuer, audience }),
+      undefined,
+    );
+  });
+
+  it('fails closed when a configured Access Store binding cannot be read', async () => {
+    const verifyToken = vi.fn(() => Promise.resolve({}));
+
+    await expect(
+      authenticateAccessRequest(
+        new Request('https://dashboard.example.invalid/api/health', {
+          headers: { 'cf-access-jwt-assertion': 'signed-access-token' },
+        }),
+        {
+          ACCESS_TEAM_DOMAIN: issuer,
+          ACCESS_POLICY_AUD: audience,
+          ACCESS_TEAM_DOMAIN_STORE: {
+            get: () => Promise.reject(new Error('store unavailable')),
+          },
+        },
+        { verifyToken },
+      ),
+    ).rejects.toBeInstanceOf(AccessConfigurationError);
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
   it('rejects an Authorization bearer without a Cloudflare Access JWT', async () => {
     const verifyToken = vi.fn(() => Promise.reject(new Error('unexpected')));
     const response = await handleAppRequest(

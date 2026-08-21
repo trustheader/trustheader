@@ -171,6 +171,96 @@ describe('ingest telemetry metrics', () => {
     expect(records[0]).not.toHaveProperty('reporter_key');
     expect(records[0]).not.toHaveProperty('domain_key');
   });
+
+  it('resolves an async subject-key secret at emission time', async () => {
+    const records: IngestMetricRecord[] = [];
+    const telemetry = createIngestTelemetry({
+      sink: sinkFor(records),
+      subjectKeySecret: () => Promise.resolve(TEST_SUBJECT_KEY_SECRET),
+    });
+
+    await telemetry.received({
+      correlationId: CORRELATION_ID,
+      reporter: 'reporter@example.invalid',
+      domain: 'domain.example.invalid',
+    });
+
+    expect(records[0]?.reporter_key).toMatch(/^[0-9a-f]{16}$/u);
+    expect(records[0]?.domain_key).toMatch(/^[0-9a-f]{16}$/u);
+    expect(JSON.stringify(records[0])).not.toContain(
+      'reporter@example.invalid',
+    );
+    expect(JSON.stringify(records[0])).not.toContain('domain.example.invalid');
+  });
+
+  it('resolves the subject-key secret once per telemetry instance', async () => {
+    const provider = vi.fn(() => Promise.resolve(TEST_SUBJECT_KEY_SECRET));
+    const telemetry = createIngestTelemetry({
+      sink: sinkFor([]),
+      subjectKeySecret: provider,
+    });
+
+    await telemetry.received({
+      correlationId: CORRELATION_ID,
+      domain: 'first.example.invalid',
+    });
+    await telemetry.parsed({
+      correlationId: CORRELATION_ID,
+      domain: 'second.example.invalid',
+    });
+
+    expect(provider).toHaveBeenCalledOnce();
+  });
+
+  it('omits subject dimensions when an async secret is absent', async () => {
+    const records: IngestMetricRecord[] = [];
+    const telemetry = createIngestTelemetry({
+      sink: sinkFor(records),
+      subjectKeySecret: () => Promise.resolve(undefined),
+    });
+
+    await telemetry.received({
+      correlationId: CORRELATION_ID,
+      reporter: 'reporter@example.invalid',
+      domain: 'domain.example.invalid',
+    });
+
+    expect(records[0]).not.toHaveProperty('reporter_key');
+    expect(records[0]).not.toHaveProperty('domain_key');
+  });
+
+  it('fails loudly when the configured subject-key secret is empty', async () => {
+    const records: IngestMetricRecord[] = [];
+    const telemetry = createIngestTelemetry({
+      sink: sinkFor(records),
+      subjectKeySecret: () => Promise.resolve(''),
+    });
+
+    await expect(
+      telemetry.received({
+        correlationId: CORRELATION_ID,
+        reporter: 'reporter@example.invalid',
+        domain: 'domain.example.invalid',
+      }),
+    ).rejects.toThrow('opaque subject keys require a deployment secret');
+    expect(records).toHaveLength(0);
+  });
+
+  it('does not resolve the subject-key secret when no subject is present', async () => {
+    const provider = vi.fn(() => Promise.resolve(''));
+    const telemetry = createIngestTelemetry({
+      sink: sinkFor([]),
+      subjectKeySecret: provider,
+    });
+
+    await expect(
+      telemetry.failed({
+        correlationId: CORRELATION_ID,
+        stage: 'queue',
+      }),
+    ).resolves.toMatchObject({ outcome: 'failed' });
+    expect(provider).not.toHaveBeenCalled();
+  });
 });
 
 describe('ingest telemetry tracing', () => {

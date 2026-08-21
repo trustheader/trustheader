@@ -96,6 +96,8 @@ describe('new-sender evaluator', () => {
         dkimPassMessages: 4,
         spfPassMessages: 5,
       },
+      observationHours: 24,
+      previouslyObserved: false,
       onboardingUrl: '/sources/192.0.2.44',
     });
   });
