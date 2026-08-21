@@ -1,3 +1,4 @@
+import { gzipSync } from "fflate";
 import { expect, it, vi } from "vitest";
 
 import { PermanentQueueFailure } from "../../src/storage/queue-consumer";
@@ -86,6 +87,153 @@ it("stores a directly archived aggregate XML report", async () => {
     expect.any(String),
   ]);
 });
+
+it("routes a mailed gzip TLS-RPT part to its parser without a queue hint", async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(
+      tlsRptGzipMessage({
+        contentType: "application/tlsrpt+gzip",
+        filename:
+          "reporter.example.invalid!example.invalid!1786924800!1787011200!synthetic.json.gz",
+        includeReportId: false,
+      }),
+    ),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody("mailed-tlsrpt-parser-entry"),
+        r2Key: "raw/unknown/2026-08-18/mailed-tlsrpt-parser-entry.eml",
+        reportTypeHint: "unknown",
+      },
+      1,
+    ),
+  ).rejects.toMatchObject({ code: "tlsrpt-parse-failed" });
+
+  expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.params).toEqual(
+    expect.arrayContaining(["malformed", "tlsrpt-parse-failed"]),
+  );
+  expect(triageCommands[0]?.params).not.toContain("unclassified-payload");
+});
+
+it.each([
+  {
+    contentType: "application/tlsrpt+gzip",
+    filename: "reporter.example.invalid!example.invalid!1786924800!1787011200!synthetic.json.gz",
+  },
+  {
+    contentType: "application/gzip",
+    filename: "example.invalid!reporter.example.invalid!1786924800!1787011200.json.gz",
+  },
+  {
+    contentType: "application/octet-stream",
+    filename: "smtp-tls-report-example.invalid-2026-08-17.json.gz",
+  },
+])("stores a mailed gzip TLS-RPT carried as $contentType", async ({ contentType, filename }) => {
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, "batch");
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(
+      tlsRptGzipMessage({
+        contentType,
+        filename,
+        includeReportId: true,
+      }),
+    ),
+    reports,
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await processor.process(
+    {
+      ...messageBody("mailed-tlsrpt-stored"),
+      r2Key: "raw/unknown/2026-08-18/mailed-tlsrpt-stored.eml",
+      reportTypeHint: "unknown",
+    },
+    1,
+  );
+
+  expect(batch).toHaveBeenCalledOnce();
+  expect(
+    batch.mock.calls[0]?.[0].some(
+      ({ sql }) => /INSERT INTO report\s*\(/u.test(sql) && sql.includes("'tlsrpt'"),
+    ),
+  ).toBe(true);
+  expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.sql).toContain("reprocess_status = 'resolved'");
+  expect(triageCommands[0]?.params).not.toContain("unclassified-payload");
+});
+
+it.each([
+  {
+    name: "entity-bearing output",
+    attachmentBytes: gzipSync(
+      new TextEncoder().encode('<!DOCTYPE report [<!ENTITY x "unsafe">]><report>&x;</report>'),
+    ),
+    errorCode: "doctype-or-entity",
+    maxDecompressedBytes: 1024 * 1024,
+  },
+  {
+    name: "oversized output",
+    attachmentBytes: gzipSync(new Uint8Array(2048).fill(0x41)),
+    errorCode: "decompressed-size-exceeded",
+    maxDecompressedBytes: 1024,
+  },
+  {
+    name: "deeply nested output",
+    attachmentBytes: nestedGzip(new TextEncoder().encode("{}"), 6),
+    errorCode: "container-depth-exceeded",
+    maxDecompressedBytes: 1024 * 1024,
+  },
+])(
+  "rejects a mailed TLS-RPT $name before its parser runs",
+  async ({ attachmentBytes, errorCode, maxDecompressedBytes }) => {
+    const triageCommands: TriageSqlCommand[] = [];
+    const processor = createArchivedReportProcessor({
+      archive: archiveWith(
+        tlsRptGzipMessage({
+          contentType: "application/gzip",
+          filename:
+            "reporter.example.invalid!example.invalid!1786924800!1787011200!hostile.json.gz",
+          includeReportId: true,
+          attachmentBytes,
+        }),
+      ),
+      reports: unusedReportDatabase(),
+      triage: capturingTriageDatabase(triageCommands),
+      analytics: { writeDataPoint: () => undefined },
+      rollupBudgetFactory: () => ({ remaining: 250 }),
+      maxDecompressedBytes,
+    });
+
+    await expect(
+      processor.process(
+        {
+          ...messageBody("mailed-tlsrpt-hostile"),
+          r2Key: "raw/unknown/2026-08-18/mailed-tlsrpt-hostile.eml",
+          reportTypeHint: "unknown",
+        },
+        1,
+      ),
+    ).rejects.toMatchObject({ code: errorCode });
+
+    expect(triageCommands).toHaveLength(1);
+    expect(triageCommands[0]?.params).toEqual(expect.arrayContaining(["malformed", errorCode]));
+    expect(triageCommands[0]?.params).not.toContain("unclassified-payload");
+  },
+);
 
 it("dispatches and stores a pre-RFC-9991 failure report with compatibility warnings", async () => {
   const reports = storingReportDatabase();
@@ -707,6 +855,70 @@ function aggregateXml(options: { includeReporterEmail: boolean }): string {
       <auth_results/>
     </record>
   </feedback>`;
+}
+
+function tlsRptGzipMessage(options: {
+  contentType: string;
+  filename: string;
+  includeReportId: boolean;
+  attachmentBytes?: Uint8Array;
+}): string {
+  const report = {
+    "organization-name": "Synthetic Transport Reporter",
+    "date-range": {
+      "start-datetime": "2026-08-17T00:00:00Z",
+      "end-datetime": "2026-08-17T23:59:59Z",
+    },
+    "contact-info": "reports@reporter.example.invalid",
+    ...(options.includeReportId ? { "report-id": "synthetic-mailed-tlsrpt" } : {}),
+    policies: [
+      {
+        policy: {
+          "policy-type": "sts",
+          "policy-string": ["version: STSv1", "mode: testing"],
+          "policy-domain": "example.invalid",
+        },
+        summary: {
+          "total-successful-session-count": 1,
+          "total-failure-session-count": 0,
+        },
+      },
+    ],
+  };
+  const compressed =
+    options.attachmentBytes ?? gzipSync(new TextEncoder().encode(JSON.stringify(report)));
+  return [
+    "From: sender@reporter.example.invalid",
+    "To: reports@example.invalid",
+    "Subject: Report Domain: example.invalid Submitter: reporter.example.invalid",
+    "TLS-Report-Domain: example.invalid",
+    "TLS-Report-Submitter: reporter.example.invalid",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/report; report-type="tlsrpt"; boundary="tls-report"',
+    "",
+    "--tls-report",
+    "Content-Type: text/plain; charset=us-ascii",
+    "",
+    "Synthetic SMTP TLS report",
+    "--tls-report",
+    `Content-Type: ${options.contentType}`,
+    "Content-Transfer-Encoding: base64",
+    `Content-Disposition: attachment; filename="${options.filename}"`,
+    "",
+    base64Encode(compressed),
+    "--tls-report--",
+    "",
+  ].join("\r\n");
+}
+
+function base64Encode(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64");
+}
+
+function nestedGzip(bytes: Uint8Array, depth: number): Uint8Array {
+  let nested = bytes;
+  for (let index = 0; index < depth; index += 1) nested = gzipSync(nested);
+  return nested;
 }
 
 function failureMessage(options: {

@@ -1,46 +1,48 @@
-import {
-  concatBytes,
-  decodeMessage,
-  DecodeError,
-  DEFAULT_MAX_COMPRESSED_BYTES,
-  disambiguateReport,
-  assertNoDoctypeOrEntity,
-  type DecodedReport,
-  unwrapPayload,
-} from "../ingest/decode";
-import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
+import type { ObservedSource } from "../enrichment/observed-source";
+import { writeTlsRptReport } from "../features/tls/report-writer";
 import {
   createEmailRoutingReceiptAuthenticationEvidence,
   createOperatorUploadAuthenticationEvidence,
   type TrustedAuthenticationEvidence,
 } from "../ingest/authenticity-provenance";
-import type { ObservedSource } from "../enrichment/observed-source";
-import { writeTlsRptReport } from "../features/tls/report-writer";
+import {
+  assertNoDoctypeOrEntity,
+  concatBytes,
+  DEFAULT_MAX_COMPRESSED_BYTES,
+  type DecodedReport,
+  DecodeError,
+  decodeMessage,
+  disambiguateReport,
+  isTlsRptMessage,
+  isTlsRptReportPart,
+  type MimeParseResult,
+  unwrapPayload,
+} from "../ingest/decode";
+import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
 import { MalformedInput } from "../shared/errors";
 import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
-import type { IngestMessage, ParseWarning } from "../shared/types";
-import type { ReportType } from "../shared/types";
+import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
 import type { AnalyticsWriter } from "./analytics";
+import { PermanentQueueFailure } from "./queue-consumer";
 import {
   claimPendingAuthenticityReplay,
   finishAuthenticityReplay,
   isAuthenticityReplayClaimActive,
   releaseAuthenticityReplayClaim,
 } from "./report-authenticity";
-import { PermanentQueueFailure } from "./queue-consumer";
-import { type ReportDatabase, writeAggregateReport, writeFailureReport } from "./report-writer";
 import {
   type RollupBudget,
   type RollupWriteResult,
   writeReportRollups,
   writeRollup,
 } from "./report-rollup";
+import { type ReportDatabase, writeAggregateReport, writeFailureReport } from "./report-writer";
 import {
+  recordResolvedTriage,
+  recordTriage,
+  resolveClassifiedTriage,
   type TriageDatabase,
   type TriageKind,
-  recordTriage,
-  recordResolvedTriage,
-  resolveClassifiedTriage,
 } from "./triage";
 
 export interface ArchiveReader {
@@ -92,6 +94,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         throw new PermanentQueueFailure("archive-missing", "the archived payload does not exist");
       }
       let decodedReports: readonly DecodedReport[];
+      let decodedMime: MimeParseResult | null = null;
       let rawMessageBytes: Uint8Array | null = null;
       if (isDirectArchiveKey(message.r2Key)) {
         try {
@@ -129,6 +132,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         const decoded = await decodeMessage(rawMessageBytes, {
           maxDecompressedBytes: options.maxDecompressedBytes,
         });
+        decodedMime = decoded.mime;
         decodedReports = decoded.reports;
       }
       const detectedFailureIndex = decodedReports.findIndex(
@@ -165,6 +169,12 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
       let failureReceiptDuplicate = false;
       for (const [attachmentIndex, decodedReport] of reportsToProcess) {
         const attachment = decodedReport.attachment;
+        // Mailed queue pointers intentionally carry an unknown hint. MIME metadata may select the
+        // TLS parser only after magic-byte unwrapping; the parser still validates the JSON schema.
+        const tlsRptParserHint =
+          message.reportTypeHint === "tlsrpt" ||
+          isTlsRptReportPart(attachment?.mimeType) ||
+          (decodedMime !== null && isTlsRptMessage(decodedMime));
         const isFailureTriage = failureSensitiveIndex !== null;
         const triage = (kind: TriageKind, errorCode: string, errorDetail: string): Promise<void> =>
           recordTriage(options.triage, {
@@ -235,7 +245,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         if (
           decodedReport.payload === null ||
           (decodedReport.reportType === "unknown" &&
-            !(message.reportTypeHint === "tlsrpt" && decodedReport.payload.format === "json"))
+            !(tlsRptParserHint && decodedReport.payload.format === "json"))
         ) {
           await triage("unknown", "unclassified-payload", "payload format was not recognised");
           if (decodedReport.reportType === "dmarc-failure") {
@@ -317,7 +327,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         }
         if (
           decodedReport.reportType === "tlsrpt" ||
-          (message.reportTypeHint === "tlsrpt" && decodedReport.payload.format === "json")
+          (tlsRptParserHint && decodedReport.payload.format === "json")
         ) {
           const parsed = parseTlsRptReport(decodedReport.payload.bytes);
           if (!parsed.ok || parsed.data === null) {

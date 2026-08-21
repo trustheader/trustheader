@@ -4,7 +4,7 @@ import PostalMime, {
   type RawEmail,
 } from "postal-mime";
 
-import { toUint8Array, type ByteSource } from "./bytes";
+import { type ByteSource, toUint8Array } from "./bytes";
 
 export interface MimeHeader {
   readonly key: string;
@@ -90,6 +90,20 @@ export function isArfMessage(result: MimeParseResult): boolean {
 
 export function isArfReportPart(contentType: string | null | undefined): boolean {
   return contentType?.split(";", 1)[0]?.trim().toLowerCase() === "message/feedback-report";
+}
+
+export function isTlsRptMessage(result: MimeParseResult): boolean {
+  const contentType = result.headers.find((header) => header.key === "content-type")?.value;
+  return (
+    contentType !== undefined &&
+    /multipart\/report\b/iu.test(contentType) &&
+    /report-type\s*=\s*["']?tlsrpt\b/iu.test(contentType)
+  );
+}
+
+export function isTlsRptReportPart(contentType: string | null | undefined): boolean {
+  const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase();
+  return mediaType === "application/tlsrpt+json" || mediaType === "application/tlsrpt+gzip";
 }
 
 function copyHeader(header: PostalHeader): MimeHeader {
