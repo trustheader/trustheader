@@ -2,17 +2,18 @@ import {
   createLocalJWKSet,
   exportJWK,
   generateKeyPair,
-  SignJWT,
   type JSONWebKeySet,
   type JWTPayload,
+  SignJWT,
 } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   AccessConfigurationError,
+  type AccessKeyResolver,
   accessConfigFromEnv,
   authenticateAccessRequest,
-  type AccessKeyResolver,
+  resolveAccessEnvironment,
   verifyAccessJwt,
 } from "../../src/security/access";
 import { handleAppRequest } from "../../src/workers/app";
@@ -201,6 +202,60 @@ describe("Access JWT verification", () => {
 });
 
 describe("Access-only authentication", () => {
+  it("rejects a scheme-less team domain from Store as a source-aware malformed value", async () => {
+    const storedValue = "example-team.cloudflareaccess.com";
+
+    await expect(
+      resolveAccessEnvironment({
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        ACCESS_TEAM_DOMAIN_STORE: {
+          get: () => Promise.resolve(storedValue),
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: "AccessConfigurationError",
+      message: "Access configuration is missing or invalid",
+      secretName: "ACCESS_TEAM_DOMAIN",
+      secretSource: "store",
+      failure: "malformed",
+    });
+  });
+
+  it.each([
+    [
+      "missing direct binding",
+      { ACCESS_POLICY_AUD: audience },
+      { secretName: "ACCESS_TEAM_DOMAIN", secretSource: "direct", failure: "missing" },
+    ],
+    [
+      "Store read rejection",
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        ACCESS_TEAM_DOMAIN_STORE: { get: () => Promise.reject(new Error("unavailable")) },
+      },
+      { secretName: "ACCESS_TEAM_DOMAIN", secretSource: "store", failure: "unreadable" },
+    ],
+    [
+      "malformed direct binding",
+      { ACCESS_TEAM_DOMAIN: issuer, ACCESS_POLICY_AUD: "not-an-audience" },
+      { secretName: "ACCESS_POLICY_AUD", secretSource: "direct", failure: "malformed" },
+    ],
+  ] as const)("distinguishes a %s without disclosing its value", async (_case, env, expected) => {
+    let caught: unknown;
+    try {
+      await resolveAccessEnvironment(env);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(AccessConfigurationError);
+    expect(caught).toMatchObject(expected);
+    expect(String(caught)).not.toContain("not-an-audience");
+    expect(String(caught)).not.toContain("unavailable");
+  });
+
   it("prefers request-context Secrets Store values over direct bindings", async () => {
     const teamStore = { get: vi.fn(() => Promise.resolve(issuer)) };
     const audienceStore = { get: vi.fn(() => Promise.resolve(audience)) };

@@ -86,3 +86,10 @@ jobs:
             version_id="$(<"$RUNNER_TEMP/$worker_env-version-id")"
             npx wrangler versions deploy --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
           done
+      - name: Authenticated post-deploy smoke
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          E2E_ALLOWED_ORIGIN: ${{ vars.E2E_ALLOWED_ORIGIN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/ci/authenticated-smoke.mjs

@@ -1,32 +1,3 @@
-import { createLogger, createOperationContext } from "../shared/logging";
-import { apiError } from "../api/http";
-import {
-  createApiAssessmentRepository,
-  createApiReportRepository,
-  createD1TenantAssessmentStore,
-  createD1TenantReportStore,
-} from "../api/repository";
-import { createD1ExportRepository } from "../features/export/d1-repository";
-import { createD1MonitoredDomainStore } from "../data/domains";
-import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
-import {
-  createD1DomainCleanupStore,
-  processCleanupCandidate,
-  type DomainCleanupStore,
-} from "../data/domain-cleanup";
-import { createAuthorizationPublisher } from "../dns/authorization-publisher";
-import type { AuthorizationPublisher } from "../dns/authorization-publisher";
-import { createResolver } from "../shared/resolver";
-import { createD1ReportsFeatureRepository } from "../features/reports";
-import { createD1SourceDatabase } from "../features/sources/repository";
-import { createAssessmentFeatureRepository } from "../features/assessments";
-import { createD1TlsRptAnalyticsRepository } from "../features/tls/analytics-repository";
-import {
-  createAlertApiStore,
-  createAlertChannelTestAttemptStore,
-  createD1AlertStoreDatabase,
-  type AlertChannelTestDelivery,
-} from "../api/alert-store";
 import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
@@ -36,39 +7,71 @@ import {
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import {
+  type AlertChannelTestDelivery,
+  createAlertApiStore,
+  createAlertChannelTestAttemptStore,
+  createD1AlertStoreDatabase,
+} from "../api/alert-store";
+import { apiError } from "../api/http";
+import { enforceAuthenticatedApiRateLimit } from "../api/rate-limit";
+import {
+  createApiAssessmentRepository,
+  createApiReportRepository,
+  createD1TenantAssessmentStore,
+  createD1TenantReportStore,
+} from "../api/repository";
+import {
+  type ApiHandlerDependencies,
   apiAccessErrorResponse,
   routeApiV1Request,
-  type ApiHandlerDependencies,
 } from "../api/routes";
+import type { TenantCoordinator } from "../coordination/tenant-coordinator";
+import {
+  createD1DomainCleanupStore,
+  type DomainCleanupStore,
+  processCleanupCandidate,
+} from "../data/domain-cleanup";
+import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
+import { createD1MonitoredDomainStore } from "../data/domains";
 import { resolveDefaultTenantId, type TenantDatabase } from "../data/tenant";
+import type { AuthorizationPublisher } from "../dns/authorization-publisher";
+import { createAuthorizationPublisher } from "../dns/authorization-publisher";
+import { createAssessmentFeatureRepository } from "../features/assessments";
+import { createD1ExportRepository } from "../features/export/d1-repository";
+import {
+  createD1ExportPersistenceDatabase,
+  createD1ScheduledExportRepository,
+} from "../features/exports/persistence";
+import { createD1OverviewRepository } from "../features/overview";
+import { createD1ReportsFeatureRepository } from "../features/reports";
+import { createD1RolloutRepository } from "../features/rollout";
+import { createD1SourceDatabase } from "../features/sources/repository";
+import { createD1TlsRptAnalyticsRepository } from "../features/tls/analytics-repository";
 import { isSourceAvailabilityPath, sourceAvailabilityResponse } from "../legal/source-availability";
+import { createD1MtaStsPolicyRepository } from "../mta-sts/repository";
+import { createDelegationExitBundle } from "../onboarding/delegation-exit";
+import type { VersionedR2Bucket } from "../reference-data/versioned-r2";
 import {
   AccessConfigurationError,
-  AccessTokenMissingError,
-  authenticateAccessRequest,
-  resolveStoreFirstSecret,
   type AccessEnvironment,
+  AccessTokenMissingError,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
+  type ResolvedAccessEnvironment,
+  resolveAccessEnvironment,
+  resolveStoreFirstSecret,
+  type SecretSource,
   type SecretStoreBinding,
 } from "../security/access";
-import type { TenantCoordinator } from "../coordination/tenant-coordinator";
-import type { ArchiveBucket } from "../storage/archive";
+import { createLogger, createOperationContext } from "../shared/logging";
+import { createResolver } from "../shared/resolver";
 import type { IngestMessage } from "../shared/types";
-import type { VersionedR2Bucket } from "../reference-data/versioned-r2";
-import { createD1OverviewRepository } from "../features/overview";
-import { createD1RolloutRepository } from "../features/rollout";
+import type { ArchiveBucket } from "../storage/archive";
 import {
   createD1FailureRetentionDatabase,
   purgeFailureReport,
   purgeFailureReportsForDomain,
 } from "../storage/failure-retention";
-import { enforceAuthenticatedApiRateLimit } from "../api/rate-limit";
-import { createD1MtaStsPolicyRepository } from "../mta-sts/repository";
-import { createDelegationExitBundle } from "../onboarding/delegation-exit";
-import {
-  createD1ExportPersistenceDatabase,
-  createD1ScheduledExportRepository,
-} from "../features/exports/persistence";
 
 export type { Finding, ReportType } from "../shared/types";
 
@@ -113,7 +116,15 @@ export async function handleAppScheduled(
   const cleanup =
     dependencies.cleanup ??
     (env.DB === undefined ? undefined : createD1DomainCleanupStore(env.DB as D1Database));
-  const publisher = dependencies.publisher ?? (await authorizationPublisherFor(env));
+  let publisher: AuthorizationPublisher | null | undefined;
+  try {
+    publisher = dependencies.publisher ?? (await authorizationPublisherFor(env));
+  } catch (error) {
+    if (error instanceof AccessConfigurationError) {
+      logAccessConfigurationError(error, createOperationContext());
+    }
+    throw error;
+  }
   if (cleanup === undefined || publisher === null) {
     throw new Error("Authorization cleanup schedule is not configured.");
   }
@@ -147,9 +158,14 @@ export async function handleAppRequest(
 
   if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
     let identity;
+    let accessEnvironment: ResolvedAccessEnvironment;
     try {
-      identity = await authenticateAccessRequest(request, env, verification);
+      accessEnvironment = await resolveAccessEnvironment(env);
+      identity = await authenticateAccessRequest(request, accessEnvironment, verification);
     } catch (error) {
+      if (error instanceof AccessConfigurationError) {
+        logAccessConfigurationError(error, context);
+      }
       return apiAccessErrorResponse(error);
     }
     const rateLimitRejection = await enforceAuthenticatedApiRateLimit(
@@ -177,7 +193,10 @@ export async function handleAppRequest(
         authorizationPublisherFor(env),
         alertApiStore(env, alertRepository, coordinator),
       ]);
-    } catch {
+    } catch (error) {
+      if (error instanceof AccessConfigurationError) {
+        logAccessConfigurationError(error, context);
+      }
       return apiError(500, "configuration-error", "Internal configuration error");
     }
     const reportImport = reportImportFor(env);
@@ -196,7 +215,7 @@ export async function handleAppRequest(
         ? null
         : { primaryEndpoint, secondaryEndpoint };
     const response = await routeApiV1Request(request, {
-      accessEnvironment: env,
+      accessEnvironment,
       accessVerification: verification,
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
@@ -302,10 +321,7 @@ export async function handleAppRequest(
     await authenticateAccessRequest(request, env, verification);
   } catch (error) {
     if (error instanceof AccessConfigurationError) {
-      logger.error("operation-failed", context, error, {
-        outcome: "rejected",
-        httpStatus: 500,
-      });
+      logAccessConfigurationError(error, context);
       return new Response("Internal configuration error", {
         status: 500,
         headers: { "x-correlation-id": context.correlationId },
@@ -377,6 +393,10 @@ async function alertApiStore(
   const webhookSigningSecret = await resolveStoreFirstSecret(
     env.WEBHOOK_SIGNING_SECRET_STORE,
     env.WEBHOOK_SIGNING_SECRET,
+    {
+      secretName: "WEBHOOK_SIGNING_SECRET",
+      validate: nonBlankStoreValue,
+    },
   );
   const delivery = createAlertChannelDelivery({
     channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB as D1Database)),
@@ -443,8 +463,14 @@ async function authorizationPublisherFor(
   env: AppEnvironment,
 ): Promise<AuthorizationPublisher | null> {
   const [apiTokenValue, zoneIdValue] = await Promise.all([
-    resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN),
-    resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID),
+    resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
+      secretName: "REPORT_AUTH_DNS_TOKEN",
+      validate: nonBlankStoreValue,
+    }),
+    resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID, {
+      secretName: "REPORT_AUTH_ZONE_ID",
+      validate: nonBlankStoreValue,
+    }),
   ]);
   const apiToken = apiTokenValue?.trim();
   const zoneId = zoneIdValue?.trim();
@@ -454,6 +480,31 @@ async function authorizationPublisherFor(
     return null;
   }
   return createAuthorizationPublisher({ apiToken, zoneId });
+}
+
+function nonBlankStoreValue(value: string, source: SecretSource): boolean {
+  // Empty direct bindings retain their established optional/absent meaning.
+  // A configured Store alias is authoritative and must not silently disable a
+  // working direct fallback by returning an empty value.
+  return source === "direct" || value.trim() !== "";
+}
+
+function logAccessConfigurationError(
+  error: AccessConfigurationError,
+  context: ReturnType<typeof createOperationContext>,
+): void {
+  console.error(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: "error",
+      event: "access-configuration-error",
+      worker: "app",
+      correlationId: context.correlationId,
+      secretName: error.secretName,
+      secretSource: error.secretSource,
+      failure: error.failure,
+    }),
+  );
 }
 
 function reportImportFor(env: AppEnvironment): ApiHandlerDependencies["reportImport"] {

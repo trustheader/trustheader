@@ -1,9 +1,9 @@
 import {
-  createRemoteJWKSet,
-  jwtVerify,
   type CryptoKey,
+  createRemoteJWKSet,
   type JWTPayload,
   type JWTVerifyGetKey,
+  jwtVerify,
 } from "jose";
 
 export const accessJwtHeader = "cf-access-jwt-assertion";
@@ -41,10 +41,20 @@ export interface AccessVerificationOptions {
   verifyToken?: AccessTokenVerifier;
 }
 
+export type SecretSource = "store" | "direct";
+export type AccessConfigurationFailure = "missing" | "unreadable" | "malformed";
+
 export class AccessConfigurationError extends Error {
-  constructor() {
+  readonly secretName: string;
+  readonly secretSource: SecretSource;
+  readonly failure: AccessConfigurationFailure;
+
+  constructor(secretName: string, secretSource: SecretSource, failure: AccessConfigurationFailure) {
     super("Access configuration is missing or invalid");
     this.name = "AccessConfigurationError";
+    this.secretName = secretName;
+    this.secretSource = secretSource;
+    this.failure = failure;
   }
 }
 
@@ -66,73 +76,91 @@ const placeholderPattern = /(?:example\.invalid|replace(?:-at-deploy)?|placehold
 const audiencePattern = /^[A-Za-z0-9_-]{32,128}$/;
 const allZeroAudiencePattern = /^0+$/;
 
-function invalidConfiguration(): never {
-  throw new AccessConfigurationError();
+export interface SecretResolutionOptions {
+  readonly secretName: string;
+  readonly required?: boolean;
+  readonly validate?: (value: string, source: SecretSource) => boolean;
 }
 
 export async function resolveStoreFirstSecret(
   storeBinding: SecretStoreBinding | undefined,
   directBinding: string | undefined,
+  options?: SecretResolutionOptions,
 ): Promise<string | undefined> {
-  if (storeBinding === undefined) return directBinding;
-  return storeBinding.get();
+  if (storeBinding !== undefined) {
+    let value: string;
+    try {
+      value = await storeBinding.get();
+    } catch {
+      if (options === undefined) throw new Error("Secrets Store binding is unreadable");
+      throw new AccessConfigurationError(options.secretName, "store", "unreadable");
+    }
+    if (options?.validate !== undefined && !options.validate(value, "store")) {
+      throw new AccessConfigurationError(options.secretName, "store", "malformed");
+    }
+    return value;
+  }
+
+  if (directBinding === undefined) {
+    if (options?.required === true) {
+      throw new AccessConfigurationError(options.secretName, "direct", "missing");
+    }
+    return undefined;
+  }
+  if (options?.validate !== undefined && !options.validate(directBinding, "direct")) {
+    throw new AccessConfigurationError(options.secretName, "direct", "malformed");
+  }
+  return directBinding;
 }
 
 export async function resolveAccessEnvironment(
   env: AccessEnvironment,
 ): Promise<ResolvedAccessEnvironment> {
-  try {
-    const [teamDomain, audience] = await Promise.all([
-      resolveStoreFirstSecret(env.ACCESS_TEAM_DOMAIN_STORE, env.ACCESS_TEAM_DOMAIN),
-      resolveStoreFirstSecret(env.ACCESS_POLICY_AUD_STORE, env.ACCESS_POLICY_AUD),
-    ]);
-    return {
-      ...(teamDomain === undefined ? {} : { ACCESS_TEAM_DOMAIN: teamDomain }),
-      ...(audience === undefined ? {} : { ACCESS_POLICY_AUD: audience }),
-    };
-  } catch {
-    // A configured Store binding that cannot be read is an authentication
-    // configuration failure. Falling back here would hide a broken binding
-    // and make the migration's live proof meaningless.
-    return invalidConfiguration();
+  const [teamDomain, audience] = await Promise.all([
+    resolveStoreFirstSecret(env.ACCESS_TEAM_DOMAIN_STORE, env.ACCESS_TEAM_DOMAIN, {
+      secretName: "ACCESS_TEAM_DOMAIN",
+      required: true,
+      validate: isValidTeamDomain,
+    }),
+    resolveStoreFirstSecret(env.ACCESS_POLICY_AUD_STORE, env.ACCESS_POLICY_AUD, {
+      secretName: "ACCESS_POLICY_AUD",
+      required: true,
+      validate: isValidAudience,
+    }),
+  ]);
+  // Both resolutions are required above. Keep this defensive narrowing local
+  // so the generic optional-secret resolver retains its precise return type.
+  if (teamDomain === undefined) {
+    throw new AccessConfigurationError("ACCESS_TEAM_DOMAIN", "direct", "missing");
   }
+  if (audience === undefined) {
+    throw new AccessConfigurationError("ACCESS_POLICY_AUD", "direct", "missing");
+  }
+  return {
+    ACCESS_TEAM_DOMAIN: teamDomain,
+    ACCESS_POLICY_AUD: audience,
+  };
 }
 
 export function accessConfigFromEnv(env: ResolvedAccessEnvironment): AccessConfig {
-  const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
-  const audience = env.ACCESS_POLICY_AUD?.trim();
-
-  if (
-    teamDomain === undefined ||
-    teamDomain === "" ||
-    audience === undefined ||
-    audience === "" ||
-    placeholderPattern.test(teamDomain) ||
-    placeholderPattern.test(audience) ||
-    !audiencePattern.test(audience) ||
-    allZeroAudiencePattern.test(audience)
-  ) {
-    return invalidConfiguration();
+  const rawTeamDomain = env.ACCESS_TEAM_DOMAIN;
+  if (rawTeamDomain === undefined) {
+    throw new AccessConfigurationError("ACCESS_TEAM_DOMAIN", "direct", "missing");
+  }
+  if (!isValidTeamDomain(rawTeamDomain)) {
+    throw new AccessConfigurationError("ACCESS_TEAM_DOMAIN", "direct", "malformed");
+  }
+  const rawAudience = env.ACCESS_POLICY_AUD;
+  if (rawAudience === undefined) {
+    throw new AccessConfigurationError("ACCESS_POLICY_AUD", "direct", "missing");
+  }
+  if (!isValidAudience(rawAudience)) {
+    throw new AccessConfigurationError("ACCESS_POLICY_AUD", "direct", "malformed");
   }
 
-  let teamUrl: URL;
-  try {
-    teamUrl = new URL(teamDomain);
-  } catch {
-    return invalidConfiguration();
-  }
-
-  if (
-    teamUrl.protocol !== "https:" ||
-    teamUrl.username !== "" ||
-    teamUrl.password !== "" ||
-    teamUrl.search !== "" ||
-    teamUrl.hash !== "" ||
-    (teamUrl.pathname !== "/" && teamUrl.pathname !== "") ||
-    !teamUrl.hostname.endsWith(".cloudflareaccess.com")
-  ) {
-    return invalidConfiguration();
-  }
+  const teamDomain = rawTeamDomain.trim();
+  const audience = rawAudience.trim();
+  const teamUrl = new URL(teamDomain);
 
   const issuer = teamUrl.origin;
   return {
@@ -140,6 +168,41 @@ export function accessConfigFromEnv(env: ResolvedAccessEnvironment): AccessConfi
     audience,
     jwksUrl: new URL("/cdn-cgi/access/certs", issuer),
   };
+}
+
+function isValidAudience(value: string): boolean {
+  const audience = value.trim();
+  return (
+    audience !== "" &&
+    !placeholderPattern.test(audience) &&
+    audiencePattern.test(audience) &&
+    !allZeroAudiencePattern.test(audience)
+  );
+}
+
+function isValidTeamDomain(value: string): boolean {
+  const teamDomain = value.trim();
+  if (
+    teamDomain === "" ||
+    placeholderPattern.test(teamDomain) ||
+    !teamDomain.toLowerCase().startsWith("https://")
+  ) {
+    return false;
+  }
+  try {
+    const teamUrl = new URL(teamDomain);
+    return (
+      teamUrl.protocol === "https:" &&
+      teamUrl.username === "" &&
+      teamUrl.password === "" &&
+      teamUrl.search === "" &&
+      teamUrl.hash === "" &&
+      (teamUrl.pathname === "/" || teamUrl.pathname === "") &&
+      teamUrl.hostname.endsWith(".cloudflareaccess.com")
+    );
+  } catch {
+    return false;
+  }
 }
 
 // This cache contains only immutable public key material managed by jose. It never

@@ -2,9 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
-
-import { handleAppRequest, handleAppScheduled } from "../../src/workers/app";
 import { cleanupCandidate, type DomainCleanupStore } from "../../src/data/domain-cleanup";
+import { handleAppRequest, handleAppScheduled } from "../../src/workers/app";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -13,6 +12,79 @@ function allowRateLimiter(): RateLimit {
 }
 
 describe("application API integration", () => {
+  it.each([
+    ["authenticated API", "https://dashboard.example.invalid/api/v1/reports"],
+    ["authenticated asset", "https://dashboard.example.invalid/"],
+  ])(
+    "emits one value-free structured event for malformed Store Access on the %s path",
+    async (_case, url) => {
+      const storedValue = "sensitive-team-value.invalid";
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+      try {
+        const response = await handleAppRequest(
+          new Request(url, {
+            headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+          }),
+          {
+            ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+            ACCESS_POLICY_AUD: "a".repeat(32),
+            ACCESS_TEAM_DOMAIN_STORE: { get: () => Promise.resolve(storedValue) },
+            APP_RATE_LIMITER: allowRateLimiter(),
+          },
+          { verifyToken: () => Promise.resolve({ sub: "operator" }) },
+        );
+
+        expect(response.status).toBe(500);
+        expect(error).toHaveBeenCalledOnce();
+        const event = JSON.parse(String(error.mock.calls[0]?.[0]));
+        expect(event).toMatchObject({
+          event: "access-configuration-error",
+          worker: "app",
+          secretName: "ACCESS_TEAM_DOMAIN",
+          secretSource: "store",
+          failure: "malformed",
+        });
+        expect(JSON.stringify(event)).not.toContain(storedValue);
+      } finally {
+        error.mockRestore();
+      }
+    },
+  );
+
+  it("emits one structured event when Store-backed dependency configuration fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const response = await handleAppRequest(
+        new Request("https://dashboard.example.invalid/api/v1/alerts/rules", {
+          headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+        }),
+        {
+          ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+          ACCESS_POLICY_AUD: "a".repeat(32),
+          DEFAULT_TENANT_ID: "tenant-a",
+          DB: { prepare: vi.fn() },
+          APPLICATION_BASE_URL: "https://dashboard.example.invalid",
+          WEBHOOK_SIGNING_SECRET: "valid-direct-secret",
+          WEBHOOK_SIGNING_SECRET_STORE: { get: () => Promise.resolve("   ") },
+          APP_RATE_LIMITER: allowRateLimiter(),
+        },
+        { verifyToken: () => Promise.resolve({ sub: "operator" }) },
+      );
+
+      expect(response.status).toBe(500);
+      expect(error).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
+        event: "access-configuration-error",
+        secretName: "WEBHOOK_SIGNING_SECRET",
+        secretSource: "store",
+        failure: "malformed",
+      });
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("configures one canonical application base URL on the app Worker", () => {
     const config = readFileSync(`${repositoryRoot}/wrangler.jsonc`, "utf8");
     const appStart = config.indexOf('"app": {');
@@ -421,8 +493,8 @@ describe("application API integration", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(accessTeamStore.get).toHaveBeenCalledTimes(2);
-    expect(accessAudienceStore.get).toHaveBeenCalledTimes(2);
+    expect(accessTeamStore.get).toHaveBeenCalledOnce();
+    expect(accessAudienceStore.get).toHaveBeenCalledOnce();
     expect(dnsTokenStore.get).toHaveBeenCalledOnce();
     expect(zoneIdStore.get).toHaveBeenCalledOnce();
     expect(webhookStore.get).toHaveBeenCalledOnce();
@@ -522,6 +594,55 @@ describe("application API integration", () => {
     ).resolves.toBeUndefined();
     expect(dnsTokenStore.get).toHaveBeenCalledOnce();
     expect(zoneIdStore.get).toHaveBeenCalledOnce();
+  });
+
+  it("emits one structured event when scheduled Store configuration is malformed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const cleanup = { due: vi.fn() } as unknown as DomainCleanupStore;
+    try {
+      await expect(
+        handleAppScheduled(
+          {
+            REPORT_AUTH_DNS_TOKEN: "valid-direct-token",
+            REPORT_AUTH_ZONE_ID: "valid-direct-zone",
+            REPORT_AUTH_DNS_TOKEN_STORE: { get: () => Promise.resolve("   ") },
+          },
+          { cleanup },
+        ),
+      ).rejects.toMatchObject({
+        secretName: "REPORT_AUTH_DNS_TOKEN",
+        secretSource: "store",
+        failure: "malformed",
+      });
+      expect(error).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
+        event: "access-configuration-error",
+        secretName: "REPORT_AUTH_DNS_TOKEN",
+        secretSource: "store",
+        failure: "malformed",
+      });
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("preserves whitespace-only direct authorization secrets as absent", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const cleanup = { due: vi.fn() } as unknown as DomainCleanupStore;
+    try {
+      await expect(
+        handleAppScheduled(
+          {
+            REPORT_AUTH_DNS_TOKEN: "   ",
+            REPORT_AUTH_ZONE_ID: "\t",
+          },
+          { cleanup },
+        ),
+      ).rejects.toThrow("Authorization cleanup schedule is not configured.");
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("continues scheduled cleanup after one candidate throws", async () => {
