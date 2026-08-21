@@ -56,6 +56,21 @@ describe("authenticated product surface routes", () => {
 
   it("returns one complete report view model and reachable source links", async () => {
     const events: string[] = [];
+    const listTriageBrowserItems = vi.fn(() =>
+      Promise.resolve([
+        {
+          id: 1,
+          objectKey: "raw/unknown/2026-08-21/foreign.eml",
+          reportTypeHint: "unknown" as const,
+          detectedReportType: null,
+          kind: "unknown" as const,
+          receivedAt: "2026-08-21T00:00:00.000Z",
+          errorCode: "unknown-format",
+          errorDetail: "Unscoped tenant triage",
+          reprocessStatus: "pending" as const,
+        },
+      ]),
+    );
     const reportSurfaces: ReportsFeatureRepository = {
       getSourceVolume() {
         events.push("volume");
@@ -92,10 +107,7 @@ describe("authenticated product surface routes", () => {
         });
         return Promise.resolve([]);
       },
-      listTriageBrowserItems() {
-        events.push("triage");
-        return Promise.resolve([]);
-      },
+      listTriageBrowserItems,
       findReportArchiveReference() {
         throw new Error("not used");
       },
@@ -122,7 +134,8 @@ describe("authenticated product surface routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(events).toEqual(["volume", "alignment", "reports", "triage", "failure-reports"]);
+    expect(events).toEqual(["volume", "alignment", "reports", "failure-reports"]);
+    expect(listTriageBrowserItems).not.toHaveBeenCalled();
     const body: unknown = await response.json();
     expect(body).toMatchObject({
       status: "ok",
@@ -136,6 +149,7 @@ describe("authenticated product surface routes", () => {
           ],
         },
         alignment: { totalMessages: 0 },
+        triageItems: [],
         failureReports: [],
         failureReportPrivacy: {},
       },

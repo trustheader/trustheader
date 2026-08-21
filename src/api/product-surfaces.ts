@@ -1,14 +1,6 @@
 import { createCheckCatalogue } from "../assessment/catalogue";
 import { assessmentRegistry } from "../assessment/index";
 import type {
-  FailureReportsRepository,
-  ReportBrowserQuery,
-  ReportEvidenceRepository,
-  ReportsFeatureRepository,
-} from "../features/reports/models";
-import { FAILURE_REPORT_PRIVACY_NOTICE } from "../storage/failure-retention";
-import { buildAlignmentBreakdown } from "../features/reports/projections";
-import type {
   AssessmentFeatureRepository,
   ComplianceTrendResponse,
   SelectorHealthResponse,
@@ -20,23 +12,31 @@ import {
   projectSelectorHealth,
   projectSelectorSnapshotEvidence,
 } from "../features/assessments/index";
-import type { SourceDrilldownResult, SourceDatabase } from "../features/sources/repository";
+import type {
+  FailureReportsRepository,
+  ReportBrowserQuery,
+  ReportEvidenceRepository,
+  ReportsFeatureRepository,
+} from "../features/reports/models";
+import { buildAlignmentBreakdown } from "../features/reports/projections";
+import type { SourceDatabase, SourceDrilldownResult } from "../features/sources/repository";
 import {
-  loadSourceDrilldown,
   loadSourceDecision,
   loadSourceDecisionHistory,
+  loadSourceDrilldown,
   loadSourceInventory,
   loadSourceObservationPage,
 } from "../features/sources/repository";
 import type { TlsRptAnalyticsRepository } from "../features/tls/analytics-model";
 import {
   AccessConfigurationError,
-  AccessTokenMissingError,
-  authenticateAccessRequest,
   type AccessEnvironment,
+  AccessTokenMissingError,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
 import { parseIpv6 } from "../shared/ip";
+import { FAILURE_REPORT_PRIVACY_NOTICE } from "../storage/failure-retention";
 import { apiError, apiSuccess } from "./http";
 
 export interface ProductSurfaceDependencies {
@@ -90,10 +90,9 @@ export async function handleReportSurface(
       requiredTenantId(dependencies.tenantId),
       query,
     );
-    const triageItems = await dependencies.reportSurfaces.listTriageBrowserItems(
-      requiredTenantId(dependencies.tenantId),
-      query.limit,
-    );
+    // Triage rows have no policy-domain key. Returning the tenant-wide list on
+    // this domain-scoped surface would disclose unrelated ingest activity.
+    const triageItems: readonly never[] = [];
     const failureReports = await dependencies.failureReports.listFailureReports(
       requiredTenantId(dependencies.tenantId),
       query.policyDomain,
