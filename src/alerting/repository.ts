@@ -75,6 +75,17 @@ export interface AlertHistoryEntry {
   readonly attempts: readonly AlertDeliveryAttempt[];
 }
 
+/** Minimal persisted event shape needed to render one designed email template. */
+export interface AlertTemplateTriggerEvent {
+  readonly ruleId: number;
+  readonly ruleType: string;
+  readonly eventKey: string | null;
+  readonly policyDomain: string | null;
+  readonly eventType: string;
+  readonly severity: AlertSeverity;
+  readonly detail: string | null;
+}
+
 export interface AlertHistoryQuery {
   readonly policyDomain?: string;
   readonly severity?: AlertSeverity;
@@ -106,6 +117,10 @@ export interface NewImmediateAlertEventRecord extends NewAlertEventRecord {
 export interface AlertRepository {
   listRules(tenantId: string): Promise<readonly AlertRuleRecord[]>;
   listHistory(tenantId: string, query: AlertHistoryQuery): Promise<readonly AlertHistoryEntry[]>;
+  findLatestEventForTypes(
+    tenantId: string,
+    eventTypes: readonly string[],
+  ): Promise<AlertTemplateTriggerEvent | null>;
   createEvent(tenantId: string, event: NewAlertEventRecord): Promise<AlertHistoryEntry>;
   createImmediateEvent(
     tenantId: string,
@@ -239,6 +254,28 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
         ...event,
         attempts: attemptsByEvent.get(event.eventId) ?? [],
       }));
+    },
+    async findLatestEventForTypes(tenantId, eventTypes): Promise<AlertTemplateTriggerEvent | null> {
+      const tenant = requiredTenant(tenantId);
+      const types = templateEventTypes(eventTypes);
+      const placeholders = types.map(() => "?").join(", ");
+      const row = await database.first({
+        sql: `
+          SELECT
+            event.tenant_id, event.alert_rule_id, rule.rule_type, event.event_key,
+            event.domain, event.event_type, event.severity, event.detail
+          FROM alert_event AS event
+          INNER JOIN alert_rule AS rule
+            ON rule.tenant_id = event.tenant_id
+           AND rule.id = event.alert_rule_id
+          WHERE event.tenant_id = ?
+            AND event.event_type IN (${placeholders})
+          ORDER BY event.created_at DESC, event.id DESC
+          LIMIT 1
+        `,
+        params: [tenant, ...types],
+      });
+      return row === null ? null : templateTriggerEventFromRow(row, tenant);
     },
     async createEvent(tenantId, event): Promise<AlertHistoryEntry> {
       const tenant = requiredTenant(tenantId);
@@ -808,6 +845,46 @@ function historyLimit(value: number): number {
     throw new Error("alert history limit must be from 1 through 100");
   }
   return value;
+}
+
+function templateEventTypes(values: readonly string[]): readonly string[] {
+  if (
+    values.length === 0 ||
+    values.some((value) => value.trim() === "") ||
+    new Set(values).size !== values.length
+  ) {
+    throw new Error("template trigger event types are invalid");
+  }
+  return values;
+}
+
+function templateTriggerEventFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertTemplateTriggerEvent {
+  if (
+    row.tenant_id !== tenantId ||
+    typeof row.alert_rule_id !== "number" ||
+    !Number.isSafeInteger(row.alert_rule_id) ||
+    row.alert_rule_id <= 0 ||
+    typeof row.rule_type !== "string" ||
+    !isNullableString(row.event_key) ||
+    !isNullableString(row.domain) ||
+    typeof row.event_type !== "string" ||
+    !isSeverity(row.severity) ||
+    !isNullableString(row.detail)
+  ) {
+    throw new Error("template trigger event query returned an invalid row");
+  }
+  return {
+    ruleId: row.alert_rule_id,
+    ruleType: row.rule_type,
+    eventKey: row.event_key,
+    policyDomain: row.domain,
+    eventType: row.event_type,
+    severity: row.severity,
+    detail: row.detail,
+  };
 }
 
 function deliveryStateFromValue(value: unknown): AlertEventDeliveryState {

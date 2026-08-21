@@ -263,6 +263,238 @@ describe("application API integration", () => {
     expect(verifyToken).toHaveBeenCalledTimes(2);
   });
 
+  it("mounts the metadata-only R2 HEAD surface without exposing custom metadata values", async () => {
+    const statement = {
+      bindings: [] as unknown[],
+      bind(...values: unknown[]) {
+        statement.bindings = values;
+        return statement;
+      },
+      first() {
+        return Promise.resolve({
+          tenant_id: "tenant-a",
+          id: 12,
+          report_type: "dmarc-aggregate",
+          r2_key: "private-object-key",
+        });
+      },
+      all: () => Promise.resolve({ results: [] }),
+      run: () => Promise.resolve({}),
+    };
+    const head = vi.fn(() =>
+      Promise.resolve({
+        size: 42,
+        httpMetadata: { contentType: "application/gzip" },
+        customMetadata: {
+          "envelope-from": "receiver@metadata.example.invalid",
+          "envelope-to": "reports@metadata.example.invalid",
+          sha256: "a".repeat(64),
+        },
+      }),
+    );
+    const archive = {
+      put: vi.fn(),
+      get: vi.fn(),
+      delete: vi.fn(),
+      head,
+    };
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
+
+    const response = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/api/v1/reports/12/object-metadata", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        DEFAULT_TENANT_ID: "tenant-a",
+        DB: { prepare: () => statement },
+        ARCHIVE: archive,
+        APP_RATE_LIMITER: allowRateLimiter(),
+      },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: audience,
+            iss: issuer,
+            exp: Math.floor(Date.now() / 1000) + 60,
+            sub: "user-1",
+          }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(statement.bindings).toEqual(["tenant-a", 12]);
+    expect(head).toHaveBeenCalledWith("private-object-key");
+    const body = JSON.stringify(await response.json());
+    expect(body).not.toContain("receiver@metadata.example.invalid");
+    expect(body).not.toContain("reports@metadata.example.invalid");
+  });
+
+  it("mounts the named-template trigger and refuses to invent missing alert data", async () => {
+    const statement = {
+      bind() {
+        return statement;
+      },
+      first: () => Promise.resolve(null),
+      all: () => Promise.resolve({ results: [] }),
+      run: () => Promise.resolve({}),
+    };
+    const send = vi.fn(() => Promise.resolve({ messageId: "sent" }));
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
+
+    const response = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/api/v1/alerts/template-trigger", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "verified-by-test-double",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ template: "new-sender" }),
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        DEFAULT_TENANT_ID: "tenant-a",
+        DB: { prepare: () => statement },
+        EMAIL: { send },
+        NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
+        REPORTING_DOMAIN: "example.invalid",
+        APPLICATION_BASE_URL: "https://dashboard.example.invalid",
+        APP_RATE_LIMITER: allowRateLimiter(),
+      },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: audience,
+            iss: issuer,
+            exp: Math.floor(Date.now() / 1000) + 60,
+            sub: "user-1",
+          }),
+      },
+    );
+
+    expect(response.status).toBe(404);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("resolves one enabled email channel server-side and logs only send metadata", async () => {
+    const database = {
+      prepare(sql: string) {
+        const statement = {
+          bind() {
+            return statement;
+          },
+          first() {
+            if (/FROM alert_channel/iu.test(sql)) {
+              return Promise.resolve({
+                tenant_id: "tenant-a",
+                channel_id: "verified-email",
+                kind: "email",
+                enabled: 1,
+                target: "operator@example.invalid",
+              });
+            }
+            if (/FROM alert_event AS event/iu.test(sql)) {
+              return Promise.resolve({
+                tenant_id: "tenant-a",
+                alert_rule_id: 7,
+                rule_type: "new-sender",
+                event_key: "persisted-event",
+                domain: "example.invalid",
+                event_type: "new-sender",
+                severity: "warn",
+                detail: null,
+              });
+            }
+            return Promise.resolve(null);
+          },
+          all() {
+            if (/FROM alert_event AS event/iu.test(sql)) {
+              return Promise.resolve({
+                results: [
+                  {
+                    tenant_id: "tenant-a",
+                    id: 41,
+                    alert_rule_id: 7,
+                    rule_type: "new-sender",
+                    event_key: "persisted-event",
+                    domain: "example.invalid",
+                    event_type: "new-sender",
+                    severity: "warn",
+                    detail: null,
+                    created_at: "2026-08-21T12:00:00.000Z",
+                    delivered_at: "2026-08-21T12:01:00.000Z",
+                    delivery_state: "delivered",
+                  },
+                ],
+              });
+            }
+            if (/kind = 'email'/u.test(sql)) {
+              return Promise.resolve({
+                results: [{ tenant_id: "tenant-a", channel_id: "verified-email" }],
+              });
+            }
+            return Promise.resolve({ results: [] });
+          },
+          run: () => Promise.resolve({}),
+        };
+        return statement;
+      },
+    };
+    const send = vi.fn(() => Promise.resolve({ messageId: "sent" }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
+
+    try {
+      const response = await handleAppRequest(
+        new Request("https://dashboard.example.invalid/api/v1/alerts/template-trigger", {
+          method: "POST",
+          headers: {
+            "cf-access-jwt-assertion": "verified-by-test-double",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ template: "new-sender" }),
+        }),
+        {
+          ACCESS_TEAM_DOMAIN: issuer,
+          ACCESS_POLICY_AUD: audience,
+          DEFAULT_TENANT_ID: "tenant-a",
+          DB: database,
+          EMAIL: { send },
+          NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
+          REPORTING_DOMAIN: "example.invalid",
+          APPLICATION_BASE_URL: "https://dashboard.example.invalid",
+          APP_RATE_LIMITER: allowRateLimiter(),
+        },
+        {
+          verifyToken: () =>
+            Promise.resolve({
+              aud: audience,
+              iss: issuer,
+              exp: Math.floor(Date.now() / 1000) + 60,
+              sub: "user-1",
+            }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(send).toHaveBeenCalledOnce();
+      const event = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      expect(event).toMatchObject({
+        event: "template-trigger-send",
+        worker: "app",
+        template: "new-sender",
+      });
+      expect(JSON.stringify(event)).not.toContain("operator@example.invalid");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("mounts the tenant-scoped alert API store in the app Worker", async () => {
     const captured: { sql?: string; bindings?: unknown[] } = {};
     const statement = {

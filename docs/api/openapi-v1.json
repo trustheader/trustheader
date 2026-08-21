@@ -232,6 +232,74 @@
         }
       }
     },
+    "/api/v1/reports/{reportId}/object-metadata": {
+      "get": {
+        "operationId": "getReportObjectMetadata",
+        "description": "Returns metadata for one tenant-scoped archived report through an R2 HEAD-only read. Object bytes, keys, paths and download locations are never returned.",
+        "parameters": [{ "$ref": "#/components/parameters/ReportId" }],
+        "responses": {
+          "200": {
+            "description": "Privacy-preserving archived-object metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["metadata"],
+                          "properties": {
+                            "metadata": {
+                              "type": "object",
+                              "required": ["size", "checksum", "contentType", "customMetadata"],
+                              "properties": {
+                                "size": { "type": "integer", "minimum": 0 },
+                                "checksum": { "type": ["string", "null"] },
+                                "contentType": { "type": ["string", "null"] },
+                                "customMetadata": {
+                                  "type": "object",
+                                  "required": ["envelopeFrom", "envelopeTo"],
+                                  "properties": {
+                                    "envelopeFrom": {
+                                      "type": "object",
+                                      "required": ["present", "operatorUploadSentinel"],
+                                      "properties": {
+                                        "present": { "type": "boolean" },
+                                        "operatorUploadSentinel": { "type": "boolean" }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    "envelopeTo": {
+                                      "type": "object",
+                                      "required": ["present"],
+                                      "properties": {
+                                        "present": { "type": "boolean" }
+                                      },
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/reports/{reportId}/authenticity-override": {
       "put": {
         "operationId": "putReportAuthenticityOverride",
@@ -741,6 +809,75 @@
                               "items": {
                                 "$ref": "#/components/schemas/AlertDigest"
                               }
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/alerts/template-trigger": {
+      "post": {
+        "operationId": "triggerNamedAlertTemplate",
+        "description": "Delivers one designed notification template using persisted tenant data and the single verified mailbox resolved server-side. No recipient parameter exists.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["template"],
+                "properties": {
+                  "template": {
+                    "type": "string",
+                    "enum": [
+                      "new-sender",
+                      "compliance-regression",
+                      "policy-downgrade",
+                      "failure-spike",
+                      "tls-delivery",
+                      "daily-digest"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The designed template selected and delivered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["template"],
+                          "properties": {
+                            "template": {
+                              "type": "string",
+                              "enum": [
+                                "new-sender",
+                                "compliance-regression",
+                                "policy-downgrade",
+                                "failure-spike",
+                                "tls-delivery",
+                                "daily-digest"
+                              ]
                             }
                           },
                           "additionalProperties": false

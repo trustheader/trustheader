@@ -120,6 +120,45 @@ describe("alert repository", () => {
     }
   });
 
+  it("finds the newest requested event type beyond one hundred newer non-matches", async () => {
+    const database = migratedDatabase();
+    try {
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      const ruleId = seededRuleId(database);
+      await repository.createEvent("default", {
+        ruleId,
+        eventKey: "selected-event",
+        policyDomain: "example.invalid",
+        eventType: "new-sender",
+        severity: "warn",
+        detail: "Persisted selected event.",
+        createdAt: "2026-08-21T00:00:00.000Z",
+        deliveryState: "pending",
+      });
+      for (let index = 1; index <= 101; index += 1) {
+        await repository.createEvent("default", {
+          ruleId,
+          eventKey: `newer-non-match-${index}`,
+          policyDomain: "example.invalid",
+          eventType: "unrelated-event",
+          severity: "warn",
+          detail: null,
+          createdAt: new Date(Date.UTC(2026, 7, 21, 0, 0, index)).toISOString(),
+          deliveryState: "pending",
+        });
+      }
+
+      await expect(
+        repository.findLatestEventForTypes("default", ["new-sender"]),
+      ).resolves.toMatchObject({
+        eventKey: "selected-event",
+        eventType: "new-sender",
+      });
+    } finally {
+      database.close();
+    }
+  });
+
   it("returns append-only delivery attempts with their tenant event", async () => {
     const database = migratedDatabase();
     try {

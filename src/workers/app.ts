@@ -2,10 +2,13 @@ import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
   createAlertChannelTestDelivery,
+  createAlertDigestDelivery,
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
+import { createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
+import { createPersistedTemplateTriggerResolver } from "../alerting/template-trigger-live";
 import {
   type AlertChannelTestDelivery,
   createAlertApiStore,
@@ -14,6 +17,7 @@ import {
 } from "../api/alert-store";
 import { apiError } from "../api/http";
 import { enforceAuthenticatedApiRateLimit } from "../api/rate-limit";
+import type { ReportObjectMetadataBucket } from "../api/report-object-metadata";
 import {
   createApiAssessmentRepository,
   createApiReportRepository,
@@ -63,7 +67,7 @@ import {
   type SecretSource,
   type SecretStoreBinding,
 } from "../security/access";
-import { createLogger, createOperationContext } from "../shared/logging";
+import { createLogger, createOperationContext, type OperationContext } from "../shared/logging";
 import { createResolver } from "../shared/resolver";
 import type { IngestMessage } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
@@ -202,6 +206,8 @@ export async function handleAppRequest(
     const reportImport = reportImportFor(env);
     const reportSurfaces = createD1ReportsFeatureRepository(env.DB);
     const archive = env.ARCHIVE;
+    const objectMetadataArchive = reportObjectMetadataArchive(archive);
+    const templateTrigger = templateTriggerFor(env, env.DB, tenantId, alertRepository, context);
     const scheduledExports =
       archive === undefined
         ? undefined
@@ -243,6 +249,7 @@ export async function handleAppRequest(
           }),
       reportEvidence: reportSurfaces,
       ...(archive === undefined ? {} : { archive }),
+      ...(objectMetadataArchive === undefined ? {} : { objectMetadataArchive }),
       sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
       assessmentSurfaces: createAssessmentFeatureRepository(assessmentRepository, env.DB),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
@@ -262,6 +269,7 @@ export async function handleAppRequest(
       exports: createD1ExportRepository(env.DB),
       ...(scheduledExports === undefined ? {} : { scheduledExports }),
       ...(reportImport === undefined ? {} : { reportImport }),
+      ...(templateTrigger === undefined ? {} : { templateTrigger }),
       domains,
       snapshots,
       cleanup: createD1DomainCleanupStore(env.DB as D1Database),
@@ -528,6 +536,109 @@ function reportImportFor(env: AppEnvironment): ApiHandlerDependencies["reportImp
     queue: env.INGEST_QUEUE,
     maxRawBytes,
   };
+}
+
+function reportObjectMetadataArchive(
+  archive: ArchiveBucket | undefined,
+): ReportObjectMetadataBucket | undefined {
+  if (archive === undefined || !("head" in archive) || typeof archive.head !== "function") {
+    return undefined;
+  }
+  return archive as ArchiveBucket & ReportObjectMetadataBucket;
+}
+
+function templateTriggerFor(
+  env: AppEnvironment,
+  tenantDatabase: TenantDatabase,
+  tenantId: string,
+  alerts: ReturnType<typeof createAlertRepository>,
+  context: OperationContext,
+): ApiHandlerDependencies["templateTrigger"] {
+  const emailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
+  const alertHref = canonicalAlertHref(env.APPLICATION_BASE_URL);
+  if (env.EMAIL === undefined || emailFrom === "" || alertHref === null) return undefined;
+
+  const database = tenantDatabase as D1Database;
+  const channels = createAlertChannelTargetStore(createD1AlertChannelDatabase(database));
+  const eventDelivery = createAlertChannelDelivery({
+    channels,
+    email: env.EMAIL,
+    emailFrom,
+    alertHref,
+  });
+  const digestDelivery = createAlertDigestDelivery({
+    channels,
+    email: env.EMAIL,
+    emailFrom,
+    tenantId,
+    alertHref,
+  });
+  return {
+    resolveTrigger: createPersistedTemplateTriggerResolver({
+      tenantId,
+      alerts,
+      digests: createD1AlertMaintenanceStore(createD1AlertDatabase(database)),
+    }),
+    async resolveVerifiedEmailDelivery() {
+      const channelId = await singleEnabledEmailChannelId(database, tenantId);
+      return {
+        async dispatch(event) {
+          const result = await eventDelivery.deliver(
+            channelId,
+            { ...event, channelIds: [channelId] },
+            {
+              eventId: null,
+              notificationId: `template-trigger:${crypto.randomUUID()}`,
+            },
+          );
+          if (result.outcome !== "delivered") throw new Error("template email was not delivered");
+        },
+        async deliverDigest(digest) {
+          const result = await digestDelivery.deliver({ ...digest, channelId });
+          if (result.outcome !== "delivered") throw new Error("digest email was not delivered");
+        },
+      };
+    },
+    log(event) {
+      console.log(
+        JSON.stringify({
+          event: "template-trigger-send",
+          worker: "app",
+          correlationId: context.correlationId,
+          template: event.template,
+          timestamp: event.timestamp,
+        }),
+      );
+    },
+  };
+}
+
+async function singleEnabledEmailChannelId(
+  database: D1Database,
+  tenantId: string,
+): Promise<string> {
+  const result = await database
+    .prepare(
+      `SELECT tenant_id, channel_id
+       FROM alert_channel
+       WHERE tenant_id = ? AND kind = 'email' AND enabled = 1
+       ORDER BY channel_id
+       LIMIT 2`,
+    )
+    .bind(tenantId)
+    .all<{ tenant_id: string; channel_id: string }>();
+  if (result.results.length !== 1) {
+    throw new Error("a single enabled email channel is required");
+  }
+  const channel = result.results[0];
+  if (
+    channel?.tenant_id !== tenantId ||
+    typeof channel.channel_id !== "string" ||
+    channel.channel_id.trim() === ""
+  ) {
+    throw new Error("enabled email channel lookup returned an invalid row");
+  }
+  return channel.channel_id;
 }
 
 function optionalPositiveInteger(value: string): number | null {

@@ -1,5 +1,5 @@
+import { type AlertEmailTemplateKind, alertEmailTemplateKind } from "./email-templates";
 import type { AlertDispatchRequest } from "./engine";
-import { alertEmailTemplateKind, type AlertEmailTemplateKind } from "./email-templates";
 import type { FrozenAlertDigest } from "./maintenance";
 
 /** Event types that select a designed incident email renderer. */
@@ -17,6 +17,18 @@ export const DESIGNED_ALERT_EVENT_TEMPLATES = {
 export type DesignedAlertTemplate =
   (typeof DESIGNED_ALERT_EVENT_TEMPLATES)[keyof typeof DESIGNED_ALERT_EVENT_TEMPLATES];
 
+/** The only templates an authenticated live trigger may request. */
+export const NAMED_ALERT_TEMPLATE_IDENTIFIERS = [
+  "new-sender",
+  "compliance-regression",
+  "policy-downgrade",
+  "failure-spike",
+  "tls-delivery",
+  "daily-digest",
+] as const;
+
+export type NamedAlertTemplate = (typeof NAMED_ALERT_TEMPLATE_IDENTIFIERS)[number];
+
 export interface AlertTemplateTriggerReceipt {
   readonly template: DesignedAlertTemplate | "daily-digest";
   readonly eventType: string;
@@ -26,6 +38,26 @@ export interface AlertTemplateTriggerReceipt {
 export type AlertTemplateTrigger =
   | { readonly kind: "event"; readonly event: AlertDispatchRequest }
   | { readonly kind: "digest"; readonly digest: FrozenAlertDigest };
+
+/**
+ * Delivers one already-real trigger through its selected designed renderer.
+ * The caller supplies the data and closed-over delivery destination; this
+ * function neither invents alert values nor accepts any address.
+ */
+export async function triggerDesignedAlertTemplate(options: {
+  readonly template: NamedAlertTemplate;
+  readonly trigger: AlertTemplateTrigger;
+  readonly dispatch: (event: AlertDispatchRequest) => Promise<unknown>;
+  readonly deliverDigest: (digest: FrozenAlertDigest) => Promise<unknown>;
+  readonly now?: () => Date;
+}): Promise<AlertTemplateTriggerReceipt> {
+  const prepared = prepareOneTrigger(options.trigger, options, options.now ?? (() => new Date()));
+  if (prepared.receipt.template !== options.template) {
+    throw new Error(`trigger data does not select requested template ${options.template}`);
+  }
+  await prepared.deliver();
+  return prepared.receipt;
+}
 
 /**
  * The live operator owns this harness. It accepts already-real event data and

@@ -1,10 +1,27 @@
+import type { ReportsFeatureRepository } from "../features/reports/models";
 import {
-  authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
-import { apiError, apiSuccess, apiAccessErrorResponse } from "./http";
-import { handleDataExport, type ExportRepository } from "./export";
+import type { EnqueueResult } from "../shared/types";
+import type { ArchiveBucket } from "../storage/archive";
+import { type AlertApiStore, handleAlertsRequest, isAlertsPath } from "./alerts";
+import {
+  DIAGNOSTICS_PATH,
+  type DiagnosticsHandlerDependencies,
+  handleDiagnosticsRequest,
+} from "./diagnostics";
+import { type DomainHandlerDependencies, handleDomainsRequest, isDomainsPath } from "./domains";
+import { type ExportRepository, handleDataExport } from "./export";
+import {
+  type FailureReportHandlerDependencies,
+  handleFailureReportsRequest,
+  isFailureReportsPath,
+} from "./failure-reports";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
+import { handleOverviewRequest, OVERVIEW_PATH, type OverviewHandlerDependencies } from "./overview";
 import {
   handleAssessmentSurface,
   handleReportSurface,
@@ -14,38 +31,6 @@ import {
   handleTlsSurface,
   type ProductSurfaceDependencies,
 } from "./product-surfaces";
-import { handleDomainsRequest, isDomainsPath, type DomainHandlerDependencies } from "./domains";
-import type { EnqueueResult } from "../shared/types";
-import type {
-  ApiAssessmentRepository,
-  ApiReportRepository,
-  AssessmentListQuery,
-  ReportListQuery,
-} from "./repository";
-import {
-  handleReportArchiveRequest,
-  handleReportImportRequest,
-  REPORT_IMPORT_PATH,
-  REPORT_REPROCESS_PATH,
-  type ReportImportDependencies,
-} from "./report-import";
-import type { ArchiveBucket } from "../storage/archive";
-import type { ReportsFeatureRepository } from "../features/reports/models";
-import { handleAlertsRequest, isAlertsPath, type AlertApiStore } from "./alerts";
-import { handleSourceDecisionRequest, isSourceDecisionPath } from "./source-decisions";
-import { handleOverviewRequest, OVERVIEW_PATH, type OverviewHandlerDependencies } from "./overview";
-import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
-import {
-  handleFailureReportsRequest,
-  isFailureReportsPath,
-  type FailureReportHandlerDependencies,
-} from "./failure-reports";
-import {
-  DIAGNOSTICS_PATH,
-  handleDiagnosticsRequest,
-  type DiagnosticsHandlerDependencies,
-} from "./diagnostics";
-import { handleRolloutRequest, ROLLOUT_PATH, type RolloutHandlerDependencies } from "./rollout";
 import {
   createArchivedReplayEnqueuer,
   handleReportAuthenticityRequest,
@@ -53,10 +38,35 @@ import {
   type ReportAuthenticityOverrideStore,
 } from "./report-authenticity";
 import {
+  handleReportArchiveRequest,
+  handleReportImportRequest,
+  REPORT_IMPORT_PATH,
+  REPORT_REPROCESS_PATH,
+  type ReportImportDependencies,
+} from "./report-import";
+import {
+  handleReportObjectMetadataRequest,
+  REPORT_OBJECT_METADATA_PATH_PATTERN,
+  type ReportObjectMetadataBucket,
+} from "./report-object-metadata";
+import type {
+  ApiAssessmentRepository,
+  ApiReportRepository,
+  AssessmentListQuery,
+  ReportListQuery,
+} from "./repository";
+import { handleRolloutRequest, ROLLOUT_PATH, type RolloutHandlerDependencies } from "./rollout";
+import {
   handleScheduledExportsRequest,
   isScheduledExportsPath,
   type ScheduledExportsApiStore,
 } from "./scheduled-exports";
+import { handleSourceDecisionRequest, isSourceDecisionPath } from "./source-decisions";
+import {
+  handleTemplateTriggerRequest,
+  TEMPLATE_TRIGGER_PATH,
+  type TemplateTriggerDependencies,
+} from "./template-trigger";
 
 export const API_V1_ROUTES = [
   { method: "GET", path: "/api/v1/overview" },
@@ -64,6 +74,7 @@ export const API_V1_ROUTES = [
   { method: "GET", path: "/api/v1/reports/:reportId" },
   { method: "GET", path: "/api/v1/reports/:reportId/raw" },
   { method: "GET", path: "/api/v1/reports/:reportId/evidence" },
+  { method: "GET", path: "/api/v1/reports/:reportId/object-metadata" },
   { method: "PUT", path: "/api/v1/reports/:reportId/authenticity-override" },
   { method: "DELETE", path: "/api/v1/reports/:reportId/authenticity-override" },
   { method: "DELETE", path: "/api/v1/failure-reports" },
@@ -111,6 +122,7 @@ export const API_V1_ROUTES = [
   { method: "POST", path: "/api/v1/alerts/channels/:channelId/test" },
   { method: "GET", path: "/api/v1/alerts/history" },
   { method: "GET", path: "/api/v1/alerts/digests" },
+  { method: "POST", path: "/api/v1/alerts/template-trigger" },
   { method: "GET", path: "/api/v1/rollout" },
   { method: "GET", path: "/api/v1/diagnostics" },
 ] as const;
@@ -143,7 +155,12 @@ export interface ApiHandlerDependencies
   >;
   readonly alerts?: AlertApiStore;
   readonly archive?: ArchiveBucket;
+  readonly objectMetadataArchive?: ReportObjectMetadataBucket;
   readonly reportSurfaces?: ReportsFeatureRepository & ReportAuthenticityOverrideStore;
+  readonly templateTrigger?: Omit<
+    TemplateTriggerDependencies,
+    "accessEnvironment" | "accessVerification"
+  >;
 }
 
 const reportsPath = "/api/v1/reports";
@@ -175,6 +192,16 @@ export async function routeApiV1Request(
       ...(dependencies.scheduledExports === undefined
         ? {}
         : { exports: dependencies.scheduledExports }),
+    });
+  }
+  if (pathname === TEMPLATE_TRIGGER_PATH) {
+    if (dependencies.templateTrigger === undefined) {
+      return apiError(500, "configuration-error", "Internal configuration error");
+    }
+    return handleTemplateTriggerRequest(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      ...dependencies.templateTrigger,
     });
   }
   if (isAlertsPath(pathname)) {
@@ -226,6 +253,21 @@ export async function routeApiV1Request(
         archive: dependencies.archive,
         queue,
       }),
+    });
+  }
+  if (REPORT_OBJECT_METADATA_PATH_PATTERN.test(pathname)) {
+    if (
+      dependencies.objectMetadataArchive === undefined ||
+      dependencies.reportSurfaces === undefined
+    ) {
+      return apiError(500, "configuration-error", "Internal configuration error");
+    }
+    return handleReportObjectMetadataRequest(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      tenantId: dependencies.tenantId,
+      reports: dependencies.reportSurfaces,
+      archive: dependencies.objectMetadataArchive,
     });
   }
   if (/^\/api\/v1\/reports\/[^/]+\/(?:raw|evidence)$/u.test(pathname)) {

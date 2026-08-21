@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-
+import type { ApiAssessmentRepository, ApiReportRepository } from "../../src/api/repository";
 import {
   API_V1_ROUTES,
+  type ApiHandlerDependencies,
   handleAssessmentCollection,
   handleGetAssessment,
   handleGetReport,
   handleListReports,
   routeApiV1Request,
-  type ApiHandlerDependencies,
 } from "../../src/api/routes";
-import type { ApiAssessmentRepository, ApiReportRepository } from "../../src/api/repository";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -60,6 +59,7 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/reports/:reportId" },
       { method: "GET", path: "/api/v1/reports/:reportId/raw" },
       { method: "GET", path: "/api/v1/reports/:reportId/evidence" },
+      { method: "GET", path: "/api/v1/reports/:reportId/object-metadata" },
       {
         method: "PUT",
         path: "/api/v1/reports/:reportId/authenticity-override",
@@ -113,6 +113,7 @@ describe("API v1 routing and authentication", () => {
       { method: "POST", path: "/api/v1/alerts/channels/:channelId/test" },
       { method: "GET", path: "/api/v1/alerts/history" },
       { method: "GET", path: "/api/v1/alerts/digests" },
+      { method: "POST", path: "/api/v1/alerts/template-trigger" },
       { method: "GET", path: "/api/v1/rollout" },
       { method: "GET", path: "/api/v1/diagnostics" },
     ]);
@@ -175,6 +176,86 @@ describe("API v1 routing and authentication", () => {
     );
     expect(findReportEvidence).toHaveBeenCalledWith("tenant-a", 12);
     expect(queue.send).not.toHaveBeenCalled();
+  });
+
+  it("routes report object metadata through tenant lookup and an R2 HEAD-only dependency", async () => {
+    const findReportArchiveReference = vi.fn(() =>
+      Promise.resolve({
+        reportId: 12,
+        reportType: "dmarc-aggregate" as const,
+        r2Key: "private-object-key",
+      }),
+    );
+    const head = vi.fn(() =>
+      Promise.resolve({
+        size: 42,
+        httpMetadata: { contentType: "application/gzip" },
+        customMetadata: {
+          "envelope-from": "receiver@metadata.example.invalid",
+          "envelope-to": "reports@metadata.example.invalid",
+          sha256: "a".repeat(64),
+        },
+      }),
+    );
+    const deps = {
+      ...dependencies(),
+      reportSurfaces: { findReportArchiveReference },
+      objectMetadataArchive: { head },
+    } as unknown as ApiHandlerDependencies;
+
+    const response = await routeApiV1Request(
+      authenticatedRequest("/api/v1/reports/12/object-metadata"),
+      deps,
+    );
+
+    expect(response.status).toBe(200);
+    expect(findReportArchiveReference).toHaveBeenCalledWith("tenant-a", 12);
+    expect(head).toHaveBeenCalledWith("private-object-key");
+    expect(JSON.stringify(await response.json())).not.toContain(
+      "receiver@metadata.example.invalid",
+    );
+  });
+
+  it("routes a named template trigger without a recipient input", async () => {
+    const dispatch = vi.fn(() => Promise.resolve());
+    const resolveTrigger = vi.fn(() =>
+      Promise.resolve({
+        kind: "event" as const,
+        event: {
+          tenantId: "tenant-a",
+          ruleId: 7,
+          ruleType: "new-sender",
+          eventKey: "persisted-event",
+          policyDomain: "example.invalid",
+          eventType: "new-sender",
+          severity: "warn" as const,
+          detail: null,
+          delivery: "immediate" as const,
+          channelIds: [],
+          dedupeWindowSeconds: 0,
+        },
+      }),
+    );
+    const deps = {
+      ...dependencies(),
+      templateTrigger: {
+        resolveTrigger,
+        resolveVerifiedEmailDelivery: () =>
+          Promise.resolve({ dispatch, deliverDigest: vi.fn(() => Promise.resolve()) }),
+        log: vi.fn(),
+      },
+    } as unknown as ApiHandlerDependencies;
+
+    const response = await routeApiV1Request(
+      authenticatedRequest("/api/v1/alerts/template-trigger", "POST", {
+        template: "new-sender",
+      }),
+      deps,
+    );
+
+    expect(response.status).toBe(200);
+    expect(resolveTrigger).toHaveBeenCalledWith("new-sender");
+    expect(dispatch).toHaveBeenCalledOnce();
   });
 
   it("returns unknown diagnostics values when no live telemetry reader is configured", async () => {

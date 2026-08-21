@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AlertDispatchRequest } from "../../src/alerting/engine";
 import {
-  runAlertTemplateTriggerHarness,
   type AlertTemplateTrigger,
+  runAlertTemplateTriggerHarness,
+  triggerDesignedAlertTemplate,
 } from "../../src/alerting/template-trigger-harness";
 
 const eventBase: AlertDispatchRequest = {
@@ -180,4 +181,40 @@ describe("alert template trigger harness", () => {
     expect(dispatch).not.toHaveBeenCalled();
     expect(deliverDigest).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["new-sender", { kind: "event", event: eventBase }],
+    [
+      "compliance-regression",
+      { kind: "event", event: { ...eventBase, eventType: "aligned-pass-rate-regression" } },
+    ],
+    [
+      "policy-downgrade",
+      { kind: "event", event: { ...eventBase, eventType: "dns-policy-downgrade" } },
+    ],
+    [
+      "failure-spike",
+      { kind: "event", event: { ...eventBase, eventType: "authentication-failure-spike" } },
+    ],
+    ["tls-delivery", { kind: "event", event: { ...eventBase, eventType: "tls-delivery-failure" } }],
+    ["daily-digest", { kind: "digest", digest }],
+  ] as const)(
+    "selects the designed %s renderer without a generic fallback",
+    async (template, trigger) => {
+      const dispatch = vi.fn(() => Promise.resolve());
+      const deliverDigest = vi.fn(() => Promise.resolve());
+
+      const receipt = await triggerDesignedAlertTemplate({
+        template,
+        trigger,
+        dispatch,
+        deliverDigest,
+        now: () => new Date("2026-08-21T12:00:00.000Z"),
+      });
+
+      expect(receipt.template).toBe(template);
+      expect(dispatch).toHaveBeenCalledTimes(template === "daily-digest" ? 0 : 1);
+      expect(deliverDigest).toHaveBeenCalledTimes(template === "daily-digest" ? 1 : 0);
+    },
+  );
 });
