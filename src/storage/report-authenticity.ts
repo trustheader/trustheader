@@ -1,18 +1,17 @@
 import type {
-  AuthenticityHistoryReport,
-  CurrentAuthenticityReport,
-} from "../ingest/authenticity-history";
-import type { ReportAuthenticationProvenance } from "../shared/types";
-import type { ReportType } from "../shared/types";
-import type { RollupPoint } from "./analytics";
-import type { ReportDatabase } from "./report-writer";
-import type { TenantDatabase, TenantStatement } from "../data/tenant";
-import { assertTenantScopedSql } from "../data/tenant";
-import type {
   ReportAuthenticityOverrideMutation,
   ReportAuthenticityOverrideMutationResult,
   ReportAuthenticityOverrideStore,
 } from "../api/report-authenticity";
+import type { TenantDatabase, TenantStatement } from "../data/tenant";
+import { assertTenantScopedSql } from "../data/tenant";
+import type {
+  AuthenticityHistoryReport,
+  CurrentAuthenticityReport,
+} from "../ingest/authenticity-history";
+import type { ReportAuthenticationProvenance, ReportType } from "../shared/types";
+import type { RollupPoint } from "./analytics";
+import type { ReportDatabase } from "./report-writer";
 
 export interface AuthenticitySqlCommand {
   readonly sql: string;
@@ -599,10 +598,7 @@ function historyReportFromRow(row: Record<string, unknown>): AuthenticityHistory
     sourceEventId: nullableString(row.authenticity_source_event_id),
     observedAt: requiredString(row.authenticity_provenance_observed_at),
   };
-  if (
-    (source === "email-routing-activity" && provenance.sourceEventId === null) ||
-    (source === "operator-upload" && provenance.sourceEventId !== null)
-  ) {
+  if (source === "operator-upload" && provenance.sourceEventId !== null) {
     throw new Error("Stored report authenticity provenance is partial.");
   }
   const disposition = requiredString(row.authenticity_effective_disposition);

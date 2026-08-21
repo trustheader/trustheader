@@ -89,6 +89,23 @@ describe("production report authenticity persistence", () => {
     expect(firstReason.params[3]).toBe("email-routing-receipt-unavailable");
   });
 
+  it("stores a repeat aggregate after receipt-level Email Routing provenance", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    const priorReceipt = {
+      ...historyRows(1)[0],
+      authenticity_source_event_id: null,
+    };
+    const database = authenticityDatabase([priorReceipt], batch);
+
+    const result = await writeAggregateReport(database, aggregateInput(), {
+      idGenerator: sequentialIds(1950),
+    });
+
+    expect(result).toMatchObject({ status: "stored", reportId: 1950 });
+  });
+
   it("reads at most the frozen 30-report and 90-day baseline before the insert", async () => {
     const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
       Promise.resolve(),
