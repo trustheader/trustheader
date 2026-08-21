@@ -323,22 +323,6 @@
           "secret_name": "WEBHOOK_SIGNING_SECRET"
         }
       ],
-      // ACCESS_TEAM_DOMAIN and ACCESS_POLICY_AUD are bound as SECRETS, not vars.
-      // A vars entry of the same name is re-uploaded on every deploy and would
-      // clobber the secret; secrets themselves survive deploys untouched.
-      // They are tenant identifiers and this repository is going public, so the
-      // real values are never committed. Set them per deployment with:
-      //   npx wrangler secret put ACCESS_TEAM_DOMAIN --env app -c wrangler.jsonc
-      //   npx wrangler secret put ACCESS_POLICY_AUD  --env app -c wrangler.jsonc
-      // See .dev.vars.example for the expected shapes.
-      "secrets": {
-        "required": [
-          "ACCESS_TEAM_DOMAIN",
-          "ACCESS_POLICY_AUD",
-          "REPORT_AUTH_DNS_TOKEN",
-          "REPORT_AUTH_ZONE_ID"
-        ]
-      },
       "vars": {
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
