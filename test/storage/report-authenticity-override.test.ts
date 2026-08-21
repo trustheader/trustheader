@@ -11,12 +11,80 @@ import {
   claimPendingAuthenticityReplay,
   createD1ReportAuthenticityOverrideStore,
   finishAuthenticityReplay,
+  loadAuthenticityBaseline,
 } from "../../src/storage/report-authenticity";
 import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 describe("D1 report authenticity overrides", () => {
+  it("selects older strong provenance when 30 newer receipt-only rows exist", async () => {
+    const fixture = databaseFixture();
+    try {
+      const insertReport = fixture.sqlite.prepare(`
+        INSERT INTO report (
+          id, tenant_id, report_type, reporter_email, external_report_id,
+          policy_domain, period_start, period_end, r2_key, schema_generation,
+          received_at, record_count, authenticity_envelope_from,
+          authenticity_provenance_source, authenticity_provenance_observed_at,
+          authenticity_source_event_id, authenticity_confidence_score,
+          authenticity_flagged, authenticity_excluded_by_default,
+          authenticity_effective_disposition
+        ) VALUES (?, 'default', 'dmarc-aggregate', 'reports@receiver.example.invalid', ?,
+          'example.invalid', ?, ?, ?, 'rfc9990', ?, 1,
+          'bounce@receiver.example.invalid', 'email-routing-activity', ?, ?, 50, 0, 0, 'include')
+      `);
+      const insertRow = fixture.sqlite.prepare(`
+        INSERT INTO dmarc_row (
+          id, tenant_id, report_id, source_ip, count, disposition,
+          dkim_evaluated, spf_evaluated, header_from
+        ) VALUES (?, 'default', ?, '192.0.2.1', 1, 'none', 'pass', 'pass', 'example.invalid')
+      `);
+      const currentTime = Date.parse("2026-08-20T00:00:00.000Z");
+      for (let index = 0; index < 32; index += 1) {
+        const id = 100 + index;
+        const strong = index >= 30;
+        const receivedAt = new Date(
+          currentTime - (strong ? index - 29 : index + 1) * (strong ? 86_400_000 : 60_000),
+        ).toISOString();
+        insertReport.run(
+          id,
+          strong ? `strong-${String(index - 29)}` : `weak-${String(index + 1)}`,
+          1_786_924_800 - index * 86_400,
+          1_787_011_200 - index * 86_400,
+          `raw/dmarc-aggregate/2026-08-19/baseline-${String(id)}.xml`,
+          receivedAt,
+          receivedAt,
+          strong ? `activity-${String(index - 29)}` : null,
+        );
+        insertRow.run(1_000 + index, id);
+      }
+
+      const baseline = await loadAuthenticityBaseline(reportDatabase(fixture.sqlite), "default", {
+        reportType: "dmarc-aggregate",
+        reporterEmail: "reports@receiver.example.invalid",
+        externalReportId: "current",
+        policyDomain: "example.invalid",
+        envelopeFrom: "bounce@receiver.example.invalid",
+        periodStart: 1_786_924_800,
+        periodEnd: 1_787_011_200,
+        receivedAt: "2026-08-20T00:00:00.000Z",
+        volume: 1,
+        authenticationEvidence: {
+          provenance: null,
+          senderAuthentication: "unknown",
+          spfAligned: null,
+          dkimAligned: null,
+          reasonCode: "email-routing-receipt-unavailable",
+        },
+      });
+
+      expect(baseline.map((report) => report.externalReportId)).toEqual(["strong-1", "strong-2"]);
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
+
   it("appends an include decision, effective disposition, and replay outbox atomically", async () => {
     const fixture = databaseFixture();
     try {

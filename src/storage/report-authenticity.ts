@@ -131,7 +131,17 @@ export const authenticityBaselineSql = `
     AND lower(r.policy_domain) = ?
     AND r.received_at >= ?
     AND r.received_at < ?
-    AND r.authenticity_provenance_source IS NOT NULL
+    AND (
+      (
+        r.authenticity_provenance_source = 'operator-upload'
+        AND r.authenticity_source_event_id IS NULL
+      )
+      OR (
+        r.authenticity_provenance_source = 'email-routing-activity'
+        AND r.authenticity_source_event_id IS NOT NULL
+        AND trim(r.authenticity_source_event_id) <> ''
+      )
+    )
     AND r.authenticity_effective_disposition = 'include'
   GROUP BY r.tenant_id, r.id
   ORDER BY r.received_at DESC, r.id DESC
