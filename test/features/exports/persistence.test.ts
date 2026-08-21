@@ -103,6 +103,39 @@ describe("scheduled export artifact persistence", () => {
     expect(archive.delete.mock.calls[0]?.[0]).toMatch(/^exports\/tenant-a\/schedule-1\//u);
   });
 
+  it("uses bounded multipart upload when a generated artifact exceeds one R2 part", async () => {
+    const archive = multipartArchiveBucket();
+    const repository = createD1ScheduledExportRepository(storingDatabase(), archive);
+    const partSize = 5 * 1024 * 1024;
+
+    const stored = await repository.put(
+      "tenant-a",
+      descriptor(),
+      streamFromChunks([new Uint8Array(partSize - 1), new Uint8Array([1, 2])]),
+    );
+
+    expect(stored.byteLength).toBe(partSize + 1);
+    expect(archive.put).not.toHaveBeenCalled();
+    expect(archive.uploadPart.mock.calls.map((call) => call[1].byteLength)).toEqual([partSize, 1]);
+    expect(archive.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses one known-length put when a generated artifact is exactly one R2 part", async () => {
+    const archive = archiveBucket();
+    const repository = createD1ScheduledExportRepository(storingDatabase(), archive);
+    const partSize = 5 * 1024 * 1024;
+
+    const stored = await repository.put(
+      "tenant-a",
+      descriptor(),
+      streamFromChunks([new Uint8Array(partSize)]),
+    );
+
+    expect(stored.byteLength).toBe(partSize);
+    expect(archive.put).toHaveBeenCalledTimes(1);
+    expect(archive.put.mock.calls[0]?.[1]).toBeInstanceOf(Uint8Array);
+  });
+
   it("uses bounded keyset queries for every API-facing collection", async () => {
     const queries: { sql: string; params: readonly unknown[] }[] = [];
     const boundedDatabase = database();
@@ -176,12 +209,79 @@ function database(): ExportPersistenceDatabase {
   };
 }
 
+function storingDatabase(): ExportPersistenceDatabase {
+  return {
+    ...database(),
+    first(query) {
+      const [
+        tenantId,
+        artifactId,
+        scheduleId,
+        periodKey,
+        kind,
+        r2Key,
+        filename,
+        contentType,
+        byteLength,
+        createdAt,
+      ] = query.params;
+      return Promise.resolve({
+        tenant_id: tenantId,
+        artifact_id: artifactId,
+        schedule_id: scheduleId,
+        period_key: periodKey,
+        kind,
+        r2_key: r2Key,
+        filename,
+        content_type: contentType,
+        byte_length: byteLength,
+        created_at: createdAt,
+      });
+    },
+  };
+}
+
+function multipartArchiveBucket(): R2Bucket & {
+  put: ReturnType<typeof vi.fn>;
+  uploadPart: ReturnType<typeof vi.fn>;
+  complete: ReturnType<typeof vi.fn>;
+} {
+  let size = 0;
+  const uploadPart = vi.fn((partNumber: number, value: Uint8Array) => {
+    size += value.byteLength;
+    return Promise.resolve({ partNumber, etag: `part-${String(partNumber)}` });
+  });
+  const complete = vi.fn(() => Promise.resolve({ size } as R2Object));
+  const multipart = {
+    key: "multipart",
+    uploadId: "upload-1",
+    uploadPart,
+    abort: vi.fn(() => Promise.resolve()),
+    complete,
+  } satisfies R2MultipartUpload;
+  return {
+    ...archiveBucket(),
+    put: vi.fn(() => Promise.reject(new Error("single put is not permitted"))),
+    createMultipartUpload: vi.fn(() => Promise.resolve(multipart)),
+    uploadPart,
+    complete,
+  } as unknown as R2Bucket & {
+    put: ReturnType<typeof vi.fn>;
+    uploadPart: ReturnType<typeof vi.fn>;
+    complete: ReturnType<typeof vi.fn>;
+  };
+}
+
 function archiveBucket(): R2Bucket & {
   put: ReturnType<typeof vi.fn>;
   delete: ReturnType<typeof vi.fn>;
 } {
   return {
-    put: vi.fn(() => Promise.resolve({ size: 2 } as R2Object)),
+    put: vi.fn((_key: string, value: Parameters<R2Bucket["put"]>[1]) =>
+      Promise.resolve({
+        size: ArrayBuffer.isView(value) ? value.byteLength : 2,
+      } as R2Object),
+    ),
     delete: vi.fn(() => Promise.resolve()),
     head: vi.fn(() => Promise.resolve(null)),
     get: vi.fn(() => Promise.resolve(null)),
@@ -200,4 +300,13 @@ function archiveBucket(): R2Bucket & {
     put: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
   };
+}
+
+function streamFromChunks(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
 }

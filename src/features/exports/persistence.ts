@@ -1,20 +1,22 @@
+import type { ExportArtifactRow, ExportRunState } from "../../shared/types";
 import { canonicalExportPeriod, validateExportSchedule } from "./cadence";
 import type {
   DownloadableExportArtifact,
   ExportArtifactStore,
   ExportPageRequest,
-  ExportSchedule,
-  ExportScheduleStore,
+  ExportPeriod,
   ExportRun,
   ExportRunCursor,
-  ExportPeriod,
+  ExportSchedule,
+  ExportScheduleStore,
   StoredExportArtifact,
 } from "./types";
-import type { ExportArtifactRow, ExportRunState } from "../../shared/types";
 
 const DEFAULT_CLAIM_TIMEOUT_MS = 15 * 60 * 1_000;
 const MAX_FAILURE_DETAIL_LENGTH = 2_000;
 const MAX_R2_CUSTOM_METADATA_BYTES = 8_192;
+const R2_MULTIPART_PART_BYTES = 5 * 1024 * 1024;
+const R2_MULTIPART_MAX_PARTS = 10_000;
 const DEFAULT_EXPORT_LIST_LIMIT = 1_000;
 const CHANNEL_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
@@ -331,10 +333,11 @@ export function createD1ScheduledExportRepository(
         kind: descriptor.kind,
       };
       assertR2CustomMetadataSize(customMetadata);
-      const object = await archive.put(r2Key, body, {
+      const uploadOptions = {
         httpMetadata: { contentType: descriptor.contentType },
         customMetadata,
-      });
+      } satisfies R2PutOptions & R2MultipartOptions;
+      const object = await putGeneratedArtifact(archive, r2Key, body, uploadOptions);
       const byteLength = object.size;
       let row: Record<string, unknown> | null;
       try {
@@ -576,6 +579,75 @@ export function createD1ScheduledExportRepository(
       return rows.map((row) => runFromRow(row, tenant));
     },
   };
+}
+
+async function putGeneratedArtifact(
+  archive: R2Bucket,
+  key: string,
+  body: ReadableStream<Uint8Array>,
+  options: R2PutOptions & R2MultipartOptions,
+): Promise<R2Object> {
+  const reader = body.getReader();
+  let buffer = new Uint8Array(R2_MULTIPART_PART_BYTES);
+  let buffered = 0;
+  let multipart: R2MultipartUpload | null = null;
+  const parts: R2UploadedPart[] = [];
+
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+
+      let offset = 0;
+      while (offset < next.value.byteLength) {
+        if (buffered === buffer.byteLength) {
+          multipart ??= await archive.createMultipartUpload(key, options);
+          parts.push(await uploadExportPart(multipart, parts.length + 1, buffer));
+          buffer = new Uint8Array(R2_MULTIPART_PART_BYTES);
+          buffered = 0;
+        }
+        const copied = Math.min(buffer.byteLength - buffered, next.value.byteLength - offset);
+        buffer.set(next.value.subarray(offset, offset + copied), buffered);
+        buffered += copied;
+        offset += copied;
+      }
+    }
+
+    if (multipart === null) {
+      return await archive.put(key, buffer.subarray(0, buffered), options);
+    }
+    if (buffered > 0) {
+      parts.push(await uploadExportPart(multipart, parts.length + 1, buffer.subarray(0, buffered)));
+    }
+    return await multipart.complete(parts);
+  } catch (error) {
+    if (multipart !== null) {
+      try {
+        await multipart.abort();
+      } catch {
+        // Preserve the upload failure. Abandoned multipart uploads expire.
+      }
+    }
+    try {
+      await reader.cancel();
+    } catch {
+      // Preserve the upload failure; cancelling only releases the producer.
+    }
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function uploadExportPart(
+  multipart: R2MultipartUpload,
+  partNumber: number,
+  bytes: Uint8Array,
+): Promise<R2UploadedPart> {
+  if (partNumber > R2_MULTIPART_MAX_PARTS) {
+    throw new Error("export artifact exceeds the R2 multipart part limit");
+  }
+  return multipart.uploadPart(partNumber, bytes);
 }
 
 function scheduleParams(
