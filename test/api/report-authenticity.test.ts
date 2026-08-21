@@ -129,6 +129,32 @@ describe("report authenticity override API", () => {
       }),
     );
   });
+
+  it("clears when workerd represents a bodyless DELETE as a closed stream", async () => {
+    const store = overrideStore();
+    const response = await handleReportAuthenticityRequest(
+      new Request("https://app.example.invalid/api/v1/reports/41/authenticity-override", {
+        method: "DELETE",
+        headers: { "cf-access-jwt-assertion": "token" },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+        // @ts-expect-error undici requires duplex for a stream body
+        duplex: "half",
+      }),
+      dependencies(store),
+    );
+
+    expect(response.status).toBe(200);
+    expect(store.apply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: "clear",
+        actor: "operator@example.invalid",
+      }),
+    );
+  });
 });
 
 function dependencies(

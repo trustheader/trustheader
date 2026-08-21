@@ -9,7 +9,7 @@ import {
 import type { IngestMessage } from "../shared/types";
 import type { ReportType } from "../shared/types";
 import { decodeArchiveMetadata, type ArchiveBucket } from "../storage/archive";
-import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export const REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN =
   /^\/api\/v1\/reports\/([^/]+)\/authenticity-override$/u;
@@ -156,7 +156,7 @@ async function decisionFromRequest(request: Request): Promise<{
   reason: string;
 } | null> {
   if (request.method === "DELETE") {
-    return request.body === null
+    return !hasRequestBody(request)
       ? {
           decision: "clear",
           reason: "Operator cleared the active authenticity override.",
