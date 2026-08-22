@@ -6,6 +6,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const ACQUISITION_MODES = new Set([
   "not-acquired",
@@ -16,6 +17,8 @@ const ACQUISITION_MODES = new Set([
 const ACTIVE_VERDICTS = new Set(["conditional", "permitted"]);
 const DATA_EXTENSIONS = new Set([".csv", ".dat", ".geojson", ".json", ".mmdb", ".ndjson", ".tsv"]);
 const SHA256 = /^[a-f0-9]{64}$/u;
+const SOURCE_EXTENSIONS = new Set([".ts", ".tsx"]);
+const DATASET_IDENTIFIER = /(?:catalog(?:ue)?|dataset|facts?|ranges?|reference|registry|seeds?)/iu;
 
 async function exists(candidate) {
   try {
@@ -62,6 +65,50 @@ function metadataDigest(entry) {
       }),
     )
     .digest("hex");
+}
+
+function literalLeafCount(node) {
+  if (ts.isParenthesizedExpression(node)) return literalLeafCount(node.expression);
+  if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+    return literalLeafCount(node.expression);
+  }
+  if (
+    ts.isStringLiteralLike(node) ||
+    ts.isNumericLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword ||
+    node.kind === ts.SyntaxKind.NullKeyword
+  ) {
+    return 1;
+  }
+  if (ts.isArrayLiteralExpression(node)) {
+    return node.elements.reduce((count, element) => count + literalLeafCount(element), 0);
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.reduce((count, property) => {
+      if (ts.isPropertyAssignment(property)) return count + literalLeafCount(property.initializer);
+      if (ts.isShorthandPropertyAssignment(property)) return count;
+      return count;
+    }, 0);
+  }
+  return 0;
+}
+
+function containsEmbeddedDatasetCandidate(sourceText, fileName) {
+  const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, false);
+  let found = false;
+  function visit(node) {
+    if (found) return;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (DATASET_IDENTIFIER.test(node.name.text) && literalLeafCount(node.initializer) > 0) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
 }
 
 async function validateReviewedInput(root, entry, input, excludedScopes, reviewedPaths, failures) {
@@ -228,6 +275,15 @@ export async function validateDatasetLicences(root) {
     if (DATA_EXTENSIONS.has(path.extname(relativePath)) && !reviewedPaths.has(relativePath)) {
       failures.push(
         `Dataset licence policy: shipped data file ${relativePath} is not assigned to a reviewed dataset.`,
+      );
+    }
+    if (
+      SOURCE_EXTENSIONS.has(path.extname(relativePath)) &&
+      !reviewedPaths.has(relativePath) &&
+      containsEmbeddedDatasetCandidate(await readFile(absolutePath, "utf8"), relativePath)
+    ) {
+      failures.push(
+        `Dataset licence policy: source-embedded dataset candidate ${relativePath} is not assigned to a reviewed dataset.`,
       );
     }
   }

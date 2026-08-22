@@ -145,6 +145,30 @@ describe("dataset licence policy", () => {
     );
   });
 
+  it("fails when a substantial literal dataset is embedded directly in TypeScript", () => {
+    const root = createFixture();
+    writeFileSync(
+      path.join(root, "src/data/unreviewed.ts"),
+      `export const ranges = [\n${Array.from({ length: 12 }, (_, index) => `  "192.0.2.${index}",`).join("\n")}\n];\n`,
+    );
+
+    expect(runPolicy(root)).toContain(
+      "source-embedded dataset candidate src/data/unreviewed.ts is not assigned to a reviewed dataset",
+    );
+  });
+
+  it("fails for a small asserted literal dataset embedded directly in TypeScript", () => {
+    const root = createFixture();
+    writeFileSync(
+      path.join(root, "src/data/unreviewed.ts"),
+      'export const referenceData = ["restricted-value"] as const;\n',
+    );
+
+    expect(runPolicy(root)).toContain(
+      "source-embedded dataset candidate src/data/unreviewed.ts is not assigned to a reviewed dataset",
+    );
+  });
+
   it("rejects non-canonical reviewed input paths", () => {
     const data = '{"value":"public fixture"}\n';
     const output = runPolicy(

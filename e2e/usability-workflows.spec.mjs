@@ -160,9 +160,9 @@ test("no rendered text collides with other text on the monitored domains list", 
     // Guard against a vacuous pass: nothing overlaps on a panel with no rows.
     const panel = page.locator(".domain-list-panel");
     await expect(panel).toBeVisible({ timeout: 30_000 });
-    await expect(panel.getByText(/Verified|Not verified|Pending/i).first()).toBeVisible({
-      timeout: 30_000,
-    });
+    const rows = panel.locator(".domain-list-row");
+    await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+    expect(await rows.count()).toBeGreaterThan(0);
     const painted = await panel.evaluate(
       /** @param {Element} node */
       (node) =>

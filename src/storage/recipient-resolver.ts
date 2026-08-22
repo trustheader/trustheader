@@ -1,4 +1,5 @@
 import { resolveIngestRecipient } from "../ingest/addressing";
+import { ExternalDependencyFailure } from "../shared/errors";
 import { type IngestMessageProcessor, PermanentQueueFailure } from "./queue-consumer";
 
 export function createRecipientResolvingProcessor(options: {
@@ -14,7 +15,7 @@ export function createRecipientResolvingProcessor(options: {
         options.reportingDomain,
       );
       if (resolution.status === "unavailable") {
-        throw new Error(resolution.detail);
+        throw new ExternalDependencyFailure(resolution.detail, "d1", "unavailable");
       }
       if (resolution.status !== "resolved") {
         throw new PermanentQueueFailure(

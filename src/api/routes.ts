@@ -151,7 +151,7 @@ export interface ApiHandlerDependencies
   readonly scheduledExports?: ScheduledExportsApiStore;
   readonly reportImport?: Omit<
     ReportImportDependencies,
-    "accessEnvironment" | "accessVerification" | "tenantId"
+    "accessEnvironment" | "accessVerification" | "tenantId" | "reports"
   >;
   readonly alerts?: AlertApiStore;
   readonly archive?: ArchiveBucket;
@@ -223,13 +223,14 @@ export async function routeApiV1Request(
     return handleRolloutRequest(request, dependencies);
   }
   if (pathname === REPORT_IMPORT_PATH || pathname === REPORT_REPROCESS_PATH) {
-    if (dependencies.reportImport === undefined) {
+    if (dependencies.reportImport === undefined || dependencies.reportSurfaces === undefined) {
       return apiError(500, "configuration-error", "Internal configuration error");
     }
     return handleReportImportRequest(request, {
       accessEnvironment: dependencies.accessEnvironment,
       accessVerification: dependencies.accessVerification,
       tenantId: dependencies.tenantId,
+      reports: dependencies.reportSurfaces,
       ...dependencies.reportImport,
     });
   }

@@ -24,13 +24,31 @@ export function SourceClassificationGuidance() {
           does not delete observations or make an unclassified source disappear.
         </p>
         <ul>
-          <li>Authorise records the source as an expected sender.</li>
-          <li>Mark forwarder records that the source relays mail for another sender.</li>
-          <li>Reject records that the source is not authorised for this domain.</li>
           <li>
-            Investigate keeps the source in the decision queue while you collect more evidence.
+            <strong>Authorise</strong> records the source as an expected sender. New-sender alerts
+            stop treating it as unresolved, and passing authentication evidence can count towards
+            rollout readiness.
+          </li>
+          <li>
+            <strong>Mark forwarder</strong> records that the source relays mail for another sender.
+            It stays distinct from an authorised sender, but no longer counts as unidentified in
+            rollout readiness.
+          </li>
+          <li>
+            <strong>Reject</strong> records that the source is not authorised for this domain. It
+            remains visible, remains eligible for new-sender alerts, and does not clear an
+            unidentified-source rollout blocker.
+          </li>
+          <li>
+            <strong>Investigate</strong> records that more evidence is needed. The source remains
+            unresolved for alerting and rollout readiness until you make another decision.
           </li>
         </ul>
+        <p>
+          These choices change how the source is presented, alerted on, and included in rollout
+          evidence. They do not change the domain posture score or rewrite the reports already
+          received.
+        </p>
         <p>
           <strong>Unclassified is a supported state.</strong> Leave a source unclassified when its
           evidence is incomplete or its role is not yet known. It remains visible, is not treated as

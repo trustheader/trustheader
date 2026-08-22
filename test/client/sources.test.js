@@ -21,6 +21,9 @@ describe("source decision client", () => {
     expect(markup).toContain("Every observed source remains in the inventory");
     expect(markup).toContain("What a source classification changes");
     expect(markup).toContain("Unclassified is a supported state");
+    expect(markup).toContain("New-sender alerts stop");
+    expect(markup).toContain("rollout readiness");
+    expect(markup).toContain("do not change the domain posture score");
     expect(markup).toContain("audit history");
     expect(markup).toContain("<details");
     expect(markup).toContain("<summary");

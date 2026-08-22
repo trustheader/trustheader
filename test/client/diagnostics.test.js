@@ -88,6 +88,10 @@ describe("diagnostics client surface", () => {
     expect(markup).toContain("Expected absence");
     expect(markup).toContain("no reports are expected yet");
     expect(markup).toContain("do not classify dependency failures separately");
+    expect(markup).toContain("What the pipeline totals mean");
+    expect(markup).toContain("repeated evidence already counted");
+    expect(markup).toContain("What each throughput state means");
+    expect(markup).toContain("never treated as a healthy result");
     expect(markup).not.toContain("98.6%");
   });
 

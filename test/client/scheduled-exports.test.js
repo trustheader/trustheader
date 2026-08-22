@@ -3,21 +3,105 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
+  buildScheduledExportInput,
   createScheduledExportsRequestCoordinator,
   loadScheduledExport,
   loadScheduledExports,
   ScheduledExportsGuidance,
+  scheduledExportApiRequest,
 } from "../../src/client/scheduled-exports.jsx";
 
 describe("scheduled export client contract", () => {
-  it("explains the available controls without presenting schedule creation as available", () => {
+  it("explains schedule creation and management consequences", () => {
     const markup = renderToStaticMarkup(createElement(ScheduledExportsGuidance));
 
     expect(markup).toContain("What this page can do");
     expect(markup).toContain("Selecting a schedule only changes which completed files are shown");
     expect(markup).toContain("Refresh reloads the list");
-    expect(markup).toContain("cannot create, pause, or change a schedule on this page");
+    expect(markup).toContain("Creating a schedule establishes its first reporting boundary");
+    expect(markup).toContain("Removing a schedule is permanent");
     expect(markup).toContain('aria-controls="scheduled-exports-guidance-content"');
+  });
+
+  it("builds a tenant-implicit schedule payload for each supported cadence", () => {
+    expect(
+      buildScheduledExportInput({
+        scopeKind: "policy-domain",
+        policyDomain: "Reports.Example.Invalid",
+        unit: "week",
+        interval: "2",
+        atUtc: "07:30",
+        anchorDate: "2026-08-24",
+        weekday: "1",
+        dayOfMonth: "",
+      }),
+    ).toEqual({
+      scope: { kind: "policy-domain", policyDomain: "reports.example.invalid" },
+      cadence: { unit: "week", interval: 2, atUtc: "07:30", weekday: 1 },
+      anchorAt: "2026-08-24T07:30:00.000Z",
+      enabled: true,
+      emailChannelId: null,
+    });
+  });
+
+  it.each([
+    {
+      policyDomain: "not a domain",
+      interval: "1",
+      message: "valid monitored domain",
+    },
+    {
+      policyDomain: "reports.example.invalid",
+      interval: "0",
+      message: "at least 1",
+    },
+    {
+      policyDomain: "reports.example.invalid",
+      interval: "13",
+      message: "not exceed 12",
+    },
+  ])("rejects an invalid creation draft", ({ policyDomain, interval, message }) => {
+    expect(() =>
+      buildScheduledExportInput({
+        scopeKind: "policy-domain",
+        policyDomain,
+        unit: "week",
+        interval,
+        atUtc: "07:30",
+        anchorDate: "2026-08-24",
+        weekday: "1",
+        dayOfMonth: "",
+      }),
+    ).toThrow(message);
+  });
+
+  it("sends schedule mutations as authenticated same-origin JSON without a tenant identifier", async () => {
+    const calls = [];
+    const request = (path, options) => {
+      calls.push({ path, options });
+      return Promise.resolve(successResponse({ schedule: schedule() }));
+    };
+
+    await scheduledExportApiRequest(
+      "/api/v1/scheduled-exports",
+      { method: "POST", body: { enabled: true } },
+      request,
+    );
+
+    expect(calls).toEqual([
+      {
+        path: "/api/v1/scheduled-exports",
+        options: {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ enabled: true }),
+        },
+      },
+    ]);
+    expect(calls[0].options.body).not.toContain("tenant");
   });
 
   it("rejects a collection containing a malformed schedule", async () => {

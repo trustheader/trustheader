@@ -217,6 +217,7 @@ export function DomainHealthIndicator({ health }) {
   const observedAt = formatObservationTime(health.observedAt);
   const externalAuthorizationStatus =
     externalAuthorizationCopy[health.externalAuthorization?.status] ?? null;
+  const needsAttention = needsManualVerification(health);
   const ariaLabel = [
     `Health: ${status}`,
     freshness,
@@ -229,7 +230,13 @@ export function DomainHealthIndicator({ health }) {
     .filter(Boolean)
     .join("; ");
   return (
-    <span className={`domain-health domain-health-${health.status}`} aria-label={ariaLabel}>
+    <span
+      className={`domain-health domain-health-${health.status} ${
+        needsAttention ? "domain-health-attention" : "domain-health-quiet"
+      }`}
+      data-health-state={needsAttention ? "attention" : "healthy"}
+      aria-label={ariaLabel}
+    >
       <span className="health-glyph" aria-hidden="true">
         {healthGlyph[health.status] ?? "?"}
       </span>

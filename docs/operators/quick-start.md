@@ -68,15 +68,17 @@ E2E_BASE_URL=http://127.0.0.1:8787 \
 CF_ACCESS_CLIENT_ID=synthetic-local-client \
 CF_ACCESS_CLIENT_SECRET=synthetic-local-secret \
 E2E_LOCAL_ACCESS_ASSERTION=synthetic-local-assertion \
-npx playwright test \
-  --config e2e/playwright.config.mjs \
-  seeded-quick-start.spec.mjs
+npm run test:e2e:seeded
 ```
 
 The assertion is public fixture data, not a credential. The harness permits
 plain HTTP only for a loopback address and never sends the synthetic assertion
 to a non-loopback target. The proof expects exactly one monitored domain, 42
 messages, one sending source and a 100% aligned pass rate.
+
+The seeded expectations are deliberately excluded from `npm run test:e2e`,
+which is the deployment-safe browser suite. Run `npm run test:e2e:seeded` only
+against the local instance after the documented seed has completed.
 
 You can also inspect the seeded rows directly:
 

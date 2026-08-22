@@ -94,18 +94,17 @@ export function ReportSurfacePage({ search = "" }) {
     [policyDomain],
   );
   const reprocessReport = useCallback(async (report) => {
-    const objectKey = report.archive?.objectKey;
     if (
       reprocessingReportIdRef.current !== null ||
-      typeof objectKey !== "string" ||
-      objectKey.length === 0
+      !Number.isSafeInteger(report.id) ||
+      report.id < 1
     ) {
       return;
     }
     reprocessingReportIdRef.current = report.id;
     setReprocessingReportId(report.id);
     try {
-      const outcome = await reprocessArchivedReport(objectKey);
+      const outcome = await reprocessArchivedReport(report.id);
       setReprocessResults((current) => ({
         ...current,
         [report.id]: { state: "complete", outcome },
@@ -226,14 +225,14 @@ export async function importReportFile(
   return outcome;
 }
 
-export async function reprocessArchivedReport(objectKey, request = defaultFetch) {
+export async function reprocessArchivedReport(reportId, request = defaultFetch) {
   const response = await request("/api/v1/reports/reprocess", {
     method: "POST",
     headers: {
       accept: "application/json",
       "content-type": "application/json",
     },
-    body: JSON.stringify({ objectKey }),
+    body: JSON.stringify({ reportId }),
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.status !== "ok") {
@@ -344,6 +343,11 @@ export function AssessmentSurfaceGuidance() {
         An assessment records the domain posture observed at one point in time. Review checks that
         need action, apply the recommended record changes deliberately, then run verification again
         to capture new evidence. A check that could not run is unavailable, not a pass.
+      </p>
+      <p>
+        A pass means the published configuration met that check when observed. Needs action means
+        the evidence identifies a change for this domain. Skipped means the check did not apply;
+        unavailable means it could not be completed and contributes neither a pass nor a failure.
       </p>
     </Explanation>
   );
@@ -858,6 +862,13 @@ export function TlsSurfacePage({ search = "" }) {
   if (state.status !== "ready") return <SurfaceState state={state} />;
   return (
     <div data-feature="tls-surface" data-screen="tls">
+      <Explanation id="tls-reporting-explanation" summary="What TLS delivery reporting means">
+        <p>
+          This evidence shows whether other mail systems could establish the encrypted delivery your
+          domain advertises. A failure identifies a delivery path to investigate; it does not mean
+          the message content was exposed or that every recipient was affected.
+        </p>
+      </Explanation>
       <label className="tls-range-control">
         Reporting range{" "}
         <select value={rangeDays} onChange={(event) => setRangeDays(Number(event.target.value))}>

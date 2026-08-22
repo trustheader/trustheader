@@ -89,6 +89,32 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain("How to use an assessment");
     expect(markup).toContain("run verification again");
     expect(markup).toContain("unavailable, not a pass");
+    expect(markup).toContain("Skipped means the check did not apply");
+    expect(markup).toContain("contributes neither a pass nor a failure");
+  });
+
+  it("explains report counts and domain alignment at their point of use", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportsPage, {
+        policyDomain: "example.invalid",
+        filters: {},
+        reports: [],
+        failureReports: [],
+        failureReportPrivacy: { retained: "Retained.", discarded: "Discarded.", rawArchive: "" },
+        triageItems: [],
+        sourceVolume: { rows: [] },
+        alignment: { totalMessages: 0 },
+        importOutcomes: [],
+        importBusy: false,
+        onImportFiles: () => {},
+        onReprocess: () => {},
+      }),
+    );
+
+    expect(markup).toContain("What these report counts mean");
+    expect(markup).toContain("sending observations inside them");
+    expect(markup).toContain("What alignment means for this domain");
+    expect(markup).toContain("identifies sending sources to investigate");
   });
 
   it("projects include, exclude, and clear responses into the visible authenticity state", () => {

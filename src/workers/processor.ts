@@ -51,6 +51,11 @@ import {
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
 import { resolveStoreFirstSecret } from "../security/access";
+import { ExternalDependencyFailure } from "../shared/errors";
+import {
+  createD1ReceiptEventDatabase,
+  RECEIPT_EVENT_RETENTION_DAYS,
+} from "../storage/receipt-events";
 
 export type { IngestMessage, ReportType } from "../shared/types";
 export class TenantCoordinator extends TenantCoordinatorBase {}
@@ -222,6 +227,19 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
+        await expireReceiptEvents(env.DB, new Date());
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "receipt-event-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
         const result = await refreshAsnIndex({ bucket: env.REFERENCE_DATA });
         logReferenceDataRefresh("info", "iptoasn", controller.cron, result);
       } catch (error: unknown) {
@@ -274,12 +292,14 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         subjectKeySecret: () => telemetrySubjectKeySecret(secretEnvironment),
       });
       const triage = createD1TriageDatabase(env.DB);
+      const receiptEvents = createD1ReceiptEventDatabase(env.DB);
       if (batch.queue.endsWith("-dlq")) {
         await processDeadLetterBatch(
           batch,
           {
             record: async (message) => {
               await recordDeadLetter(triage, message);
+              await receiptEvents.recordDeadLetter(message.body, new Date().toISOString());
               try {
                 await telemetry.deadLetter({
                   correlationId: correlationFromR2Key(message.body.r2Key).correlationId,
@@ -391,22 +411,35 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         },
       });
       const tracedProcessor = {
-        process(message: import("../shared/types").IngestMessage, attempts: number) {
-          return telemetry.withSpan(
-            INGEST_SPANS.queueProcess,
-            {
-              correlationId: correlationIdFor(message),
-              reportType: message.reportTypeHint,
-              reporter: message.envelopeFrom,
-              domain: message.envelopeTo,
-              stage: "queue",
-              worker: "processor",
-            },
-            () =>
-              archivedProcessor.process(message, attempts, {
+        async process(message: import("../shared/types").IngestMessage, attempts: number) {
+          await receiptEvents.recordReceived(message);
+          try {
+            await telemetry.withSpan(
+              INGEST_SPANS.queueProcess,
+              {
                 correlationId: correlationIdFor(message),
-              }),
-          );
+                reportType: message.reportTypeHint,
+                reporter: message.envelopeFrom,
+                domain: message.envelopeTo,
+                stage: "queue",
+                worker: "processor",
+              },
+              () =>
+                archivedProcessor.process(message, attempts, {
+                  correlationId: correlationIdFor(message),
+                }),
+            );
+            await receiptEvents.recordParsedIfStored(message, new Date().toISOString());
+          } catch (error: unknown) {
+            if (error instanceof ExternalDependencyFailure) {
+              await receiptEvents.recordExternalDependencyFailure(
+                message,
+                error.dependency,
+                new Date().toISOString(),
+              );
+            }
+            throw error;
+          }
         },
       };
       await processQueueBatch(
@@ -556,6 +589,13 @@ export async function expireScheduledFailureReports(
       `Failure-report retention work budget was exhausted for ${String(exhausted.length)} tenant(s).`,
     );
   }
+}
+
+export async function expireReceiptEvents(database: D1Database, now: Date): Promise<number> {
+  const cutoff = new Date(
+    now.getTime() - RECEIPT_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  return createD1ReceiptEventDatabase(database).deleteBefore(cutoff);
 }
 
 async function enqueueScheduledAssessments(env: Cloudflare.ProcessorEnv): Promise<void> {

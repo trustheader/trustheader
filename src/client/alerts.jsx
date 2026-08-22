@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
 import { Activity, ChartColumn, GitCompare, Search, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
@@ -65,8 +65,12 @@ export function buildRulePatch(draft) {
  * target that may be shown in full is an email destination explicitly returned
  * for the authenticated tenant that configured it.
  */
-export function channelTargetLabel(channel) {
-  if (channel.kind === "email" && typeof channel.target === "string") {
+export function channelTargetLabel(channel, provenance) {
+  if (
+    provenance === "tenant-configured" &&
+    channel.kind === "email" &&
+    typeof channel.target === "string"
+  ) {
     return channel.target;
   }
   return channel.targetPreview;
@@ -137,12 +141,11 @@ export default function AlertsPage() {
 
   return (
     <div data-screen="alerts">
-      <div className="page-heading page-heading-with-action">
+      <div className="page-heading">
         <div>
           <h1>Alerts &amp; notifications</h1>
           <p>Configure what fires and where it goes, then review what already has.</p>
         </div>
-        <NewRuleUnavailableAction />
       </div>
       {error ? <p role="alert">{error}</p> : null}
       {notice ? <p>{notice}</p> : null}
@@ -187,17 +190,6 @@ export default function AlertsPage() {
           )
         }
       />
-    </div>
-  );
-}
-
-export function NewRuleUnavailableAction() {
-  return (
-    <div className="new-rule-unavailable">
-      <Button disabled aria-describedby="new-rule-unavailable-description">
-        New rule
-      </Button>
-      <p id="new-rule-unavailable-description">Custom rule creation is not available yet.</p>
     </div>
   );
 }
@@ -257,7 +249,7 @@ export function AlertsDashboard({
                 <div>
                   <h2>{channel.channelId}</h2>
                   <p>
-                    {channel.kind} · <code>{channelTargetLabel(channel)}</code>
+                    {channel.kind} · <code>{channelTargetLabel(channel, "tenant-configured")}</code>
                   </p>
                 </div>
                 {channel.lastOutcome ? (

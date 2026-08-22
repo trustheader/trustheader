@@ -47,6 +47,7 @@ export interface ReportImportDependencies {
   readonly tenantId: string;
   readonly reportingDomain: string;
   readonly domains: MonitoredDomainStore;
+  readonly reports: Pick<ReportsFeatureRepository, "findReportArchiveReference">;
   readonly archive: ArchiveBucket;
   readonly queue: { send(message: IngestMessage): Promise<unknown> };
   readonly maxRawBytes: number;
@@ -294,25 +295,37 @@ async function reprocessReport(
   } catch {
     return invalidRequest();
   }
-  if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.objectKey !== "string") {
+  if (!isRecord(body) || Object.keys(body).length !== 1) {
     return invalidRequest();
   }
-  const match = archiveKeyPattern.exec(body.objectKey);
-  if (match === null) return invalidRequest();
-  let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;
+  const reportId = body.reportId;
+  if (typeof reportId !== "number" || !Number.isSafeInteger(reportId) || reportId < 1) {
+    return invalidRequest();
+  }
+  let reference;
   try {
-    archived = await dependencies.archive.get(body.objectKey);
+    reference = await dependencies.reports.findReportArchiveReference(
+      dependencies.tenantId,
+      reportId,
+    );
   } catch {
     return internalError();
   }
-  if (archived === null) {
-    return apiError(404, "resource-not-found", "Archive object not found");
+  if (reference === null) return reportResourceNotFound();
+  const match = archiveKeyPattern.exec(reference.r2Key);
+  if (match === null || match[1] !== reference.reportType) return internalError();
+  let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;
+  try {
+    archived = await dependencies.archive.get(reference.r2Key);
+  } catch {
+    return internalError();
   }
+  if (archived === null) return reportResourceNotFound();
   const metadata = archived.customMetadata;
   const message = ingestMessageFromMetadata(
     dependencies.tenantId,
-    body.objectKey,
-    match[1] as ReportType,
+    reference.r2Key,
+    reference.reportType,
     metadata,
   );
   if (message === null) return internalError();
@@ -328,7 +341,7 @@ async function reprocessReport(
     {
       import: {
         source: "archive-reprocess",
-        objectKey: body.objectKey,
+        objectKey: reference.r2Key,
         detectedFormat: message.reportTypeHint,
         rawSize: message.rawSize,
         sha256: message.sha256,

@@ -10,7 +10,7 @@ export interface DiagnosticsWindow {
 
 export interface DiagnosticsSnapshot {
   readonly totals: {
-    readonly received: null;
+    readonly received: number;
     readonly parsed: number;
     readonly parsedRate: number | null;
     readonly deduped: number;
@@ -22,7 +22,7 @@ export interface DiagnosticsSnapshot {
   readonly failureCategories: {
     readonly malformed: number;
     readonly internal: number;
-    readonly externalDependency: null;
+    readonly externalDependency: number;
   };
   readonly throughput: {
     readonly byReporter: readonly DiagnosticsThroughputRow[];
@@ -35,7 +35,7 @@ export interface DiagnosticsThroughputRow {
   readonly key: string;
   readonly label: string;
   readonly state: "observed" | "expected-empty";
-  readonly received: null;
+  readonly received: number | null;
   readonly parsed: number;
   readonly deduped: null;
   readonly failed: null;
@@ -48,8 +48,7 @@ export interface DiagnosticsRepository {
 }
 
 /**
- * Reads only applied D1 records. Receipt-boundary telemetry and active alert state are not retained
- * in D1, so their unavailable reasons are explicit rather than inferred from event history.
+ * Reads only applied D1 records. Figures which are not retained remain explicit rather than inferred.
  */
 export function createD1DiagnosticsRepository(database: TenantDatabase): DiagnosticsRepository {
   return {
@@ -88,7 +87,10 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
 
       const totals = totalsFromRow(totalsRow);
       return {
-        totals: { ...totals, parsedRate: null },
+        totals: {
+          ...totals,
+          parsedRate: totals.received === 0 ? 0 : (totals.parsed / totals.received) * 100,
+        },
         alerts: [],
         failureCategories: categoriesFromRow(categoryRow),
         throughput: {
@@ -96,16 +98,12 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
           byDomain: throughputRows(domainRows.results, tenant, "domain"),
         },
         unavailable: {
-          received:
-            "Receipt-boundary events are not retained; report and triage rows have different cardinalities.",
-          parsedRate:
-            "A parse rate needs receipt-boundary events, which are not retained in the applied schema.",
           alerts:
             "Stored alert history records delivery, not whether an alert remains active or resolved.",
-          externalDependency:
-            "Stored triage outcomes do not classify dependency failures separately from dead-letter handling.",
+          preTenantDependencyFailures:
+            "Dependency failures before recipient resolution cannot be attributed to a tenant and are excluded.",
           throughputFailures:
-            "Rejected and deduplicated payloads do not retain reporter or policy-domain attribution.",
+            "Per-domain receipt attribution and per-reporter malformed or deduplicated outcomes are not retained.",
         },
       };
     },
@@ -115,8 +113,12 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
 const totalsSql = `
   WITH window (tenant_id, from_at, to_at, previous_from_at) AS (VALUES (?, ?, ?, ?))
   SELECT
-    (SELECT COUNT(*) FROM report
+    (SELECT COUNT(*) FROM ingest_receipt_event
       WHERE tenant_id = (SELECT tenant_id FROM window) AND received_at >= (SELECT from_at FROM window)
+        AND received_at < (SELECT to_at FROM window)) AS received,
+    (SELECT COUNT(*) FROM ingest_receipt_event
+      WHERE tenant_id = (SELECT tenant_id FROM window) AND parsed_at IS NOT NULL
+        AND received_at >= (SELECT from_at FROM window)
         AND received_at < (SELECT to_at FROM window)) AS parsed,
     (SELECT COUNT(*) FROM ingest_triage
       WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'duplicate'
@@ -148,18 +150,24 @@ const categorySql = `
     (SELECT COUNT(*) FROM ingest_triage
       WHERE tenant_id = (SELECT tenant_id FROM window) AND kind IN ('archive-missing', 'rollup-overflow', 'rollup-failed')
         AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window)) AS internal
+        AND first_seen_at < (SELECT to_at FROM window)) AS internal,
+    (SELECT COUNT(*) FROM ingest_receipt_event
+      WHERE tenant_id = (SELECT tenant_id FROM window)
+        AND external_dependency_failed_at IS NOT NULL
+        AND received_at >= (SELECT from_at FROM window)
+        AND received_at < (SELECT to_at FROM window)) AS external_dependency
 `;
 
 const reporterThroughputSql = `
   SELECT
     tenant_id,
-    COALESCE(NULLIF(TRIM(reporter_org), ''), reporter_email) AS label,
-    COUNT(*) AS parsed
-  FROM report
+    reporter_domain AS label,
+    COUNT(*) AS received,
+    SUM(CASE WHEN parsed_at IS NOT NULL THEN 1 ELSE 0 END) AS parsed
+  FROM ingest_receipt_event
   WHERE tenant_id = ? AND received_at >= ? AND received_at < ?
-  GROUP BY tenant_id, COALESCE(NULLIF(TRIM(reporter_org), ''), reporter_email)
-  ORDER BY parsed DESC, label ASC
+  GROUP BY tenant_id, reporter_domain
+  ORDER BY received DESC, label ASC
   LIMIT ?
 `;
 
@@ -200,7 +208,7 @@ function totalsFromRow(value: unknown): Omit<DiagnosticsSnapshot["totals"], "par
   const row = objectRow(value, "diagnostics totals");
   const parsed = nonnegativeInteger(row.parsed, "parsed count");
   return {
-    received: null,
+    received: nonnegativeInteger(row.received, "received count"),
     parsed,
     deduped: nonnegativeInteger(row.deduped, "deduped count"),
     failed: nonnegativeInteger(row.failed, "failed count"),
@@ -214,7 +222,7 @@ function categoriesFromRow(value: unknown): DiagnosticsSnapshot["failureCategori
   return {
     malformed: nonnegativeInteger(row.malformed, "malformed count"),
     internal: nonnegativeInteger(row.internal, "internal count"),
-    externalDependency: null,
+    externalDependency: nonnegativeInteger(row.external_dependency, "external dependency count"),
   };
 }
 
@@ -233,6 +241,8 @@ function throughputRows(
     }
     const label = nonemptyString(row.label, `${kind} label`);
     const parsed = nonnegativeInteger(row.parsed, `${kind} parsed count`);
+    const received =
+      kind === "reporter" ? nonnegativeInteger(row.received, "reporter received count") : null;
     const inactiveDomain = kind === "domain" && row.is_active === 0;
     if (kind === "domain" && row.is_active !== 0 && row.is_active !== 1) {
       throw new Error("diagnostics domain active state is invalid");
@@ -241,14 +251,14 @@ function throughputRows(
       key: `${kind}:${label}`,
       label,
       state: inactiveDomain ? "expected-empty" : "observed",
-      received: null,
+      received,
       parsed,
       deduped: null,
       failed: null,
       unknown: null,
       detail: inactiveDomain
         ? "This monitored domain is inactive, so zero parsed reports are expected. Receipt totals are unavailable."
-        : "Parsed report rows are measured; receipt totals, rejections and deduplications cannot be attributed to this row.",
+        : "Received and parsed payloads are measured at the retained receipt boundary; other outcomes remain unavailable per reporter.",
     };
   });
 }

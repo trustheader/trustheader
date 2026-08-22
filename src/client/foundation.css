@@ -992,11 +992,8 @@ body {
 }
 .domain-list .domain-list-row {
   display: grid;
-  /* The name track keeps a floor. With minmax(0, 1fr) the per-row actions grew
-     wide enough to consume the row, collapsing the track to zero and painting
-     the domain name over the health column. */
-  grid-template-columns: minmax(12rem, 1fr) minmax(0, 14rem) auto;
-  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-6);
   margin: 0;
   padding: 0.875rem 1.25rem;
   border: 0;
@@ -1047,8 +1044,27 @@ body {
 .domain-list-health .domain-health {
   max-width: none;
 }
+.domain-health-quiet {
+  color: var(--color-ink-light);
+}
+.domain-health-quiet .health-glyph {
+  border-width: 1px;
+}
+.domain-health-attention {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-lg);
+  background: var(--color-warn-light);
+}
+.domain-health-incomplete.domain-health-attention {
+  color: var(--color-ember);
+  background: var(--color-ember-light);
+}
 .domain-list-actions {
+  grid-column: 1 / -1;
   justify-content: flex-end;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
 }
 .domain-detail-panel {
   padding: 1.75rem;

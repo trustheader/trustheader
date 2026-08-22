@@ -60,6 +60,15 @@ function dependencies(overrides: Partial<ReportImportDependencies> = {}): Report
     tenantId: "tenant-a",
     reportingDomain: "reports.example.invalid",
     domains: domainStore(),
+    reports: {
+      findReportArchiveReference: vi.fn(() =>
+        Promise.resolve<ReportArchiveReference>({
+          reportId: 41,
+          reportType: "dmarc-aggregate",
+          r2Key: OBJECT_KEY,
+        }),
+      ),
+    },
     archive: archiveBucket(),
     queue: { send: vi.fn(() => Promise.resolve()) },
     maxRawBytes: 1024,
@@ -214,6 +223,62 @@ describe("operator report import API", () => {
 });
 
 describe("archive reprocess API", () => {
+  it("denies a foreign-but-real report before reading R2 or enqueueing", async () => {
+    const archive = archiveBucket({
+      body: new ReadableStream<Uint8Array>(),
+      customMetadata: {},
+    });
+    const send = vi.fn(() => Promise.resolve());
+    const storedReports = new Map<string, ReportArchiveReference>([
+      ["tenant-b:41", { reportId: 41, reportType: "dmarc-aggregate", r2Key: OBJECT_KEY }],
+    ]);
+    const findReportArchiveReference = vi.fn((tenantId: string, reportId: number) =>
+      Promise.resolve(storedReports.get(`${tenantId}:${String(reportId)}`) ?? null),
+    );
+    const scopedDependencies = dependencies({
+      archive,
+      queue: { send },
+      reports: { findReportArchiveReference },
+    });
+
+    const response = await handleReportImportRequest(
+      new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ reportId: 41 }),
+      }),
+      scopedDependencies,
+    );
+    const absentResponse = await handleReportImportRequest(
+      new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ reportId: 99 }),
+      }),
+      scopedDependencies,
+    );
+
+    expect(response.status).toBe(404);
+    expect(absentResponse.status).toBe(404);
+    const foreignBody = await response.json();
+    const absentBody = await absentResponse.json();
+    expect(foreignBody).toMatchObject({
+      status: "error",
+      error: { code: "resource-not-found" },
+    });
+    expect(foreignBody).toEqual(absentBody);
+    expect(findReportArchiveReference).toHaveBeenCalledWith("tenant-a", 41);
+    expect(findReportArchiveReference).toHaveBeenCalledWith("tenant-a", 99);
+    expect(archive.get).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("reconstructs the queue message from metadata without writing or reading the body", async () => {
     const getReader = vi.fn();
     const archive = archiveBucket({
@@ -236,7 +301,7 @@ describe("archive reprocess API", () => {
           "cf-access-jwt-assertion": "synthetic-access-token",
           "content-type": "application/json",
         },
-        body: JSON.stringify({ objectKey: OBJECT_KEY }),
+        body: JSON.stringify({ reportId: 41 }),
       }),
       dependencies({ archive, queue: { send } }),
     );
@@ -261,28 +326,28 @@ describe("archive reprocess API", () => {
 
   it("rejects malformed and absent keys before any body is read", async () => {
     const archive = archiveBucket(null);
-    const requestFor = (objectKey: string) =>
+    const requestFor = (reportId: unknown) =>
       new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
         method: "POST",
         headers: {
           "cf-access-jwt-assertion": "synthetic-access-token",
           "content-type": "application/json",
         },
-        body: JSON.stringify({ objectKey }),
+        body: JSON.stringify({ reportId }),
       });
 
-    const malformed = await handleReportImportRequest(
-      requestFor("../private"),
-      dependencies({ archive }),
+    const malformed = await handleReportImportRequest(requestFor("41"), dependencies({ archive }));
+    const findReportArchiveReference = vi.fn(() =>
+      Promise.resolve<ReportArchiveReference | null>(null),
     );
     const absent = await handleReportImportRequest(
-      requestFor(OBJECT_KEY),
-      dependencies({ archive }),
+      requestFor(41),
+      dependencies({ archive, reports: { findReportArchiveReference } }),
     );
 
     expect(malformed.status).toBe(400);
     expect(absent.status).toBe(404);
-    expect(archive.get).toHaveBeenCalledTimes(1);
+    expect(archive.get).not.toHaveBeenCalled();
   });
 
   it("returns the stable error envelope when the archive lookup fails", async () => {
@@ -295,7 +360,7 @@ describe("archive reprocess API", () => {
           "cf-access-jwt-assertion": "synthetic-access-token",
           "content-type": "application/json; charset=utf-8",
         },
-        body: JSON.stringify({ objectKey: OBJECT_KEY }),
+        body: JSON.stringify({ reportId: 41 }),
       }),
       dependencies({ archive }),
     );

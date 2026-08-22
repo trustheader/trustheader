@@ -1,7 +1,5 @@
-import { useState } from "react";
 import { Download, Upload } from "lucide-react";
-import { defaultFetch } from "../shared/fetcher.ts";
-
+import { useState } from "react";
 import {
   AlignmentBreakdownView,
   FailureReportsView,
@@ -9,7 +7,16 @@ import {
   ReportImportView,
   SourceVolumeView,
 } from "../features/reports/views.js";
-import { Button, EmptyState, Panel, StatCard, TabPanel, Tabs } from "./design-system.jsx";
+import { defaultFetch } from "../shared/fetcher.ts";
+import {
+  Button,
+  EmptyState,
+  Explanation,
+  Panel,
+  StatCard,
+  TabPanel,
+  Tabs,
+} from "./design-system.jsx";
 
 const reportTabs = [
   { id: "reports", label: "Ingested reports" },
@@ -121,6 +128,14 @@ export default function ReportsPage({
           <StatCard label="Failure reports shown" value={stats.failures} />
         </div>
       </div>
+      <Explanation id="report-counts-explanation" summary="What these report counts mean">
+        <p>
+          Reports shown counts report files for this domain; records processed counts the sending
+          observations inside them. An unresolved payload arrived but could not yet contribute
+          evidence. A failure report describes one delivery that failed authentication and is kept
+          separate from aggregate reporting totals.
+        </p>
+      </Explanation>
 
       <Tabs label="Report views" tabs={reportTabs} activeId={activeTab} onChange={setActiveTab} />
 
@@ -157,6 +172,13 @@ export default function ReportsPage({
 
       <TabPanel id="alignment" activeId={activeTab}>
         <div style={sectionStack}>
+          <Explanation id="alignment-explanation" summary="What alignment means for this domain">
+            <p>
+              A message is aligned when the domain authenticated by the sender matches the domain
+              visible to the recipient. Aligned volume supports enforcement; unaligned volume
+              identifies sending sources to investigate before tightening policy.
+            </p>
+          </Explanation>
           {alignment.totalMessages === 0 && sourceVolume.rows.length === 0 ? (
             <EmptyState title="No report volume yet">
               Alignment and sending-source rankings appear after parsed report rows are available
@@ -177,6 +199,13 @@ export default function ReportsPage({
 
       <TabPanel id="triage" activeId={activeTab}>
         <div style={sectionStack}>
+          <Explanation id="triage-explanation" summary="Why a payload needs triage">
+            <p>
+              Triage contains arrivals that could not become trusted evidence for this domain.
+              Reprocess only after the format or authenticity concern is understood; doing so asks
+              the pipeline to evaluate the archived payload again and does not mark it as valid.
+            </p>
+          </Explanation>
           <Panel as="div" variant="flush" data-panel="triage-items">
             {triageItems.length === 0 ? (
               <EmptyState title="Nothing to triage">

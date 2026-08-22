@@ -28,6 +28,7 @@ import { correlationFromR2Key, createLogger, type OperationContext } from "../sh
 import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
 import type { AnalyticsWriter } from "./analytics";
 import { PermanentQueueFailure } from "./queue-consumer";
+import { ExternalDependencyFailure } from "../shared/errors";
 import {
   claimPendingAuthenticityReplay,
   finishAuthenticityReplay,
@@ -97,7 +98,17 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         );
         return authenticationEvidence;
       };
-      const archived = await options.archive.get(message.r2Key);
+      let archived: Awaited<ReturnType<ArchiveReader["get"]>>;
+      try {
+        archived = await options.archive.get(message.r2Key);
+      } catch (error: unknown) {
+        throw new ExternalDependencyFailure(
+          "the archived payload could not be read",
+          "r2",
+          "unavailable",
+          { cause: error },
+        );
+      }
       if (archived === null) {
         throw new PermanentQueueFailure("archive-missing", "the archived payload does not exist");
       }

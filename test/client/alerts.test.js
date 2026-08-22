@@ -4,22 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   AlertsDashboard,
-  NewRuleUnavailableAction,
   alertApiRequest,
   buildRulePatch,
   channelTargetLabel,
 } from "../../src/client/alerts.jsx";
 
 describe("alerts dashboard", () => {
-  it("explains why new rule creation is unavailable without title-only text", () => {
-    const markup = renderToStaticMarkup(createElement(NewRuleUnavailableAction));
-
-    expect(markup).toContain('disabled=""');
-    expect(markup).toContain('aria-describedby="new-rule-unavailable-description"');
-    expect(markup).toContain("Custom rule creation is not available yet.");
-    expect(markup).not.toContain("title=");
-  });
-
   it("uses the injected bound request function for API calls", async () => {
     const request = vi.fn(() =>
       Promise.resolve(
@@ -60,20 +50,43 @@ describe("alerts dashboard", () => {
     });
   });
 
-  it("shows a configured email destination but keeps non-email targets masked", () => {
+  it("shows only a tenant-configured email destination in full", () => {
+    expect(
+      channelTargetLabel(
+        {
+          kind: "email",
+          target: "operator@example.invalid",
+          targetPreview: "••••••••@example.invalid",
+        },
+        "tenant-configured",
+      ),
+    ).toBe("operator@example.invalid");
+    expect(
+      channelTargetLabel(
+        {
+          kind: "email",
+          target: "reporter@example.invalid",
+          targetPreview: "••••••••@example.invalid",
+        },
+        "report-derived",
+      ),
+    ).toBe("••••••••@example.invalid");
     expect(
       channelTargetLabel({
         kind: "email",
-        target: "operator@example.invalid",
+        target: "reporter@example.invalid",
         targetPreview: "••••••••@example.invalid",
       }),
-    ).toBe("operator@example.invalid");
+    ).toBe("••••••••@example.invalid");
     expect(
-      channelTargetLabel({
-        kind: "webhook",
-        target: "https://hooks.example.invalid/private",
-        targetPreview: "https://hooks.example.invalid/••••••••",
-      }),
+      channelTargetLabel(
+        {
+          kind: "webhook",
+          target: "https://hooks.example.invalid/private",
+          targetPreview: "https://hooks.example.invalid/••••••••",
+        },
+        "tenant-configured",
+      ),
     ).toBe("https://hooks.example.invalid/••••••••");
   });
 

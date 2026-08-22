@@ -92,7 +92,8 @@ describe("report import client", () => {
     ).rejects.toThrow("The import response was invalid.");
   });
 
-  it("reprocesses an existing archive key with the frozen JSON body", async () => {
+  it("reprocesses a tenant-owned report identity with the frozen JSON body", async () => {
+    const reportId = 41;
     const objectKey = "raw/dmarc-aggregate/2026-08-19/01K00000000000000000000000.xml";
     const outcome = {
       source: "archive-reprocess",
@@ -110,14 +111,14 @@ describe("report import client", () => {
       }),
     );
 
-    await expect(reprocessArchivedReport(objectKey, request)).resolves.toEqual(outcome);
+    await expect(reprocessArchivedReport(reportId, request)).resolves.toEqual(outcome);
     expect(request).toHaveBeenCalledWith("/api/v1/reports/reprocess", {
       method: "POST",
       headers: {
         accept: "application/json",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ objectKey }),
+      body: JSON.stringify({ reportId }),
     });
   });
 });

@@ -1,4 +1,4 @@
-import { Download, RefreshCw } from "lucide-react";
+import { Download, Pause, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -20,9 +20,9 @@ export function ScheduledExportsGuidance() {
         file does not change the schedule or domain.
       </p>
       <p>
-        Refresh reloads the list and completed files. It does not start an export. You cannot
-        create, pause, or change a schedule on this page; those management controls are not
-        available here.
+        Refresh reloads the list and completed files. Creating a schedule establishes its first
+        reporting boundary; pausing it prevents future reports without removing completed files.
+        Removing a schedule is permanent.
       </p>
     </Explanation>
   );
@@ -62,6 +62,11 @@ export function createScheduledExportsRequestCoordinator(request) {
 export default function ScheduledExportsPage({ request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
   const [selectedScheduleId, setSelectedScheduleId] = useState(null);
+  const [actionState, setActionState] = useState({
+    busy: false,
+    error: "",
+    notice: "",
+  });
   const requestCoordinator = useMemo(
     () => createScheduledExportsRequestCoordinator(request),
     [request],
@@ -89,6 +94,26 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
   useEffect(() => void refresh(), [refresh]);
   useEffect(() => () => requestCoordinator.invalidate(), [requestCoordinator]);
+
+  const runAction = useCallback(
+    async (action, successMessage) => {
+      setActionState({ busy: true, error: "", notice: "" });
+      try {
+        await action();
+        setActionState({ busy: false, error: "", notice: successMessage });
+        await refresh();
+        return true;
+      } catch (error) {
+        setActionState({
+          busy: false,
+          error: error instanceof Error ? error.message : "The schedule could not be changed.",
+          notice: "",
+        });
+        return false;
+      }
+    },
+    [refresh],
+  );
 
   const loadDetails = useCallback(
     async (scheduleId) => {
@@ -176,9 +201,27 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
       <ScheduledExportsGuidance />
 
+      {actionState.error ? <p role="alert">{actionState.error}</p> : null}
+      {actionState.notice ? <p role="status">{actionState.notice}</p> : null}
+
+      <ScheduleCreationForm
+        disabled={actionState.busy}
+        onCreate={(input) =>
+          runAction(
+            () =>
+              scheduledExportApiRequest(
+                "/api/v1/scheduled-exports",
+                { method: "POST", body: input },
+                request,
+              ),
+            "Scheduled export created.",
+          )
+        }
+      />
+
       {schedules.length === 0 ? (
         <EmptyState title="No scheduled exports">
-          Create a schedule through the authenticated API to make a report available here.
+          Use the form above to create the first schedule. Completed reports will appear here.
         </EmptyState>
       ) : (
         <div style={layout}>
@@ -192,18 +235,26 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                       ? " scheduled-export-row-selected"
                       : ""
                   }`}
+                  data-schedule-row=""
                   type="button"
                   key={schedule.scheduleId}
+                  style={scheduleRow}
                   onClick={() => setSelectedScheduleId(schedule.scheduleId)}
                   aria-pressed={schedule.scheduleId === selectedScheduleId}
+                  aria-label={`${scopeLabel(schedule.scope)}, ${cadenceLabel(schedule.cadence)}, ${schedule.enabled ? "enabled" : "paused"}`}
                 >
-                  <span>
-                    <strong>{scopeLabel(schedule.scope)}</strong>
-                    <small>
-                      {cadenceLabel(schedule.cadence)} · {schedule.enabled ? "Enabled" : "Paused"}
+                  <span style={scheduleRowContent}>
+                    <strong data-field="scope" style={boundedText}>
+                      {scopeLabel(schedule.scope)}
+                    </strong>
+                    <small style={scheduleMetadata}>
+                      <span data-field="cadence">{cadenceLabel(schedule.cadence)}</span>
+                      <span data-field="status">{schedule.enabled ? "Enabled" : "Paused"}</span>
                     </small>
                   </span>
-                  <span aria-hidden="true">›</span>
+                  <span aria-hidden="true" data-field="disclosure" style={disclosureMarker}>
+                    ›
+                  </span>
                 </button>
               ))}
             </div>
@@ -226,13 +277,252 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
               ) : detailState?.status === "error" ? (
                 <ErrorState title="Downloads could not load">{detailState.message}</ErrorState>
               ) : (
-                <ArtifactList schedule={selected} artifacts={detailState.detail.artifacts} />
+                <>
+                  <div style={managementActions} aria-label="Schedule management">
+                    <Button
+                      intent="secondary"
+                      disabled={actionState.busy}
+                      onClick={() =>
+                        void runAction(
+                          () =>
+                            scheduledExportApiRequest(
+                              `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
+                              {
+                                method: "PATCH",
+                                body: { enabled: !selected.enabled },
+                              },
+                              request,
+                            ),
+                          selected.enabled ? "Schedule paused." : "Schedule resumed.",
+                        )
+                      }
+                    >
+                      {selected.enabled ? (
+                        <Pause aria-hidden="true" size={16} />
+                      ) : (
+                        <Play aria-hidden="true" size={16} />
+                      )}
+                      {selected.enabled ? "Pause schedule" : "Resume schedule"}
+                    </Button>
+                    <Button
+                      intent="secondary"
+                      disabled={actionState.busy}
+                      onClick={() => {
+                        if (
+                          !globalThis.confirm(
+                            `Remove the scheduled export for ${scopeLabel(selected.scope)}? Completed download files will no longer be available from this schedule.`,
+                          )
+                        )
+                          return;
+                        void runAction(
+                          () =>
+                            scheduledExportApiRequest(
+                              `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
+                              { method: "DELETE" },
+                              request,
+                            ),
+                          "Scheduled export removed.",
+                        );
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" size={16} />
+                      Remove schedule
+                    </Button>
+                  </div>
+                  <ArtifactList schedule={selected} artifacts={detailState.detail.artifacts} />
+                </>
               )}
             </div>
           </Panel>
         </div>
       )}
     </div>
+  );
+}
+
+export function buildScheduledExportInput(draft) {
+  const interval = Number(draft.interval);
+  if (!Number.isSafeInteger(interval) || interval < 1) {
+    throw new Error("Interval must be a whole number of at least 1.");
+  }
+  const maximum = draft.unit === "day" ? 31 : 12;
+  if (interval > maximum) throw new Error(`Interval must not exceed ${maximum}.`);
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(draft.atUtc)) {
+    throw new Error("Choose a valid UTC time.");
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(draft.anchorDate)) {
+    throw new Error("Choose a valid first reporting date.");
+  }
+  const anchorAt = `${draft.anchorDate}T${draft.atUtc}:00.000Z`;
+  const parsedAnchor = new Date(anchorAt);
+  const [year, month, day] = draft.anchorDate.split("-").map(Number);
+  if (
+    !Number.isFinite(parsedAnchor.getTime()) ||
+    parsedAnchor.getUTCFullYear() !== year ||
+    parsedAnchor.getUTCMonth() + 1 !== month ||
+    parsedAnchor.getUTCDate() !== day
+  ) {
+    throw new Error("Choose a valid first reporting date.");
+  }
+  const scope =
+    draft.scopeKind === "all-domains"
+      ? { kind: "all-domains" }
+      : {
+          kind: "policy-domain",
+          policyDomain: draft.policyDomain.trim().toLowerCase(),
+        };
+  if (scope.kind === "policy-domain" && !isPolicyDomain(scope.policyDomain)) {
+    throw new Error("Enter a valid monitored domain.");
+  }
+  const cadence = { unit: draft.unit, interval, atUtc: draft.atUtc };
+  if (draft.unit === "week") cadence.weekday = Number(draft.weekday);
+  if (draft.unit === "month") cadence.dayOfMonth = Number(draft.dayOfMonth);
+  if (!isCadence(cadence)) throw new Error("Choose a valid reporting cadence.");
+  return { scope, cadence, anchorAt, enabled: true, emailChannelId: null };
+}
+
+export async function scheduledExportApiRequest(path, options = {}, request = defaultFetch) {
+  const response = await request(path, {
+    method: options.method,
+    headers: {
+      accept: "application/json",
+      ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
+  }
+  return body.data;
+}
+
+export function ScheduleCreationForm({ disabled = false, onCreate }) {
+  const [expanded, setExpanded] = useState(false);
+  const [scopeKind, setScopeKind] = useState("all-domains");
+  const [unit, setUnit] = useState("week");
+  const [error, setError] = useState("");
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
+  function submit(event) {
+    event.preventDefault();
+    const values = new globalThis.FormData(event.currentTarget);
+    try {
+      const input = buildScheduledExportInput({
+        scopeKind,
+        policyDomain: String(values.get("policyDomain") ?? ""),
+        unit,
+        interval: String(values.get("interval") ?? ""),
+        atUtc: String(values.get("atUtc") ?? ""),
+        anchorDate: String(values.get("anchorDate") ?? ""),
+        weekday: String(values.get("weekday") ?? ""),
+        dayOfMonth: String(values.get("dayOfMonth") ?? ""),
+      });
+      setError("");
+      void Promise.resolve(onCreate(input)).then((created) => {
+        if (created) setExpanded(false);
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The schedule is invalid.");
+    }
+  }
+
+  if (!expanded) {
+    return (
+      <Button disabled={disabled} onClick={() => setExpanded(true)}>
+        <Plus aria-hidden="true" size={16} />
+        Create schedule
+      </Button>
+    );
+  }
+
+  return (
+    <Panel as="form" onSubmit={submit} aria-labelledby="create-schedule-title">
+      <h2 id="create-schedule-title">Create schedule</h2>
+      {error ? <p role="alert">{error}</p> : null}
+      <div style={formGrid}>
+        <label>
+          Domain scope
+          <select value={scopeKind} onChange={(event) => setScopeKind(event.target.value)}>
+            <option value="all-domains">All monitored domains</option>
+            <option value="policy-domain">One monitored domain</option>
+          </select>
+        </label>
+        {scopeKind === "policy-domain" ? (
+          <label>
+            Monitored domain
+            <input
+              name="policyDomain"
+              type="text"
+              required
+              autoComplete="off"
+              placeholder="example.invalid"
+            />
+          </label>
+        ) : null}
+        <label>
+          Cadence
+          <select value={unit} onChange={(event) => setUnit(event.target.value)}>
+            <option value="day">Days</option>
+            <option value="week">Weeks</option>
+            <option value="month">Months</option>
+          </select>
+        </label>
+        <label>
+          Every
+          <input
+            name="interval"
+            type="number"
+            min="1"
+            max={unit === "day" ? "31" : "12"}
+            defaultValue="1"
+            required
+          />
+        </label>
+        {unit === "week" ? (
+          <label>
+            Weekday
+            <select name="weekday" defaultValue="1">
+              {weekdayNames.map((name, index) => (
+                <option key={name} value={index}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {unit === "month" ? (
+          <label>
+            Day of month
+            <input name="dayOfMonth" type="number" min="1" max="28" defaultValue="1" required />
+          </label>
+        ) : null}
+        <label>
+          UTC time
+          <input name="atUtc" type="time" defaultValue="07:00" required />
+        </label>
+        <label>
+          First reporting date
+          <input name="anchorDate" type="date" defaultValue={tomorrow} required />
+        </label>
+      </div>
+      <div style={managementActions}>
+        <Button type="submit" disabled={disabled}>
+          Create schedule
+        </Button>
+        <Button
+          type="button"
+          intent="secondary"
+          disabled={disabled}
+          onClick={() => {
+            setError("");
+            setExpanded(false);
+          }}
+        >
+          Cancel
+        </Button>
+      </div>
+    </Panel>
   );
 }
 
@@ -326,19 +616,23 @@ function ArtifactList({ schedule, artifacts }) {
   return (
     <ul style={artifactList}>
       {artifacts.map((artifact) => (
-        <li key={artifact.artifactId}>
+        <li key={artifact.artifactId} data-artifact-row="" style={artifactRow}>
           <a
             href={`/api/v1/scheduled-exports/${encodeURIComponent(
               schedule.scheduleId,
             )}/artifacts/${encodeURIComponent(artifact.artifactId)}`}
             download={artifact.filename}
+            style={artifactLink}
           >
             <Download aria-hidden="true" size={15} />
-            <span>
-              <strong>{artifact.filename}</strong>
-              <small>
-                {artifact.kind} · {formatBytes(artifact.byteLength)} ·{" "}
-                {formatDate(artifact.createdAt)}
+            <span style={artifactContent}>
+              <strong data-field="filename" style={boundedText}>
+                {artifact.filename}
+              </strong>
+              <small style={artifactMetadata}>
+                <span data-field="format">{artifact.kind.toUpperCase()}</span>
+                <span data-field="size">{formatBytes(artifact.byteLength)}</span>
+                <span data-field="timestamp">{formatDate(artifact.createdAt)}</span>
               </small>
             </span>
           </a>
@@ -419,6 +713,21 @@ function isScope(value) {
   );
 }
 
+function isPolicyDomain(value) {
+  return (
+    value.length <= 253 &&
+    value.includes(".") &&
+    value
+      .split(".")
+      .every(
+        (label) =>
+          label.length >= 1 &&
+          label.length <= 63 &&
+          /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label),
+      )
+  );
+}
+
 function isId(value) {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value);
 }
@@ -461,10 +770,64 @@ const layout = {
 };
 
 const stack = { display: "grid", gap: "var(--space-2)" };
+const scheduleRow = {
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr) auto",
+  alignItems: "center",
+  width: "100%",
+  minWidth: 0,
+  gap: "var(--space-3)",
+  padding: "var(--space-3)",
+};
+const formGrid = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+  gap: "var(--space-4)",
+  marginBottom: "var(--space-4)",
+};
+const managementActions = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "var(--space-2)",
+  marginBottom: "var(--space-4)",
+};
+const scheduleRowContent = {
+  display: "grid",
+  minWidth: 0,
+  gap: "var(--space-2)",
+  textAlign: "left",
+};
+const scheduleMetadata = {
+  display: "flex",
+  flexWrap: "wrap",
+  columnGap: "var(--space-4)",
+  rowGap: "var(--space-1)",
+};
+const disclosureMarker = {
+  flex: "0 0 auto",
+  marginInlineStart: "var(--space-3)",
+};
+const boundedText = { minWidth: 0, overflowWrap: "anywhere" };
 const artifactList = {
   listStyle: "none",
   margin: 0,
   padding: 0,
   display: "grid",
   gap: "var(--space-2)",
+};
+const artifactRow = { minWidth: 0 };
+const artifactLink = {
+  display: "grid",
+  gridTemplateColumns: "auto minmax(0, 1fr)",
+  alignItems: "start",
+  minWidth: 0,
+  gap: "var(--space-3)",
+  paddingBlock: "var(--space-2)",
+};
+const artifactContent = { display: "grid", minWidth: 0, gap: "var(--space-2)" };
+const artifactMetadata = {
+  display: "flex",
+  flexWrap: "wrap",
+  columnGap: "var(--space-4)",
+  rowGap: "var(--space-1)",
 };

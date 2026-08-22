@@ -5,6 +5,7 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  Explanation,
   LoadingState,
   Panel,
   StatCard,
@@ -103,7 +104,12 @@ export function DiagnosticsView({ diagnostics }) {
         <StatCard
           label="Parsed reports"
           value={displayCount(diagnostics.totals.parsed)}
-          trend={diagnostics.unavailable.parsedRate ?? null}
+          trend={
+            diagnostics.unavailable.parsedRate ??
+            (diagnostics.totals.parsedRate === null
+              ? null
+              : `${diagnostics.totals.parsedRate.toFixed(1)}% of received`)
+          }
         />
         <StatCard label="Deduped" value={displayCount(diagnostics.totals.deduped)} />
         <StatCard
@@ -118,6 +124,15 @@ export function DiagnosticsView({ diagnostics }) {
         />
         <StatCard label="Unknown format" value={displayCount(diagnostics.totals.unknown)} />
       </div>
+      <Explanation id="pipeline-totals-explanation" summary="What the pipeline totals mean">
+        <p>
+          Received is everything accepted at the reporting boundary. Parsed items became usable
+          evidence for a monitored domain. Deduped items repeated evidence already counted. Failed
+          items encountered a processing error, while unknown-format items arrived in a shape the
+          service could not identify. Unknown means the figure could not be measured, not zero.
+        </p>
+        <p>Receipt-boundary events are retained for 90 days.</p>
+      </Explanation>
 
       <div className="page-section-heading">
         <h2>Pipeline alerts</h2>
@@ -201,6 +216,14 @@ export function DiagnosticsView({ diagnostics }) {
       <div className="page-section-heading">
         <h2>Pipeline throughput</h2>
       </div>
+      <Explanation id="throughput-state-explanation" summary="What each throughput state means">
+        <p>
+          Observed means report activity was measured for the domain in this window. Expected
+          absence means no reports were measured and the domain is not yet expected to send them.
+          Unknown means the pipeline lacks enough evidence to decide; it is never treated as a
+          healthy result.
+        </p>
+      </Explanation>
       <Tabs
         label="Pipeline throughput grouping"
         tabs={[
