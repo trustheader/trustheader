@@ -574,11 +574,6 @@ describe("application API integration", () => {
     };
     const issuer = "https://example-team.cloudflareaccess.com";
     const audience = "a".repeat(32);
-    const reportTokenStore = {
-      get: vi.fn(() => Promise.reject(new Error("transient secret-store failure"))),
-    };
-    const reportZoneStore = { get: vi.fn(() => Promise.resolve("transition-zone")) };
-
     const response = await handleAppRequest(
       new Request("https://dashboard.example.invalid/api/v1/alerts/rules", {
         headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
@@ -591,8 +586,6 @@ describe("application API integration", () => {
         APPLICATION_BASE_URL: "https://app.example.invalid",
         AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
         REPORTING_DOMAIN: "reports.example.invalid",
-        REPORT_AUTH_DNS_TOKEN_STORE: reportTokenStore,
-        REPORT_AUTH_ZONE_ID_STORE: reportZoneStore,
       },
       {
         verifyToken: () => Promise.resolve({ aud: audience, iss: issuer, sub: "user-1" }),
@@ -600,8 +593,6 @@ describe("application API integration", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(reportTokenStore.get).not.toHaveBeenCalled();
-    expect(reportZoneStore.get).not.toHaveBeenCalled();
   });
 
   it("rejects an application base URL path prefix through the existing API error envelope", async () => {
@@ -782,27 +773,15 @@ describe("application API integration", () => {
     expect(processDue).toHaveBeenCalledOnce();
   });
 
-  it("retains the local credential path while the new cleanup RPC is unavailable", async () => {
-    const all = vi.fn(() => Promise.reject(new Error("local cleanup query unavailable")));
-    const statement = {
-      bind() {
-        return statement;
-      },
-      first: () => Promise.resolve(null),
-      all,
-      run: () => Promise.resolve({}),
-    };
+  it("uses only the report-authorization service binding for scheduled cleanup", async () => {
     const remoteProcessDue = vi.fn(() => Promise.resolve({ processed: 1, unavailable: 1 }));
 
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       await expect(
         handleAppScheduled({
-          DB: { prepare: () => statement },
           DEFAULT_TENANT_ID: "tenant-a",
           REPORTING_DOMAIN: "reports.example.invalid",
-          REPORT_AUTH_DNS_TOKEN: "transition-token",
-          REPORT_AUTH_ZONE_ID: "transition-zone",
           REPORT_AUTH_DNS: {
             reconcile: () => Promise.resolve({ status: "unavailable" }),
             processDue: remoteProcessDue,
@@ -811,7 +790,6 @@ describe("application API integration", () => {
       ).resolves.toBeUndefined();
 
       expect(remoteProcessDue).toHaveBeenCalledOnce();
-      expect(all).toHaveBeenCalledOnce();
       expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
         event: "authorization-cleanup-unavailable",
         processed: 1,

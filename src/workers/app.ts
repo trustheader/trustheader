@@ -38,13 +38,7 @@ import { createD1DomainCleanupStore } from "../data/domain-cleanup";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
 import { resolveDefaultTenantId, type TenantDatabase } from "../data/tenant";
-import { createAuthorizationPublisher } from "../dns/authorization-publisher";
-import { createD1ReportAuthorizationDnsRepository } from "../dns/report-authorization-repository";
-import {
-  createReportAuthorizationDnsService,
-  type ReportAuthorizationDnsService,
-} from "../dns/report-authorization-service";
-import { normalizeMonitoredDomain } from "../domains/records";
+import type { ReportAuthorizationDnsService } from "../dns/report-authorization-service";
 import { createAssessmentFeatureRepository } from "../features/assessments";
 import { createD1DiagnosticsRepository } from "../features/diagnostics";
 import { createD1ExportRepository } from "../features/export/d1-repository";
@@ -96,10 +90,6 @@ interface AppEnvironment extends AccessEnvironment {
   DNS_RESOLVER_PRIMARY?: string;
   DNS_RESOLVER_SECONDARY?: string;
   REPORT_AUTH_DNS?: ReportAuthorizationDnsService;
-  REPORT_AUTH_DNS_TOKEN?: string;
-  REPORT_AUTH_ZONE_ID?: string;
-  REPORT_AUTH_DNS_TOKEN_STORE?: SecretStoreBinding;
-  REPORT_AUTH_ZONE_ID_STORE?: SecretStoreBinding;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
   ARCHIVE?: ArchiveBucket;
   REFERENCE_DATA?: VersionedR2Bucket;
@@ -452,71 +442,13 @@ function canonicalAlertHref(value: string | undefined): string | null {
 async function reportAuthorizationDnsFor(
   env: AppEnvironment,
 ): Promise<ReportAuthorizationDnsService | null> {
-  const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
-  const tenantId = env.DEFAULT_TENANT_ID?.trim() ?? "";
-  let local: ReportAuthorizationDnsService | null = null;
-  if (reportingDomain !== null && tenantId !== "" && env.DB !== undefined) {
-    const [apiTokenValue, zoneIdValue] = await Promise.all([
-      resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
-        secretName: "REPORT_AUTH_DNS_TOKEN",
-        validate: nonBlankStoreValue,
-      }),
-      resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID, {
-        secretName: "REPORT_AUTH_ZONE_ID",
-        validate: nonBlankStoreValue,
-      }),
-    ]);
-    const apiToken = apiTokenValue?.trim() ?? "";
-    const zoneId = zoneIdValue?.trim() ?? "";
-    if (apiToken !== "" && zoneId !== "") {
-      local = createReportAuthorizationDnsService({
-        tenantId,
-        reportingDomain,
-        repository: createD1ReportAuthorizationDnsRepository(env.DB),
-        publisher: createAuthorizationPublisher({ apiToken, zoneId }),
-      });
-    }
-  }
-
-  const remote = env.REPORT_AUTH_DNS;
-  if (remote === undefined) return local;
-  if (local === null) return remote;
-  return {
-    async reconcile(policyDomain) {
-      try {
-        const result = await remote.reconcile(policyDomain);
-        return result.status === "unavailable" ? local.reconcile(policyDomain) : result;
-      } catch {
-        return local.reconcile(policyDomain);
-      }
-    },
-    async processDue() {
-      try {
-        const result = await remote.processDue();
-        if (result.unavailable === 0) return result;
-        const fallback = await local.processDue();
-        return {
-          processed: result.processed + fallback.processed,
-          unavailable: fallback.unavailable,
-        };
-      } catch {
-        return local.processDue();
-      }
-    },
-  };
+  return env.REPORT_AUTH_DNS ?? null;
 }
 
 function lazyReportAuthorizationDnsFor(
   env: AppEnvironment,
 ): Pick<ReportAuthorizationDnsService, "reconcile"> | null {
-  const hasRemote = env.REPORT_AUTH_DNS !== undefined;
-  const hasLocalConfiguration =
-    env.DB !== undefined &&
-    normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "") !== null &&
-    (env.DEFAULT_TENANT_ID?.trim() ?? "") !== "" &&
-    (env.REPORT_AUTH_DNS_TOKEN_STORE !== undefined || env.REPORT_AUTH_DNS_TOKEN !== undefined) &&
-    (env.REPORT_AUTH_ZONE_ID_STORE !== undefined || env.REPORT_AUTH_ZONE_ID !== undefined);
-  if (!hasRemote && !hasLocalConfiguration) return null;
+  if (env.REPORT_AUTH_DNS === undefined) return null;
 
   let service: Promise<ReportAuthorizationDnsService | null> | undefined;
   return {

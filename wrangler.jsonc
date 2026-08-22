@@ -327,16 +327,6 @@
           "secret_name": "ACCESS_POLICY_AUD"
         },
         {
-          "binding": "REPORT_AUTH_DNS_TOKEN_STORE",
-          "store_id": "00000000000000000000000000000000",
-          "secret_name": "REPORT_AUTH_DNS_TOKEN"
-        },
-        {
-          "binding": "REPORT_AUTH_ZONE_ID_STORE",
-          "store_id": "00000000000000000000000000000000",
-          "secret_name": "REPORT_AUTH_ZONE_ID"
-        },
-        {
           "binding": "WEBHOOK_SIGNING_SECRET_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "WEBHOOK_SIGNING_SECRET"
