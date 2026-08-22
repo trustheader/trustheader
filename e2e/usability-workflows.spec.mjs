@@ -13,7 +13,10 @@ test.use({ extraHTTPHeaders: accessHeaders });
  */
 
 test("an operator reaches real report results by choosing a monitored domain", async ({ page }) => {
-  await page.goto("/reports");
+  // Start where a person starts, so a dead end anywhere on the route fails here.
+  await page.goto("/");
+  await page.getByRole("link", { name: "Reports", exact: true }).click();
+  await expect(page).toHaveURL(/\/reports/);
 
   const picker = page.getByRole("region", { name: /Choose a policy domain for Reports/i });
   await expect(picker).toBeVisible();
@@ -43,7 +46,9 @@ test("an operator reaches real report results by choosing a monitored domain", a
 test("an operator reaches real assessment results by choosing a monitored domain", async ({
   page,
 }) => {
-  await page.goto("/assessments");
+  await page.goto("/");
+  await page.getByRole("link", { name: "Assessments", exact: true }).click();
+  await expect(page).toHaveURL(/\/assessments/);
 
   const picker = page.getByRole("region", { name: /Choose a policy domain for Assessments/i });
   await expect(picker).toBeVisible();
@@ -64,6 +69,13 @@ test("the header no longer offers a search control that does nothing", async ({ 
   await page.goto("/");
   await expect(page.getByRole("button", { name: /search/i })).toHaveCount(0);
   await expect(page.getByPlaceholder(/search/i)).toHaveCount(0);
+
+  // The shortcut must be unregistered too, or it silently swallows the chord.
+  const before = page.url();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.waitForTimeout(500);
+  expect(page.url()).toBe(before);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("diagnostics renders measured values rather than Unknown for every metric", async ({
