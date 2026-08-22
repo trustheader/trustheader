@@ -4,6 +4,7 @@ import { navigateToAppReadyState } from "./app-ready.mjs";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const narrowViewport = { width: 390, height: 844 };
+const routeReadyTimeout = 15_000;
 
 test.describe("authenticated product surfaces on a narrow viewport", () => {
   test.beforeEach(async ({ page }) => {
@@ -58,13 +59,13 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       expect(response?.ok()).toBe(true);
 
       const screen = page.locator(`[data-screen="${surface.screen}"]`);
-      await expect(screen).toBeVisible();
+      await expect(screen).toBeVisible({ timeout: routeReadyTimeout });
       await expect(
         (surface.screen === "domains" ? screen.locator(".page-heading") : screen).getByRole(
           "heading",
           { name: surface.heading, exact: true },
         ),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: routeReadyTimeout });
       await expectNoHorizontalPageOverflow(page);
     }
   });

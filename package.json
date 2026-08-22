@@ -24,7 +24,7 @@
     "db:migrate:check": "wrangler d1 migrations apply DB --local --config wrangler.jsonc --env processor",
     "deploy:dry-run": "for worker_env in ingest processor report_auth_dns app public; do wrangler deploy --dry-run --config wrangler.jsonc --env \"$worker_env\" || exit 1; done",
     "test:e2e": "npm run test:e2e:deployed",
-    "test:e2e:deployed": "playwright test --config e2e/playwright.config.mjs accessibility-responsive.spec.mjs chart-chunks.spec.mjs root-ready.spec.mjs source-offer.spec.mjs usability-workflows.spec.mjs",
+    "test:e2e:deployed": "playwright test --config e2e/playwright.config.mjs --workers=1 accessibility-responsive.spec.mjs chart-chunks.spec.mjs root-ready.spec.mjs source-offer.spec.mjs usability-workflows.spec.mjs",
     "test:e2e:seeded": "playwright test --config e2e/playwright.config.mjs seeded-quick-start.spec.mjs",
     "test:e2e:type": "tsc --project e2e/tsconfig.json",
     "test:e2e:list": "npm run test:e2e:deployed -- --list",
