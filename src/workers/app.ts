@@ -16,7 +16,10 @@ import {
   createD1AlertStoreDatabase,
 } from "../api/alert-store";
 import { apiError } from "../api/http";
-import { enforceAuthenticatedApiRateLimit } from "../api/rate-limit";
+import {
+  type AuthenticatedApiRateLimiterNamespace,
+  enforceAuthenticatedApiRateLimit,
+} from "../api/rate-limit";
 import type { ReportObjectMetadataBucket } from "../api/report-object-metadata";
 import {
   createApiAssessmentRepository,
@@ -29,18 +32,21 @@ import {
   apiAccessErrorResponse,
   routeApiV1Request,
 } from "../api/routes";
+import { AuthenticatedApiRateLimiter as AuthenticatedApiRateLimiterBase } from "../coordination/authenticated-api-rate-limiter";
 import type { TenantCoordinator } from "../coordination/tenant-coordinator";
-import {
-  createD1DomainCleanupStore,
-  type DomainCleanupStore,
-  processCleanupCandidate,
-} from "../data/domain-cleanup";
+import { createD1DomainCleanupStore } from "../data/domain-cleanup";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
 import { resolveDefaultTenantId, type TenantDatabase } from "../data/tenant";
-import type { AuthorizationPublisher } from "../dns/authorization-publisher";
 import { createAuthorizationPublisher } from "../dns/authorization-publisher";
+import { createD1ReportAuthorizationDnsRepository } from "../dns/report-authorization-repository";
+import {
+  createReportAuthorizationDnsService,
+  type ReportAuthorizationDnsService,
+} from "../dns/report-authorization-service";
+import { normalizeMonitoredDomain } from "../domains/records";
 import { createAssessmentFeatureRepository } from "../features/assessments";
+import { createD1DiagnosticsRepository } from "../features/diagnostics";
 import { createD1ExportRepository } from "../features/export/d1-repository";
 import {
   createD1ExportPersistenceDatabase,
@@ -78,6 +84,7 @@ import {
 } from "../storage/failure-retention";
 
 export type { Finding, ReportType } from "../shared/types";
+export class AuthenticatedApiRateLimiter extends AuthenticatedApiRateLimiterBase {}
 
 const logger = createLogger("app");
 
@@ -88,6 +95,7 @@ interface AppEnvironment extends AccessEnvironment {
   REPORTING_DOMAIN?: string;
   DNS_RESOLVER_PRIMARY?: string;
   DNS_RESOLVER_SECONDARY?: string;
+  REPORT_AUTH_DNS?: ReportAuthorizationDnsService;
   REPORT_AUTH_DNS_TOKEN?: string;
   REPORT_AUTH_ZONE_ID?: string;
   REPORT_AUTH_DNS_TOKEN_STORE?: SecretStoreBinding;
@@ -102,53 +110,33 @@ interface AppEnvironment extends AccessEnvironment {
   WEBHOOK_SIGNING_SECRET?: string;
   WEBHOOK_SIGNING_SECRET_STORE?: SecretStoreBinding;
   APPLICATION_BASE_URL?: string;
-  APP_RATE_LIMITER?: RateLimit;
+  AUTHENTICATED_API_RATE_LIMITER?: AuthenticatedApiRateLimiterNamespace;
 }
 
 export interface AppScheduledDependencies {
-  readonly cleanup?: DomainCleanupStore;
-  readonly publisher?: AuthorizationPublisher;
-  readonly now?: () => Date;
+  readonly authorizationDns?: Pick<ReportAuthorizationDnsService, "processDue">;
 }
-
-const CLEANUP_BATCH_SIZE = 25;
 
 export async function handleAppScheduled(
   env: AppEnvironment,
   dependencies: AppScheduledDependencies = {},
 ): Promise<void> {
-  const cleanup =
-    dependencies.cleanup ??
-    (env.DB === undefined ? undefined : createD1DomainCleanupStore(env.DB as D1Database));
-  let publisher: AuthorizationPublisher | null | undefined;
-  try {
-    publisher = dependencies.publisher ?? (await authorizationPublisherFor(env));
-  } catch (error) {
-    if (error instanceof AccessConfigurationError) {
-      logAccessConfigurationError(error, createOperationContext());
-    }
-    throw error;
-  }
-  if (cleanup === undefined || publisher === null) {
+  const authorizationDns = dependencies.authorizationDns ?? (await reportAuthorizationDnsFor(env));
+  if (authorizationDns === undefined || authorizationDns === null) {
     throw new Error("Authorization cleanup schedule is not configured.");
   }
-  const now = (dependencies.now?.() ?? new Date()).toISOString();
-  const candidates = await cleanup.due(now, CLEANUP_BATCH_SIZE);
-  for (const candidate of candidates) {
-    try {
-      await processCleanupCandidate(cleanup, publisher, candidate, now);
-    } catch {
-      // Keep the row due and continue. One broken provider/storage operation
-      // must not prevent unrelated authorization records from being cleaned.
-      console.error(
-        JSON.stringify({
-          timestamp: now,
-          level: "error",
-          event: "authorization-cleanup-failed",
-          worker: "app",
-        }),
-      );
-    }
+  const result = await authorizationDns.processDue();
+  if (result.unavailable > 0) {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "error",
+        event: "authorization-cleanup-unavailable",
+        worker: "app",
+        processed: result.processed,
+        unavailable: result.unavailable,
+      }),
+    );
   }
 }
 
@@ -174,7 +162,7 @@ export async function handleAppRequest(
     }
     const rateLimitRejection = await enforceAuthenticatedApiRateLimit(
       identity,
-      env.APP_RATE_LIMITER,
+      env.AUTHENTICATED_API_RATE_LIMITER,
     );
     if (rateLimitRejection !== null) return rateLimitRejection;
     if (env.DB === undefined) {
@@ -190,19 +178,16 @@ export async function handleAppRequest(
     const snapshots = createD1DomainSnapshotStore(env.DB as D1Database);
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
-    let publisher: AuthorizationPublisher | null;
     let alerts: ReturnType<typeof createAlertApiStore>;
     try {
-      [publisher, alerts] = await Promise.all([
-        authorizationPublisherFor(env),
-        alertApiStore(env, alertRepository, coordinator),
-      ]);
+      alerts = await alertApiStore(env, alertRepository, coordinator);
     } catch (error) {
       if (error instanceof AccessConfigurationError) {
         logAccessConfigurationError(error, context);
       }
       return apiError(500, "configuration-error", "Internal configuration error");
     }
+    const authorizationDns = lazyReportAuthorizationDnsFor(env);
     const reportImport = reportImportFor(env);
     const reportSurfaces = createD1ReportsFeatureRepository(env.DB);
     const archive = env.ARCHIVE;
@@ -253,6 +238,7 @@ export async function handleAppRequest(
       sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
       assessmentSurfaces: createAssessmentFeatureRepository(assessmentRepository, env.DB),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
+      diagnostics: createD1DiagnosticsRepository(env.DB),
       rollout: createD1RolloutRepository(env.DB as D1Database, env.REFERENCE_DATA),
       alerts,
       ...(reportingDomain === undefined || reportingDomain === ""
@@ -273,6 +259,7 @@ export async function handleAppRequest(
       domains,
       snapshots,
       cleanup: createD1DomainCleanupStore(env.DB as D1Database),
+      ...(authorizationDns === null ? {} : { authorizationDns }),
       loadDelegationExitBundle: async (scopeTenantId, policyDomain, records) => {
         const current = await createD1MtaStsPolicyRepository(env.DB as D1Database).findCurrent(
           scopeTenantId,
@@ -313,11 +300,6 @@ export async function handleAppRequest(
         : {
             createVerificationResolver: (): ReturnType<typeof createResolver> =>
               createResolver(resolverEndpoints),
-          }),
-      ...(publisher === null
-        ? {}
-        : {
-            authorizationPublisher: publisher,
           }),
       ...(coordinator === undefined ? {} : { coordinator }),
     });
@@ -467,34 +449,83 @@ function canonicalAlertHref(value: string | undefined): string | null {
   }
 }
 
-async function authorizationPublisherFor(
+async function reportAuthorizationDnsFor(
   env: AppEnvironment,
-): Promise<AuthorizationPublisher | null> {
-  const [apiTokenValue, zoneIdValue] = await Promise.all([
-    resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
-      secretName: "REPORT_AUTH_DNS_TOKEN",
-      validate: nonBlankStoreValue,
-    }),
-    resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID, {
-      secretName: "REPORT_AUTH_ZONE_ID",
-      validate: nonBlankStoreValue,
-    }),
-  ]);
-  const apiToken = apiTokenValue?.trim();
-  const zoneId = zoneIdValue?.trim();
-  // An empty secret must read as absent; construction would otherwise throw
-  // outside the v1 error envelope.
-  if (apiToken === undefined || apiToken === "" || zoneId === undefined || zoneId === "") {
-    return null;
+): Promise<ReportAuthorizationDnsService | null> {
+  const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
+  const tenantId = env.DEFAULT_TENANT_ID?.trim() ?? "";
+  let local: ReportAuthorizationDnsService | null = null;
+  if (reportingDomain !== null && tenantId !== "" && env.DB !== undefined) {
+    const [apiTokenValue, zoneIdValue] = await Promise.all([
+      resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
+        secretName: "REPORT_AUTH_DNS_TOKEN",
+        validate: nonBlankStoreValue,
+      }),
+      resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID, {
+        secretName: "REPORT_AUTH_ZONE_ID",
+        validate: nonBlankStoreValue,
+      }),
+    ]);
+    const apiToken = apiTokenValue?.trim() ?? "";
+    const zoneId = zoneIdValue?.trim() ?? "";
+    if (apiToken !== "" && zoneId !== "") {
+      local = createReportAuthorizationDnsService({
+        tenantId,
+        reportingDomain,
+        repository: createD1ReportAuthorizationDnsRepository(env.DB),
+        publisher: createAuthorizationPublisher({ apiToken, zoneId }),
+      });
+    }
   }
-  return createAuthorizationPublisher({ apiToken, zoneId });
+
+  const remote = env.REPORT_AUTH_DNS;
+  if (remote === undefined) return local;
+  if (local === null) return remote;
+  return {
+    async reconcile(policyDomain) {
+      try {
+        const result = await remote.reconcile(policyDomain);
+        return result.status === "unavailable" ? local.reconcile(policyDomain) : result;
+      } catch {
+        return local.reconcile(policyDomain);
+      }
+    },
+    async processDue() {
+      try {
+        const result = await remote.processDue();
+        if (result.unavailable === 0) return result;
+        const fallback = await local.processDue();
+        return {
+          processed: result.processed + fallback.processed,
+          unavailable: fallback.unavailable,
+        };
+      } catch {
+        return local.processDue();
+      }
+    },
+  };
 }
 
-function nonBlankStoreValue(value: string, source: SecretSource): boolean {
-  // Empty direct bindings retain their established optional/absent meaning.
-  // A configured Store alias is authoritative and must not silently disable a
-  // working direct fallback by returning an empty value.
-  return source === "direct" || value.trim() !== "";
+function lazyReportAuthorizationDnsFor(
+  env: AppEnvironment,
+): Pick<ReportAuthorizationDnsService, "reconcile"> | null {
+  const hasRemote = env.REPORT_AUTH_DNS !== undefined;
+  const hasLocalConfiguration =
+    env.DB !== undefined &&
+    normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "") !== null &&
+    (env.DEFAULT_TENANT_ID?.trim() ?? "") !== "" &&
+    (env.REPORT_AUTH_DNS_TOKEN_STORE !== undefined || env.REPORT_AUTH_DNS_TOKEN !== undefined) &&
+    (env.REPORT_AUTH_ZONE_ID_STORE !== undefined || env.REPORT_AUTH_ZONE_ID !== undefined);
+  if (!hasRemote && !hasLocalConfiguration) return null;
+
+  let service: Promise<ReportAuthorizationDnsService | null> | undefined;
+  return {
+    async reconcile(policyDomain) {
+      service ??= reportAuthorizationDnsFor(env);
+      const resolved = await service;
+      return resolved === null ? { status: "unavailable" } : resolved.reconcile(policyDomain);
+    },
+  };
 }
 
 function logAccessConfigurationError(
@@ -513,6 +544,10 @@ function logAccessConfigurationError(
       failure: error.failure,
     }),
   );
+}
+
+function nonBlankStoreValue(value: string, source: SecretSource): boolean {
+  return source === "direct" || value.trim() !== "";
 }
 
 function reportImportFor(env: AppEnvironment): ApiHandlerDependencies["reportImport"] {
@@ -652,12 +687,18 @@ export default {
     return handleAppRequest(request, {
       ...env,
       TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+      AUTHENTICATED_API_RATE_LIMITER:
+        env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+      REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
     });
   },
   scheduled(_controller, env): Promise<void> {
     return handleAppScheduled({
       ...env,
       TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+      AUTHENTICATED_API_RATE_LIMITER:
+        env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+      REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
     });
   },
 } satisfies ExportedHandler<Cloudflare.AppEnv>;

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { loadOverview } from "../../src/client/overview.jsx";
+import { loadOverview, OverviewGuidance } from "../../src/client/overview.jsx";
 import Overview from "../../src/features/overview/overview.jsx";
 
 const overview = {
@@ -36,6 +36,17 @@ const overview = {
 };
 
 describe("overview client", () => {
+  it("explains how overview totals and attention states affect the operator's domain", () => {
+    const html = renderToStaticMarkup(createElement(OverviewGuidance));
+
+    expect(html).toContain("How to read this overview");
+    expect(html).toContain("aligned pass rate counts messages");
+    expect(html).toContain("could not be checked is not treated as passing or failing");
+    expect(html).toContain("<details");
+    expect(html).toContain("<summary");
+    expect(html).toContain('aria-controls="overview-guidance-content"');
+  });
+
   it("loads the authenticated overview envelope", async () => {
     const request = vi.fn(() =>
       Promise.resolve(

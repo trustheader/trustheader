@@ -259,9 +259,28 @@
             "name": "TENANT_COORDINATOR",
             "class_name": "TenantCoordinator",
             "script_name": "dmarc-reporties-processor"
+          },
+          {
+            "name": "AUTHENTICATED_API_RATE_LIMITER",
+            "class_name": "AuthenticatedApiRateLimiter"
           }
         ]
       },
+      "services": [
+        {
+          "binding": "REPORT_AUTH_DNS",
+          "service": "dmarc-reporties-report-authorization-dns",
+          "props": {
+            "tenantId": "default"
+          }
+        }
+      ],
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["AuthenticatedApiRateLimiter"]
+        }
+      ],
       "analytics_engine_datasets": [
         {
           "binding": "ANALYTICS",
@@ -336,6 +355,49 @@
         // is unreachable from this runtime and cannot be the primary.
         "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
         "DNS_RESOLVER_SECONDARY": "https://cloudflare-dns.com/dns-query"
+      }
+    },
+    "report_auth_dns": {
+      "name": "dmarc-reporties-report-authorization-dns",
+      "main": "src/workers/report-authorization-dns.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": true
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": true
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "REPORT_AUTH_DNS_TOKEN_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "REPORT_AUTH_DNS_TOKEN"
+        },
+        {
+          "binding": "REPORT_AUTH_ZONE_ID_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "REPORT_AUTH_ZONE_ID"
+        }
+      ],
+      "vars": {
+        "REPORTING_DOMAIN": "reports.example.invalid"
       }
     },
     "public": {

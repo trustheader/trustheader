@@ -10,7 +10,6 @@ import {
   Moon,
   Network,
   Plane,
-  Search,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -19,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 
-import { Avatar, ErrorState, Kbd, RouteLoadingState } from "./design-system.jsx";
+import { Avatar, ErrorState, RouteLoadingState } from "./design-system.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { resolveAppRoute } from "./routes";
 import { readThemePreference, writeThemePreference } from "./theme-preference.js";
@@ -254,16 +253,6 @@ export default function AppShell({ pathname = "/", search = "" }) {
                   <option value="dark">Dark</option>
                 </select>
               </label>
-              <button
-                className="search-trigger"
-                type="button"
-                disabled
-                aria-label="Search is not available yet"
-              >
-                <Search aria-hidden="true" size={14} />
-                <span>Search…</span>
-                <Kbd>⌘K</Kbd>
-              </button>
             </div>
           </div>
         </header>

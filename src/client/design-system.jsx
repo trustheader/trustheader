@@ -1,4 +1,5 @@
 import { AlertTriangle, CircleHelp, LoaderCircle } from "lucide-react";
+import { useId } from "react";
 
 const statusGlyphs = {
   success: "✓",
@@ -46,6 +47,24 @@ export function Button({
     >
       {children}
     </Element>
+  );
+}
+
+export function Explanation({ id = null, summary, children }) {
+  const generatedId = useId();
+  const explanationId = id ?? `explanation-${generatedId}`;
+  const summaryId = `${explanationId}-summary`;
+  const contentId = `${explanationId}-content`;
+
+  return (
+    <details className="explanation" id={explanationId}>
+      <summary id={summaryId} aria-controls={contentId}>
+        {summary}
+      </summary>
+      <div className="explanation-content" id={contentId}>
+        {children}
+      </div>
+    </details>
   );
 }
 

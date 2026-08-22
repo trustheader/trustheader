@@ -1,8 +1,32 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  Explanation,
+  LoadingState,
+  Panel,
+} from "./design-system.jsx";
+
+export function ScheduledExportsGuidance() {
+  return (
+    <Explanation id="scheduled-exports-guidance" summary="What this page can do">
+      <p>
+        A schedule defines which monitored domains are included and when a durable report is
+        produced. Selecting a schedule only changes which completed files are shown; downloading a
+        file does not change the schedule or domain.
+      </p>
+      <p>
+        Refresh reloads the list and completed files. It does not start an export. You cannot
+        create, pause, or change a schedule on this page; those management controls are not
+        available here.
+      </p>
+    </Explanation>
+  );
+}
 
 const MAX_CLIENT_PAGES = 1_000;
 
@@ -149,6 +173,8 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
           Refresh
         </Button>
       </header>
+
+      <ScheduledExportsGuidance />
 
       {schedules.length === 0 ? (
         <EmptyState title="No scheduled exports">

@@ -1,4 +1,45 @@
 import { defaultFetch } from "../shared/fetcher.ts";
+import { Explanation } from "./design-system.jsx";
+
+export function SourceClassificationGuidance() {
+  return (
+    <section aria-labelledby="source-classification-guidance-heading">
+      <div className="page-section-heading">
+        <p className="eyebrow">Source inventory</p>
+        <h2 id="source-classification-guidance-heading">
+          Review your full sending inventory first
+        </h2>
+        <p>
+          Start with Sources by network to review the addresses observed for this tenant. Every
+          observed source remains in the inventory whether or not you classify it.
+        </p>
+      </div>
+      <Explanation
+        id="source-classification-guidance"
+        summary="What a source classification changes"
+      >
+        <p>
+          A classification records your decision about how to interpret a source&apos;s evidence. It
+          appears with that source&apos;s retained authentication evidence and audit history; it
+          does not delete observations or make an unclassified source disappear.
+        </p>
+        <ul>
+          <li>Authorise records the source as an expected sender.</li>
+          <li>Mark forwarder records that the source relays mail for another sender.</li>
+          <li>Reject records that the source is not authorised for this domain.</li>
+          <li>
+            Investigate keeps the source in the decision queue while you collect more evidence.
+          </li>
+        </ul>
+        <p>
+          <strong>Unclassified is a supported state.</strong> Leave a source unclassified when its
+          evidence is incomplete or its role is not yet known. It remains visible, is not treated as
+          authorised, and can be revisited without losing its audit history.
+        </p>
+      </Explanation>
+    </section>
+  );
+}
 
 export async function updateSourceDecision(sourceIp, patch, request = defaultFetch) {
   return sourceDecisionRequest(

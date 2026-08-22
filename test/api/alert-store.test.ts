@@ -109,7 +109,7 @@ describe("alert API store", () => {
     }
   });
 
-  it("creates and lists tenant channels without returning their targets", async () => {
+  it("returns a full target only for the owning tenant's email channels", async () => {
     const sqlite = migratedDatabase();
     try {
       addTenant(sqlite, "tenant-b");
@@ -118,6 +118,11 @@ describe("alert API store", () => {
         channelId: "primary",
         kind: "webhook",
         target: "https://hooks.example.com/private/path?token=secret",
+      });
+      const createdEmail = await store.createChannel("default", {
+        channelId: "mail",
+        kind: "email",
+        target: "operator@example.invalid",
       });
       await store.createChannel("tenant-b", {
         channelId: "primary",
@@ -135,7 +140,12 @@ describe("alert API store", () => {
         lastOutcome: null,
       });
       expect(JSON.stringify(created)).not.toContain("secret");
-      await expect(store.listChannels("default")).resolves.toEqual([created]);
+      expect(createdEmail).toMatchObject({
+        channelId: "mail",
+        kind: "email",
+        target: "operator@example.invalid",
+      });
+      await expect(store.listChannels("default")).resolves.toEqual([createdEmail, created]);
       expect(
         sqlite
           .prepare(

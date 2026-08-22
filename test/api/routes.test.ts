@@ -258,35 +258,16 @@ describe("API v1 routing and authentication", () => {
     expect(dispatch).toHaveBeenCalledOnce();
   });
 
-  it("returns unknown diagnostics values when no live telemetry reader is configured", async () => {
+  it("fails closed when diagnostics storage is not configured", async () => {
     const response = await routeApiV1Request(
       authenticatedRequest("/api/v1/diagnostics"),
       dependencies(),
     );
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(500);
     await expect(body(response)).resolves.toMatchObject({
-      status: "ok",
-      data: {
-        diagnostics: {
-          totals: {
-            received: null,
-            parsed: null,
-            parsedRate: null,
-            deduped: null,
-            failed: null,
-            previousFailed: null,
-            unknown: null,
-          },
-          alerts: [],
-          failureCategories: {
-            malformed: null,
-            internal: null,
-            externalDependency: null,
-          },
-          throughput: { byReporter: [], byDomain: [] },
-        },
-      },
+      status: "error",
+      error: { code: "configuration-error" },
     });
   });
 

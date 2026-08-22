@@ -114,11 +114,12 @@ The following boundaries are intentional:
 | Workers to storage and external services                        | Bindings and configured services are operator-controlled, but their responses can be stale, unavailable, malformed, or more privileged than needed.                               | Use least-privilege bindings, bounded I/O, freshness assertions for feeds, fail open only for non-security enrichment, and fail closed for authentication and authorisation. Never let a request-scoped value live in module scope.                                                                                      |
 | Authenticated service to an optional SMTP prober                | A prober is a high-impact network primitive and must not become an SSRF or mail-sending service.                                                                                  | Require signed, replay-protected requests; enforce tenant and target allowlists; resolve and pin a public address; reject private, loopback, link-local, multicast, and unspecified addresses; allow only port 25 and the defined handshake evidence; and apply per-principal, per-target, concurrency, and time limits. |
 
-The four Workers are separate deployables and are security boundaries:
+The five Workers are separate deployables and are security boundaries:
 
 - `ingest` receives email events and does the minimum archive-and-enqueue work.
 - `processor` has queue and scheduled responsibilities and no public surface.
 - `app` serves the authenticated dashboard and API only.
+- `report_auth_dns` exposes only a tenant-fixed RPC capability and is the sole holder of report-authorization DNS credentials.
 - `public` serves hosted policy and anonymous TLS-report ingress only.
 
 The public and authenticated Workers must not converge for convenience. In
@@ -207,11 +208,13 @@ is responsible for:
 - setting `MAX_RAW_REPORT_BYTES` and `MAX_DECOMPRESSED_BYTES` to values that
   fit the deployment's memory and retention budget, and monitoring rejected,
   dead-lettered, unknown, and skipped work;
-- deploying the four Workers as separate environments, disabling unintended
+- deploying the five Workers as separate environments, disabling unintended
   development and preview surfaces, and confirming that the app Worker is
   protected by both edge access policy and in-code JWT verification;
-- granting the app, ingest, processor, and public Workers only the bindings
-  they need, protecting storage and log destinations, and rotating secrets;
+- granting the app, ingest, processor, `report_auth_dns`, and public Workers
+  only the bindings they need; keeping the report-authorization service binding
+  private to app; protecting storage and log destinations; and rotating the
+  isolated DNS credentials without widening their reach;
 - controlling tenant onboarding, dashboard membership, report-token issuance,
   custom-hostname or certificate validation, and the DNS records used for
   hosted policy and external report authorisation;
@@ -294,7 +297,7 @@ separate control and document it as part of that deployment's threat model.
 
 ## Scope and updates
 
-This policy covers the repository, its four Workers, the documented ingestion
+This policy covers the repository, its five Workers, the documented ingestion
 and application interfaces, and the deployment configuration needed to run
 them. It does not authorise testing of the infrastructure of mail operators,
 DNS providers, identity providers, or other connected services.

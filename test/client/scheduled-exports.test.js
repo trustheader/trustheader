@@ -1,12 +1,25 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
   createScheduledExportsRequestCoordinator,
   loadScheduledExport,
   loadScheduledExports,
+  ScheduledExportsGuidance,
 } from "../../src/client/scheduled-exports.jsx";
 
 describe("scheduled export client contract", () => {
+  it("explains the available controls without presenting schedule creation as available", () => {
+    const markup = renderToStaticMarkup(createElement(ScheduledExportsGuidance));
+
+    expect(markup).toContain("What this page can do");
+    expect(markup).toContain("Selecting a schedule only changes which completed files are shown");
+    expect(markup).toContain("Refresh reloads the list");
+    expect(markup).toContain("cannot create, pause, or change a schedule on this page");
+    expect(markup).toContain('aria-controls="scheduled-exports-guidance-content"');
+  });
+
   it("rejects a collection containing a malformed schedule", async () => {
     const request = () =>
       Promise.resolve(

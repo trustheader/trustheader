@@ -1,7 +1,13 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
+import {
+  AssessmentSurfaceGuidance,
+  DomainPicker,
+  DomainSelection,
+  ReportSurfaceGuidance,
+  TlsSurfacePage,
+} from "../../src/client/product-surfaces.jsx";
 import ReportsPage, {
   projectAuthenticityViewFromEvidence,
   RawDownloadLink,
@@ -27,6 +33,64 @@ const failureReportPrivacy = {
 afterEach(() => vi.useRealTimers());
 
 describe("TrustHeader reports screen", () => {
+  it("links every tenant-visible domain to the selected reports URL", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainPicker, {
+        surface: "Reports",
+        path: "/reports",
+        policyDomain: null,
+        domains: [{ domain: "first.example.invalid" }, { domain: "second.example.invalid" }],
+      }),
+    );
+
+    expect(markup).toContain('aria-label="Choose a policy domain for Reports"');
+    expect(markup).toContain('href="/reports?policyDomain=first.example.invalid"');
+    expect(markup).toContain('href="/reports?policyDomain=second.example.invalid"');
+    expect(markup).toContain("first.example.invalid");
+    expect(markup).toContain("second.example.invalid");
+  });
+
+  it("shows the add-domain empty state only when the tenant has no domains", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainSelection, {
+        surface: "Assessments",
+        path: "/assessments",
+        policyDomain: null,
+        state: { status: "ready", data: { domains: [] } },
+      }),
+    );
+
+    expect(markup).toContain("No monitored domains yet");
+    expect(markup).toContain('href="/domains/new"');
+    expect(markup).not.toContain("Choose a monitored domain");
+  });
+
+  it("loads the shared domain selector when TLS reporting has no selected domain", () => {
+    const markup = renderToStaticMarkup(createElement(TlsSurfacePage));
+
+    expect(markup).toContain("Loading monitored domains");
+  });
+
+  it("explains how report evidence leads to an operator action", () => {
+    const markup = renderToStaticMarkup(createElement(ReportSurfaceGuidance));
+
+    expect(markup).toContain('<details class="explanation" id="reports-guidance">');
+    expect(markup).toContain('aria-controls="reports-guidance-content"');
+    expect(markup).toContain("How to use report evidence");
+    expect(markup).toContain("find sending sources that need attention");
+    expect(markup).toContain("only when they belong to the selected domain");
+  });
+
+  it("explains how assessment evidence leads to verification", () => {
+    const markup = renderToStaticMarkup(createElement(AssessmentSurfaceGuidance));
+
+    expect(markup).toContain('<details class="explanation" id="assessments-guidance">');
+    expect(markup).toContain('aria-controls="assessments-guidance-content"');
+    expect(markup).toContain("How to use an assessment");
+    expect(markup).toContain("run verification again");
+    expect(markup).toContain("unavailable, not a pass");
+  });
+
   it("projects include, exclude, and clear responses into the visible authenticity state", () => {
     const current = reportForStats("dmarc-aggregate", 2, 12).authenticity;
     const baseEvidence = {

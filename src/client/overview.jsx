@@ -2,7 +2,24 @@ import { useCallback, useEffect, useState } from "react";
 
 import Overview from "../features/overview/overview.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, ErrorState, LoadingState } from "./design-system.jsx";
+import { Button, ErrorState, Explanation, LoadingState } from "./design-system.jsx";
+
+export function OverviewGuidance() {
+  return (
+    <Explanation id="overview-guidance" summary="How to read this overview">
+      <p>
+        The aligned pass rate counts messages where the domain visible to the recipient matches a
+        sender identity authenticated by SPF or DKIM. A higher rate means more observed mail could
+        be verified as belonging to the domain.
+      </p>
+      <p>
+        “Needs attention” identifies a domain with a finding to review. A domain that could not be
+        checked is not treated as passing or failing, and should be checked again before changing
+        mail settings.
+      </p>
+    </Explanation>
+  );
+}
 
 export async function loadOverview(request = defaultFetch) {
   const response = await request("/api/v1/overview", {
@@ -50,6 +67,7 @@ export default function OverviewPage() {
   }
   return (
     <div data-screen="overview">
+      <OverviewGuidance />
       <Overview overview={state.overview} />
     </div>
   );

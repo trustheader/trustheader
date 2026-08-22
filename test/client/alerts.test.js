@@ -7,6 +7,7 @@ import {
   NewRuleUnavailableAction,
   alertApiRequest,
   buildRulePatch,
+  channelTargetLabel,
 } from "../../src/client/alerts.jsx";
 
 describe("alerts dashboard", () => {
@@ -59,6 +60,23 @@ describe("alerts dashboard", () => {
     });
   });
 
+  it("shows a configured email destination but keeps non-email targets masked", () => {
+    expect(
+      channelTargetLabel({
+        kind: "email",
+        target: "operator@example.invalid",
+        targetPreview: "••••••••@example.invalid",
+      }),
+    ).toBe("operator@example.invalid");
+    expect(
+      channelTargetLabel({
+        kind: "webhook",
+        target: "https://hooks.example.invalid/private",
+        targetPreview: "https://hooks.example.invalid/••••••••",
+      }),
+    ).toBe("https://hooks.example.invalid/••••••••");
+  });
+
   it("keeps tenant-wide scope focusable and explains why it cannot change", () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {
@@ -98,7 +116,7 @@ describe("alerts dashboard", () => {
     expect(markup).toContain("Ingest pipeline health always covers every monitored domain.");
   });
 
-  it("shows rules, redacted channels, attempts, terminal failures, and digests", () => {
+  it("shows rules, configured channels, attempts, terminal failures, and digests", () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {
         rules: [
@@ -126,6 +144,16 @@ describe("alerts dashboard", () => {
             kind: "webhook",
             enabled: true,
             targetPreview: "https://hooks.example.invalid/••••••••",
+            createdAt: "2026-08-19T12:00:00.000Z",
+            lastAttemptAt: null,
+            lastOutcome: null,
+          },
+          {
+            channelId: "verified-email",
+            kind: "email",
+            enabled: true,
+            target: "operator@example.invalid",
+            targetPreview: "••••••••@example.invalid",
             createdAt: "2026-08-19T12:00:00.000Z",
             lastAttemptAt: null,
             lastOutcome: null,
@@ -179,6 +207,7 @@ describe("alerts dashboard", () => {
     expect(markup).toContain(">Rules</button>");
     expect(markup).toContain("assessment-regression");
     expect(markup).toContain("https://hooks.example.invalid/••••••••");
+    expect(markup).toContain("operator@example.invalid");
     expect(markup).toContain("Test");
     expect(markup).toContain("Remove");
     expect(markup).toContain('id="alert-history-heading"');

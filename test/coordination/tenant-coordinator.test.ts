@@ -709,8 +709,10 @@ describe("assessment API coordination round trip", () => {
       DEFAULT_TENANT_ID: "default",
       DB: required(env.DB),
       TENANT_COORDINATOR: namespace,
-      APP_RATE_LIMITER: {
-        limit: () => Promise.resolve({ success: true }),
+      AUTHENTICATED_API_RATE_LIMITER: {
+        getByName: () => ({
+          admit: () => Promise.resolve({ admitted: true, retryAfterSeconds: 0 }),
+        }),
       },
     };
 

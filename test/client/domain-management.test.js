@@ -5,16 +5,19 @@ import { describe, expect, it } from "vitest";
 import {
   buildDomainMutationBody,
   canApplyDomainChange,
-  DomainChangePreviewPanel,
-  DomainHealthIndicator,
-  DelegationExitLink,
-  DomainRecommendation,
-  ExternalAuthorizationNotice,
   copyValueForRecord,
+  DelegationExitLink,
+  DomainChangePreviewPanel,
+  DomainDetail,
+  DomainHealthIndicator,
   default as DomainManagement,
+  DomainRecommendation,
   delegationExitHref,
+  domainSurfaceHref,
+  ExternalAuthorizationNotice,
   IngestModeDisclosure,
   MtastsPreview,
+  needsManualVerification,
 } from "../../src/client/domain-management.jsx";
 
 describe("ingest mode disclosure", () => {
@@ -59,6 +62,17 @@ describe("delegation exit entry point", () => {
     );
     expect(delegationExitHref("customer.example.invalid/path")).toBe(
       "/domains/customer.example.invalid%2Fpath/exit",
+    );
+  });
+});
+
+describe("domain surface links", () => {
+  it("keeps Reports and Assessments scoped to the selected encoded domain", () => {
+    expect(domainSurfaceHref("reports", "customer.example.invalid")).toBe(
+      "/reports?policyDomain=customer.example.invalid",
+    );
+    expect(domainSurfaceHref("assessments", "customer.example.invalid/path")).toBe(
+      "/assessments?policyDomain=customer.example.invalid%2Fpath",
     );
   });
 });
@@ -142,6 +156,42 @@ describe("MTA-STS preview surface", () => {
 });
 
 describe("domain health consumer", () => {
+  it("offers list verification only when domain health needs attention", () => {
+    expect(needsManualVerification(null)).toBe(true);
+    expect(
+      needsManualVerification({
+        status: "verified",
+        isStale: false,
+        actionNeededCount: 0,
+        uncheckedCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      needsManualVerification({
+        status: "verified",
+        isStale: true,
+        actionNeededCount: 0,
+        uncheckedCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      needsManualVerification({
+        status: "verified",
+        isStale: false,
+        actionNeededCount: 1,
+        uncheckedCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      needsManualVerification({
+        status: "unverifiable",
+        isStale: false,
+        actionNeededCount: 0,
+        uncheckedCount: 1,
+      }),
+    ).toBe(true);
+  });
+
   it("renders status, staleness, and observation time accessibly", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainHealthIndicator, {
@@ -160,6 +210,7 @@ describe("domain health consumer", () => {
     expect(markup).toContain("Stale");
     expect(markup).toContain("2 records need action");
     expect(markup).toContain("1 record could not be checked");
+    expect(markup).toContain("Stale after 36 hours");
     expect(markup).toMatch(/aria-label="[^"]*Action needed[^"]*2026/);
     expect(markup).toMatch(/[!?✓◇]/);
   });
@@ -258,6 +309,48 @@ describe("domain health consumer", () => {
     );
 
     expect(markup).toBe("");
+  });
+});
+
+describe("domain records verification route", () => {
+  it("keeps force verification available from Records even when health is current", () => {
+    const detail = {
+      domain: "customer.example.invalid",
+      reportAddress: "reports@example.invalid",
+      ingestMode: "central",
+      isActive: true,
+      intentionallyNonSending: null,
+      health: {
+        status: "verified",
+        observedAt: "2026-08-22T00:00:00.000Z",
+        isStale: false,
+        staleAfterHours: 36,
+        actionNeededCount: 0,
+        uncheckedCount: 0,
+      },
+      requiredRecords: [],
+      recommendation: null,
+      removal: { summary: "Reports and assessments are retained." },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(DomainDetail, {
+        detail,
+        verification: null,
+        busy: false,
+        onVerify: () => {},
+        onRemove: () => {},
+        editDraft: { ...detail, preview: null, acknowledged: false },
+        onEditChange: () => {},
+        onPreviewChange: () => {},
+        onApplyChange: () => {},
+        mtastsPreview: null,
+        onAcknowledge: () => {},
+      }),
+    );
+
+    expect(markup).toContain("Verify DNS now");
+    expect(markup).toContain('id="domain-records-help"');
+    expect(markup).toContain("A record that could not be checked is unknown, not missing.");
   });
 });
 

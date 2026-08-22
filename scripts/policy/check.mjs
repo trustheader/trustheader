@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 /* global console */
 
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
 import ts from "typescript";
 
+import { validateDatasetLicences } from "./dataset-licences.mjs";
+
 const root = path.resolve(process.argv[2] ?? process.cwd());
 const sourceRoot = path.join(root, "src");
 const migrationRoot = path.join(root, "migrations");
 const wranglerPath = path.join(root, "wrangler.jsonc");
-const workerNames = ["ingest", "processor", "app", "public"];
+const workerNames = ["ingest", "processor", "report_auth_dns", "app", "public"];
 const REVIEW_CONCERNS = [
   "Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.",
   "Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.",
@@ -300,6 +302,8 @@ function checkTenantScoping(relativePath, source, failures) {
 
 async function main() {
   const failures = [];
+
+  failures.push(...(await validateDatasetLicences(root)));
   let config;
   try {
     config = parseJsonc(await readFile(wranglerPath, "utf8"), "wrangler.jsonc");

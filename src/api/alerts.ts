@@ -1,3 +1,4 @@
+import { isValidAlertChannelTarget } from "../alerting/channel-target";
 import type { AlertRuleConfigV1 } from "../alerting/engine";
 import type {
   AlertDeliveryAttempt,
@@ -5,11 +6,10 @@ import type {
   AlertHistoryQuery,
   AlertRuleRecord,
 } from "../alerting/repository";
-import { isValidAlertChannelTarget } from "../alerting/channel-target";
 import {
-  authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
 import type { AlertSeverity } from "../shared/types";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
@@ -27,12 +27,13 @@ const DEFAULT_LIMIT = 50;
 export type AlertChannelKind = "webhook" | "email" | "slack" | "teams";
 export type AlertAttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
 
-/** Public shape: a channel target is intentionally impossible to return. */
+/** Only an owning tenant's configured email destination is returned in full. */
 export interface AlertChannelRecord {
   readonly channelId: string;
   readonly kind: AlertChannelKind;
   readonly enabled: boolean;
   readonly targetPreview: string;
+  readonly target?: string;
   readonly createdAt: string;
   readonly lastAttemptAt: string | null;
   readonly lastOutcome: AlertAttemptOutcome | null;
@@ -196,6 +197,7 @@ function publicChannel(channel: AlertChannelRecord): AlertChannelRecord {
     kind: channel.kind,
     enabled: channel.enabled,
     targetPreview: channel.targetPreview,
+    ...(channel.kind === "email" && channel.target !== undefined ? { target: channel.target } : {}),
     createdAt: channel.createdAt,
     lastAttemptAt: channel.lastAttemptAt,
     lastOutcome: channel.lastOutcome,

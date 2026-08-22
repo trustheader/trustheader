@@ -1,14 +1,13 @@
-import { describe, expect, it, vi, type Mock } from "vitest";
-
-import { handleDomainsRequest } from "../../src/api/domains";
+import { describe, expect, it, type Mock, vi } from "vitest";
 import type { DomainHandlerDependencies } from "../../src/api/domains";
-import type { MonitoredDomainStore } from "../../src/data/domains";
-import type { DomainDnsSnapshotStore } from "../../src/data/domain-snapshots";
+import { handleDomainsRequest } from "../../src/api/domains";
 import type { DomainCleanupStore } from "../../src/data/domain-cleanup";
+import type { DomainDnsSnapshotStore } from "../../src/data/domain-snapshots";
+import type { MonitoredDomainStore } from "../../src/data/domains";
 import type { DomainDnsSnapshot } from "../../src/domains/snapshot";
+import { createDelegationExitBundle } from "../../src/onboarding/delegation-exit";
 import type { Resolver } from "../../src/shared/resolver";
 import type { MonitoredDomainRow } from "../../src/shared/types";
-import { createDelegationExitBundle } from "../../src/onboarding/delegation-exit";
 
 const REPORTING = "reports.example.invalid";
 const TOKEN = "b".repeat(48);
@@ -447,17 +446,14 @@ describe("domain management API", () => {
 
   it("previews an ingest-mode change without writing and states every DNS consequence", async () => {
     const domains = store([row()]);
-    const publisher = {
-      publish: vi.fn(),
-      remove: vi.fn(),
-    };
+    const authorizationDns = { reconcile: vi.fn() };
 
     const response = await handleDomainsRequest(
       request("/api/v1/domains/other.invalid", "PATCH", {
         ingestMode: "per-zone",
         preview: true,
       }),
-      dependencies({ domains, authorizationPublisher: publisher }),
+      dependencies({ domains, authorizationDns }),
     );
     const data = (await dataOf(response)) as {
       change: Record<string, unknown>;
@@ -481,8 +477,7 @@ describe("domain management API", () => {
       ]),
     );
     expect(domains.update.mock.calls).toHaveLength(0);
-    expect(publisher.publish).not.toHaveBeenCalled();
-    expect(publisher.remove).not.toHaveBeenCalled();
+    expect(authorizationDns.reconcile).not.toHaveBeenCalled();
   });
 
   it("rejects an unacknowledged report-address change without writing", async () => {
@@ -505,11 +500,10 @@ describe("domain management API", () => {
       order.push("update");
       return Promise.resolve(true);
     });
-    const publisher = {
-      publish: vi.fn(),
-      remove: vi.fn(() => {
-        order.push("remove");
-        return Promise.resolve({ status: "deleted" as const });
+    const authorizationDns = {
+      reconcile: vi.fn(() => {
+        order.push("reconcile");
+        return Promise.resolve({ status: "withdrawn" as const });
       }),
     };
 
@@ -518,14 +512,14 @@ describe("domain management API", () => {
         ingestMode: "per-zone",
         acknowledgeAddressChange: true,
       }),
-      dependencies({ domains, authorizationPublisher: publisher }),
+      dependencies({ domains, authorizationDns }),
     );
     const data = (await dataOf(response)) as {
       domain: { reportAddress: string; ingestMode: string };
     };
 
     expect(response.status).toBe(200);
-    expect(order.slice(0, 2)).toEqual(["update", "remove"]);
+    expect(order.slice(0, 2)).toEqual(["update", "reconcile"]);
     expect(domains.update.mock.calls[0]).toEqual([
       "tenant-a",
       "other.invalid",
@@ -541,12 +535,12 @@ describe("domain management API", () => {
 
   it("deactivates without changing DNS and retains the existing report address", async () => {
     const domains = store([row()]);
-    const publisher = { publish: vi.fn(), remove: vi.fn() };
+    const authorizationDns = { reconcile: vi.fn() };
     const response = await handleDomainsRequest(
       request("/api/v1/domains/other.invalid", "PATCH", {
         isActive: false,
       }),
-      dependencies({ domains, authorizationPublisher: publisher }),
+      dependencies({ domains, authorizationDns }),
     );
     const data = (await dataOf(response)) as {
       domain: { isActive: boolean; reportAddress: string };
@@ -560,8 +554,7 @@ describe("domain management API", () => {
       reportAddress: `${TOKEN}@${REPORTING}`,
     });
     expect(data.change.consequence).toContain("changes no DNS");
-    expect(publisher.publish).not.toHaveBeenCalled();
-    expect(publisher.remove).not.toHaveBeenCalled();
+    expect(authorizationDns.reconcile).not.toHaveBeenCalled();
   });
 
   it("rejects missing verification configuration before mutating the row", async () => {
@@ -602,12 +595,11 @@ describe("domain management API", () => {
       order.push("snapshot");
       return Promise.resolve();
     });
-    const publisher = {
-      publish: vi.fn(() => {
-        order.push("publish");
-        return Promise.resolve({ status: "created" as const });
+    const authorizationDns = {
+      reconcile: vi.fn(() => {
+        order.push("reconcile");
+        return Promise.resolve({ status: "published" as const });
       }),
-      remove: vi.fn(() => Promise.resolve({ status: "already-absent" as const })),
     };
     await handleDomainsRequest(
       request("/api/v1/domains", "POST", {
@@ -617,10 +609,10 @@ describe("domain management API", () => {
       dependencies({
         domains,
         snapshots: snapshotStore,
-        authorizationPublisher: publisher,
+        authorizationDns,
       }),
     );
-    expect(order).toEqual(["insert", "publish", "snapshot"]);
+    expect(order).toEqual(["insert", "reconcile", "snapshot"]);
   });
 
   it("captures and persists onboarding DNS before deriving guidance without a second lookup", async () => {
@@ -651,16 +643,15 @@ describe("domain management API", () => {
   });
 
   it("still returns the domain when the authorization DNS write fails", async () => {
-    const publisher = {
-      publish: vi.fn(() => Promise.resolve({ status: "failed" as const, detail: "refused" })),
-      remove: vi.fn(() => Promise.resolve({ status: "already-absent" as const })),
+    const authorizationDns = {
+      reconcile: vi.fn(() => Promise.resolve({ status: "unavailable" as const })),
     };
     const response = await handleDomainsRequest(
       request("/api/v1/domains", "POST", {
         domain: "other.invalid",
         ingestMode: "central",
       }),
-      dependencies({ authorizationPublisher: publisher }),
+      dependencies({ authorizationDns }),
     );
     expect(response.status).toBe(201);
   });
@@ -683,19 +674,18 @@ describe("domain management API", () => {
     expect(snapshotStore.persist.mock.calls).toHaveLength(1);
   });
 
-  it("publishes no record for a domain whose reporting domain is internal", async () => {
-    const publisher = {
-      publish: vi.fn(),
-      remove: vi.fn(() => Promise.resolve({ status: "already-absent" as const })),
+  it("delegates an internal reporting domain to the closed authorization capability", async () => {
+    const authorizationDns = {
+      reconcile: vi.fn(() => Promise.resolve({ status: "not-required" as const })),
     };
     await handleDomainsRequest(
       request("/api/v1/domains", "POST", {
         domain: "example.invalid",
         ingestMode: "central",
       }),
-      dependencies({ authorizationPublisher: publisher }),
+      dependencies({ authorizationDns }),
     );
-    expect(publisher.publish).not.toHaveBeenCalled();
+    expect(authorizationDns.reconcile).toHaveBeenCalledWith("example.invalid");
   });
 
   it("rejects a duplicate domain and writes nothing", async () => {
@@ -903,14 +893,21 @@ describe("domain management API", () => {
   it("removes the domain durably before recording provider deletion failure for retry", async () => {
     const domains = store([row()]);
     const cleanup = cleanupStore();
-    const publisher = {
-      publish: vi.fn(),
-      remove: vi.fn(() => Promise.resolve({ status: "failed" as const, detail: "refused" })),
+    const order: string[] = [];
+    cleanup.removeAndEnqueue.mockImplementationOnce(() => {
+      order.push("remove-and-enqueue");
+      return Promise.resolve(true);
+    });
+    const authorizationDns = {
+      reconcile: vi.fn(() => {
+        order.push("reconcile");
+        return Promise.resolve({ status: "unavailable" as const });
+      }),
     };
 
     const response = await handleDomainsRequest(
       request("/api/v1/domains/other.invalid", "DELETE"),
-      dependencies({ domains, cleanup, authorizationPublisher: publisher }),
+      dependencies({ domains, cleanup, authorizationDns }),
     );
 
     expect(response.status).toBe(200);
@@ -922,7 +919,7 @@ describe("domain management API", () => {
         recordValue: "v=DMARC1;",
       }),
     ]);
-    expect(cleanup.retry.mock.calls).toHaveLength(1);
+    expect(order).toEqual(["remove-and-enqueue", "reconcile"]);
   });
 
   it("returns not-found for a domain this tenant does not monitor", async () => {

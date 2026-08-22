@@ -1,37 +1,36 @@
-import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
+import { cleanupCandidate, type DomainCleanupStore } from "../data/domain-cleanup";
+import type { DomainDnsSnapshotStore } from "../data/domain-snapshots";
+import type { MonitoredDomainStore } from "../data/domains";
+import type { ReportAuthorizationDnsService } from "../dns/report-authorization-service";
 import {
-  authenticateAccessRequest,
-  type AccessEnvironment,
-  type AccessVerificationOptions,
-} from "../security/access";
-import { generateReportToken, type IngestMode } from "../ingest/addressing";
-import {
+  type DomainVerification,
   normalizeMonitoredDomain,
+  type RequiredDnsRecord,
   reportAddressFor,
   requiredRecordsFor,
   requiresExternalAuthorization,
-  type DomainVerification,
-  type RequiredDnsRecord,
 } from "../domains/records";
 import { captureDomainDnsSnapshot, type DomainDnsSnapshot } from "../domains/snapshot";
 import {
+  type DomainHealth,
   domainHealthFromSnapshot,
   verificationFromSnapshot,
-  type DomainHealth,
 } from "../domains/verification";
-import type { MonitoredDomainStore } from "../data/domains";
-import type { DomainDnsSnapshotStore } from "../data/domain-snapshots";
+import { buildDomainPolicyRecommendation } from "../features/recommendations";
 import {
-  cleanupCandidate,
-  processCleanupCandidate,
-  type DomainCleanupStore,
-} from "../data/domain-cleanup";
-import type { AuthorizationPublisher } from "../dns/authorization-publisher";
-import { createExternalAuthorizationRecord } from "../ingest/addressing";
+  createExternalAuthorizationRecord,
+  generateReportToken,
+  type IngestMode,
+} from "../ingest/addressing";
+import type { DelegationExitBundle } from "../onboarding/delegation-exit";
+import {
+  type AccessEnvironment,
+  type AccessVerificationOptions,
+  authenticateAccessRequest,
+} from "../security/access";
 import type { Resolver } from "../shared/resolver";
 import type { MonitoredDomainRow } from "../shared/types";
-import { buildDomainPolicyRecommendation } from "../features/recommendations";
-import type { DelegationExitBundle } from "../onboarding/delegation-exit";
+import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export interface DelegationExitRecordInput {
   readonly dmarcRecord: string;
@@ -46,7 +45,7 @@ export interface DomainHandlerDependencies {
   readonly domains?: MonitoredDomainStore;
   readonly snapshots?: DomainDnsSnapshotStore;
   readonly cleanup?: DomainCleanupStore;
-  readonly authorizationPublisher?: AuthorizationPublisher;
+  readonly authorizationDns?: Pick<ReportAuthorizationDnsService, "reconcile">;
   readonly createVerificationResolver?: () => Resolver;
   readonly loadDelegationExitBundle?: (
     tenantId: string,
@@ -291,11 +290,7 @@ async function mutateDomain(
   }
 
   if (modeChanged) {
-    await reconcilePlatformRecords(
-      dependencies.authorizationPublisher,
-      currentRecords,
-      requestedRecords,
-    );
+    await reconcileReportAuthorization(dependencies, row.domain);
   }
   const updatedRow: MonitoredDomainRow = {
     ...row,
@@ -389,44 +384,6 @@ function requiredRecordChanges(
     });
   }
   return Object.freeze(changes);
-}
-
-async function reconcilePlatformRecords(
-  publisher: AuthorizationPublisher | undefined,
-  current: readonly RequiredDnsRecord[],
-  requested: readonly RequiredDnsRecord[],
-): Promise<void> {
-  if (publisher === undefined) return;
-  const platformRecords = (records: readonly RequiredDnsRecord[]) =>
-    records.filter((record) => record.publishedBy === "platform");
-  const next = platformRecords(requested);
-  for (const record of platformRecords(current)) {
-    if (
-      next.some((candidate) => candidate.name === record.name && candidate.value === record.value)
-    ) {
-      continue;
-    }
-    try {
-      await publisher.remove(record.name, record.value);
-    } catch {
-      // DNS cleanup is best-effort; verification reports records that remain.
-    }
-  }
-  const previous = platformRecords(current);
-  for (const record of next) {
-    if (
-      previous.some(
-        (candidate) => candidate.name === record.name && candidate.value === record.value,
-      )
-    ) {
-      continue;
-    }
-    try {
-      await publisher.publish(record.name, record.value);
-    } catch {
-      // DNS publication is best-effort; verification reports records that are absent.
-    }
-  }
 }
 
 function mutationConsequence(input: {
@@ -548,8 +505,7 @@ async function addDomain(
 
   // Section 9.1 fixes the existing ordering: the row exists before the
   // idempotent platform DNS write, and capture precedes response guidance.
-  const records = requiredRecordsFor(domain, ingestMode, reportToken, reportingDomain);
-  await publishPlatformRecords(dependencies, records);
+  await reconcileReportAuthorization(dependencies, domain);
   try {
     await captureAndPersist(dependencies, snapshots, row, reportingDomain, "onboarding");
   } catch {
@@ -564,21 +520,15 @@ async function addDomain(
   );
 }
 
-async function publishPlatformRecords(
+async function reconcileReportAuthorization(
   dependencies: DomainHandlerDependencies,
-  records: readonly RequiredDnsRecord[],
+  policyDomain: string,
 ): Promise<void> {
-  const publisher = dependencies.authorizationPublisher;
-  if (publisher === undefined) return;
-  for (const record of records) {
-    if (record.publishedBy !== "platform") continue;
-    try {
-      // A DNS write failure must never fail the add. Verification is the
-      // feedback path: it reports the record as absent and can be retried.
-      await publisher.publish(record.name, record.value);
-    } catch {
-      // Preserve the add; verification is the retryable feedback path.
-    }
+  try {
+    await dependencies.authorizationDns?.reconcile(policyDomain);
+  } catch {
+    // The domain mutation is already durable. Verification is the retryable
+    // feedback path when the closed DNS capability is unavailable.
   }
 }
 
@@ -653,14 +603,8 @@ async function removeDomain(
     if (!removed) {
       return apiError(404, "resource-not-found", "Monitored domain not found");
     }
-    const publisher = dependencies.authorizationPublisher;
-    if (candidate !== null && cleanup !== undefined && publisher !== undefined) {
-      try {
-        await processCleanupCandidate(cleanup, publisher, candidate, now);
-      } catch {
-        // The candidate exists durably. Provider or follow-up storage failure
-        // must never reverse an already-successful domain removal.
-      }
+    if (candidate !== null) {
+      await reconcileReportAuthorization(dependencies, row.domain);
     }
     return apiSuccess({
       domain: row.domain,

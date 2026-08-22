@@ -274,6 +274,28 @@ describe("alert API", () => {
     });
   });
 
+  it("returns the owning tenant's configured email address in full", async () => {
+    const emailChannel = {
+      channelId: "mail",
+      kind: "email" as const,
+      enabled: true,
+      targetPreview: "••••••••@example.invalid",
+      target: "operator@example.invalid",
+      createdAt: "2026-08-19T12:00:00.000Z",
+      lastAttemptAt: null,
+      lastOutcome: null,
+    };
+    const response = await handleAlertsRequest(
+      request("/api/v1/alerts/channels"),
+      dependencies(store({ listChannels: () => Promise.resolve([emailChannel]) })),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      data: { channels: [{ kind: "email", target: "operator@example.invalid" }] },
+    });
+  });
+
   it.each([
     { channelId: "Uppercase", kind: "webhook", target: "https://x.invalid/a" },
     { channelId: "primary", kind: "webhook", target: "http://x.invalid/a" },

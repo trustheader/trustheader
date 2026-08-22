@@ -98,8 +98,13 @@ export function DiagnosticsView({ diagnostics }) {
         <StatCard
           label={`Reports received (${String(diagnostics.window.days)}d)`}
           value={displayCount(diagnostics.totals.received)}
+          trend={diagnostics.unavailable.received ?? null}
         />
-        <StatCard label="Parsed" value={displayRate(diagnostics.totals.parsedRate)} />
+        <StatCard
+          label="Parsed reports"
+          value={displayCount(diagnostics.totals.parsed)}
+          trend={diagnostics.unavailable.parsedRate ?? null}
+        />
         <StatCard label="Deduped" value={displayCount(diagnostics.totals.deduped)} />
         <StatCard
           label="Failed"
@@ -119,9 +124,14 @@ export function DiagnosticsView({ diagnostics }) {
       </div>
       {diagnostics.alerts.length === 0 ? (
         <Panel>
-          <StatusPill tone="success">No pipeline alerts are active</StatusPill>
+          <StatusPill tone={diagnostics.unavailable.alerts === undefined ? "success" : "warn"}>
+            {diagnostics.unavailable.alerts === undefined
+              ? "No pipeline alerts are active"
+              : "Pipeline alert state is unavailable"}
+          </StatusPill>
           <p>
-            No measured absence, unknown-format spike or dead-letter spike is firing in this window.
+            {diagnostics.unavailable.alerts ??
+              "No measured absence, unknown-format spike or dead-letter spike is firing in this window."}
           </p>
         </Panel>
       ) : (
@@ -182,6 +192,7 @@ export function DiagnosticsView({ diagnostics }) {
           title="External dependency"
           value={diagnostics.failureCategories.externalDependency}
           tone="warn"
+          unavailableReason={diagnostics.unavailable.externalDependency}
         >
           A bounded upstream operation did not complete and was retried.
         </FailureCategory>
@@ -218,12 +229,19 @@ export function DiagnosticsView({ diagnostics }) {
   );
 }
 
-function FailureCategory({ title, value, tone = "neutral", children }) {
+function FailureCategory({
+  title,
+  value,
+  tone = "neutral",
+  unavailableReason = undefined,
+  children,
+}) {
   return (
     <Panel>
       <StatusPill tone={tone}>{title}</StatusPill>
       <p className="stat-card-value">{displayCount(value)}</p>
       <p>{children}</p>
+      {unavailableReason === undefined ? null : <p className="muted">{unavailableReason}</p>}
     </Panel>
   );
 }
@@ -299,10 +317,6 @@ function displayCount(value) {
   return value === null ? "Unknown" : value.toLocaleString("en-GB");
 }
 
-function displayRate(value) {
-  return value === null ? "Unknown" : `${value.toFixed(1)}%`;
-}
-
 function displayTimestamp(value) {
   if (value === null) return "Unknown";
   return new Intl.DateTimeFormat("en-GB", {
@@ -332,6 +346,7 @@ function isDiagnostics(value) {
     Array.isArray(value.alerts) &&
     value.alerts.every(isPipelineAlert) &&
     isFailureCategories(value.failureCategories) &&
+    isUnavailable(value.unavailable) &&
     isObject(value.throughput) &&
     Array.isArray(value.throughput.byReporter) &&
     value.throughput.byReporter.every(isThroughputRow) &&
@@ -386,6 +401,13 @@ function isFailureCategories(value) {
     nullableCount(value.malformed) &&
     nullableCount(value.internal) &&
     nullableCount(value.externalDependency)
+  );
+}
+
+function isUnavailable(value) {
+  return (
+    isObject(value) &&
+    Object.values(value).every((reason) => typeof reason === "string" && reason.trim() !== "")
   );
 }
 

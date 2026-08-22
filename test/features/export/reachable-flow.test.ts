@@ -63,8 +63,10 @@ describe("reachable export flow", () => {
         ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
         ACCESS_POLICY_AUD: "a".repeat(32),
         DB: database(captures),
-        APP_RATE_LIMITER: {
-          limit: () => Promise.resolve({ success: true }),
+        AUTHENTICATED_API_RATE_LIMITER: {
+          getByName: () => ({
+            admit: () => Promise.resolve({ admitted: true, retryAfterSeconds: 0 }),
+          }),
         },
       },
       { verifyToken },
@@ -106,8 +108,10 @@ describe("reachable export flow", () => {
         ACCESS_POLICY_AUD: "a".repeat(32),
         DB: database(captures),
         ARCHIVE: {} as R2Bucket,
-        APP_RATE_LIMITER: {
-          limit: () => Promise.resolve({ success: true }),
+        AUTHENTICATED_API_RATE_LIMITER: {
+          getByName: () => ({
+            admit: () => Promise.resolve({ admitted: true, retryAfterSeconds: 0 }),
+          }),
         },
       },
       { verifyToken: () => Promise.resolve({ sub: "user-1" }) },

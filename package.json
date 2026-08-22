@@ -22,7 +22,7 @@
   "scripts": {
     "build": "vite build",
     "db:migrate:check": "wrangler d1 migrations apply DB --local --config wrangler.jsonc --env processor",
-    "deploy:dry-run": "for worker_env in ingest processor app public; do wrangler deploy --dry-run --config wrangler.jsonc --env \"$worker_env\" || exit 1; done",
+    "deploy:dry-run": "for worker_env in ingest processor report_auth_dns app public; do wrangler deploy --dry-run --config wrangler.jsonc --env \"$worker_env\" || exit 1; done",
     "test:e2e": "playwright test --config e2e/playwright.config.mjs",
     "test:e2e:type": "tsc --project e2e/tsconfig.json",
     "test:e2e:list": "playwright test --config e2e/playwright.config.mjs --list",
@@ -31,12 +31,14 @@
     "gate": "npm run types:check && npm run typecheck && npm run lint && npm test && npm run policy:check && npm run db:migrate:check && npm run build && npm run deploy:dry-run",
     "lint": "biome lint . && npm run format:check",
     "policy:check": "node scripts/policy/check.mjs",
+    "release:evidence": "node scripts/release/dependency-evidence.mjs generate",
+    "release:evidence:check": "node scripts/release/dependency-evidence.mjs check",
     "typecheck": "tsc --noEmit",
     "types": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --config wrangler.jsonc",
     "types:check": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --check --config wrangler.jsonc",
     "test": "npm run test:unit && npm run test:workers",
     "test:unit": "vitest run --exclude 'test/coordination/**' --exclude 'e2e/**'",
-    "test:workers": "vitest run --config vitest.workers.config.mjs"
+    "test:workers": "vitest run --config vitest.workers.config.mjs && vitest run --config vitest.authenticated-api-rate-limit.config.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.9",

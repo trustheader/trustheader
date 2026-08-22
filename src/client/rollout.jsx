@@ -5,6 +5,7 @@ import {
   Button,
   EmptyState,
   ErrorState,
+  Explanation,
   LoadingState,
   Panel,
   StatusPill,
@@ -116,6 +117,7 @@ export function RolloutView({ assessments }) {
     return (
       <div data-screen="rollout">
         <PageHeading />
+        <RolloutGuidance />
         <EmptyState
           title="No monitored domains are ready for rollout analysis"
           action={
@@ -133,6 +135,7 @@ export function RolloutView({ assessments }) {
   return (
     <div data-screen="rollout">
       <PageHeading />
+      <RolloutGuidance />
       <div className="panel-stack" role="group" aria-label="Domain rollout summaries">
         {assessments.map((assessment, index) => {
           const status = recommendationStatus(assessment);
@@ -167,6 +170,23 @@ export function RolloutView({ assessments }) {
         />
       ))}
     </div>
+  );
+}
+
+export function RolloutGuidance() {
+  return (
+    <Explanation id="rollout-guidance" summary="How to use rollout guidance">
+      <p>
+        Rollout means moving a domain from monitoring towards quarantine or rejection. An
+        observation window is the period of received reports used to estimate which legitimate
+        messages a stricter policy would affect; missing report evidence is not counted as safe.
+      </p>
+      <p>
+        This view recommends a next step but does not publish or change the domain policy. Reviewing
+        a source decision changes how that sender is classified for future assessments; it does not
+        alter the sender or the domain’s DNS records.
+      </p>
+    </Explanation>
   );
 }
 

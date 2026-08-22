@@ -20,6 +20,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run gate
+      - name: Generate and verify exact-lockfile release evidence
+        run: |
+          npm run release:evidence -- --output "$RUNNER_TEMP/release-dependency-evidence.json"
+          npm run release:evidence:check -- --evidence "$RUNNER_TEMP/release-dependency-evidence.json"
+      - name: Preserve dated release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dependency-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/release-dependency-evidence.json
+          if-no-files-found: error
+          retention-days: 30
 
   deploy:
     name: Deploy Workers
@@ -52,7 +63,7 @@ jobs:
       # a config or build failure in a later Worker cannot follow earlier deploys.
       - name: Preflight all Worker bundles
         run: |
-          for worker_env in ingest processor app public; do
+          for worker_env in ingest processor report_auth_dns app public; do
             npx wrangler deploy --dry-run --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
           done
       - name: Apply database migrations
@@ -67,7 +78,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for worker_env in ingest processor app public; do
+          for worker_env in ingest processor report_auth_dns app public; do
             upload_output="$(npx wrangler versions upload --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$GITHUB_SHA")"
             printf '%s\n' "$upload_output"
             version_id="$(printf '%s\n' "$upload_output" | sed -n 's/^Worker Version ID: //p' | tail -n 1)"
@@ -82,7 +93,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for worker_env in ingest processor app public; do
+          for worker_env in ingest processor report_auth_dns app public; do
             version_id="$(<"$RUNNER_TEMP/$worker_env-version-id")"
             npx wrangler versions deploy --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
           done

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
 import { Network, Plus, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, Panel } from "./design-system.jsx";
+import { Button, EmptyState, Explanation, Panel } from "./design-system.jsx";
 
 const modeDetails = {
   central: {
@@ -62,6 +62,20 @@ function formatObservationTime(value) {
 
 export function delegationExitHref(domain) {
   return `/domains/${encodeURIComponent(domain)}/exit`;
+}
+
+export function domainSurfaceHref(surface, domain) {
+  return `/${surface}?policyDomain=${encodeURIComponent(domain)}`;
+}
+
+export function needsManualVerification(health) {
+  return (
+    health === null ||
+    health.status !== "verified" ||
+    health.isStale ||
+    health.actionNeededCount > 0 ||
+    health.uncheckedCount > 0
+  );
 }
 
 export function DelegationExitLink({ domain }) {
@@ -199,12 +213,14 @@ export function DomainHealthIndicator({ health }) {
 
   const status = verificationCopy[health.status] ?? "Unknown";
   const freshness = health.isStale ? "Stale" : "Current";
+  const freshnessThreshold = `Stale after ${health.staleAfterHours} hours`;
   const observedAt = formatObservationTime(health.observedAt);
   const externalAuthorizationStatus =
     externalAuthorizationCopy[health.externalAuthorization?.status] ?? null;
   const ariaLabel = [
     `Health: ${status}`,
     freshness,
+    freshnessThreshold,
     `observed ${observedAt}`,
     externalAuthorizationStatus === null
       ? null
@@ -213,10 +229,7 @@ export function DomainHealthIndicator({ health }) {
     .filter(Boolean)
     .join("; ");
   return (
-    <span
-      className={`domain-health domain-health-${health.status} status-pill status-pill-${healthTone[health.status] ?? "neutral"}`}
-      aria-label={ariaLabel}
-    >
+    <span className={`domain-health domain-health-${health.status}`} aria-label={ariaLabel}>
       <span className="health-glyph" aria-hidden="true">
         {healthGlyph[health.status] ?? "?"}
       </span>
@@ -224,6 +237,7 @@ export function DomainHealthIndicator({ health }) {
       <span className={`health-freshness${health.isStale ? " health-freshness-stale" : ""}`}>
         {freshness}
       </span>
+      <span className="health-threshold">{freshnessThreshold}</span>
       <span className="health-observation">Observed {observedAt}</span>
       <span className="health-counts">
         {healthCountCopy(health.actionNeededCount, "record needs action", "records need action")}
@@ -768,7 +782,16 @@ export default function DomainManagement({ pathname = "/domains" }) {
 
         <Panel variant="flush" className="domain-list-panel" aria-labelledby="monitored-heading">
           <div className="panel-heading-row domain-list-heading">
-            <h2 id="monitored-heading">Monitored domains</h2>
+            <div>
+              <h2 id="monitored-heading">Monitored domains</h2>
+              <Explanation id="domain-verification-help" summary="When to verify DNS">
+                <p>
+                  Automatic checks run daily. Verify is shown here when records need attention,
+                  could not be checked, or are stale. Use Verify DNS now for a fresh check after you
+                  change a record; Records shows the required and observed values.
+                </p>
+              </Explanation>
+            </div>
           </div>
           {domains === null ? (
             <p className="muted domain-list-loading">Loading…</p>
@@ -817,13 +840,29 @@ export default function DomainManagement({ pathname = "/domains" }) {
                       Records
                     </Button>
                     <Button
+                      as="a"
                       intent="ghost"
-                      type="button"
-                      onClick={() => verifyDomain(domain.domain)}
-                      disabled={busy}
+                      href={domainSurfaceHref("reports", domain.domain)}
                     >
-                      Verify
+                      Reports
                     </Button>
+                    <Button
+                      as="a"
+                      intent="ghost"
+                      href={domainSurfaceHref("assessments", domain.domain)}
+                    >
+                      Assessments
+                    </Button>
+                    {needsManualVerification(domain.health) ? (
+                      <Button
+                        intent="ghost"
+                        type="button"
+                        onClick={() => verifyDomain(domain.domain)}
+                        disabled={busy}
+                      >
+                        Verify
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               ))}
@@ -851,7 +890,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
   );
 }
 
-function DomainDetail({
+export function DomainDetail({
   detail,
   verification,
   busy,
@@ -883,6 +922,13 @@ function DomainDetail({
             <p>
               Reports are sent to <code>{detail.reportAddress}</code>.
             </p>
+            <Explanation id="domain-records-help" summary="What these records do">
+              <p>
+                These records tell receivers where to send this domain&apos;s reports. Published
+                means the latest DNS check found the expected value. A record that could not be
+                checked is unknown, not missing.
+              </p>
+            </Explanation>
           </div>
           <div className="domain-actions domain-detail-actions">
             {verification === null ? (

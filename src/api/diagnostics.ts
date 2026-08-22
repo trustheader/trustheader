@@ -3,6 +3,7 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
 } from "../security/access";
+import type { DiagnosticsRepository } from "../features/diagnostics";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const DIAGNOSTICS_PATH = "/api/v1/diagnostics";
@@ -10,6 +11,8 @@ export const DIAGNOSTICS_PATH = "/api/v1/diagnostics";
 export interface DiagnosticsHandlerDependencies {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
+  readonly tenantId: string;
+  readonly diagnostics?: DiagnosticsRepository;
   readonly now?: () => Date;
 }
 
@@ -39,32 +42,39 @@ export async function handleDiagnosticsRequest(
 
   const to = dependencies.now?.() ?? new Date();
   const from = new Date(to.getTime() - WINDOW_DAYS * 86_400_000);
-  return apiSuccess({
-    diagnostics: Object.freeze({
-      window: Object.freeze({
-        days: WINDOW_DAYS,
-        from: from.toISOString(),
-        to: to.toISOString(),
+  const previousFrom = new Date(from.getTime() - WINDOW_DAYS * 86_400_000);
+  if (dependencies.diagnostics === undefined) {
+    return apiError(500, "configuration-error", "Internal configuration error");
+  }
+  let tenantId: string;
+  try {
+    tenantId = requiredTenant(dependencies.tenantId);
+  } catch {
+    return apiError(500, "configuration-error", "Internal configuration error");
+  }
+  try {
+    const diagnostics = await dependencies.diagnostics.load(tenantId, {
+      from: from.toISOString(),
+      to: to.toISOString(),
+      previousFrom: previousFrom.toISOString(),
+    });
+    return apiSuccess({
+      diagnostics: Object.freeze({
+        window: Object.freeze({
+          days: WINDOW_DAYS,
+          from: from.toISOString(),
+          to: to.toISOString(),
+        }),
+        ...diagnostics,
       }),
-      totals: Object.freeze({
-        received: null,
-        parsed: null,
-        parsedRate: null,
-        deduped: null,
-        failed: null,
-        previousFailed: null,
-        unknown: null,
-      }),
-      alerts: Object.freeze([]),
-      failureCategories: Object.freeze({
-        malformed: null,
-        internal: null,
-        externalDependency: null,
-      }),
-      throughput: Object.freeze({
-        byReporter: Object.freeze([]),
-        byDomain: Object.freeze([]),
-      }),
-    }),
-  });
+    });
+  } catch {
+    return apiError(500, "internal-error", "Internal server error");
+  }
+}
+
+function requiredTenant(value: string): string {
+  const tenantId = value.trim();
+  if (tenantId === "") throw new Error("diagnostics tenant ID is required");
+  return tenantId;
 }

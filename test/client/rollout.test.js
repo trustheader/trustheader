@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { loadRollout, RolloutView } from "../../src/client/rollout.jsx";
+import { loadRollout, RolloutGuidance, RolloutView } from "../../src/client/rollout.jsx";
 
 const assessment = {
   policyDomain: "example.invalid",
@@ -127,6 +127,16 @@ const assessment = {
 };
 
 describe("rollout client surface", () => {
+  it("explains policy impact and what reviewing a source decision changes", () => {
+    const markup = renderToStaticMarkup(createElement(RolloutGuidance));
+
+    expect(markup).toContain("How to use rollout guidance");
+    expect(markup).toContain("moving a domain from monitoring towards quarantine or rejection");
+    expect(markup).toContain("does not publish or change the domain policy");
+    expect(markup).toContain("changes how that sender is classified");
+    expect(markup).toContain('aria-controls="rollout-guidance-content"');
+  });
+
   it("loads only the frozen rollout assessment envelope", async () => {
     const request = async (path) => ({
       ok: true,

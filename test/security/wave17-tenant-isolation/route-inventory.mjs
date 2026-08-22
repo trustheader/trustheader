@@ -1,0 +1,146 @@
+export const routeInventory = [
+  route("GET", "/api/v1/overview", "overview", "tenant-collection"),
+  route("GET", "/api/v1/reports", "reports", "tenant-collection"),
+  route("GET", "/api/v1/reports/:reportId", "reports", "foreign-detail", [404]),
+  route("GET", "/api/v1/reports/:reportId/raw", "reports", "foreign-detail", [404]),
+  route("GET", "/api/v1/reports/:reportId/evidence", "reports", "foreign-detail", [404]),
+  route("GET", "/api/v1/reports/:reportId/object-metadata", "reports", "foreign-detail", [404]),
+  route(
+    "PUT",
+    "/api/v1/reports/:reportId/authenticity-override",
+    "reports",
+    "foreign-mutation",
+    [404],
+  ),
+  route(
+    "DELETE",
+    "/api/v1/reports/:reportId/authenticity-override",
+    "reports",
+    "foreign-mutation",
+    [404],
+  ),
+  route("DELETE", "/api/v1/failure-reports", "failure-reports", "foreign-filtered-mutation", [200]),
+  route("GET", "/api/v1/failure-reports/:reportId", "failure-reports", "foreign-detail", [404]),
+  route(
+    "DELETE",
+    "/api/v1/failure-reports/:reportId",
+    "failure-reports",
+    "foreign-mutation",
+    [404],
+  ),
+  route("POST", "/api/v1/reports/import", "report-import", "foreign-filtered-mutation", [400]),
+  blocked(
+    "POST",
+    "/api/v1/reports/reprocess",
+    "report-import",
+    "The handler accepts a caller-supplied shared R2 key, performs no tenant-owned D1 lookup, and can enqueue the object under the caller tenant. Execute only after this boundary is repaired or an instrumented no-delivery target can prove zero queue writes.",
+  ),
+  blocked(
+    "POST",
+    "/api/v1/assessments",
+    "assessments",
+    "This is a create operation, not a foreign-resource lookup, and it calls the tenant coordinator for any syntactically valid domain. A foreign domain is not expected to be denied by the current contract.",
+  ),
+  route("GET", "/api/v1/assessments", "assessments", "tenant-collection"),
+  route("GET", "/api/v1/assessments/:runId", "assessments", "foreign-detail", [404]),
+  route("GET", "/api/v1/export", "export", "tenant-collection"),
+  route("GET", "/api/v1/scheduled-exports", "scheduled-exports", "tenant-collection"),
+  blocked(
+    "POST",
+    "/api/v1/scheduled-exports",
+    "scheduled-exports",
+    "This creates a resource in the caller tenant. The acceptance criterion needs a frozen expectation for create routes rather than treating a real foreign value as a lookup.",
+  ),
+  route(
+    "GET",
+    "/api/v1/scheduled-exports/:scheduleId",
+    "scheduled-exports",
+    "foreign-detail",
+    [404],
+  ),
+  route(
+    "PATCH",
+    "/api/v1/scheduled-exports/:scheduleId",
+    "scheduled-exports",
+    "foreign-mutation",
+    [404],
+  ),
+  route(
+    "DELETE",
+    "/api/v1/scheduled-exports/:scheduleId",
+    "scheduled-exports",
+    "foreign-mutation",
+    [404],
+  ),
+  route(
+    "GET",
+    "/api/v1/scheduled-exports/:scheduleId/artifacts/:artifactId",
+    "scheduled-exports",
+    "foreign-detail",
+    [404],
+  ),
+  route("GET", "/api/v1/report-surface", "report-surface", "tenant-collection"),
+  route("GET", "/api/v1/assessment-surface", "assessment-surface", "tenant-collection"),
+  route("GET", "/api/v1/sources", "sources", "tenant-collection"),
+  route("GET", "/api/v1/sources/onboarding", "sources", "tenant-collection"),
+  route("PATCH", "/api/v1/sources/:sourceIp/onboarding", "sources", "foreign-mutation", [404]),
+  route("GET", "/api/v1/sources/:sourceIp", "sources", "foreign-detail", [404]),
+  route("PATCH", "/api/v1/sources/:sourceIp", "sources", "foreign-mutation", [404]),
+  route("POST", "/api/v1/sources/decisions", "sources", "foreign-filtered-mutation", [200]),
+  route("GET", "/api/v1/sources/:sourceIp/history", "sources", "foreign-detail", [404]),
+  route("GET", "/api/v1/sources/:sourceIp/observations", "sources", "foreign-detail", [404]),
+  route("GET", "/api/v1/tls", "tls", "tenant-collection"),
+  route("GET", "/api/v1/mta-sts/preview", "mta-sts", "foreign-detail", [404]),
+  route("GET", "/api/v1/domains", "domains", "tenant-collection"),
+  blocked(
+    "POST",
+    "/api/v1/domains",
+    "domains",
+    "This creates a caller-tenant domain and may publish shared DNS authorization. It is not a foreign-resource lookup and needs an isolated DNS publisher plus an explicit overlap expectation.",
+  ),
+  route("GET", "/api/v1/domains/:domain", "domains", "foreign-detail", [404]),
+  route("PATCH", "/api/v1/domains/:domain", "domains", "foreign-mutation", [404]),
+  route("DELETE", "/api/v1/domains/:domain", "domains", "foreign-mutation", [404]),
+  route("POST", "/api/v1/domains/:domain/verify", "domains", "foreign-mutation", [404]),
+  route("GET", "/api/v1/domains/:domain/exit", "domains", "foreign-detail", [404]),
+  route("GET", "/api/v1/alerts/rules", "alerts", "tenant-collection"),
+  route("PATCH", "/api/v1/alerts/rules/:ruleId", "alerts", "foreign-mutation", [404]),
+  route("GET", "/api/v1/alerts/channels", "alerts", "tenant-collection"),
+  blocked(
+    "POST",
+    "/api/v1/alerts/channels",
+    "alerts",
+    "This creates a caller-tenant channel and does not reference a foreign resource. The proof target must define a safe synthetic destination and a create-route expectation.",
+  ),
+  route("DELETE", "/api/v1/alerts/channels/:channelId", "alerts", "foreign-mutation", [404]),
+  route("POST", "/api/v1/alerts/channels/:channelId/test", "alerts", "foreign-mutation", [404]),
+  route("GET", "/api/v1/alerts/history", "alerts", "tenant-collection"),
+  route("GET", "/api/v1/alerts/digests", "alerts", "tenant-collection"),
+  blocked(
+    "POST",
+    "/api/v1/alerts/template-trigger",
+    "alerts",
+    "The route has no foreign identifier and can dispatch a real delivery. It is prohibited until a delivery-free isolated target and a tenant-isolation assertion are frozen.",
+  ),
+  route("GET", "/api/v1/rollout", "rollout", "tenant-collection"),
+  route("GET", "/api/v1/diagnostics", "diagnostics", "tenant-collection"),
+];
+
+function route(method, path, family, probe, expectedStatuses = [200]) {
+  return { method, path, family, probe, expectedStatuses, blockedReason: null };
+}
+
+function blocked(method, path, family, blockedReason) {
+  return {
+    method,
+    path,
+    family,
+    probe: "blocked-contract",
+    expectedStatuses: [],
+    blockedReason,
+  };
+}
+
+export function routeKey(route) {
+  return `${route.method} ${route.path}`;
+}

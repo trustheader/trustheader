@@ -1,19 +1,31 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-
-import {
-  fetchSourceDecisionHistory,
-  updateSenderOnboarding,
-  updateSourceDecision,
-  updateSourceDecisions,
-} from "../../src/client/sources.jsx";
 import {
   SenderOnboardingQueue,
   SourceMutationFeedback,
 } from "../../src/client/product-surfaces.jsx";
+import {
+  fetchSourceDecisionHistory,
+  SourceClassificationGuidance,
+  updateSenderOnboarding,
+  updateSourceDecision,
+  updateSourceDecisions,
+} from "../../src/client/sources.jsx";
 
 describe("source decision client", () => {
+  it("explains classification as an auditable choice while keeping unclassified sources supported", () => {
+    const markup = renderToStaticMarkup(createElement(SourceClassificationGuidance));
+
+    expect(markup).toContain("Review your full sending inventory first");
+    expect(markup).toContain("Every observed source remains in the inventory");
+    expect(markup).toContain("What a source classification changes");
+    expect(markup).toContain("Unclassified is a supported state");
+    expect(markup).toContain("audit history");
+    expect(markup).toContain("<details");
+    expect(markup).toContain("<summary");
+  });
+
   it("patches one encoded source without detaching the request function", async () => {
     const request = vi.fn().mockResolvedValue(response({ source: decision() }));
 

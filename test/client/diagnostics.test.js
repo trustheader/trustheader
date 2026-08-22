@@ -11,7 +11,7 @@ const diagnostics = {
     to: "2026-08-20T00:00:00.000Z",
   },
   totals: {
-    received: 0,
+    received: null,
     parsed: 0,
     parsedRate: null,
     deduped: 0,
@@ -32,7 +32,7 @@ const diagnostics = {
         key: "domain-v1:fictional",
         label: "example.invalid",
         state: "expected-empty",
-        received: 0,
+        received: null,
         parsed: 0,
         deduped: 0,
         failed: 0,
@@ -40,6 +40,14 @@ const diagnostics = {
         detail: "DNS verification is pending, so no reports are expected yet.",
       },
     ],
+  },
+  unavailable: {
+    received:
+      "Receipt-boundary events are not retained; report and triage rows have different cardinalities.",
+    parsedRate:
+      "A parse rate needs receipt-boundary events, which are not retained in the applied schema.",
+    externalDependency:
+      "Stored triage outcomes do not classify dependency failures separately from dead-letter handling.",
   },
 };
 
@@ -71,12 +79,15 @@ describe("diagnostics client surface", () => {
     const markup = renderToStaticMarkup(createElement(DiagnosticsView, { diagnostics }));
 
     expect(markup).toContain("Reports received (30d)");
+    expect(markup).toContain("Parsed reports");
     expect(markup).toContain(">0<");
     expect(markup).toContain("Unknown");
+    expect(markup).toContain("Receipt-boundary events are not retained");
     expect(markup).toContain("No pipeline alerts are active");
     expect(markup).toContain("example.invalid");
     expect(markup).toContain("Expected absence");
     expect(markup).toContain("no reports are expected yet");
+    expect(markup).toContain("do not classify dependency failures separately");
     expect(markup).not.toContain("98.6%");
   });
 

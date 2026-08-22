@@ -2,13 +2,17 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
-import { cleanupCandidate, type DomainCleanupStore } from "../../src/data/domain-cleanup";
+import type { AuthenticatedApiRateLimiterNamespace } from "../../src/api/rate-limit";
 import { handleAppRequest, handleAppScheduled } from "../../src/workers/app";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
-function allowRateLimiter(): RateLimit {
-  return { limit: vi.fn(() => Promise.resolve({ success: true })) };
+function allowRateLimiter(): AuthenticatedApiRateLimiterNamespace {
+  return {
+    getByName: vi.fn(() => ({
+      admit: vi.fn(() => Promise.resolve({ admitted: true, retryAfterSeconds: 0 })),
+    })),
+  };
 }
 
 describe("application API integration", () => {
@@ -30,7 +34,7 @@ describe("application API integration", () => {
             ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
             ACCESS_POLICY_AUD: "a".repeat(32),
             ACCESS_TEAM_DOMAIN_STORE: { get: () => Promise.resolve(storedValue) },
-            APP_RATE_LIMITER: allowRateLimiter(),
+            AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
           },
           { verifyToken: () => Promise.resolve({ sub: "operator" }) },
         );
@@ -67,7 +71,7 @@ describe("application API integration", () => {
           APPLICATION_BASE_URL: "https://dashboard.example.invalid",
           WEBHOOK_SIGNING_SECRET: "valid-direct-secret",
           WEBHOOK_SIGNING_SECRET_STORE: { get: () => Promise.resolve("   ") },
-          APP_RATE_LIMITER: allowRateLimiter(),
+          AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
         },
         { verifyToken: () => Promise.resolve({ sub: "operator" }) },
       );
@@ -117,13 +121,14 @@ describe("application API integration", () => {
   });
 
   it("rate limits by the authenticated human or service identity", async () => {
-    const limit = vi.fn(() => Promise.resolve({ success: false }));
+    const admit = vi.fn(() => Promise.resolve({ admitted: false, retryAfterSeconds: 60 }));
+    const getByName = vi.fn(() => ({ admit }));
     const issuer = "https://example-team.cloudflareaccess.com";
     const audience = "a".repeat(32);
     const env = {
       ACCESS_TEAM_DOMAIN: issuer,
       ACCESS_POLICY_AUD: audience,
-      APP_RATE_LIMITER: { limit },
+      AUTHENTICATED_API_RATE_LIMITER: { getByName },
     };
 
     const human = await handleAppRequest(
@@ -144,17 +149,19 @@ describe("application API integration", () => {
     );
 
     expect([human.status, service.status]).toEqual([429, 429]);
-    expect(limit.mock.calls).toEqual([
-      [{ key: "access:subject:human-1" }],
-      [{ key: "access:service:automation-1" }],
+    expect(getByName.mock.calls).toEqual([
+      ["access:subject:human-1"],
+      ["access:service:automation-1"],
     ]);
+    expect(admit).toHaveBeenCalledTimes(2);
     await expect(human.json()).resolves.toMatchObject({
       error: { code: "rate-limit-exceeded" },
     });
   });
 
   it("fails closed when an authenticated API request has no identity or limiter binding", async () => {
-    const limit = vi.fn(() => Promise.resolve({ success: true }));
+    const admit = vi.fn(() => Promise.resolve({ admitted: true, retryAfterSeconds: 0 }));
+    const getByName = vi.fn(() => ({ admit }));
     const issuer = "https://example-team.cloudflareaccess.com";
     const audience = "a".repeat(32);
     const request = () =>
@@ -167,7 +174,7 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        APP_RATE_LIMITER: { limit },
+        AUTHENTICATED_API_RATE_LIMITER: { getByName },
       },
       { verifyToken: () => Promise.resolve({}) },
     );
@@ -184,8 +191,10 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
-        APP_RATE_LIMITER: {
-          limit: () => Promise.reject(new Error("limiter unavailable")),
+        AUTHENTICATED_API_RATE_LIMITER: {
+          getByName: () => ({
+            admit: () => Promise.reject(new Error("limiter unavailable")),
+          }),
         },
       },
       { verifyToken: () => Promise.resolve({ sub: "human-1" }) },
@@ -194,7 +203,7 @@ describe("application API integration", () => {
     expect(noIdentity.status).toBe(403);
     expect(noBinding.status).toBe(500);
     expect(failedLimiter.status).toBe(500);
-    expect(limit).not.toHaveBeenCalled();
+    expect(getByName).not.toHaveBeenCalled();
   });
 
   it("routes an authenticated API v1 read through the tenant-scoped D1 store", async () => {
@@ -242,7 +251,7 @@ describe("application API integration", () => {
         ACCESS_POLICY_AUD: audience,
         DEFAULT_TENANT_ID: "tenant-a",
         DB: database,
-        APP_RATE_LIMITER: allowRateLimiter(),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
         verifyToken,
@@ -311,7 +320,7 @@ describe("application API integration", () => {
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: () => statement },
         ARCHIVE: archive,
-        APP_RATE_LIMITER: allowRateLimiter(),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
         verifyToken: () =>
@@ -363,7 +372,7 @@ describe("application API integration", () => {
         NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
         REPORTING_DOMAIN: "example.invalid",
         APPLICATION_BASE_URL: "https://dashboard.example.invalid",
-        APP_RATE_LIMITER: allowRateLimiter(),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
         verifyToken: () =>
@@ -468,7 +477,7 @@ describe("application API integration", () => {
           NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
           REPORTING_DOMAIN: "example.invalid",
           APPLICATION_BASE_URL: "https://dashboard.example.invalid",
-          APP_RATE_LIMITER: allowRateLimiter(),
+          AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
         },
         {
           verifyToken: () =>
@@ -531,7 +540,7 @@ describe("application API integration", () => {
         },
         APPLICATION_BASE_URL: "https://app.example.invalid",
         WEBHOOK_SIGNING_SECRET: "",
-        APP_RATE_LIMITER: allowRateLimiter(),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
         verifyToken: () =>
@@ -554,6 +563,47 @@ describe("application API integration", () => {
     expect(captured.bindings).toEqual(["tenant-a"]);
   });
 
+  it("does not resolve report-authorization credentials for unrelated API routes", async () => {
+    const statement = {
+      bind() {
+        return statement;
+      },
+      all: () => Promise.resolve({ results: [] }),
+      first: () => Promise.resolve(null),
+      run: () => Promise.resolve({}),
+    };
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
+    const reportTokenStore = {
+      get: vi.fn(() => Promise.reject(new Error("transient secret-store failure"))),
+    };
+    const reportZoneStore = { get: vi.fn(() => Promise.resolve("transition-zone")) };
+
+    const response = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/api/v1/alerts/rules", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        DEFAULT_TENANT_ID: "tenant-a",
+        DB: { prepare: () => statement },
+        APPLICATION_BASE_URL: "https://app.example.invalid",
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
+        REPORTING_DOMAIN: "reports.example.invalid",
+        REPORT_AUTH_DNS_TOKEN_STORE: reportTokenStore,
+        REPORT_AUTH_ZONE_ID_STORE: reportZoneStore,
+      },
+      {
+        verifyToken: () => Promise.resolve({ aud: audience, iss: issuer, sub: "user-1" }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(reportTokenStore.get).not.toHaveBeenCalled();
+    expect(reportZoneStore.get).not.toHaveBeenCalled();
+  });
+
   it("rejects an application base URL path prefix through the existing API error envelope", async () => {
     const issuer = "https://example-team.cloudflareaccess.com";
     const audience = "a".repeat(32);
@@ -571,7 +621,7 @@ describe("application API integration", () => {
         EMAIL: { send: () => Promise.resolve({ messageId: "sent" }) },
         NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
         REPORTING_DOMAIN: "example.invalid",
-        APP_RATE_LIMITER: allowRateLimiter(),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
         verifyToken: () =>
@@ -619,7 +669,7 @@ describe("application API integration", () => {
         },
         INGEST_QUEUE: { send: vi.fn() },
         MAX_RAW_REPORT_BYTES: "invalid",
-        APP_RATE_LIMITER: allowRateLimiter(),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
         verifyToken: () =>
@@ -652,7 +702,7 @@ describe("application API integration", () => {
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: vi.fn() },
         REPORTING_DOMAIN: "   ",
-        APP_RATE_LIMITER: allowRateLimiter(),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
         verifyToken: () =>
@@ -679,12 +729,6 @@ describe("application API integration", () => {
     const accessAudienceStore = {
       get: vi.fn(() => Promise.resolve(audience)),
     };
-    const dnsTokenStore = {
-      get: vi.fn(() => Promise.resolve("store-dns-token")),
-    };
-    const zoneIdStore = {
-      get: vi.fn(() => Promise.resolve("store-zone-id")),
-    };
     const webhookStore = {
       get: vi.fn(() => Promise.resolve("store-webhook-secret")),
     };
@@ -706,17 +750,15 @@ describe("application API integration", () => {
         ACCESS_POLICY_AUD: "direct-value-must-not-win",
         ACCESS_TEAM_DOMAIN_STORE: accessTeamStore,
         ACCESS_POLICY_AUD_STORE: accessAudienceStore,
-        REPORT_AUTH_DNS_TOKEN: "direct-value-must-not-win",
-        REPORT_AUTH_ZONE_ID: "direct-value-must-not-win",
-        REPORT_AUTH_DNS_TOKEN_STORE: dnsTokenStore,
-        REPORT_AUTH_ZONE_ID_STORE: zoneIdStore,
         WEBHOOK_SIGNING_SECRET: "direct-value-must-not-win",
         WEBHOOK_SIGNING_SECRET_STORE: webhookStore,
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: () => statement },
         APPLICATION_BASE_URL: "https://app.example.invalid",
-        APP_RATE_LIMITER: {
-          limit: () => Promise.resolve({ success: true }),
+        AUTHENTICATED_API_RATE_LIMITER: {
+          getByName: () => ({
+            admit: () => Promise.resolve({ admitted: true, retryAfterSeconds: 0 }),
+          }),
         },
       },
       {
@@ -727,199 +769,86 @@ describe("application API integration", () => {
     expect(response.status).toBe(200);
     expect(accessTeamStore.get).toHaveBeenCalledOnce();
     expect(accessAudienceStore.get).toHaveBeenCalledOnce();
-    expect(dnsTokenStore.get).toHaveBeenCalledOnce();
-    expect(zoneIdStore.get).toHaveBeenCalledOnce();
     expect(webhookStore.get).toHaveBeenCalledOnce();
   });
 
-  it("returns a configuration error when a configured non-Access Store binding cannot be read", async () => {
-    const issuer = "https://example-team.cloudflareaccess.com";
-    const audience = "a".repeat(32);
-
-    const response = await handleAppRequest(
-      new Request("https://dashboard.example.invalid/api/v1/alerts/rules", {
-        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
-      }),
-      {
-        ACCESS_TEAM_DOMAIN: issuer,
-        ACCESS_POLICY_AUD: audience,
-        REPORT_AUTH_DNS_TOKEN: "direct-token",
-        REPORT_AUTH_ZONE_ID: "direct-zone",
-        REPORT_AUTH_DNS_TOKEN_STORE: {
-          get: () => Promise.reject(new Error("store unavailable")),
-        },
-        DEFAULT_TENANT_ID: "tenant-a",
-        DB: { prepare: vi.fn() },
-        APP_RATE_LIMITER: {
-          limit: () => Promise.resolve({ success: true }),
-        },
-      },
-      {
-        verifyToken: () => Promise.resolve({ aud: audience, iss: issuer, sub: "operator" }),
-      },
-    );
-
-    expect(response.status).toBe(500);
-    await expect(response.json()).resolves.toMatchObject({
-      status: "error",
-      error: { code: "configuration-error" },
-    });
-  });
-
-  it("retries due authorization cleanup candidates on the app schedule", async () => {
-    const candidate = cleanupCandidate({
-      recordName: "example.invalid._report._dmarc.reports.example.invalid",
-      recordValue: "v=DMARC1;",
-      policyDomain: "example.invalid",
-      reportingDomain: "reports.example.invalid",
-      now: "2026-08-19T00:00:00.000Z",
-    });
-    const due = vi.fn(() => Promise.resolve([candidate]));
-    const complete = vi.fn(() => Promise.resolve());
-    const cleanup = {
-      due,
-      hasCentralReference: vi.fn(() => Promise.resolve(false)),
-      complete,
-      retain: vi.fn(() => Promise.resolve()),
-      retry: vi.fn(() => Promise.resolve()),
-    } as unknown as DomainCleanupStore;
-    const publisher = {
-      publish: vi.fn(),
-      remove: vi.fn(() => Promise.resolve({ status: "deleted" as const })),
-    };
-
-    await handleAppScheduled(
-      {},
-      {
-        cleanup,
-        publisher,
-        now: () => new Date("2026-08-19T01:00:00.000Z"),
-      },
-    );
-
-    expect(due).toHaveBeenCalledWith("2026-08-19T01:00:00.000Z", 25);
-    expect(publisher.remove.mock.calls).toEqual([[candidate.recordName, candidate.recordValue]]);
-    expect(complete.mock.calls).toEqual([[candidate, "2026-08-19T01:00:00.000Z"]]);
-  });
-
-  it("resolves authorization secrets from Store aliases in scheduled handler context", async () => {
-    const dnsTokenStore = {
-      get: vi.fn(() => Promise.resolve("store-dns-token")),
-    };
-    const zoneIdStore = {
-      get: vi.fn(() => Promise.resolve("store-zone-id")),
-    };
-    const cleanup = {
-      due: vi.fn(() => Promise.resolve([])),
-    } as unknown as DomainCleanupStore;
+  it("delegates scheduled authorization cleanup to the closed service binding", async () => {
+    const processDue = vi.fn(() => Promise.resolve({ processed: 2, unavailable: 0 }));
 
     await expect(
-      handleAppScheduled(
-        {
-          REPORT_AUTH_DNS_TOKEN: "direct-value-must-not-win",
-          REPORT_AUTH_ZONE_ID: "direct-value-must-not-win",
-          REPORT_AUTH_DNS_TOKEN_STORE: dnsTokenStore,
-          REPORT_AUTH_ZONE_ID_STORE: zoneIdStore,
-        },
-        { cleanup },
-      ),
+      handleAppScheduled({ REPORT_AUTH_DNS: { processDue } as never }),
     ).resolves.toBeUndefined();
-    expect(dnsTokenStore.get).toHaveBeenCalledOnce();
-    expect(zoneIdStore.get).toHaveBeenCalledOnce();
+
+    expect(processDue).toHaveBeenCalledOnce();
   });
 
-  it("emits one structured event when scheduled Store configuration is malformed", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const cleanup = { due: vi.fn() } as unknown as DomainCleanupStore;
-    try {
-      await expect(
-        handleAppScheduled(
-          {
-            REPORT_AUTH_DNS_TOKEN: "valid-direct-token",
-            REPORT_AUTH_ZONE_ID: "valid-direct-zone",
-            REPORT_AUTH_DNS_TOKEN_STORE: { get: () => Promise.resolve("   ") },
-          },
-          { cleanup },
-        ),
-      ).rejects.toMatchObject({
-        secretName: "REPORT_AUTH_DNS_TOKEN",
-        secretSource: "store",
-        failure: "malformed",
-      });
-      expect(error).toHaveBeenCalledOnce();
-      expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
-        event: "access-configuration-error",
-        secretName: "REPORT_AUTH_DNS_TOKEN",
-        secretSource: "store",
-        failure: "malformed",
-      });
-    } finally {
-      error.mockRestore();
-    }
-  });
-
-  it("preserves whitespace-only direct authorization secrets as absent", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const cleanup = { due: vi.fn() } as unknown as DomainCleanupStore;
-    try {
-      await expect(
-        handleAppScheduled(
-          {
-            REPORT_AUTH_DNS_TOKEN: "   ",
-            REPORT_AUTH_ZONE_ID: "\t",
-          },
-          { cleanup },
-        ),
-      ).rejects.toThrow("Authorization cleanup schedule is not configured.");
-      expect(error).not.toHaveBeenCalled();
-    } finally {
-      error.mockRestore();
-    }
-  });
-
-  it("continues scheduled cleanup after one candidate throws", async () => {
-    const first = cleanupCandidate({
-      recordName: "first.invalid._report._dmarc.reports.example.invalid",
-      recordValue: "v=DMARC1;",
-      policyDomain: "first.invalid",
-      reportingDomain: "reports.example.invalid",
-      now: "2026-08-19T00:00:00.000Z",
-    });
-    const second = cleanupCandidate({
-      recordName: "second.invalid._report._dmarc.reports.example.invalid",
-      recordValue: "v=DMARC1;",
-      policyDomain: "second.invalid",
-      reportingDomain: "reports.example.invalid",
-      now: "2026-08-19T00:00:00.000Z",
-    });
-    const complete = vi.fn(() => Promise.resolve());
-    const cleanup = {
-      due: vi.fn(() => Promise.resolve([first, second])),
-      hasCentralReference: vi.fn(() => Promise.resolve(false)),
-      complete,
-      retain: vi.fn(() => Promise.resolve()),
-      retry: vi.fn(() => Promise.resolve()),
-    } as unknown as DomainCleanupStore;
-    const publisher = {
-      publish: vi.fn(),
-      remove: vi
-        .fn()
-        .mockRejectedValueOnce(new Error("transport exploded"))
-        .mockResolvedValueOnce({ status: "already-absent" as const }),
+  it("retains the local credential path while the new cleanup RPC is unavailable", async () => {
+    const all = vi.fn(() => Promise.reject(new Error("local cleanup query unavailable")));
+    const statement = {
+      bind() {
+        return statement;
+      },
+      first: () => Promise.resolve(null),
+      all,
+      run: () => Promise.resolve({}),
     };
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const remoteProcessDue = vi.fn(() => Promise.resolve({ processed: 1, unavailable: 1 }));
 
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      await expect(handleAppScheduled({}, { cleanup, publisher })).resolves.toBeUndefined();
+      await expect(
+        handleAppScheduled({
+          DB: { prepare: () => statement },
+          DEFAULT_TENANT_ID: "tenant-a",
+          REPORTING_DOMAIN: "reports.example.invalid",
+          REPORT_AUTH_DNS_TOKEN: "transition-token",
+          REPORT_AUTH_ZONE_ID: "transition-zone",
+          REPORT_AUTH_DNS: {
+            reconcile: () => Promise.resolve({ status: "unavailable" }),
+            processDue: remoteProcessDue,
+          },
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(remoteProcessDue).toHaveBeenCalledOnce();
+      expect(all).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
+        event: "authorization-cleanup-unavailable",
+        processed: 1,
+        unavailable: 1,
+      });
     } finally {
       error.mockRestore();
     }
+  });
 
-    expect(publisher.remove.mock.calls).toEqual([
-      [first.recordName, first.recordValue],
-      [second.recordName, second.recordValue],
-    ]);
-    expect(complete).toHaveBeenCalledWith(second, expect.any(String));
+  it("fails scheduled authorization cleanup closed without its service binding", async () => {
+    await expect(handleAppScheduled({})).rejects.toThrow(
+      "Authorization cleanup schedule is not configured.",
+    );
+  });
+
+  it("emits a value-free event when the closed service reports unavailable cleanup", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(
+        handleAppScheduled(
+          {},
+          {
+            authorizationDns: {
+              processDue: () => Promise.resolve({ processed: 2, unavailable: 1 }),
+            },
+          },
+        ),
+      ).resolves.toBeUndefined();
+      expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
+        event: "authorization-cleanup-unavailable",
+        processed: 2,
+        unavailable: 1,
+      });
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

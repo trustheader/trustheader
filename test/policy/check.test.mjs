@@ -1,7 +1,8 @@
 /* global process */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -21,6 +22,40 @@ function createFixture(options = {}) {
     options.resolverSource ?? "export {};\n",
   );
   writeFileSync(path.join(root, "src/example.ts"), options.source ?? "export {};\n");
+  mkdirSync(path.join(root, "docs/data-sources"), { recursive: true });
+  const reviewedSource = options.source ?? "export {};\n";
+  const metadata = {
+    status: "active",
+    sourceUrls: ["https://example.invalid/data"],
+    checkedAt: "2026-08-20",
+    licence: { spdx: "CC0-1.0", evidenceUrl: "https://example.invalid/licence" },
+    acquisitionMode: "source-embedded",
+    redistribution: { verdict: "permitted", evidence: "Fixture grant." },
+    consumers: ["src/example.ts"],
+  };
+  writeFileSync(
+    path.join(root, "docs/data-sources/inventory.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      excludedScopes: ["e2e", "report-inbox", "test"],
+      entries: [
+        {
+          id: "fixture-data",
+          name: "Fixture data",
+          ...metadata,
+          reviewedMetadataSha256: createHash("sha256")
+            .update(JSON.stringify(metadata))
+            .digest("hex"),
+          reviewedInputs: [
+            {
+              path: "src/example.ts",
+              sha256: createHash("sha256").update(reviewedSource).digest("hex"),
+            },
+          ],
+        },
+      ],
+    }),
+  );
   writeFileSync(
     path.join(root, "migrations/0001_initial.sql"),
     options.migration ??
@@ -53,7 +88,7 @@ function createFixture(options = {}) {
   writeFileSync(
     path.join(root, "wrangler.jsonc"),
     JSON.stringify({
-      env: { ingest: worker, processor: worker, app, public: worker },
+      env: { ingest: worker, processor: worker, report_auth_dns: worker, app, public: worker },
     }),
   );
   return root;

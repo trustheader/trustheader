@@ -509,6 +509,37 @@ body {
   color: #fff;
   background: color-mix(in oklab, var(--color-ember) 85%, black);
 }
+.explanation {
+  max-width: 42rem;
+  color: var(--color-ink-light);
+}
+.explanation > summary {
+  width: fit-content;
+  color: var(--color-accent);
+  cursor: pointer;
+  font-weight: var(--weight-semibold);
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+.explanation > summary:hover {
+  color: var(--color-accent-hover);
+}
+.explanation > summary:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.explanation-content {
+  margin-top: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--color-border-hover);
+  background: var(--color-canvas-deep);
+}
+.explanation-content > :first-child {
+  margin-top: 0;
+}
+.explanation-content > :last-child {
+  margin-bottom: 0;
+}
 .stat-card {
   display: grid;
   gap: var(--space-2);
@@ -961,7 +992,7 @@ body {
 }
 .domain-list .domain-list-row {
   display: grid;
-  grid-template-columns: minmax(10rem, 1fr) minmax(12rem, auto) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto;
   gap: var(--space-3);
   margin: 0;
   padding: 0.875rem 1.25rem;
@@ -1011,7 +1042,7 @@ body {
   min-width: 0;
 }
 .domain-list-health .domain-health {
-  max-width: 16rem;
+  max-width: none;
 }
 .domain-list-actions {
   justify-content: flex-end;
@@ -1471,6 +1502,12 @@ body {
 }
 
 @media (max-width: 63.999rem) {
+  .domain-list .domain-list-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .domain-list-actions {
+    justify-content: flex-start;
+  }
   .app-sidebar {
     visibility: hidden;
     pointer-events: none;

@@ -18,6 +18,10 @@ import {
   type MimeParseResult,
   unwrapPayload,
 } from "../ingest/decode";
+import {
+  type EmailRoutingActivitySource,
+  resolveEmailRoutingActivityAuthentication,
+} from "../ingest/email-routing-activity";
 import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
 import { MalformedInput } from "../shared/errors";
 import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
@@ -58,6 +62,7 @@ export interface ArchivedReportProcessorOptions {
   readonly maxDecompressedBytes: number;
   readonly maxRawBytes?: number;
   readonly enrichSource?: (source: ObservedSource) => Promise<void>;
+  readonly authenticationActivitySource?: EmailRoutingActivitySource;
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
   readonly telemetry?: ArchivedReportProcessorTelemetry;
@@ -86,7 +91,10 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
       const sourceIps = new Set<string>();
       let authenticationEvidence: Promise<TrustedAuthenticationEvidence> | null = null;
       const resolveAuthenticationEvidence = (): Promise<TrustedAuthenticationEvidence> => {
-        authenticationEvidence ??= resolveMessageAuthenticationEvidence(message);
+        authenticationEvidence ??= resolveMessageAuthenticationEvidence(
+          message,
+          options.authenticationActivitySource,
+        );
         return authenticationEvidence;
       };
       const archived = await options.archive.get(message.r2Key);
@@ -564,18 +572,23 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
 
 function resolveMessageAuthenticationEvidence(
   message: IngestMessage,
+  activitySource?: EmailRoutingActivitySource,
 ): Promise<TrustedAuthenticationEvidence> {
   if (message.ingestOrigin === "operator-upload") {
     return Promise.resolve(createOperatorUploadAuthenticationEvidence(message.receivedAt));
   }
-  return Promise.resolve(
-    createEmailRoutingReceiptAuthenticationEvidence({
-      envelopeFrom: message.envelopeFrom,
-      envelopeTo: message.envelopeTo,
-      messageId: message.messageId,
-      receivedAt: message.receivedAt,
-    }),
-  );
+  const envelope = {
+    envelopeFrom: message.envelopeFrom,
+    envelopeTo: message.envelopeTo,
+    messageId: message.messageId,
+    receivedAt: message.receivedAt,
+  };
+  if (activitySource !== undefined) {
+    return resolveEmailRoutingActivityAuthentication(activitySource, envelope).then(
+      ({ evidence }) => evidence,
+    );
+  }
+  return Promise.resolve(createEmailRoutingReceiptAuthenticationEvidence(envelope));
 }
 
 async function safeTelemetry(operation: () => Promise<void> | undefined): Promise<void> {

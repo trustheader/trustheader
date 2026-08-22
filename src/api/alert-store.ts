@@ -487,6 +487,7 @@ function publicChannelFromRow(row: Record<string, unknown>, tenantId: string): A
     kind: channel.kind,
     enabled: row.enabled === 1,
     targetPreview: targetPreview(channel.kind, channel.target),
+    ...(channel.kind === "email" ? { target: channel.target } : {}),
     createdAt: row.created_at,
     lastAttemptAt: row.last_attempt_at,
     lastOutcome: row.last_outcome,

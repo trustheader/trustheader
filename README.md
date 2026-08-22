@@ -272,7 +272,7 @@ npm test
 npm run deploy:dry-run
 ```
 
-The dry-run command validates all four Worker entrypoints against the pinned
+The dry-run command validates all five Worker entrypoints against the pinned
 root configuration. A successful bundle does not prove that an external SMTP
 prober is configured or that live DNS, mail routing and access policy are
 correctly provisioned. It also does not make the unfinished assessment, browser

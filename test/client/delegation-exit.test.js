@@ -1,14 +1,14 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-
-import { createDelegationExitBundle } from "../../src/onboarding/delegation-exit.ts";
 import {
+  DelegationExitGuidance,
   DelegationExitPage,
   downloadDelegationExitBundle,
   isDelegationExitBundle,
   serializeDelegationExitBundle,
 } from "../../src/client/delegation-exit.jsx";
+import { createDelegationExitBundle } from "../../src/onboarding/delegation-exit.ts";
 
 const bundle = createDelegationExitBundle({
   domain: "customer.example.invalid",
@@ -32,6 +32,17 @@ const bundle = createDelegationExitBundle({
 });
 
 describe("delegation exit authenticated surface", () => {
+  it("explains each exported record and the consequence of downloading the bundle", () => {
+    const markup = renderToStaticMarkup(createElement(DelegationExitGuidance));
+
+    expect(markup).toContain("What the exported records protect");
+    expect(markup).toContain("tells receiving mail systems how to handle messages");
+    expect(markup).toContain("requires encrypted delivery to the mail servers named by the domain");
+    expect(markup).toContain("requests reports when encrypted delivery fails");
+    expect(markup).toContain("Downloading only saves a local copy");
+    expect(markup).toContain('aria-controls="delegation-exit-guidance-content"');
+  });
+
   it("makes the complete exit path and no-cooperation promise discoverable", () => {
     const markup = renderToStaticMarkup(createElement(DelegationExitPage, { bundle }));
 

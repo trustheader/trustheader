@@ -1,8 +1,23 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import react from "@vitejs/plugin-react";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
+const configDirectory = path.dirname(fileURLToPath(import.meta.url));
+
 export default defineConfig(({ mode }) => ({
+  resolve:
+    mode === "test"
+      ? {
+          alias: {
+            "cloudflare:workers": path.resolve(
+              configDirectory,
+              "test/support/cloudflare-workers.js",
+            ),
+          },
+        }
+      : undefined,
   build: {
     // The echarts vendor chunk is ~520 kB raw / ~176 kB gzipped and is loaded
     // only by chart-bearing routes; the entry chunk is ~200 kB. That vendor

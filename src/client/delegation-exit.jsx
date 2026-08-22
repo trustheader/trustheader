@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { Download } from "lucide-react";
+import { useState } from "react";
 
-import { Button, ErrorState, Panel, StatusPill } from "./design-system.jsx";
+import { Button, ErrorState, Explanation, Panel, StatusPill } from "./design-system.jsx";
 
 const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 
@@ -35,6 +35,23 @@ const requiredProcedureActions = [
 ];
 const changeHistoryKinds = ["dmarc", "mta-sts-policy", "tls-rpt"];
 const changeHistoryActions = ["published", "updated", "withdrawn"];
+
+export function DelegationExitGuidance() {
+  return (
+    <Explanation id="delegation-exit-guidance" summary="What the exported records protect">
+      <p>
+        The DMARC record tells receiving mail systems how to handle messages that cannot be
+        authenticated as belonging to the domain. MTA-STS requires encrypted delivery to the mail
+        servers named by the domain. The TLS-RPT record requests reports when encrypted delivery
+        fails.
+      </p>
+      <p>
+        Downloading only saves a local copy of the records, policy, history, and ordered procedure.
+        It does not publish DNS, move the policy endpoint, or remove the existing delegation.
+      </p>
+    </Explanation>
+  );
+}
 
 /**
  * Keep the export lossless: the producer owns the bundle shape and this
@@ -214,6 +231,8 @@ export function DelegationExitPage({ bundle = null, onDownload = downloadDelegat
           Download exit bundle
         </Button>
       </header>
+
+      <DelegationExitGuidance />
 
       <p
         id="delegation-exit-download-status"

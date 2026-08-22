@@ -1,27 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import AssessmentSurface from "../features/assessments/assessment-surface.jsx";
-import { defaultFetch } from "../shared/fetcher.ts";
-import ReportsPage from "./reports.jsx";
+import { resolveSenderOnboarding } from "../features/sources/onboarding";
 import SourceDrilldown from "../features/sources/source-drilldown.jsx";
 import SourceInventory from "../features/sources/source-inventory.jsx";
-import { resolveSenderOnboarding } from "../features/sources/onboarding";
 import { TlsRptAnalyticsView } from "../features/tls/analytics-view";
+import { defaultFetch } from "../shared/fetcher.ts";
 import {
   Button,
   EmptyState,
   ErrorState,
+  Explanation,
   LoadingState,
   Panel,
   StatusPill,
 } from "./design-system.jsx";
-import { updateSenderOnboarding, updateSourceDecision, updateSourceDecisions } from "./sources.jsx";
+import ReportsPage from "./reports.jsx";
+import {
+  SourceClassificationGuidance,
+  updateSenderOnboarding,
+  updateSourceDecision,
+  updateSourceDecisions,
+} from "./sources.jsx";
 
 export function ReportSurfacePage({ search = "" }) {
   const policyDomain = parameter(search, "policyDomain");
   const filters = reportFilters(search, policyDomain);
   const path = policyDomain === null ? null : reportSurfacePath(filters);
   const state = useSurface(path);
+  const domains = useSurface("/api/v1/domains");
   const [importOutcomes, setImportOutcomes] = useState([]);
   const [importBusy, setImportBusy] = useState(false);
   const importBusyRef = useRef(false);
@@ -119,25 +126,48 @@ export function ReportSurfacePage({ search = "" }) {
       setReprocessingReportId(null);
     }
   }, []);
-  if (policyDomain === null) return <DomainSelection surface="reports" />;
-  if (state.status !== "ready") return <SurfaceState state={state} />;
+  if (policyDomain === null) {
+    return <DomainSelection surface="Reports" path="/reports" state={domains} />;
+  }
+  if (state.status !== "ready") {
+    return (
+      <>
+        <DomainSelection
+          surface="Reports"
+          path="/reports"
+          policyDomain={policyDomain}
+          state={domains}
+        />
+        <SurfaceState state={state} />
+      </>
+    );
+  }
   return (
-    <ReportsPage
-      policyDomain={policyDomain}
-      filters={filters}
-      reports={state.data.reports}
-      failureReports={state.data.failureReports}
-      failureReportPrivacy={state.data.failureReportPrivacy}
-      triageItems={state.data.triageItems}
-      sourceVolume={state.data.sourceVolume}
-      alignment={state.data.alignment}
-      importOutcomes={importOutcomes.filter((entry) => entry.policyDomain === policyDomain)}
-      importBusy={importBusy}
-      onImportFiles={importFiles}
-      onReprocess={reprocessReport}
-      reprocessingReportId={reprocessingReportId}
-      reprocessResults={reprocessResults}
-    />
+    <>
+      <DomainSelection
+        surface="Reports"
+        path="/reports"
+        policyDomain={policyDomain}
+        state={domains}
+      />
+      <ReportSurfaceGuidance />
+      <ReportsPage
+        policyDomain={policyDomain}
+        filters={filters}
+        reports={state.data.reports}
+        failureReports={state.data.failureReports}
+        failureReportPrivacy={state.data.failureReportPrivacy}
+        triageItems={state.data.triageItems}
+        sourceVolume={state.data.sourceVolume}
+        alignment={state.data.alignment}
+        importOutcomes={importOutcomes.filter((entry) => entry.policyDomain === policyDomain)}
+        importBusy={importBusy}
+        onImportFiles={importFiles}
+        onReprocess={reprocessReport}
+        reprocessingReportId={reprocessingReportId}
+        reprocessResults={reprocessResults}
+      />
+    </>
   );
 }
 
@@ -256,18 +286,66 @@ export function AssessmentSurfacePage({ search = "" }) {
       ? null
       : `/api/v1/assessment-surface?policyDomain=${encodeURIComponent(policyDomain)}&rangeDays=${rangeDays}${selectedRun === null ? "" : `&runId=${encodeURIComponent(selectedRun)}`}`;
   const state = useSurface(path);
-  if (policyDomain === null) return <DomainSelection surface="assessments" />;
-  if (state.status !== "ready") return <SurfaceState state={state} />;
+  const domains = useSurface("/api/v1/domains");
+  if (policyDomain === null) {
+    return <DomainSelection surface="Assessments" path="/assessments" state={domains} />;
+  }
+  if (state.status !== "ready") {
+    return (
+      <>
+        <DomainSelection
+          surface="Assessments"
+          path="/assessments"
+          policyDomain={policyDomain}
+          state={domains}
+        />
+        <SurfaceState state={state} />
+      </>
+    );
+  }
   return (
-    <div data-screen="assessments">
-      <AssessmentSurface
-        history={state.data.history}
-        detail={state.data.detail}
-        selectorHealth={state.data.selectorHealth}
-        complianceTrend={state.data.complianceTrend}
-        onRangeChange={setRangeDays}
+    <>
+      <DomainSelection
+        surface="Assessments"
+        path="/assessments"
+        policyDomain={policyDomain}
+        state={domains}
       />
-    </div>
+      <AssessmentSurfaceGuidance />
+      <div data-screen="assessments">
+        <AssessmentSurface
+          history={state.data.history}
+          detail={state.data.detail}
+          selectorHealth={state.data.selectorHealth}
+          complianceTrend={state.data.complianceTrend}
+          onRangeChange={setRangeDays}
+        />
+      </div>
+    </>
+  );
+}
+
+export function ReportSurfaceGuidance() {
+  return (
+    <Explanation id="reports-guidance" summary="How to use report evidence">
+      <p>
+        Reports show what receiving systems observed for the selected domain. Use ingested reports
+        to inspect individual evidence, then use alignment and volume to find sending sources that
+        need attention. Import report files only when they belong to the selected domain.
+      </p>
+    </Explanation>
+  );
+}
+
+export function AssessmentSurfaceGuidance() {
+  return (
+    <Explanation id="assessments-guidance" summary="How to use an assessment">
+      <p>
+        An assessment records the domain posture observed at one point in time. Review checks that
+        need action, apply the recommended record changes deliberately, then run verification again
+        to capture new evidence. A check that could not run is unavailable, not a pass.
+      </p>
+    </Explanation>
   );
 }
 
@@ -374,6 +452,17 @@ export function SourceInventoryPage() {
   return (
     <div data-screen="sources" onClick={openSourceInPage}>
       <SourceMutationFeedback outcome={bulkState.outcome} message={bulkState.message} />
+      <SourceInventory
+        sources={state.data.sources}
+        truncated={state.data.truncated}
+        selectedAsn={selectedAsn}
+        onAsnChange={setSelectedAsn}
+        selectedSourceIps={selectedSourceIps}
+        onSelectionChange={updateSelection}
+        onBulkDecision={selectedSourceIps.length === 0 ? undefined : applyBulkDecision}
+        busy={bulkState.busy}
+      />
+      <SourceClassificationGuidance />
       {onboardingState.status === "ready" ? (
         <SenderOnboardingQueue
           entries={onboardingEntries}
@@ -388,16 +477,6 @@ export function SourceInventoryPage() {
           <SurfaceState state={onboardingState} />
         </section>
       )}
-      <SourceInventory
-        sources={state.data.sources}
-        truncated={state.data.truncated}
-        selectedAsn={selectedAsn}
-        onAsnChange={setSelectedAsn}
-        selectedSourceIps={selectedSourceIps}
-        onSelectionChange={updateSelection}
-        onBulkDecision={selectedSourceIps.length === 0 ? undefined : applyBulkDecision}
-        busy={bulkState.busy}
-      />
       {state.data.sources.length === 0 ? null : selectedSourceIp === null ? (
         <Panel className="source-selection-prompt">
           <p className="eyebrow">Source drilldown</p>
@@ -772,7 +851,10 @@ export function TlsSurfacePage({ search = "" }) {
       ? null
       : `/api/v1/tls?policyDomain=${encodeURIComponent(policyDomain)}&rangeDays=${rangeDays}`;
   const state = useSurface(path);
-  if (policyDomain === null) return <DomainSelection surface="TLS reporting" />;
+  const domains = useSurface("/api/v1/domains");
+  if (policyDomain === null) {
+    return <DomainSelection surface="TLS reporting" path="/tls" state={domains} />;
+  }
   if (state.status !== "ready") return <SurfaceState state={state} />;
   return (
     <div data-feature="tls-surface" data-screen="tls">
@@ -839,21 +921,80 @@ function SurfaceError({ detail }) {
   return <ErrorState title="This view could not be loaded">{detail}</ErrorState>;
 }
 
-function DomainSelection({ surface }) {
+export function DomainSelection({ surface, path, policyDomain = null, state }) {
+  if (state.status === "error") return <SurfaceError detail={state.detail} />;
+  if (state.status !== "ready") {
+    return <LoadingState count={1} label="Loading monitored domains" />;
+  }
+  if (!isDomainList(state.data?.domains)) {
+    return <SurfaceError detail="The monitored domains response was invalid." />;
+  }
+  if (state.data.domains.length === 0) {
+    return (
+      <EmptyState
+        title="No monitored domains yet"
+        action={
+          <Button as="a" href="/domains/new">
+            Add a domain
+          </Button>
+        }
+      >
+        <p>Add a monitored domain before viewing {surface.toLowerCase()}.</p>
+      </EmptyState>
+    );
+  }
   return (
-    <EmptyState
-      title="Choose a policy domain"
-      action={
-        <Button as="a" href="/domains">
-          Review monitored domains
-        </Button>
-      }
-    >
-      <p>
-        Open this {surface} view from a monitored domain to keep every result tenant-scoped and
-        explicit.
-      </p>
-    </EmptyState>
+    <DomainPicker
+      surface={surface}
+      path={path}
+      policyDomain={policyDomain}
+      domains={state.data.domains}
+    />
+  );
+}
+
+export function DomainPicker({ surface, path, policyDomain = null, domains }) {
+  return (
+    <Panel aria-label={`Choose a policy domain for ${surface}`}>
+      <div className="panel-heading-row">
+        <div>
+          <p className="eyebrow">Policy domain</p>
+          <h2>Choose a monitored domain</h2>
+          <p>Only domains available to your authenticated tenant are listed here.</p>
+        </div>
+      </div>
+      <ul>
+        {domains.map(({ domain }) => (
+          <li key={domain}>
+            <Button
+              as="a"
+              aria-current={domain === policyDomain ? "page" : undefined}
+              href={policyDomainHref(path, domain)}
+              intent={domain === policyDomain ? "primary" : "secondary"}
+            >
+              {domain}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+export function policyDomainHref(path, domain) {
+  return `${path}?policyDomain=${encodeURIComponent(domain)}`;
+}
+
+function isDomainList(value) {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (domain) =>
+        domain !== null &&
+        typeof domain === "object" &&
+        typeof domain.domain === "string" &&
+        domain.domain.trim() !== "",
+    )
   );
 }
 

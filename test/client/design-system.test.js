@@ -1,28 +1,92 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { Chart } from "../../src/client/chart.jsx";
+import { buildComplianceTrendOption } from "../../src/client/compliance-trend.jsx";
 import {
   Button,
   EmptyState,
   ErrorState,
+  Explanation,
+  nextTabIndex,
   Panel,
   Select,
   Skeleton,
   StatCard,
   StatusPill,
   Stepper,
-  Tabs,
   TabPanel,
+  Tabs,
   TextField,
   Toggle,
-  nextTabIndex,
 } from "../../src/client/design-system.jsx";
-import { Chart } from "../../src/client/chart.jsx";
-import { buildComplianceTrendOption } from "../../src/client/compliance-trend.jsx";
 import { readThemePreference, writeThemePreference } from "../../src/client/theme-preference.js";
 
+const foundationStyles = readFileSync(
+  new URL("../../src/client/foundation.css", import.meta.url),
+  "utf8",
+);
+
 describe("TrustHeader design system", () => {
+  it("renders a point-of-use explanation as a named native disclosure", () => {
+    let markup = "";
+
+    expect(() => {
+      markup = renderToStaticMarkup(
+        createElement(
+          Explanation,
+          { id: "alignment-help", summary: "What alignment means" },
+          "For this domain, alignment shows whether authenticated mail uses its visible From domain.",
+        ),
+      );
+    }).not.toThrow();
+
+    expect(markup).toContain('<details class="explanation" id="alignment-help">');
+    expect(markup).toContain(
+      '<summary id="alignment-help-summary" aria-controls="alignment-help-content">',
+    );
+    expect(markup).toContain("What alignment means");
+    expect(markup).toContain('<div class="explanation-content" id="alignment-help-content">');
+    expect(markup).toContain("For this domain, alignment shows");
+    expect(markup).not.toContain('tabindex="-1"');
+    expect(markup).not.toContain("title=");
+  });
+
+  it("generates distinct relationships for multiple explanations", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement(
+          Explanation,
+          { summary: "What passing means" },
+          "This domain's authenticated mail aligned.",
+        ),
+        createElement(
+          Explanation,
+          { summary: "What skipped means" },
+          "This domain could not be checked, so this result is not scored.",
+        ),
+      ),
+    );
+
+    const controlledIds = [...markup.matchAll(/aria-controls="([^"]+)"/g)].map((match) => match[1]);
+
+    expect(controlledIds).toHaveLength(2);
+    expect(new Set(controlledIds).size).toBe(2);
+    for (const controlledId of controlledIds) {
+      expect(markup).toContain(`id="${controlledId}"`);
+    }
+  });
+
+  it("keeps keyboard focus visible through the active theme token", () => {
+    expect(foundationStyles).toMatch(
+      /\.explanation > summary:focus-visible\s*{[^}]*outline: 3px solid var\(--focus\)/s,
+    );
+  });
+
   it("renders the component variants used by the product surfaces", () => {
     const markup = renderToStaticMarkup(
       createElement(

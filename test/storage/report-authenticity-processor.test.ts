@@ -1,10 +1,65 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { EmailRoutingActivitySource } from "../../src/ingest/email-routing-activity";
 import { createArchivedReportProcessor } from "../../src/storage/report-processor";
 import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
 import type { TriageDatabase } from "../../src/storage/triage";
 
 describe("report authenticity processor integration", () => {
+  it("admits analytics only after one exact platform activity explicitly passes", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    const analyticsPoints: unknown[] = [];
+    const processor = processorWithActivity(batch, sourceWithVerdict("pass"), {
+      writeDataPoint(point): void {
+        analyticsPoints.push(point);
+      },
+    });
+
+    await processor.process(message(), 1);
+
+    const commands = batch.mock.calls[0]?.[0] ?? [];
+    const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report ("));
+    expect(reportInsert?.params.slice(-7)).toEqual([
+      "email-routing-activity",
+      "2026-08-20T00:00:30.000Z",
+      "activity-report-1",
+      80,
+      0,
+      0,
+      "include",
+    ]);
+    expect(analyticsPoints).toHaveLength(1);
+  });
+
+  it("retains exact platform failure evidence but excludes it from analytics", async () => {
+    const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    const analyticsPoints: unknown[] = [];
+    const processor = processorWithActivity(batch, sourceWithVerdict("fail"), {
+      writeDataPoint(point): void {
+        analyticsPoints.push(point);
+      },
+    });
+
+    await processor.process(message(), 1);
+
+    const commands = batch.mock.calls[0]?.[0] ?? [];
+    const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report ("));
+    expect(reportInsert?.params.slice(-7)).toEqual([
+      "email-routing-activity",
+      "2026-08-20T00:00:30.000Z",
+      "activity-report-1",
+      40,
+      1,
+      1,
+      "exclude",
+    ]);
+    expect(analyticsPoints).toEqual([]);
+  });
+
   it("excludes a forged matching MAIL FROM without a unique platform activity match", async () => {
     const batch = vi.fn<(commands: readonly SqlCommand[]) => Promise<void>>(() =>
       Promise.resolve(),
@@ -305,6 +360,39 @@ function processorWithoutActivity(
     maxDecompressedBytes: 1024 * 1024,
     now: () => new Date("2026-08-20T00:01:00.000Z"),
   });
+}
+
+function processorWithActivity(
+  batch: (commands: readonly SqlCommand[]) => Promise<void>,
+  authenticationActivitySource: EmailRoutingActivitySource,
+  analytics: { writeDataPoint(point: unknown): void },
+) {
+  return createArchivedReportProcessor({
+    archive: archiveWith(aggregateXml()),
+    reports: reportDatabase(batch),
+    triage: triageDatabase(),
+    analytics,
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+    authenticationActivitySource,
+    now: () => new Date("2026-08-20T00:01:00.000Z"),
+  });
+}
+
+function sourceWithVerdict(authenticationVerdict: "pass" | "fail"): EmailRoutingActivitySource {
+  return {
+    lookup: () =>
+      Promise.resolve([
+        {
+          eventId: "activity-report-1",
+          envelopeFrom: message().envelopeFrom,
+          envelopeTo: message().envelopeTo,
+          messageId: message().messageId,
+          observedAt: "2026-08-20T00:00:30.000Z",
+          authenticationVerdict,
+        },
+      ]),
+  };
 }
 
 function reportDatabase(batch: (commands: readonly SqlCommand[]) => Promise<void>): ReportDatabase {

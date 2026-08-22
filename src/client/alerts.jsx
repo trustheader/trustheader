@@ -60,6 +60,18 @@ export function buildRulePatch(draft) {
   };
 }
 
+/**
+ * Channel targets are credentials for webhook and chat integrations. The only
+ * target that may be shown in full is an email destination explicitly returned
+ * for the authenticated tenant that configured it.
+ */
+export function channelTargetLabel(channel) {
+  if (channel.kind === "email" && typeof channel.target === "string") {
+    return channel.target;
+  }
+  return channel.targetPreview;
+}
+
 export async function alertApiRequest(path, options = {}, request = defaultFetch) {
   const response = await request(path, {
     headers: {
@@ -245,7 +257,7 @@ export function AlertsDashboard({
                 <div>
                   <h2>{channel.channelId}</h2>
                   <p>
-                    {channel.kind} · <code>{channel.targetPreview}</code>
+                    {channel.kind} · <code>{channelTargetLabel(channel)}</code>
                   </p>
                 </div>
                 {channel.lastOutcome ? (

@@ -82,6 +82,15 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("Platform");
   });
 
+  it("does not present an unavailable global search control", () => {
+    const markup = renderToStaticMarkup(createElement(AppShell, { pathname: "/" }));
+
+    expect(markup).not.toContain('class="search-trigger"');
+    expect(markup).not.toContain("Search is not available yet");
+    expect(markup).not.toContain("Search…");
+    expect(markup).not.toContain("⌘K");
+  });
+
   it("wraps keyboard focus within the narrow navigation drawer", () => {
     const first = { focus: () => undefined };
     const middle = { focus: () => undefined };
