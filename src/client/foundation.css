@@ -992,7 +992,10 @@ body {
 }
 .domain-list .domain-list-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto;
+  /* The name track keeps a floor. With minmax(0, 1fr) the per-row actions grew
+     wide enough to consume the row, collapsing the track to zero and painting
+     the domain name over the health column. */
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 14rem) auto;
   gap: var(--space-3);
   margin: 0;
   padding: 0.875rem 1.25rem;
