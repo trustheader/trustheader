@@ -19,6 +19,8 @@ const DATA_EXTENSIONS = new Set([".csv", ".dat", ".geojson", ".json", ".mmdb", "
 const SHA256 = /^[a-f0-9]{64}$/u;
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx"]);
 const DATASET_IDENTIFIER = /(?:catalog(?:ue)?|dataset|facts?|ranges?|reference|registry|seeds?)/iu;
+const EXPLICIT_DATASET_IDENTIFIER = /^(?:catalogue|dataset|ranges|referenceData|registry|seeds)$/iu;
+const EMBEDDED_DATASET_LITERAL_FLOOR = 12;
 
 async function exists(candidate) {
   try {
@@ -100,7 +102,12 @@ function containsEmbeddedDatasetCandidate(sourceText, fileName) {
   function visit(node) {
     if (found) return;
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      if (DATASET_IDENTIFIER.test(node.name.text) && literalLeafCount(node.initializer) > 0) {
+      const leafCount = literalLeafCount(node.initializer);
+      if (
+        DATASET_IDENTIFIER.test(node.name.text) &&
+        (leafCount >= EMBEDDED_DATASET_LITERAL_FLOOR ||
+          (leafCount > 0 && EXPLICIT_DATASET_IDENTIFIER.test(node.name.text)))
+      ) {
         found = true;
         return;
       }
