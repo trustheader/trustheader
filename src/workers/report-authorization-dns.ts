@@ -28,14 +28,20 @@ interface ReportAuthorizationDnsProps {
 }
 
 /**
- * Credential-bearing RPC entrypoint. It intentionally has no fetch handler:
- * only Workers with the service binding can invoke this closed capability.
- * The binding's static props fix the tenant; callers cannot select one.
+ * Credential-bearing RPC entrypoint. Cloudflare requires a handler to
+ * register a default RPC entrypoint, so fetch fails closed with 404. The
+ * Worker has no route, workers.dev address or preview URL; only Workers with
+ * the service binding can invoke the useful capability. The binding's static
+ * props fix the tenant; callers cannot select one.
  */
 export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
   ReportAuthorizationDnsEnvironment,
   ReportAuthorizationDnsProps
 > {
+  async fetch(_request: Request): Promise<Response> {
+    return new Response(null, { status: 404 });
+  }
+
   async reconcile(policyDomain: string): Promise<ReportAuthorizationDnsResult> {
     try {
       const service = await serviceFor(this.env, this.ctx.props);
