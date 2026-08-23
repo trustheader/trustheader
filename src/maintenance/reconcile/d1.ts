@@ -31,6 +31,8 @@ export interface D1RetainedReconciliationStore {
     targetType: "dmarc-failure" | "tlsrpt" | null,
     screenedAt: string,
   ): Promise<void>;
+  /** Resolve only already-screened stale rows backed by exact tenant-local production evidence. */
+  repairScreenedFailureEvidence(limit: number, repairedAt: string): Promise<number>;
 }
 
 export function createD1RetainedReconciliationStore(
@@ -222,6 +224,83 @@ export function createD1RetainedReconciliationStore(
     ownership,
     receipts,
     screening,
+    async repairScreenedFailureEvidence(limit, repairedAt) {
+      const result = await database
+        .prepare(
+          `WITH eligible_payload AS (
+             SELECT stale.tenant_id, stale.r2_key
+             FROM ingest_triage AS stale
+             WHERE stale.kind = 'unknown'
+               AND stale.error_code = 'unclassified-payload'
+               AND stale.reprocess_status != 'resolved'
+               AND stale.resolved_at IS NULL
+               AND stale.reconciliation_screened_at IS NOT NULL
+               AND stale.reconciliation_target_type IS NULL
+               AND EXISTS (
+                 SELECT 1
+                 FROM ingest_receipt_event AS receipt
+                 WHERE receipt.tenant_id = stale.tenant_id
+                   AND receipt.r2_key = stale.r2_key
+               )
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM failure_report_purge_tombstone AS purge
+                 WHERE purge.tenant_id = stale.tenant_id
+                   AND purge.r2_key = stale.r2_key
+               )
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM ingest_triage AS classified
+                 WHERE classified.tenant_id = stale.tenant_id
+                   AND classified.r2_key = stale.r2_key
+                   AND classified.reconciliation_target_type IS NOT NULL
+               )
+               AND EXISTS (
+                 SELECT 1
+                 FROM ingest_triage AS evidence
+                 WHERE evidence.tenant_id = stale.tenant_id
+                   AND evidence.r2_key = stale.r2_key
+                   AND evidence.detected_report_type = 'dmarc-failure'
+                   AND julianday(evidence.first_seen_at) <= julianday(stale.reconciliation_screened_at)
+                   AND (
+                     (
+                       evidence.kind = 'unmonitored'
+                       AND evidence.error_code = 'unmonitored-domain'
+                       AND evidence.reprocess_status != 'resolved'
+                       AND evidence.resolved_at IS NULL
+                     ) OR (
+                       evidence.kind = 'duplicate'
+                       AND evidence.error_code = 'duplicate-report'
+                       AND evidence.reprocess_status = 'resolved'
+                       AND evidence.resolved_at IS NOT NULL
+                     )
+                   )
+               )
+             GROUP BY stale.tenant_id, stale.r2_key
+             ORDER BY MIN(stale.id)
+             LIMIT ?
+           )
+           UPDATE ingest_triage AS stale
+           SET reconciliation_target_type = 'dmarc-failure',
+               reprocess_status = 'resolved',
+               resolved_at = COALESCE(resolved_at, ?)
+           WHERE stale.kind = 'unknown'
+             AND stale.error_code = 'unclassified-payload'
+             AND stale.reprocess_status != 'resolved'
+             AND stale.resolved_at IS NULL
+             AND stale.reconciliation_screened_at IS NOT NULL
+             AND stale.reconciliation_target_type IS NULL
+             AND EXISTS (
+               SELECT 1
+               FROM eligible_payload AS eligible
+               WHERE eligible.tenant_id = stale.tenant_id
+                 AND eligible.r2_key = stale.r2_key
+             )`,
+        )
+        .bind(requiredLimit(limit), requiredTimestamp(repairedAt))
+        .run();
+      return result.meta.changes;
+    },
     async listCandidates(limit) {
       const safeLimit = requiredLimit(limit);
       const result = await database

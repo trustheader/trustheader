@@ -21,6 +21,7 @@ describe("applied D1 retained reconciliation store", () => {
         r2_key TEXT NOT NULL,
         kind TEXT NOT NULL,
         report_type_hint TEXT NOT NULL,
+        detected_report_type TEXT,
         attachment_index INTEGER NOT NULL,
         envelope_from TEXT NOT NULL,
         envelope_to TEXT NOT NULL,
@@ -30,6 +31,7 @@ describe("applied D1 retained reconciliation store", () => {
         sha256 TEXT NOT NULL,
         error_code TEXT NOT NULL,
         reprocess_status TEXT NOT NULL,
+        first_seen_at TEXT,
         resolved_at TEXT,
         reconciliation_screened_at TEXT,
         reconciliation_target_type TEXT
@@ -48,6 +50,11 @@ describe("applied D1 retained reconciliation store", () => {
         id INTEGER PRIMARY KEY,
         tenant_id TEXT NOT NULL,
         r2_key TEXT NOT NULL
+      );
+      CREATE TABLE failure_report_purge_tombstone (
+        tenant_id TEXT NOT NULL,
+        r2_key TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, r2_key)
       );
     `);
   });
@@ -253,6 +260,130 @@ describe("applied D1 retained reconciliation store", () => {
     ).toEqual({ reconciliation_screened_at: SCREENED_AT, reconciliation_target_type: null });
     expect(await store.listCandidates(100)).toEqual([]);
   });
+
+  it.each([
+    ["unmonitored", "pending", null],
+    ["duplicate", "resolved", RECEIVED_AT],
+  ] as const)(
+    "repairs a screened failure target from trusted %s production evidence",
+    async (kind, reprocessStatus, resolvedAt) => {
+      seedTriage(sqlite, 11, "tenant-a", 1, "first-local", "first-message");
+      seedFailureEvidence(sqlite, 12, kind, reprocessStatus, resolvedAt);
+      sqlite
+        .prepare("UPDATE ingest_triage SET reconciliation_screened_at = ? WHERE id = 11")
+        .run(SCREENED_AT);
+      seedReceipt(sqlite, "tenant-a", R2_KEY);
+      const store = createD1RetainedReconciliationStore(d1Database(sqlite));
+
+      await expect(store.repairScreenedFailureEvidence(10, SCREENED_AT)).resolves.toBe(1);
+
+      expect(
+        sqlite
+          .prepare(
+            `SELECT id, reprocess_status, resolved_at,
+               reconciliation_screened_at, reconciliation_target_type
+             FROM ingest_triage WHERE tenant_id = 'tenant-a' ORDER BY id`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          id: 11,
+          reprocess_status: "resolved",
+          resolved_at: SCREENED_AT,
+          reconciliation_screened_at: SCREENED_AT,
+          reconciliation_target_type: "dmarc-failure",
+        },
+        {
+          id: 12,
+          reprocess_status: reprocessStatus,
+          resolved_at: resolvedAt,
+          reconciliation_screened_at: null,
+          reconciliation_target_type: null,
+        },
+      ]);
+      await expect(store.repairScreenedFailureEvidence(10, SCREENED_AT)).resolves.toBe(0);
+    },
+  );
+
+  it("normalizes equivalent SQLite and ISO timestamps before trusting evidence", async () => {
+    seedTriage(sqlite, 11, "tenant-a", 1, "first-local", "first-message");
+    seedFailureEvidence(sqlite, 12, "unmonitored", "pending", null);
+    sqlite
+      .prepare("UPDATE ingest_triage SET reconciliation_screened_at = ? WHERE id = 11")
+      .run(SCREENED_AT);
+    sqlite
+      .prepare("UPDATE ingest_triage SET first_seen_at = ? WHERE id = 12")
+      .run("2026-08-23 01:00:00");
+    seedReceipt(sqlite, "tenant-a", R2_KEY);
+    const store = createD1RetainedReconciliationStore(d1Database(sqlite));
+
+    await expect(store.repairScreenedFailureEvidence(10, SCREENED_AT)).resolves.toBe(1);
+  });
+
+  it("requires a receipt and refuses purged or untrusted failure evidence", async () => {
+    const cases = [
+      { id: 11, key: "raw/unknown/2026-08-23/01NO-RECEIPT.eml" },
+      { id: 21, key: "raw/unknown/2026-08-23/02PURGED.eml" },
+      { id: 31, key: "raw/unknown/2026-08-23/03UNTRUSTED.eml" },
+      { id: 41, key: "raw/unknown/2026-08-23/04LATE-EVIDENCE.eml" },
+    ] as const;
+    for (const { id, key } of cases) {
+      seedTriage(sqlite, id, "tenant-a", 1, "local", `message-${String(id)}`, key);
+      seedFailureEvidence(sqlite, id + 1, "unmonitored", "pending", null, key);
+      sqlite
+        .prepare("UPDATE ingest_triage SET reconciliation_screened_at = ? WHERE id = ?")
+        .run(SCREENED_AT, id);
+    }
+    seedReceipt(sqlite, "tenant-a", cases[1].key);
+    seedReceipt(sqlite, "tenant-a", cases[2].key);
+    seedReceipt(sqlite, "tenant-a", cases[3].key);
+    sqlite
+      .prepare("INSERT INTO failure_report_purge_tombstone VALUES ('tenant-a', ?)")
+      .run(cases[1].key);
+    sqlite.prepare("UPDATE ingest_triage SET error_code = 'different-outcome' WHERE id = 32").run();
+    sqlite
+      .prepare("UPDATE ingest_triage SET first_seen_at = ? WHERE id = 42")
+      .run("2026-08-23T02:00:00.000Z");
+    const store = createD1RetainedReconciliationStore(d1Database(sqlite));
+
+    await expect(store.repairScreenedFailureEvidence(10, SCREENED_AT)).resolves.toBe(0);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT COUNT(*) AS count FROM ingest_triage WHERE reconciliation_target_type IS NOT NULL",
+        )
+        .get(),
+    ).toEqual({ count: 0 });
+  });
+
+  it("bounds terminal-evidence repairs by payload identity", async () => {
+    const keys = [
+      "raw/unknown/2026-08-23/01BOUNDED.eml",
+      "raw/unknown/2026-08-23/02BOUNDED.eml",
+    ] as const;
+    for (const [offset, key] of keys.entries()) {
+      const id = offset * 10 + 11;
+      seedTriage(sqlite, id, "tenant-a", 1, "local", `message-${String(id)}`, key);
+      seedFailureEvidence(sqlite, id + 1, "unmonitored", "pending", null, key);
+      sqlite
+        .prepare("UPDATE ingest_triage SET reconciliation_screened_at = ? WHERE id = ?")
+        .run(SCREENED_AT, id);
+      seedReceipt(sqlite, "tenant-a", key);
+    }
+    const store = createD1RetainedReconciliationStore(d1Database(sqlite));
+
+    await expect(store.repairScreenedFailureEvidence(1, SCREENED_AT)).resolves.toBe(1);
+    expect(
+      sqlite
+        .prepare(
+          `SELECT r2_key FROM ingest_triage
+           WHERE reconciliation_target_type = 'dmarc-failure'`,
+        )
+        .all(),
+    ).toEqual([{ r2_key: keys[0] }]);
+    await expect(store.repairScreenedFailureEvidence(1, SCREENED_AT)).resolves.toBe(1);
+    await expect(store.repairScreenedFailureEvidence(1, SCREENED_AT)).resolves.toBe(0);
+  });
 });
 
 function seedTriage(
@@ -284,6 +415,46 @@ function seedTriage(
       RECEIVED_AT,
       "a".repeat(64),
     );
+}
+
+function seedFailureEvidence(
+  sqlite: DatabaseSync,
+  id: number,
+  kind: "unmonitored" | "duplicate",
+  reprocessStatus: "pending" | "resolved",
+  resolvedAt: string | null,
+  r2Key = R2_KEY,
+): void {
+  sqlite
+    .prepare(
+      `INSERT INTO ingest_triage (
+         id, tenant_id, r2_key, kind, report_type_hint, detected_report_type,
+         attachment_index, envelope_from, envelope_to, message_id, received_at,
+         raw_size, sha256, error_code, reprocess_status, first_seen_at, resolved_at
+       ) VALUES (?, 'tenant-a', ?, ?, 'unknown', 'dmarc-failure', 0,
+         'sender.example', 'receiver.example', NULL, ?, 1024, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      id,
+      r2Key,
+      kind,
+      RECEIVED_AT,
+      "b".repeat(64),
+      kind === "duplicate" ? "duplicate-report" : "unmonitored-domain",
+      reprocessStatus,
+      RECEIVED_AT,
+      resolvedAt,
+    );
+}
+
+function seedReceipt(sqlite: DatabaseSync, tenantId: string, r2Key: string): void {
+  sqlite
+    .prepare(
+      `INSERT INTO ingest_receipt_event (
+         tenant_id, r2_key, reporter_domain, received_at
+       ) VALUES (?, ?, 'sender.example', ?)`,
+    )
+    .run(tenantId, r2Key, RECEIVED_AT);
 }
 
 function d1Database(sqlite: DatabaseSync): D1Database {

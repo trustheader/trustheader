@@ -27,7 +27,7 @@ export const RETAINED_RECONCILIATION_BATCH_ITEMS = 10;
 
 export async function runRetainedReconciliation(
   env: Cloudflare.ProcessorEnv,
-): Promise<ReconciliationSummary> {
+): Promise<ReconciliationSummary & { readonly repairedClassificationRows: number }> {
   const store = createD1RetainedReconciliationStore(env.DB);
   const maxRawBytes = requiredPositiveInteger(env.MAX_RAW_REPORT_BYTES, "MAX_RAW_REPORT_BYTES");
   const maxDecompressedBytes = requiredPositiveInteger(
@@ -50,8 +50,12 @@ export async function runRetainedReconciliation(
     maxRawBytes,
     maxDecompressedBytes,
   });
+  const repairedClassificationRows = await store.repairScreenedFailureEvidence(
+    RETAINED_RECONCILIATION_BATCH_ITEMS,
+    new Date().toISOString(),
+  );
   const candidates = await store.listCandidates(RETAINED_RECONCILIATION_BATCH_ITEMS);
-  return reconcileRetainedBatch(
+  const summary = await reconcileRetainedBatch(
     candidates,
     {
       ownership: store.ownership,
@@ -61,6 +65,7 @@ export async function runRetainedReconciliation(
     },
     { maxItems: RETAINED_RECONCILIATION_BATCH_ITEMS },
   );
+  return { repairedClassificationRows, ...summary };
 }
 
 export function createTargetReconciliationProcessor(options: {
