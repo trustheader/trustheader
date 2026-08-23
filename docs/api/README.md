@@ -1,9 +1,98 @@
 # Application API
 
-The authenticated application API uses the `/api/v1` prefix. Its checked OpenAPI description is [openapi-v1.json](openapi-v1.json). The specification contains only routes present in the frozen application router; adding a route to the router without adding it to the artifact fails the contract test.
+The authenticated application API uses the `/api/v1` prefix, served by the `app` Worker. Its checked
+OpenAPI description is [openapi-v1.json](openapi-v1.json) — read that file, not this page, for exact
+request and response shapes. This page is for a caller or reviewer who needs to know how the router
+works, what the error and pagination conventions are, and where the authoritative artifact lives.
 
-Every concrete handler verifies the Cloudflare Access JWT in code before validation or storage access. The OpenAPI security scheme describes that assertion boundary. Whether a deployment admits human SSO, service tokens, or both is an Access application policy decision and is not implied by the source artifact.
+## Authenticity of this description
 
-V1 makes incompatible request or response changes under a new versioned prefix. Additive changes must remain optional for existing callers. List endpoints currently have a bounded `limit`; they do not claim cursor pagination or rate limiting.
+The OpenAPI artifact is generated to match the router, not written free-hand: a contract test asserts
+that the artifact's path and method set is exactly `API_V1_ROUTES` as declared in `src/api/routes.ts`,
+and fails the build if a route is added to the router without a matching artifact entry, or vice
+versa. Treat the artifact as authoritative for the current route set and shapes; treat this page as
+authoritative for how to read it.
 
-The mounted bulk data-exit route and its exact filtering and streaming semantics are documented in [data-export.md](data-export.md).
+## Authentication
+
+A request under `/api/v1` is verified against a Cloudflare Access JWT before any dependency is
+constructed: `app`'s request handler resolves the Access environment and verifies the assertion ahead
+of routing, so an unauthenticated or misconfigured request never reaches a repository or a database
+binding. Every concrete handler in `src/api/` then independently repeats that same verification
+before touching its own dependencies, so no handler is reachable by a path that skips authentication.
+See [Security boundaries](../architecture/security-boundaries.md) for the full mechanism — the
+verified claims, the algorithm constraint, the header name, and the three-way failure mapping.
+
+Whether a deployment admits human single sign-on, service tokens, or both is an Access application
+policy decision. It is not implied by the OpenAPI security scheme, which only describes the assertion
+boundary itself.
+
+## Versioning
+
+`/api/v1` is the compatibility boundary. An incompatible request or response change requires a new
+versioned prefix rather than a silent change to v1. Additive changes must remain optional for
+existing callers.
+
+## Route groups
+
+One line per group, not per route — the full route list is `API_V1_ROUTES` in `src/api/routes.ts`
+and the artifact.
+
+| Group | Covers |
+|---|---|
+| Overview | `/api/v1/overview` — the dashboard landing summary. |
+| Domains | `/api/v1/domains` and `/api/v1/domains/:domain` — monitored-domain CRUD, verification, and the delegation-exit bundle. |
+| Reports | `/api/v1/reports`, its detail, raw and evidence sub-routes, object metadata, and the authenticity-override toggle. |
+| Failure reports | `/api/v1/failure-reports` listing and per-report deletion. |
+| Report import | `/api/v1/reports/import` and `/api/v1/reports/reprocess`. |
+| Assessments | `/api/v1/assessments` list and trigger, and `/api/v1/assessments/:runId` detail. |
+| Export | `/api/v1/export` — the streamed bulk data-exit route (see below). |
+| Scheduled exports | `/api/v1/scheduled-exports` CRUD and its artifact sub-route. |
+| Product surfaces | `/api/v1/report-surface` and `/api/v1/assessment-surface` — aggregated read surfaces behind the reports and assessments detail pages. |
+| Sources | `/api/v1/sources` and its detail, onboarding, decision, history and observation sub-routes. |
+| TLS | `/api/v1/tls` — SMTP TLS reporting analytics. |
+| MTA-STS | `/api/v1/mta-sts/preview`. |
+| Alerts | `/api/v1/alerts/rules`, `/channels`, `/history`, `/digests` and `/template-trigger`. |
+| Rollout | `/api/v1/rollout` — enforcement rollout state. |
+| Diagnostics | `/api/v1/diagnostics`. |
+
+## Error vocabulary
+
+Every response — success or failure — carries the envelope `{ apiVersion, status, data }` or
+`{ apiVersion, status, error: { code, message } }` (`src/api/http.ts`). The error `code` values in
+use:
+
+| Code | HTTP status | Meaning |
+|---|---|---|
+| `authentication-required` | 401 | No Access assertion, or it was blank. |
+| `access-denied` | 403 | Assertion present but failed verification, or a caller identity could not be derived for rate limiting. |
+| `rate-limit-exceeded` | 429 | The caller's identity has exceeded its admission; `retry-after` names the wait in seconds. |
+| `configuration-error` | 500 | Access configuration (team domain, audience, or the rate-limiter binding) is missing, unreadable, or fails validation. |
+| `invalid-request` | 400 | Request input failed validation — unknown query keys, malformed cursor, out-of-range limit, and similar. |
+| `method-not-allowed` | 405 | Wrong HTTP method for a matched route; the response carries an `allow` header. |
+| `route-not-found` | 404 | No route matched the path. |
+| `resource-not-found` | 404 | The route matched but the identified resource does not exist for this tenant — the same status a foreign tenant's resource returns; see [Security boundaries](../architecture/security-boundaries.md). |
+| `internal-error` | 500 | Unhandled failure downstream of validation. |
+
+## Limit and cursor semantics
+
+List endpoints that page (reports, assessments, sources, source observations, scheduled exports and
+scheduled-export artifacts) accept a bounded `limit` query parameter — an integer from 1 to 100,
+defaulting to 50 — and a real, opaque `cursor` parameter for the next page. A cursor is base64url
+encoding of a small versioned struct: the resource it was issued for, the policy domain, the page
+limit, and a `(timestamp, id)` position. The router rejects a cursor whose encoded resource, policy
+domain, or limit disagrees with the request it is presented on, so a cursor cannot be replayed against
+a different filter than the one it was issued under. A page response's `nextCursor` is `null` once the
+final page has been reached.
+
+## Rate limiting
+
+The whole authenticated surface — not a per-endpoint setting — is rate limited per caller identity,
+keyed from the verified JWT's `sub` or, for a service token, `common_name`. See
+[Security boundaries](../architecture/security-boundaries.md) for the identity derivation and what
+happens when the identity or the rate-limiter binding is missing.
+
+## Data export
+
+The mounted bulk data-exit route and its exact filtering and streaming semantics are documented in
+[data-export.md](data-export.md).

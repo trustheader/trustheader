@@ -14,6 +14,11 @@ const sourceRoot = path.join(root, "src");
 const migrationRoot = path.join(root, "migrations");
 const wranglerPath = path.join(root, "wrangler.jsonc");
 const workerNames = ["ingest", "processor", "report_auth_dns", "app", "public"];
+const workflowRoot = path.join(root, ".github/workflows");
+// GitHub-hosted runners are unavailable on this account. A hosted job fails before
+// allocation with a billing annotation and no steps, which reads as an infrastructure
+// flake rather than a configuration error, so the label is pinned here instead.
+const selfHostedRunnerLabels = new Set(["arc-arm64"]);
 const REVIEW_CONCERNS = [
   "Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.",
   "Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.",
@@ -357,6 +362,17 @@ function splitTopLevelSqlList(source) {
   return result;
 }
 
+function checkWorkflowRunners(relativePath, source, failures) {
+  for (const [index, line] of source.split("\n").entries()) {
+    const label = /^\s*runs-on:\s*(\S+)\s*$/u.exec(line)?.[1];
+    if (label === undefined) continue;
+    if (selfHostedRunnerLabels.has(label)) continue;
+    failures.push(
+      `${relativePath}:${index + 1}: runs-on must be a self-hosted label (${[...selfHostedRunnerLabels].join(", ")}), not ${label}.`,
+    );
+  }
+}
+
 async function main() {
   const failures = [];
 
@@ -379,6 +395,18 @@ async function main() {
       checkUnboundedIo(relativePath, source, failures);
       checkDetachedGlobalFetch(relativePath, source, failures);
       checkResolverBypass(relativePath, source, failures);
+    }
+  } catch (error) {
+    failures.push(error.message);
+  }
+
+  try {
+    for (const workflowPath of await filesBelow(workflowRoot, ".yml", false)) {
+      checkWorkflowRunners(
+        path.relative(root, workflowPath),
+        await readFile(workflowPath, "utf8"),
+        failures,
+      );
     }
   } catch (error) {
     failures.push(error.message);

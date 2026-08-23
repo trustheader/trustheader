@@ -104,7 +104,7 @@ outbound connections are not used for work that can be scheduled or polled.
 
 ## Architecture
 
-### Four Workers
+### Five Workers
 
 | Worker      | Trigger and responsibility                                                                                                                                                                                                                | Public access         |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
@@ -112,10 +112,14 @@ outbound connections are not used for work that can be scheduled or polled.
 | `processor` | Queue consumer. Reads archived bytes, applies hostile-input limits, detects and parses reports, writes detail and rollups, performs bounded enrichment, and records dead letters. A scheduled handler refreshes versioned reference data. | No public surface     |
 | `app`       | Authenticated dashboard shell and `/api/v1` report API. Reads tenant-scoped report detail and serves the source-availability notice.                                                                                                      | Protected             |
 | `public`    | Anonymous MTA-STS policy serving and `POST /v1/tls` TLS-report ingestion. It archives accepted HTTPS reports and enqueues the same pointer shape used by email ingest.                                                                    | Public by requirement |
+| `report_auth_dns` | Publishes and reconciles the external report-authorisation DNS records in the reporting zone. `fetch` answers 404 unconditionally; it is reachable only through a service binding from `app`, with its tenant fixed at bind time. | No reachable surface |
 
 The public Worker has no dashboard route, and the app Worker has no public
 policy or report-ingest route. Keeping these as separate deployables makes the
 boundary structural rather than dependent on a route check.
+
+The local development harness starts four of these; `report_auth_dns` has no
+local surface to exercise and is not run there.
 
 ### Storage and delivery split
 

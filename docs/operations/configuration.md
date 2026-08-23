@@ -1,0 +1,138 @@
+# Configuration reference
+
+Every knob TrustHeader reads at runtime, and every binding a deployment declares, drawn from
+`wrangler.jsonc`'s five Worker environments (`ingest`, `processor`, `report_auth_dns`, `app`,
+`public`) and confirmed against `src/`. The status column states whether the source actually reads
+the key — a declared key with no reader is a fact worth knowing, not a detail to smooth over.
+
+## Variables
+
+### Identity and addressing
+
+| Key | Environments | Default | Purpose | Status |
+| --- | --- | --- | --- | --- |
+| `REPORTING_DOMAIN` | ingest, processor, report_auth_dns, app, public | `<reporting-domain>` | Envelope boundary for inbound mail, generated report addresses, and public TLS-report tenant resolution. | [Implemented]{.status-implemented} |
+| `NOTIFICATION_FROM_ADDRESS` | ingest, processor, app, public | `alerts@<reporting-domain>` | Sender address for outbound notification email. Declared on `ingest` and `public` but only read where outbound email is actually sent (`processor`, `app`). | [Implemented]{.status-implemented} |
+| `DEFAULT_TENANT_ID` | ingest, processor, app, public | `default` | Single-tenant scope constant. `report_auth_dns` does not declare it and instead receives the tenant ID as a static `props` value on its service binding from `app`. | [Implemented]{.status-implemented} |
+| `APPLICATION_BASE_URL` | processor, app | `<app-host>` HTTPS origin | Canonical origin used to build links in notification email and scheduled-export downloads. | [Implemented]{.status-implemented} |
+
+### Ingest limits
+
+See [ingest hardening](../ingest/hostile-input.md) for the hardening rationale behind these ceilings.
+
+| Key | Environments | Default | Purpose | Status |
+| --- | --- | --- | --- | --- |
+| `MAX_DECOMPRESSED_BYTES` | ingest, processor, public | `26214400` (25 MiB) | Ceiling on decompressed payload size during hostile-input handling. | [Implemented]{.status-implemented} |
+| `MAX_RAW_REPORT_BYTES` | processor, app, public | `26214400` (25 MiB) | Ceiling on raw import size for HTTPS ingest and manual import. | [Implemented]{.status-implemented} |
+| `INGEST_RECIPIENT_WINDOW_LIMIT` | ingest | `120` | Bound used when validating the inbound envelope-recipient window. | [Implemented]{.status-implemented} |
+
+### Retention
+
+| Key | Environments | Default | Purpose | Status |
+| --- | --- | --- | --- | --- |
+| `DETAIL_RETENTION_DAYS` | processor, app | `730` | Declared as the derived aggregate and TLS detail retention window. | [Declared but unread]{.status-planned} — no reference exists anywhere under `src/`. Only `FAILURE_REPORT_RETENTION_DAYS` is read for retention. |
+| `FAILURE_REPORT_RETENTION_DAYS` | processor | `7` | Raw-plus-derived failure-report retention window, clamped to 1–365 days at read time (`src/workers/processor.ts:615-625`). | [Implemented]{.status-implemented} |
+
+### Resolvers
+
+| Key | Environments | Default | Purpose | Status |
+| --- | --- | --- | --- | --- |
+| `DNS_RESOLVER_PRIMARY` | processor, app | `https://dns.google/resolve` | Primary DNS-over-HTTPS JSON endpoint for assessment and enrichment lookups. | [Implemented]{.status-implemented} |
+| `DNS_RESOLVER_SECONDARY` | processor, app | `https://cloudflare-dns.com/dns-query` | Secondary resolver endpoint. A Worker cannot subrequest a Cloudflare-owned IP address, so this endpoint is unreachable from the Workers runtime itself and can only serve as a fallback path invoked indirectly. | [Implemented]{.status-implemented} — bound and passed through; its practical reachability is a platform constraint, not a code defect. |
+
+### Feature flags
+
+| Key | Environments | Default | What it gates | Status |
+| --- | --- | --- | --- | --- |
+| `BLOCKLIST_ENABLED` | processor | `false` | Passes `blocklistEnabled` into the assessment orchestrator (`src/coordination/handlers.ts:342`), which gates the blocklist check in `src/assessment/checks/blocklist/assessment.ts`. | [Disabled by default]{.status-disabled} |
+| `LOOKALIKE_ENABLED` | processor | `true` | Gates certificate-transparency lookalike-domain observation (`src/coordination/lookalike.ts:64`). Tracked on by default in this deployment; an operator can set it to a falsy value to turn it off. | [Implemented]{.status-implemented} |
+
+`BLOCKLIST_ENABLED=true` alone is not sufficient. The blocklist check also reads `BLOCKLIST_DQS_KEY`,
+which is not declared anywhere in `wrangler.jsonc`, `worker-configuration.d.ts` or
+`.dev.vars.example` — it is a deployment-supplied secret an operator must add out of band before the
+check can run meaningfully.
+
+### Lookalike-domain observation
+
+| Key | Environments | Default | Purpose | Status |
+| --- | --- | --- | --- | --- |
+| `LOOKALIKE_MAX_DOMAINS` | processor | `6` | Ceiling on domains considered per cron invocation. | [Implemented]{.status-implemented} |
+| `LOOKALIKE_CT_QUERY_BUDGET` | processor | `16` | Ceiling on certificate-transparency queries per invocation, kept below the community endpoint's free hourly allowance when several domains share one run. | [Implemented]{.status-implemented} |
+| `LOOKALIKE_COMMUNITY_ENDPOINT` | processor | `https://crt.sh/` | Certificate-transparency search endpoint this deployment queries for lookalike-domain observation. Named here because naming it is what makes the integration configurable. | [Implemented]{.status-implemented} |
+
+### Disposition
+
+| Key | Environments | Default | Purpose | Status |
+| --- | --- | --- | --- | --- |
+| `OUT_OF_SCOPE_MAIL_DISPOSITION` | ingest | `forward` | `reject`, `drop` or `forward` for envelope recipients outside `REPORTING_DOMAIN`. An unrecognised value throws at read time (`src/workers/ingest.ts:296`). | [Implemented]{.status-implemented} |
+
+## Bindings
+
+| Binding | Type | Environments | Purpose |
+| --- | --- | --- | --- |
+| `DB` | D1 database | processor, report_auth_dns, app, public | Tenant-scoped derived detail: reports, findings, domains, alert rules, TLS-report and DMARC-authorisation state. |
+| `ARCHIVE` | R2 bucket | ingest, processor, app, public | Raw-report system of record. |
+| `REFERENCE_DATA` | R2 bucket | processor, app | Refreshable public-suffix list and IP-to-ASN reference data. |
+| `CACHE` | KV namespace | processor, app | Cache only; not a system of record. |
+| `INGEST_QUEUE` | Queue producer | ingest, processor, app, public | Transports small R2 pointers from receipt to processing. At-least-once delivery. |
+| `INGEST_DLQ` | Queue producer and consumer | processor | Dead-letter queue for the ingest queue; retains repeatedly failed work for triage. |
+| `TENANT_COORDINATOR` | Durable Object (`TenantCoordinator`, SQLite-backed) | processor (owning), app (cross-Worker by `script_name`) | Per-tenant coordination state. |
+| `AUTHENTICATED_API_RATE_LIMITER` | Durable Object (`AuthenticatedApiRateLimiter`, SQLite-backed) | app | Actually enforces the authenticated API's per-identity rate limit (`src/api/rate-limit.ts`: `limiter.getByName(identityKey).admit()`). |
+| `ANALYTICS` | Analytics Engine dataset | processor, app | Sampled rollups. |
+| `EMAIL` | Send Email | processor, app | Outbound notification email, restricted to an allowlist of verified destination addresses declared in `wrangler.jsonc`; both the allowlist and quota-free status depend on every entry being a verified Email Routing destination. |
+| `INGEST_RATE_LIMITER` | Rate limiter | ingest | Bounds inbound mail-handling rate (`src/ingest/smtp-admission.ts`). |
+| `APP_RATE_LIMITER` | Rate limiter | app | [Declared but unread]{.status-planned} — bound in `wrangler.jsonc` and present in the generated types, but nothing under `src/` calls `.limit()` on it or otherwise references `env.APP_RATE_LIMITER`. The authenticated API's actual rate limiting goes entirely through the `AUTHENTICATED_API_RATE_LIMITER` Durable Object below. |
+| `TLSRPT_RATE_LIMITER` | Rate limiter | public | Bounds the anonymous TLS-report endpoint's request rate (`src/workers/public.ts:44`). |
+| `REPORT_AUTH_DNS` | Service binding (`WorkerEntrypoint` RPC) | app → report_auth_dns | Cross-Worker call to the DNS-authorisation publisher. `report_auth_dns`'s `fetch` handler is hard-coded to return 404; only a Worker holding this service binding can reach its RPC methods. The binding's static `props` value fixes the tenant ID; a caller cannot select one. |
+| `ASSETS` | Static assets | app | Serves the built client bundle; `run_worker_first: true` routes every request through the Worker first. |
+
+Secrets Store bindings are listed in the next section.
+
+## Secrets
+
+Every deployment secret follows a **store-first resolution pattern**: `resolveStoreFirstSecret`
+(`src/security/access.ts`) checks a Secrets Store binding first, and only falls back to a plain
+environment-variable secret when no store binding is configured. A Secrets Store read that fails is
+never silently swallowed into the plain-variable path — a broken store binding surfaces as a
+configuration error rather than falling through to a stale or absent direct value. See
+[security boundaries](../architecture/security-boundaries.md) for how this interacts with request-time authentication.
+
+| Name | Store binding | Environments | Required to function | Purpose |
+| --- | --- | --- | --- | --- |
+| `TELEMETRY_SUBJECT_KEY_SECRET` | `TELEMETRY_SUBJECT_KEY_SECRET_STORE` | ingest, processor | No — degrades | HMAC key for opaque reporter/domain telemetry dimensions. Absent, telemetry keyed dimensions are omitted rather than blocked. |
+| `WEBHOOK_SIGNING_SECRET` | `WEBHOOK_SIGNING_SECRET_STORE` | processor, app | Yes | HMAC signing key for generic webhook alert delivery. Generic webhook delivery fails closed and sends nothing when absent or empty. |
+| `ALERT_CHANNEL_APPROVED_HOSTS` | `ALERT_CHANNEL_APPROVED_HOSTS_STORE` | processor, app | Yes | Operator-controlled allowlist of hosts outbound alert channels may target. Resolution is `required: true`; a missing or invalid value throws rather than falling back. |
+| `ACCESS_TEAM_DOMAIN` | `ACCESS_TEAM_DOMAIN_STORE` | app | Yes | Cloudflare Access team issuer origin used by in-code JWT verification. |
+| `ACCESS_POLICY_AUD` | `ACCESS_POLICY_AUD_STORE` | app | Yes | Access application audience tag used by in-code JWT verification. |
+| `REPORT_AUTH_DNS_TOKEN` | `REPORT_AUTH_DNS_TOKEN_STORE` | report_auth_dns | Yes, for external DMARC authorisation publication | Least-privilege Cloudflare API token, scoped to DNS Read and DNS Edit on the reporting zone only. |
+| `REPORT_AUTH_ZONE_ID` | `REPORT_AUTH_ZONE_ID_STORE` | report_auth_dns | Yes, for external DMARC authorisation publication | Identifies the reporting zone the token above may write to. |
+| `OUT_OF_SCOPE_MAIL_FORWARD_TO` | none — plain secret only | ingest | Only when `OUT_OF_SCOPE_MAIL_DISPOSITION` is `forward` | Verified forwarding destination for mail outside `REPORTING_DOMAIN`. Declared under `secrets.required` in `wrangler.jsonc`, not Secrets Store, because it is a real mailbox address bound directly on the Worker rather than shared through the store. |
+
+`BLOCKLIST_DQS_KEY` is a further deployment secret the blocklist check reads but which is not
+declared in `wrangler.jsonc` at all — see the feature-flag section above.
+
+## Values deliberately not in the repository
+
+- **`OUT_OF_SCOPE_MAIL_FORWARD_TO`** is bound as a secret, never a variable, because it is a real
+  mailbox address and this repository is intended to go public. The tracked configuration only
+  requires its presence (`"secrets": {"required": ["OUT_OF_SCOPE_MAIL_FORWARD_TO"]}` on `ingest`) and
+  never assigns it a value.
+- **D1 database ID and KV namespace ID** are not committed. `scripts/ci/resolve-config.mjs` reads
+  `D1_DATABASE_ID` and `KV_NAMESPACE_ID` from the deploy environment, validates each against a UUID or
+  namespace-ID pattern, and writes them into every matching `DB` and `CACHE` binding of an ephemeral,
+  gitignored resolved configuration file outside the repository. It also strips `ACCESS_TEAM_DOMAIN`
+  and `ACCESS_POLICY_AUD` from the `app` Worker's `vars` block if either was ever accidentally
+  committed there, since both belong in Secrets Store, not a tracked variable. See
+  [deployment](deployment.md) for where this fits in the pipeline.
+- **Secrets Store store IDs, custom-domain hostnames, and rate-limiter namespace IDs** in
+  `wrangler.jsonc` are this deployment's own infrastructure identifiers and are not reproduced on this
+  page; a self-hoster supplies their own. See [self-hosting](../operators/self-hosting.md).
+
+## Cross-references
+
+- Ingest hardening ceilings: [ingest/hostile-input.md](../ingest/hostile-input.md).
+- Access JWT verification and the Secrets Store resolution pattern's security role:
+  [architecture/security-boundaries.md](../architecture/security-boundaries.md).
+- Deployment-time configuration resolution and the preflight gate: [operations/deployment.md](deployment.md).
+- Telemetry destinations and sampling: [operations/observability.md](observability.md).
+- Full self-hosting bootstrap, including how to create each bound resource: [operators/self-hosting.md](../operators/self-hosting.md).

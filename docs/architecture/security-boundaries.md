@@ -1,0 +1,154 @@
+# Security boundaries
+
+This is the first page a security reviewer should read. It covers where the dashboard is and is not
+reachable, how a request is authenticated, how a tenant is isolated at the database layer, and how
+the authenticated API is rate limited.
+
+## The two-Worker separation
+
+TrustHeader deploys five Cloudflare Workers from one `wrangler.jsonc`. Two of them carry HTTP
+surfaces that a third party can reach without any credential: `public` (the SMTP TLS report endpoint
+and hosted MTA-STS policy responses) and `ingest` (the email handler, reached through Email Routing
+rather than HTTP). The dashboard and `/api/v1` live on a separate Worker, `app`, gated by Cloudflare
+Access.
+
+These are separate deployables so that mixing an anonymous route into the authenticated Worker, or a
+dashboard route into the anonymous one, is impossible rather than merely discouraged.
+
+!!! danger "Standing rule"
+    No route on the dashboard hostname may be served by the `public` Worker, and no public path may
+    be served by the `app` Worker, however convenient it looks. The public and authenticated Workers
+    never converge.
+
+## Why Access alone is not sufficient, and never was
+
+A Cloudflare Worker is simultaneously reachable at its `workers.dev` subdomain, its preview URLs, its
+routes, and its custom domains. A hostname-scoped Access policy only covers the hostnames it is
+attached to — it enforces nothing on the others. That means an Access application bound to the
+dashboard's custom domain does not, by itself, stop a request that arrives at the Worker's
+`workers.dev` address.
+
+Two layers close this:
+
+- `wrangler.jsonc` sets `"workers_dev": false` and `"preview_urls": false` on every one of the five
+  environments (`ingest`, `processor`, `app`, `public`, `report_auth_dns`) — confirmed directly in the
+  configuration file, not assumed. This removes the reachable-but-unpoliced addresses rather than
+  relying on Access to cover them.
+- In-code JWT verification in the `app` Worker is mandatory regardless of how Access is configured.
+  Even with `workers_dev` and preview URLs disabled, the in-code check is what actually decides
+  whether a request is admitted; Access is deployment configuration sitting in front of it, not the
+  enforcement point itself.
+
+## The verification itself
+
+For a request under `/api/v1`, `app`'s request handler resolves the Access environment and calls the
+JWT verifier *before* any dependency wiring or routing happens — before a single repository, D1
+binding or coordinator is constructed (`src/workers/app.ts:144-160`). A verification failure at this
+point returns immediately; nothing downstream of it runs. Every concrete handler in `src/api/`
+(`domains.ts`, `alerts.ts`, `overview.ts`, `export.ts`, and the rest) independently repeats the same
+verification against the same resolved Access environment before it touches its own dependencies
+(for example `src/api/domains.ts:74`, `src/api/export.ts:78`). Precisely: this is not a single
+exclusive gate — it is a first gate ahead of dispatch, and a second, independent check inside every
+handler. The outer gate is what determines rate-limit admission and produces the config/auth failure
+response for the request as a whole; the inner, per-handler check means no handler is ever reachable
+by a code path that skips authentication, including a handler invoked directly rather than through
+the router.
+
+The gate is implemented in `src/security/access.ts` using the `jose` library
+(`createRemoteJWKSet`, `jwtVerify`). It verifies:
+
+- The token arrives in the `Cf-Access-Jwt-Assertion` header (constant `accessJwtHeader`,
+  `src/security/access.ts:9`).
+- The signing algorithm is constrained to `RS256` — no algorithm-confusion path exists.
+- `aud`, `iss` and `exp` are required claims. `nbf` is validated when present but not required: a
+  service-token JWT carries `type`, `aud`, `exp`, `iss`, `common_name`, `iat` and an empty `sub`, with
+  no `nbf` at all, so requiring it would reject every non-identity caller.
+- The verifier resolves the key by `kid` through a JWKS endpoint derived from the team domain:
+  `<team-domain>/cdn-cgi/access/certs`. The resolver is cached per JWKS URL; the cache holds only
+  immutable public key material, never request, user, token, response or tenant state.
+
+The team domain and audience are resolved through `resolveStoreFirstSecret`
+(`src/security/access.ts:85-114`): a Secrets Store binding is tried first
+(`ACCESS_TEAM_DOMAIN_STORE`, `ACCESS_POLICY_AUD_STORE`), falling back to a plain environment binding
+(`ACCESS_TEAM_DOMAIN`, `ACCESS_POLICY_AUD`) only when no store binding exists. Both paths are
+validated before use — the team domain must be an HTTPS URL with no userinfo, query or fragment,
+ending in `.cloudflareaccess.com`; the audience must match a 32–128 character token shape and must
+not be all zeroes or a placeholder value (`example.invalid`, `replace`, `placeholder`, or an
+angle-bracketed template). A value that fails validation raises the same configuration error whether
+it came from the store or the direct binding.
+
+### Failure mapping
+
+Three distinct outcomes exist, mapped to three different responses:
+
+| Condition | Exception | HTTP status |
+|---|---|---|
+| Team domain or audience missing, unreadable, or fails validation | `AccessConfigurationError` | 500, `configuration-error` |
+| No `Cf-Access-Jwt-Assertion` header, or it is blank | `AccessTokenMissingError` | 401, `authentication-required` |
+| Header present but the token fails verification (bad signature, wrong audience, wrong issuer, expired, algorithm mismatch) | any other error | 403, `access-denied` |
+
+Distinguishing these is safe to expose: none of the three responses reveals anything about the
+request's tenant, its data, or which resource was targeted. A configuration failure tells an operator
+their deployment is misconfigured; a missing-token response tells a caller it forgot the header; an
+invalid-token response tells a caller its assertion did not verify. None of that is information a mail
+sender or an unauthenticated caller could not already infer from making the request.
+
+## Tenancy
+
+A tenant is resolved once, from `DEFAULT_TENANT_ID` via `resolveDefaultTenantId`
+(`src/data/tenant.ts:26-32`), and threaded through the request as an opaque string. There is no
+per-request tenant selection from client input on the authenticated surface: the request cannot
+choose a tenant that is not the one the deployment is configured with.
+
+`src/data/tenant.ts` is the single guarded entry point through which tenant-scoped SQL in that module
+must pass: `prepareTenantScoped` (`src/data/tenant.ts:64-72`). It calls `assertTenantScopedSql`
+(`src/data/tenant.ts:34-43`) before every prepared statement, and that function is a structural guard,
+not a per-row access check — it rejects a statement unless the SQL text itself either declares
+`tenant_id` as an `INSERT` column or carries a `WHERE ... tenant_id = ?` predicate. It cannot verify
+that the bound value is correct, only that the statement is shaped to require one. Every reader in
+`createTenantDataAccess` (`findMonitoredDomain`, `listReportsForPolicyDomain`, `findReport`,
+`listSources`) binds the tenant ID as the first parameter ahead of any caller-supplied value.
+
+### Isolation proof
+
+The test tree carries an applied, end-to-end tenant-isolation proof rather than only a unit test of
+the guard function: `test/security/wave20-tenant-isolation/applied-route-matrix.test.mjs` seeds two
+tenants, executes every one of the 53 frozen `/api/v1` routes against both, and asserts that a lookup
+by a foreign-but-real identifier (an ID or domain that belongs to the other tenant) and a lookup by an
+identifier that does not exist at all return the *same* HTTP status and disclose no more of the
+foreign tenant's data than the absent-identifier case does. That equivalence is deliberate: if a
+foreign-tenant lookup returned a different status or a different error body than an absent one, the
+difference itself would be an existence oracle, letting a caller enumerate another tenant's resources
+without ever seeing their contents. `test/security/wave17-tenant-isolation/route-inventory.test.mjs`
+proves the inventory covers all 53 routes exactly once and separately pins the handful of routes
+(creates and one delivery-triggering action) where a foreign-lookup probe cannot be constructed
+safely, together with the documented reason for each.
+
+## Rate limiting
+
+The authenticated surface is rate limited per caller identity, not per IP or globally.
+`enforceAuthenticatedApiRateLimit` (`src/api/rate-limit.ts:8-30`) derives the identity key from the
+already-verified JWT payload: the `sub` claim if present (`access:subject:<sub>`), otherwise the
+`common_name` claim carried by a service-token assertion (`access:service:<common_name>`). If neither
+claim yields a usable identity, the request is rejected with 403 `access-denied` before a rate-limit
+admission is even attempted — there is no path that rate-limits an unidentified caller.
+
+If the rate limiter binding itself (`AUTHENTICATED_API_RATE_LIMITER`) is missing, the request is
+rejected with 500 `configuration-error` rather than silently admitted. A rejected admission returns
+429 `rate-limit-exceeded` with a `retry-after` header carrying the admission's advised wait, in
+seconds.
+
+## The unreachable Worker
+
+`report_auth_dns` publishes external report-authorisation DNS records and holds the API token and
+zone ID needed to do it. Its `fetch` handler is hard-coded to return 404 to every HTTP request
+(`src/workers/report-authorization-dns.ts:41-43`) — it has no route, no `workers.dev` address, and no
+preview URL to attach one to. The only way to invoke it is a service binding from `app`, which calls
+its RPC methods (`reconcile`, `processDue`) directly rather than over HTTP.
+
+The tenant this Worker acts on is fixed at bind time through the service binding's static `props`
+(`ReportAuthorizationDnsProps.tenantId`), not read from the request. A caller with access to the
+service binding cannot select a different tenant than the one the binding was configured with. This
+narrows what the DNS-publishing credential — the API token and zone ID resolved inside
+`serviceFor` (`src/workers/report-authorization-dns.ts:64-92`) — can be made to do: there is no
+request shape that gets it to act on a tenant other than the one baked into the binding.

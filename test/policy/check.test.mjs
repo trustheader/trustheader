@@ -56,6 +56,11 @@ function createFixture(options = {}) {
       ],
     }),
   );
+  mkdirSync(path.join(root, ".github/workflows"), { recursive: true });
+  writeFileSync(
+    path.join(root, ".github/workflows/ci.yml"),
+    `jobs:\n  gate:\n    runs-on: ${options.runnerLabel ?? "arc-arm64"}\n`,
+  );
   writeFileSync(
     path.join(root, "migrations/0001_initial.sql"),
     options.migration ??
@@ -117,6 +122,12 @@ describe("Workers policy check", () => {
   it("fails rather than skipping missing observability input", () => {
     expect(runPolicy(createFixture({ observability: false }))).toContain(
       "Design rule 11: ingest observability.logs.enabled must be explicitly true.",
+    );
+  });
+
+  it("rejects a workflow job on a GitHub-hosted runner", () => {
+    expect(runPolicy(createFixture({ runnerLabel: "ubuntu-latest" }))).toContain(
+      "runs-on must be a self-hosted label (arc-arm64), not ubuntu-latest.",
     );
   });
 

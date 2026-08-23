@@ -1,7 +1,7 @@
 # Self-hosting TrustHeader
 
 This guide deploys one TrustHeader instance to a Cloudflare account. It covers the repository's
-current four-Worker topology, every production binding, the initial bootstrap that CI deliberately
+current five-Worker topology, every production binding, the initial bootstrap that CI deliberately
 does not perform, and a live report-ingest check.
 
 ## Prerequisites
@@ -41,7 +41,8 @@ Cloudflare resources.
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ingest`    | Email handler; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; reporting and tenant variables; optional out-of-scope forwarding secret                                                                                                                   |
 | `processor` | Consumers for `INGEST_QUEUE` and `INGEST_DLQ`; producers for both queues; D1 `DB`; R2 `ARCHIVE` and `REFERENCE_DATA`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; SQLite-backed Durable Object `TENANT_COORDINATOR`; daily cron |
-| `app`       | Authenticated HTTP and static assets `ASSETS`; D1 `DB`; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; cross-Worker `TENANT_COORDINATOR`; daily cron; app and DNS-publication secrets |
+| `app`       | Authenticated HTTP and static assets `ASSETS`; D1 `DB`; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; cross-Worker `TENANT_COORDINATOR`; service binding to `report_auth_dns`; daily cron; app secrets |
+| `report_auth_dns` | No HTTP surface (`fetch` is hard-coded to return 404); D1 `DB`; DNS-publication secrets; reachable only through `app`'s service binding                                                                                                        |
 | `public`    | Anonymous HTTP; D1 `DB`; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; rate limiter `TLSRPT_RATE_LIMITER`                                                                                                                                              |
 
 `ARCHIVE` is the raw-report system of record. `REFERENCE_DATA` holds refreshable public-suffix and
@@ -53,8 +54,8 @@ The non-binding configuration is also part of the deployment contract:
 
 | Key                                              | Worker environments       | Purpose                                                                                 |
 | ------------------------------------------------ | ------------------------- | --------------------------------------------------------------------------------------- |
-| `REPORTING_DOMAIN`                               | all four                  | Envelope boundary, generated report addresses and public TLS-report tenant resolution   |
-| `DEFAULT_TENANT_ID`                              | all four                  | Single-tenant scope; keep `default` unless the application is changed for multi-tenancy |
+| `REPORTING_DOMAIN`                               | all five                  | Envelope boundary, generated report addresses and public TLS-report tenant resolution   |
+| `DEFAULT_TENANT_ID`                              | ingest, processor, app, public | Single-tenant scope; keep `default` unless the application is changed for multi-tenancy |
 | `OUT_OF_SCOPE_MAIL_DISPOSITION`                  | ingest                    | `reject`, `drop` or `forward` for mail outside the reporting namespace                  |
 | `OUT_OF_SCOPE_MAIL_FORWARD_TO`                   | ingest secret             | Verified forwarding destination when disposition is `forward`                           |
 | `APPLICATION_BASE_URL`                           | processor, app            | Canonical HTTPS origin used in notifications and application links                      |
@@ -64,7 +65,7 @@ The non-binding configuration is also part of the deployment contract:
 | `MAX_DECOMPRESSED_BYTES`                         | ingest, processor, public | Decompression ceiling for hostile input                                                 |
 | `DNS_RESOLVER_PRIMARY`, `DNS_RESOLVER_SECONDARY` | processor, app            | Bounded DNS-over-HTTPS resolver endpoints                                               |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_POLICY_AUD`        | app secrets               | Access issuer and application audience used by in-code JWT verification                 |
-| `REPORT_AUTH_DNS_TOKEN`, `REPORT_AUTH_ZONE_ID`   | app secrets               | Least-privilege external DMARC authorization publisher                                  |
+| `REPORT_AUTH_DNS_TOKEN`, `REPORT_AUTH_ZONE_ID`   | report_auth_dns secrets   | Least-privilege external DMARC authorization publisher, invoked only via `app`'s service binding |
 | `WEBHOOK_SIGNING_SECRET`                         | processor and app secrets | Required HMAC signing key; generic webhook delivery fails closed without it             |
 
 ## 1. Prepare the checkout
@@ -81,7 +82,7 @@ npx wrangler login
 Review `wrangler.jsonc` before creating anything. Replace every deployment-specific value while
 keeping the binding names above. In particular:
 
-- give all four Workers names unique to your account;
+- give all five Workers names unique to your account;
 - set the D1 database name, both R2 bucket names, both Queue names, the KV-backed `CACHE`, and the
   Analytics Engine dataset name;
 - make `env.app.durable_objects.bindings[0].script_name` exactly match the processor Worker name;
@@ -147,7 +148,7 @@ resolved configuration:
 
 ```sh
 npm run gate
-for worker_env in ingest processor app public; do
+for worker_env in ingest processor report_auth_dns app public; do
   npx wrangler deploy --dry-run --config "$SELF_HOST_CONFIG" --env "$worker_env"
 done
 ```
@@ -174,15 +175,17 @@ Confirm that Wrangler reports no unapplied migrations before enabling inbound ma
 applied migration. Repair a schema by adding a new forward migration; see `migrations/README.md` for
 the destructive-recovery boundary.
 
-## 5. Bootstrap all four Workers
+## 5. Bootstrap all five Workers
 
 The checked-in CI workflow uploads versions without reconciling routes or custom domains. It is for
 routine releases after bootstrap, not the first deployment. Deploy the processor first because it
-owns `TenantCoordinator`; the app binds to that class by processor script name.
+owns `TenantCoordinator`; the app binds to that class by processor script name. Deploy
+`report_auth_dns` before `app` so the service binding target already exists.
 
 ```sh
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env processor
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env ingest
+npx wrangler deploy --config "$SELF_HOST_CONFIG" --env report_auth_dns
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env app
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env public
 ```
@@ -191,6 +194,7 @@ Confirm in the Cloudflare dashboard that:
 
 - the processor is the consumer for both Queues and the ingest Queue uses the configured DLQ;
 - the app binding points to the processor's `TenantCoordinator` class;
+- the app's service binding resolves to the deployed `report_auth_dns` Worker;
 - the app and public custom domains are active with valid certificates;
 - both daily cron triggers exist; and
 - the public Worker is not covered by an Access application.
@@ -217,8 +221,8 @@ least-privilege API token with DNS Read and DNS Edit on the **reporting zone onl
 that zone's ID:
 
 ```sh
-npx wrangler secret put REPORT_AUTH_DNS_TOKEN --config "$SELF_HOST_CONFIG" --env app
-npx wrangler secret put REPORT_AUTH_ZONE_ID --config "$SELF_HOST_CONFIG" --env app
+npx wrangler secret put REPORT_AUTH_DNS_TOKEN --config "$SELF_HOST_CONFIG" --env report_auth_dns
+npx wrangler secret put REPORT_AUTH_ZONE_ID --config "$SELF_HOST_CONFIG" --env report_auth_dns
 ```
 
 If `OUT_OF_SCOPE_MAIL_DISPOSITION` is `forward`, verify the destination in Email Routing first and
@@ -374,13 +378,13 @@ environment:
 - `D1_DATABASE_ID`
 - `KV_NAMESPACE_ID`
 
-Use a least-privilege deployment token capable of uploading the four Workers and managing their
+Use a least-privilege deployment token capable of uploading the five Workers and managing their
 declared bindings, Queues and D1 migrations. The application and ingest runtime secrets remain on
 their Workers; they do not belong in GitHub.
 
 On every push, `.github/workflows/ci.yml` runs the complete gate. On `main`, it then builds assets,
-resolves the D1 and KV IDs into an ephemeral configuration, preflights all four bundles, applies D1
-migrations, uploads all four versions, and deploys them at 100 percent. Its version-only release path
+resolves the D1 and KV IDs into an ephemeral configuration, preflights all five bundles, applies D1
+migrations, uploads all five versions, and deploys them at 100 percent. Its version-only release path
 does not create resources, custom domains, Email Routing rules or Access policies.
 
 For a public-Worker change, verify the existing anonymous policy and TLS-report endpoints before

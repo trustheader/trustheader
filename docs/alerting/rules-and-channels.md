@@ -1,0 +1,118 @@
+# Alert rules and channels
+
+TrustHeader evaluates a fixed set of rule types against a tenant's stored reporting and assessment
+history and dispatches matching events to operator-configured channels. This page covers what each
+rule type detects, what each channel renders, and — the part that matters most for a self-hosted
+deployment — how a channel's delivery target is approved before anything is ever sent to it. For the
+frozen architectural record behind this design, see
+[../design/alerting-authority.md](../design/alerting-authority.md).
+
+## Rule types
+
+Each rule type is implemented as one evaluator (`src/alerting/evaluators/`) with its own `ruleType`
+string and its own defaults, tunable per rule via stored `threshold`, window, and `parameters`
+fields.
+
+| Rule type (`ruleType`) | Detects | Compares against | Threshold defaults |
+|---|---|---|---|
+| `compliance-posture-regression` | A statistically significant drop in DMARC-aligned pass rate between two periods, or a drop in assessment score. | Baseline vs. comparison period, restricted to reporters present in both periods; a two-proportion z-test at the 95% confidence level (z ≥ 1.96) gates the alignment-rate signal. | `minimumDropPercentagePoints`: 10. `minimumComparedMessages`: 100 (evaluated messages required in both periods). |
+| `failure-spike-delivery-health` | A statistically significant spike in authentication failure rate, or any TLS delivery failure — with a certificate-expiry failure always taking severity `critical` over other TLS failure types. | A rolling baseline of daily failure-rate measurements vs. the current comparison period; same z ≥ 1.96 significance gate. | `minimumBaselineDays`: 7. `minimumSpikePercentagePoints`: 5. `minimumComparedMessages`: 100. |
+| `dns-drift-policy-downgrade` | An unattributed change to a policy-relevant DNS record (`dmarc`, `spf`, `dkim`, `mx`, `mta-sts`, `tls-rpt`) between two consecutive stored DNS snapshots for a domain. | The two most recent domain DNS snapshots; a change already matched to a recorded `domain_change` row in the same window is treated as attributed and excluded. | Domain-scoped; no separate numeric threshold — every unattributed drift in a tracked record kind is a candidate. |
+| `new-sender` | A source IP sending at meaningful volume for a domain that has not sent before, and has not been reviewed, approved, muted, or already seen inside the comparison window. | Messages from that source in the comparison window against message-count and prior-observation state. | `threshold` (volume floor): 5 messages. `comparisonWindowDays`: 1. |
+| `no-report` | No qualifying report received for an active, non-intentionally-non-sending domain within the expected reporting interval. | The domain's report-expectation start time and its most recent qualifying report receipt. | `DEFAULT_EXPECTED_REPORT_INTERVAL_SECONDS`: 86,400 (24 hours); bounded between 1 second and 31,536,000 seconds (365 days). |
+| `ingest-pipeline-health` | A spike in unknown-payload ingest volume for the whole tenant (not domain-scoped). | A comparison-window daily rate against a baseline-window daily rate, gated by a minimum comparison-window count and a spike multiplier. | `defaultBaselineWindowDays`: 7. `defaultComparisonWindowDays`: 1. `defaultSpikeMultiplier`: 2×. `minimumBaselineWindowDays` (floor on a configured baseline): 3. |
+
+## Channel types
+
+Four channel kinds exist (`AlertChannelKind`, `src/api/alerts.ts:27`): `email`, `webhook`, `slack`,
+`teams`.
+
+- **`email`** renders a subject, HTML body, and plain-text body via `renderAlertDispatchEmail()`
+  (`src/alerting/email-templates.ts`), sent through the configured Email binding to the channel's
+  stored target address.
+- **`webhook`** posts a generic signed JSON payload built from the stable, key-sorted JSON encoding
+  (`stableJson()`, `src/alerting/channels/signature.ts`).
+- **`slack`** posts a Slack Block Kit payload — a header, section fields, and an optional link button
+  — built by `renderSlackAlert()` (`src/alerting/channels/slack.ts`).
+- **`teams`** posts an equivalent card payload for Microsoft Teams, built by `renderTeamsAlert()`
+  (`src/alerting/channels/teams.ts`).
+
+## Target approval
+
+This is the security-critical mechanism in alerting: **whether an alert channel is allowed to be
+delivered to at all.**
+
+Approval is a private, operator-controlled allowlist of exact HTTPS hostnames, resolved by
+`resolveApprovedAlertChannelHosts()` (`src/alerting/channels/approval.ts:15`) from a Secrets Store
+binding named `ALERT_CHANNEL_APPROVED_HOSTS_STORE`, holding a secret named
+`ALERT_CHANNEL_APPROVED_HOSTS`. **Approved hostnames and recipient addresses must never be written
+into repository material** — a value belongs only in the operator's own Secrets Store, never in a
+config file, a doc, or a test fixture.
+
+The resolver fails closed in every direction:
+
+- **A missing configuration is a hard failure.** The secret is resolved with `required: true`; if
+  neither the Secrets Store binding nor a fallback value is available, resolution throws rather than
+  falling through to an unapproved-but-permissive default.
+- **A malformed configuration is a hard failure.** The stored value must parse as a JSON array of
+  distinct, normalized exact hostnames (`parseApprovedAlertChannelHosts()`,
+  `src/alerting/channels/approval.ts:41`); anything else — invalid JSON, a non-array, a duplicate
+  entry, an entry that doesn't validate as a bare hostname — is rejected outright, not partially
+  accepted.
+- **An empty allowlist is valid configuration**, and it means exactly what it looks like: every
+  external (non-email) channel is disabled, while existing channel rows, delivery history, and event
+  records are all preserved. Disabling delivery is never destructive.
+
+`isApprovedAlertChannelTarget()` (`src/alerting/channels/approval.ts:64`) is the actual gate applied
+at delivery time: `email` targets are approved unconditionally (email delivery is constrained
+instead by the configured Email binding's own destination allowlist), while `webhook`, `slack`, and
+`teams` targets must have their exact lowercased hostname present in the resolved set.
+
+**An unapproved target is a permanent, non-retryable delivery failure**, not a silent skip.
+`createAlertChannelDelivery().deliver()` checks approval before attempting delivery
+(`src/alerting/channels.ts:244`) and, on failure, returns a `permanent` outcome with detail `"Alert
+channel {channelId} has an unsafe target."` — the same permanent-failure path used for a channel that
+does not exist or has been disabled. A permanent failure is recorded and does not get retried; the
+distinction between a permanent and a retryable failure exists precisely so an unapproved target does
+not get treated as a transient problem worth retrying.
+
+## Payload signing is a different mechanism, for a different purpose
+
+The webhook channel separately signs its payload with an HMAC-SHA256 signature
+(`signWebhookPayload()`, `src/alerting/channels/signature.ts:8`), sent as the
+`x-trustheader-signature` header over the stable JSON encoding of the payload. **Signing authenticates
+the sender to the receiving endpoint — it proves the payload came from this TrustHeader deployment and
+was not tampered with in transit. It plays no part in deciding whether a target is approved to
+receive alerts at all.** Approval happens first, at the exact-hostname allowlist described above, and
+is what decides whether delivery is attempted; signing happens only once a delivery to an
+already-approved target is actually sent. A signed payload to an unapproved host is never produced,
+because the approval check runs first and returns a permanent failure before any request is built.
+Slack and Teams deliveries are not signed at all — their authenticity relies on the target webhook URL
+itself being a shared secret, which is exactly why those targets go through the same approval
+allowlist as a generic webhook.
+
+## Rate limiting
+
+Chat delivery (Slack and Teams) is rate-limited at two layers, and only the second is authoritative.
+
+- **A per-isolate in-memory limiter** (`createChannelRateLimiter()`,
+  `src/alerting/channels/rate-limit.ts:18`) defaults to 10 deliveries per 60-second window per
+  channel key, tracked in a bounded map (at most 256 tracked windows, oldest evicted first). This is
+  explicitly a local optimization — a hot isolate's own damper — and is checked and committed
+  only *around* the durable reservation below, never in place of it.
+- **A durable per-tenant ceiling**, reserved via `ChatChannelCeiling.reserve()`
+  (`src/alerting/channels/channel-ceiling.ts`), backed by the same tenant-scoped coordinator used
+  elsewhere for claim/confirm/release semantics. This is the real authority: delivery reserves a slot
+  from the durable coordinator first, and only commits the local in-memory limiter's state *after*
+  that durable reservation is confirmed (`reserveChatSlot()`, `src/alerting/channels.ts:568`) — a
+  confirm-before-send sequence, not a fire-and-hope one.
+
+**An unconfigured durable ceiling is a permanent delivery failure, not a fallback to the local
+limiter.** If no `ChatChannelCeiling` was supplied at all, `reserveChatSlot()` returns
+`"unconfigured"`, and the delivery path turns that into a `permanent` outcome with detail naming the
+channel kind and stating plainly that notifications are disabled because the durable rate ceiling is
+not configured (`src/alerting/channels.ts:274`). A durable-ceiling call that fails at request time
+(the coordinator is unreachable) is treated differently and more leniently — a `retryable-failure`,
+since that is a transient condition rather than a missing configuration — and a reservation the
+ceiling actively declines is `suppressed`, also retryable. Only the complete absence of a configured
+ceiling is treated as permanent, because there is no sense in which retrying it later would help.

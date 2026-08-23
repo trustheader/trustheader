@@ -1,0 +1,117 @@
+# Documentation site manifest.
+#
+# This repository owns the documentation content under `docs/` and this file.
+# The presentation repository `m7kni/dmarc-reporties-docs` owns the theme, the
+# strict build, the Worker configuration and the deployment. Nothing about how
+# the site is built belongs here, and nothing about what the product does
+# belongs there.
+#
+# Every navigation target below must resolve to a Markdown file that exists and
+# is not excluded. The build fails otherwise, rather than shipping a sidebar
+# entry that goes nowhere.
+
+[site]
+name = "TrustHeader documentation"
+description = "Engineering and operations documentation for TrustHeader: report ingestion, domain assessment, alerting, and running the platform."
+author = "Rob Knight"
+
+# Excluded from the published site.
+#
+# `design/trustheader/` is the exported design handoff — artboards in a
+# design-tool component format, notification email renders, and token
+# stylesheets. It is a specification for building the client, not a page anyone
+# reads. Publishing it would put a second, competing description of every
+# surface next to the real one.
+exclude = [
+    "design/trustheader/**",
+]
+
+[[site.nav]]
+Home = "index.md"
+
+[[site.nav]]
+Platform = [
+    { Architecture = "architecture/overview.md" },
+    { "Data flow" = "architecture/data-flow.md" },
+    { "Storage and queues" = "architecture/storage.md" },
+    { "Security boundaries" = "architecture/security-boundaries.md" },
+]
+
+[[site.nav]]
+"Report ingestion" = [
+    { "Receiving reports" = "ingest/receiving-reports.md" },
+    { "Hostile input handling" = "ingest/hostile-input.md" },
+    { "Report parsers" = "ingest/parsers.md" },
+    { "Failure handling" = "ingest/failure-handling.md" },
+    { "Historical backfill" = "operators/historical-backfill.md" },
+]
+
+[[site.nav]]
+"Domain assessment" = [
+    { "How assessment works" = "assessment/how-it-works.md" },
+    { "Check catalogue" = "assessment/check-catalogue.md" },
+    { "DNS and enrichment" = "assessment/dns-and-enrichment.md" },
+    { "Reference datasets" = [
+        { Overview = "data-sources/README.md" },
+        { "DKIM selectors" = "data-sources/dkim-selectors.md" },
+        { "IP to ASN" = "data-sources/ip-to-asn.md" },
+        { "Public Suffix List" = "data-sources/public-suffix-list.md" },
+    ] },
+]
+
+[[site.nav]]
+Alerting = [
+    { "Rules and channels" = "alerting/rules-and-channels.md" },
+    { "Alert rule authority" = "design/alerting-authority.md" },
+]
+
+[[site.nav]]
+API = [
+    { "Application API" = "api/README.md" },
+    { "Data export" = "api/data-export.md" },
+    { "Delegation exit" = "operators/delegation-exit.md" },
+]
+
+[[site.nav]]
+Operations = [
+    { "Quick start" = "operators/quick-start.md" },
+    { "Self-hosting" = "operators/self-hosting.md" },
+    { "Configuration reference" = "operations/configuration.md" },
+    { Deployment = "operations/deployment.md" },
+    { Observability = "operations/observability.md" },
+    { "Email routing" = "operators/email-routing.md" },
+    { "Secrets store" = "operators/secrets-store.md" },
+    { "Failure reporting" = "operators/failure-reporting.md" },
+    { "Operating costs" = "operators/operating-costs.md" },
+]
+
+[[site.nav]]
+Runbooks = [
+    { "Ingest is not producing reports" = "runbooks/ingest-not-producing-reports.md" },
+    { "The dead-letter queue is filling" = "runbooks/dead-letter-queue.md" },
+    { "Reprocess a stored report" = "runbooks/reprocess-a-report.md" },
+    { "Rotate a deployment credential" = "runbooks/rotate-a-deployment-credential.md" },
+]
+
+[[site.nav]]
+Verification = [
+    { "Test strategy" = "testing/test-strategy.md" },
+    { "SPF conformance corpus" = "testing/spf-rfc7208-conformance.md" },
+    { "Synthetic reporter" = "testing/synthetic-reporter.md" },
+]
+
+[[site.nav]]
+"Design records" = [
+    { Overview = "design/README.md" },
+    { "Cloudflare for SaaS zone setup" = "design/cloudflare-for-saas/README.md" },
+    { "Custom hostname provisioning" = "design/custom-hostname-provisioning/README.md" },
+    { "Hosted MTA-STS onboarding" = "design/hosted-mta-sts-onboarding/README.md" },
+    { "Per-zone email routing" = "design/per-zone-email-routing/README.md" },
+    { "Provider DNS onboarding" = "design/provider-dns/README.md" },
+]
+
+[[site.nav]]
+"Security and licensing" = [
+    { "XML parser decision" = "security/xml-parser-decision.md" },
+    { "Dependency and licence audit" = "legal/dependency-supply-chain-and-licence-audit.md" },
+]
