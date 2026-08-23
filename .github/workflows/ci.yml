@@ -106,6 +106,12 @@ jobs:
         run: node scripts/ci/authenticated-smoke.mjs
       - name: Install deployed-browser test runtime
         run: npx playwright install --with-deps chromium
+      - name: Wait for the deployed origin to serve this build
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/ci/await-deployed-assets.mjs
       - name: Exercise deployed application as an authenticated person
         env:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
