@@ -623,6 +623,12 @@ function ArtifactList({ schedule, artifacts }) {
             )}/artifacts/${encodeURIComponent(artifact.artifactId)}`}
             download={artifact.filename}
             style={artifactLink}
+            // Without this the accessible name is the concatenated run of every
+            // field, because the fields are separated visually rather than by
+            // any character a screen reader announces.
+            aria-label={`Download ${artifact.filename}, ${artifact.kind.toUpperCase()}, ${formatBytes(
+              artifact.byteLength,
+            )}, ${formatDate(artifact.createdAt)}`}
           >
             <Download aria-hidden="true" size={15} />
             <span style={artifactContent}>

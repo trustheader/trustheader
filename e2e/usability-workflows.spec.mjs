@@ -225,3 +225,69 @@ test("no rendered text collides with other text on the monitored domains list", 
     expect(collisions, `overlapping text at ${width}px`).toEqual([]);
   }
 });
+
+test("scheduled export rows present each field distinctly and announce it clearly", async ({
+  page,
+}) => {
+  for (const width of [1280, 1440, 1920]) {
+    // Size the viewport before loading. Measuring after a resize can report the
+    // layout the previous width produced.
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto("/scheduled-exports");
+
+    // Guard against a vacuous pass: an empty page has no fields to concatenate.
+    await expect(page.locator("[data-field]").first()).toBeVisible({ timeout: 30_000 });
+
+    const fields = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-field]")].map((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          field: element.getAttribute("data-field"),
+          x: rect.x,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+          width: rect.width,
+        };
+      }),
+    );
+
+    expect(fields.length, `no scheduled-export fields rendered at ${width}px`).toBeGreaterThan(4);
+
+    // Every field must occupy its own box. Concatenation shows up as a zero
+    // width or as two fields sharing the same horizontal space on one line.
+    for (const field of fields) {
+      expect(field.width, `${field.field} has no width at ${width}px`).toBeGreaterThan(0);
+    }
+
+    const collisions = [];
+    for (const [index, first] of fields.entries()) {
+      for (const second of fields.slice(index + 1)) {
+        const overlapX = Math.min(first.right, second.right) - Math.max(first.x, second.x);
+        const overlapY = Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top);
+        if (overlapX > 4 && overlapY > 4) {
+          collisions.push(`${first.field} overlaps ${second.field}`);
+        }
+      }
+    }
+    expect(collisions, `overlapping scheduled-export fields at ${width}px`).toEqual([]);
+  }
+
+  // A field separated only by layout is still one run of text to a screen
+  // reader, so each control has to carry a name that separates them. Do not
+  // test for a comma anywhere in the name: the formatted timestamp contains
+  // one of its own, which makes that check pass on a fully concatenated name.
+  const downloads = await page.evaluate(() =>
+    [...document.querySelectorAll("main a[download]")].map((element) => ({
+      filename: element.getAttribute("download") ?? "",
+      name: element.getAttribute("aria-label") ?? (element.textContent ?? "").trim(),
+    })),
+  );
+  expect(downloads.length, "no download links rendered").toBeGreaterThan(0);
+  for (const { filename, name } of downloads) {
+    const segments = name.split(",").map((segment) => segment.trim());
+    expect(segments, `"${name}" does not announce ${filename} as a field of its own`).toContain(
+      filename,
+    );
+  }
+});
