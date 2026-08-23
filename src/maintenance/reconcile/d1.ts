@@ -148,14 +148,6 @@ export function createD1RetainedReconciliationStore(
                  AND kind = 'unknown'
                  AND error_code = 'unclassified-payload'
                  AND reconciliation_screened_at IS NULL
-             ),
-             owned_target AS (
-               SELECT 1
-               FROM ingest_triage
-               WHERE tenant_id = ? AND r2_key = ?
-                 AND kind = 'unknown'
-                 AND error_code = 'unclassified-payload'
-                 AND attachment_index IN (SELECT attachment_index FROM target_index)
              )
            UPDATE ingest_triage
            SET reconciliation_screened_at = COALESCE(reconciliation_screened_at, ?),
@@ -178,15 +170,12 @@ export function createD1RetainedReconciliationStore(
              AND kind = 'unknown'
              AND error_code = 'unclassified-payload'
              AND reconciliation_screened_at IS NULL
-             AND EXISTS (SELECT 1 FROM owned_candidate)
-             AND EXISTS (SELECT 1 FROM owned_target)`,
+             AND EXISTS (SELECT 1 FROM owned_candidate)`,
         )
         .bind(
           ...attachmentIndexes,
           tenantId,
           requiredId(candidate.triageId),
-          r2Key,
-          tenantId,
           r2Key,
           requiredTimestamp(screenedAt),
           requiredTargetType(target.targetType),
