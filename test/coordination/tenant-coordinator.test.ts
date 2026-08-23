@@ -742,17 +742,28 @@ describe("assessment API coordination round trip", () => {
     const stub = namespace.getByName("default");
     const fetchSpy = mockEmptyDnsResponses();
     try {
-      await runInDurableObject(stub, async (instance, state) => {
-        const pending = state.storage.sql
-          .exec<{ count: number }>(
-            `SELECT COUNT(*) AS count FROM pending_subject
-             WHERE kind = 'assessment'`,
-          )
-          .one().count;
-        if (pending > 0) {
-          await (instance as TenantCoordinator).alarm();
-        }
-      });
+      // The 202 returns before the coordinator has necessarily committed the
+      // pending row, so reading it once and skipping the alarm when it is
+      // absent turns that race into an empty list rather than a wait.
+      let queued = false;
+      for (let attempt = 0; attempt < 50 && !queued; attempt += 1) {
+        await runInDurableObject(stub, async (instance, state) => {
+          queued =
+            state.storage.sql
+              .exec<{ count: number }>(
+                `SELECT COUNT(*) AS count FROM pending_subject
+                 WHERE kind = 'assessment'`,
+              )
+              .one().count > 0;
+          if (queued) {
+            await (instance as TenantCoordinator).alarm();
+          }
+        });
+        if (!queued) await scheduler.wait(10);
+      }
+      if (!queued) {
+        throw new Error("The coordinator never queued the assessment subject.");
+      }
     } finally {
       fetchSpy.mockRestore();
     }
