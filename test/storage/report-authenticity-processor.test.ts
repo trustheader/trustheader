@@ -398,6 +398,15 @@ function sourceWithVerdict(authenticationVerdict: "pass" | "fail"): EmailRouting
 function reportDatabase(batch: (commands: readonly SqlCommand[]) => Promise<void>): ReportDatabase {
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
+      if (command.sql.includes("INSERT INTO dmarc_aggregate_arrival")) {
+        return Promise.resolve({
+          tenant_id: command.params[0],
+          r2_key: command.params[1],
+          policy_domain: command.params[2],
+          received_at: command.params[3],
+          parsed_at: command.params[4],
+        } as T);
+      }
       return Promise.resolve(
         (command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : null) as T | null,
       );
@@ -454,6 +463,15 @@ function replayReportDatabase(
   let remainingFinishFailures = failurePlan.finishFailures ?? 0;
   const database: ReportDatabase = {
     first<T>(command: SqlCommand): Promise<T | null> {
+      if (command.sql.includes("INSERT INTO dmarc_aggregate_arrival")) {
+        return Promise.resolve({
+          tenant_id: command.params[0],
+          r2_key: command.params[1],
+          policy_domain: command.params[2],
+          received_at: command.params[3],
+          parsed_at: command.params[4],
+        } as T);
+      }
       return Promise.resolve(
         (command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : { id: 41 }) as T,
       );

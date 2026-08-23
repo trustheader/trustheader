@@ -86,6 +86,7 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
         ),
         ingestAddressUpsert(database, tenantId, domain, ingestMode, reportToken, "active", addedAt),
         noReportRuleReconcile(database, tenantId, domain, addedAt),
+        pipelineQuietRuleReconcile(database, tenantId, addedAt),
       ];
       await atomicBatch(database, statements);
     },
@@ -293,6 +294,40 @@ function noReportRuleReconcile(
        WHERE tenant_id = ?1 AND rule_type = 'no-report' AND subject_domain = ?2
      )`,
     [domain, config, createdAt],
+  );
+}
+
+function pipelineQuietRuleReconcile(
+  database: TenantDatabase,
+  tenantId: string,
+  createdAt: string,
+): TenantStatement {
+  const config = JSON.stringify({
+    configVersion: 1,
+    delivery: "immediate",
+    scope: "all",
+    channelIds: [],
+    threshold: 1,
+    evaluationIntervalSeconds: 3_600,
+    dedupeWindowSeconds: 86_400,
+    baselineWindowDays: null,
+    comparisonWindowDays: null,
+    suppressions: [],
+    parameters: { severity: "critical" },
+  });
+  return prepareTenantScoped(
+    database,
+    tenantId,
+    `INSERT INTO alert_rule (
+       tenant_id, rule_type, subject_domain, config_json, is_enabled,
+       created_at, updated_at
+     )
+     SELECT ?1, 'ingest-pipeline-quiet', NULL, ?2, 0, ?3, ?3
+     WHERE NOT EXISTS (
+       SELECT 1 FROM alert_rule
+       WHERE tenant_id = ?1 AND rule_type = 'ingest-pipeline-quiet'
+     )`,
+    [config, createdAt],
   );
 }
 

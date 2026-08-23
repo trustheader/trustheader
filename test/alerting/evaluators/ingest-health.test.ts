@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-
+import type { AlertRuleEvaluationContext } from "../../../src/alerting/evaluation";
 import {
   createD1IngestHealthVolumeProvider,
   createIngestHealthEvaluator,
   type IngestHealthVolumeProvider,
 } from "../../../src/alerting/evaluators/ingest-health";
-import type { AlertRuleEvaluationContext } from "../../../src/alerting/evaluation";
 import type { TriageSqlCommand } from "../../../src/storage/triage";
 
 const now = new Date("2026-08-19T12:00:00.000Z");

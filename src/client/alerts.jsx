@@ -42,6 +42,11 @@ const rulePresentation = {
     description:
       "Tracks unknown and malformed ingest volume against baseline. This rule is always tenant-wide.",
   },
+  "ingest-pipeline-quiet": {
+    Icon: Activity,
+    description:
+      "Fires when tenant-attributed SMTP receipts stop beyond the earliest applicable domain deadline. This rule is always tenant-wide.",
+  },
   "no-report": {
     Icon: Activity,
     description:
@@ -382,7 +387,8 @@ function RuleEditor({ rule, channels, onSave }) {
     description: "Uses the stored rule configuration and its tenant-scoped evidence.",
   };
   const RuleIcon = presentation.Icon;
-  const tenantWide = rule.ruleType === "ingest-pipeline-health";
+  const tenantWide =
+    rule.ruleType === "ingest-pipeline-health" || rule.ruleType === "ingest-pipeline-quiet";
   const noReport = rule.ruleType === "no-report";
   const [enabled, setEnabled] = useState(rule.enabled);
   const [severity, setSeverity] = useState(rule.severity);
@@ -667,6 +673,7 @@ function ruleTitle(ruleType) {
     "dns-drift-policy-downgrade": "DNS drift & policy downgrade",
     "failure-spike-delivery-health": "Failure spike & TLS delivery",
     "ingest-pipeline-health": "Ingest pipeline health",
+    "ingest-pipeline-quiet": "Ingest pipeline quiet",
     "no-report": "No DMARC aggregate report",
   };
   return titles[ruleType] ?? ruleType;

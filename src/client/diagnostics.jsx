@@ -215,6 +215,43 @@ export function DiagnosticsView({ diagnostics }) {
         />
       </div>
 
+      <section aria-labelledby="retained-payload-classification-heading">
+        <div className="page-section-heading">
+          <h2 id="retained-payload-classification-heading">Retained payload classification</h2>
+          <p>
+            Distinct payload identities are deduplicated by digest. These categories are mutually
+            exclusive and do not add lifecycle annotations into a total. Origin and authentication
+            provenance are unavailable, so structure identifies a processing candidate, not a
+            sender.
+          </p>
+        </div>
+        <div className="state-grid">
+          <CountCategory
+            title="Standards-shaped, no stored child"
+            value={diagnostics.retainedPayloadClasses.standardsShapedNoStoredChild}
+            tone="warn"
+          />
+          <CountCategory
+            title="Accepted-child lifecycle history"
+            value={diagnostics.retainedPayloadClasses.acceptedChildLifecycleHistory}
+          />
+          <CountCategory
+            title="Explicit hardening rejection"
+            value={diagnostics.retainedPayloadClasses.explicitHardeningRejections}
+            tone="warn"
+          />
+          <CountCategory
+            title="Attachment-free or non-report"
+            value={diagnostics.retainedPayloadClasses.attachmentFreeOrNonReport}
+          />
+          <CountCategory
+            title="Opaque retry or unavailable"
+            value={diagnostics.retainedPayloadClasses.opaqueRetryOrUnavailable}
+            tone="warn"
+          />
+        </div>
+      </section>
+
       <div className="page-section-heading">
         <h2>Lifecycle annotations</h2>
         <p>These annotations can overlap. They do not form a grand total.</p>
@@ -390,6 +427,7 @@ function isDiagnostics(value) {
     isTotals(value.totals) &&
     isProvenance(value.activeUnresolvedByProvenance) &&
     isLifecycleAnnotations(value.lifecycleAnnotations) &&
+    isRetainedPayloadClasses(value.retainedPayloadClasses) &&
     Array.isArray(value.alerts) &&
     value.alerts.every(isPipelineAlert) &&
     isUnavailable(value.unavailable) &&
@@ -445,6 +483,17 @@ function isLifecycleAnnotations(value) {
     nullableCount(value.deduplicatedPayloads) &&
     nullableCount(value.deadLetteredPayloads) &&
     nullableCount(value.externalDependencyFailurePayloads)
+  );
+}
+
+function isRetainedPayloadClasses(value) {
+  return (
+    isObject(value) &&
+    nullableCount(value.standardsShapedNoStoredChild) &&
+    nullableCount(value.acceptedChildLifecycleHistory) &&
+    nullableCount(value.explicitHardeningRejections) &&
+    nullableCount(value.attachmentFreeOrNonReport) &&
+    nullableCount(value.opaqueRetryOrUnavailable)
   );
 }
 

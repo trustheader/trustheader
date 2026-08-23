@@ -1,5 +1,5 @@
-import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
 import type { TriageDatabase } from "../../storage/triage";
+import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
 
 export interface IngestHealthVolume {
   readonly baselineCount: number;

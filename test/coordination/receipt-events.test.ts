@@ -1,9 +1,9 @@
-import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-
-import { createD1ReceiptEventDatabase } from "../../src/storage/receipt-events";
 import type { IngestMessage } from "../../src/shared/types";
+import { createD1ReceiptEventDatabase } from "../../src/storage/receipt-events";
+import { expireReceiptEvents } from "../../src/workers/processor";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
@@ -31,13 +31,15 @@ describe("receipt event storage", () => {
 
     const row = await database()
       .prepare(
-        `SELECT reporter_domain, external_dependency, external_dependency_failed_at, dead_lettered_at
+        `SELECT reporter_domain, ingest_origin, external_dependency,
+                external_dependency_failed_at, dead_lettered_at
        FROM ingest_receipt_event WHERE tenant_id = ?`,
       )
       .bind(tenantId)
       .first();
     expect(row).toEqual({
       reporter_domain: "receiver.invalid",
+      ingest_origin: "smtp",
       external_dependency: "r2",
       external_dependency_failed_at: "2026-08-01T00:01:00.000Z",
       dead_lettered_at: "2026-08-01T00:02:00.000Z",
@@ -69,9 +71,44 @@ describe("receipt event storage", () => {
         .first(),
     ).toEqual({ count: 0 });
   });
+
+  it("expires only events older than the exact 90-day boundary and is idempotent", async () => {
+    const tenantId = "tenant-receipt-retention-boundary";
+    await database()
+      .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+      .bind(tenantId, "Receipt retention tenant", "2025-12-31T00:00:00.000Z")
+      .run();
+    const store = createD1ReceiptEventDatabase(database());
+    await store.recordReceived(
+      ingestMessage(tenantId, "archive/receipt-before-boundary", "2025-12-31T23:59:59.999Z"),
+    );
+    await store.recordReceived(
+      ingestMessage(tenantId, "archive/receipt-at-boundary", "2026-01-01T00:00:00.000Z"),
+    );
+
+    await expect(
+      expireReceiptEvents(database(), new Date("2026-04-01T00:00:00.000Z")),
+    ).resolves.toBe(1);
+    await expect(
+      expireReceiptEvents(database(), new Date("2026-04-01T00:00:00.000Z")),
+    ).resolves.toBe(0);
+    expect(
+      await database()
+        .prepare(
+          `SELECT COUNT(*) AS count, MIN(received_at) AS oldest
+           FROM ingest_receipt_event WHERE tenant_id = ?`,
+        )
+        .bind(tenantId)
+        .first(),
+    ).toEqual({ count: 1, oldest: "2026-01-01T00:00:00.000Z" });
+  });
 });
 
-function ingestMessage(tenantId: string, r2Key = "archive/receipt"): IngestMessage {
+function ingestMessage(
+  tenantId: string,
+  r2Key = "archive/receipt",
+  receivedAt = "2026-01-01T00:00:00.000Z",
+): IngestMessage {
   return {
     tenantId,
     r2Key,
@@ -79,7 +116,7 @@ function ingestMessage(tenantId: string, r2Key = "archive/receipt"): IngestMessa
     envelopeFrom: "private-local-part@receiver.invalid",
     envelopeTo: "reports@example.invalid",
     messageId: null,
-    receivedAt: "2026-01-01T00:00:00.000Z",
+    receivedAt,
     rawSize: 1,
     sha256: "synthetic-digest",
     ingestOrigin: "smtp",

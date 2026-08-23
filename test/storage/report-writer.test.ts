@@ -336,6 +336,41 @@ it.each([
   expect(batch).not.toHaveBeenCalled();
 });
 
+it.each([null, "", "   "])(
+  "rejects activity provenance with a missing source event id (%j) at the write boundary",
+  async (sourceEventId) => {
+    const batch = vi.fn(() => Promise.resolve());
+    const db: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        const result = command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : null;
+        return Promise.resolve(result as T | null);
+      },
+      batch,
+    };
+
+    await expect(
+      writeAggregateReport(db, {
+        ...aggregateInput(),
+        authenticationEvidence: {
+          provenance: {
+            source: "email-routing-activity",
+            sourceEventId,
+            observedAt: "2026-08-18T01:00:00.000Z",
+          },
+          senderAuthentication: "pass",
+          spfAligned: true,
+          dkimAligned: true,
+          reasonCode: "email-routing-activity-matched",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid-payload",
+      message: "Aggregate report activity provenance requires a non-empty source event id",
+    });
+    expect(batch).not.toHaveBeenCalled();
+  },
+);
+
 it("treats a concurrent UNIQUE-conflict winner as a duplicate", async () => {
   let reportLookups = 0;
   const batch = vi.fn(() => Promise.reject(new Error("UNIQUE constraint failed")));

@@ -1,12 +1,48 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AlertRuleEvaluationContext } from "../../../src/alerting/evaluation";
 import {
+  createD1NoReportProvider,
   createNoReportEvaluator,
   type NoReportObservation,
   type NoReportProvider,
 } from "../../../src/alerting/evaluators/no-report";
 
 describe("no-report evaluator", () => {
+  it("uses parsed aggregate arrivals regardless of analytics authenticity disposition", async () => {
+    const first = vi.fn((sql: string) =>
+      Promise.resolve(
+        /authenticity/i.test(sql)
+          ? null
+          : {
+              is_active: 1,
+              intentionally_non_sending: 0,
+              report_expectation_started_at: "2026-08-20T00:00:00.000Z",
+              matching_active_addresses: 1,
+              all_active_addresses: 1,
+              last_qualifying_received_at: "2026-08-23T00:00:00.000Z",
+            },
+      ),
+    );
+    const bind = vi.fn(() => ({ first: () => first(sql) }));
+    let sql = "";
+    const database = {
+      prepare(query: string) {
+        sql = query;
+        return { bind };
+      },
+    } as unknown as D1Database;
+
+    await expect(
+      createD1NoReportProvider(database).load(evaluationContext(new Date())),
+    ).resolves.toEqual({
+      expectationStartedAt: "2026-08-20T00:00:00.000Z",
+      lastQualifyingReceivedAt: "2026-08-23T00:00:00.000Z",
+    });
+    expect(sql).toContain("dmarc_aggregate_arrival");
+    expect(sql).toContain("arrival.received_at >= domain.report_expectation_started_at");
+    expect(sql).not.toMatch(/authenticity/i);
+  });
+
   it("fires at the inclusive expected-interval boundary and leaves event-key construction to the engine", async () => {
     const provider = fixedObservation({
       expectationStartedAt: "2026-08-22T12:00:00.000Z",

@@ -31,6 +31,13 @@ export interface DiagnosticsSnapshot {
     readonly deadLetteredPayloads: number;
     readonly externalDependencyFailurePayloads: number;
   };
+  readonly retainedPayloadClasses: {
+    readonly standardsShapedNoStoredChild: number;
+    readonly acceptedChildLifecycleHistory: number;
+    readonly explicitHardeningRejections: number;
+    readonly attachmentFreeOrNonReport: number;
+    readonly opaqueRetryOrUnavailable: number;
+  };
   readonly alerts: readonly never[];
   readonly throughput: {
     readonly byReporter: readonly DiagnosticsThroughputRow[];
@@ -75,6 +82,12 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
         window.from,
         window.to,
       ]).first();
+      const retainedPayloadClassesRow = await prepareDiagnosticsScoped(
+        database,
+        tenant,
+        retainedPayloadClassesSql,
+        [window.from, window.to],
+      ).first();
       const reporterRows = await prepareDiagnosticsScoped(database, tenant, reporterThroughputSql, [
         window.from,
         window.to,
@@ -98,6 +111,7 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
         totals,
         activeUnresolvedByProvenance: provenanceFromRow(provenanceRow),
         lifecycleAnnotations: annotationsFromRow(totalsRow),
+        retainedPayloadClasses: retainedPayloadClassesFromRow(retainedPayloadClassesRow),
         alerts: [],
         throughput: {
           byReporter: throughputRows(reporterRows.results, tenant, "reporter"),
@@ -189,6 +203,77 @@ const provenanceSql = `
     AND EXISTS (SELECT 1 FROM ingest_triage AS triage
       WHERE triage.tenant_id = receipt.tenant_id AND triage.r2_key = receipt.r2_key
         AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved')
+`;
+
+const retainedPayloadClassesSql = `
+  WITH window (tenant_id, from_at, to_at) AS (VALUES (?, ?, ?)),
+  triage_row AS (
+    SELECT
+      triage.tenant_id,
+      triage.r2_key,
+      triage.sha256,
+      triage.kind,
+      triage.attachment_index,
+      triage.attachment_content_type,
+      triage.error_code,
+      triage.reconciliation_target_type,
+      CASE WHEN EXISTS (
+        SELECT 1 FROM report AS child
+        WHERE child.tenant_id = triage.tenant_id AND child.r2_key = triage.r2_key
+      ) THEN 1 ELSE 0 END AS has_accepted_child
+    FROM ingest_triage AS triage
+    WHERE triage.tenant_id = (SELECT tenant_id FROM window)
+      AND triage.received_at >= (SELECT from_at FROM window)
+      AND triage.received_at < (SELECT to_at FROM window)
+      AND (
+        triage.kind = 'unknown'
+        OR triage.kind IN ('malformed', 'dead-letter')
+        OR triage.error_code IN ('malformed-input', 'dead-letter')
+      )
+  ),
+  payload AS (
+    SELECT
+      triage.sha256,
+      MAX(triage.has_accepted_child) AS has_accepted_child,
+      MAX(CASE WHEN triage.error_code IN (
+        'doctype-or-entity', 'decompressed-size-exceeded', 'container-depth-exceeded'
+      ) THEN 1 ELSE 0 END) AS hardened_rejection,
+      MAX(CASE WHEN triage.reconciliation_target_type = 'tlsrpt' THEN 1 ELSE 0 END)
+        AS tlsrpt_candidate,
+      MAX(CASE WHEN triage.reconciliation_target_type = 'dmarc-failure'
+        OR triage.attachment_content_type IN ('message/feedback-report', 'text/rfc822-headers')
+        THEN 1 ELSE 0 END) AS failure_candidate,
+      MAX(CASE WHEN triage.kind = 'unknown'
+        AND (
+          (triage.attachment_content_type IS NULL AND triage.attachment_index = 0)
+          OR triage.attachment_content_type = 'application/gzip'
+        )
+        THEN 1 ELSE 0 END) AS attachment_free_unknown
+    FROM triage_row AS triage
+    GROUP BY triage.sha256
+  )
+  SELECT
+    SUM(CASE WHEN has_accepted_child = 0
+      AND hardened_rejection = 0
+      AND (tlsrpt_candidate = 1 OR failure_candidate = 1)
+      THEN 1 ELSE 0 END) AS standards_shaped_no_stored_child,
+    SUM(CASE WHEN has_accepted_child = 1 THEN 1 ELSE 0 END)
+      AS accepted_child_lifecycle_history,
+    SUM(CASE WHEN has_accepted_child = 0 AND hardened_rejection = 1 THEN 1 ELSE 0 END)
+      AS explicit_hardening_rejections,
+    SUM(CASE WHEN has_accepted_child = 0
+      AND hardened_rejection = 0
+      AND tlsrpt_candidate = 0
+      AND failure_candidate = 0
+      AND attachment_free_unknown = 1
+      THEN 1 ELSE 0 END) AS attachment_free_or_non_report,
+    SUM(CASE WHEN has_accepted_child = 0
+      AND hardened_rejection = 0
+      AND tlsrpt_candidate = 0
+      AND failure_candidate = 0
+      AND attachment_free_unknown = 0
+      THEN 1 ELSE 0 END) AS opaque_retry_or_unavailable
+  FROM payload
 `;
 
 const reporterThroughputSql = `
@@ -302,6 +387,34 @@ function annotationsFromRow(value: unknown): DiagnosticsSnapshot["lifecycleAnnot
     externalDependencyFailurePayloads: nonnegativeInteger(
       row.external_dependency_failure_payloads,
       "external dependency failure payload count",
+    ),
+  };
+}
+
+function retainedPayloadClassesFromRow(
+  value: unknown,
+): DiagnosticsSnapshot["retainedPayloadClasses"] {
+  const row = objectRow(value, "diagnostics retained payload classes");
+  return {
+    standardsShapedNoStoredChild: nonnegativeInteger(
+      row.standards_shaped_no_stored_child ?? 0,
+      "standards-shaped no-stored-child count",
+    ),
+    acceptedChildLifecycleHistory: nonnegativeInteger(
+      row.accepted_child_lifecycle_history ?? 0,
+      "accepted-child lifecycle history count",
+    ),
+    explicitHardeningRejections: nonnegativeInteger(
+      row.explicit_hardening_rejections ?? 0,
+      "explicit hardening rejection count",
+    ),
+    attachmentFreeOrNonReport: nonnegativeInteger(
+      row.attachment_free_or_non_report ?? 0,
+      "attachment-free/non-report count",
+    ),
+    opaqueRetryOrUnavailable: nonnegativeInteger(
+      row.opaque_retry_or_unavailable ?? 0,
+      "opaque retry/unavailable count",
     ),
   };
 }

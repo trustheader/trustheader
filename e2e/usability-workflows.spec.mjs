@@ -130,18 +130,54 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
       exact: true,
     }),
   ).toBeVisible();
+
+  const retained = main.locator(
+    'section[aria-labelledby="retained-payload-classification-heading"]',
+  );
+  await expect(
+    retained.getByRole("heading", { name: "Retained payload classification", exact: true }),
+  ).toBeVisible();
+  await expect(
+    retained.getByText(
+      "Origin and authentication provenance are unavailable, so structure identifies a processing candidate, not a sender.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  for (const category of [
+    "Standards-shaped, no stored child",
+    "Accepted-child lifecycle history",
+    "Explicit hardening rejection",
+    "Attachment-free or non-report",
+    "Opaque retry or unavailable",
+  ]) {
+    const card = retained.locator(".stat-card", { hasText: category });
+    await expect(card, `${category} is missing`).toBeVisible();
+    const value = ((await card.textContent()) ?? "").replace(category, "").trim();
+    expect(value, `${category} has no measured count`).toMatch(/^\d+$/u);
+  }
 });
 
 test("an explanation is reachable by keyboard on every view that carries one", async ({ page }) => {
-  const surfaces = ["/", "/domains", "/sources", "/rollout", "/scheduled-exports"];
+  const surfaces = [
+    { path: "/", screen: "overview" },
+    { path: "/domains", screen: "domains" },
+    { path: "/sources", screen: "sources" },
+    { path: "/rollout", screen: "rollout" },
+    { path: "/scheduled-exports", screen: "scheduled-exports" },
+  ];
   let proven = 0;
 
   for (const surface of surfaces) {
-    await page.goto(surface);
+    await page.goto(surface.path);
 
-    // Routes mount lazily, so counting immediately after navigation reports an
-    // absence that is really a race.
-    const details = page.locator("details.explanation").first();
+    // Wait for this route's named screen before selecting its explanation. The
+    // application shell survives navigation, so a page-wide locator can bind
+    // to a disclosure from the previous route while the new one mounts lazily.
+    const screen = page.locator(`[data-screen="${surface.screen}"]`);
+    await expect(screen, `${surface.path} did not mount its screen`).toBeVisible({
+      timeout: 30_000,
+    });
+    const details = screen.locator("details.explanation").first();
     await expect(details).toBeVisible({ timeout: 30_000 });
     const summary = details.locator("> summary");
     await expect(details).not.toHaveAttribute("open", /.*/);
@@ -503,6 +539,12 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     await expect(stateField).toHaveAccessibleName(`Health state: ${stateName}`);
     await expect(stateField).toContainText(stateName);
     expect(((await stateField.locator(".health-glyph").textContent()) ?? "").trim()).not.toBe("");
+    const threshold = health.locator('[data-domain-health-field="threshold"]');
+    await expect(threshold).toHaveAccessibleName("Staleness threshold: 36 hours");
+    await expect(threshold).toContainText("Stale after 36 hours");
+    await expect(health.locator('[data-domain-health-field="observation"]')).toHaveAccessibleName(
+      /^Last DNS check: .+$/u,
+    );
 
     const geometry = await row.evaluate((node) => {
       const rowBox = node.getBoundingClientRect();

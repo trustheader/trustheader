@@ -109,6 +109,14 @@ describe("diagnostics repository against the applied schema", () => {
       .run();
     await database
       .prepare(
+        `UPDATE ingest_triage
+         SET reconciliation_target_type = 'tlsrpt'
+         WHERE tenant_id = ? AND r2_key = 'archive/1'`,
+      )
+      .bind(tenantId)
+      .run();
+    await database
+      .prepare(
         `UPDATE ingest_triage SET r2_key = 'archive/1'
          WHERE tenant_id = ? AND r2_key = 'archive/2'`,
       )
@@ -150,6 +158,13 @@ describe("diagnostics repository against the applied schema", () => {
       deduplicatedPayloads: 1,
       deadLetteredPayloads: 0,
       externalDependencyFailurePayloads: 1,
+    });
+    expect(diagnostics.retainedPayloadClasses).toEqual({
+      standardsShapedNoStoredChild: 1,
+      acceptedChildLifecycleHistory: 1,
+      explicitHardeningRejections: 0,
+      attachmentFreeOrNonReport: 0,
+      opaqueRetryOrUnavailable: 0,
     });
     expect(diagnostics.throughput).toEqual({
       byReporter: [expect.objectContaining({ label: "receiver.invalid", received: 2, parsed: 1 })],

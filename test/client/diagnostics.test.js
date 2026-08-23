@@ -29,6 +29,13 @@ const diagnostics = {
     deadLetteredPayloads: 0,
     externalDependencyFailurePayloads: 1,
   },
+  retainedPayloadClasses: {
+    standardsShapedNoStoredChild: 44,
+    acceptedChildLifecycleHistory: 37,
+    explicitHardeningRejections: 3,
+    attachmentFreeOrNonReport: 6,
+    opaqueRetryOrUnavailable: 2,
+  },
   alerts: [],
   throughput: {
     byReporter: [],
@@ -91,6 +98,13 @@ describe("diagnostics client surface", () => {
     expect(markup).toContain("Campaign or operator");
     expect(markup).toContain("Structurally invalid or non-report");
     expect(markup).toContain("Standards-shaped parser or routing gap");
+    expect(markup).toContain("Standards-shaped, no stored child");
+    expect(markup).toContain("Accepted-child lifecycle history");
+    expect(markup).toContain("Explicit hardening rejection");
+    expect(markup).toContain("Attachment-free or non-report");
+    expect(markup).toContain("Opaque retry or unavailable");
+    expect(markup).toContain("Origin and authentication provenance are unavailable");
+    expect(markup).toContain("Distinct payload identities are deduplicated by digest");
     expect(markup).toContain("These annotations can overlap. They do not form a grand total.");
     expect(markup).toContain("What each throughput state means");
     expect(markup).toContain("never treated as a healthy result");

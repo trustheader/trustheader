@@ -10,6 +10,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "alert_digest_member",
   "alert_event_channel",
   "dkim_selector_provenance",
+  "dmarc_aggregate_arrival",
   "dmarc_failure_report",
   "dns_authorization_cleanup",
   "domain_change",
@@ -92,7 +93,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(44);
+      ).toBe(45);
     } finally {
       closeAndProveTeardown(database);
     }

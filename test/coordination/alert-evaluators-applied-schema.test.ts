@@ -1,13 +1,13 @@
-import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-
+import type { AlertRuleEvaluationContext } from "../../src/alerting/evaluation";
 import { createD1ComplianceRegressionProvider } from "../../src/alerting/evaluators/compliance-regression";
 import { createD1DnsDriftProvider } from "../../src/alerting/evaluators/dns-drift";
 import { createD1FailureSpikeProvider } from "../../src/alerting/evaluators/failure-spike";
 import { createD1IngestHealthVolumeProvider } from "../../src/alerting/evaluators/ingest-health";
 import { createD1NewSenderProvider } from "../../src/alerting/evaluators/new-sender";
-import type { AlertRuleEvaluationContext } from "../../src/alerting/evaluation";
+import { createD1PipelineQuietProvider } from "../../src/alerting/evaluators/pipeline-quiet";
 import { createD1TriageDatabase } from "../../src/storage/triage";
 
 declare module "cloudflare:test" {
@@ -35,6 +35,10 @@ describe("alert evaluator providers against the applied schema", () => {
         endsAt: now.toISOString(),
       }),
     ).resolves.toEqual({ baselineCount: 0, comparisonCount: 0 });
+
+    await expect(
+      createD1PipelineQuietProvider(required(env.DB)).load(tenantId),
+    ).resolves.toBeNull();
 
     await expect(
       createD1NewSenderProvider(required(env.DB)).load(

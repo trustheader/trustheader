@@ -152,7 +152,7 @@ it("provisions and fires one no-report rule through the applied-schema handler",
   expect(attempts).toEqual({ count: 0 });
 });
 
-it("admits only authenticated live DMARC aggregate receipts and enforces applicability", async () => {
+it("admits parsed SMTP aggregate arrivals independently of authenticity and enforces applicability", async () => {
   const database = required(env.DB);
   const tenantId = "default";
   const policyDomain = "no-report-provider.invalid";
@@ -210,13 +210,17 @@ it("admits only authenticated live DMARC aggregate receipts and enforces applica
       "email-routing-activity",
       "2026-08-23T03:00:00.000Z",
     ),
+    receiptInsert(database, 2_400_001, "2026-08-22T00:00:00.000Z"),
+    arrivalInsert(database, 2_400_001, policyDomain, "2026-08-22T00:00:00.000Z"),
+    receiptInsert(database, 2_400_005, "2026-08-23T03:00:00.000Z"),
+    arrivalInsert(database, 2_400_005, policyDomain, "2026-08-23T03:00:00.000Z"),
   ]);
   const provider = createD1NoReportProvider(database);
   const context = noReportContext(tenantId, policyDomain);
 
   await expect(provider.load(context)).resolves.toEqual({
     expectationStartedAt: epoch,
-    lastQualifyingReceivedAt: "2026-08-22T00:00:00.000Z",
+    lastQualifyingReceivedAt: "2026-08-23T03:00:00.000Z",
   });
 
   await database
@@ -441,6 +445,31 @@ function reportInsert(
       disposition === "exclude" ? 1 : 0,
       disposition,
     );
+}
+
+function receiptInsert(database: D1Database, id: number, receivedAt: string): D1PreparedStatement {
+  return database
+    .prepare(
+      `INSERT INTO ingest_receipt_event (
+         tenant_id, r2_key, reporter_domain, received_at, ingest_origin
+       ) VALUES ('default', ?, 'reporter.invalid', ?, 'smtp')`,
+    )
+    .bind(`raw/synthetic/${String(id)}`, receivedAt);
+}
+
+function arrivalInsert(
+  database: D1Database,
+  id: number,
+  policyDomain: string,
+  receivedAt: string,
+): D1PreparedStatement {
+  return database
+    .prepare(
+      `INSERT INTO dmarc_aggregate_arrival (
+         tenant_id, r2_key, policy_domain, received_at, parsed_at
+       ) VALUES ('default', ?, ?, ?, ?)`,
+    )
+    .bind(`raw/synthetic/${String(id)}`, policyDomain, receivedAt, receivedAt);
 }
 
 function noReportContext(tenantId: string, policyDomain: string): AlertRuleEvaluationContext {

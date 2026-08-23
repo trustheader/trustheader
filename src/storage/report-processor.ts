@@ -27,6 +27,7 @@ import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../
 import { ExternalDependencyFailure, MalformedInput } from "../shared/errors";
 import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
 import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
+import { recordDmarcAggregateArrival } from "./aggregate-arrivals";
 import type { AnalyticsWriter } from "./analytics";
 import { PermanentQueueFailure } from "./queue-consumer";
 import {
@@ -512,6 +513,15 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           );
           continue;
         }
+        await recordDmarcAggregateArrival(options.reports, {
+          tenantId: message.tenantId,
+          r2Key: message.r2Key,
+          policyDomain: parsed.data.policyPublished.domain ?? "",
+          receivedAt: message.receivedAt,
+          parsedAt: now().toISOString(),
+          ingestOrigin: message.ingestOrigin ?? "smtp",
+          storageAdmission: result.status,
+        });
         if (result.status === "duplicate") {
           await safeTelemetry(() => options.telemetry?.deduped(message, "dmarc-aggregate"));
           const replayClaim = await claimPendingAuthenticityReplay(

@@ -44,6 +44,7 @@ describe("applied D1 retained reconciliation store", () => {
         received_at TEXT NOT NULL,
         parsed_at TEXT,
         diagnostics_provenance_category TEXT NOT NULL DEFAULT 'unavailable',
+        ingest_origin TEXT NOT NULL DEFAULT 'unknown',
         UNIQUE (tenant_id, r2_key)
       );
       CREATE TABLE report (

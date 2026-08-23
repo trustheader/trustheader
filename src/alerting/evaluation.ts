@@ -1,3 +1,4 @@
+import type { AlertSeverity } from "../shared/types";
 import type {
   AlertDispatchRequest,
   AlertDispatchResult,
@@ -5,7 +6,11 @@ import type {
   AlertRuleConfigV1,
 } from "./engine";
 import type { AlertRuleRecord } from "./repository";
-import type { AlertSeverity } from "../shared/types";
+
+const INGEST_PIPELINE_QUIET_RULE_TYPE = "ingest-pipeline-quiet";
+const INGEST_PIPELINE_QUIET_EVENT_TYPE = "ingest-pipeline-quiet";
+const NO_REPORT_RULE_TYPE = "no-report";
+const NO_REPORT_EVENT_TYPE = "no-report";
 
 export interface AlertEvaluationStore {
   listRules(tenantId: string): Promise<readonly AlertRuleRecord[]>;
@@ -96,7 +101,9 @@ export class AlertEvaluationEngine {
     if (tenantId === "" || !Number.isFinite(request.deadlineAt)) {
       throw new Error("alert evaluation request is invalid");
     }
-    const domains = uniqueNonempty(request.policyDomains);
+    const requestedScopes = uniqueNonempty(request.policyDomains);
+    const domains = requestedScopes.filter((policyDomain) => policyDomain !== null);
+    const scopes = requestedScopes.includes(null) ? [null, ...domains] : requestedScopes;
     const rules = (await this.#store.listRules(tenantId)).filter((rule) => rule.enabled);
     const errors: AlertEvaluationError[] = [];
     let evaluated = 0;
@@ -104,8 +111,47 @@ export class AlertEvaluationEngine {
     let suppressed = 0;
     let dispatched = 0;
     let deadlineReached = false;
+    let tenantPipelineQuiet = false;
+    const pipelineQuietPreflight = new Map<
+      number,
+      { readonly signal: AlertEvaluationSignal | null } | { readonly failed: true }
+    >();
 
-    evaluation: for (const policyDomain of domains) {
+    if (requestedScopes.includes(null)) {
+      for (const rule of rules) {
+        if (rule.ruleType !== INGEST_PIPELINE_QUIET_RULE_TYPE) continue;
+        const evaluator = this.#evaluators.get(rule.ruleType);
+        if (evaluator === undefined || (evaluator.scopeKind ?? "domain") !== "tenant") continue;
+        const at = this.#now();
+        if (at.getTime() >= request.deadlineAt) {
+          deadlineReached = true;
+          break;
+        }
+        try {
+          const signal = await evaluator.evaluate({
+            tenantId,
+            policyDomain: null,
+            rule,
+            config: rule.config,
+            now: at,
+          });
+          assertValidSignal(signal);
+          pipelineQuietPreflight.set(rule.ruleId, { signal });
+          if (
+            signal !== null &&
+            signal.value >= rule.config.threshold &&
+            isTenantPipelineQuietSignal(null, rule.ruleType, signal.eventType)
+          ) {
+            tenantPipelineQuiet = true;
+          }
+        } catch (error: unknown) {
+          pipelineQuietPreflight.set(rule.ruleId, { failed: true });
+          errors.push(evaluationError(rule, null, "evaluate", error));
+        }
+      }
+    }
+
+    evaluation: for (const policyDomain of scopes) {
       for (const rule of rules) {
         const at = this.#now();
         if (at.getTime() >= request.deadlineAt) {
@@ -145,23 +191,24 @@ export class AlertEvaluationEngine {
 
         evaluated += 1;
         let signal: AlertEvaluationSignal | null;
+        const preflight =
+          policyDomain === null ? pipelineQuietPreflight.get(rule.ruleId) : undefined;
+        if (preflight !== undefined && "failed" in preflight) {
+          await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
+          continue;
+        }
         try {
-          signal = await evaluator.evaluate({
-            tenantId,
-            policyDomain,
-            rule,
-            config: rule.config,
-            now: at,
-          });
-          if (
-            signal !== null &&
-            (!Number.isFinite(signal.value) ||
-              signal.value < 0 ||
-              signal.eventType.trim() === "" ||
-              signal.eventKey?.trim() === "")
-          ) {
-            throw new Error("evaluator returned an invalid signal");
-          }
+          signal =
+            preflight === undefined
+              ? await evaluator.evaluate({
+                  tenantId,
+                  policyDomain,
+                  rule,
+                  config: rule.config,
+                  now: at,
+                })
+              : preflight.signal;
+          assertValidSignal(signal);
         } catch (error: unknown) {
           errors.push(evaluationError(rule, policyDomain, "evaluate", error));
           await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
@@ -169,6 +216,19 @@ export class AlertEvaluationEngine {
         }
         await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
         if (signal === null || signal.value < rule.config.threshold) continue;
+
+        if (isTenantPipelineQuietSignal(policyDomain, rule.ruleType, signal.eventType)) {
+          tenantPipelineQuiet = true;
+        }
+        if (
+          tenantPipelineQuiet &&
+          policyDomain !== null &&
+          rule.ruleType === NO_REPORT_RULE_TYPE &&
+          signal.eventType === NO_REPORT_EVENT_TYPE
+        ) {
+          suppressed += 1;
+          continue;
+        }
 
         const dispatch: AlertDispatchRequest = {
           tenantId,
@@ -204,6 +264,30 @@ export class AlertEvaluationEngine {
       deadlineReached,
     };
   }
+}
+
+function assertValidSignal(signal: AlertEvaluationSignal | null): void {
+  if (
+    signal !== null &&
+    (!Number.isFinite(signal.value) ||
+      signal.value < 0 ||
+      signal.eventType.trim() === "" ||
+      signal.eventKey?.trim() === "")
+  ) {
+    throw new Error("evaluator returned an invalid signal");
+  }
+}
+
+function isTenantPipelineQuietSignal(
+  policyDomain: string | null,
+  ruleType: string,
+  eventType: string,
+): boolean {
+  return (
+    policyDomain === null &&
+    ruleType === INGEST_PIPELINE_QUIET_RULE_TYPE &&
+    eventType === INGEST_PIPELINE_QUIET_EVENT_TYPE
+  );
 }
 
 function inScope(scope: AlertRuleConfigV1["scope"], policyDomain: string | null): boolean {

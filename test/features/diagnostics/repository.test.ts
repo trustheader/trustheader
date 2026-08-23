@@ -34,6 +34,13 @@ describe("D1 diagnostics repository", () => {
         deadLetteredPayloads: 1,
         externalDependencyFailurePayloads: 2,
       },
+      retainedPayloadClasses: {
+        standardsShapedNoStoredChild: 44,
+        acceptedChildLifecycleHistory: 37,
+        explicitHardeningRejections: 3,
+        attachmentFreeOrNonReport: 6,
+        opaqueRetryOrUnavailable: 2,
+      },
       alerts: [],
       throughput: {
         byReporter: [
@@ -75,9 +82,10 @@ describe("D1 diagnostics repository", () => {
       },
     });
 
-    expect(queries).toHaveLength(5);
+    expect(queries).toHaveLength(6);
     expect(queries.map((query) => query.values)).toEqual([
       ["tenant-a", window.from, window.to, window.previousFrom],
+      ["tenant-a", window.from, window.to],
       ["tenant-a", window.from, window.to],
       ["tenant-a", window.from, window.to, 501],
       ["tenant-a", window.from, window.to, 501],
@@ -89,7 +97,10 @@ describe("D1 diagnostics repository", () => {
     expect(queries[0]?.sql).not.toContain("pre_resolution_ingest_archive");
     expect(queries[1]?.sql).toContain("diagnostics_provenance_category");
     expect(queries[1]?.sql).not.toContain("pre_resolution_ingest_archive");
-    expect(queries[4]?.sql).toContain("rule.rule_type = 'ingest-pipeline-health'");
+    expect(queries[2]?.sql).toContain("GROUP BY triage.sha256");
+    expect(queries[2]?.sql).toContain("reconciliation_target_type = 'tlsrpt'");
+    expect(queries[2]?.sql).not.toContain("raw/unknown/*.json");
+    expect(queries[5]?.sql).toContain("rule.rule_type = 'ingest-pipeline-health'");
   });
 
   it("keeps measured zero receipt totals distinct from unavailable figures", async () => {
@@ -146,6 +157,11 @@ function database(
                   structurally_invalid_non_report: 1,
                   standards_shaped_parser_routing_gap: 0,
                   unavailable: 1,
+                  standards_shaped_no_stored_child: 44,
+                  accepted_child_lifecycle_history: 37,
+                  explicit_hardening_rejections: 3,
+                  attachment_free_or_non_report: 6,
+                  opaque_retry_or_unavailable: 2,
                 },
           ),
         run: () => Promise.resolve({}),

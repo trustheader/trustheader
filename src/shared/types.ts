@@ -11,7 +11,7 @@ export interface IngestMessage {
   rawSize: number;
   sha256: string;
   /** Trusted queue producer channel. Missing legacy values are treated as SMTP. */
-  ingestOrigin?: "smtp" | "operator-upload";
+  ingestOrigin?: "smtp" | "operator-upload" | "http-tlsrpt";
   recipientIdentity?: IngestRecipientIdentity;
 }
 

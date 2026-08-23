@@ -93,14 +93,19 @@ export function createD1RetainedReconciliationStore(
         .prepare(
           `INSERT INTO ingest_receipt_event (
              tenant_id, r2_key, reporter_domain, received_at,
-             diagnostics_provenance_category
-           ) VALUES (?, ?, ?, ?, ?)
+             diagnostics_provenance_category, ingest_origin
+           ) VALUES (?, ?, ?, ?, ?, 'smtp')
            ON CONFLICT (tenant_id, r2_key) DO UPDATE SET
              diagnostics_provenance_category = CASE
                WHEN ingest_receipt_event.diagnostics_provenance_category = 'unavailable'
                  AND excluded.diagnostics_provenance_category != 'unavailable'
                THEN excluded.diagnostics_provenance_category
                ELSE ingest_receipt_event.diagnostics_provenance_category
+             END,
+             ingest_origin = CASE
+               WHEN ingest_receipt_event.ingest_origin = 'unknown'
+               THEN 'smtp'
+               ELSE ingest_receipt_event.ingest_origin
              END`,
         )
         .bind(

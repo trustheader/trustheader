@@ -291,6 +291,7 @@ export async function writeAggregateReport(
     input.authenticationEvidence ??
     (await input.resolveAuthenticationEvidence?.()) ??
     unavailableAuthenticationEvidence();
+  assertValidActivityProvenance(authenticationEvidence);
   const currentAuthenticity: CurrentAuthenticityReport = {
     reportType: "dmarc-aggregate",
     reporterEmail: fields.reporterEmail,
@@ -473,6 +474,18 @@ function authenticationEvidenceAllowsDefaultAnalytics(
     evidence.reasonCode === "email-routing-activity-matched" &&
     evidence.senderAuthentication === "pass"
   );
+}
+
+function assertValidActivityProvenance(evidence: TrustedAuthenticationEvidence): void {
+  if (
+    evidence.provenance?.source === "email-routing-activity" &&
+    (evidence.provenance.sourceEventId === null || evidence.provenance.sourceEventId.trim() === "")
+  ) {
+    throw new MalformedInput(
+      "Aggregate report activity provenance requires a non-empty source event id",
+      "invalid-payload",
+    );
+  }
 }
 
 function unavailableAuthenticationEvidence(): TrustedAuthenticationEvidence {

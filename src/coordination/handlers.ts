@@ -4,8 +4,8 @@ import {
   createAlertDigestDelivery,
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
-import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
+import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import { AlertEventDispatcher } from "../alerting/engine";
 import { AlertEvaluationEngine, type AlertRuleEvaluatorV1 } from "../alerting/evaluation";
 import {
@@ -32,6 +32,10 @@ import {
   createD1NoReportProvider,
   createNoReportEvaluator,
 } from "../alerting/evaluators/no-report";
+import {
+  createD1PipelineQuietProvider,
+  createPipelineQuietEvaluator,
+} from "../alerting/evaluators/pipeline-quiet";
 import { AlertMaintenanceProcessor, createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import { createCachedResolver } from "../assessment/cache";
@@ -169,6 +173,7 @@ function defaultAlertEvaluators(database: D1Database): readonly AlertRuleEvaluat
     createIngestHealthEvaluator(
       createD1IngestHealthVolumeProvider(createD1TriageDatabase(database)),
     ),
+    createPipelineQuietEvaluator(createD1PipelineQuietProvider(database)),
     createNewSenderEvaluator(createD1NewSenderProvider(database)),
     createNoReportEvaluator(createD1NoReportProvider(database)),
     createComplianceRegressionEvaluator(createD1ComplianceRegressionProvider(database)),

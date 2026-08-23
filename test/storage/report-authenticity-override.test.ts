@@ -1,7 +1,7 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -32,7 +32,10 @@ describe("D1 report authenticity overrides", () => {
           authenticity_effective_disposition
         ) VALUES (?, 'default', 'dmarc-aggregate', 'reports@receiver.example.invalid', ?,
           'example.invalid', ?, ?, ?, 'rfc9990', ?, 1,
-          'bounce@receiver.example.invalid', 'email-routing-activity', ?, ?, 50, 0, 0, 'include')
+          'bounce@receiver.example.invalid',
+          CASE WHEN ? IS NULL THEN NULL ELSE 'email-routing-activity' END,
+          CASE WHEN ? IS NULL THEN NULL ELSE ? END,
+          ?, 50, 0, 0, 'include')
       `);
       const insertRow = fixture.sqlite.prepare(`
         INSERT INTO dmarc_row (
@@ -47,6 +50,7 @@ describe("D1 report authenticity overrides", () => {
         const receivedAt = new Date(
           currentTime - (strong ? index - 29 : index + 1) * (strong ? 86_400_000 : 60_000),
         ).toISOString();
+        const sourceEventId = strong ? `activity-${String(index - 29)}` : null;
         insertReport.run(
           id,
           strong ? `strong-${String(index - 29)}` : `weak-${String(index + 1)}`,
@@ -54,8 +58,10 @@ describe("D1 report authenticity overrides", () => {
           1_787_011_200 - index * 86_400,
           `raw/dmarc-aggregate/2026-08-19/baseline-${String(id)}.xml`,
           receivedAt,
+          sourceEventId,
+          sourceEventId,
           receivedAt,
-          strong ? `activity-${String(index - 29)}` : null,
+          sourceEventId,
         );
         insertRow.run(1_000 + index, id);
       }

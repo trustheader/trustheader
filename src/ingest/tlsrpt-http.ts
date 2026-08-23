@@ -1,12 +1,12 @@
+import type { IngestMessage } from "../shared/types";
 import {
+  type ArchiveBucket,
+  type ArchiveKeyInput,
   ArchiveSizeMismatchError,
   archiveRaw,
   createArchiveKeyGenerator,
-  type ArchiveBucket,
-  type ArchiveKeyInput,
   type FixedLengthStreamFactory,
 } from "../storage/archive";
-import type { IngestMessage } from "../shared/types";
 
 export const TLSRPT_HTTPS_PATH = "/v1/tls" as const;
 
@@ -132,6 +132,7 @@ export function createTlsrptHttpHandler({
         receivedAt,
         rawSize,
         sha256: archived.sha256,
+        ingestOrigin: "http-tlsrpt",
       });
       return response(201);
     } catch (error) {

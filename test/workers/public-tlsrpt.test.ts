@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  TLSRPT_HTTPS_PATH,
   createTlsrptHttpHandler,
+  TLSRPT_HTTPS_PATH,
   type TlsrptHttpEnvironment,
 } from "../../src/ingest/tlsrpt-http";
 import type { ArchiveBucket } from "../../src/storage/archive";
@@ -37,6 +37,7 @@ describe("public TLS report HTTPS ingestion", () => {
           receivedAt: "2026-08-18T05:06:07.000Z",
           rawSize: raw.byteLength,
           sha256: await sha256(raw),
+          ingestOrigin: "http-tlsrpt",
         },
       ]);
     },

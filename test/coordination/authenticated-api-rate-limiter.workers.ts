@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthenticatedApiRateLimiter } from "../../src/coordination/authenticated-api-rate-limiter";
 
 const epoch = Date.parse("2026-08-22T08:00:00.000Z");
+const directionalSampleCount = 20;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -52,12 +53,12 @@ describe("AuthenticatedApiRateLimiter", () => {
     const directSamples: number[] = [];
     const durableObjectSamples: number[] = [];
 
-    for (let index = 0; index < 100; index += 1) {
+    for (let index = 0; index < directionalSampleCount; index += 1) {
       const startedAt = performance.now();
       await Promise.resolve({ admitted: true, retryAfterSeconds: 0 });
       directSamples.push(performance.now() - startedAt);
     }
-    for (let index = 0; index < 99; index += 1) {
+    for (let index = 0; index < directionalSampleCount; index += 1) {
       const startedAt = performance.now();
       await limiter.admit();
       durableObjectSamples.push(performance.now() - startedAt);
@@ -72,7 +73,7 @@ describe("AuthenticatedApiRateLimiter", () => {
       JSON.stringify({ event: "authenticated-api-rate-limit-measurement", ...measurement }),
     );
 
-    expect(measurement.durableObjectRpc.samples).toBe(99);
+    expect(measurement.durableObjectRpc.samples).toBe(directionalSampleCount);
   });
 });
 

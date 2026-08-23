@@ -123,14 +123,11 @@ const NO_REPORT_QUERY = `
         AND address.state = 'active'
     ) AS all_active_addresses,
     (
-      SELECT MAX(report.received_at)
-      FROM report
-      WHERE report.tenant_id = domain.tenant_id
-        AND report.policy_domain = domain.domain
-        AND report.report_type = 'dmarc-aggregate'
-        AND report.authenticity_effective_disposition = 'include'
-        AND report.authenticity_provenance_source <> 'operator-upload'
-        AND report.received_at >= domain.report_expectation_started_at
+      SELECT MAX(arrival.received_at)
+      FROM dmarc_aggregate_arrival AS arrival
+      WHERE arrival.tenant_id = domain.tenant_id
+        AND arrival.policy_domain = domain.domain
+        AND arrival.received_at >= domain.report_expectation_started_at
     ) AS last_qualifying_received_at
   FROM monitored_domain AS domain
   WHERE domain.tenant_id = ?1 AND domain.domain = ?2

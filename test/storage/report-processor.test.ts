@@ -743,9 +743,11 @@ function unusedReportDatabase(): ReportDatabase {
 function storingReportDatabase(): ReportDatabase {
   return {
     first<T>(command: SqlCommand): Promise<T | null> {
-      const result = command.sql.includes("FROM monitored_domain")
-        ? { tenant_id: "default", is_active: 1 }
-        : null;
+      const result = command.sql.includes("INSERT INTO dmarc_aggregate_arrival")
+        ? aggregateArrivalRow(command)
+        : command.sql.includes("FROM monitored_domain")
+          ? { tenant_id: "default", is_active: 1 }
+          : null;
       return Promise.resolve(result as T | null);
     },
     batch: () => Promise.resolve(),
@@ -787,7 +789,9 @@ function replayAwareReportDatabase(rows: StoredReportRow[]): ReportDatabase {
     all: () => Promise.resolve([]),
     first<T>(command: SqlCommand): Promise<T | null> {
       let result: Record<string, unknown> | null = null;
-      if (command.sql.includes("FROM monitored_domain")) {
+      if (command.sql.includes("INSERT INTO dmarc_aggregate_arrival")) {
+        result = aggregateArrivalRow(command);
+      } else if (command.sql.includes("FROM monitored_domain")) {
         result = { is_active: 1 };
       } else if (command.sql.includes("FROM report")) {
         const [tenantId, reporterEmail, externalReportId, periodStart, periodEnd] = command.params;
@@ -816,6 +820,16 @@ function replayAwareReportDatabase(rows: StoredReportRow[]): ReportDatabase {
       });
       return Promise.resolve();
     },
+  };
+}
+
+function aggregateArrivalRow(command: SqlCommand): Record<string, unknown> {
+  return {
+    tenant_id: command.params[0],
+    r2_key: command.params[1],
+    policy_domain: command.params[2],
+    received_at: command.params[3],
+    parsed_at: command.params[4],
   };
 }
 

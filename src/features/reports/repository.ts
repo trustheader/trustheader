@@ -1,3 +1,4 @@
+import type { ReportAuthenticityOverrideStore } from "../../api/report-authenticity";
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import type {
   ReportAuthenticationProvenance,
@@ -5,6 +6,7 @@ import type {
   ReportAuthenticityReason,
   ReportType,
 } from "../../shared/types";
+import { createD1ReportAuthenticityOverrideStore } from "../../storage/report-authenticity";
 import type {
   AlignmentObservation,
   FailureReportInput,
@@ -22,8 +24,6 @@ import type {
   TriageBrowserItem,
 } from "./models";
 import { projectFailureReport } from "./projections";
-import { createD1ReportAuthenticityOverrideStore } from "../../storage/report-authenticity";
-import type { ReportAuthenticityOverrideStore } from "../../api/report-authenticity";
 
 const sourceVolumeSql = `
   WITH source_totals AS (
@@ -983,7 +983,8 @@ function provenanceFromRow(row: Record<string, unknown>): ReportAuthenticationPr
   if (
     observedAt === null ||
     (source !== "email-routing-activity" && source !== "operator-upload") ||
-    (source === "email-routing-activity" && sourceEventId === null) ||
+    (source === "email-routing-activity" &&
+      (sourceEventId === null || sourceEventId.trim() === "")) ||
     (source === "operator-upload" && sourceEventId !== null)
   ) {
     throw new Error("Report authenticity provenance is partially populated");

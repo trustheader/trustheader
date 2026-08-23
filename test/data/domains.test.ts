@@ -52,7 +52,7 @@ describe("D1 monitored-domain store", () => {
     expect(batch.mock.calls[0]?.[0]).toHaveLength(3);
   });
 
-  it("atomically provisions one disabled no-report rule when a domain is inserted", async () => {
+  it("atomically provisions disabled domain and pipeline liveness rules", async () => {
     const statements: { sql: string; values: unknown[] }[] = [];
     const prepare = vi.fn((sql: string) => {
       const statement = {
@@ -81,7 +81,7 @@ describe("D1 monitored-domain store", () => {
     );
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls[0]?.[0]).toHaveLength(3);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(4);
     const domainInsert = statements.find((item) =>
       item.sql.includes("INSERT INTO monitored_domain"),
     );
@@ -94,7 +94,8 @@ describe("D1 monitored-domain store", () => {
       "central",
       "a".repeat(48),
     ]);
-    const ruleInsert = statements.find((item) => item.sql.includes("INSERT INTO alert_rule"));
+    const ruleInserts = statements.filter((item) => item.sql.includes("INSERT INTO alert_rule"));
+    const ruleInsert = ruleInserts.find((item) => item.sql.includes("'no-report'"));
     expect(ruleInsert?.values[0]).toBe("tenant-a");
     expect(ruleInsert?.values[1]).toBe("example.invalid");
     expect(JSON.parse(String(ruleInsert?.values[2]))).toMatchObject({
@@ -104,6 +105,17 @@ describe("D1 monitored-domain store", () => {
       parameters: { severity: "warn", expectedReportIntervalSeconds: 86_400 },
     });
     expect(ruleInsert?.sql).toContain("SELECT ?1, 'no-report', ?2, ?3, 0");
+    const pipelineRuleInsert = ruleInserts.find((item) =>
+      item.sql.includes("'ingest-pipeline-quiet'"),
+    );
+    expect(pipelineRuleInsert?.values[0]).toBe("tenant-a");
+    expect(JSON.parse(String(pipelineRuleInsert?.values[1]))).toMatchObject({
+      delivery: "immediate",
+      scope: "all",
+      channelIds: [],
+      parameters: { severity: "critical" },
+    });
+    expect(pipelineRuleInsert?.sql).toContain("SELECT ?1, 'ingest-pipeline-quiet', NULL, ?2, 0");
   });
 
   it("returns false when no monitored domain matches the tenant and domain", async () => {

@@ -21,8 +21,8 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
       await database
         .prepare(
           `INSERT INTO ingest_receipt_event
-            (tenant_id, r2_key, reporter_domain, received_at)
-           VALUES (?, ?, ?, ?)
+            (tenant_id, r2_key, reporter_domain, received_at, ingest_origin)
+           VALUES (?, ?, ?, ?, ?)
            ON CONFLICT (tenant_id, r2_key) DO NOTHING`,
         )
         .bind(
@@ -30,6 +30,7 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
           required(message.r2Key, "receipt archive key"),
           reporterDomain(message.envelopeFrom),
           requiredTimestamp(message.receivedAt, "receipt time"),
+          message.ingestOrigin ?? "smtp",
         )
         .run();
     },

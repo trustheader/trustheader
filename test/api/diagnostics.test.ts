@@ -93,6 +93,13 @@ const measuredDiagnostics = {
     deadLetteredPayloads: 0,
     externalDependencyFailurePayloads: 0,
   },
+  retainedPayloadClasses: {
+    standardsShapedNoStoredChild: 0,
+    acceptedChildLifecycleHistory: 0,
+    explicitHardeningRejections: 0,
+    attachmentFreeOrNonReport: 0,
+    opaqueRetryOrUnavailable: 0,
+  },
   alerts: [],
   throughput: {
     byReporter: [],
