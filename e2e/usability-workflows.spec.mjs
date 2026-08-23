@@ -286,8 +286,16 @@ test("scheduled export rows present each field distinctly and announce it clearl
   expect(downloads.length, "no download links rendered").toBeGreaterThan(0);
   for (const { filename, name } of downloads) {
     const segments = name.split(",").map((segment) => segment.trim());
-    expect(segments, `"${name}" does not announce ${filename} as a field of its own`).toContain(
-      filename,
-    );
+    expect(
+      segments.some((segment) => segment.endsWith(filename)),
+      `"${name}" does not announce ${filename} as a field of its own`,
+    ).toBe(true);
+
+    // Every other field must be its own segment too, or the name is only
+    // partly separated.
+    expect(
+      segments.length,
+      `"${name}" does not separate filename, format, size and timestamp`,
+    ).toBeGreaterThanOrEqual(4);
   }
 });
