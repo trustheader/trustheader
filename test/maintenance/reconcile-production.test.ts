@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createTargetReconciliationProcessor } from "../../src/maintenance/reconcile/production";
+import {
+  createTargetReconciliationProcessor,
+  RETAINED_RECONCILIATION_BATCH_ITEMS,
+} from "../../src/maintenance/reconcile/production";
 import type { IngestMessage } from "../../src/shared/types";
 import { PermanentQueueFailure } from "../../src/storage/queue-consumer";
 
@@ -18,6 +21,10 @@ const message: IngestMessage = {
 };
 
 describe("retained production reconciliation target gate", () => {
+  it("bounds each scheduled production batch below the generic API ceiling", () => {
+    expect(RETAINED_RECONCILIATION_BATCH_ITEMS).toBe(10);
+  });
+
   it("screens and processes a TLS reporting attachment", async () => {
     const process = vi.fn(() => Promise.resolve());
     const recordScreening = vi.fn(() => Promise.resolve());

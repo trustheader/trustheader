@@ -15,6 +15,8 @@ import {
 
 /** Temporarily attach this valid trigger alongside production's normal cron, then restore it. */
 export const RETAINED_RECONCILIATION_CRON = "*/5 * * * *";
+/** Keep sequential R2 reads and parser/storage work inside one scheduled invocation wall budget. */
+export const RETAINED_RECONCILIATION_BATCH_ITEMS = 10;
 
 export async function runRetainedReconciliation(
   env: Cloudflare.ProcessorEnv,
@@ -41,7 +43,7 @@ export async function runRetainedReconciliation(
     maxRawBytes,
     maxDecompressedBytes,
   });
-  const candidates = await store.listCandidates(100);
+  const candidates = await store.listCandidates(RETAINED_RECONCILIATION_BATCH_ITEMS);
   return reconcileRetainedBatch(
     candidates,
     {
@@ -50,7 +52,7 @@ export async function runRetainedReconciliation(
       processor,
       screening: store.screening,
     },
-    { maxItems: 100 },
+    { maxItems: RETAINED_RECONCILIATION_BATCH_ITEMS },
   );
 }
 
