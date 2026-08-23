@@ -78,7 +78,7 @@ test("the header no longer offers a search control that does nothing", async ({ 
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("diagnostics renders measured values rather than Unknown for every metric", async ({
+test("diagnostics separates payload totals, provenance and lifecycle annotations", async ({
   page,
 }) => {
   await page.goto("/diagnostics");
@@ -93,11 +93,11 @@ test("diagnostics renders measured values rather than Unknown for every metric",
   // a single figure is real and every other one is a bare Unknown, which is the
   // page the stub produced.
   const metrics = [
-    "Reports received (30d)",
-    "Parsed reports",
-    "Deduped",
-    "Failed",
-    "Unknown format",
+    "Tenant-attributed received payloads (30d)",
+    "Payloads with accepted report children",
+    "Active unresolved payloads",
+    "Accepted report children",
+    "Resolved classification records",
   ];
 
   for (const metric of metrics) {
@@ -108,15 +108,28 @@ test("diagnostics renders measured values rather than Unknown for every metric",
     // A metric is acceptable when it is measured, or when it says why it is not.
     // A bare "Unknown" is neither.
     const measured = /\d/.test(value);
-    const explained =
-      /are not retained|cannot be attributed|is unavailable|do not classify|different cardinalities/.test(
-        value,
-      );
+    const explained = /cannot be attributed|is unavailable/.test(value);
     expect(
       measured || explained,
       `${metric} reported "${value}" with no figure and no reason`,
     ).toBe(true);
   }
+
+  // Guard the semantic split itself. A set of numeric cards can still pass
+  // while lifecycle rows and provenance are silently collapsed into one total.
+  const provenance = main.getByRole("heading", { name: "Active unresolved provenance" });
+  const lifecycle = main.getByRole("heading", { name: "Lifecycle annotations" });
+  await expect(provenance).toBeVisible();
+  await expect(lifecycle).toBeVisible();
+  await expect(
+    main.getByText("Standards-shaped parser or routing gap", { exact: true }),
+  ).toBeVisible();
+  await expect(main.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(
+    main.getByText("These annotations can overlap. They do not form a grand total.", {
+      exact: true,
+    }),
+  ).toBeVisible();
 });
 
 test("an explanation is reachable by keyboard on every view that carries one", async ({ page }) => {
@@ -453,12 +466,11 @@ const wave19StateNames = {
 };
 
 test("domain health state is calm, bounded, named and actionable", async ({ page }) => {
-  test.skip(
-    !wave19Domain || !wave19State,
-    "requires an authorised synthetic domain driven into a named health state",
-  );
-  if (!wave19Domain || !wave19State) return;
-  expect(wave19Domain, "set WAVE19_DOMAIN to an authorised synthetic domain").toBeTruthy();
+  expect(
+    wave19Domain,
+    "set WAVE19_DOMAIN to an authorised domain driven into a named state",
+  ).toBeTruthy();
+  expect(wave19State, "set WAVE19_DOMAIN_STATE to the domain's expected state").toBeTruthy();
   expect(Object.hasOwn(wave19StateNames, wave19State), `unsupported state ${wave19State}`).toBe(
     true,
   );
@@ -536,7 +548,11 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
     await page.reload();
-    const field = page
+    const themedRow = page.locator(".domain-list-row").filter({
+      has: page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }),
+    });
+    await expect(themedRow).toHaveCount(1);
+    const field = themedRow
       .getByRole("group", { name: `Domain health: ${stateName}`, exact: true })
       .locator('[data-domain-health-field="state"]');
     await expect(field).toBeVisible();
@@ -576,7 +592,31 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
   }
 
   await page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }).click();
+  const forceCheck = page.getByRole("button", {
+    name: `Force DNS check for ${wave19Domain}`,
+    exact: true,
+  });
+  await expect(forceCheck).toBeVisible();
+  const verification = page.locator(".domain-verification-pill");
+  await expect(verification).toBeVisible();
+  const previousVerificationName = await verification.getAttribute("aria-label");
+  expect(previousVerificationName, "the existing verification must name its checked time").toMatch(
+    /^Health: .+; checked .+$/u,
+  );
+  await page.waitForTimeout(1_100);
+  const verificationResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/v1/domains/${encodeURIComponent(wave19Domain)}/verify`) &&
+      response.request().method() === "POST",
+  );
+  await forceCheck.click();
+  expect((await verificationResponse).status()).toBe(200);
+  await expect(verification).not.toHaveAttribute("aria-label", previousVerificationName);
+  await page.getByRole("button", { name: "Refresh monitored domains", exact: true }).click();
+  const refreshedRow = page.locator(".domain-list-row").filter({
+    has: page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }),
+  });
   await expect(
-    page.getByRole("button", { name: `Force DNS check for ${wave19Domain}`, exact: true }),
+    refreshedRow.getByRole("group", { name: `Domain health: ${stateName}`, exact: true }),
   ).toBeVisible();
 });

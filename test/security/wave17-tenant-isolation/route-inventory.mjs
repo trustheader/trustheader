@@ -29,12 +29,7 @@ export const routeInventory = [
     [404],
   ),
   route("POST", "/api/v1/reports/import", "report-import", "foreign-filtered-mutation", [400]),
-  blocked(
-    "POST",
-    "/api/v1/reports/reprocess",
-    "report-import",
-    "The handler accepts a caller-supplied shared R2 key, performs no tenant-owned D1 lookup, and can enqueue the object under the caller tenant. Execute only after this boundary is repaired or an instrumented no-delivery target can prove zero queue writes.",
-  ),
+  route("POST", "/api/v1/reports/reprocess", "report-import", "foreign-mutation", [404]),
   blocked(
     "POST",
     "/api/v1/assessments",

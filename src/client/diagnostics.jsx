@@ -84,7 +84,7 @@ export default function DiagnosticsPage() {
 
 export function DiagnosticsView({ diagnostics }) {
   const [tab, setTab] = useState("reporter");
-  const failedTrend = failureTrend(diagnostics);
+  const unresolvedTrend = unresolvedPayloadTrend(diagnostics);
   return (
     <div data-screen="diagnostics">
       <header className="page-heading">
@@ -98,39 +98,39 @@ export function DiagnosticsView({ diagnostics }) {
       <section aria-label="Pipeline total meanings" data-point-of-use-explanation="pipeline-totals">
         <div className="state-grid" aria-label="Pipeline totals">
           <StatCard
-            label={`Reports received (${String(diagnostics.window.days)}d)`}
-            value={displayCount(diagnostics.totals.received)}
-            trend={diagnostics.unavailable.received ?? null}
+            label={`Tenant-attributed received payloads (${String(diagnostics.window.days)}d)`}
+            value={displayCount(diagnostics.totals.tenantAttributedReceivedPayloads)}
           />
           <StatCard
-            label="Parsed reports"
-            value={displayCount(diagnostics.totals.parsed)}
-            trend={
-              diagnostics.unavailable.parsedRate ??
-              (diagnostics.totals.parsedRate === null
-                ? null
-                : `${diagnostics.totals.parsedRate.toFixed(1)}% of received`)
-            }
+            label="Payloads with accepted report children"
+            value={displayCount(diagnostics.totals.payloadsWithAcceptedReportChildren)}
+            trend={`${diagnostics.totals.payloadAcceptanceRate.toFixed(1)}% of tenant-attributed payloads`}
           />
-          <StatCard label="Deduped" value={displayCount(diagnostics.totals.deduped)} />
           <StatCard
-            label="Failed"
-            value={displayCount(diagnostics.totals.failed)}
-            trend={failedTrend}
+            label="Active unresolved payloads"
+            value={displayCount(diagnostics.totals.activeUnresolvedPayloads.currentWindow)}
+            trend={unresolvedTrend}
             tone={
-              diagnostics.totals.failed === null || diagnostics.totals.failed === 0
-                ? "neutral"
-                : "warn"
+              diagnostics.totals.activeUnresolvedPayloads.currentWindow === 0 ? "neutral" : "warn"
             }
           />
-          <StatCard label="Unknown format" value={displayCount(diagnostics.totals.unknown)} />
+          <StatCard
+            label="Accepted report children"
+            value={displayCount(diagnostics.totals.acceptedReportChildren)}
+          />
+          <StatCard
+            label="Resolved classification records"
+            value={displayCount(diagnostics.totals.resolvedClassificationRecords)}
+          />
         </div>
         <Explanation id="pipeline-totals-explanation" summary="What the pipeline totals mean">
           <p>
-            Received is everything accepted at the reporting boundary. Parsed items became usable
-            evidence for a monitored domain. Deduped items repeated evidence already counted. Failed
-            items encountered a processing error, while unknown-format items arrived in a shape the
-            service could not identify. Unknown means the figure could not be measured, not zero.
+            A tenant-attributed received payload is one distinct retained receipt identity. A
+            payload with accepted report children produced at least one stored report child;
+            accepted report children counts those children separately. Active unresolved payloads
+            have at least one unresolved classification and are counted once even when several
+            lifecycle rows exist. Resolved classification records are retained history and never
+            inflate the active total.
           </p>
           <p>Receipt-boundary events are retained for 90 days.</p>
         </Explanation>
@@ -188,31 +188,52 @@ export function DiagnosticsView({ diagnostics }) {
       )}
 
       <div className="page-section-heading">
-        <h2>Failures by category</h2>
+        <h2>Active unresolved provenance</h2>
         <p>
-          Malformed input, internal faults and external dependencies remain distinct because they
-          require different operational responses.
+          Provenance is explicit receipt metadata. Unavailable is shown as unavailable and is never
+          inferred from message content or MIME claims.
         </p>
       </div>
       <div className="state-grid">
-        <FailureCategory title="Malformed input" value={diagnostics.failureCategories.malformed}>
-          The payload itself did not parse. Expected at volume; never treated as an internal fault.
-        </FailureCategory>
-        <FailureCategory
-          title="Internal failure"
-          value={diagnostics.failureCategories.internal}
-          tone="ember"
-        >
-          Processing code faulted. This is the category that pages on-call.
-        </FailureCategory>
-        <FailureCategory
-          title="External dependency"
-          value={diagnostics.failureCategories.externalDependency}
+        <CountCategory
+          title="Campaign or operator"
+          value={diagnostics.activeUnresolvedByProvenance["campaign-operator"]}
+        />
+        <CountCategory
+          title="Structurally invalid or non-report"
+          value={diagnostics.activeUnresolvedByProvenance["structurally-invalid-non-report"]}
+        />
+        <CountCategory
+          title="Standards-shaped parser or routing gap"
+          value={diagnostics.activeUnresolvedByProvenance["standards-shaped-parser-routing-gap"]}
           tone="warn"
-          unavailableReason={diagnostics.unavailable.externalDependency}
-        >
-          A bounded upstream operation did not complete and was retried.
-        </FailureCategory>
+        />
+        <CountCategory
+          title="Unavailable"
+          value={diagnostics.activeUnresolvedByProvenance.unavailable}
+          tone="warn"
+        />
+      </div>
+
+      <div className="page-section-heading">
+        <h2>Lifecycle annotations</h2>
+        <p>These annotations can overlap. They do not form a grand total.</p>
+      </div>
+      <div className="state-grid">
+        <CountCategory
+          title="Deduplicated payloads"
+          value={diagnostics.lifecycleAnnotations.deduplicatedPayloads}
+        />
+        <CountCategory
+          title="Dead-lettered payloads"
+          value={diagnostics.lifecycleAnnotations.deadLetteredPayloads}
+          tone="warn"
+        />
+        <CountCategory
+          title="External dependency failure payloads"
+          value={diagnostics.lifecycleAnnotations.externalDependencyFailurePayloads}
+          tone="warn"
+        />
       </div>
 
       <section
@@ -259,19 +280,11 @@ export function DiagnosticsView({ diagnostics }) {
   );
 }
 
-function FailureCategory({
-  title,
-  value,
-  tone = "neutral",
-  unavailableReason = undefined,
-  children,
-}) {
+function CountCategory({ title, value, tone = "neutral" }) {
   return (
     <Panel>
       <StatusPill tone={tone}>{title}</StatusPill>
       <p className="stat-card-value">{displayCount(value)}</p>
-      <p>{children}</p>
-      {unavailableReason === undefined ? null : <p className="muted">{unavailableReason}</p>}
     </Panel>
   );
 }
@@ -356,16 +369,18 @@ function displayTimestamp(value) {
   }).format(new Date(value));
 }
 
-function failureTrend(diagnostics) {
-  const { failed, previousFailed } = diagnostics.totals;
-  if (failed === null || previousFailed === null) return null;
-  if (failed < previousFailed) {
-    return `Down from ${String(previousFailed)} in the previous window`;
+function unresolvedPayloadTrend(diagnostics) {
+  const { currentWindow, previousWindow } = diagnostics.totals.activeUnresolvedPayloads;
+  if (currentWindow === null || previousWindow === null) {
+    return "Comparison with the previous receipt window is unavailable";
   }
-  if (failed > previousFailed) {
-    return `Up from ${String(previousFailed)} in the previous window`;
+  if (currentWindow < previousWindow) {
+    return `Down from ${String(previousWindow)} in the previous receipt window`;
   }
-  return `No change from the previous window`;
+  if (currentWindow > previousWindow) {
+    return `Up from ${String(previousWindow)} in the previous receipt window`;
+  }
+  return `No change from the previous receipt window`;
 }
 
 function isDiagnostics(value) {
@@ -373,9 +388,10 @@ function isDiagnostics(value) {
     isObject(value) &&
     isWindow(value.window) &&
     isTotals(value.totals) &&
+    isProvenance(value.activeUnresolvedByProvenance) &&
+    isLifecycleAnnotations(value.lifecycleAnnotations) &&
     Array.isArray(value.alerts) &&
     value.alerts.every(isPipelineAlert) &&
-    isFailureCategories(value.failureCategories) &&
     isUnavailable(value.unavailable) &&
     isObject(value.throughput) &&
     Array.isArray(value.throughput.byReporter) &&
@@ -399,17 +415,36 @@ function isWindow(value) {
 function isTotals(value) {
   return (
     isObject(value) &&
-    nullableCount(value.received) &&
-    nullableCount(value.parsed) &&
-    (value.parsedRate === null ||
-      (typeof value.parsedRate === "number" &&
-        Number.isFinite(value.parsedRate) &&
-        value.parsedRate >= 0 &&
-        value.parsedRate <= 100)) &&
-    nullableCount(value.deduped) &&
-    nullableCount(value.failed) &&
-    nullableCount(value.previousFailed) &&
-    nullableCount(value.unknown)
+    nullableCount(value.tenantAttributedReceivedPayloads) &&
+    nullableCount(value.payloadsWithAcceptedReportChildren) &&
+    typeof value.payloadAcceptanceRate === "number" &&
+    Number.isFinite(value.payloadAcceptanceRate) &&
+    value.payloadAcceptanceRate >= 0 &&
+    value.payloadAcceptanceRate <= 100 &&
+    isObject(value.activeUnresolvedPayloads) &&
+    nullableCount(value.activeUnresolvedPayloads.currentWindow) &&
+    nullableCount(value.activeUnresolvedPayloads.previousWindow) &&
+    nullableCount(value.acceptedReportChildren) &&
+    nullableCount(value.resolvedClassificationRecords)
+  );
+}
+
+function isProvenance(value) {
+  return (
+    isObject(value) &&
+    nullableCount(value["campaign-operator"]) &&
+    nullableCount(value["structurally-invalid-non-report"]) &&
+    nullableCount(value["standards-shaped-parser-routing-gap"]) &&
+    nullableCount(value.unavailable)
+  );
+}
+
+function isLifecycleAnnotations(value) {
+  return (
+    isObject(value) &&
+    nullableCount(value.deduplicatedPayloads) &&
+    nullableCount(value.deadLetteredPayloads) &&
+    nullableCount(value.externalDependencyFailurePayloads)
   );
 }
 
@@ -422,15 +457,6 @@ function isPipelineAlert(value) {
     nonEmptyString(value.title) &&
     nonEmptyString(value.detail) &&
     (value.occurredAt === null || validTimestamp(value.occurredAt))
-  );
-}
-
-function isFailureCategories(value) {
-  return (
-    isObject(value) &&
-    nullableCount(value.malformed) &&
-    nullableCount(value.internal) &&
-    nullableCount(value.externalDependency)
   );
 }
 

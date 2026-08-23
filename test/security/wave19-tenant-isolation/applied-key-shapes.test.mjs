@@ -56,6 +56,28 @@ const TENANT_TABLES_WITHOUT_PRIMARY_KEYS = [
   "tlsrpt_failure",
 ];
 
+const KEYLESS_TENANT_PARENT = new Map([
+  ["alert_rule_evaluation", ["alert_rule", "alert_rule_id"]],
+  ["assessment_finding", ["assessment_run", "assessment_run_id"]],
+  ["dmarc_auth_dkim", ["dmarc_row", "dmarc_row_id"]],
+  ["dmarc_auth_spf", ["dmarc_row", "dmarc_row_id"]],
+  ["dmarc_override", ["dmarc_row", "dmarc_row_id"]],
+  ["tlsrpt_failure", ["tlsrpt_policy", "tlsrpt_policy_id"]],
+]);
+
+const KEYLESS_TENANT_TABLES_QUERY = `
+  SELECT m.name AS table_name
+  FROM sqlite_schema AS m
+  WHERE m.type = 'table'
+    AND EXISTS (
+      SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'tenant_id'
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM pragma_table_info(m.name) WHERE pk > 0
+    )
+  ORDER BY m.name
+`;
+
 describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
   it("censuses every tenant-bearing table instead of inferring the shape from examples", () => {
     const database = migratedDatabase();
@@ -71,6 +93,47 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
       ).toBe(44);
+    } finally {
+      closeAndProveTeardown(database);
+    }
+  });
+
+  it("proves every tenant-bearing keyless table has a tenant-inclusive parent constraint", () => {
+    const database = migratedDatabase();
+
+    try {
+      const keyless = database
+        .prepare(KEYLESS_TENANT_TABLES_QUERY)
+        .all()
+        .map(({ table_name }) => table_name);
+
+      expect(keyless).toEqual(TENANT_TABLES_WITHOUT_PRIMARY_KEYS);
+      for (const table of keyless) {
+        const [parentTable, childIdentifier] = KEYLESS_TENANT_PARENT.get(table);
+        const foreignKeys = database
+          .prepare(`PRAGMA foreign_key_list(${JSON.stringify(table)})`)
+          .all();
+        const parentConstraint = foreignKeys.filter(
+          (foreignKey) => foreignKey.table === parentTable,
+        );
+
+        expect(
+          parentConstraint.map(({ from, to }) => [from, to]),
+          `${table} must bind its parent identifier to the same tenant`,
+        ).toEqual([
+          ["tenant_id", "tenant_id"],
+          [childIdentifier, "id"],
+        ]);
+        expect(
+          foreignKeys.some(
+            (foreignKey) =>
+              foreignKey.table === "tenant" &&
+              foreignKey.from === "tenant_id" &&
+              foreignKey.to === "tenant_id",
+          ),
+          `${table} must also bind directly to tenant`,
+        ).toBe(true);
+      }
     } finally {
       closeAndProveTeardown(database);
     }

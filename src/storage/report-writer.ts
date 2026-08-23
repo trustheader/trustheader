@@ -3,6 +3,7 @@ import {
   type CurrentAuthenticityReport,
 } from "../ingest/authenticity-history";
 import type { TrustedAuthenticationEvidence } from "../ingest/authenticity-provenance";
+import { ReceiptIngestBudget } from "../ingest/budget";
 import type { ParsedAggregateReport, ParsedFailureReport } from "../ingest/parse";
 import { MalformedInput } from "../shared/errors";
 import type { ParseWarning, SchemaGeneration } from "../shared/types";
@@ -38,6 +39,7 @@ export interface FailureReportInput {
 export interface ReportWriterOptions {
   readonly idGenerator?: () => number;
   readonly providerKeys?: ReadonlyMap<string, string>;
+  readonly ingestBudget?: ReceiptIngestBudget;
 }
 
 export interface SqlCommand {
@@ -185,6 +187,10 @@ export async function writeFailureReport(
   if (duplicate !== null) return { status: "duplicate", reportId: duplicate.id };
 
   const reportId = (options.idGenerator ?? generateIntegerId)();
+  const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
+  const statementCount = 2 + input.warnings.length;
+  ingestBudget.charge("d1LogicalRows", statementCount);
+  ingestBudget.charge("d1Statements", statementCount);
   const statements: SqlCommand[] = [
     {
       sql: `INSERT INTO report (
@@ -307,6 +313,22 @@ export async function writeAggregateReport(
     assessment.excludeFromAnalyticsByDefault ||
     !authenticationEvidenceAllowsDefaultAnalytics(authenticationEvidence);
   const effectiveDisposition = excludedByDefault ? "exclude" : "include";
+  const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
+  const statementCount =
+    1 +
+    assessment.reasons.length +
+    input.warnings.length +
+    input.report.records.reduce(
+      (total, record) =>
+        total +
+        1 +
+        record.authResults.dkim.length +
+        record.authResults.spf.length +
+        record.row.policyEvaluated.reasons.length,
+      0,
+    );
+  ingestBudget.charge("d1LogicalRows", statementCount);
+  ingestBudget.charge("d1Statements", statementCount);
   const statements: SqlCommand[] = [
     {
       sql: insertReportSql,

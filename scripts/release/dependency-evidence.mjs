@@ -64,6 +64,14 @@ export function inventoryFromLockfile(lockfileText) {
     .filter(([packagePath]) => packagePath.startsWith("node_modules/"))
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([packagePath, entry]) => {
+      const evidencePath = entry.link === true ? entry.resolved : packagePath;
+      if (typeof evidencePath !== "string") {
+        throw new Error(`Linked package ${packagePath} has no lockfile target`);
+      }
+      const packageEntry = lockfile.packages[evidencePath];
+      if (!packageEntry || typeof packageEntry !== "object") {
+        throw new Error(`Package ${packagePath} has no lockfile evidence at ${evidencePath}`);
+      }
       const name = packageName(packagePath);
       const topLevel = packagePath === `node_modules/${name}`;
       const scope =
@@ -71,25 +79,26 @@ export function inventoryFromLockfile(lockfileText) {
           ? "production-direct"
           : topLevel && buildDirect.has(name)
             ? "build-direct"
-            : entry.dev === true
+            : packageEntry.dev === true
               ? "build-transitive"
               : "production-transitive";
-      const declaredLicence = typeof entry.license === "string" ? entry.license.trim() : "";
+      const declaredLicence =
+        typeof packageEntry.license === "string" ? packageEntry.license.trim() : "";
 
       return {
         path: packagePath,
         name,
-        version: entry.version ?? null,
+        version: packageEntry.version ?? null,
         scope,
-        optional: entry.optional === true,
+        optional: packageEntry.optional === true,
         platform: {
-          os: Array.isArray(entry.os) ? [...entry.os].sort() : [],
-          cpu: Array.isArray(entry.cpu) ? [...entry.cpu].sort() : [],
+          os: Array.isArray(packageEntry.os) ? [...packageEntry.os].sort() : [],
+          cpu: Array.isArray(packageEntry.cpu) ? [...packageEntry.cpu].sort() : [],
         },
-        dependencies: sortedObject(entry.dependencies),
-        optionalDependencies: sortedObject(entry.optionalDependencies),
-        peerDependencies: sortedObject(entry.peerDependencies),
-        integrity: entry.integrity ?? null,
+        dependencies: sortedObject(packageEntry.dependencies),
+        optionalDependencies: sortedObject(packageEntry.optionalDependencies),
+        peerDependencies: sortedObject(packageEntry.peerDependencies),
+        integrity: packageEntry.integrity ?? null,
         licence: {
           declared: declaredLicence || null,
           status:
@@ -98,7 +107,7 @@ export function inventoryFromLockfile(lockfileText) {
               : declaredLicence
                 ? "policy-incompatible"
                 : "unknown",
-          evidenceSource: `package-lock.json packages[${JSON.stringify(packagePath)}].license`,
+          evidenceSource: `package-lock.json packages[${JSON.stringify(evidencePath)}].license`,
         },
       };
     });

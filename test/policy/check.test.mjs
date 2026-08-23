@@ -178,6 +178,93 @@ describe("Workers policy check", () => {
     );
   });
 
+  it("permits only the named pre-resolution lifecycle table without tenant ownership", () => {
+    const output = runPolicy(
+      createFixture({
+        migration: `CREATE TABLE pre_resolution_ingest_archive (
+          r2_key TEXT PRIMARY KEY,
+          received_at TEXT NOT NULL,
+          resolution_outcome TEXT NOT NULL CHECK (
+            resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous')
+          ),
+          first_observed_at TEXT NOT NULL,
+          raw_deleted_at TEXT
+        );`,
+      }),
+    );
+
+    expect(output).not.toContain("pre_resolution_ingest_archive omits tenant_id");
+  });
+
+  it("rejects a malformed copy of the named global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT,
+            received_at TEXT NOT NULL
+          );`,
+        }),
+      ),
+    ).toContain("Domain contract §2.2.1");
+  });
+
+  it("rejects extra columns on the exact global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT PRIMARY KEY,
+            received_at TEXT NOT NULL,
+            resolution_outcome TEXT NOT NULL CHECK (
+              resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous')
+            ),
+            first_observed_at TEXT NOT NULL,
+            raw_deleted_at TEXT,
+            payload TEXT
+          );`,
+        }),
+      ),
+    ).toContain("Domain contract §2.2.1");
+  });
+
+  it("rejects an expanded outcome set on the exact global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT PRIMARY KEY,
+            received_at TEXT NOT NULL,
+            resolution_outcome TEXT NOT NULL CHECK (
+              resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous', 'tenant-owned')
+            ),
+            first_observed_at TEXT NOT NULL,
+            raw_deleted_at TEXT
+          );`,
+        }),
+      ),
+    ).toContain("Domain contract §2.2.1");
+  });
+
+  it("rejects later columns added to the exact global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT PRIMARY KEY,
+            received_at TEXT NOT NULL,
+            resolution_outcome TEXT NOT NULL CHECK (
+              resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous')
+            ),
+            first_observed_at TEXT NOT NULL,
+            raw_deleted_at TEXT
+          );
+          ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;`,
+        }),
+      ),
+    ).toContain("alters the exact global pre-resolution lifecycle shape");
+  });
+
   it("ignores transient migration tables without relaxing application-table scoping", () => {
     const output = runPolicy(
       createFixture({

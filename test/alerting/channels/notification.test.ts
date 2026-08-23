@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  createAlertChannelDelivery,
-  createAlertDigestDelivery,
+  createAlertChannelDelivery as createBaseAlertChannelDelivery,
+  createAlertDigestDelivery as createBaseAlertDigestDelivery,
   isValidAlertChannelTarget,
 } from "../../../src/alerting/channels";
 import { stableJson, verifyWebhookSignature } from "../../../src/alerting/channels/signature";
 import { createChannelRateLimiter } from "../../../src/alerting/channels/rate-limit";
-import { renderSlackDigest } from "../../../src/alerting/channels/slack";
+import { renderSlackAlert, renderSlackDigest } from "../../../src/alerting/channels/slack";
+import { renderTeamsAlert, renderTeamsDigest } from "../../../src/alerting/channels/teams";
 import type { AlertDispatchRequest } from "../../../src/alerting/engine";
 
 const event: AlertDispatchRequest = {
@@ -24,8 +25,60 @@ const event: AlertDispatchRequest = {
   dedupeWindowSeconds: 300,
 };
 const eventIdentity = { eventId: 41 } as const;
+const approvedExternalHosts = new Set([
+  "app.example.com",
+  "hooks.example.com",
+  "hooks.slack.com",
+  "teams.example.com",
+]);
+
+function createAlertChannelDelivery(
+  options: Omit<Parameters<typeof createBaseAlertChannelDelivery>[0], "approvedExternalHosts">,
+) {
+  return createBaseAlertChannelDelivery({ ...options, approvedExternalHosts });
+}
+
+function createAlertDigestDelivery(
+  options: Omit<Parameters<typeof createBaseAlertDigestDelivery>[0], "approvedExternalHosts">,
+) {
+  return createBaseAlertDigestDelivery({ ...options, approvedExternalHosts });
+}
 
 describe("notification channel behaviour list", () => {
+  it("renders no-report quiet-since detail for immediate and digest chat notifications", () => {
+    const noReport = {
+      ...event,
+      ruleType: "no-report",
+      eventType: "no-report",
+      detail: JSON.stringify({ lastQualifyingReceivedAt: "2026-08-20T10:11:12.000Z" }),
+    };
+    const digest = {
+      digestId: "digest-no-report",
+      channelId: "primary",
+      periodStart: "2026-08-20T00:00:00.000Z",
+      periodEnd: "2026-08-21T00:00:00.000Z",
+      attemptNumber: 0,
+      lastAttemptAt: null,
+      lastOutcome: null,
+      members: [{ ...noReport, eventId: 1, createdAt: "2026-08-20T12:00:00.000Z" }],
+    };
+
+    expect(JSON.stringify(renderSlackAlert(noReport, "https://app.example.com/alerts"))).toContain(
+      "Quiet since",
+    );
+    expect(
+      JSON.stringify(
+        renderTeamsAlert({ ...noReport, detail: "{}" }, "https://app.example.com/alerts"),
+      ),
+    ).toContain("Unavailable");
+    expect(JSON.stringify(renderSlackDigest(digest, "https://app.example.com/alerts"))).toContain(
+      "quiet since 2026-08-20T10:11:12.000Z",
+    );
+    expect(JSON.stringify(renderTeamsDigest(digest, "https://app.example.com/alerts"))).toContain(
+      "quiet since 2026-08-20T10:11:12.000Z",
+    );
+  });
+
   it.each([
     ["http://hooks.example.com/incoming", false],
     ["https://hooks.example.com:444/incoming", false],

@@ -3,7 +3,7 @@ import type { AlertChannelKind } from "../api/alerts";
 import type { AlertDispatchRequest } from "./engine";
 import type { AlertAttemptOutcome } from "./repository";
 import type { AlertDeliveryAttempt } from "./repository";
-import { isValidAlertChannelTarget } from "./channels/target";
+import { isApprovedAlertChannelTarget } from "./channels/approval";
 import { createChannelRateLimiter, type ChannelRateLimit } from "./channels/rate-limit";
 import { signWebhookPayload, stableJson } from "./channels/signature";
 import { renderSlackAlert, renderSlackDigest, type SlackWebhookPayload } from "./channels/slack";
@@ -214,6 +214,8 @@ export function createAlertChannelDelivery(options: {
   readonly rateLimit?: ChannelRateLimit;
   /** Durable per-tenant chat ceiling; local damping remains an optimization. */
   readonly chatCeiling?: ChatChannelCeiling;
+  /** Exact approved hosts for enabled webhook and chat channels. */
+  readonly approvedExternalHosts: ReadonlySet<string>;
 }) {
   const request = options.request ?? defaultFetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
@@ -238,7 +240,9 @@ export function createAlertChannelDelivery(options: {
       if (!channel.enabled) {
         return permanent(`Alert channel ${channelId} is disabled.`);
       }
-      if (!isValidAlertChannelTarget(channel.kind, channel.target)) {
+      if (
+        !isApprovedAlertChannelTarget(channel.kind, channel.target, options.approvedExternalHosts)
+      ) {
         return permanent(`Alert channel ${channelId} has an unsafe target.`);
       }
       if (channel.kind === "email") {
@@ -321,6 +325,8 @@ export function createAlertDigestDelivery(options: {
   readonly rateLimit?: ChannelRateLimit;
   /** Durable per-tenant chat ceiling; local damping remains an optimization. */
   readonly chatCeiling?: ChatChannelCeiling;
+  /** Exact approved hosts for enabled webhook and chat channels. */
+  readonly approvedExternalHosts: ReadonlySet<string>;
 }) {
   const request = options.request ?? defaultFetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
@@ -341,7 +347,9 @@ export function createAlertDigestDelivery(options: {
       if (!channel.enabled) {
         return permanent(`Alert channel ${digest.channelId} is disabled.`);
       }
-      if (!isValidAlertChannelTarget(channel.kind, channel.target)) {
+      if (
+        !isApprovedAlertChannelTarget(channel.kind, channel.target, options.approvedExternalHosts)
+      ) {
         return permanent(`Alert channel ${digest.channelId} has an unsafe target.`);
       }
       if (channel.kind === "email") {

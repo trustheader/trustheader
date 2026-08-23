@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  createAlertChannelDelivery,
-  createAlertDigestDelivery,
+  createAlertChannelDelivery as createBaseAlertChannelDelivery,
+  createAlertDigestDelivery as createBaseAlertDigestDelivery,
   createAlertChannelTestDelivery,
   createAlertChannelTargetStore,
   type AlertChannelTarget,
@@ -23,6 +23,19 @@ const event: AlertDispatchRequest = {
   dedupeWindowSeconds: 300,
 };
 const eventIdentity = { eventId: 41 } as const;
+const approvedExternalHosts = new Set(["fc.example.com", "hooks.example.com"]);
+
+function createAlertChannelDelivery(
+  options: Omit<Parameters<typeof createBaseAlertChannelDelivery>[0], "approvedExternalHosts">,
+) {
+  return createBaseAlertChannelDelivery({ ...options, approvedExternalHosts });
+}
+
+function createAlertDigestDelivery(
+  options: Omit<Parameters<typeof createBaseAlertDigestDelivery>[0], "approvedExternalHosts">,
+) {
+  return createBaseAlertDigestDelivery({ ...options, approvedExternalHosts });
+}
 
 describe("alert channel delivery", () => {
   it("loads a channel with the tenant bound first and rejects a foreign row", async () => {
@@ -305,6 +318,52 @@ describe("alert channel delivery", () => {
       outcome: "permanent-failure",
       statusCode: null,
       detail: "Alert channel primary has an unsafe target.",
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("re-reads approval before an enabled historical channel can send", async () => {
+    const request = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    const delivery = createAlertChannelDelivery({
+      channels: channelStore({
+        channelId: "public-echo",
+        kind: "webhook",
+        enabled: true,
+        target: "https://public-echo.example.com/alert",
+      }),
+      request,
+      email: rejectingEmail(),
+      emailFrom: "alerts@example.invalid",
+      webhookSigningSecret: "test-signing-secret",
+    });
+
+    await expect(delivery.deliver("public-echo", event, eventIdentity)).resolves.toEqual({
+      outcome: "permanent-failure",
+      statusCode: null,
+      detail: "Alert channel public-echo has an unsafe target.",
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("leaves a disabled historical channel retained without attempting delivery", async () => {
+    const request = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    const delivery = createAlertChannelDelivery({
+      channels: channelStore({
+        channelId: "public-echo",
+        kind: "webhook",
+        enabled: false,
+        target: "https://public-echo.example.com/alert",
+      }),
+      request,
+      email: rejectingEmail(),
+      emailFrom: "alerts@example.invalid",
+      webhookSigningSecret: "test-signing-secret",
+    });
+
+    await expect(delivery.deliver("public-echo", event, eventIdentity)).resolves.toEqual({
+      outcome: "permanent-failure",
+      statusCode: null,
+      detail: "Alert channel public-echo is disabled.",
     });
     expect(request).not.toHaveBeenCalled();
   });

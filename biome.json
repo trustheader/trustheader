@@ -12,6 +12,7 @@
       "!!codex",
       "!!docs/design/trustheader",
       "!!src/generated",
+      "!!vendor/postal-mime",
       "!!worker-configuration.d.ts",
       "!!AGENTS.md",
       "!!CLAUDE.md"

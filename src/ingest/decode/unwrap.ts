@@ -1,9 +1,10 @@
-import { concatBytes, toUint8Array, type ByteSource } from "./bytes";
+import type { ReceiptIngestBudget } from "../budget";
+import { type ByteSource, concatBytes, toUint8Array } from "./bytes";
 import { DecodeError } from "./errors";
 import { decompressGzip } from "./gzip";
 import { assertContainerDepth, assertNoDoctypeOrEntity } from "./hardening";
-import { detectFormat, type DetectionMetadata, type PayloadFormat } from "./magic";
-import { normalizeDecodeLimits, type DecodeLimits } from "./limits";
+import { type DecodeLimits, normalizeDecodeLimits } from "./limits";
+import { type DetectionMetadata, detectFormat, type PayloadFormat } from "./magic";
 import { extractZip } from "./zip";
 
 export interface UnwrappedPayload {
@@ -24,6 +25,8 @@ export interface DecodeBudget {
 export interface UnwrapOptions extends DecodeLimits, DetectionMetadata {
   /** @internal Shared by one message so attachment limits cannot reset. */
   budget?: DecodeBudget;
+  /** @internal Shared receipt cardinality budget. */
+  ingestBudget?: ReceiptIngestBudget;
 }
 
 export async function unwrapPayload(
@@ -61,7 +64,7 @@ export async function unwrapPayload(
     }
     if (format === "zip") {
       assertContainerDepth(depth, limits.maxContainerDepth);
-      const entries = await extractZip(current, limits);
+      const entries = await extractZip(current, limits, options.ingestBudget);
       if (entries.length === 0) {
         leaves.push({
           bytes: new Uint8Array(current),

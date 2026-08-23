@@ -1,0 +1,199 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  clearPreResolutionArchive,
+  MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN,
+  maintainPreResolutionArchives,
+  PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS,
+  PRE_RESOLUTION_RAW_RETENTION_DAYS,
+  type PreResolutionArchiveDatabase,
+  type PreResolutionSqlCommand,
+  recordPreResolutionArchive,
+} from "../../src/storage/pre-resolution-retention";
+
+describe("pre-resolution archive lifecycle", () => {
+  it("accounts for one global receipt identity per r2_key", async () => {
+    const commands: PreResolutionSqlCommand[] = [];
+    let inserted = false;
+    const database = stubDatabase({
+      run(command) {
+        commands.push(command);
+        if (command.sql.includes("INSERT INTO pre_resolution_ingest_archive")) {
+          const changes = inserted ? 0 : 1;
+          inserted = true;
+          return Promise.resolve({ changes });
+        }
+        return Promise.resolve({ changes: 0 });
+      },
+    });
+    const input = {
+      r2Key: "raw/unknown/2026-05-01/01SYNTHETIC.eml",
+      receivedAt: "2026-05-01T00:00:00.000Z",
+      outcome: "unknown" as const,
+      observedAt: "2026-05-01T00:01:00.000Z",
+    };
+
+    await expect(recordPreResolutionArchive(database, input)).resolves.toBe("recorded");
+    await expect(recordPreResolutionArchive(database, input)).resolves.toBe("duplicate");
+
+    expect(commands).toHaveLength(2);
+    expect(commands[0]?.sql).toContain("ON CONFLICT (r2_key) DO NOTHING");
+    expect(commands[0]?.sql).not.toContain("tenant_id");
+    expect(commands[0]?.params).toEqual([
+      input.r2Key,
+      input.receivedAt,
+      input.outcome,
+      input.observedAt,
+    ]);
+  });
+
+  it("clears a stale global identity before tenant-owned processing", async () => {
+    const commands: PreResolutionSqlCommand[] = [];
+    const database = stubDatabase({
+      run(command) {
+        commands.push(command);
+        return Promise.resolve({ changes: 1 });
+      },
+    });
+
+    await expect(
+      clearPreResolutionArchive(database, "raw/unknown/2026-05-01/01SYNTHETIC.eml"),
+    ).resolves.toBe("cleared");
+
+    expect(commands).toEqual([
+      {
+        sql: "DELETE FROM pre_resolution_ingest_archive WHERE r2_key = ?",
+        params: ["raw/unknown/2026-05-01/01SYNTHETIC.eml"],
+      },
+    ]);
+  });
+
+  it("bounds a run to 32 identities and explicitly defers the remainder", async () => {
+    const targets = Array.from(
+      { length: MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN + 1 },
+      (_, index) => ({
+        r2_key: `raw/unknown/2026-06-01/${String(index).padStart(2, "0")}.eml`,
+        received_at: "2026-06-01T00:00:00.000Z",
+        raw_present: 1,
+        action: "delete-raw" as const,
+      }),
+    );
+    const commands: PreResolutionSqlCommand[] = [];
+    const database = stubDatabase({
+      all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
+        commands.push(command);
+        return Promise.resolve(targets as T[]);
+      },
+      run(command) {
+        commands.push(command);
+        return Promise.resolve({ changes: 1 });
+      },
+    });
+    const remove = vi.fn<(key: string) => Promise<void>>(() => Promise.resolve());
+
+    await expect(
+      maintainPreResolutionArchives({
+        database,
+        archive: { delete: remove },
+        now: new Date("2026-08-01T00:00:00.000Z"),
+      }),
+    ).resolves.toEqual({
+      rawDeleted: 32,
+      lifecycleDeleted: 0,
+      decision: {
+        dimension: "pre-resolution-archive-targets",
+        scope: "retention-window",
+        maximum: 32,
+        attempted: 33,
+        disposition: "defer",
+        reason: "pre-resolution-retention-work-deferred",
+      },
+    });
+
+    expect(remove).toHaveBeenCalledTimes(32);
+    expect(remove).not.toHaveBeenCalledWith(targets.at(-1)?.r2_key);
+    expect(commands[0]?.params).toEqual([
+      "2026-05-03T00:00:00.000Z",
+      "2026-05-03T00:00:00.000Z",
+      "2026-07-02T00:00:00.000Z",
+      33,
+    ]);
+    expect(commands.slice(1)).toHaveLength(32);
+  });
+
+  it("deletes raw first, retains lifecycle evidence to day 90, and is retry-safe", async () => {
+    const events: string[] = [];
+    const database = stubDatabase({
+      all: <T>() =>
+        Promise.resolve([
+          {
+            r2_key: "raw/unknown/2026-04-01/expired.eml",
+            received_at: "2026-04-01T00:00:00.000Z",
+            raw_present: 1,
+            action: "delete-lifecycle" as const,
+          },
+          {
+            r2_key: "raw/unknown/2026-06-01/evidence.eml",
+            received_at: "2026-06-01T00:00:00.000Z",
+            raw_present: 0,
+            action: "delete-lifecycle" as const,
+          },
+        ] as T[]),
+      run(command) {
+        events.push(command.sql.startsWith("DELETE") ? "lifecycle" : "raw-marker");
+        return Promise.resolve({ changes: 0 });
+      },
+    });
+
+    await expect(
+      maintainPreResolutionArchives({
+        database,
+        archive: {
+          delete() {
+            events.push("raw");
+            return Promise.resolve();
+          },
+        },
+        now: new Date("2026-08-01T00:00:00.000Z"),
+      }),
+    ).resolves.toMatchObject({
+      rawDeleted: 1,
+      lifecycleDeleted: 2,
+      decision: { disposition: "admit" },
+    });
+
+    expect(events).toEqual(["raw", "lifecycle", "lifecycle"]);
+    expect(PRE_RESOLUTION_RAW_RETENTION_DAYS).toBe(30);
+    expect(PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS).toBe(90);
+  });
+
+  it("has no tenant read or counting surface", async () => {
+    const commands: PreResolutionSqlCommand[] = [];
+    const database = stubDatabase({
+      all(command) {
+        commands.push(command);
+        return Promise.resolve([]);
+      },
+    });
+
+    await maintainPreResolutionArchives({
+      database,
+      archive: { delete: () => Promise.resolve() },
+      now: new Date("2026-08-01T00:00:00.000Z"),
+    });
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]?.sql).not.toContain("tenant_id");
+    expect(commands[0]?.sql).not.toContain("ingest_receipt_event");
+    expect(commands[0]?.sql).not.toContain("ingest_triage");
+  });
+});
+
+function stubDatabase(
+  overrides: Partial<PreResolutionArchiveDatabase>,
+): PreResolutionArchiveDatabase {
+  return {
+    run: overrides.run ?? (() => Promise.resolve({ changes: 0 })),
+    all: overrides.all ?? (() => Promise.resolve([])),
+  };
+}

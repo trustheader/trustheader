@@ -5,6 +5,7 @@ import {
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
+import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import { AlertEventDispatcher } from "../alerting/engine";
 import { AlertEvaluationEngine, type AlertRuleEvaluatorV1 } from "../alerting/evaluation";
 import {
@@ -76,6 +77,8 @@ interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
   readonly NOTIFICATION_FROM_ADDRESS?: string;
   readonly WEBHOOK_SIGNING_SECRET?: string;
   readonly WEBHOOK_SIGNING_SECRET_STORE?: SecretStoreBinding;
+  readonly ALERT_CHANNEL_APPROVED_HOSTS?: string;
+  readonly ALERT_CHANNEL_APPROVED_HOSTS_STORE?: SecretStoreBinding;
   readonly APPLICATION_BASE_URL: string;
 }
 
@@ -109,12 +112,14 @@ export function createAlertEvaluationHandler(
         env.WEBHOOK_SIGNING_SECRET_STORE,
         env.WEBHOOK_SIGNING_SECRET,
       );
-      const delivery = alertDelivery(env, coordinator, webhookSigningSecret);
+      const approvedExternalHosts = await resolveApprovedAlertChannelHosts(env);
+      const delivery = alertDelivery(env, coordinator, webhookSigningSecret, approvedExternalHosts);
       const digestDelivery = alertDigestDelivery(
         env,
         ctx.tenantId,
         coordinator,
         webhookSigningSecret,
+        approvedExternalHosts,
       );
       const dispatcher = new AlertEventDispatcher({
         coordinator,
@@ -176,6 +181,7 @@ function alertDelivery(
   env: AlertingLeaseHandlerEnvironment,
   coordinator: TenantCoordinator,
   webhookSigningSecret: string | undefined,
+  approvedExternalHosts: ReadonlySet<string>,
 ) {
   const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? "";
   const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN) ? candidate : "";
@@ -188,6 +194,7 @@ function alertDelivery(
     ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
+    approvedExternalHosts,
   });
 }
 
@@ -196,6 +203,7 @@ function alertDigestDelivery(
   tenantId: string,
   coordinator: TenantCoordinator,
   webhookSigningSecret: string | undefined,
+  approvedExternalHosts: ReadonlySet<string>,
 ) {
   const candidate = env.NOTIFICATION_FROM_ADDRESS?.trim() ?? "";
   const sender = isNotificationSender(candidate, env.REPORTING_DOMAIN) ? candidate : "";
@@ -209,6 +217,7 @@ function alertDigestDelivery(
     ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
+    approvedExternalHosts,
   });
 }
 

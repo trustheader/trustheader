@@ -75,29 +75,30 @@ function dependencies(load: ReturnType<typeof vi.fn>): DiagnosticsHandlerDepende
 
 const measuredDiagnostics = {
   totals: {
-    received: null,
-    parsed: 10,
-    parsedRate: 83.3,
-    deduped: 1,
-    failed: 1,
-    previousFailed: 2,
-    unknown: 0,
+    tenantAttributedReceivedPayloads: 12,
+    payloadsWithAcceptedReportChildren: 10,
+    payloadAcceptanceRate: 83.3,
+    activeUnresolvedPayloads: { currentWindow: 1, previousWindow: 2 },
+    acceptedReportChildren: 11,
+    resolvedClassificationRecords: 2,
+  },
+  activeUnresolvedByProvenance: {
+    "campaign-operator": 0,
+    "structurally-invalid-non-report": 0,
+    "standards-shaped-parser-routing-gap": 0,
+    unavailable: 1,
+  },
+  lifecycleAnnotations: {
+    deduplicatedPayloads: 1,
+    deadLetteredPayloads: 0,
+    externalDependencyFailurePayloads: 0,
   },
   alerts: [],
-  failureCategories: {
-    malformed: 1,
-    internal: 0,
-    externalDependency: null,
-  },
   throughput: {
     byReporter: [],
     byDomain: [],
   },
   unavailable: {
-    received:
-      "Receipt-boundary events are not retained; report and triage rows have different cardinalities.",
-    parsedRate:
-      "A parse rate needs receipt-boundary events, which are not retained in the applied schema.",
-    externalDependency: "Stored triage outcomes do not classify dependency failures separately.",
+    alerts: "Active alert state is unavailable.",
   },
 };

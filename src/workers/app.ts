@@ -6,6 +6,7 @@ import {
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
+import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import { createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import { createPersistedTemplateTriggerResolver } from "../alerting/template-trigger-live";
@@ -99,6 +100,8 @@ interface AppEnvironment extends AccessEnvironment {
   NOTIFICATION_FROM_ADDRESS?: string;
   WEBHOOK_SIGNING_SECRET?: string;
   WEBHOOK_SIGNING_SECRET_STORE?: SecretStoreBinding;
+  ALERT_CHANNEL_APPROVED_HOSTS?: string;
+  ALERT_CHANNEL_APPROVED_HOSTS_STORE?: SecretStoreBinding;
   APPLICATION_BASE_URL?: string;
   AUTHENTICATED_API_RATE_LIMITER?: AuthenticatedApiRateLimiterNamespace;
 }
@@ -378,6 +381,7 @@ async function alertApiStore(
       validate: nonBlankStoreValue,
     },
   );
+  const approvedExternalHosts = await resolveApprovedAlertChannelHosts(env);
   const delivery = createAlertChannelDelivery({
     channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB as D1Database)),
     email:
@@ -393,6 +397,7 @@ async function alertApiStore(
     ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
+    approvedExternalHosts,
   });
   return createAlertApiStore(
     database,
@@ -401,6 +406,7 @@ async function alertApiStore(
       delivery,
       attempts: createAlertChannelTestAttemptStore(database),
     }),
+    { approvedExternalHosts },
   );
 }
 
@@ -532,6 +538,7 @@ function templateTriggerFor(
     email: env.EMAIL,
     emailFrom,
     alertHref,
+    approvedExternalHosts: new Set(),
   });
   const digestDelivery = createAlertDigestDelivery({
     channels,
@@ -539,6 +546,7 @@ function templateTriggerFor(
     emailFrom,
     tenantId,
     alertHref,
+    approvedExternalHosts: new Set(),
   });
   return {
     resolveTrigger: createPersistedTemplateTriggerResolver({

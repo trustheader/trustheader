@@ -594,7 +594,7 @@ describe("DMARC failure-report parser", () => {
     );
   });
 
-  it("caps hostile warning amplification with an explicit terminal warning", async () => {
+  it("fails closed when hostile input exceeds the shared warning budget", async () => {
     const report = reportWithParts([
       humanPart("Failure report."),
       feedbackPart(
@@ -610,12 +610,12 @@ describe("DMARC failure-report parser", () => {
       headersPart("From: sender@example.invalid\r\n"),
     ]);
 
-    const result = await parseFailureReport(report);
-
-    expect(result.ok).toBe(false);
-    expect(result.warnings.length).toBeLessThanOrEqual(128);
-    expect(result.warnings.at(-1)).toMatchObject({
-      code: "warning-limit-exceeded",
+    await expect(parseFailureReport(report)).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "cardinality-budget-exceeded",
+      dimension: "parseWarnings",
+      maximum: 256,
+      attempted: 257,
     });
   });
 

@@ -5,8 +5,16 @@ import {
   createDurableChatChannelCeiling,
   type ChatChannelCeiling,
 } from "../../../src/alerting/channels/channel-ceiling";
-import { createAlertChannelDelivery } from "../../../src/alerting/channels";
+import { createAlertChannelDelivery as createBaseAlertChannelDelivery } from "../../../src/alerting/channels";
 import type { AlertDispatchRequest } from "../../../src/alerting/engine";
+
+const approvedExternalHosts = new Set(["hooks.example.com"]);
+
+function createAlertChannelDelivery(
+  options: Omit<Parameters<typeof createBaseAlertChannelDelivery>[0], "approvedExternalHosts">,
+) {
+  return createBaseAlertChannelDelivery({ ...options, approvedExternalHosts });
+}
 
 const event: AlertDispatchRequest = {
   tenantId: "default",

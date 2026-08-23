@@ -1,3 +1,4 @@
+import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
 import { disambiguateReport, type ReportType } from "./disambiguate";
 import { asDecodeError, DecodeError, type DecodeErrorCode } from "./errors";
 import type { DecodeLimits } from "./limits";
@@ -21,6 +22,9 @@ export interface DecodedReport {
     readonly kind: "malformed-input";
     readonly code: DecodeErrorCode;
     readonly message: string;
+    readonly dimension?: string;
+    readonly maximum?: number;
+    readonly attempted?: number;
   } | null;
 }
 
@@ -40,7 +44,8 @@ export async function decodeMessage(
   source: MimeSource,
   options: DecodeMessageOptions = {},
 ): Promise<DecodedMessage> {
-  const mime = await parseMimeMessage(source, options);
+  const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
+  const mime = await parseMimeMessage(source, { ...options, ingestBudget });
   if (!mime.ok || mime.attachments.length === 0) {
     return {
       mime,
@@ -52,7 +57,8 @@ export async function decodeMessage(
           error: mime.ok
             ? null
             : errorRecord(
-                new DecodeError(mime.error ?? "MIME message is malformed", "mime-malformed"),
+                mime.decodeError ??
+                  new DecodeError(mime.error ?? "MIME message is malformed", "mime-malformed"),
               ),
         },
       ],
@@ -71,6 +77,7 @@ export async function decodeMessage(
         filename: attachment.filename,
         declaredContentType: attachment.mimeType,
         budget,
+        ingestBudget,
       });
     } catch (error: unknown) {
       reports.push({
@@ -79,6 +86,7 @@ export async function decodeMessage(
         attachment,
         error: errorRecord(asDecodeError(error, "mime-malformed", "attachment is malformed")),
       });
+      if (error instanceof ReceiptIngestBudgetError) return { mime, reports };
       continue;
     }
     // The original-message part is evidence belonging to the ARF envelope, not a
@@ -87,6 +95,7 @@ export async function decodeMessage(
     if (hasArfMachinePart && isArfOriginalPart(attachment.mimeType)) continue;
     for (const payload of payloads) {
       try {
+        ingestBudget.charge("parsedChildren");
         const classification = disambiguateReport({
           bytes: payload.bytes,
           mime,
@@ -107,6 +116,7 @@ export async function decodeMessage(
           attachment,
           error: errorRecord(asDecodeError(error, "mime-malformed", "report payload is malformed")),
         });
+        if (error instanceof ReceiptIngestBudgetError) return { mime, reports };
       }
     }
   }
@@ -118,5 +128,12 @@ function errorRecord(error: DecodeError): DecodedReport["error"] {
     kind: error.kind,
     code: error.code,
     message: error.message,
+    ...(error instanceof ReceiptIngestBudgetError
+      ? {
+          dimension: error.dimension,
+          maximum: error.maximum,
+          attempted: error.attempted,
+        }
+      : {}),
   };
 }

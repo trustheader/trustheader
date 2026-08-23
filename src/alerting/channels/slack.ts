@@ -46,8 +46,9 @@ export function renderSlackAlert(
   const finding = notificationTitle(event.eventType);
   const severity = severityLabel(event.severity);
   const domain = domainLabel(event.policyDomain);
+  const quietSince = noReportQuietSince(event.eventType, event.detail);
   return {
-    text: `TrustHeader Slack alert — ${severity}: ${finding} for ${domain}. Open in TrustHeader: ${alertHref}`,
+    text: `TrustHeader Slack alert — ${severity}: ${finding} for ${domain}.${quietSince === null ? "" : ` Quiet since: ${quietSince}.`} Open in TrustHeader: ${alertHref}`,
     blocks: [
       {
         type: "header",
@@ -59,6 +60,9 @@ export function renderSlackAlert(
           { type: "mrkdwn", text: `*Finding*\n${escapeSlackText(finding)}` },
           { type: "mrkdwn", text: `*Severity*\n${severity}` },
           { type: "mrkdwn", text: `*Domain*\n${escapeSlackText(domain)}` },
+          ...(quietSince === null
+            ? []
+            : [{ type: "mrkdwn" as const, text: `*Quiet since*\n${escapeSlackText(quietSince)}` }]),
         ],
       },
       {
@@ -92,7 +96,8 @@ export function renderSlackDigest(
   for (const member of digest.members.slice(0, MAX_DIGEST_MEMBERS)) {
     const finding = notificationTitle(member.eventType);
     const domain = domainLabel(member.policyDomain);
-    const candidate = `• *${escapeSlackText(domain)}* — ${escapeSlackText(finding)} (${severityLabel(member.severity)})`;
+    const quietSince = noReportQuietSince(member.eventType, member.detail);
+    const candidate = `• *${escapeSlackText(domain)}* — ${escapeSlackText(finding)} (${severityLabel(member.severity)})${quietSince === null ? "" : ` — quiet since ${escapeSlackText(quietSince)}`}`;
     const nextIncluded = included + 1;
     const omittedAfterCandidate = digest.members.length - nextIncluded;
     const omittedLine = omittedAfterCandidate > 0 ? omittedDigestLine(omittedAfterCandidate) : null;
@@ -147,4 +152,20 @@ function omittedDigestLine(count: number): string {
   return count === 1
     ? "• 1 additional alert is in TrustHeader."
     : `• ${String(count)} additional alerts are in TrustHeader.`;
+}
+
+function noReportQuietSince(eventType: string, detail: string | null): string | null {
+  if (eventType !== "no-report") return null;
+  if (detail === null || detail.length > 16_384) return "Unavailable";
+  try {
+    const parsed: unknown = JSON.parse(detail);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return "Unavailable";
+    const value = (parsed as Record<string, unknown>).lastQualifyingReceivedAt;
+    if (typeof value !== "string") return "Unavailable";
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : "Unavailable";
+  } catch {
+    return "Unavailable";
+  }
 }

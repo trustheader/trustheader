@@ -16,20 +16,25 @@ describe("D1 diagnostics repository", () => {
 
     await expect(repository.load("tenant-a", window)).resolves.toEqual({
       totals: {
-        received: 12,
-        parsed: 9,
-        parsedRate: 75,
-        deduped: 1,
-        failed: 1,
-        previousFailed: 2,
-        unknown: 1,
+        tenantAttributedReceivedPayloads: 12,
+        payloadsWithAcceptedReportChildren: 9,
+        payloadAcceptanceRate: 75,
+        activeUnresolvedPayloads: { currentWindow: 3, previousWindow: 2 },
+        acceptedReportChildren: 10,
+        resolvedClassificationRecords: 4,
+      },
+      activeUnresolvedByProvenance: {
+        "campaign-operator": 1,
+        "structurally-invalid-non-report": 1,
+        "standards-shaped-parser-routing-gap": 0,
+        unavailable: 1,
+      },
+      lifecycleAnnotations: {
+        deduplicatedPayloads: 1,
+        deadLetteredPayloads: 1,
+        externalDependencyFailurePayloads: 2,
       },
       alerts: [],
-      failureCategories: {
-        malformed: 1,
-        internal: 0,
-        externalDependency: 2,
-      },
       throughput: {
         byReporter: [
           {
@@ -66,7 +71,7 @@ describe("D1 diagnostics repository", () => {
         preTenantDependencyFailures:
           "Dependency failures before recipient resolution cannot be attributed to a tenant and are excluded.",
         throughputFailures:
-          "Per-domain receipt attribution and per-reporter malformed or deduplicated outcomes are not retained.",
+          "Per-domain receipt attribution and per-reporter lifecycle annotations are not retained.",
       },
     });
 
@@ -79,35 +84,49 @@ describe("D1 diagnostics repository", () => {
       ["tenant-a", window.from, window.to],
     ]);
     expect(queries[0]?.sql).toContain("tenant_id = (SELECT tenant_id FROM window)");
-    expect(queries[1]?.sql).toContain("kind = 'malformed'");
-    expect(queries[1]?.sql).toContain("'rollup-failed'");
-    expect(queries[1]?.sql).toContain("external_dependency_failed_at IS NOT NULL");
+    expect(queries[0]?.sql).toContain("COUNT(DISTINCT receipt.r2_key)");
+    expect(queries[0]?.sql).toContain("triage.resolved_at IS NULL");
+    expect(queries[0]?.sql).not.toContain("pre_resolution_ingest_archive");
+    expect(queries[1]?.sql).toContain("diagnostics_provenance_category");
+    expect(queries[1]?.sql).not.toContain("pre_resolution_ingest_archive");
     expect(queries[4]?.sql).toContain("rule.rule_type = 'ingest-pipeline-health'");
   });
 
   it("keeps measured zero receipt totals distinct from unavailable figures", async () => {
     const repository = createD1DiagnosticsRepository(
       database([], {
-        received: 0,
-        parsed: 0,
-        deduped: 0,
-        unknown: 0,
-        failed: 0,
-        previous_failed: 0,
+        tenant_attributed_received_payloads: 0,
+        payloads_with_accepted_report_children: 0,
+        accepted_report_children: 0,
+        resolved_classification_records: 0,
+        active_unresolved_current: 0,
+        active_unresolved_previous: 0,
+        deduplicated_payloads: 0,
+        dead_lettered_payloads: 0,
+        external_dependency_failure_payloads: 0,
       }),
     );
 
     const diagnostics = await repository.load("tenant-a", window);
 
-    expect(diagnostics.totals.received).toBe(0);
-    expect(diagnostics.totals.parsedRate).toBe(0);
-    expect(diagnostics.unavailable.parsedRate).toBeUndefined();
+    expect(diagnostics.totals.tenantAttributedReceivedPayloads).toBe(0);
+    expect(diagnostics.totals.payloadAcceptanceRate).toBe(0);
   });
 });
 
 function database(
   queries: { sql: string; values: unknown[] }[],
-  totals = { received: 12, parsed: 9, deduped: 1, unknown: 1, failed: 1, previous_failed: 2 },
+  totals = {
+    tenant_attributed_received_payloads: 12,
+    payloads_with_accepted_report_children: 9,
+    accepted_report_children: 10,
+    resolved_classification_records: 4,
+    active_unresolved_current: 3,
+    active_unresolved_previous: 2,
+    deduplicated_payloads: 1,
+    dead_lettered_payloads: 1,
+    external_dependency_failure_payloads: 2,
+  },
 ): TenantDatabase {
   return {
     prepare(sql) {
@@ -120,9 +139,14 @@ function database(
         },
         first: () =>
           Promise.resolve(
-            sql.includes("AS previous_failed")
+            sql.includes("tenant_attributed_received_payloads")
               ? totals
-              : { malformed: 1, internal: 0, external_dependency: 2 },
+              : {
+                  campaign_operator: 1,
+                  structurally_invalid_non_report: 1,
+                  standards_shaped_parser_routing_gap: 0,
+                  unavailable: 1,
+                },
           ),
         run: () => Promise.resolve({}),
         all: () =>

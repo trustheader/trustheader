@@ -11,20 +11,25 @@ const diagnostics = {
     to: "2026-08-20T00:00:00.000Z",
   },
   totals: {
-    received: null,
-    parsed: 0,
-    parsedRate: null,
-    deduped: 0,
-    failed: null,
-    previousFailed: null,
-    unknown: 0,
+    tenantAttributedReceivedPayloads: 8,
+    payloadsWithAcceptedReportChildren: 5,
+    payloadAcceptanceRate: 62.5,
+    activeUnresolvedPayloads: { currentWindow: 3, previousWindow: 4 },
+    acceptedReportChildren: 7,
+    resolvedClassificationRecords: 2,
+  },
+  activeUnresolvedByProvenance: {
+    "campaign-operator": 1,
+    "structurally-invalid-non-report": 1,
+    "standards-shaped-parser-routing-gap": 0,
+    unavailable: 1,
+  },
+  lifecycleAnnotations: {
+    deduplicatedPayloads: 1,
+    deadLetteredPayloads: 0,
+    externalDependencyFailurePayloads: 1,
   },
   alerts: [],
-  failureCategories: {
-    malformed: 0,
-    internal: null,
-    externalDependency: 0,
-  },
   throughput: {
     byReporter: [],
     byDomain: [
@@ -42,12 +47,7 @@ const diagnostics = {
     ],
   },
   unavailable: {
-    received:
-      "Receipt-boundary events are not retained; report and triage rows have different cardinalities.",
-    parsedRate:
-      "A parse rate needs receipt-boundary events, which are not retained in the applied schema.",
-    externalDependency:
-      "Stored triage outcomes do not classify dependency failures separately from dead-letter handling.",
+    alerts: "Active alert state is unavailable.",
   },
 };
 
@@ -78,18 +78,20 @@ describe("diagnostics client surface", () => {
   it("keeps measured zero, unknown and expected absence distinct", () => {
     const markup = renderToStaticMarkup(createElement(DiagnosticsView, { diagnostics }));
 
-    expect(markup).toContain("Reports received (30d)");
-    expect(markup).toContain("Parsed reports");
+    expect(markup).toContain("Tenant-attributed received payloads (30d)");
+    expect(markup).toContain("Payloads with accepted report children");
     expect(markup).toContain(">0<");
-    expect(markup).toContain("Unknown");
-    expect(markup).toContain("Receipt-boundary events are not retained");
-    expect(markup).toContain("No pipeline alerts are active");
+    expect(markup).toContain("Unavailable");
+    expect(markup).toContain("Pipeline alert state is unavailable");
     expect(markup).toContain("example.invalid");
     expect(markup).toContain("Expected absence");
     expect(markup).toContain("no reports are expected yet");
-    expect(markup).toContain("do not classify dependency failures separately");
     expect(markup).toContain("What the pipeline totals mean");
-    expect(markup).toContain("repeated evidence already counted");
+    expect(markup).toContain("counted once even when several lifecycle rows exist");
+    expect(markup).toContain("Campaign or operator");
+    expect(markup).toContain("Structurally invalid or non-report");
+    expect(markup).toContain("Standards-shaped parser or routing gap");
+    expect(markup).toContain("These annotations can overlap. They do not form a grand total.");
     expect(markup).toContain("What each throughput state means");
     expect(markup).toContain("never treated as a healthy result");
     expect(markup).toContain('data-point-of-use-explanation="pipeline-totals"');
@@ -98,21 +100,39 @@ describe("diagnostics client surface", () => {
     expect(markup).not.toContain("98.6%");
   });
 
-  it("keeps a measured zero failure total visually neutral", () => {
+  it("keeps a measured zero active unresolved total visually neutral", () => {
     const markup = renderToStaticMarkup(
       createElement(DiagnosticsView, {
         diagnostics: {
           ...diagnostics,
           totals: {
             ...diagnostics.totals,
-            failed: 0,
-            previousFailed: 0,
+            activeUnresolvedPayloads: { currentWindow: 0, previousWindow: 0 },
           },
         },
       }),
     );
 
-    expect(markup).toMatch(/stat-card-neutral"><p class="stat-card-label">Failed<\/p>/u);
+    expect(markup).toMatch(
+      /stat-card-neutral"><p class="stat-card-label">Active unresolved payloads<\/p>/u,
+    );
+  });
+
+  it("does not fabricate an unresolved trend when either window is unavailable", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DiagnosticsView, {
+        diagnostics: {
+          ...diagnostics,
+          totals: {
+            ...diagnostics.totals,
+            activeUnresolvedPayloads: { currentWindow: null, previousWindow: 4 },
+          },
+        },
+      }),
+    );
+
+    expect(markup).toContain("Comparison with the previous receipt window is unavailable");
+    expect(markup).not.toContain("Down from 4");
   });
 
   it("labels the severity column with severity rather than alert kind", () => {

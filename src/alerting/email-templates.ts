@@ -58,6 +58,11 @@ export interface TlsDeliveryEmail extends IncidentEmailBase {
   readonly reportingSenders: number | null;
 }
 
+export interface NoReportEmail extends IncidentEmailBase {
+  readonly kind: "no-report";
+  readonly quietSince: string | null;
+}
+
 export type DigestDomainState =
   | "healthy"
   | "action-needed"
@@ -100,6 +105,7 @@ export type AlertEmailInput =
   | PolicyDowngradeEmail
   | FailureSpikeEmail
   | TlsDeliveryEmail
+  | NoReportEmail
   | GenericAlertEmail
   | DailyDigestEmail;
 
@@ -179,7 +185,7 @@ export function renderDailyDigestEmail(
     }));
   const findings = digest.members.map((member) => ({
     title: `${humanEventType(member.eventType)} — ${member.policyDomain ?? "All monitored domains"}`,
-    detail: `Severity: ${member.severity}`,
+    detail: digestFindingDetail(member),
     surfaceHref: alertHref(links.surfaceHref, member.policyDomain),
   }));
   return renderAlertEmail({
@@ -205,6 +211,8 @@ function emailBody(input: AlertEmailInput): EmailBody {
       return failureSpikeBody(input);
     case "tls-delivery":
       return tlsDeliveryBody(input);
+    case "no-report":
+      return noReportBody(input);
     case "generic-alert":
       return genericAlertBody(input);
     case "daily-digest":
@@ -275,6 +283,14 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
       mxHost: stringArrayField(detail, "mxHosts")[0] ?? null,
       failedSessions: numberField(detail, "failedSessions"),
       reportingSenders: numberField(detail, "reportingSenders"),
+      ...domainLinks(event, links),
+    };
+  }
+  if (event.eventType === "no-report") {
+    return {
+      kind: "no-report",
+      policyDomain: event.policyDomain ?? "All monitored domains",
+      quietSince: timestampField(detail, "lastQualifyingReceivedAt"),
       ...domainLinks(event, links),
     };
   }
@@ -483,6 +499,28 @@ function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
   });
 }
 
+function noReportBody(input: NoReportEmail): EmailBody {
+  const quietSince = input.quietSince ?? "Unavailable";
+  const introduction =
+    input.quietSince === null
+      ? `TrustHeader detected that qualifying DMARC aggregate-report receipt information is unavailable for ${input.policyDomain}.`
+      : `TrustHeader has not received a qualifying DMARC aggregate report for ${input.policyDomain} since ${input.quietSince}.`;
+  return incidentBody(input, {
+    subject: `No DMARC aggregate report for ${input.policyDomain}`,
+    preheader: `Qualifying DMARC aggregate reports have been quiet for ${input.policyDomain}.`,
+    category: "No report",
+    tone: "warn",
+    heading: `No qualifying DMARC aggregate report for ${input.policyDomain}`,
+    introduction,
+    evidenceHtml: detailList([["Quiet since", quietSince]]),
+    evidenceText: [`Quiet since: ${quietSince}`],
+    reassurance:
+      "This is a monitoring alert only. TrustHeader did not change mail flow or send a probe.",
+    actionLabel: `Review ${input.policyDomain}`,
+    subscriptionReason: `You're receiving this because this channel is subscribed to no-report alerts for ${input.policyDomain}.`,
+  });
+}
+
 function digestBody(input: DailyDigestEmail): EmailBody {
   const period = `${formatTimestamp(input.periodStart)} to ${formatTimestamp(input.periodEnd)}`;
   const domainRows =
@@ -646,6 +684,19 @@ function parsedDetail(value: string | null): Readonly<Record<string, unknown>> {
 function numberField(detail: Readonly<Record<string, unknown>>, key: string): number | null {
   const value = detail[key];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function timestampField(detail: Readonly<Record<string, unknown>>, key: string): string | null {
+  const value = detail[key];
+  if (typeof value !== "string") return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+}
+
+function digestFindingDetail(member: FrozenAlertDigest["members"][number]): string {
+  if (member.eventType !== "no-report") return `Severity: ${member.severity}`;
+  const quietSince = timestampField(parsedDetail(member.detail), "lastQualifyingReceivedAt");
+  return `Severity: ${member.severity}; Quiet since: ${quietSince ?? "Unavailable"}`;
 }
 
 function stringField(detail: Readonly<Record<string, unknown>>, key: string): string | null {

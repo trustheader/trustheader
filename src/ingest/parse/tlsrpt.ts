@@ -1,4 +1,5 @@
-import { decodeUtf8, toUint8Array, type ByteSource } from "../decode/bytes";
+import { ReceiptIngestBudget } from "../budget";
+import { type ByteSource, decodeUtf8, toUint8Array } from "../decode/bytes";
 import type { DecodeLimits } from "../decode/limits";
 import { unwrapPayload } from "../decode/unwrap";
 
@@ -93,9 +94,13 @@ export interface TlsRptParseResult {
   readonly error: string | null;
 }
 
-export function parseTlsRptReport(input: ByteSource): TlsRptParseResult {
+export function parseTlsRptReport(
+  input: ByteSource,
+  ingestBudget = new ReceiptIngestBudget(),
+): TlsRptParseResult {
   const source = typeof input === "string" ? input : decodeUtf8(toUint8Array(input));
   if (source.trim() === "") {
+    ingestBudget.charge("parseWarnings");
     return failure("The TLS-RPT JSON body is empty.", [
       warning("empty-document", "The TLS-RPT JSON body is empty.", null),
     ]);
@@ -105,13 +110,14 @@ export function parseTlsRptReport(input: ByteSource): TlsRptParseResult {
   try {
     value = JSON.parse(source) as unknown;
   } catch (error: unknown) {
+    ingestBudget.charge("parseWarnings");
     const message = error instanceof Error ? error.message : "invalid JSON";
     return failure("The TLS-RPT JSON body is malformed.", [
       warning("invalid-json", message.slice(0, 240), null),
     ]);
   }
 
-  const state: ParseState = { valid: true, warnings: [] };
+  const state: ParseState = { valid: true, warnings: [], ingestBudget };
   const data = parseReport(value, state);
   if (!state.valid || data === null) {
     return {
@@ -133,21 +139,24 @@ export function parseTlsRptReport(input: ByteSource): TlsRptParseResult {
 
 export async function parseTlsRptPayload(
   input: ByteSource,
-  options: DecodeLimits = {},
+  options: DecodeLimits & { readonly ingestBudget?: ReceiptIngestBudget } = {},
 ): Promise<TlsRptParseResult> {
-  const payloads = await unwrapPayload(input, options);
+  const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
+  const payloads = await unwrapPayload(input, { ...options, ingestBudget });
   if (payloads.length !== 1) {
+    ingestBudget.charge("parseWarnings");
     return failure("The TLS-RPT payload must contain exactly one report.", [
       warning("multiple-payloads", "The TLS-RPT payload must contain exactly one report.", null),
     ]);
   }
   const payload = payloads[0];
   if (payload?.format !== "json") {
+    ingestBudget.charge("parseWarnings");
     return failure("The TLS-RPT payload is not JSON.", [
       warning("invalid-format", "The TLS-RPT payload is not JSON.", null),
     ]);
   }
-  return parseTlsRptReport(payload.bytes);
+  return parseTlsRptReport(payload.bytes, ingestBudget);
 }
 
 export const parseTlsReport = parseTlsRptReport;
@@ -157,6 +166,7 @@ export const parseTlsRptReportPayload = parseTlsRptPayload;
 interface ParseState {
   valid: boolean;
   warnings: TlsRptParseWarning[];
+  ingestBudget: ReceiptIngestBudget;
 }
 
 function parseReport(value: unknown, state: ParseState): ParsedTlsRptReport | null {
@@ -228,6 +238,7 @@ function parsePolicies(value: unknown, state: ParseState): readonly ParsedTlsRpt
   }
   const policies: ParsedTlsRptPolicy[] = [];
   for (const [index, item] of value.entries()) {
+    state.ingestBudget.charge("parsedChildren");
     const parsed = parsePolicy(item, state, `policies/${String(index)}`);
     if (parsed !== null) policies.push(parsed);
   }
@@ -307,6 +318,7 @@ function parseFailureDetails(
   }
   const details: ParsedTlsRptFailureDetail[] = [];
   for (const [index, item] of value.entries()) {
+    state.ingestBudget.charge("parsedChildren");
     const detail = parseFailureDetail(item, state, `${path}/${String(index)}`);
     if (detail !== null) details.push(detail);
   }
@@ -634,6 +646,7 @@ function addInvalidField(state: ParseState, value: unknown, path: string, fatal:
 }
 
 function addWarning(state: ParseState, code: string, message: string, path: string | null): void {
+  state.ingestBudget.charge("parseWarnings");
   state.warnings.push(warning(code, message, path));
 }
 

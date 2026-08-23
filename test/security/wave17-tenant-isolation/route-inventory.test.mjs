@@ -16,7 +16,6 @@ describe("Wave 17 two-tenant isolation inventory", () => {
     const blocked = routeInventory.filter((route) => route.probe === "blocked-contract");
 
     expect(blocked.map(routeKey)).toEqual([
-      "POST /api/v1/reports/reprocess",
       "POST /api/v1/assessments",
       "POST /api/v1/scheduled-exports",
       "POST /api/v1/domains",

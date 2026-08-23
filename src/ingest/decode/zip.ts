@@ -1,8 +1,9 @@
 import { Unzip, UnzipInflate } from "fflate";
 
+import type { ReceiptIngestBudget } from "../budget";
 import { concatBytes, decodeUtf8, toUint8Array } from "./bytes";
 import { asDecodeError, DecodeError } from "./errors";
-import { normalizeDecodeLimits, type DecodeLimits } from "./limits";
+import { type DecodeLimits, normalizeDecodeLimits } from "./limits";
 
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY_HEADER = 0x02014b50;
@@ -22,7 +23,10 @@ export interface ZipEntry extends ZipCentralEntry {
 }
 
 /** Read and validate the central directory before any entry is inflated. */
-export function inspectZipCentralDirectory(source: Uint8Array): readonly ZipCentralEntry[] {
+export function inspectZipCentralDirectory(
+  source: Uint8Array,
+  ingestBudget?: ReceiptIngestBudget,
+): readonly ZipCentralEntry[] {
   const bytes = toUint8Array(source);
   try {
     const endOffset = findEndRecord(bytes);
@@ -30,6 +34,7 @@ export function inspectZipCentralDirectory(source: Uint8Array): readonly ZipCent
     const centralDisk = readUint16(bytes, endOffset + 6);
     const entriesOnDisk = readUint16(bytes, endOffset + 8);
     const entries = readUint16(bytes, endOffset + 10);
+    if (entries > 0) ingestBudget?.charge("archiveEntries", entries);
     const centralSize = readUint32(bytes, endOffset + 12);
     const centralOffset = readUint32(bytes, endOffset + 16);
     const commentLength = readUint16(bytes, endOffset + 20);
@@ -102,6 +107,7 @@ export function inspectZipCentralDirectory(source: Uint8Array): readonly ZipCent
 export async function extractZip(
   source: Uint8Array,
   limits: DecodeLimits = {},
+  ingestBudget?: ReceiptIngestBudget,
 ): Promise<readonly ZipEntry[]> {
   const bytes = toUint8Array(source);
   const resolved = normalizeDecodeLimits(limits);
@@ -111,7 +117,7 @@ export async function extractZip(
       "compressed-size-exceeded",
     );
   }
-  const central = inspectZipCentralDirectory(bytes);
+  const central = inspectZipCentralDirectory(bytes, ingestBudget);
   const declaredTotal = central.reduce((total, entry) => total + entry.uncompressedSize, 0);
   if (declaredTotal > resolved.maxDecompressedBytes) {
     throw new DecodeError(

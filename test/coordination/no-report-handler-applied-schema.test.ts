@@ -84,6 +84,7 @@ it("provisions and fires one no-report rule through the applied-schema handler",
     APPLICATION_BASE_URL: "https://app.example.invalid",
     EMAIL: required(env.EMAIL),
     TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
+    ALERT_CHANNEL_APPROVED_HOSTS: '["hooks.example.com"]',
   });
   await expect(
     handler.runChunk({

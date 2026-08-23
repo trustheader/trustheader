@@ -372,6 +372,7 @@ describe("application API integration", () => {
         NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
         REPORTING_DOMAIN: "example.invalid",
         APPLICATION_BASE_URL: "https://dashboard.example.invalid",
+        ALERT_CHANNEL_APPROVED_HOSTS: "[]",
         AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
@@ -477,6 +478,7 @@ describe("application API integration", () => {
           NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
           REPORTING_DOMAIN: "example.invalid",
           APPLICATION_BASE_URL: "https://dashboard.example.invalid",
+          ALERT_CHANNEL_APPROVED_HOSTS: "[]",
           AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
         },
         {
@@ -540,6 +542,7 @@ describe("application API integration", () => {
         },
         APPLICATION_BASE_URL: "https://app.example.invalid",
         WEBHOOK_SIGNING_SECRET: "",
+        ALERT_CHANNEL_APPROVED_HOSTS: "[]",
         AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
       },
       {
@@ -584,6 +587,7 @@ describe("application API integration", () => {
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: () => statement },
         APPLICATION_BASE_URL: "https://app.example.invalid",
+        ALERT_CHANNEL_APPROVED_HOSTS: "[]",
         AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
         REPORTING_DOMAIN: "reports.example.invalid",
       },
@@ -723,6 +727,9 @@ describe("application API integration", () => {
     const webhookStore = {
       get: vi.fn(() => Promise.resolve("store-webhook-secret")),
     };
+    const approvedHostsStore = {
+      get: vi.fn(() => Promise.resolve("[]")),
+    };
     const statement = {
       bind() {
         return statement;
@@ -743,6 +750,8 @@ describe("application API integration", () => {
         ACCESS_POLICY_AUD_STORE: accessAudienceStore,
         WEBHOOK_SIGNING_SECRET: "direct-value-must-not-win",
         WEBHOOK_SIGNING_SECRET_STORE: webhookStore,
+        ALERT_CHANNEL_APPROVED_HOSTS: "direct-value-must-not-win",
+        ALERT_CHANNEL_APPROVED_HOSTS_STORE: approvedHostsStore,
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: () => statement },
         APPLICATION_BASE_URL: "https://app.example.invalid",
@@ -761,6 +770,7 @@ describe("application API integration", () => {
     expect(accessTeamStore.get).toHaveBeenCalledOnce();
     expect(accessAudienceStore.get).toHaveBeenCalledOnce();
     expect(webhookStore.get).toHaveBeenCalledOnce();
+    expect(approvedHostsStore.get).toHaveBeenCalledOnce();
   });
 
   it("delegates scheduled authorization cleanup to the closed service binding", async () => {

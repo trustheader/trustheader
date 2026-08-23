@@ -30,6 +30,7 @@ describe("scheduled export processor mount", () => {
         NOTIFICATION_FROM_ADDRESS: "alerts@example.invalid",
         REPORTING_DOMAIN: "example.invalid",
         APPLICATION_BASE_URL: "https://dashboard.example.invalid",
+        ALERT_CHANNEL_APPROVED_HOSTS: "[]",
       } as unknown as Cloudflare.ProcessorEnv),
     ).resolves.toEqual({ tenants: 0, results: {}, failures: [] });
     expect(prepare).toHaveBeenCalledWith(

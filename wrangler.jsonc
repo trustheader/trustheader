@@ -179,6 +179,11 @@
           "binding": "WEBHOOK_SIGNING_SECRET_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "WEBHOOK_SIGNING_SECRET"
+        },
+        {
+          "binding": "ALERT_CHANNEL_APPROVED_HOSTS_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
         }
       ],
       "vars": {
@@ -341,6 +346,11 @@
           "binding": "WEBHOOK_SIGNING_SECRET_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "WEBHOOK_SIGNING_SECRET"
+        },
+        {
+          "binding": "ALERT_CHANNEL_APPROVED_HOSTS_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
         }
       ],
       "vars": {

@@ -4,7 +4,9 @@ import PostalMime, {
   type RawEmail,
 } from "postal-mime";
 
+import { ReceiptIngestBudget } from "../budget";
 import { type ByteSource, toUint8Array } from "./bytes";
+import { asDecodeError, type DecodeError } from "./errors";
 
 export interface MimeHeader {
   readonly key: string;
@@ -29,12 +31,15 @@ export interface MimeParseResult {
   readonly headers: readonly MimeHeader[];
   readonly attachments: readonly MimeAttachment[];
   readonly error: string | null;
+  readonly decodeError: DecodeError | null;
 }
 
 export interface MimeParseOptions {
   readonly maxNestingDepth?: number;
   readonly maxHeadersSize?: number;
   readonly maxRfc822NestingDepth?: number;
+  /** @internal The one budget shared by every path processing this receipt. */
+  readonly ingestBudget?: ReceiptIngestBudget;
 }
 
 export type MimeSource = ByteSource | ReadableStream<Uint8Array> | Blob;
@@ -46,11 +51,13 @@ export async function parseMimeMessage(
   source: MimeSource,
   options: MimeParseOptions = {},
 ): Promise<MimeParseResult> {
+  const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
   try {
     const email = await PostalMime.parse(source as RawEmail, {
       attachmentEncoding: "arraybuffer",
       maxNestingDepth: options.maxNestingDepth ?? DEFAULT_MIME_NESTING_DEPTH,
       maxHeadersSize: options.maxHeadersSize ?? DEFAULT_MIME_HEADERS_SIZE,
+      allocationGuard: ingestBudget.allocationGuard,
       ...(options.maxRfc822NestingDepth === undefined
         ? {}
         : { maxRfc822NestingDepth: options.maxRfc822NestingDepth }),
@@ -62,15 +69,18 @@ export async function parseMimeMessage(
       headers: email.headers.map(copyHeader),
       attachments: email.attachments.map(copyAttachment),
       error: null,
+      decodeError: null,
     };
   } catch (error: unknown) {
+    const decodeError = asDecodeError(error, "mime-malformed", "MIME message is malformed");
     return {
       ok: false,
       subject: null,
       messageId: null,
       headers: [],
       attachments: [],
-      error: error instanceof Error ? error.message : "MIME message is malformed",
+      error: decodeError.message,
+      decodeError,
     };
   }
 }

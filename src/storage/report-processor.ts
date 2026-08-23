@@ -5,6 +5,7 @@ import {
   createOperatorUploadAuthenticationEvidence,
   type TrustedAuthenticationEvidence,
 } from "../ingest/authenticity-provenance";
+import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../ingest/budget";
 import {
   assertNoDoctypeOrEntity,
   concatBytes,
@@ -23,12 +24,11 @@ import {
   resolveEmailRoutingActivityAuthentication,
 } from "../ingest/email-routing-activity";
 import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
-import { MalformedInput } from "../shared/errors";
+import { ExternalDependencyFailure, MalformedInput } from "../shared/errors";
 import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
 import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
 import type { AnalyticsWriter } from "./analytics";
 import { PermanentQueueFailure } from "./queue-consumer";
-import { ExternalDependencyFailure } from "../shared/errors";
 import {
   claimPendingAuthenticityReplay,
   finishAuthenticityReplay,
@@ -89,6 +89,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
     ): Promise<void> {
       const correlation = context ?? correlationFromR2Key(message.r2Key);
       const rollupBudget = options.rollupBudgetFactory();
+      const ingestBudget = new ReceiptIngestBudget();
       const sourceIps = new Set<string>();
       let authenticationEvidence: Promise<TrustedAuthenticationEvidence> | null = null;
       const resolveAuthenticationEvidence = (): Promise<TrustedAuthenticationEvidence> => {
@@ -122,6 +123,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             message.r2Key,
             options.maxRawBytes ?? DEFAULT_MAX_COMPRESSED_BYTES,
             options.maxDecompressedBytes,
+            ingestBudget,
           );
         } catch (error: unknown) {
           if (!(error instanceof DecodeError)) throw error;
@@ -150,6 +152,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         );
         const decoded = await decodeMessage(rawMessageBytes, {
           maxDecompressedBytes: options.maxDecompressedBytes,
+          ingestBudget,
         });
         decodedMime = decoded.mime;
         decodedReports = decoded.reports;
@@ -286,7 +289,16 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             failureRejected = true;
             continue;
           }
-          const parsed = await parseFailureReport(failureBytes);
+          let parsed: Awaited<ReturnType<typeof parseFailureReport>>;
+          try {
+            parsed = await parseFailureReport(failureBytes, ingestBudget);
+          } catch (error: unknown) {
+            if (!(error instanceof ReceiptIngestBudgetError)) throw error;
+            await triage("malformed", error.code, error.message);
+            permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+            failureRejected = true;
+            continue;
+          }
           if (!parsed.ok || parsed.data === null) {
             const detail = failureParseDetail(parsed.error, parsed.warnings);
             await triage("malformed", "failure-parse-failed", detail);
@@ -298,18 +310,23 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
 
           let result: Awaited<ReturnType<typeof writeFailureReport>>;
           try {
-            result = await writeFailureReport(options.reports, {
-              tenantId: message.tenantId,
-              r2Key: message.r2Key,
-              receivedAt: message.receivedAt,
-              rawSize: message.rawSize,
-              sha256: message.sha256,
-              envelopeFrom: privacyScopedMessage.envelopeFrom,
-              warnings: parsed.warnings,
-              report: parsed.data,
-            });
+            result = await writeFailureReport(
+              options.reports,
+              {
+                tenantId: message.tenantId,
+                r2Key: message.r2Key,
+                receivedAt: message.receivedAt,
+                rawSize: message.rawSize,
+                sha256: message.sha256,
+                envelopeFrom: privacyScopedMessage.envelopeFrom,
+                warnings: parsed.warnings,
+                report: parsed.data,
+              },
+              { ingestBudget },
+            );
           } catch (error: unknown) {
-            if (!(error instanceof MalformedInput)) throw error;
+            if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
+              throw error;
             await triage("malformed", error.code, error.message);
             if (permanentFailure === null) {
               permanentFailure = new PermanentQueueFailure(error.code, error.message);
@@ -348,7 +365,15 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           decodedReport.reportType === "tlsrpt" ||
           (tlsRptParserHint && decodedReport.payload.format === "json")
         ) {
-          const parsed = parseTlsRptReport(decodedReport.payload.bytes);
+          let parsed: ReturnType<typeof parseTlsRptReport>;
+          try {
+            parsed = parseTlsRptReport(decodedReport.payload.bytes, ingestBudget);
+          } catch (error: unknown) {
+            if (!(error instanceof ReceiptIngestBudgetError)) throw error;
+            await triage("malformed", error.code, error.message);
+            permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+            continue;
+          }
           if (!parsed.ok || parsed.data === null) {
             await triage(
               "malformed",
@@ -365,18 +390,23 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
 
           let result: Awaited<ReturnType<typeof writeTlsRptReport>>;
           try {
-            result = await writeTlsRptReport(options.reports, {
-              tenantId: message.tenantId,
-              r2Key: message.r2Key,
-              receivedAt: message.receivedAt,
-              rawSize: message.rawSize,
-              sha256: message.sha256,
-              envelopeFrom: privacyScopedMessage.envelopeFrom,
-              warnings: parsed.warnings,
-              report: parsed.data,
-            });
+            result = await writeTlsRptReport(
+              options.reports,
+              {
+                tenantId: message.tenantId,
+                r2Key: message.r2Key,
+                receivedAt: message.receivedAt,
+                rawSize: message.rawSize,
+                sha256: message.sha256,
+                envelopeFrom: privacyScopedMessage.envelopeFrom,
+                warnings: parsed.warnings,
+                report: parsed.data,
+              },
+              { ingestBudget },
+            );
           } catch (error: unknown) {
-            if (!(error instanceof MalformedInput)) throw error;
+            if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
+              throw error;
             await triage("malformed", error.code, error.message);
             if (permanentFailure === null) {
               permanentFailure = new PermanentQueueFailure(error.code, error.message);
@@ -422,7 +452,15 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           continue;
         }
 
-        const parsed = parseAggregateReport(decodedReport.payload.bytes);
+        let parsed: ReturnType<typeof parseAggregateReport>;
+        try {
+          parsed = parseAggregateReport(decodedReport.payload.bytes, ingestBudget);
+        } catch (error: unknown) {
+          if (!(error instanceof ReceiptIngestBudgetError)) throw error;
+          await triage("malformed", error.code, error.message);
+          permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+          continue;
+        }
         if (!parsed.ok || parsed.data === null) {
           await triage(
             "malformed",
@@ -439,21 +477,26 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
 
         let result: Awaited<ReturnType<typeof writeAggregateReport>>;
         try {
-          result = await writeAggregateReport(options.reports, {
-            tenantId: message.tenantId,
-            r2Key: message.r2Key,
-            receivedAt: message.receivedAt,
-            schemaGeneration: parsed.schemaGeneration,
-            rawSize: message.rawSize,
-            sha256: message.sha256,
-            envelopeFrom: privacyScopedMessage.envelopeFrom,
-            resolveAuthenticationEvidence,
-            authenticityAssessedAt: now().toISOString(),
-            warnings: parsed.warnings,
-            report: parsed.data,
-          });
+          result = await writeAggregateReport(
+            options.reports,
+            {
+              tenantId: message.tenantId,
+              r2Key: message.r2Key,
+              receivedAt: message.receivedAt,
+              schemaGeneration: parsed.schemaGeneration,
+              rawSize: message.rawSize,
+              sha256: message.sha256,
+              envelopeFrom: privacyScopedMessage.envelopeFrom,
+              resolveAuthenticationEvidence,
+              authenticityAssessedAt: now().toISOString(),
+              warnings: parsed.warnings,
+              report: parsed.data,
+            },
+            { ingestBudget },
+          );
         } catch (error: unknown) {
-          if (!(error instanceof MalformedInput)) throw error;
+          if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
+            throw error;
           await triage("malformed", error.code, error.message);
           if (permanentFailure === null) {
             permanentFailure = new PermanentQueueFailure(error.code, error.message);
@@ -615,22 +658,29 @@ async function decodeDirectArchive(
   r2Key: string,
   maxRawBytes: number,
   maxDecompressedBytes: number,
+  ingestBudget: ReceiptIngestBudget,
 ): Promise<readonly DecodedReport[]> {
   const bytes = await readBoundedArchive(body, maxRawBytes);
   const filename = r2Key.split("/").at(-1) ?? null;
   const payloads = await unwrapPayload(bytes, {
     filename,
     maxDecompressedBytes,
+    ingestBudget,
   });
-  return payloads.map((payload) => ({
-    reportType: disambiguateReport({
-      bytes: payload.bytes,
-      filename: payload.diagnostics.filename,
-    }).reportType,
-    payload,
-    attachment: null,
-    error: null,
-  }));
+  const reports: DecodedReport[] = [];
+  for (const payload of payloads) {
+    ingestBudget.charge("parsedChildren");
+    reports.push({
+      reportType: disambiguateReport({
+        bytes: payload.bytes,
+        filename: payload.diagnostics.filename,
+      }).reportType,
+      payload,
+      attachment: null,
+      error: null,
+    });
+  }
+  return reports;
 }
 
 function isDirectArchiveKey(r2Key: string): boolean {

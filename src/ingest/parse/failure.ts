@@ -1,8 +1,8 @@
 import PostalMime, { type Attachment, type Email } from "postal-mime";
-
-import { decodeUtf8, toUint8Array, type ByteSource } from "../decode/bytes";
 import { formatIpv6, parseIpv6 } from "../../shared/ip";
 import type { FailureReportRecord } from "../../shared/types";
+import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
+import { type ByteSource, decodeUtf8, toUint8Array } from "../decode/bytes";
 import type { ParseWarning } from "./types";
 
 /**
@@ -14,7 +14,6 @@ const MAX_FAILURE_MESSAGE_BYTES = 8 * 1024 * 1024;
 const MAX_FEEDBACK_BODY_BYTES = 1 * 1024 * 1024;
 const MAX_FEEDBACK_FIELD_LENGTH = 256 * 1024;
 const MAX_FEEDBACK_FIELDS = 1024;
-const MAX_PARSE_WARNINGS = 128;
 const MAX_MIME_NESTING_DEPTH = 32;
 const MAX_MIME_HEADERS_SIZE = 256 * 1024;
 
@@ -125,37 +124,40 @@ interface FeedbackState {
 }
 
 class CappedWarnings extends Array<ParseWarning> {
-  #limitReached = false;
+  readonly #ingestBudget: ReceiptIngestBudget;
+
+  constructor(ingestBudget: ReceiptIngestBudget) {
+    super();
+    this.#ingestBudget = ingestBudget;
+  }
 
   override push(...items: ParseWarning[]): number {
     for (const item of items) {
-      if (this.#limitReached) continue;
-      if (this.length < MAX_PARSE_WARNINGS - 1) {
-        super.push(item);
-        continue;
-      }
-      super.push({
-        code: "warning-limit-exceeded",
-        message: "Additional parser warnings were suppressed after the safety limit was reached.",
-        path: null,
-      });
-      this.#limitReached = true;
+      this.#ingestBudget.charge("parseWarnings");
+      super.push(item);
     }
     return this.length;
   }
 }
 
 /** Parse one post-hardening RFC 9991 message. */
-export async function parseFailureReport(input: ByteSource): Promise<FailureParseResult> {
+export async function parseFailureReport(
+  input: ByteSource,
+  ingestBudget = new ReceiptIngestBudget(),
+): Promise<FailureParseResult> {
+  const rejectMalformed = (error: string, issue: ParseWarning): FailureParseResult => {
+    ingestBudget.charge("parseWarnings");
+    return malformed(error, issue);
+  };
   const bytes = toUint8Array(input);
   if (bytes.byteLength > MAX_FAILURE_MESSAGE_BYTES) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report exceeds the parser byte ceiling.",
       warning("message-size-exceeded", "The failure report exceeds the parser byte ceiling.", null),
     );
   }
   if (bytes.byteLength === 0) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report is empty.",
       warning("empty-document", "The failure report is empty.", null),
     );
@@ -169,10 +171,11 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
       maxNestingDepth: MAX_MIME_NESTING_DEPTH,
       maxHeadersSize: MAX_MIME_HEADERS_SIZE,
       maxRfc822NestingDepth: 0,
+      allocationGuard: ingestBudget.allocationGuard,
     });
   } catch (error: unknown) {
-    void error;
-    return malformed(
+    if (error instanceof ReceiptIngestBudgetError) throw error;
+    return rejectMalformed(
       "The DMARC failure report MIME structure is malformed.",
       warning(
         "malformed-mime",
@@ -184,7 +187,7 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
 
   const contentType = headerValue(email, "content-type");
   if (contentType === null || !isFeedbackReportContentType(contentType)) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report is not a multipart feedback report.",
       warning(
         "invalid-mime-type",
@@ -196,13 +199,13 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
 
   const structure = reportParts(email.attachments);
   if (structure.feedback === null) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report has no message/feedback-report part.",
       warning("missing-feedback-part", "The machine-readable feedback part is required.", null),
     );
   }
   if (structure.original === null) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report has no original-message part.",
       warning(
         "missing-original-part",
@@ -212,7 +215,7 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
     );
   }
   if (structure.orderInvalid) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report MIME parts are in the wrong order.",
       warning(
         "invalid-mime-order",
@@ -222,7 +225,7 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
     );
   }
   if (structure.extraCount > 0) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report has an unexpected MIME part.",
       warning(
         "unexpected-mime-part",
@@ -232,7 +235,7 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
     );
   }
   if (email.text === undefined) {
-    return malformed(
+    return rejectMalformed(
       "The DMARC failure report has no human-readable part.",
       warning(
         "missing-human-readable-part",
@@ -244,7 +247,7 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
 
   const feedbackBytes = attachmentBytes(structure.feedback);
   if (feedbackBytes.byteLength > MAX_FEEDBACK_BODY_BYTES) {
-    return malformed(
+    return rejectMalformed(
       "The machine-readable feedback part exceeds the parser byte ceiling.",
       warning(
         "feedback-size-exceeded",
@@ -255,7 +258,7 @@ export async function parseFailureReport(input: ByteSource): Promise<FailurePars
   }
 
   const feedbackState: FeedbackState = {
-    warnings: new CappedWarnings(),
+    warnings: new CappedWarnings(ingestBudget),
     invalid: false,
   };
   const feedback = parseFeedbackFields(decodeUtf8(feedbackBytes), feedbackState);

@@ -9,6 +9,7 @@ export type DecodeErrorCode =
   | "zip-entry-size-exceeded"
   | "unsupported-compression"
   | "mime-malformed"
+  | "cardinality-budget-exceeded"
   | "xml-malformed";
 
 /**

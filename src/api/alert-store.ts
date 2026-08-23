@@ -1,4 +1,5 @@
 import { isValidAlertChannelTarget } from "../alerting/channel-target";
+import { isApprovedAlertChannelTarget } from "../alerting/channels/approval";
 import { parseAlertRuleConfig } from "../alerting/engine";
 import {
   type AlertDeliveryAttempt,
@@ -141,6 +142,8 @@ export interface AlertChannelTestDelivery {
 
 export interface AlertApiStoreOptions {
   readonly now?: () => Date;
+  /** Exact approved hosts for newly enabled webhook and chat channels. */
+  readonly approvedExternalHosts?: ReadonlySet<string>;
 }
 
 type AlertReadRepository = Pick<AlertRepository, "listRules" | "listHistory">;
@@ -152,6 +155,7 @@ export function createAlertApiStore(
   options: AlertApiStoreOptions = {},
 ): AlertApiStore {
   const currentTime = options.now ?? (() => new Date());
+  const approvedExternalHosts = options.approvedExternalHosts ?? new Set<string>();
   return {
     listRules(tenantId): Promise<readonly AlertRuleRecord[]> {
       return repository.listRules(requiredTenant(tenantId));
@@ -216,7 +220,7 @@ export function createAlertApiStore(
 
     async createChannel(tenantId, input): Promise<AlertChannelRecord> {
       const tenant = requiredTenant(tenantId);
-      validNewChannel(input);
+      validNewChannel(input, approvedExternalHosts);
       const createdAt = currentTime().toISOString();
       const row = await database.first({
         sql: `
@@ -629,11 +633,14 @@ function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDe
   };
 }
 
-function validNewChannel(channel: NewAlertChannel): void {
+function validNewChannel(
+  channel: NewAlertChannel,
+  approvedExternalHosts: ReadonlySet<string>,
+): void {
   if (
     !validChannelId(channel.channelId) ||
     !isChannelKind(channel.kind) ||
-    !isValidAlertChannelTarget(channel.kind, channel.target)
+    !isApprovedAlertChannelTarget(channel.kind, channel.target, approvedExternalHosts)
   ) {
     throw new Error("alert channel is invalid");
   }

@@ -1,5 +1,5 @@
-import type { ParsedTlsRptReport } from "../../ingest/parse/tlsrpt";
-import type { TlsRptParseWarning } from "../../ingest/parse/tlsrpt";
+import { ReceiptIngestBudget } from "../../ingest/budget";
+import type { ParsedTlsRptReport, TlsRptParseWarning } from "../../ingest/parse/tlsrpt";
 import { MalformedInput } from "../../shared/errors";
 import type { ReportDatabase, SqlCommand } from "../../storage/report-writer";
 
@@ -16,6 +16,7 @@ export interface TlsRptReportInput {
 
 export interface TlsRptReportWriterOptions {
   readonly idGenerator?: () => number;
+  readonly ingestBudget?: ReceiptIngestBudget;
 }
 
 export interface StoredTlsRptReport {
@@ -107,6 +108,14 @@ export async function writeTlsRptReport(
 
   const nextId = options.idGenerator ?? generateIntegerId;
   const reportId = nextId();
+  const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
+  const statementCount =
+    1 +
+    input.warnings.length +
+    input.report.policies.length +
+    input.report.policies.reduce((total, policy) => total + policy.failureDetails.length, 0);
+  ingestBudget.charge("d1LogicalRows", statementCount);
+  ingestBudget.charge("d1Statements", statementCount);
   const commands: SqlCommand[] = [
     {
       sql: insertReportSql,

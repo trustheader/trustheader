@@ -1,5 +1,5 @@
-import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createD1DiagnosticsRepository } from "../../src/features/diagnostics";
@@ -29,7 +29,7 @@ describe("diagnostics repository against the applied schema", () => {
           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
          VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .bind(tenantId, "example.invalid", "2026-07-01T00:00:00.000Z", "central", "token", 0)
+      .bind(tenantId, "example.invalid", "2026-07-01T00:00:00.000Z", "central", "token", 1)
       .run();
     await database.batch(
       ["malformed", "unknown", "duplicate", "rollup-failed"].map((kind, index) =>
@@ -63,7 +63,7 @@ describe("diagnostics repository against the applied schema", () => {
     await database.batch(
       [
         [
-          "archive/received-parsed",
+          "archive/0",
           "receiver.invalid",
           "2026-08-01T00:00:00.000Z",
           "2026-08-01T00:01:00.000Z",
@@ -71,7 +71,7 @@ describe("diagnostics repository against the applied schema", () => {
           null,
         ],
         [
-          "archive/received-external",
+          "archive/1",
           "receiver.invalid",
           "2026-08-02T00:00:00.000Z",
           null,
@@ -83,12 +83,48 @@ describe("diagnostics repository against the applied schema", () => {
           .prepare(
             `INSERT INTO ingest_receipt_event
               (tenant_id, r2_key, reporter_domain, received_at, parsed_at,
-               external_dependency_failed_at, external_dependency)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+               external_dependency_failed_at, external_dependency,
+               diagnostics_provenance_category)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .bind(tenantId, key, reporter, receivedAt, parsedAt, failedAt, dependency),
+          .bind(
+            tenantId,
+            key,
+            reporter,
+            receivedAt,
+            parsedAt,
+            failedAt,
+            dependency,
+            key === "archive/1" ? "standards-shaped-parser-routing-gap" : "unavailable",
+          ),
       ),
     );
+    await database
+      .prepare(
+        `UPDATE ingest_triage
+         SET reprocess_status = 'resolved', resolved_at = '2026-08-03T00:00:00.000Z'
+         WHERE tenant_id = ? AND r2_key = 'archive/0'`,
+      )
+      .bind(tenantId)
+      .run();
+    await database
+      .prepare(
+        `UPDATE ingest_triage SET r2_key = 'archive/1'
+         WHERE tenant_id = ? AND r2_key = 'archive/2'`,
+      )
+      .bind(tenantId)
+      .run();
+    await database
+      .prepare(
+        `INSERT INTO report (
+          tenant_id, report_type, reporter_org, reporter_email, external_report_id,
+          policy_domain, period_start, period_end, r2_key, schema_generation,
+          received_at, record_count
+        ) VALUES (?, 'dmarc-aggregate', NULL, ?, 'report-1', ?, 1, 2, 'archive/0',
+          'rfc9990', '2026-08-01T00:00:00.000Z', 1)`,
+      )
+      .bind(tenantId, "receiver@example.invalid", "example.invalid")
+      .run();
 
     const diagnostics = await createD1DiagnosticsRepository(required(env.DB)).load(tenantId, {
       previousFrom: "2026-06-20T12:00:00.000Z",
@@ -97,27 +133,32 @@ describe("diagnostics repository against the applied schema", () => {
     });
 
     expect(diagnostics.totals).toEqual({
-      received: 2,
-      parsed: 1,
-      parsedRate: 50,
-      deduped: 1,
-      failed: 2,
-      previousFailed: 0,
-      unknown: 1,
+      tenantAttributedReceivedPayloads: 2,
+      payloadsWithAcceptedReportChildren: 1,
+      payloadAcceptanceRate: 50,
+      activeUnresolvedPayloads: { currentWindow: 1, previousWindow: 0 },
+      acceptedReportChildren: 1,
+      resolvedClassificationRecords: 1,
     });
-    expect(diagnostics.failureCategories).toEqual({
-      malformed: 1,
-      internal: 1,
-      externalDependency: 1,
+    expect(diagnostics.activeUnresolvedByProvenance).toEqual({
+      "campaign-operator": 0,
+      "structurally-invalid-non-report": 0,
+      "standards-shaped-parser-routing-gap": 1,
+      unavailable: 0,
+    });
+    expect(diagnostics.lifecycleAnnotations).toEqual({
+      deduplicatedPayloads: 1,
+      deadLetteredPayloads: 0,
+      externalDependencyFailurePayloads: 1,
     });
     expect(diagnostics.throughput).toEqual({
       byReporter: [expect.objectContaining({ label: "receiver.invalid", received: 2, parsed: 1 })],
       byDomain: [
         expect.objectContaining({
           label: "example.invalid",
-          state: "expected-empty",
+          state: "observed",
           received: null,
-          parsed: 0,
+          parsed: 1,
         }),
       ],
     });

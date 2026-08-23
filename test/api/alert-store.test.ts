@@ -267,6 +267,24 @@ describe("alert API store", () => {
     }
   });
 
+  it("rejects an enabled external channel outside the configured approval set", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      await expect(
+        apiStore(sqlite).createChannel("default", {
+          channelId: "public-echo",
+          kind: "webhook",
+          target: "https://public-echo.example.com/alert",
+        }),
+      ).rejects.toThrow("alert channel is invalid");
+      expect(sqlite.prepare("SELECT COUNT(*) AS count FROM alert_channel").get()).toEqual({
+        count: 0,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("atomically deletes a channel and detaches it from every tenant rule", async () => {
     const sqlite = migratedDatabase();
     try {
@@ -647,7 +665,14 @@ function apiStore(
     sqliteStoreDatabase(sqlite),
     createAlertRepository(sqliteAlertDatabase(sqlite)),
     testDelivery,
-    { now: () => new Date(now) },
+    {
+      now: () => new Date(now),
+      approvedExternalHosts: new Set([
+        "foreign.example.com",
+        "hooks.example.com",
+        "teams.example.com",
+      ]),
+    },
   );
 }
 

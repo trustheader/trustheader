@@ -1,9 +1,9 @@
+import type { DiagnosticsRepository } from "../features/diagnostics";
 import {
-  authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
-import type { DiagnosticsRepository } from "../features/diagnostics";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const DIAGNOSTICS_PATH = "/api/v1/diagnostics";

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-
+import { RECEIPT_INGEST_BUDGET_LIMITS, ReceiptIngestBudget } from "../../src/ingest/budget";
 import type { ParsedAggregateReport } from "../../src/ingest/parse";
 import {
   type ReportDatabase,
@@ -75,6 +75,43 @@ it("stores a minimized failure report and warnings in one batch without local-pa
   expect(persisted).toContain("sender.example.invalid");
   expect(persisted).toContain("recipient.example.invalid");
 });
+
+it.each(["d1LogicalRows", "d1Statements"] as const)(
+  "rejects failure-report %s N+1 before allocating or submitting the D1 batch",
+  async (dimension) => {
+    const batch = vi.fn(() => Promise.resolve());
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        const row = command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : null;
+        return Promise.resolve(row as T | null);
+      },
+      batch,
+    };
+    const atLimit = new ReceiptIngestBudget();
+    atLimit.charge(dimension, RECEIPT_INGEST_BUDGET_LIMITS[dimension] - 2);
+    await expect(
+      writeFailureReport(database, failureInput(), { ingestBudget: atLimit }),
+    ).resolves.toMatchObject({
+      status: "stored",
+    });
+    expect(atLimit.used(dimension)).toBe(RECEIPT_INGEST_BUDGET_LIMITS[dimension]);
+    expect(batch).toHaveBeenCalledOnce();
+    batch.mockClear();
+
+    const ingestBudget = new ReceiptIngestBudget();
+    ingestBudget.charge(dimension, RECEIPT_INGEST_BUDGET_LIMITS[dimension] - 1);
+
+    await expect(
+      writeFailureReport(database, failureInput(), { ingestBudget }),
+    ).rejects.toMatchObject({
+      code: "cardinality-budget-exceeded",
+      dimension,
+      maximum: RECEIPT_INGEST_BUDGET_LIMITS[dimension],
+      attempted: RECEIPT_INGEST_BUDGET_LIMITS[dimension] + 1,
+    });
+    expect(batch).not.toHaveBeenCalled();
+  },
+);
 
 it("does not treat an aggregate identity as a duplicate failure report", async () => {
   const batch = vi.fn(() => Promise.resolve());

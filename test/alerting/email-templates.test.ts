@@ -316,6 +316,34 @@ describe("TrustHeader email templates", () => {
     expect(rendered.html).not.toContain(hostile);
   });
 
+  it("renders only the persisted no-report quiet-since timestamp and marks it unavailable when absent", () => {
+    const event = {
+      tenantId: "default",
+      ruleId: 17,
+      ruleType: "no-report",
+      eventKey: "no-report",
+      policyDomain: "example.invalid",
+      eventType: "no-report",
+      severity: "warn" as const,
+      detail: JSON.stringify({
+        lastQualifyingReceivedAt: "2026-08-20T10:11:12.000Z",
+        ignored: "must not render",
+      }),
+      delivery: "digest" as const,
+      channelIds: ["primary"],
+      dedupeWindowSeconds: 300,
+    };
+    const rendered = renderAlertDispatchEmail(event, links);
+
+    expect(alertEmailTemplateKind(event)).toBe("no-report");
+    expect(rendered.text).toContain("example.invalid");
+    expect(rendered.text).toContain("Quiet since: 2026-08-20T10:11:12.000Z");
+    expect(rendered.text).not.toContain("must not render");
+
+    const unavailable = renderAlertDispatchEmail({ ...event, detail: "{}" }, links);
+    expect(unavailable.text).toContain("Quiet since: Unavailable");
+  });
+
   it("renders a useful daily digest from snapshotted members without raw details", () => {
     const rendered = renderDailyDigestEmail(
       {
@@ -345,6 +373,15 @@ describe("TrustHeader email templates", () => {
             detail: null,
             createdAt: "2026-08-18T13:00:00.000Z",
           },
+          {
+            eventId: 3,
+            ruleType: "no-report",
+            policyDomain: "quiet.example.invalid",
+            eventType: "no-report",
+            severity: "warn",
+            detail: JSON.stringify({ lastQualifyingReceivedAt: "2026-08-18T10:00:00.000Z" }),
+            createdAt: "2026-08-18T14:00:00.000Z",
+          },
         ],
       },
       links,
@@ -354,6 +391,7 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).toContain("example.invalid");
     expect(rendered.text).toContain("Authentication failure spike");
     expect(rendered.text).toContain("Ingest pipeline health");
+    expect(rendered.text).toContain("Quiet since: 2026-08-18T10:00:00.000Z");
     expect(rendered.text).not.toContain("hostile raw report detail");
     expect(rendered.text).not.toContain('{"');
   });

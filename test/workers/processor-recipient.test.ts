@@ -4,11 +4,12 @@ import type { IngestAddressDirectory } from "../../src/ingest/addressing";
 import type { IngestMessage } from "../../src/shared/types";
 import { PermanentQueueFailure } from "../../src/storage/queue-consumer";
 import { createRecipientResolvingProcessor } from "../../src/storage/recipient-resolver";
+import { createProcessorHandler } from "../../src/workers/processor";
 
 const token = "000102030405060708090a0b0c0d0e0f1011121314151617";
 const message: IngestMessage = {
   tenantId: "default",
-  r2Key: "raw/01ARZ3NDEKTSV4RRFFQ69G5FAV/report.eml",
+  r2Key: "raw/unknown/2026-08-20/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml",
   reportTypeHint: "unknown",
   envelopeFrom: "reporter@example.invalid",
   envelopeTo: `${token}@reports.example.invalid`,
@@ -26,6 +27,7 @@ const message: IngestMessage = {
 describe("processor recipient resolution boundary", () => {
   it("uses the directory tenant before processing the archived report", async () => {
     const process = vi.fn(() => Promise.resolve());
+    const clearPreResolution = vi.fn(() => Promise.resolve());
     const processor = createRecipientResolvingProcessor({
       processor: { process },
       directory: directory({
@@ -35,11 +37,17 @@ describe("processor recipient resolution boundary", () => {
         ingestMode: "central",
       }),
       reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.resolve(),
+      clearPreResolution,
     });
 
     await processor.process(message, 2);
 
     expect(process).toHaveBeenCalledWith({ ...message, tenantId: "tenant-a" }, 2);
+    expect(clearPreResolution).toHaveBeenCalledWith(message);
+    expect(clearPreResolution.mock.invocationCallOrder[0]).toBeLessThan(
+      process.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+    );
   });
 
   it("keeps directory unavailability retryable", async () => {
@@ -47,18 +55,23 @@ describe("processor recipient resolution boundary", () => {
       processor: { process: vi.fn() },
       directory: directory({ status: "unavailable", detail: "D1 unavailable" }),
       reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.resolve(),
+      clearPreResolution: () => Promise.resolve(),
     });
 
     await expect(processor.process(message, 1)).rejects.toThrow("D1 unavailable");
   });
 
   it.each(["unknown", "inactive", "removed", "ambiguous"] as const)(
-    "dead-letters the permanent %s directory outcome",
+    "records and then dead-letters the permanent %s directory outcome",
     async (status) => {
+      const recordPreResolution = vi.fn(() => Promise.resolve());
       const processor = createRecipientResolvingProcessor({
         processor: { process: vi.fn() },
         directory: directory({ status }),
         reportingDomain: "reports.example.invalid",
+        recordPreResolution,
+        clearPreResolution: () => Promise.resolve(),
       });
 
       let failure: unknown;
@@ -69,12 +82,157 @@ describe("processor recipient resolution boundary", () => {
       }
       expect(failure).toBeInstanceOf(PermanentQueueFailure);
       expect(failure).toMatchObject({ code: `ingest-recipient-${status}` });
+      expect(recordPreResolution).toHaveBeenCalledWith(message, status);
     },
   );
+
+  it("keeps a failed pre-resolution lifecycle write retryable", async () => {
+    const processor = createRecipientResolvingProcessor({
+      processor: { process: vi.fn() },
+      directory: directory({ status: "unknown" }),
+      reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.reject(new Error("lifecycle unavailable")),
+      clearPreResolution: () => Promise.resolve(),
+    });
+
+    let failure: unknown;
+    try {
+      await processor.process(message, 1);
+    } catch (error: unknown) {
+      failure = error;
+    }
+    expect(failure).toEqual(new Error("lifecycle unavailable"));
+    expect(failure).not.toBeInstanceOf(PermanentQueueFailure);
+  });
+
+  it("keeps stale-global-row cleanup failure retryable and does not process the tenant payload", async () => {
+    const process = vi.fn(() => Promise.resolve());
+    const processor = createRecipientResolvingProcessor({
+      processor: { process },
+      directory: directory({
+        status: "resolved",
+        tenantId: "tenant-a",
+        policyDomain: "policy.example.invalid",
+        ingestMode: "central",
+      }),
+      reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.resolve(),
+      clearPreResolution: () => Promise.reject(new Error("lifecycle unavailable")),
+    });
+
+    await expect(processor.process(message, 1)).rejects.toThrow("lifecycle unavailable");
+    expect(process).not.toHaveBeenCalled();
+  });
+
+  it("uses only the global lifecycle across the main-queue and pre-resolution DLQ boundary", async () => {
+    const database = lifecycleDatabase();
+    const deadLetters: unknown[] = [];
+    const handler = createProcessorHandler({
+      deadLetterSink: () => ({
+        send(envelope) {
+          deadLetters.push(envelope);
+          return Promise.resolve();
+        },
+      }),
+    });
+    const env = processorEnvironment(database.binding);
+    const mainMessage = queueMessage(message);
+
+    await handler.queue(queueBatch("ingest", mainMessage), env);
+
+    expect(mainMessage.ack).toHaveBeenCalledOnce();
+    expect(mainMessage.retry).not.toHaveBeenCalled();
+    expect(deadLetters).toHaveLength(1);
+    expect(database.preResolutionKeys).toEqual([message.r2Key]);
+    expect(database.tenantLifecycleSql).toEqual([]);
+
+    const dlqMessage = queueMessage(deadLetters[0]);
+    await handler.queue(queueBatch("ingest-dlq", dlqMessage), env);
+
+    expect(dlqMessage.ack).toHaveBeenCalledOnce();
+    expect(dlqMessage.retry).not.toHaveBeenCalled();
+    expect(database.preResolutionKeys).toEqual([message.r2Key]);
+    expect(database.tenantLifecycleSql).toEqual([]);
+  });
 });
 
 function directory(
   result: Awaited<ReturnType<IngestAddressDirectory["resolve"]>>,
 ): IngestAddressDirectory {
   return { resolve: () => Promise.resolve(result) };
+}
+
+function queueMessage(body: unknown): Message {
+  return {
+    id: crypto.randomUUID(),
+    timestamp: new Date("2026-08-20T00:00:01.000Z"),
+    body,
+    attempts: 1,
+    ack: vi.fn(),
+    retry: vi.fn(),
+  };
+}
+
+function queueBatch(queue: string, queuedMessage: Message): MessageBatch {
+  return {
+    queue,
+    messages: [queuedMessage],
+    metadata: { metrics: { backlogCount: 1, backlogBytes: 42 } },
+    ackAll: vi.fn(),
+    retryAll: vi.fn(),
+  };
+}
+
+function lifecycleDatabase() {
+  const preResolutionKeys: string[] = [];
+  const tenantLifecycleSql: string[] = [];
+  const binding = {
+    prepare(sql: string) {
+      let params: readonly unknown[] = [];
+      const statement = {
+        bind(...values: unknown[]) {
+          params = values;
+          return statement;
+        },
+        all() {
+          if (sql.includes("FROM ingest_address")) return Promise.resolve({ results: [] });
+          throw new Error(`unexpected D1 all: ${sql}`);
+        },
+        run() {
+          if (sql.includes("INSERT INTO pre_resolution_ingest_archive")) {
+            const key = String(params[0]);
+            const changes = preResolutionKeys.includes(key) ? 0 : 1;
+            if (changes === 1) preResolutionKeys.push(key);
+            return Promise.resolve({ meta: { changes } });
+          }
+          if (sql.includes("ingest_triage") || sql.includes("ingest_receipt_event")) {
+            tenantLifecycleSql.push(sql);
+            return Promise.resolve({ meta: { changes: 1 } });
+          }
+          throw new Error(`unexpected D1 run: ${sql}`);
+        },
+      };
+      return statement;
+    },
+  };
+  return {
+    binding: binding as unknown as D1Database,
+    preResolutionKeys,
+    tenantLifecycleSql,
+  };
+}
+
+function processorEnvironment(database: D1Database): Cloudflare.ProcessorEnv {
+  return {
+    DB: database,
+    REPORTING_DOMAIN: "reports.example.invalid",
+    DNS_RESOLVER_PRIMARY: "https://resolver-primary.example.invalid/dns-query",
+    DNS_RESOLVER_SECONDARY: "https://resolver-secondary.example.invalid/dns-query",
+    MAX_RAW_REPORT_BYTES: "1048576",
+    MAX_DECOMPRESSED_BYTES: "4194304",
+    ARCHIVE: {},
+    CACHE: {},
+    REFERENCE_DATA: {},
+    ANALYTICS: { writeDataPoint: vi.fn() },
+  } as unknown as Cloudflare.ProcessorEnv;
 }

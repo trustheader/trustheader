@@ -1,4 +1,4 @@
-import { gzipSync } from "fflate";
+import { gzipSync, zipSync } from "fflate";
 import { expect, it, vi } from "vitest";
 
 import { PermanentQueueFailure } from "../../src/storage/queue-consumer";
@@ -50,6 +50,40 @@ it("triages a parsed report missing required storage fields as permanent", async
   expect(failed).toHaveBeenCalledOnce();
   expect(failed.mock.calls[0]?.[0].r2Key).toContain("missing-email");
   expect(failed.mock.calls[0]?.[1]).toBe("storage");
+});
+
+it("triages a ZIP entry budget rejection as an explicit permanent hostile-input outcome", async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const archive = zipSync(
+    Object.fromEntries(
+      Array.from({ length: 129 }, (_, index) => [
+        `${String(index)}.xml`,
+        new TextEncoder().encode("<feedback/>"),
+      ]),
+    ),
+  );
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(archive),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody("zip-cardinality"),
+        r2Key: "raw/dmarc-aggregate/2026-08-18/zip-cardinality.zip",
+      },
+      1,
+    ),
+  ).rejects.toMatchObject({
+    code: "cardinality-budget-exceeded",
+  });
+  expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.params).toContain("cardinality-budget-exceeded");
 });
 
 it("stores a directly archived aggregate XML report", async () => {
@@ -683,10 +717,10 @@ it("keeps a stored report usable when optional source enrichment fails", async (
   expect(batch).toHaveBeenCalledOnce();
 });
 
-function archiveWith(source: string) {
+function archiveWith(source: string | Uint8Array) {
   return {
     get(): Promise<{ body: ReadableStream<Uint8Array> }> {
-      const bytes = new TextEncoder().encode(source);
+      const bytes = typeof source === "string" ? new TextEncoder().encode(source) : source;
       return Promise.resolve({
         body: new ReadableStream({
           start(controller) {

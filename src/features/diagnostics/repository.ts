@@ -10,20 +10,28 @@ export interface DiagnosticsWindow {
 
 export interface DiagnosticsSnapshot {
   readonly totals: {
-    readonly received: number;
-    readonly parsed: number;
-    readonly parsedRate: number | null;
-    readonly deduped: number;
-    readonly failed: number;
-    readonly previousFailed: number;
-    readonly unknown: number;
+    readonly tenantAttributedReceivedPayloads: number;
+    readonly payloadsWithAcceptedReportChildren: number;
+    readonly payloadAcceptanceRate: number;
+    readonly activeUnresolvedPayloads: {
+      readonly currentWindow: number;
+      readonly previousWindow: number;
+    };
+    readonly acceptedReportChildren: number;
+    readonly resolvedClassificationRecords: number;
+  };
+  readonly activeUnresolvedByProvenance: {
+    readonly "campaign-operator": number;
+    readonly "structurally-invalid-non-report": number;
+    readonly "standards-shaped-parser-routing-gap": number;
+    readonly unavailable: number;
+  };
+  readonly lifecycleAnnotations: {
+    readonly deduplicatedPayloads: number;
+    readonly deadLetteredPayloads: number;
+    readonly externalDependencyFailurePayloads: number;
   };
   readonly alerts: readonly never[];
-  readonly failureCategories: {
-    readonly malformed: number;
-    readonly internal: number;
-    readonly externalDependency: number;
-  };
   readonly throughput: {
     readonly byReporter: readonly DiagnosticsThroughputRow[];
     readonly byDomain: readonly DiagnosticsThroughputRow[];
@@ -63,7 +71,7 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
         window.to,
         window.previousFrom,
       ]).first();
-      const categoryRow = await prepareDiagnosticsScoped(database, tenant, categorySql, [
+      const provenanceRow = await prepareDiagnosticsScoped(database, tenant, provenanceSql, [
         window.from,
         window.to,
       ]).first();
@@ -87,12 +95,10 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
 
       const totals = totalsFromRow(totalsRow);
       return {
-        totals: {
-          ...totals,
-          parsedRate: totals.received === 0 ? 0 : (totals.parsed / totals.received) * 100,
-        },
+        totals,
+        activeUnresolvedByProvenance: provenanceFromRow(provenanceRow),
+        lifecycleAnnotations: annotationsFromRow(totalsRow),
         alerts: [],
-        failureCategories: categoriesFromRow(categoryRow),
         throughput: {
           byReporter: throughputRows(reporterRows.results, tenant, "reporter"),
           byDomain: throughputRows(domainRows.results, tenant, "domain"),
@@ -103,7 +109,7 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
           preTenantDependencyFailures:
             "Dependency failures before recipient resolution cannot be attributed to a tenant and are excluded.",
           throughputFailures:
-            "Per-domain receipt attribution and per-reporter malformed or deduplicated outcomes are not retained.",
+            "Per-domain receipt attribution and per-reporter lifecycle annotations are not retained.",
         },
       };
     },
@@ -113,49 +119,76 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
 const totalsSql = `
   WITH window (tenant_id, from_at, to_at, previous_from_at) AS (VALUES (?, ?, ?, ?))
   SELECT
-    (SELECT COUNT(*) FROM ingest_receipt_event
+    (SELECT COUNT(DISTINCT r2_key) FROM ingest_receipt_event
       WHERE tenant_id = (SELECT tenant_id FROM window) AND received_at >= (SELECT from_at FROM window)
-        AND received_at < (SELECT to_at FROM window)) AS received,
-    (SELECT COUNT(*) FROM ingest_receipt_event
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND parsed_at IS NOT NULL
-        AND received_at >= (SELECT from_at FROM window)
-        AND received_at < (SELECT to_at FROM window)) AS parsed,
+        AND received_at < (SELECT to_at FROM window)) AS tenant_attributed_received_payloads,
+    (SELECT COUNT(DISTINCT report.r2_key) FROM report
+      INNER JOIN ingest_receipt_event AS receipt
+        ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
+      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
+        AND receipt.received_at >= (SELECT from_at FROM window)
+        AND receipt.received_at < (SELECT to_at FROM window)) AS payloads_with_accepted_report_children,
+    (SELECT COUNT(*) FROM report
+      INNER JOIN ingest_receipt_event AS receipt
+        ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
+      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
+        AND receipt.received_at >= (SELECT from_at FROM window)
+        AND receipt.received_at < (SELECT to_at FROM window)) AS accepted_report_children,
     (SELECT COUNT(*) FROM ingest_triage
+      WHERE tenant_id = (SELECT tenant_id FROM window) AND resolved_at IS NOT NULL
+        AND resolved_at >= (SELECT from_at FROM window)
+        AND resolved_at < (SELECT to_at FROM window)) AS resolved_classification_records,
+    (SELECT COUNT(DISTINCT receipt.r2_key)
+      FROM ingest_receipt_event AS receipt
+      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
+        AND receipt.received_at >= (SELECT from_at FROM window)
+        AND receipt.received_at < (SELECT to_at FROM window)
+        AND EXISTS (SELECT 1 FROM ingest_triage AS triage
+          WHERE triage.tenant_id = receipt.tenant_id AND triage.r2_key = receipt.r2_key
+            AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved'))
+      AS active_unresolved_current,
+    (SELECT COUNT(DISTINCT receipt.r2_key)
+      FROM ingest_receipt_event AS receipt
+      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
+        AND receipt.received_at >= (SELECT previous_from_at FROM window)
+        AND receipt.received_at < (SELECT from_at FROM window)
+        AND EXISTS (SELECT 1 FROM ingest_triage AS triage
+          WHERE triage.tenant_id = receipt.tenant_id AND triage.r2_key = receipt.r2_key
+            AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved'))
+      AS active_unresolved_previous,
+    (SELECT COUNT(DISTINCT r2_key) FROM ingest_triage
       WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'duplicate'
         AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window)) AS deduped,
-    (SELECT COUNT(*) FROM ingest_triage
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'unknown'
-        AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window)) AS unknown,
-    (SELECT COUNT(*) FROM ingest_triage
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND kind IN (
-          'malformed', 'unsupported', 'archive-missing', 'rollup-overflow', 'rollup-failed', 'dead-letter'
-        ) AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window)) AS failed,
-    (SELECT COUNT(*) FROM ingest_triage
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND kind IN (
-          'malformed', 'unsupported', 'archive-missing', 'rollup-overflow', 'rollup-failed', 'dead-letter'
-        ) AND first_seen_at >= (SELECT previous_from_at FROM window)
-        AND first_seen_at < (SELECT from_at FROM window)) AS previous_failed
-`;
-
-const categorySql = `
-  WITH window (tenant_id, from_at, to_at) AS (VALUES (?, ?, ?))
-  SELECT
-    (SELECT COUNT(*) FROM ingest_triage
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'malformed'
-        AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window)) AS malformed,
-    (SELECT COUNT(*) FROM ingest_triage
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND kind IN ('archive-missing', 'rollup-overflow', 'rollup-failed')
-        AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window)) AS internal,
-    (SELECT COUNT(*) FROM ingest_receipt_event
+        AND first_seen_at < (SELECT to_at FROM window)) AS deduplicated_payloads,
+    (SELECT COUNT(DISTINCT r2_key) FROM ingest_receipt_event
+      WHERE tenant_id = (SELECT tenant_id FROM window) AND dead_lettered_at IS NOT NULL
+        AND received_at >= (SELECT from_at FROM window)
+        AND received_at < (SELECT to_at FROM window)) AS dead_lettered_payloads,
+    (SELECT COUNT(DISTINCT r2_key) FROM ingest_receipt_event
       WHERE tenant_id = (SELECT tenant_id FROM window)
         AND external_dependency_failed_at IS NOT NULL
         AND received_at >= (SELECT from_at FROM window)
-        AND received_at < (SELECT to_at FROM window)) AS external_dependency
+        AND received_at < (SELECT to_at FROM window)) AS external_dependency_failure_payloads
+`;
+
+const provenanceSql = `
+  WITH window (tenant_id, from_at, to_at) AS (VALUES (?, ?, ?))
+  SELECT
+    SUM(CASE WHEN receipt.diagnostics_provenance_category = 'campaign-operator' THEN 1 ELSE 0 END)
+      AS campaign_operator,
+    SUM(CASE WHEN receipt.diagnostics_provenance_category = 'structurally-invalid-non-report' THEN 1 ELSE 0 END)
+      AS structurally_invalid_non_report,
+    SUM(CASE WHEN receipt.diagnostics_provenance_category = 'standards-shaped-parser-routing-gap' THEN 1 ELSE 0 END)
+      AS standards_shaped_parser_routing_gap,
+    SUM(CASE WHEN receipt.diagnostics_provenance_category = 'unavailable' THEN 1 ELSE 0 END)
+      AS unavailable
+  FROM ingest_receipt_event AS receipt
+  WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
+    AND receipt.received_at >= (SELECT from_at FROM window)
+    AND receipt.received_at < (SELECT to_at FROM window)
+    AND EXISTS (SELECT 1 FROM ingest_triage AS triage
+      WHERE triage.tenant_id = receipt.tenant_id AND triage.r2_key = receipt.r2_key
+        AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved')
 `;
 
 const reporterThroughputSql = `
@@ -204,25 +237,72 @@ const pipelineAlertHistorySql = `
   LIMIT 501
 `;
 
-function totalsFromRow(value: unknown): Omit<DiagnosticsSnapshot["totals"], "parsedRate"> {
+function totalsFromRow(value: unknown): DiagnosticsSnapshot["totals"] {
   const row = objectRow(value, "diagnostics totals");
-  const parsed = nonnegativeInteger(row.parsed, "parsed count");
+  const received = nonnegativeInteger(
+    row.tenant_attributed_received_payloads,
+    "tenant-attributed received payload count",
+  );
+  const acceptedPayloads = nonnegativeInteger(
+    row.payloads_with_accepted_report_children,
+    "payloads with accepted report children count",
+  );
   return {
-    received: nonnegativeInteger(row.received, "received count"),
-    parsed,
-    deduped: nonnegativeInteger(row.deduped, "deduped count"),
-    failed: nonnegativeInteger(row.failed, "failed count"),
-    previousFailed: nonnegativeInteger(row.previous_failed, "previous failed count"),
-    unknown: nonnegativeInteger(row.unknown, "unknown count"),
+    tenantAttributedReceivedPayloads: received,
+    payloadsWithAcceptedReportChildren: acceptedPayloads,
+    payloadAcceptanceRate: received === 0 ? 0 : (acceptedPayloads / received) * 100,
+    activeUnresolvedPayloads: {
+      currentWindow: nonnegativeInteger(
+        row.active_unresolved_current,
+        "active unresolved current count",
+      ),
+      previousWindow: nonnegativeInteger(
+        row.active_unresolved_previous,
+        "active unresolved previous count",
+      ),
+    },
+    acceptedReportChildren: nonnegativeInteger(
+      row.accepted_report_children,
+      "accepted report children count",
+    ),
+    resolvedClassificationRecords: nonnegativeInteger(
+      row.resolved_classification_records,
+      "resolved classification record count",
+    ),
   };
 }
 
-function categoriesFromRow(value: unknown): DiagnosticsSnapshot["failureCategories"] {
-  const row = objectRow(value, "diagnostics failure categories");
+function provenanceFromRow(value: unknown): DiagnosticsSnapshot["activeUnresolvedByProvenance"] {
+  const row = objectRow(value, "diagnostics active unresolved provenance");
   return {
-    malformed: nonnegativeInteger(row.malformed, "malformed count"),
-    internal: nonnegativeInteger(row.internal, "internal count"),
-    externalDependency: nonnegativeInteger(row.external_dependency, "external dependency count"),
+    "campaign-operator": nonnegativeInteger(row.campaign_operator ?? 0, "campaign/operator count"),
+    "structurally-invalid-non-report": nonnegativeInteger(
+      row.structurally_invalid_non_report ?? 0,
+      "structurally invalid/non-report count",
+    ),
+    "standards-shaped-parser-routing-gap": nonnegativeInteger(
+      row.standards_shaped_parser_routing_gap ?? 0,
+      "standards-shaped parser/routing gap count",
+    ),
+    unavailable: nonnegativeInteger(row.unavailable ?? 0, "unavailable provenance count"),
+  };
+}
+
+function annotationsFromRow(value: unknown): DiagnosticsSnapshot["lifecycleAnnotations"] {
+  const row = objectRow(value, "diagnostics lifecycle annotations");
+  return {
+    deduplicatedPayloads: nonnegativeInteger(
+      row.deduplicated_payloads,
+      "deduplicated payload count",
+    ),
+    deadLetteredPayloads: nonnegativeInteger(
+      row.dead_lettered_payloads,
+      "dead-lettered payload count",
+    ),
+    externalDependencyFailurePayloads: nonnegativeInteger(
+      row.external_dependency_failure_payloads,
+      "external dependency failure payload count",
+    ),
   };
 }
 

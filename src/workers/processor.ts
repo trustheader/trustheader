@@ -1,39 +1,18 @@
+import {
+  createAlertChannelDelivery,
+  createAlertChannelTargetStore,
+  createD1AlertChannelDatabase,
+} from "../alerting/channels";
+import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
+import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
 import { createCachedResolver } from "../assessment/cache";
+import { refreshPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import { runScheduledLookalikeMonitoring } from "../coordination/lookalike";
+import { TenantCoordinator as TenantCoordinatorBase } from "../coordination/tenant-coordinator";
 import { lookupAsn, refreshAsnIndex } from "../enrichment/asn-index";
 import { enrichObservedSource } from "../enrichment/observed-source";
 import { refreshPlatformSourceIntelligence } from "../enrichment/platform-refresh";
-import { refreshPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
-import { createD1IngestAddressDirectory } from "../ingest/addressing";
-import { createResolver } from "../shared/resolver";
-import { createArchivedReportProcessor } from "../storage/report-processor";
-import {
-  drainPendingAuthenticityReplays,
-  type PendingAuthenticityReplayReference,
-} from "../storage/report-authenticity";
-import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
-import {
-  type DeadLetterEnvelope,
-  type DeadLetterSink,
-  processDeadLetterBatch,
-  processQueueBatch,
-} from "../storage/queue-consumer";
-import { createD1ReportDatabase } from "../storage/report-writer";
-import {
-  createD1FailureRetentionDatabase,
-  drainExpiredFailureReports,
-  MAX_FAILURE_PURGE_TARGETS_PER_PAGE,
-} from "../storage/failure-retention";
-import { createRollupBudget } from "../storage/report-rollup";
-import {
-  createD1ObservedSourceDatabase,
-  createObservedSourceEnrichmentSink,
-} from "../storage/observed-source";
-import { createD1TriageDatabase, recordTriage } from "../storage/triage";
-import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
-import { TenantCoordinator as TenantCoordinatorBase } from "../coordination/tenant-coordinator";
-import { createIngestTelemetry, INGEST_SPANS, type WorkerTracing } from "../observability";
-import { correlationFromR2Key } from "../shared/logging";
-import { runScheduledLookalikeMonitoring } from "../coordination/lookalike";
+import { createScheduledExportDelivery } from "../features/exports/delivery";
 import {
   createD1ExportPersistenceDatabase,
   createD1ScheduledExportRepository,
@@ -44,18 +23,50 @@ import {
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
-import { createScheduledExportDelivery } from "../features/exports/delivery";
+import { createD1IngestAddressDirectory } from "../ingest/addressing";
 import {
-  createAlertChannelDelivery,
-  createAlertChannelTargetStore,
-  createD1AlertChannelDatabase,
-} from "../alerting/channels";
+  RETAINED_RECONCILIATION_CRON,
+  runRetainedReconciliation,
+} from "../maintenance/reconcile/production";
+import { createIngestTelemetry, INGEST_SPANS, type WorkerTracing } from "../observability";
 import { resolveStoreFirstSecret } from "../security/access";
 import { ExternalDependencyFailure } from "../shared/errors";
+import { correlationFromR2Key } from "../shared/logging";
+import { createResolver } from "../shared/resolver";
+import {
+  createD1FailureRetentionDatabase,
+  drainExpiredFailureReports,
+  MAX_FAILURE_PURGE_TARGETS_PER_PAGE,
+} from "../storage/failure-retention";
+import {
+  createD1ObservedSourceDatabase,
+  createObservedSourceEnrichmentSink,
+} from "../storage/observed-source";
+import {
+  clearPreResolutionArchive,
+  createD1PreResolutionArchiveDatabase,
+  maintainPreResolutionArchives,
+  recordPreResolutionArchive,
+} from "../storage/pre-resolution-retention";
+import {
+  type DeadLetterEnvelope,
+  type DeadLetterSink,
+  processDeadLetterBatch,
+  processQueueBatch,
+} from "../storage/queue-consumer";
 import {
   createD1ReceiptEventDatabase,
   RECEIPT_EVENT_RETENTION_DAYS,
 } from "../storage/receipt-events";
+import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
+import {
+  drainPendingAuthenticityReplays,
+  type PendingAuthenticityReplayReference,
+} from "../storage/report-authenticity";
+import { createArchivedReportProcessor } from "../storage/report-processor";
+import { createRollupBudget } from "../storage/report-rollup";
+import { createD1ReportDatabase } from "../storage/report-writer";
+import { createD1TriageDatabase, recordTriage } from "../storage/triage";
 
 export type { IngestMessage, ReportType } from "../shared/types";
 export class TenantCoordinator extends TenantCoordinatorBase {}
@@ -74,6 +85,8 @@ interface ProcessorSecretEnvironment {
   readonly TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
   readonly WEBHOOK_SIGNING_SECRET?: string;
   readonly WEBHOOK_SIGNING_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
+  readonly ALERT_CHANNEL_APPROVED_HOSTS?: string;
+  readonly ALERT_CHANNEL_APPROVED_HOSTS_STORE?: Pick<SecretsStoreSecret, "get">;
 }
 
 async function telemetrySubjectKeySecret(
@@ -99,6 +112,7 @@ export async function runScheduledExportWork(
     secretEnvironment.WEBHOOK_SIGNING_SECRET_STORE,
     secretEnvironment.WEBHOOK_SIGNING_SECRET,
   );
+  const approvedExternalHosts = await resolveApprovedAlertChannelHosts(secretEnvironment);
   const channel = createAlertChannelDelivery({
     channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB)),
     email: env.EMAIL,
@@ -107,6 +121,7 @@ export async function runScheduledExportWork(
     ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
       ? {}
       : { webhookSigningSecret }),
+    approvedExternalHosts,
   });
   return runScheduledExports({
     listTenantIds: createD1ExportTenantLister(database),
@@ -123,6 +138,22 @@ export async function runScheduledExportWork(
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
     async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
+      if (controller.cron === RETAINED_RECONCILIATION_CRON) {
+        const result = await runRetainedReconciliation(env);
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: result.failed === 0 ? "info" : "error",
+            event: "retained-reconciliation-completed",
+            worker: "processor",
+            ...result,
+          }),
+        );
+        if (result.failed > 0) {
+          throw new Error(`retained reconciliation failed for ${String(result.failed)} payloads`);
+        }
+        return;
+      }
       let firstFailure: unknown;
       try {
         await enqueueScheduledAssessments(env);
@@ -240,6 +271,34 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
+        const result = await maintainPreResolutionArchives({
+          database: createD1PreResolutionArchiveDatabase(env.DB),
+          archive: env.ARCHIVE,
+          now: new Date(),
+        });
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "pre-resolution-retention-completed",
+            worker: "processor",
+            rawDeleted: result.rawDeleted,
+            lifecycleDeleted: result.lifecycleDeleted,
+            disposition: result.decision.disposition,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "pre-resolution-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
         const result = await refreshAsnIndex({ bucket: env.REFERENCE_DATA });
         logReferenceDataRefresh("info", "iptoasn", controller.cron, result);
       } catch (error: unknown) {
@@ -298,8 +357,18 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           batch,
           {
             record: async (message) => {
-              await recordDeadLetter(triage, message);
-              await receiptEvents.recordDeadLetter(message.body, new Date().toISOString());
+              const preResolutionOutcome = preResolutionOutcomeFromDeadLetter(message);
+              if (preResolutionOutcome === null) {
+                await recordDeadLetter(triage, message);
+                await receiptEvents.recordDeadLetter(message.body, new Date().toISOString());
+              } else {
+                await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(env.DB), {
+                  r2Key: message.body.r2Key,
+                  receivedAt: message.body.receivedAt,
+                  outcome: preResolutionOutcome,
+                  observedAt: new Date().toISOString(),
+                });
+              }
               try {
                 await telemetry.deadLetter({
                   correlationId: correlationFromR2Key(message.body.r2Key).correlationId,
@@ -448,6 +517,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           processor: tracedProcessor,
           directory: createD1IngestAddressDirectory(env.DB),
           reportingDomain: env.REPORTING_DOMAIN,
+          recordPreResolution: async (message, outcome) => {
+            await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(env.DB), {
+              r2Key: message.r2Key,
+              receivedAt: message.receivedAt,
+              outcome,
+              observedAt: new Date().toISOString(),
+            });
+          },
+          clearPreResolution: async (message) => {
+            await clearPreResolutionArchive(
+              createD1PreResolutionArchiveDatabase(env.DB),
+              message.r2Key,
+            );
+          },
         }),
         deadLetter,
         { retryDelaySeconds: 30 },
@@ -650,6 +733,23 @@ async function recordDeadLetter(
     attempts: message.attempts,
     observedAt: new Date().toISOString(),
   });
+}
+
+function preResolutionOutcomeFromDeadLetter(
+  message: DeadLetterEnvelope,
+): import("../storage/pre-resolution-retention").PreResolutionOutcome | null {
+  const prefix = "ingest-recipient-";
+  if (!message.failure.code.startsWith(prefix)) return null;
+  const outcome = message.failure.code.slice(prefix.length);
+  if (
+    outcome !== "unknown" &&
+    outcome !== "inactive" &&
+    outcome !== "removed" &&
+    outcome !== "ambiguous"
+  ) {
+    return null;
+  }
+  return outcome;
 }
 
 function requiredPositiveInteger(value: string, name: string): number {

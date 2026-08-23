@@ -1,5 +1,6 @@
-import { SaxesParser } from "saxes";
 import type { SaxesTagNS } from "saxes";
+import { SaxesParser } from "saxes";
+import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
 
 import type {
   AggregateParseResult,
@@ -8,8 +9,8 @@ import type {
   ParsedAuthResults,
   ParsedDkimAuthResult,
   ParsedPolicyEvaluated,
-  ParsedPolicyReason,
   ParsedPolicyPublished,
+  ParsedPolicyReason,
   ParsedReportMetadata,
   ParsedSpfAuthResult,
   ParseWarning,
@@ -98,6 +99,7 @@ interface Frame {
 }
 
 interface MutableState {
+  ingestBudget: ReceiptIngestBudget;
   warnings: ParseWarning[];
   parserError: string | null;
   rootSeen: boolean;
@@ -171,8 +173,9 @@ function createRecord(): ParsedAggregateRecord {
   };
 }
 
-function createState(): MutableState {
+function createState(ingestBudget: ReceiptIngestBudget): MutableState {
   return {
+    ingestBudget,
     warnings: [],
     parserError: null,
     rootSeen: false,
@@ -196,6 +199,7 @@ function createState(): MutableState {
 }
 
 function warning(state: MutableState, code: string, message: string, path: string | null): void {
+  state.ingestBudget.charge("parseWarnings");
   state.warnings.push({ code, message, path });
 }
 
@@ -402,27 +406,36 @@ function onOpenTag(state: MutableState, tag: SaxesTagNS): void {
   }
 
   const parent = parentOf(state)?.local;
-  if (local === "record" && parent === "feedback") state.currentRecord = createRecord();
+  if (local === "record" && parent === "feedback") {
+    state.ingestBudget.charge("aggregateRecords");
+    state.currentRecord = createRecord();
+  }
   if (local === "policy_evaluated" && state.currentRecord)
     state.currentPolicyEvaluated = state.currentRecord.row.policyEvaluated;
   if (local === "auth_results" && state.currentRecord)
     state.currentAuthResults = state.currentRecord.authResults;
-  if (local === "dkim" && parent === "auth_results" && state.currentAuthResults)
+  if (local === "dkim" && parent === "auth_results" && state.currentAuthResults) {
+    state.ingestBudget.charge("parsedChildren");
     state.currentDkim = {
       domain: null,
       selector: null,
       result: null,
       humanResult: null,
     };
-  if (local === "spf" && parent === "auth_results" && state.currentAuthResults)
+  }
+  if (local === "spf" && parent === "auth_results" && state.currentAuthResults) {
+    state.ingestBudget.charge("parsedChildren");
     state.currentSpf = {
       domain: null,
       scope: null,
       result: null,
       humanResult: null,
     };
-  if (local === "reason" && state.currentPolicyEvaluated)
+  }
+  if (local === "reason" && state.currentPolicyEvaluated) {
+    state.ingestBudget.charge("parsedChildren");
     state.currentReason = { type: null, comment: null };
+  }
 }
 
 function isPolicyField(path: string): boolean {
@@ -605,12 +618,12 @@ function appendText(state: MutableState, text: string): void {
   }
 }
 
-function createSession(): {
+function createSession(ingestBudget: ReceiptIngestBudget): {
   write(chunk: string): boolean;
   close(): AggregateParseResult;
   abort(error: unknown): AggregateParseResult;
 } {
-  const state = createState();
+  const state = createState(ingestBudget);
   const parser = new SaxesParser({ xmlns: true, position: true });
   parser.ENTITIES = SAFE_XML_ENTITIES;
   parser.on("error", (error) => {
@@ -766,6 +779,7 @@ function* decodedChunks(chunks: Iterable<string | Uint8Array>): Iterable<string>
 
 export function parseAggregateReport(
   input: string | Uint8Array | Iterable<string | Uint8Array>,
+  ingestBudget = new ReceiptIngestBudget(),
 ): AggregateParseResult {
   const chunks =
     typeof input === "string"
@@ -773,12 +787,13 @@ export function parseAggregateReport(
       : input instanceof Uint8Array
         ? decodedChunks([input])
         : decodedChunks(input);
-  const session = createSession();
+  const session = createSession(ingestBudget);
   try {
     for (const chunk of chunks) {
       if (!session.write(chunk)) break;
     }
   } catch (error) {
+    if (error instanceof ReceiptIngestBudgetError) throw error;
     return session.abort(error);
   }
   return session.close();
@@ -786,8 +801,9 @@ export function parseAggregateReport(
 
 export async function parseAggregateReportStream(
   input: AsyncIterable<string | Uint8Array>,
+  ingestBudget = new ReceiptIngestBudget(),
 ): Promise<AggregateParseResult> {
-  const session = createSession();
+  const session = createSession(ingestBudget);
   const decoder = new TextDecoder();
   try {
     for await (const chunk of input) {
@@ -799,6 +815,7 @@ export async function parseAggregateReportStream(
     const tail = decoder.decode();
     if (tail.length > 0) session.write(tail);
   } catch (error) {
+    if (error instanceof ReceiptIngestBudgetError) throw error;
     return session.abort(error);
   }
   return session.close();

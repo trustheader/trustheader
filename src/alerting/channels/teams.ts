@@ -52,12 +52,14 @@ export function renderTeamsAlert(
   alertHref: string,
 ): TeamsWorkflowPayload {
   const severity = severityLabel(event.severity);
+  const quietSince = noReportQuietSince(event.eventType, event.detail);
   return workflowCard(
     `TrustHeader ${severity} alert`,
     [
       { title: "Finding", value: notificationTitle(event.eventType) },
       { title: "Severity", value: severity },
       { title: "Domain", value: domainLabel(event.policyDomain) },
+      ...(quietSince === null ? [] : [{ title: "Quiet since", value: quietSince }]),
     ],
     alertHref,
   );
@@ -73,9 +75,10 @@ export function renderTeamsDigest(
     { title: "Summary", value: digestSummary(digest.members.length) },
   ];
   for (const member of digest.members.slice(0, 20)) {
+    const quietSince = noReportQuietSince(member.eventType, member.detail);
     facts.push({
       title: domainLabel(member.policyDomain),
-      value: `${notificationTitle(member.eventType)} (${severityLabel(member.severity)})`,
+      value: `${notificationTitle(member.eventType)} (${severityLabel(member.severity)})${quietSince === null ? "" : ` — quiet since ${quietSince}`}`,
     });
   }
   if (digest.members.length > 20) {
@@ -123,4 +126,20 @@ function workflowCard(
       },
     ],
   };
+}
+
+function noReportQuietSince(eventType: string, detail: string | null): string | null {
+  if (eventType !== "no-report") return null;
+  if (detail === null || detail.length > 16_384) return "Unavailable";
+  try {
+    const parsed: unknown = JSON.parse(detail);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      return "Unavailable";
+    const value = (parsed as Record<string, unknown>).lastQualifyingReceivedAt;
+    if (typeof value !== "string") return "Unavailable";
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : "Unavailable";
+  } catch {
+    return "Unavailable";
+  }
 }

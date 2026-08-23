@@ -1,0 +1,153 @@
+import { ReceiptIngestBudget } from "../../ingest/budget";
+import { concatBytes, DecodeError, decodeMessage } from "../../ingest/decode";
+import type { IngestMessage } from "../../shared/types";
+import { type IngestMessageProcessor, PermanentQueueFailure } from "../../storage/queue-consumer";
+import { createArchivedReportProcessor } from "../../storage/report-processor";
+import { createRollupBudget } from "../../storage/report-rollup";
+import { createD1ReportDatabase } from "../../storage/report-writer";
+import { createD1TriageDatabase } from "../../storage/triage";
+import { createD1RetainedReconciliationStore } from "./d1";
+import {
+  type ReconciliationProcessor,
+  type ReconciliationSummary,
+  reconcileRetainedBatch,
+} from "./retained";
+
+/** Temporarily attach this valid trigger alongside production's normal cron, then restore it. */
+export const RETAINED_RECONCILIATION_CRON = "*/5 * * * *";
+
+export async function runRetainedReconciliation(
+  env: Cloudflare.ProcessorEnv,
+): Promise<ReconciliationSummary> {
+  const store = createD1RetainedReconciliationStore(env.DB);
+  const maxRawBytes = requiredPositiveInteger(env.MAX_RAW_REPORT_BYTES, "MAX_RAW_REPORT_BYTES");
+  const maxDecompressedBytes = requiredPositiveInteger(
+    env.MAX_DECOMPRESSED_BYTES,
+    "MAX_DECOMPRESSED_BYTES",
+  );
+  const productionProcessor = createArchivedReportProcessor({
+    archive: env.ARCHIVE,
+    reports: createD1ReportDatabase(env.DB),
+    triage: createD1TriageDatabase(env.DB),
+    analytics: env.ANALYTICS,
+    rollupBudgetFactory: createRollupBudget,
+    maxRawBytes,
+    maxDecompressedBytes,
+  });
+  const processor = createTargetReconciliationProcessor({
+    archive: env.ARCHIVE,
+    productionProcessor,
+    recordScreening: store.recordScreening,
+    maxRawBytes,
+    maxDecompressedBytes,
+  });
+  const candidates = await store.listCandidates(100);
+  return reconcileRetainedBatch(
+    candidates,
+    {
+      ownership: store.ownership,
+      receipts: store.receipts,
+      processor,
+      screening: store.screening,
+    },
+    { maxItems: 100 },
+  );
+}
+
+export function createTargetReconciliationProcessor(options: {
+  readonly archive: R2Bucket;
+  readonly productionProcessor: IngestMessageProcessor;
+  readonly recordScreening: (
+    message: IngestMessage,
+    targetType: "dmarc-failure" | "tlsrpt" | null,
+    screenedAt: string,
+  ) => Promise<void>;
+  readonly maxRawBytes: number;
+  readonly maxDecompressedBytes: number;
+}): ReconciliationProcessor {
+  return {
+    async process(message, attempts) {
+      let archived: Awaited<ReturnType<R2Bucket["get"]>>;
+      try {
+        archived = await options.archive.get(message.r2Key);
+      } catch (error: unknown) {
+        throw new Error("retained reconciliation archive read is unavailable", { cause: error });
+      }
+      if (archived === null) {
+        await options.recordScreening(message, null, new Date().toISOString());
+        throw new PermanentQueueFailure(
+          "archive-missing",
+          "the retained reconciliation archive does not exist",
+        );
+      }
+      let decoded: Awaited<ReturnType<typeof decodeMessage>>;
+      try {
+        const bytes = await readBoundedArchive(archived.body, options.maxRawBytes);
+        decoded = await decodeMessage(bytes, {
+          maxDecompressedBytes: options.maxDecompressedBytes,
+          ingestBudget: new ReceiptIngestBudget(),
+        });
+      } catch (error: unknown) {
+        if (!(error instanceof DecodeError)) throw error;
+        await options.recordScreening(message, null, new Date().toISOString());
+        throw new PermanentQueueFailure(error.code, error.message);
+      }
+      const accepted = decoded.reports.filter((report) => report.error === null);
+      const targetType = accepted.some((report) => report.reportType === "dmarc-failure")
+        ? "dmarc-failure"
+        : accepted.some((report) => report.reportType === "tlsrpt")
+          ? "tlsrpt"
+          : null;
+      if (targetType === null) {
+        await options.recordScreening(message, null, new Date().toISOString());
+        throw new PermanentQueueFailure(
+          "reconciliation-not-target",
+          "the retained payload is not a TLS or failure-report reconciliation target",
+        );
+      }
+      try {
+        await options.productionProcessor.process(message, attempts);
+      } catch (error: unknown) {
+        if (error instanceof PermanentQueueFailure) {
+          await options.recordScreening(message, targetType, new Date().toISOString());
+        }
+        throw error;
+      }
+      return targetType;
+    },
+  };
+}
+
+async function readBoundedArchive(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      total += next.value.byteLength;
+      if (total > maxBytes) {
+        throw new DecodeError(
+          `archived input exceeds ${String(maxBytes)} bytes`,
+          "compressed-size-exceeded",
+        );
+      }
+      chunks.push(new Uint8Array(next.value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return concatBytes(chunks);
+}
+
+function requiredPositiveInteger(value: string, label: string): number {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`${label} must be a positive integer`);
+  }
+  return parsed;
+}

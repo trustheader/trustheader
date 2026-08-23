@@ -102,6 +102,36 @@ describe("exact-lockfile release dependency evidence", () => {
     ).toThrow("licence policy did not pass");
   });
 
+  it("resolves licence and version evidence for a lockfile local-package link", () => {
+    const lockfile = JSON.stringify({
+      name: "fixture",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: {
+        "": {
+          name: "fixture",
+          version: "1.0.0",
+          dependencies: { parser: "file:vendor/parser" },
+        },
+        "node_modules/parser": { resolved: "vendor/parser", link: true },
+        "vendor/parser": { version: "2.0.0-local.1", license: "MIT-0" },
+      },
+    });
+
+    expect(inventoryFromLockfile(lockfile).packages).toEqual([
+      expect.objectContaining({
+        name: "parser",
+        version: "2.0.0-local.1",
+        scope: "production-direct",
+        licence: {
+          declared: "MIT-0",
+          status: "policy-compatible",
+          evidenceSource: 'package-lock.json packages["vendor/parser"].license',
+        },
+      }),
+    ]);
+  });
+
   it("rejects stale evidence even when its licence and advisory results passed", () => {
     const lockfileText = fixtureLockfile();
 

@@ -117,4 +117,6 @@ jobs:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          WAVE19_DOMAIN: ${{ secrets.E2E_MONITORED_DOMAIN }}
+          WAVE19_DOMAIN_STATE: healthy
         run: npm run test:e2e:deployed

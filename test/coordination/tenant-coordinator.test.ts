@@ -11,6 +11,9 @@ beforeAll(async () => {
   await adminSecretsStore(required(env.WEBHOOK_SIGNING_SECRET_STORE)).create(
     "worker-pool-test-webhook-secret",
   );
+  await adminSecretsStore(required(env.ALERT_CHANNEL_APPROVED_HOSTS_STORE)).create(
+    '["hooks.example.com"]',
+  );
 });
 
 beforeEach(async () => {

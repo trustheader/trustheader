@@ -292,12 +292,69 @@ function checkTenantScoping(relativePath, source, failures) {
   const createTable = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*;/gi;
   for (const match of source.matchAll(createTable)) {
     if (/^migration_/i.test(match[1])) continue;
+    if (match[1] === "pre_resolution_ingest_archive") {
+      const columns = match[2];
+      const definitions = splitTopLevelSqlList(columns);
+      const validException =
+        definitions.length === 5 &&
+        /^r2_key\s+TEXT\s+PRIMARY\s+KEY$/iu.test(definitions[0] ?? "") &&
+        /^received_at\s+TEXT\s+NOT\s+NULL$/iu.test(definitions[1] ?? "") &&
+        /^resolution_outcome\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*resolution_outcome\s+IN\s*\(\s*'unknown'\s*,\s*'inactive'\s*,\s*'removed'\s*,\s*'ambiguous'\s*\)\s*\)$/iu.test(
+          definitions[2] ?? "",
+        ) &&
+        /^first_observed_at\s+TEXT\s+NOT\s+NULL$/iu.test(definitions[3] ?? "") &&
+        /^raw_deleted_at\s+TEXT$/iu.test(definitions[4] ?? "");
+      if (!validException) {
+        failures.push(
+          `Domain contract §2.2.1: ${relativePath} table pre_resolution_ingest_archive does not match the sole global pre-resolution lifecycle exception.`,
+        );
+      }
+      continue;
+    }
     if (!/\btenant_id\s+(?:TEXT\s+)?NOT\s+NULL\b/i.test(match[2])) {
       failures.push(
         `Domain contract §2.2: ${relativePath} table ${match[1]} omits tenant_id TEXT NOT NULL.`,
       );
     }
   }
+
+  const alteredException =
+    /ALTER\s+TABLE\s+pre_resolution_ingest_archive\s+ADD\s+(?:COLUMN\s+)?\w+/iu;
+  if (alteredException.test(source)) {
+    failures.push(
+      `Domain contract §2.2.1: ${relativePath} alters the exact global pre-resolution lifecycle shape.`,
+    );
+  }
+}
+
+function splitTopLevelSqlList(source) {
+  const result = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index];
+    if (quote !== null) {
+      if (character === quote) {
+        if (source[index + 1] === quote) index += 1;
+        else quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+    } else if (character === "(") {
+      depth += 1;
+    } else if (character === ")") {
+      depth -= 1;
+    } else if (character === "," && depth === 0) {
+      result.push(source.slice(start, index).trim().replace(/\s+/gu, " "));
+      start = index + 1;
+    }
+  }
+  result.push(source.slice(start).trim().replace(/\s+/gu, " "));
+  return result;
 }
 
 async function main() {

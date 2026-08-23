@@ -56,6 +56,7 @@ function alertingEnvironment(overrides: Readonly<Record<string, unknown>>) {
       getByName: () => ({}),
     },
     APPLICATION_BASE_URL: "https://app.example.invalid",
+    ALERT_CHANNEL_APPROVED_HOSTS: "[]",
     ...overrides,
   } as never;
 }
