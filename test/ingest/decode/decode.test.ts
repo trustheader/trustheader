@@ -2,11 +2,11 @@ import { gzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
+  decodeMessage,
   decompressGzip,
   decompressGzipStream,
   detectFormat,
   detectPayloadFormat,
-  decodeMessage,
   disambiguateReport,
   extractZip,
   parseMimeMessage,
@@ -414,7 +414,7 @@ describe("ingest decode boundary", () => {
     ).toBe("unknown");
   });
 
-  it("routes a feedback-report MIME part before legacy ARF field checks", async () => {
+  it("combines the standard feedback and original-header parts into one failure report", async () => {
     const message = [
       'Content-Type: multipart/report; report-type=feedback-report; boundary="a"',
       "",
@@ -428,22 +428,50 @@ describe("ingest decode boundary", () => {
       "Feedback-Type: auth-failure",
       "Original-Mail-From: sender@example.invalid",
       "--a",
-      "Content-Type: message/rfc822",
+      "Content-Type: text/rfc822-headers",
       "",
       "From: sender@example.invalid",
       "To: recipient@example.invalid",
       "",
-      "Message body",
       "--a--",
       "",
     ].join("\r\n");
 
     const decoded = await decodeMessage(message);
 
-    expect(decoded.reports.map((report) => report.reportType)).toEqual([
-      "dmarc-failure",
-      "unknown",
-    ]);
+    expect(decoded.reports.map((report) => report.reportType)).toEqual(["dmarc-failure"]);
+  });
+
+  it("accounts the combined original-header part against the hostile-input byte ceiling", async () => {
+    const message = [
+      'Content-Type: multipart/report; report-type=feedback-report; boundary="a"',
+      "",
+      "--a",
+      "Content-Type: text/plain",
+      "",
+      "Failure report",
+      "--a",
+      "Content-Type: message/feedback-report",
+      "",
+      "Feedback-Type: auth-failure",
+      "Original-Mail-From: sender@example.invalid",
+      "--a",
+      "Content-Type: text/rfc822-headers",
+      "",
+      `X-Synthetic-Padding: ${"x".repeat(512)}`,
+      "--a--",
+      "",
+    ].join("\r\n");
+
+    const decoded = await decodeMessage(message, { maxDecompressedBytes: 256 });
+
+    expect(decoded.reports).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          error: expect.objectContaining({ code: "decompressed-size-exceeded" }),
+        }),
+      ]),
+    );
   });
 });
 

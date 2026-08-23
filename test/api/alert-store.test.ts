@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
@@ -6,15 +6,15 @@ import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  createAlertRepository,
   type AlertDatabase,
   type AlertQuery,
+  createAlertRepository,
 } from "../../src/alerting/repository";
 import {
-  createAlertApiStore,
-  createAlertChannelTestAttemptStore,
   type AlertChannelTestDelivery,
   type AlertStoreDatabase,
+  createAlertApiStore,
+  createAlertChannelTestAttemptStore,
 } from "../../src/api/alert-store";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -104,6 +104,88 @@ describe("alert API store", () => {
           )
           .get(foreignRuleId),
       ).toEqual({ is_enabled: 1 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("keeps no-report scope fixed and requires a valid interval and channel before enabling", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const ruleId = addNoReportRule(sqlite, "default", "example.invalid");
+      const store = apiStore(sqlite);
+
+      await expect(store.updateRule("default", ruleId, { enabled: true })).rejects.toThrow(
+        "an enabled no-report rule requires at least one channel",
+      );
+      await expect(
+        store.updateRule("default", ruleId, { scope: ["other.invalid"] }),
+      ).rejects.toThrow("no-report rule scope must match its subject domain");
+      await expect(
+        store.updateRule("default", ruleId, {
+          parameters: { expectedReportIntervalSeconds: 0 },
+        }),
+      ).rejects.toThrow(
+        "expectedReportIntervalSeconds must be a whole number from 1 through 31536000",
+      );
+
+      const updated = await store.updateRule("default", ruleId, {
+        channelIds: ["primary"],
+        enabled: true,
+        parameters: { expectedReportIntervalSeconds: 172_800 },
+      });
+      expect(updated).toMatchObject({
+        ruleId,
+        ruleType: "no-report",
+        subjectDomain: "example.invalid",
+        enabled: true,
+        config: {
+          scope: ["example.invalid"],
+          channelIds: ["primary"],
+          parameters: { expectedReportIntervalSeconds: 172_800, severity: "warn" },
+        },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("rejects removing the last channel from an enabled no-report rule", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const ruleId = addNoReportRule(sqlite, "default", "example.invalid", ["primary"], true);
+      const store = apiStore(sqlite);
+      await store.createChannel("default", {
+        channelId: "primary",
+        kind: "email",
+        target: "operator@example.invalid",
+      });
+
+      await expect(store.deleteChannel("default", "primary")).rejects.toThrow(
+        "an enabled no-report rule must retain at least one channel",
+      );
+      expect(ruleChannels(sqlite, "default", ruleId)).toEqual(["primary"]);
+      expect(
+        sqlite
+          .prepare(
+            `SELECT 1 AS present FROM alert_channel
+             WHERE tenant_id = 'default' AND channel_id = 'primary'`,
+          )
+          .get(),
+      ).toEqual({ present: 1 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("does not treat a stale no-report channel reference as a channel deletion", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const ruleId = addNoReportRule(sqlite, "default", "example.invalid", ["missing"], true);
+      const store = apiStore(sqlite);
+
+      await expect(store.deleteChannel("default", "missing")).resolves.toBeNull();
+      expect(ruleChannels(sqlite, "default", ruleId)).toEqual(["missing"]);
     } finally {
       sqlite.close();
     }
@@ -693,6 +775,34 @@ function addRule(
        VALUES (?, ?, ?, 1, ?, ?)`,
     )
     .run(tenantId, ruleType, JSON.stringify(config), now, now);
+  return Number(result.lastInsertRowid);
+}
+
+function addNoReportRule(
+  sqlite: DatabaseSync,
+  tenantId: string,
+  subjectDomain: string,
+  channelIds: readonly string[] = [],
+  enabled = false,
+): number {
+  const config = {
+    configVersion: 1,
+    delivery: "digest",
+    scope: [subjectDomain],
+    channelIds,
+    threshold: 1,
+    evaluationIntervalSeconds: 3_600,
+    dedupeWindowSeconds: 86_400,
+    suppressions: [],
+    parameters: { severity: "warn", expectedReportIntervalSeconds: 86_400 },
+  };
+  const result = sqlite
+    .prepare(
+      `INSERT INTO alert_rule
+         (tenant_id, rule_type, subject_domain, config_json, is_enabled, created_at, updated_at)
+       VALUES (?, 'no-report', ?, ?, ?, ?, ?)`,
+    )
+    .run(tenantId, subjectDomain, JSON.stringify(config), enabled ? 1 : 0, now, now);
   return Number(result.lastInsertRowid);
 }
 

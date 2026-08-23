@@ -1,12 +1,12 @@
-import { parseAlertRuleConfig } from "../alerting/engine";
 import { isValidAlertChannelTarget } from "../alerting/channel-target";
+import { parseAlertRuleConfig } from "../alerting/engine";
 import {
-  isCanonicalTimestamp,
-  validNewAttempt,
   type AlertDeliveryAttempt,
   type AlertHistoryEntry,
   type AlertRepository,
   type AlertRuleRecord,
+  isCanonicalTimestamp,
+  validNewAttempt,
 } from "../alerting/repository";
 import type { AlertSeverity } from "../shared/types";
 import type {
@@ -162,7 +162,7 @@ export function createAlertApiStore(
       if (!positiveInteger(ruleId)) throw new Error("alert rule ID is invalid");
       const currentRow = await database.first({
         sql: `
-          SELECT tenant_id, id, rule_type, config_json, is_enabled
+          SELECT tenant_id, id, rule_type, subject_domain, config_json, is_enabled
           FROM alert_rule
           WHERE tenant_id = ? AND id = ?
         `,
@@ -171,6 +171,7 @@ export function createAlertApiStore(
       if (currentRow === null) return null;
       const current = ruleFromRow(currentRow, tenant);
       const mutation = mergedRule(current, patch);
+      validateNoReportMutation(current, mutation);
       const updatedAt = currentTime().toISOString();
       const updated = await database.first({
         sql: `
@@ -236,6 +237,31 @@ export function createAlertApiStore(
     async deleteChannel(tenantId, channelId): Promise<DeletedAlertChannel | null> {
       const tenant = requiredTenant(tenantId);
       if (!validChannelId(channelId)) throw new Error("alert channel ID is invalid");
+      const enabledNoReport = await database.first({
+        sql: `
+          SELECT tenant_id, id
+          FROM alert_rule
+          WHERE tenant_id = ?1
+            AND rule_type = 'no-report'
+            AND is_enabled = 1
+            AND EXISTS (
+              SELECT 1 FROM alert_channel
+              WHERE alert_channel.tenant_id = alert_rule.tenant_id
+                AND alert_channel.channel_id = ?2
+            )
+            AND json_array_length(json_extract(config_json, '$.channelIds')) = 1
+            AND EXISTS (
+              SELECT 1 FROM json_each(json_extract(config_json, '$.channelIds'))
+              WHERE value = ?2
+            )
+          LIMIT 1
+        `,
+        params: [tenant, channelId],
+      });
+      if (enabledNoReport !== null) {
+        assertTenantRow(enabledNoReport, tenant, "enabled no-report rule");
+        throw new Error("an enabled no-report rule must retain at least one channel");
+      }
       const updatedAt = currentTime().toISOString();
       const [detachedRows = [], deletedRows = []] = await database.batch([
         {
@@ -457,6 +483,10 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     !positiveInteger(row.id) ||
     typeof row.rule_type !== "string" ||
     row.rule_type.trim() === "" ||
+    !nullableString(row.subject_domain) ||
+    (row.rule_type === "no-report" &&
+      (row.subject_domain === null || row.subject_domain.trim() === "")) ||
+    (row.rule_type !== "no-report" && row.subject_domain !== null) ||
     typeof row.config_json !== "string" ||
     (row.is_enabled !== 0 && row.is_enabled !== 1)
   ) {
@@ -466,10 +496,40 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
   return {
     ruleId: row.id,
     ruleType: row.rule_type,
+    subjectDomain: row.subject_domain,
     enabled: row.is_enabled === 1,
     severity,
     config: parseAlertRuleConfig(row.config_json, severity),
   };
+}
+
+function validateNoReportMutation(
+  current: AlertRuleRecord,
+  mutation: Pick<AlertRuleRecord, "enabled" | "config">,
+): void {
+  if (current.ruleType !== "no-report") return;
+  const subject = current.subjectDomain;
+  if (
+    subject === undefined ||
+    subject === null ||
+    mutation.config.scope === "all" ||
+    mutation.config.scope.length !== 1 ||
+    mutation.config.scope[0] !== subject
+  ) {
+    throw new Error("no-report rule scope must match its subject domain");
+  }
+  const interval = mutation.config.parameters.expectedReportIntervalSeconds;
+  if (
+    typeof interval !== "number" ||
+    !Number.isSafeInteger(interval) ||
+    interval < 1 ||
+    interval > 31_536_000
+  ) {
+    throw new Error("expectedReportIntervalSeconds must be a whole number from 1 through 31536000");
+  }
+  if (mutation.enabled && mutation.config.channelIds.length === 0) {
+    throw new Error("an enabled no-report rule requires at least one channel");
+  }
 }
 
 function publicChannelFromRow(row: Record<string, unknown>, tenantId: string): AlertChannelRecord {

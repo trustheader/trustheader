@@ -18,6 +18,7 @@ import {
 import ReportsPage from "./reports.jsx";
 import {
   SourceClassificationGuidance,
+  SourceInventoryRegion,
   updateSenderOnboarding,
   updateSourceDecision,
   updateSourceDecisions,
@@ -456,16 +457,18 @@ export function SourceInventoryPage() {
   return (
     <div data-screen="sources" onClick={openSourceInPage}>
       <SourceMutationFeedback outcome={bulkState.outcome} message={bulkState.message} />
-      <SourceInventory
-        sources={state.data.sources}
-        truncated={state.data.truncated}
-        selectedAsn={selectedAsn}
-        onAsnChange={setSelectedAsn}
-        selectedSourceIps={selectedSourceIps}
-        onSelectionChange={updateSelection}
-        onBulkDecision={selectedSourceIps.length === 0 ? undefined : applyBulkDecision}
-        busy={bulkState.busy}
-      />
+      <SourceInventoryRegion>
+        <SourceInventory
+          sources={state.data.sources}
+          truncated={state.data.truncated}
+          selectedAsn={selectedAsn}
+          onAsnChange={setSelectedAsn}
+          selectedSourceIps={selectedSourceIps}
+          onSelectionChange={updateSelection}
+          onBulkDecision={selectedSourceIps.length === 0 ? undefined : applyBulkDecision}
+          busy={bulkState.busy}
+        />
+      </SourceInventoryRegion>
       <SourceClassificationGuidance />
       {onboardingState.status === "ready" ? (
         <SenderOnboardingQueue
@@ -861,7 +864,13 @@ export function TlsSurfacePage({ search = "" }) {
   }
   if (state.status !== "ready") return <SurfaceState state={state} />;
   return (
-    <div data-feature="tls-surface" data-screen="tls">
+    <div
+      aria-label="TLS delivery reporting meanings"
+      data-feature="tls-surface"
+      data-point-of-use-explanation="tls-delivery-reporting"
+      data-screen="tls"
+      role="region"
+    >
       <Explanation id="tls-reporting-explanation" summary="What TLS delivery reporting means">
         <p>
           This evidence shows whether other mail systems could establish the encrypted delivery your

@@ -27,9 +27,9 @@ describe("D1 monitored-domain store", () => {
     });
     const store = createD1MonitoredDomainStore({ prepare, batch } as never);
 
-    await expect(store.update("tenant-a", "example.invalid", "per-zone", 0, null)).resolves.toBe(
-      true,
-    );
+    await expect(
+      store.update("tenant-a", "example.invalid", "per-zone", 0, null, "2026-08-23T12:00:00.000Z"),
+    ).resolves.toBe(true);
 
     const monitoredUpdate = statements.find((item) => item.sql.includes("UPDATE monitored_domain"));
     const sql = monitoredUpdate?.sql ?? "";
@@ -37,11 +37,73 @@ describe("D1 monitored-domain store", () => {
     expect(sql).toContain("ingest_mode = ?2");
     expect(sql).toContain("is_active = ?3");
     expect(sql).toContain("intentionally_non_sending = ?4");
+    expect(sql).toContain("WHEN is_active = 0 AND ?3 = 1 THEN ?6");
     expect(sql).toContain("WHERE tenant_id = ?1 AND domain = ?5");
     expect(sql).not.toContain("report_token");
-    expect(monitoredUpdate?.values).toEqual(["tenant-a", "per-zone", 0, null, "example.invalid"]);
+    expect(monitoredUpdate?.values).toEqual([
+      "tenant-a",
+      "per-zone",
+      0,
+      null,
+      "example.invalid",
+      "2026-08-23T12:00:00.000Z",
+    ]);
     expect(batch).toHaveBeenCalledOnce();
     expect(batch.mock.calls[0]?.[0]).toHaveLength(3);
+  });
+
+  it("atomically provisions one disabled no-report rule when a domain is inserted", async () => {
+    const statements: { sql: string; values: unknown[] }[] = [];
+    const prepare = vi.fn((sql: string) => {
+      const statement = {
+        sql,
+        values: [] as unknown[],
+        bind(...values: unknown[]) {
+          statement.values = values;
+          statements.push(statement);
+          return statement;
+        },
+      };
+      return statement;
+    });
+    const batch = vi.fn((items: readonly unknown[]) => {
+      void items;
+      return Promise.resolve([]);
+    });
+    const store = createD1MonitoredDomainStore({ prepare, batch } as never);
+
+    await store.insert(
+      "tenant-a",
+      "example.invalid",
+      "central",
+      "a".repeat(48),
+      "2026-08-23T12:00:00.000Z",
+    );
+
+    expect(batch).toHaveBeenCalledOnce();
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(3);
+    const domainInsert = statements.find((item) =>
+      item.sql.includes("INSERT INTO monitored_domain"),
+    );
+    expect(domainInsert?.sql).toContain("report_expectation_started_at");
+    expect(domainInsert?.values).toEqual([
+      "tenant-a",
+      "example.invalid",
+      "2026-08-23T12:00:00.000Z",
+      "2026-08-23T12:00:00.000Z",
+      "central",
+      "a".repeat(48),
+    ]);
+    const ruleInsert = statements.find((item) => item.sql.includes("INSERT INTO alert_rule"));
+    expect(ruleInsert?.values[0]).toBe("tenant-a");
+    expect(ruleInsert?.values[1]).toBe("example.invalid");
+    expect(JSON.parse(String(ruleInsert?.values[2]))).toMatchObject({
+      delivery: "digest",
+      scope: ["example.invalid"],
+      channelIds: [],
+      parameters: { severity: "warn", expectedReportIntervalSeconds: 86_400 },
+    });
+    expect(ruleInsert?.sql).toContain("SELECT ?1, 'no-report', ?2, ?3, 0");
   });
 
   it("returns false when no monitored domain matches the tenant and domain", async () => {

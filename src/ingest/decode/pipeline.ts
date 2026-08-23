@@ -1,14 +1,17 @@
-import { asDecodeError, DecodeError, type DecodeErrorCode } from "./errors";
 import { disambiguateReport, type ReportType } from "./disambiguate";
+import { asDecodeError, DecodeError, type DecodeErrorCode } from "./errors";
+import type { DecodeLimits } from "./limits";
 import {
-  parseMimeMessage,
+  isArfMessage,
+  isArfOriginalPart,
+  isArfReportPart,
   type MimeAttachment,
   type MimeParseOptions,
   type MimeParseResult,
   type MimeSource,
+  parseMimeMessage,
 } from "./mime";
-import { unwrapPayload, type DecodeBudget, type UnwrappedPayload } from "./unwrap";
-import type { DecodeLimits } from "./limits";
+import { type DecodeBudget, type UnwrappedPayload, unwrapPayload } from "./unwrap";
 
 export interface DecodedReport {
   readonly reportType: ReportType;
@@ -58,6 +61,8 @@ export async function decodeMessage(
 
   const reports: DecodedReport[] = [];
   const budget: DecodeBudget = { decompressedBytes: 0 };
+  const hasArfMachinePart =
+    isArfMessage(mime) && mime.attachments.some(({ mimeType }) => isArfReportPart(mimeType));
   for (const attachment of mime.attachments) {
     let payloads: readonly UnwrappedPayload[];
     try {
@@ -76,6 +81,10 @@ export async function decodeMessage(
       });
       continue;
     }
+    // The original-message part is evidence belonging to the ARF envelope, not a
+    // second report. It is still unwrapped above so hostile-input byte and entity
+    // limits apply before the failure parser receives the complete raw message.
+    if (hasArfMachinePart && isArfOriginalPart(attachment.mimeType)) continue;
     for (const payload of payloads) {
       try {
         const classification = disambiguateReport({

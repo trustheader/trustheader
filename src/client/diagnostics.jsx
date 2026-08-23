@@ -95,44 +95,46 @@ export function DiagnosticsView({ diagnostics }) {
         </p>
       </header>
 
-      <div className="state-grid" aria-label="Pipeline totals">
-        <StatCard
-          label={`Reports received (${String(diagnostics.window.days)}d)`}
-          value={displayCount(diagnostics.totals.received)}
-          trend={diagnostics.unavailable.received ?? null}
-        />
-        <StatCard
-          label="Parsed reports"
-          value={displayCount(diagnostics.totals.parsed)}
-          trend={
-            diagnostics.unavailable.parsedRate ??
-            (diagnostics.totals.parsedRate === null
-              ? null
-              : `${diagnostics.totals.parsedRate.toFixed(1)}% of received`)
-          }
-        />
-        <StatCard label="Deduped" value={displayCount(diagnostics.totals.deduped)} />
-        <StatCard
-          label="Failed"
-          value={displayCount(diagnostics.totals.failed)}
-          trend={failedTrend}
-          tone={
-            diagnostics.totals.failed === null || diagnostics.totals.failed === 0
-              ? "neutral"
-              : "warn"
-          }
-        />
-        <StatCard label="Unknown format" value={displayCount(diagnostics.totals.unknown)} />
-      </div>
-      <Explanation id="pipeline-totals-explanation" summary="What the pipeline totals mean">
-        <p>
-          Received is everything accepted at the reporting boundary. Parsed items became usable
-          evidence for a monitored domain. Deduped items repeated evidence already counted. Failed
-          items encountered a processing error, while unknown-format items arrived in a shape the
-          service could not identify. Unknown means the figure could not be measured, not zero.
-        </p>
-        <p>Receipt-boundary events are retained for 90 days.</p>
-      </Explanation>
+      <section aria-label="Pipeline total meanings" data-point-of-use-explanation="pipeline-totals">
+        <div className="state-grid" aria-label="Pipeline totals">
+          <StatCard
+            label={`Reports received (${String(diagnostics.window.days)}d)`}
+            value={displayCount(diagnostics.totals.received)}
+            trend={diagnostics.unavailable.received ?? null}
+          />
+          <StatCard
+            label="Parsed reports"
+            value={displayCount(diagnostics.totals.parsed)}
+            trend={
+              diagnostics.unavailable.parsedRate ??
+              (diagnostics.totals.parsedRate === null
+                ? null
+                : `${diagnostics.totals.parsedRate.toFixed(1)}% of received`)
+            }
+          />
+          <StatCard label="Deduped" value={displayCount(diagnostics.totals.deduped)} />
+          <StatCard
+            label="Failed"
+            value={displayCount(diagnostics.totals.failed)}
+            trend={failedTrend}
+            tone={
+              diagnostics.totals.failed === null || diagnostics.totals.failed === 0
+                ? "neutral"
+                : "warn"
+            }
+          />
+          <StatCard label="Unknown format" value={displayCount(diagnostics.totals.unknown)} />
+        </div>
+        <Explanation id="pipeline-totals-explanation" summary="What the pipeline totals mean">
+          <p>
+            Received is everything accepted at the reporting boundary. Parsed items became usable
+            evidence for a monitored domain. Deduped items repeated evidence already counted. Failed
+            items encountered a processing error, while unknown-format items arrived in a shape the
+            service could not identify. Unknown means the figure could not be measured, not zero.
+          </p>
+          <p>Receipt-boundary events are retained for 90 days.</p>
+        </Explanation>
+      </section>
 
       <div className="page-section-heading">
         <h2>Pipeline alerts</h2>
@@ -213,41 +215,46 @@ export function DiagnosticsView({ diagnostics }) {
         </FailureCategory>
       </div>
 
-      <div className="page-section-heading">
-        <h2>Pipeline throughput</h2>
-      </div>
-      <Explanation id="throughput-state-explanation" summary="What each throughput state means">
-        <p>
-          Observed means report activity was measured for the domain in this window. Expected
-          absence means no reports were measured and the domain is not yet expected to send them.
-          Unknown means the pipeline lacks enough evidence to decide; it is never treated as a
-          healthy result.
-        </p>
-      </Explanation>
-      <Tabs
-        label="Pipeline throughput grouping"
-        tabs={[
-          { id: "reporter", label: "By reporter" },
-          { id: "domain", label: "By domain" },
-        ]}
-        activeId={tab}
-        onChange={setTab}
-      />
-      <TabPanel id="reporter" activeId={tab}>
-        <ThroughputTable
-          caption={`Pipeline throughput by reporter, last ${String(diagnostics.window.days)} days`}
-          heading="Reporter"
-          rows={diagnostics.throughput.byReporter}
+      <section
+        aria-labelledby="pipeline-throughput-heading"
+        data-point-of-use-explanation="pipeline-throughput-states"
+      >
+        <div className="page-section-heading">
+          <h2 id="pipeline-throughput-heading">Pipeline throughput</h2>
+        </div>
+        <Explanation id="throughput-state-explanation" summary="What each throughput state means">
+          <p>
+            Observed means report activity was measured for the domain in this window. Expected
+            absence means no reports were measured and the domain is not yet expected to send them.
+            Unknown means the pipeline lacks enough evidence to decide; it is never treated as a
+            healthy result.
+          </p>
+        </Explanation>
+        <Tabs
+          label="Pipeline throughput grouping"
+          tabs={[
+            { id: "reporter", label: "By reporter" },
+            { id: "domain", label: "By domain" },
+          ]}
+          activeId={tab}
+          onChange={setTab}
         />
-      </TabPanel>
-      <TabPanel id="domain" activeId={tab}>
-        <ThroughputTable
-          caption={`Pipeline throughput by domain, last ${String(diagnostics.window.days)} days`}
-          heading="Domain"
-          rows={diagnostics.throughput.byDomain}
-          showState
-        />
-      </TabPanel>
+        <TabPanel id="reporter" activeId={tab}>
+          <ThroughputTable
+            caption={`Pipeline throughput by reporter, last ${String(diagnostics.window.days)} days`}
+            heading="Reporter"
+            rows={diagnostics.throughput.byReporter}
+          />
+        </TabPanel>
+        <TabPanel id="domain" activeId={tab}>
+          <ThroughputTable
+            caption={`Pipeline throughput by domain, last ${String(diagnostics.window.days)} days`}
+            heading="Domain"
+            rows={diagnostics.throughput.byDomain}
+            showState
+          />
+        </TabPanel>
+      </section>
     </div>
   );
 }

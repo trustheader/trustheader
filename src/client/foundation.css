@@ -1042,23 +1042,87 @@ body {
   min-width: 0;
 }
 .domain-list-health .domain-health {
+  width: 100%;
   max-width: none;
 }
+.domain-health {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--color-ink);
+}
+.domain-health-verified {
+  --domain-health-accent: var(--color-success);
+}
+.domain-health-incomplete {
+  --domain-health-accent: var(--color-ember);
+}
+.domain-health-unverifiable {
+  --domain-health-accent: var(--color-warn);
+}
+.domain-health-unchecked {
+  --domain-health-accent: var(--color-muted);
+}
+.health-field {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 0.0625rem;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.health-field > small {
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: var(--weight-semibold);
+  line-height: 1rem;
+}
+.health-field > span:not(.health-field-copy, .health-glyph),
+.health-field-copy {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+.health-field-state {
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+.health-field-copy {
+  display: grid;
+  min-width: 0;
+}
+.health-field-copy small {
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: var(--weight-semibold);
+}
+.domain-health .health-glyph {
+  color: var(--domain-health-accent);
+}
 .domain-health-quiet {
-  color: var(--color-ink-light);
+  color: var(--color-ink);
 }
 .domain-health-quiet .health-glyph {
   border-width: 1px;
 }
 .domain-health-attention {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid currentcolor;
+  border: 1px solid var(--domain-health-accent);
   border-radius: var(--radius-lg);
   background: var(--color-warn-light);
 }
 .domain-health-incomplete.domain-health-attention {
-  color: var(--color-ember);
   background: var(--color-ember-light);
+}
+.domain-health-attention .health-field {
+  border-color: var(--color-border);
+  background: var(--color-surface);
 }
 .domain-list-actions {
   grid-column: 1 / -1;

@@ -129,6 +129,50 @@ describe("alerts dashboard", () => {
     expect(markup).toContain("Ingest pipeline health always covers every monitored domain.");
   });
 
+  it("presents a no-report rule as one fixed domain with an explicit expected interval", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AlertsDashboard, {
+        rules: [
+          {
+            ruleId: 24,
+            ruleType: "no-report",
+            subjectDomain: "example.invalid",
+            enabled: false,
+            severity: "warn",
+            config: {
+              configVersion: 1,
+              delivery: "digest",
+              scope: ["example.invalid"],
+              channelIds: [],
+              threshold: 1,
+              evaluationIntervalSeconds: 3600,
+              dedupeWindowSeconds: 86400,
+              suppressions: [],
+              parameters: { severity: "warn", expectedReportIntervalSeconds: 86400 },
+            },
+          },
+        ],
+        channels: [],
+        events: [],
+        digests: [],
+        onSaveRule: () => {},
+        onAddChannel: () => {},
+        onTestChannel: () => {},
+        onRemoveChannel: () => {},
+      }),
+    );
+
+    expect(markup).toContain("No DMARC aggregate report");
+    expect(markup).toContain("no admitted DMARC aggregate report");
+    expect(markup).toMatch(
+      /<input(?=[^>]*value="example\.invalid")(?=[^>]*readOnly="")(?=[^>]*aria-describedby="rule-scope-24-description")[^>]*>/u,
+    );
+    expect(markup).toContain("This rule is permanently scoped to its monitored domain.");
+    expect(markup).toMatch(
+      /Expected DMARC report interval \(seconds\).*<input[^>]*max="31536000"[^>]*value="86400"/su,
+    );
+  });
+
   it("shows rules, configured channels, attempts, terminal failures, and digests", () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {

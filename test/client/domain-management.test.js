@@ -13,6 +13,7 @@ import {
   default as DomainManagement,
   DomainRecommendation,
   delegationExitHref,
+  domainHealthState,
   domainSurfaceHref,
   ExternalAuthorizationNotice,
   IngestModeDisclosure,
@@ -88,6 +89,7 @@ describe("domain management handoff structure", () => {
     expect(markup).toContain('class="setup-grid domain-setup-grid"');
     expect(markup).toContain('class="panel panel-default domain-add-panel"');
     expect(markup).toContain('class="panel panel-flush domain-list-panel"');
+    expect(markup).toContain('data-usability-marker="domain-health-fields-v1"');
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).toContain('aria-controls="ingest-mode-explanation"');
   });
@@ -156,6 +158,25 @@ describe("MTA-STS preview surface", () => {
 });
 
 describe("domain health consumer", () => {
+  it("classifies every operator-visible health state without inferring it from copy", () => {
+    const healthy = {
+      status: "verified",
+      isStale: false,
+      actionNeededCount: 0,
+      uncheckedCount: 0,
+    };
+
+    expect(domainHealthState(null)).toBe("unchecked");
+    expect(domainHealthState(healthy)).toBe("healthy");
+    expect(domainHealthState({ ...healthy, isStale: true })).toBe("stale");
+    expect(domainHealthState({ ...healthy, status: "incomplete", actionNeededCount: 1 })).toBe(
+      "action-needed",
+    );
+    expect(domainHealthState({ ...healthy, status: "unverifiable", uncheckedCount: 1 })).toBe(
+      "could-not-check",
+    );
+  });
+
   it("offers list verification only when domain health needs attention", () => {
     expect(needsManualVerification(null)).toBe(true);
     expect(
@@ -211,7 +232,23 @@ describe("domain health consumer", () => {
     expect(markup).toContain("2 records need action");
     expect(markup).toContain("1 record could not be checked");
     expect(markup).toContain("Stale after 36 hours");
-    expect(markup).toMatch(/aria-label="[^"]*Action needed[^"]*2026/);
+    expect(markup).toContain('aria-label="Domain health: Check is stale"');
+    expect(markup).toContain('data-domain-health-state="stale"');
+    expect(markup).toContain('data-domain-health-field="state"');
+    expect(markup).toContain('aria-label="Health state: Check is stale"');
+    expect(markup).toContain('aria-hidden="true">!</span>');
+    expect(markup).toContain('data-domain-health-field="verification"');
+    expect(markup).toContain('aria-label="Verification state: Action needed"');
+    expect(markup).toContain('data-domain-health-field="freshness"');
+    expect(markup).toContain('aria-label="Check freshness: Stale"');
+    expect(markup).toContain('data-domain-health-field="observation"');
+    expect(markup).toMatch(/aria-label="Last DNS check: [^"]*2026/);
+    expect(markup).toContain('data-domain-health-field="threshold"');
+    expect(markup).toContain('aria-label="Staleness threshold: 36 hours"');
+    expect(markup).toContain('data-domain-health-field="action-count"');
+    expect(markup).toContain('aria-label="Records needing action: 2"');
+    expect(markup).toContain('data-domain-health-field="unchecked-count"');
+    expect(markup).toContain('aria-label="Records that could not be checked: 1"');
     expect(markup).toMatch(/[!?✓◇]/);
   });
 
@@ -219,7 +256,9 @@ describe("domain health consumer", () => {
     const markup = renderToStaticMarkup(createElement(DomainHealthIndicator, { health: null }));
 
     expect(markup).toContain("Not yet checked");
-    expect(markup).toContain('aria-label="Health: Not yet checked"');
+    expect(markup).toContain('aria-label="Domain health: Not yet checked"');
+    expect(markup).toContain('data-domain-health-state="unchecked"');
+    expect(markup).toContain('aria-label="Health state: Not yet checked"');
     expect(markup).toContain('aria-hidden="true">◇</span>');
     expect(markup).not.toContain("Observed");
   });
@@ -240,7 +279,8 @@ describe("domain health consumer", () => {
     );
 
     expect(markup).toContain("External authorisation: Missing");
-    expect(markup).toMatch(/aria-label="[^"]*External authorisation: Missing[^"]*"/);
+    expect(markup).toContain('data-domain-health-field="external-authorization"');
+    expect(markup).toContain('aria-label="External authorisation: Missing"');
   });
 
   it("makes a missing authorisation actionable when observed volume is zero", () => {
@@ -349,6 +389,7 @@ describe("domain records verification route", () => {
     );
 
     expect(markup).toContain("Verify DNS now");
+    expect(markup).toContain('aria-label="Force DNS check for customer.example.invalid"');
     expect(markup).toContain('id="domain-records-help"');
     expect(markup).toContain("A record that could not be checked is unknown, not missing.");
   });

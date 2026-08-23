@@ -1,17 +1,30 @@
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Explanation } from "./design-system.jsx";
 
+export function SourceInventoryRegion({ children }) {
+  return (
+    <div role="region" aria-label="Sender inventory" data-source-workflow="inventory-first">
+      {children}
+    </div>
+  );
+}
+
 export function SourceClassificationGuidance() {
   return (
-    <section aria-labelledby="source-classification-guidance-heading">
+    <section
+      aria-labelledby="source-classification-guidance-heading"
+      aria-label="Optional source classification"
+      data-source-workflow="classification-optional"
+    >
       <div className="page-section-heading">
-        <p className="eyebrow">Source inventory</p>
+        <p className="eyebrow">Optional classification</p>
         <h2 id="source-classification-guidance-heading">
-          Review your full sending inventory first
+          Classify a source when the decision helps
         </h2>
         <p>
-          Start with Sources by network to review the addresses observed for this tenant. Every
-          observed source remains in the inventory whether or not you classify it.
+          The sender inventory is the complete starting point. Every observed source remains in the
+          inventory whether or not you classify it; classification is available after you inspect
+          the evidence and want the product to interpret that source differently.
         </p>
       </div>
       <Explanation

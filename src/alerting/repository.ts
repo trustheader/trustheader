@@ -1,5 +1,5 @@
 import type { AlertSeverity } from "../shared/types";
-import { parseAlertRuleConfig, type AlertRuleConfigV1 } from "./engine";
+import { type AlertRuleConfigV1, parseAlertRuleConfig } from "./engine";
 
 export interface AlertQuery {
   readonly sql: string;
@@ -39,6 +39,7 @@ export function createD1AlertDatabase(database: D1Database): AlertDatabase {
 export interface AlertRuleRecord {
   readonly ruleId: number;
   readonly ruleType: string;
+  readonly subjectDomain?: string | null;
   readonly enabled: boolean;
   readonly severity: AlertSeverity;
   readonly config: AlertRuleConfigV1;
@@ -156,7 +157,7 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
       const tenant = requiredTenant(tenantId);
       const rows = await database.all({
         sql: `
-          SELECT tenant_id, id, rule_type, config_json, is_enabled
+          SELECT tenant_id, id, rule_type, subject_domain, config_json, is_enabled
           FROM alert_rule
           WHERE tenant_id = ?
           ORDER BY id
@@ -927,6 +928,10 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     row.id <= 0 ||
     typeof row.rule_type !== "string" ||
     row.rule_type.trim() === "" ||
+    !isNullableString(row.subject_domain) ||
+    (row.rule_type === "no-report" &&
+      (row.subject_domain === null || row.subject_domain.trim() === "")) ||
+    (row.rule_type !== "no-report" && row.subject_domain !== null) ||
     typeof row.config_json !== "string" ||
     (row.is_enabled !== 0 && row.is_enabled !== 1)
   ) {
@@ -936,6 +941,7 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
   return {
     ruleId: row.id,
     ruleType: row.rule_type,
+    subjectDomain: row.subject_domain,
     enabled: row.is_enabled === 1,
     severity,
     config: parseAlertRuleConfig(row.config_json, severity),

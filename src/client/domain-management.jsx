@@ -52,6 +52,22 @@ const healthTone = {
   unchecked: "neutral",
 };
 
+const domainHealthStateCopy = {
+  healthy: "Healthy",
+  stale: "Check is stale",
+  "action-needed": "Records need action",
+  "could-not-check": "Records could not be checked",
+  unchecked: "Not yet checked",
+};
+
+const domainHealthStateGlyph = {
+  healthy: healthGlyph.verified,
+  stale: healthGlyph.incomplete,
+  "action-needed": healthGlyph.incomplete,
+  "could-not-check": healthGlyph.unverifiable,
+  unchecked: healthGlyph.unchecked,
+};
+
 const healthCountCopy = (count, singular, plural = `${singular}s`) =>
   `${count} ${count === 1 ? singular : plural}`;
 
@@ -76,6 +92,14 @@ export function needsManualVerification(health) {
     health.actionNeededCount > 0 ||
     health.uncheckedCount > 0
   );
+}
+
+export function domainHealthState(health) {
+  if (health === null) return "unchecked";
+  if (health.isStale) return "stale";
+  if (health.status === "incomplete" || health.actionNeededCount > 0) return "action-needed";
+  if (health.status === "unverifiable" || health.uncheckedCount > 0) return "could-not-check";
+  return "healthy";
 }
 
 export function DelegationExitLink({ domain }) {
@@ -197,16 +221,31 @@ function normalizedExampleDomain(value) {
 }
 
 export function DomainHealthIndicator({ health }) {
+  const state = domainHealthState(health);
+  const stateName = domainHealthStateCopy[state];
+
   if (health === null) {
     return (
       <span
-        className="domain-health domain-health-unchecked status-pill status-pill-neutral"
-        aria-label="Health: Not yet checked"
+        className="domain-health domain-health-unchecked domain-health-attention"
+        data-health-state="attention"
+        data-domain-health-state={state}
+        role="group"
+        aria-label={`Domain health: ${stateName}`}
       >
-        <span className="health-glyph" aria-hidden="true">
-          {healthGlyph.unchecked}
+        <span
+          className="health-field health-field-state"
+          data-domain-health-field="state"
+          aria-label={`Health state: ${stateName}`}
+        >
+          <span className="health-glyph" aria-hidden="true">
+            {healthGlyph.unchecked}
+          </span>
+          <span className="health-field-copy">
+            <small>State</small>
+            <span className="health-status-text">{stateName}</span>
+          </span>
         </span>
-        <span className="health-status-text">Not yet checked</span>
       </span>
     );
   }
@@ -218,46 +257,93 @@ export function DomainHealthIndicator({ health }) {
   const externalAuthorizationStatus =
     externalAuthorizationCopy[health.externalAuthorization?.status] ?? null;
   const needsAttention = needsManualVerification(health);
-  const ariaLabel = [
-    `Health: ${status}`,
-    freshness,
-    freshnessThreshold,
-    `observed ${observedAt}`,
-    externalAuthorizationStatus === null
-      ? null
-      : `External authorisation: ${externalAuthorizationStatus}`,
-  ]
-    .filter(Boolean)
-    .join("; ");
   return (
     <span
       className={`domain-health domain-health-${health.status} ${
         needsAttention ? "domain-health-attention" : "domain-health-quiet"
       }`}
       data-health-state={needsAttention ? "attention" : "healthy"}
-      aria-label={ariaLabel}
+      data-domain-health-state={state}
+      role="group"
+      aria-label={`Domain health: ${stateName}`}
     >
-      <span className="health-glyph" aria-hidden="true">
-        {healthGlyph[health.status] ?? "?"}
+      <span
+        className="health-field health-field-state"
+        data-domain-health-field="state"
+        aria-label={`Health state: ${stateName}`}
+      >
+        <span className="health-glyph" aria-hidden="true">
+          {domainHealthStateGlyph[state] ?? "?"}
+        </span>
+        <span className="health-field-copy">
+          <small>State</small>
+          <span className="health-status-text">{stateName}</span>
+        </span>
       </span>
-      <span className="health-status-text">{status}</span>
-      <span className={`health-freshness${health.isStale ? " health-freshness-stale" : ""}`}>
-        {freshness}
+      <span
+        className="health-field"
+        data-domain-health-field="verification"
+        aria-label={`Verification state: ${status}`}
+      >
+        <small>Verification</small>
+        <span>{status}</span>
       </span>
-      <span className="health-threshold">{freshnessThreshold}</span>
-      <span className="health-observation">Observed {observedAt}</span>
-      <span className="health-counts">
-        {healthCountCopy(health.actionNeededCount, "record needs action", "records need action")}
-        {" · "}
-        {healthCountCopy(
-          health.uncheckedCount,
-          "record could not be checked",
-          "records could not be checked",
-        )}
+      <span
+        className={`health-field${health.isStale ? " health-freshness-stale" : ""}`}
+        data-domain-health-field="freshness"
+        aria-label={`Check freshness: ${freshness}`}
+      >
+        <small>Freshness</small>
+        <span>{freshness}</span>
+      </span>
+      <span
+        className="health-field"
+        data-domain-health-field="observation"
+        aria-label={`Last DNS check: ${observedAt}`}
+      >
+        <small>Last DNS check</small>
+        <span>{observedAt}</span>
+      </span>
+      <span
+        className="health-field"
+        data-domain-health-field="threshold"
+        aria-label={`Staleness threshold: ${health.staleAfterHours} hours`}
+      >
+        <small>Staleness threshold</small>
+        <span>{freshnessThreshold}</span>
+      </span>
+      <span
+        className="health-field"
+        data-domain-health-field="action-count"
+        aria-label={`Records needing action: ${health.actionNeededCount}`}
+      >
+        <small>Records needing action</small>
+        <span>
+          {healthCountCopy(health.actionNeededCount, "record needs action", "records need action")}
+        </span>
+      </span>
+      <span
+        className="health-field"
+        data-domain-health-field="unchecked-count"
+        aria-label={`Records that could not be checked: ${health.uncheckedCount}`}
+      >
+        <small>Records not checked</small>
+        <span>
+          {healthCountCopy(
+            health.uncheckedCount,
+            "record could not be checked",
+            "records could not be checked",
+          )}
+        </span>
       </span>
       {externalAuthorizationStatus === null ? null : (
-        <span className="health-external-authorization">
-          External authorisation: {externalAuthorizationStatus}
+        <span
+          className="health-field"
+          data-domain-health-field="external-authorization"
+          aria-label={`External authorisation: ${externalAuthorizationStatus}`}
+        >
+          <small>External authorisation</small>
+          <span>{externalAuthorizationStatus}</span>
         </span>
       )}
     </span>
@@ -695,7 +781,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     });
 
   return (
-    <div data-screen="domains">
+    <div data-screen="domains" data-usability-marker="domain-health-fields-v1">
       <header className="page-heading page-heading-with-action">
         <div>
           <h1>Monitored domains</h1>
@@ -864,6 +950,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
                       <Button
                         intent="ghost"
                         type="button"
+                        aria-label={`Verify DNS for ${domain.domain}: ${domainHealthStateCopy[domainHealthState(domain.health)]}`}
                         onClick={() => verifyDomain(domain.domain)}
                         disabled={busy}
                       >
@@ -1140,7 +1227,12 @@ export function DomainDetail({
         ) : null}
 
         <div className="domain-actions">
-          <Button type="button" onClick={onVerify} disabled={busy}>
+          <Button
+            type="button"
+            aria-label={`Force DNS check for ${detail.domain}`}
+            onClick={onVerify}
+            disabled={busy}
+          >
             <RefreshCw aria-hidden="true" size={16} />
             Verify DNS now
           </Button>

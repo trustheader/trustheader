@@ -92,6 +92,9 @@ describe("diagnostics client surface", () => {
     expect(markup).toContain("repeated evidence already counted");
     expect(markup).toContain("What each throughput state means");
     expect(markup).toContain("never treated as a healthy result");
+    expect(markup).toContain('data-point-of-use-explanation="pipeline-totals"');
+    expect(markup).toContain('data-point-of-use-explanation="pipeline-throughput-states"');
+    expect(markup).toContain('aria-labelledby="pipeline-throughput-heading"');
     expect(markup).not.toContain("98.6%");
   });
 

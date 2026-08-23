@@ -299,3 +299,279 @@ test("scheduled export rows present each field distinctly and announce it clearl
     ).toBeGreaterThanOrEqual(4);
   }
 });
+
+test("point-of-use throughput explanations state the domain consequence", async ({ page }) => {
+  await page.goto("/diagnostics");
+  const screen = page.locator('[data-screen="diagnostics"]');
+  await expect(screen.getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const population = screen.locator('[aria-label="Pipeline totals"] .stat-card');
+  await expect(population.first()).toBeVisible();
+  expect(await population.count()).toBeGreaterThan(0);
+
+  const region = screen.locator('[data-point-of-use-explanation="pipeline-throughput-states"]');
+  await expect(region).toBeVisible();
+  const disclosure = region.locator("details#throughput-state-explanation");
+  const summary = disclosure.locator("> summary");
+  await expect(summary).toHaveAccessibleName("What each throughput state means");
+  await summary.focus();
+  await expect(summary).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveAttribute("open", /.*/);
+  await expect(disclosure.locator(".explanation-content")).toContainText(
+    "the pipeline lacks enough evidence to decide",
+  );
+  await expect(disclosure.locator(".explanation-content")).toContainText(
+    "never treated as a healthy result",
+  );
+});
+
+test("schedule actions belong to the selected schedule, not its downloads", async ({ page }) => {
+  await page.goto("/scheduled-exports");
+
+  // A route-only marker and non-empty schedule population prevent measuring the lazy loading shell.
+  const screen = page.locator('[data-screen="scheduled-exports"]');
+  const scheduleRows = screen.locator("[data-schedule-row]");
+  await expect(scheduleRows.first()).toBeVisible({ timeout: 30_000 });
+  expect(await scheduleRows.count(), "no schedules rendered").toBeGreaterThan(0);
+
+  // The deployed data set has completed files; prove this is the real selected-schedule surface.
+  const downloads = page.getByRole("region", { name: "Downloads", exact: true });
+  await expect(downloads).toBeVisible({ timeout: 30_000 });
+  const downloadRows = downloads.locator("[data-artifact-row]");
+  await expect(downloadRows.first()).toBeVisible({ timeout: 30_000 });
+  expect(await downloadRows.count(), "no downloads rendered").toBeGreaterThan(0);
+
+  const selectedSchedule = page.getByRole("region", {
+    name: "Selected schedule",
+    exact: true,
+  });
+  await expect(selectedSchedule).toBeVisible();
+  await expect(selectedSchedule).toHaveAccessibleName("Selected schedule");
+  await expect(downloads).toHaveAccessibleName("Downloads");
+
+  const resume = page.getByRole("button", { name: "Resume schedule", exact: true });
+  const remove = page.getByRole("button", { name: "Remove schedule", exact: true });
+  await expect(resume).toBeVisible();
+  await expect(remove).toBeVisible();
+  await expect(
+    selectedSchedule.getByRole("button", { name: "Resume schedule", exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    selectedSchedule.getByRole("button", { name: "Remove schedule", exact: true }),
+  ).toHaveCount(1);
+  await expect(downloads.getByRole("button", { name: "Resume schedule", exact: true })).toHaveCount(
+    0,
+  );
+  await expect(downloads.getByRole("button", { name: "Remove schedule", exact: true })).toHaveCount(
+    0,
+  );
+
+  await expect(remove).toHaveAccessibleDescription(
+    /Removing this schedule stops its future reports.*Already-generated download files will no longer be available from this schedule/i,
+  );
+  const consequencePrecedesAction = await selectedSchedule.evaluate((region) => {
+    const consequence = region.querySelector("#remove-schedule-consequence");
+    const action = region.querySelector('button[aria-describedby="remove-schedule-consequence"]');
+    return Boolean(
+      consequence &&
+        action &&
+        consequence.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+  expect(consequencePrecedesAction, "removal consequence does not precede the action").toBe(true);
+});
+
+test("sender inventory is the entry point and classification keeps its consequences and history", async ({
+  page,
+}) => {
+  await page.goto("/sources");
+  const screen = page.locator('[data-screen="sources"]');
+  const inventory = screen.getByRole("region", { name: "Sender inventory", exact: true });
+  await expect(inventory).toHaveAttribute("data-source-workflow", "inventory-first", {
+    timeout: 30_000,
+  });
+
+  // Guard ordering/history assertions against loading or an empty inventory.
+  const sourceRows = inventory.getByRole("listitem");
+  await expect(sourceRows.first()).toBeVisible({ timeout: 30_000 });
+  expect(await sourceRows.count(), "sender inventory was empty").toBeGreaterThan(0);
+
+  const classification = screen.getByRole("region", {
+    name: "Optional source classification",
+    exact: true,
+  });
+  await expect(classification).toHaveAttribute("data-source-workflow", "classification-optional");
+  const inventoryPrecedesClassification = await inventory.evaluate((element) => {
+    const next = document.querySelector('[data-source-workflow="classification-optional"]');
+    return (
+      next !== null &&
+      Boolean(element.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)
+    );
+  });
+  expect(inventoryPrecedesClassification).toBe(true);
+
+  const explanation = classification.locator("details.explanation");
+  const summary = explanation.getByText("What a source classification changes", { exact: true });
+  await summary.focus();
+  await expect(summary).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(explanation).toHaveAttribute("open", /.*/);
+  await expect(
+    classification.getByText(/New-sender alerts stop treating it as unresolved/u),
+  ).toBeVisible();
+  await expect(classification.getByText(/do not change the domain posture score/u)).toBeVisible();
+  await expect(classification.getByText(/does not delete observations/u)).toBeVisible();
+  await expect(classification.getByText(/Unclassified is a supported state/u)).toBeVisible();
+
+  const firstSource = sourceRows.first().getByRole("link");
+  await expect(firstSource).toHaveAttribute("href", /^\/sources\/[^/]+$/u);
+  await firstSource.click();
+  const drilldown = page.locator('#source-drilldown [data-embedded-source="true"]');
+  await expect(drilldown).toBeVisible({ timeout: 30_000 });
+  await expect(
+    drilldown.getByRole("heading", { name: "Operator decision", exact: true }),
+  ).toBeVisible();
+  await expect(
+    drilldown.getByRole("heading", { name: "Decision history", exact: true }),
+  ).toBeVisible();
+  await expect(
+    drilldown.getByRole("heading", { name: "Authentication history", exact: true }),
+  ).toBeVisible();
+});
+
+const wave19Domain = process.env.WAVE19_DOMAIN;
+const wave19State = process.env.WAVE19_DOMAIN_STATE;
+const wave19StateNames = {
+  healthy: "Healthy",
+  stale: "Check is stale",
+  "action-needed": "Records need action",
+  "could-not-check": "Records could not be checked",
+  unchecked: "Not yet checked",
+};
+
+test("domain health state is calm, bounded, named and actionable", async ({ page }) => {
+  expect(wave19Domain, "set WAVE19_DOMAIN to an authorised synthetic domain").toBeTruthy();
+  expect(Object.hasOwn(wave19StateNames, wave19State), `unsupported state ${wave19State}`).toBe(
+    true,
+  );
+  const stateName = wave19StateNames[wave19State];
+
+  await page.goto("/domains");
+  for (const width of [390, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.reload();
+
+    const route = page.locator('[data-usability-marker="domain-health-fields-v1"]');
+    await expect(route).toBeVisible({ timeout: 30_000 });
+    const rows = route.locator(".domain-list-row");
+    await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+    expect(await rows.count(), "domain population must be non-empty").toBeGreaterThan(0);
+
+    const row = rows.filter({
+      has: page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }),
+    });
+    await expect(row).toHaveCount(1);
+    const health = row.getByRole("group", {
+      name: `Domain health: ${stateName}`,
+      exact: true,
+    });
+    await expect(health).toBeVisible();
+    await expect(health).toHaveAttribute("data-domain-health-state", wave19State);
+    const fields = health.locator("[data-domain-health-field]");
+    expect(await fields.count(), "health field population must be non-empty").toBeGreaterThan(0);
+    const stateField = health.locator('[data-domain-health-field="state"]');
+    await expect(stateField).toHaveAccessibleName(`Health state: ${stateName}`);
+    await expect(stateField).toContainText(stateName);
+    expect(((await stateField.locator(".health-glyph").textContent()) ?? "").trim()).not.toBe("");
+
+    const geometry = await row.evaluate((node) => {
+      const rowBox = node.getBoundingClientRect();
+      const mainBox = node.querySelector(".domain-list-row-main").getBoundingClientRect();
+      const healthNode = node.querySelector(".domain-list-health");
+      const healthBox = healthNode.getBoundingClientRect();
+      const widths = [...healthNode.querySelectorAll("[data-domain-health-field]")].map(
+        (field) => field.getBoundingClientRect().width,
+      );
+      const tracks = getComputedStyle(node)
+        .gridTemplateColumns.split(/\s+/)
+        .map((value) => Number.parseFloat(value));
+      const overlaps = !(
+        mainBox.right <= healthBox.left ||
+        healthBox.right <= mainBox.left ||
+        mainBox.bottom <= healthBox.top ||
+        healthBox.bottom <= mainBox.top
+      );
+      return {
+        row: { left: rowBox.left, right: rowBox.right },
+        health: { left: healthBox.left, right: healthBox.right, width: healthBox.width },
+        widths,
+        tracks,
+        overlaps,
+      };
+    });
+    expect(geometry.health.width).toBeGreaterThan(0);
+    expect(geometry.health.left).toBeGreaterThanOrEqual(geometry.row.left - 0.5);
+    expect(geometry.health.right).toBeLessThanOrEqual(geometry.row.right + 0.5);
+    expect(geometry.widths.length).toBeGreaterThan(0);
+    expect(geometry.widths.every((value) => value > 0)).toBe(true);
+    expect(geometry.tracks.length).toBeGreaterThan(0);
+    expect(geometry.tracks.every((value) => Number.isFinite(value) && value > 0)).toBe(true);
+    expect(geometry.overlaps).toBe(false);
+
+    const verify = row.getByRole("button", {
+      name: `Verify DNS for ${wave19Domain}: ${stateName}`,
+      exact: true,
+    });
+    await expect(verify).toHaveCount(wave19State === "healthy" ? 0 : 1);
+  }
+
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
+    await page.reload();
+    const field = page
+      .getByRole("group", { name: `Domain health: ${stateName}`, exact: true })
+      .locator('[data-domain-health-field="state"]');
+    await expect(field).toBeVisible();
+    const ratio = await field.evaluate((node) => {
+      const luminance = (value) => {
+        const numbers = value.match(/-?[\d.]+/g)?.map(Number) ?? [];
+        if (value.startsWith("oklch(")) {
+          const [L, C, hue = 0] = numbers;
+          const radians = (hue * Math.PI) / 180;
+          const a = C * Math.cos(radians);
+          const b = C * Math.sin(radians);
+          const l0 = L + 0.3963377774 * a + 0.2158037573 * b;
+          const m0 = L - 0.1055613458 * a - 0.0638541728 * b;
+          const s0 = L - 0.0894841775 * a - 1.291485548 * b;
+          const [l, m, s] = [l0 ** 3, m0 ** 3, s0 ** 3];
+          const rgb = [
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+          ].map((channel) => Math.max(0, Math.min(1, channel)));
+          return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        }
+        const rgb = value.startsWith("color(srgb")
+          ? numbers.slice(0, 3)
+          : numbers.slice(0, 3).map((number) => number / 255);
+        const linear = rgb.map((channel) =>
+          channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+        );
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      };
+      const style = getComputedStyle(node);
+      const foreground = luminance(style.color);
+      const background = luminance(style.backgroundColor);
+      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    });
+    expect(ratio, `${theme} state-field contrast`).toBeGreaterThanOrEqual(4.5);
+  }
+
+  await page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: `Force DNS check for ${wave19Domain}`, exact: true }),
+  ).toBeVisible();
+});

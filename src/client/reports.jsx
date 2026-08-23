@@ -114,28 +114,30 @@ export default function ReportsPage({
         </Button>
       </header>
 
-      <div className="reports-stat-grid" data-section="report-stats" style={statGrid}>
-        <div data-stat="ingested">
-          <StatCard label="Reports shown" value={stats.ingested} />
+      <section aria-label="Report count meanings" data-point-of-use-explanation="report-counts">
+        <div className="reports-stat-grid" data-section="report-stats" style={statGrid}>
+          <div data-stat="ingested">
+            <StatCard label="Reports shown" value={stats.ingested} />
+          </div>
+          <div data-stat="records">
+            <StatCard label="Records processed" value={stats.records} />
+          </div>
+          <div data-stat="unresolved">
+            <StatCard label="Unresolved payloads" value={stats.unresolved} />
+          </div>
+          <div data-stat="failures">
+            <StatCard label="Failure reports shown" value={stats.failures} />
+          </div>
         </div>
-        <div data-stat="records">
-          <StatCard label="Records processed" value={stats.records} />
-        </div>
-        <div data-stat="unresolved">
-          <StatCard label="Unresolved payloads" value={stats.unresolved} />
-        </div>
-        <div data-stat="failures">
-          <StatCard label="Failure reports shown" value={stats.failures} />
-        </div>
-      </div>
-      <Explanation id="report-counts-explanation" summary="What these report counts mean">
-        <p>
-          Reports shown counts report files for this domain; records processed counts the sending
-          observations inside them. An unresolved payload arrived but could not yet contribute
-          evidence. A failure report describes one delivery that failed authentication and is kept
-          separate from aggregate reporting totals.
-        </p>
-      </Explanation>
+        <Explanation id="report-counts-explanation" summary="What these report counts mean">
+          <p>
+            Reports shown counts report files for this domain; records processed counts the sending
+            observations inside them. An unresolved payload arrived but could not yet contribute
+            evidence. A failure report describes one delivery that failed authentication and is kept
+            separate from aggregate reporting totals.
+          </p>
+        </Explanation>
+      </section>
 
       <Tabs label="Report views" tabs={reportTabs} activeId={activeTab} onChange={setActiveTab} />
 
@@ -171,7 +173,12 @@ export default function ReportsPage({
       </TabPanel>
 
       <TabPanel id="alignment" activeId={activeTab}>
-        <div style={sectionStack}>
+        <div
+          aria-label="Domain alignment meanings"
+          data-point-of-use-explanation="domain-alignment"
+          role="region"
+          style={sectionStack}
+        >
           <Explanation id="alignment-explanation" summary="What alignment means for this domain">
             <p>
               A message is aligned when the domain authenticated by the sender matches the domain
@@ -198,7 +205,12 @@ export default function ReportsPage({
       </TabPanel>
 
       <TabPanel id="triage" activeId={activeTab}>
-        <div style={sectionStack}>
+        <div
+          aria-label="Report triage meanings"
+          data-point-of-use-explanation="report-triage"
+          role="region"
+          style={sectionStack}
+        >
           <Explanation id="triage-explanation" summary="Why a payload needs triage">
             <p>
               Triage contains arrivals that could not become trusted evidence for this domain.

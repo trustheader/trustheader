@@ -42,6 +42,11 @@ const rulePresentation = {
     description:
       "Tracks unknown and malformed ingest volume against baseline. This rule is always tenant-wide.",
   },
+  "no-report": {
+    Icon: Activity,
+    description:
+      "Fires when an active sending domain has no admitted DMARC aggregate report by its configured interval.",
+  },
 };
 
 export function buildRulePatch(draft) {
@@ -378,6 +383,7 @@ function RuleEditor({ rule, channels, onSave }) {
   };
   const RuleIcon = presentation.Icon;
   const tenantWide = rule.ruleType === "ingest-pipeline-health";
+  const noReport = rule.ruleType === "no-report";
   const [enabled, setEnabled] = useState(rule.enabled);
   const [severity, setSeverity] = useState(rule.severity);
   const [delivery, setDelivery] = useState(rule.config.delivery);
@@ -387,6 +393,9 @@ function RuleEditor({ rule, channels, onSave }) {
   const [channelIds, setChannelIds] = useState([...rule.config.channelIds]);
   const [threshold, setThreshold] = useState(String(rule.config.threshold));
   const [parameters, setParameters] = useState(JSON.stringify(rule.config.parameters));
+  const [expectedInterval, setExpectedInterval] = useState(
+    noReport ? String(rule.config.parameters.expectedReportIntervalSeconds ?? "") : "",
+  );
   const [formError, setFormError] = useState("");
   const scopeDescriptionId = `rule-scope-${String(rule.ruleId)}-description`;
 
@@ -395,18 +404,37 @@ function RuleEditor({ rule, channels, onSave }) {
     setFormError("");
     const parsedScope = tenantWide
       ? "all"
-      : scope.trim() === "all"
-        ? "all"
-        : scope
-            .split(",")
-            .map((domain) => domain.trim())
-            .filter(Boolean);
+      : noReport
+        ? [rule.subjectDomain]
+        : scope.trim() === "all"
+          ? "all"
+          : scope
+              .split(",")
+              .map((domain) => domain.trim())
+              .filter(Boolean);
     let parsedParameters;
     try {
       parsedParameters = JSON.parse(parameters);
     } catch {
       setFormError("Parameters must be valid JSON.");
       return;
+    }
+    if (noReport) {
+      const interval = Number(expectedInterval);
+      if (
+        !Number.isSafeInteger(interval) ||
+        interval < 1 ||
+        interval > 31_536_000 ||
+        typeof rule.subjectDomain !== "string" ||
+        rule.subjectDomain === ""
+      ) {
+        setFormError("Expected interval must be a whole number from 1 through 31536000 seconds.");
+        return;
+      }
+      parsedParameters = {
+        ...parsedParameters,
+        expectedReportIntervalSeconds: interval,
+      };
     }
     let patch;
     try {
@@ -483,14 +511,20 @@ function RuleEditor({ rule, channels, onSave }) {
           <label>
             Scope (`all` or comma-separated policy domains){" "}
             <input
-              value={tenantWide ? "all (tenant-wide)" : scope}
-              readOnly={tenantWide}
-              aria-describedby={tenantWide ? scopeDescriptionId : undefined}
-              onChange={tenantWide ? undefined : (event) => setScope(event.target.value)}
+              value={
+                tenantWide ? "all (tenant-wide)" : noReport ? (rule.subjectDomain ?? "") : scope
+              }
+              readOnly={tenantWide || noReport}
+              aria-describedby={tenantWide || noReport ? scopeDescriptionId : undefined}
+              onChange={
+                tenantWide || noReport ? undefined : (event) => setScope(event.target.value)
+              }
             />
-            {tenantWide ? (
+            {tenantWide || noReport ? (
               <span id={scopeDescriptionId} className="muted">
-                Ingest pipeline health always covers every monitored domain.
+                {tenantWide
+                  ? "Ingest pipeline health always covers every monitored domain."
+                  : "This rule is permanently scoped to its monitored domain."}
               </span>
             ) : null}
           </label>
@@ -520,6 +554,19 @@ function RuleEditor({ rule, channels, onSave }) {
               onChange={(event) => setThreshold(event.target.value)}
             />
           </label>
+          {noReport ? (
+            <label>
+              Expected DMARC report interval (seconds){" "}
+              <input
+                type="number"
+                min="1"
+                max="31536000"
+                step="1"
+                value={expectedInterval}
+                onChange={(event) => setExpectedInterval(event.target.value)}
+              />
+            </label>
+          ) : null}
           <label className="alert-rule-parameters">
             Parameters (JSON){" "}
             <textarea value={parameters} onChange={(event) => setParameters(event.target.value)} />
@@ -620,6 +667,7 @@ function ruleTitle(ruleType) {
     "dns-drift-policy-downgrade": "DNS drift & policy downgrade",
     "failure-spike-delivery-health": "Failure spike & TLS delivery",
     "ingest-pipeline-health": "Ingest pipeline health",
+    "no-report": "No DMARC aggregate report",
   };
   return titles[ruleType] ?? ruleType;
 }

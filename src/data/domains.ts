@@ -1,6 +1,6 @@
-import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainRow } from "../shared/types";
+import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
 export type DomainDatabase = TenantDatabase;
 
@@ -25,6 +25,7 @@ export interface MonitoredDomainStore {
     ingestMode: IngestMode,
     isActive: 0 | 1,
     intentionallyNonSending: 0 | 1 | null,
+    updatedAt?: string,
   ): Promise<boolean>;
   remove(tenantId: string, domain: string): Promise<boolean>;
   retainedCounts(tenantId: string, domain: string): Promise<RetainedCounts>;
@@ -38,8 +39,8 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
         database,
         tenantId,
         `
-          SELECT tenant_id, domain, added_at, ingest_mode, report_token, is_active,
-                 intentionally_non_sending
+          SELECT tenant_id, domain, added_at, report_expectation_started_at,
+                 ingest_mode, report_token, is_active, intentionally_non_sending
           FROM monitored_domain
           WHERE tenant_id = ?
           ORDER BY is_active DESC, added_at DESC
@@ -57,8 +58,8 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
         database,
         tenantId,
         `
-          SELECT tenant_id, domain, added_at, ingest_mode, report_token, is_active,
-                 intentionally_non_sending
+          SELECT tenant_id, domain, added_at, report_expectation_started_at,
+                 ingest_mode, report_token, is_active, intentionally_non_sending
           FROM monitored_domain
           WHERE tenant_id = ? AND domain = ?
         `,
@@ -77,18 +78,26 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
           tenantId,
           `
             INSERT INTO monitored_domain
-              (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
-            VALUES (?, ?, ?, ?, ?, 1)
+              (tenant_id, domain, added_at, report_expectation_started_at,
+               ingest_mode, report_token, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
           `,
-          [domain, addedAt, ingestMode, reportToken],
+          [domain, addedAt, addedAt, ingestMode, reportToken],
         ),
         ingestAddressUpsert(database, tenantId, domain, ingestMode, reportToken, "active", addedAt),
+        noReportRuleReconcile(database, tenantId, domain, addedAt),
       ];
       await atomicBatch(database, statements);
     },
 
-    async update(tenantId, domain, ingestMode, isActive, intentionallyNonSending) {
-      const updatedAt = new Date().toISOString();
+    async update(
+      tenantId,
+      domain,
+      ingestMode,
+      isActive,
+      intentionallyNonSending,
+      updatedAt = new Date().toISOString(),
+    ) {
       const statements = [
         prepareTenantScoped(
           database,
@@ -105,10 +114,14 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
           `
             UPDATE monitored_domain
             SET ingest_mode = ?2, is_active = ?3,
-                intentionally_non_sending = ?4
+                intentionally_non_sending = ?4,
+                report_expectation_started_at = CASE
+                  WHEN is_active = 0 AND ?3 = 1 THEN ?6
+                  ELSE report_expectation_started_at
+                END
             WHERE tenant_id = ?1 AND domain = ?5
           `,
-          [ingestMode, isActive, intentionallyNonSending, domain],
+          [ingestMode, isActive, intentionallyNonSending, domain, updatedAt],
         ),
         prepareTenantScoped(
           database,
@@ -242,6 +255,44 @@ function ingestAddressUpsert(
                    state = excluded.state,
                    updated_at = excluded.updated_at`,
     [domain, ingestMode, address.kind, address.key, state, updatedAt, updatedAt],
+  );
+}
+
+function noReportRuleReconcile(
+  database: TenantDatabase,
+  tenantId: string,
+  domain: string,
+  createdAt: string,
+): TenantStatement {
+  const config = JSON.stringify({
+    configVersion: 1,
+    delivery: "digest",
+    scope: [domain],
+    channelIds: [],
+    threshold: 1,
+    evaluationIntervalSeconds: 3_600,
+    dedupeWindowSeconds: 86_400,
+    baselineWindowDays: null,
+    comparisonWindowDays: null,
+    suppressions: [],
+    parameters: {
+      severity: "warn",
+      expectedReportIntervalSeconds: 86_400,
+    },
+  });
+  return prepareTenantScoped(
+    database,
+    tenantId,
+    `INSERT INTO alert_rule (
+       tenant_id, rule_type, subject_domain, config_json, is_enabled,
+       created_at, updated_at
+     )
+     SELECT ?1, 'no-report', ?2, ?3, 0, ?4, ?4
+     WHERE NOT EXISTS (
+       SELECT 1 FROM alert_rule
+       WHERE tenant_id = ?1 AND rule_type = 'no-report' AND subject_domain = ?2
+     )`,
+    [domain, config, createdAt],
   );
 }
 

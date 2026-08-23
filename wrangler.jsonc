@@ -35,6 +35,16 @@
           }
         ]
       },
+      "ratelimits": [
+        {
+          "name": "INGEST_RATE_LIMITER",
+          "namespace_id": "1003",
+          "simple": {
+            "limit": 120,
+            "period": 60
+          }
+        }
+      ],
       "secrets_store_secrets": [
         {
           "binding": "TELEMETRY_SUBJECT_KEY_SECRET_STORE",
@@ -55,7 +65,8 @@
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "OUT_OF_SCOPE_MAIL_DISPOSITION": "forward",
         "DEFAULT_TENANT_ID": "default",
-        "MAX_DECOMPRESSED_BYTES": "26214400"
+        "MAX_DECOMPRESSED_BYTES": "26214400",
+        "INGEST_RECIPIENT_WINDOW_LIMIT": "120"
       }
     },
     "processor": {

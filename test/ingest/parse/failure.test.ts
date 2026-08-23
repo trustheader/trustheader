@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath, URL } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { parseFailureReport } from "../../../src/ingest/parse/failure";
@@ -27,6 +30,13 @@ const MINIMAL_REPORT = [
   "--arf--",
   "",
 ].join("\r\n");
+
+const STANDARD_FEEDBACK_REPORT = readFileSync(
+  fileURLToPath(
+    new URL("../../fixtures/ingest/failure/standard-feedback-report.eml", import.meta.url),
+  ),
+  "utf8",
+);
 
 const FULL_REPORT = [
   "MIME-Version: 1.0",
@@ -122,6 +132,24 @@ function nestedMultipart(depth: number): string {
 }
 
 describe("DMARC failure-report parser", () => {
+  it("parses the standard synthetic feedback/header fixture without retaining private fields", async () => {
+    const result = await parseFailureReport(STANDARD_FEEDBACK_REPORT);
+    const serialized = JSON.stringify(result);
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        feedbackType: "auth-failure",
+        authFailure: ["dmarc"],
+        originalMailFromDomain: "sender.example.invalid",
+        originalRcptToDomain: "recipient.example.invalid",
+        dkimIdentityDomain: "signing.example.invalid",
+      },
+    });
+    expect(serialized).not.toContain("discarded-");
+    expect(serialized).not.toContain("human-readable body marker");
+  });
+
   it("discards message content, unnamed headers, and every local-part at parse time", async () => {
     const report = reportWithParts([
       humanPart("private diagnostic content must disappear"),

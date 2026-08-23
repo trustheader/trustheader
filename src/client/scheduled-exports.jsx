@@ -260,83 +260,108 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
             </div>
           </Panel>
 
-          <Panel data-section="downloads">
-            <h2>Downloads</h2>
-            <div
-              aria-live="polite"
-              aria-busy={
-                selected === undefined ||
+          <div style={detailColumn}>
+            {selected === undefined ? null : (
+              <SelectedScheduleActions
+                schedule={selected}
+                busy={actionState.busy}
+                onToggle={() =>
+                  runAction(
+                    () =>
+                      scheduledExportApiRequest(
+                        `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
+                        {
+                          method: "PATCH",
+                          body: { enabled: !selected.enabled },
+                        },
+                        request,
+                      ),
+                    selected.enabled ? "Schedule paused." : "Schedule resumed.",
+                  )
+                }
+                onRemove={() =>
+                  runAction(
+                    () =>
+                      scheduledExportApiRequest(
+                        `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
+                        { method: "DELETE" },
+                        request,
+                      ),
+                    "Scheduled export removed.",
+                  )
+                }
+              />
+            )}
+
+            <Panel data-section="downloads" aria-labelledby="scheduled-export-downloads-title">
+              <h2 id="scheduled-export-downloads-title">Downloads</h2>
+              <div
+                aria-live="polite"
+                aria-busy={
+                  selected === undefined ||
+                  detailState === undefined ||
+                  detailState?.status === "loading"
+                }
+              >
+                {selected === undefined ||
                 detailState === undefined ||
-                detailState?.status === "loading"
-              }
-            >
-              {selected === undefined ||
-              detailState === undefined ||
-              detailState.status === "loading" ? (
-                <p>Loading artifacts…</p>
-              ) : detailState?.status === "error" ? (
-                <ErrorState title="Downloads could not load">{detailState.message}</ErrorState>
-              ) : (
-                <>
-                  <div style={managementActions} aria-label="Schedule management">
-                    <Button
-                      intent="secondary"
-                      disabled={actionState.busy}
-                      onClick={() =>
-                        void runAction(
-                          () =>
-                            scheduledExportApiRequest(
-                              `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
-                              {
-                                method: "PATCH",
-                                body: { enabled: !selected.enabled },
-                              },
-                              request,
-                            ),
-                          selected.enabled ? "Schedule paused." : "Schedule resumed.",
-                        )
-                      }
-                    >
-                      {selected.enabled ? (
-                        <Pause aria-hidden="true" size={16} />
-                      ) : (
-                        <Play aria-hidden="true" size={16} />
-                      )}
-                      {selected.enabled ? "Pause schedule" : "Resume schedule"}
-                    </Button>
-                    <Button
-                      intent="secondary"
-                      disabled={actionState.busy}
-                      onClick={() => {
-                        if (
-                          !globalThis.confirm(
-                            `Remove the scheduled export for ${scopeLabel(selected.scope)}? Completed download files will no longer be available from this schedule.`,
-                          )
-                        )
-                          return;
-                        void runAction(
-                          () =>
-                            scheduledExportApiRequest(
-                              `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
-                              { method: "DELETE" },
-                              request,
-                            ),
-                          "Scheduled export removed.",
-                        );
-                      }}
-                    >
-                      <Trash2 aria-hidden="true" size={16} />
-                      Remove schedule
-                    </Button>
-                  </div>
+                detailState.status === "loading" ? (
+                  <p>Loading artifacts…</p>
+                ) : detailState?.status === "error" ? (
+                  <ErrorState title="Downloads could not load">{detailState.message}</ErrorState>
+                ) : (
                   <ArtifactList schedule={selected} artifacts={detailState.detail.artifacts} />
-                </>
-              )}
-            </div>
-          </Panel>
+                )}
+              </div>
+            </Panel>
+          </div>
         </div>
       )}
     </div>
+  );
+}
+
+export function SelectedScheduleActions({ schedule, busy = false, onToggle, onRemove }) {
+  const removalConsequenceId = "remove-schedule-consequence";
+
+  return (
+    <Panel data-section="selected-schedule" aria-labelledby="selected-schedule-title">
+      <h2 id="selected-schedule-title">Selected schedule</h2>
+      <p>
+        <strong>{scopeLabel(schedule.scope)}</strong> · {cadenceLabel(schedule.cadence)}
+      </p>
+      <p id={removalConsequenceId}>
+        Removing this schedule stops its future reports. Already-generated download files will no
+        longer be available from this schedule.
+      </p>
+      <div style={managementActions} role="group" aria-label="Schedule management">
+        <Button intent="secondary" disabled={busy} onClick={() => void onToggle()}>
+          {schedule.enabled ? (
+            <Pause aria-hidden="true" size={16} />
+          ) : (
+            <Play aria-hidden="true" size={16} />
+          )}
+          {schedule.enabled ? "Pause schedule" : "Resume schedule"}
+        </Button>
+        <Button
+          intent="secondary"
+          disabled={busy}
+          aria-describedby={removalConsequenceId}
+          onClick={() => {
+            if (
+              !globalThis.confirm(
+                `Remove the scheduled export for ${scopeLabel(schedule.scope)}? Completed download files will no longer be available from this schedule.`,
+              )
+            )
+              return;
+            void onRemove();
+          }}
+        >
+          <Trash2 aria-hidden="true" size={16} />
+          Remove schedule
+        </Button>
+      </div>
+    </Panel>
   );
 }
 
@@ -776,6 +801,7 @@ const layout = {
 };
 
 const stack = { display: "grid", gap: "var(--space-2)" };
+const detailColumn = { display: "grid", gap: "var(--space-5)", minWidth: 0 };
 const scheduleRow = {
   display: "grid",
   gridTemplateColumns: "minmax(0, 1fr) auto",

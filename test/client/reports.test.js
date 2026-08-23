@@ -115,6 +115,9 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain("sending observations inside them");
     expect(markup).toContain("What alignment means for this domain");
     expect(markup).toContain("identifies sending sources to investigate");
+    expect(markup).toContain('data-point-of-use-explanation="report-counts"');
+    expect(markup).toContain('aria-label="Report count meanings"');
+    expect(markup).toContain('data-point-of-use-explanation="domain-alignment"');
   });
 
   it("projects include, exclude, and clear responses into the visible authenticity state", () => {

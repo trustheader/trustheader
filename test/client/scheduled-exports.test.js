@@ -8,6 +8,7 @@ import {
   loadScheduledExport,
   loadScheduledExports,
   ScheduledExportsGuidance,
+  SelectedScheduleActions,
   scheduledExportApiRequest,
 } from "../../src/client/scheduled-exports.jsx";
 
@@ -21,6 +22,26 @@ describe("scheduled export client contract", () => {
     expect(markup).toContain("Creating a schedule establishes its first reporting boundary");
     expect(markup).toContain("Removing a schedule is permanent");
     expect(markup).toContain('aria-controls="scheduled-exports-guidance-content"');
+  });
+
+  it("places schedule actions in a named region and describes removal consequences", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SelectedScheduleActions, {
+        schedule: { ...schedule(), enabled: false },
+        onToggle: () => {},
+        onRemove: () => {},
+      }),
+    );
+
+    expect(markup).toContain('data-section="selected-schedule"');
+    expect(markup).toContain('aria-labelledby="selected-schedule-title"');
+    expect(markup).toContain('<h2 id="selected-schedule-title">Selected schedule</h2>');
+    expect(markup).toContain("Resume schedule");
+    expect(markup).toContain("Remove schedule");
+    expect(markup).toContain("Removing this schedule stops its future reports");
+    expect(markup).toContain("Already-generated download files will no longer be available");
+    expect(markup).toContain('aria-describedby="remove-schedule-consequence"');
+    expect(markup).toContain('role="group" aria-label="Schedule management"');
   });
 
   it("builds a tenant-implicit schedule payload for each supported cadence", () => {

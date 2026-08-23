@@ -270,7 +270,9 @@ it("dispatches and stores a pre-RFC-9991 failure report with compatibility warni
   expect(persisted).not.toContain("private-recipient");
   expect(persisted).not.toContain("private subject");
   expect(persisted).not.toContain("private body");
+  expect(triageCommands).toHaveLength(1);
   expect(triageCommands.every(({ params }) => !params.includes("unsupported"))).toBe(true);
+  expect(triageCommands.every(({ params }) => !params.includes("unclassified-payload"))).toBe(true);
 });
 
 it("records duplicate failure receipts as resolved expiry references", async () => {
@@ -434,13 +436,13 @@ it("triages a malformed failure report with safe warnings and no unsupported out
     ),
   ).rejects.toMatchObject({ code: "failure-parse-failed" });
 
-  expect(triageCommands).toHaveLength(2);
+  expect(triageCommands).toHaveLength(1);
   const serialized = JSON.stringify(triageCommands.map(({ params }) => params));
   expect(triageCommands[0]?.params).toEqual(
     expect.arrayContaining(["malformed", "failure-parse-failed"]),
   );
   expect(serialized).toContain("missing-required-field");
-  expect(serialized).toContain("failure-sibling-withheld");
+  expect(serialized).not.toContain("unclassified-payload");
   expect(serialized).not.toContain("unsupported");
   expect(serialized).not.toContain("sender@");
   expect(serialized).not.toContain("recipient@");
@@ -474,7 +476,7 @@ it("discards failure-report attachment metadata from triage", async () => {
     ),
   ).rejects.toMatchObject({ code: "failure-parse-failed" });
 
-  expect(triageCommands).toHaveLength(2);
+  expect(triageCommands).toHaveLength(1);
   expect(triageCommands.every(({ params }) => params[6] === null)).toBe(true);
   expect(triageCommands.every(({ params }) => params[7] === null)).toBe(true);
   expect(JSON.stringify(triageCommands.map(({ params }) => params))).not.toContain(
@@ -952,13 +954,11 @@ function failureMessage(options: {
     "Reported-Domain: example.invalid",
     "Source-IP: 192.0.2.8",
     "--arf",
-    "Content-Type: message/rfc822",
+    "Content-Type: text/rfc822-headers",
     "",
     "From: private-sender@sender.example.invalid",
     "To: private-recipient@recipient.example.invalid",
     "Subject: private subject",
-    "",
-    "private body",
     "--arf--",
     "",
   ].join("\r\n");

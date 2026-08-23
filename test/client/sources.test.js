@@ -8,16 +8,30 @@ import {
 import {
   fetchSourceDecisionHistory,
   SourceClassificationGuidance,
+  SourceInventoryRegion,
   updateSenderOnboarding,
   updateSourceDecision,
   updateSourceDecisions,
 } from "../../src/client/sources.jsx";
 
 describe("source decision client", () => {
+  it("marks the inventory-first entry point as a named accessible region", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SourceInventoryRegion, null, createElement("p", null, "Observed source")),
+    );
+
+    expect(markup).toContain('role="region"');
+    expect(markup).toContain('aria-label="Sender inventory"');
+    expect(markup).toContain('data-source-workflow="inventory-first"');
+    expect(markup).toContain("Observed source");
+  });
+
   it("explains classification as an auditable choice while keeping unclassified sources supported", () => {
     const markup = renderToStaticMarkup(createElement(SourceClassificationGuidance));
 
-    expect(markup).toContain("Review your full sending inventory first");
+    expect(markup).toContain('aria-label="Optional source classification"');
+    expect(markup).toContain('data-source-workflow="classification-optional"');
+    expect(markup).toContain("Classify a source when the decision helps");
     expect(markup).toContain("Every observed source remains in the inventory");
     expect(markup).toContain("What a source classification changes");
     expect(markup).toContain("Unclassified is a supported state");

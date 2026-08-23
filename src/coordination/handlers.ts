@@ -1,37 +1,12 @@
-import { createCachedResolver } from "../assessment/cache";
-import type { AssessmentExecutionContext } from "../assessment/context";
-import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
-import assessmentRegistry from "../assessment/index";
-import { createAssessmentOrchestrator } from "../assessment/orchestrator";
-import type { CheckRegistry } from "../assessment/registry";
-import { scoreFindings } from "../assessment/scoring";
-import { createResolver } from "../shared/resolver";
-import { createD1MonitoredDomainStore } from "../data/domains";
-import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
-import { requiresExternalAuthorization } from "../domains/records";
-import { captureDomainDnsSnapshot } from "../domains/snapshot";
-import { createExternalAuthorizationRecord } from "../ingest/addressing";
-import { resolveStoreFirstSecret, type SecretStoreBinding } from "../security/access";
-import type { ChunkResult, LeaseKind, LeaseKindHandler } from "../shared/types";
-import {
-  createD1DkimSelectorDatabase,
-  listDkimSelectorObservations,
-} from "../storage/dkim-selectors";
 import {
   createAlertChannelDelivery,
-  createAlertDigestDelivery,
   createAlertChannelTargetStore,
+  createAlertDigestDelivery,
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
-import {
-  createD1IngestHealthVolumeProvider,
-  createIngestHealthEvaluator,
-} from "../alerting/evaluators/ingest-health";
-import {
-  createD1NewSenderProvider,
-  createNewSenderEvaluator,
-} from "../alerting/evaluators/new-sender";
+import { AlertEventDispatcher } from "../alerting/engine";
+import { AlertEvaluationEngine, type AlertRuleEvaluatorV1 } from "../alerting/evaluation";
 import {
   createComplianceRegressionEvaluator,
   createD1ComplianceRegressionProvider,
@@ -44,10 +19,39 @@ import {
   createD1FailureSpikeProvider,
   createFailureSpikeEvaluator,
 } from "../alerting/evaluators/failure-spike";
-import { AlertEventDispatcher } from "../alerting/engine";
-import { AlertEvaluationEngine, type AlertRuleEvaluatorV1 } from "../alerting/evaluation";
+import {
+  createD1IngestHealthVolumeProvider,
+  createIngestHealthEvaluator,
+} from "../alerting/evaluators/ingest-health";
+import {
+  createD1NewSenderProvider,
+  createNewSenderEvaluator,
+} from "../alerting/evaluators/new-sender";
+import {
+  createD1NoReportProvider,
+  createNoReportEvaluator,
+} from "../alerting/evaluators/no-report";
 import { AlertMaintenanceProcessor, createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
+import { createCachedResolver } from "../assessment/cache";
+import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import type { AssessmentExecutionContext } from "../assessment/context";
+import assessmentRegistry from "../assessment/index";
+import { createAssessmentOrchestrator } from "../assessment/orchestrator";
+import type { CheckRegistry } from "../assessment/registry";
+import { scoreFindings } from "../assessment/scoring";
+import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
+import { createD1MonitoredDomainStore } from "../data/domains";
+import { requiresExternalAuthorization } from "../domains/records";
+import { captureDomainDnsSnapshot } from "../domains/snapshot";
+import { createExternalAuthorizationRecord } from "../ingest/addressing";
+import { resolveStoreFirstSecret, type SecretStoreBinding } from "../security/access";
+import { createResolver } from "../shared/resolver";
+import type { ChunkResult, LeaseKind, LeaseKindHandler } from "../shared/types";
+import {
+  createD1DkimSelectorDatabase,
+  listDkimSelectorObservations,
+} from "../storage/dkim-selectors";
 import { createD1TriageDatabase } from "../storage/triage";
 import type { TenantCoordinator } from "./tenant-coordinator";
 
@@ -161,6 +165,7 @@ function defaultAlertEvaluators(database: D1Database): readonly AlertRuleEvaluat
       createD1IngestHealthVolumeProvider(createD1TriageDatabase(database)),
     ),
     createNewSenderEvaluator(createD1NewSenderProvider(database)),
+    createNoReportEvaluator(createD1NoReportProvider(database)),
     createComplianceRegressionEvaluator(createD1ComplianceRegressionProvider(database)),
     createDnsDriftEvaluator(createD1DnsDriftProvider(database)),
     createFailureSpikeEvaluator(createD1FailureSpikeProvider(database)),

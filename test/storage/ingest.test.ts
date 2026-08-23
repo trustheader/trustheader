@@ -58,6 +58,12 @@ it("archives the hostile email stream before enqueueing its pointer-only message
       },
       REPORTING_DOMAIN: "reports.example.invalid",
       DEFAULT_TENANT_ID: "default",
+      INGEST_RECIPIENT_WINDOW_LIMIT: "120",
+      INGEST_RATE_LIMITER: {
+        limit(): Promise<{ success: boolean }> {
+          return Promise.resolve({ success: true });
+        },
+      },
     },
   );
 

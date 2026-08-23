@@ -518,6 +518,8 @@ export interface TenantRow extends TenantScopedRow {
 export interface MonitoredDomainRow extends TenantScopedRow {
   domain: string;
   added_at: string;
+  /** Start of the current active DMARC aggregate-report expectation epoch. */
+  report_expectation_started_at?: string | null;
   ingest_mode: string;
   report_token: string;
   is_active: 0 | 1;

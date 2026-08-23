@@ -211,6 +211,7 @@ async function mutateDomain(
   const requestedIntentionallyNonSending = Object.hasOwn(body, "intentionallyNonSending")
     ? (body.intentionallyNonSending ?? null)
     : currentIntentionallyNonSending;
+  const updatedAt = (dependencies.now?.() ?? new Date()).toISOString();
   const currentRecords = requiredRecordsFor(
     row.domain,
     currentIngestMode,
@@ -281,6 +282,7 @@ async function mutateDomain(
       requestedIngestMode,
       requestedIsActive ? 1 : 0,
       requestedIntentionallyNonSending === null ? null : requestedIntentionallyNonSending ? 1 : 0,
+      updatedAt,
     );
     if (!updated) {
       return apiError(404, "resource-not-found", "Monitored domain not found");
@@ -296,6 +298,10 @@ async function mutateDomain(
     ...row,
     ingest_mode: requestedIngestMode,
     is_active: requestedIsActive ? 1 : 0,
+    report_expectation_started_at:
+      !currentIsActive && requestedIsActive
+        ? updatedAt
+        : (row.report_expectation_started_at ?? row.added_at),
     intentionally_non_sending:
       requestedIntentionallyNonSending === null ? null : requestedIntentionallyNonSending ? 1 : 0,
   };
@@ -497,6 +503,7 @@ async function addDomain(
     tenant_id: dependencies.tenantId,
     domain,
     added_at: addedAt,
+    report_expectation_started_at: addedAt,
     ingest_mode: ingestMode,
     report_token: reportToken,
     is_active: 1,
@@ -627,6 +634,7 @@ function summaryFor(
     reportingDomain,
     reportAddress: reportAddressFor(row.domain, ingestMode, row.report_token, reportingDomain),
     addedAt: row.added_at,
+    reportExpectationStartedAt: row.report_expectation_started_at ?? row.added_at,
     isActive: row.is_active === 1,
     intentionallyNonSending: intentionallyNonSendingFor(row),
     health,

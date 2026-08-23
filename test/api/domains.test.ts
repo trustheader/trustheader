@@ -33,6 +33,7 @@ function row(overrides: Partial<MonitoredDomainRow> = {}): MonitoredDomainRow {
     tenant_id: "tenant-a",
     domain: "other.invalid",
     added_at: "2026-08-18T00:00:00.000Z",
+    report_expectation_started_at: "2026-08-18T00:00:00.000Z",
     ingest_mode: "central",
     report_token: TOKEN,
     is_active: 1,
@@ -224,6 +225,7 @@ describe("domain management API", () => {
         reportingDomain: REPORTING,
         reportAddress: `${TOKEN}@${REPORTING}`,
         addedAt: "2026-08-18T00:00:00.000Z",
+        reportExpectationStartedAt: "2026-08-18T00:00:00.000Z",
         isActive: true,
         intentionallyNonSending: null,
         health: null,
@@ -304,7 +306,14 @@ describe("domain management API", () => {
     const data = (await dataOf(response)) as { domain: DetailShape };
 
     expect(response.status).toBe(200);
-    expect(domains.update.mock.calls[0]).toEqual(["tenant-a", "other.invalid", "central", 1, 1]);
+    expect(domains.update.mock.calls[0]).toEqual([
+      "tenant-a",
+      "other.invalid",
+      "central",
+      1,
+      1,
+      "2026-08-18T12:00:00.000Z",
+    ]);
     expect(data.domain.intentionallyNonSending).toBe(true);
     expect(data.domain.recommendation).toMatchObject({
       complete: true,
@@ -526,6 +535,7 @@ describe("domain management API", () => {
       "per-zone",
       1,
       null,
+      "2026-08-18T12:00:00.000Z",
     ]);
     expect(data.domain).toMatchObject({
       ingestMode: "per-zone",
@@ -548,7 +558,14 @@ describe("domain management API", () => {
     };
 
     expect(response.status).toBe(200);
-    expect(domains.update.mock.calls[0]).toEqual(["tenant-a", "other.invalid", "central", 0, null]);
+    expect(domains.update.mock.calls[0]).toEqual([
+      "tenant-a",
+      "other.invalid",
+      "central",
+      0,
+      null,
+      "2026-08-18T12:00:00.000Z",
+    ]);
     expect(data.domain).toMatchObject({
       isActive: false,
       reportAddress: `${TOKEN}@${REPORTING}`,

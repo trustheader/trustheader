@@ -92,6 +92,11 @@ export function isArfReportPart(contentType: string | null | undefined): boolean
   return contentType?.split(";", 1)[0]?.trim().toLowerCase() === "message/feedback-report";
 }
 
+export function isArfOriginalPart(contentType: string | null | undefined): boolean {
+  const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase();
+  return mediaType === "message/rfc822" || mediaType === "text/rfc822-headers";
+}
+
 export function isTlsRptMessage(result: MimeParseResult): boolean {
   const contentType = result.headers.find((header) => header.key === "content-type")?.value;
   return (

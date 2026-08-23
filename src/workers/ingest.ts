@@ -1,18 +1,19 @@
 import {
-  archiveRaw,
-  createArchiveKeyGenerator,
-  type ArchiveBucket,
-  type ArchiveKeyInput,
-  type FixedLengthStreamFactory,
-} from "../storage/archive";
-import {
   isRecipientWithinReportingDomain,
   isValidEnvelopeAddress,
   parseIngestRecipientIdentity,
 } from "../ingest/addressing";
+import { decideSmtpAdmission, type SmtpAdmissionLimiter } from "../ingest/smtp-admission";
+import { createIngestTelemetry, INGEST_SPANS, type WorkerTracing } from "../observability";
 import { correlationFromR2Key, createLogger, createOperationContext } from "../shared/logging";
 import type { IngestMessage } from "../shared/types";
-import { createIngestTelemetry, INGEST_SPANS, type WorkerTracing } from "../observability";
+import {
+  type ArchiveBucket,
+  type ArchiveKeyInput,
+  archiveRaw,
+  createArchiveKeyGenerator,
+  type FixedLengthStreamFactory,
+} from "../storage/archive";
 
 export type { IngestMessage, ReportType } from "../shared/types";
 
@@ -31,6 +32,8 @@ interface IngestEnvironment {
   INGEST_QUEUE: {
     send(message: IngestMessage): Promise<unknown>;
   };
+  INGEST_RATE_LIMITER?: SmtpAdmissionLimiter;
+  INGEST_RECIPIENT_WINDOW_LIMIT?: string;
   REPORTING_DOMAIN?: string;
   OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
   OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
@@ -132,6 +135,61 @@ export function createIngestHandler({
         }
       }
 
+      const recipientIdentity = parseIngestRecipientIdentity(message.to, reportingDomain);
+      const limiter = env.INGEST_RATE_LIMITER;
+      const maximum = Number(env.INGEST_RECIPIENT_WINDOW_LIMIT);
+      if (limiter === undefined) {
+        const error = new Error("INGEST_RATE_LIMITER is required for email ingest");
+        logger.error("operation-failed", edgeContext, error, {
+          reportType: "unknown",
+          outcome: "unavailable",
+        });
+        throw error;
+      }
+
+      let admission: Awaited<ReturnType<typeof decideSmtpAdmission>>;
+      try {
+        admission = await decideSmtpAdmission({
+          recipient: message.to,
+          maximum,
+          limiter,
+        });
+      } catch (error) {
+        logger.error("operation-failed", edgeContext, error, {
+          reportType: "unknown",
+          outcome: "unavailable",
+        });
+        throw error;
+      }
+      if (admission.disposition === "reject") {
+        logger.info("request-received", edgeContext, {
+          reportType: "unknown",
+          outcome: "rejected",
+          itemCount: admission.attempted,
+        });
+        logger.warn("request-rejected", edgeContext, {
+          reportType: "unknown",
+          outcome: "rejected",
+          itemCount: admission.attempted,
+        });
+        try {
+          await telemetry.record("received", {
+            correlationId: edgeContext.correlationId,
+            reportType: "unknown",
+            stage: "email",
+            outcome: "failed",
+            worker: "ingest",
+          });
+        } catch {
+          // Admission remains fail-closed when telemetry is unavailable.
+        }
+        if (message.setReject === undefined) {
+          throw new Error("Email runtime did not provide setReject()");
+        }
+        message.setReject("recipient admission budget exceeded");
+        return;
+      }
+
       const plannedR2Key = resolvedKeyGenerator({
         reportType: "unknown",
         receivedAt,
@@ -184,7 +242,6 @@ export function createIngestHandler({
               itemCount: 1,
             });
 
-            const recipientIdentity = parseIngestRecipientIdentity(message.to, reportingDomain);
             const ingestMessage: IngestMessage = {
               tenantId: env.DEFAULT_TENANT_ID,
               r2Key: archived.r2Key,
