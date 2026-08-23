@@ -58,10 +58,10 @@ discouraged. See [Security boundaries](architecture/security-boundaries.md).
 
 Pages mark behaviour so a reader never has to guess whether something is live:
 
-- [Implemented]{.status-implemented} — the code path exists, is wired, and is reachable.
-- [Planned]{.status-planned} — designed or specified, with no implementation, or an implementation
+- <span class="status-implemented">Implemented</span> — the code path exists, is wired, and is reachable.
+- <span class="status-planned">Planned</span> — designed or specified, with no implementation, or an implementation
   nothing calls.
-- [Disabled by default]{.status-disabled} — implemented, but off until an operator changes a named
+- <span class="status-disabled">Disabled by default</span> — implemented, but off until an operator changes a named
   configuration key.
 
 Anything a page could not establish from source is called out as unproven, with what was checked.

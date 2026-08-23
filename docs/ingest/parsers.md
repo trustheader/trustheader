@@ -7,7 +7,7 @@ non-fatal deviations real reporters send that the parsers retain rather than rej
 
 ## DMARC aggregate reports
 
-`src/ingest/parse/aggregate.ts`. [Implemented]{.status-implemented}.
+`src/ingest/parse/aggregate.ts`. <span class="status-implemented">Implemented</span>.
 
 **Approach.** The parser is a hand-written, non-validating streaming SAX consumer built on
 `saxes`, deliberately staying off any DOM-oriented XML parser family. The source states the reason
@@ -72,7 +72,7 @@ exercises a non-standard reason type (`arc`).
 
 ## DMARC failure reports
 
-`src/ingest/parse/failure.ts`. [Implemented]{.status-implemented}.
+`src/ingest/parse/failure.ts`. <span class="status-implemented">Implemented</span>.
 
 **Approach.** RFC 9991 failure reports are Abuse Reporting Format (ARF) messages: a
 `multipart/report; report-type=feedback-report` MIME envelope carrying, in order, a human-readable
@@ -128,7 +128,7 @@ added — and its conditionally-required companions is not rejected; it is retai
 
 ## SMTP TLS reports
 
-`src/ingest/parse/tlsrpt.ts`. [Implemented]{.status-implemented}.
+`src/ingest/parse/tlsrpt.ts`. <span class="status-implemented">Implemented</span>.
 
 **Approach.** SMTP TLS reports are JSON, validated field-by-field against the RFC 8460 report shape
 — a hand-written recursive-descent validator over `unknown`, not a schema-validation library. Each

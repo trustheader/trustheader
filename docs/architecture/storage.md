@@ -100,4 +100,4 @@ written to durable storage as a triage record for an operator to act on.
 default `"730"`) and appears in generated environment typings, but nothing under `src/` reads it —
 confirmed with a repository-wide search. It does not currently implement any retention behaviour.
 This is a declared-but-unwired configuration key, not a documented 730-day report-detail retention
-window — [Planned]{.status-planned}.
+window — <span class="status-planned">Planned</span>.

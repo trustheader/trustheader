@@ -11,10 +11,10 @@ the key — a declared key with no reader is a fact worth knowing, not a detail 
 
 | Key | Environments | Default | Purpose | Status |
 | --- | --- | --- | --- | --- |
-| `REPORTING_DOMAIN` | ingest, processor, report_auth_dns, app, public | `<reporting-domain>` | Envelope boundary for inbound mail, generated report addresses, and public TLS-report tenant resolution. | [Implemented]{.status-implemented} |
-| `NOTIFICATION_FROM_ADDRESS` | ingest, processor, app, public | `alerts@<reporting-domain>` | Sender address for outbound notification email. Declared on `ingest` and `public` but only read where outbound email is actually sent (`processor`, `app`). | [Implemented]{.status-implemented} |
-| `DEFAULT_TENANT_ID` | ingest, processor, app, public | `default` | Single-tenant scope constant. `report_auth_dns` does not declare it and instead receives the tenant ID as a static `props` value on its service binding from `app`. | [Implemented]{.status-implemented} |
-| `APPLICATION_BASE_URL` | processor, app | `<app-host>` HTTPS origin | Canonical origin used to build links in notification email and scheduled-export downloads. | [Implemented]{.status-implemented} |
+| `REPORTING_DOMAIN` | ingest, processor, report_auth_dns, app, public | `<reporting-domain>` | Envelope boundary for inbound mail, generated report addresses, and public TLS-report tenant resolution. | <span class="status-implemented">Implemented</span> |
+| `NOTIFICATION_FROM_ADDRESS` | ingest, processor, app, public | `alerts@<reporting-domain>` | Sender address for outbound notification email. Declared on `ingest` and `public` but only read where outbound email is actually sent (`processor`, `app`). | <span class="status-implemented">Implemented</span> |
+| `DEFAULT_TENANT_ID` | ingest, processor, app, public | `default` | Single-tenant scope constant. `report_auth_dns` does not declare it and instead receives the tenant ID as a static `props` value on its service binding from `app`. | <span class="status-implemented">Implemented</span> |
+| `APPLICATION_BASE_URL` | processor, app | `<app-host>` HTTPS origin | Canonical origin used to build links in notification email and scheduled-export downloads. | <span class="status-implemented">Implemented</span> |
 
 ### Ingest limits
 
@@ -22,30 +22,30 @@ See [ingest hardening](../ingest/hostile-input.md) for the hardening rationale b
 
 | Key | Environments | Default | Purpose | Status |
 | --- | --- | --- | --- | --- |
-| `MAX_DECOMPRESSED_BYTES` | ingest, processor, public | `26214400` (25 MiB) | Ceiling on decompressed payload size during hostile-input handling. | [Implemented]{.status-implemented} |
-| `MAX_RAW_REPORT_BYTES` | processor, app, public | `26214400` (25 MiB) | Ceiling on raw import size for HTTPS ingest and manual import. | [Implemented]{.status-implemented} |
-| `INGEST_RECIPIENT_WINDOW_LIMIT` | ingest | `120` | Bound used when validating the inbound envelope-recipient window. | [Implemented]{.status-implemented} |
+| `MAX_DECOMPRESSED_BYTES` | ingest, processor, public | `26214400` (25 MiB) | Ceiling on decompressed payload size during hostile-input handling. | <span class="status-implemented">Implemented</span> |
+| `MAX_RAW_REPORT_BYTES` | processor, app, public | `26214400` (25 MiB) | Ceiling on raw import size for HTTPS ingest and manual import. | <span class="status-implemented">Implemented</span> |
+| `INGEST_RECIPIENT_WINDOW_LIMIT` | ingest | `120` | Bound used when validating the inbound envelope-recipient window. | <span class="status-implemented">Implemented</span> |
 
 ### Retention
 
 | Key | Environments | Default | Purpose | Status |
 | --- | --- | --- | --- | --- |
-| `DETAIL_RETENTION_DAYS` | processor, app | `730` | Declared as the derived aggregate and TLS detail retention window. | [Declared but unread]{.status-planned} — no reference exists anywhere under `src/`. Only `FAILURE_REPORT_RETENTION_DAYS` is read for retention. |
-| `FAILURE_REPORT_RETENTION_DAYS` | processor | `7` | Raw-plus-derived failure-report retention window, clamped to 1–365 days at read time (`src/workers/processor.ts:615-625`). | [Implemented]{.status-implemented} |
+| `DETAIL_RETENTION_DAYS` | processor, app | `730` | Declared as the derived aggregate and TLS detail retention window. | <span class="status-planned">Declared but unread</span> — no reference exists anywhere under `src/`. Only `FAILURE_REPORT_RETENTION_DAYS` is read for retention. |
+| `FAILURE_REPORT_RETENTION_DAYS` | processor | `7` | Raw-plus-derived failure-report retention window, clamped to 1–365 days at read time (`src/workers/processor.ts:615-625`). | <span class="status-implemented">Implemented</span> |
 
 ### Resolvers
 
 | Key | Environments | Default | Purpose | Status |
 | --- | --- | --- | --- | --- |
-| `DNS_RESOLVER_PRIMARY` | processor, app | `https://dns.google/resolve` | Primary DNS-over-HTTPS JSON endpoint for assessment and enrichment lookups. | [Implemented]{.status-implemented} |
-| `DNS_RESOLVER_SECONDARY` | processor, app | `https://cloudflare-dns.com/dns-query` | Secondary resolver endpoint. A Worker cannot subrequest a Cloudflare-owned IP address, so this endpoint is unreachable from the Workers runtime itself and can only serve as a fallback path invoked indirectly. | [Implemented]{.status-implemented} — bound and passed through; its practical reachability is a platform constraint, not a code defect. |
+| `DNS_RESOLVER_PRIMARY` | processor, app | `https://dns.google/resolve` | Primary DNS-over-HTTPS JSON endpoint for assessment and enrichment lookups. | <span class="status-implemented">Implemented</span> |
+| `DNS_RESOLVER_SECONDARY` | processor, app | `https://cloudflare-dns.com/dns-query` | Secondary resolver endpoint. A Worker cannot subrequest a Cloudflare-owned IP address, so this endpoint is unreachable from the Workers runtime itself and can only serve as a fallback path invoked indirectly. | <span class="status-implemented">Implemented</span> — bound and passed through; its practical reachability is a platform constraint, not a code defect. |
 
 ### Feature flags
 
 | Key | Environments | Default | What it gates | Status |
 | --- | --- | --- | --- | --- |
-| `BLOCKLIST_ENABLED` | processor | `false` | Passes `blocklistEnabled` into the assessment orchestrator (`src/coordination/handlers.ts:342`), which gates the blocklist check in `src/assessment/checks/blocklist/assessment.ts`. | [Disabled by default]{.status-disabled} |
-| `LOOKALIKE_ENABLED` | processor | `true` | Gates certificate-transparency lookalike-domain observation (`src/coordination/lookalike.ts:64`). Tracked on by default in this deployment; an operator can set it to a falsy value to turn it off. | [Implemented]{.status-implemented} |
+| `BLOCKLIST_ENABLED` | processor | `false` | Passes `blocklistEnabled` into the assessment orchestrator (`src/coordination/handlers.ts:342`), which gates the blocklist check in `src/assessment/checks/blocklist/assessment.ts`. | <span class="status-disabled">Disabled by default</span> |
+| `LOOKALIKE_ENABLED` | processor | `true` | Gates certificate-transparency lookalike-domain observation (`src/coordination/lookalike.ts:64`). Tracked on by default in this deployment; an operator can set it to a falsy value to turn it off. | <span class="status-implemented">Implemented</span> |
 
 `BLOCKLIST_ENABLED=true` alone is not sufficient. The blocklist check also reads `BLOCKLIST_DQS_KEY`,
 which is not declared anywhere in `wrangler.jsonc`, `worker-configuration.d.ts` or
@@ -56,15 +56,15 @@ check can run meaningfully.
 
 | Key | Environments | Default | Purpose | Status |
 | --- | --- | --- | --- | --- |
-| `LOOKALIKE_MAX_DOMAINS` | processor | `6` | Ceiling on domains considered per cron invocation. | [Implemented]{.status-implemented} |
-| `LOOKALIKE_CT_QUERY_BUDGET` | processor | `16` | Ceiling on certificate-transparency queries per invocation, kept below the community endpoint's free hourly allowance when several domains share one run. | [Implemented]{.status-implemented} |
-| `LOOKALIKE_COMMUNITY_ENDPOINT` | processor | `https://crt.sh/` | Certificate-transparency search endpoint this deployment queries for lookalike-domain observation. Named here because naming it is what makes the integration configurable. | [Implemented]{.status-implemented} |
+| `LOOKALIKE_MAX_DOMAINS` | processor | `6` | Ceiling on domains considered per cron invocation. | <span class="status-implemented">Implemented</span> |
+| `LOOKALIKE_CT_QUERY_BUDGET` | processor | `16` | Ceiling on certificate-transparency queries per invocation, kept below the community endpoint's free hourly allowance when several domains share one run. | <span class="status-implemented">Implemented</span> |
+| `LOOKALIKE_COMMUNITY_ENDPOINT` | processor | `https://crt.sh/` | Certificate-transparency search endpoint this deployment queries for lookalike-domain observation. Named here because naming it is what makes the integration configurable. | <span class="status-implemented">Implemented</span> |
 
 ### Disposition
 
 | Key | Environments | Default | Purpose | Status |
 | --- | --- | --- | --- | --- |
-| `OUT_OF_SCOPE_MAIL_DISPOSITION` | ingest | `forward` | `reject`, `drop` or `forward` for envelope recipients outside `REPORTING_DOMAIN`. An unrecognised value throws at read time (`src/workers/ingest.ts:296`). | [Implemented]{.status-implemented} |
+| `OUT_OF_SCOPE_MAIL_DISPOSITION` | ingest | `forward` | `reject`, `drop` or `forward` for envelope recipients outside `REPORTING_DOMAIN`. An unrecognised value throws at read time (`src/workers/ingest.ts:296`). | <span class="status-implemented">Implemented</span> |
 
 ## Bindings
 
@@ -81,7 +81,7 @@ check can run meaningfully.
 | `ANALYTICS` | Analytics Engine dataset | processor, app | Sampled rollups. |
 | `EMAIL` | Send Email | processor, app | Outbound notification email, restricted to an allowlist of verified destination addresses declared in `wrangler.jsonc`; both the allowlist and quota-free status depend on every entry being a verified Email Routing destination. |
 | `INGEST_RATE_LIMITER` | Rate limiter | ingest | Bounds inbound mail-handling rate (`src/ingest/smtp-admission.ts`). |
-| `APP_RATE_LIMITER` | Rate limiter | app | [Declared but unread]{.status-planned} — bound in `wrangler.jsonc` and present in the generated types, but nothing under `src/` calls `.limit()` on it or otherwise references `env.APP_RATE_LIMITER`. The authenticated API's actual rate limiting goes entirely through the `AUTHENTICATED_API_RATE_LIMITER` Durable Object below. |
+| `APP_RATE_LIMITER` | Rate limiter | app | <span class="status-planned">Declared but unread</span> — bound in `wrangler.jsonc` and present in the generated types, but nothing under `src/` calls `.limit()` on it or otherwise references `env.APP_RATE_LIMITER`. The authenticated API's actual rate limiting goes entirely through the `AUTHENTICATED_API_RATE_LIMITER` Durable Object below. |
 | `TLSRPT_RATE_LIMITER` | Rate limiter | public | Bounds the anonymous TLS-report endpoint's request rate (`src/workers/public.ts:44`). |
 | `REPORT_AUTH_DNS` | Service binding (`WorkerEntrypoint` RPC) | app → report_auth_dns | Cross-Worker call to the DNS-authorisation publisher. `report_auth_dns`'s `fetch` handler is hard-coded to return 404; only a Worker holding this service binding can reach its RPC methods. The binding's static `props` value fixes the tenant ID; a caller cannot select one. |
 | `ASSETS` | Static assets | app | Serves the built client bundle; `run_worker_first: true` routes every request through the Worker first. |

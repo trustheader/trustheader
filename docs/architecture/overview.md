@@ -106,18 +106,18 @@ shared storage, never a request path.
 
 Status drawn from `README.md` and cross-checked against source at documentation time.
 
-- Ingest, hostile-input hardening, report archival, decoding and parsing — [Implemented]{.status-implemented}
-- Tenant-scoped report storage, duplicate suppression, rollups — [Implemented]{.status-implemented}
-- Source enrichment (reverse DNS, forward-confirmed reverse DNS, ASN) — [Implemented]{.status-implemented}
-- Hosted MTA-STS policy responses and the anonymous TLS report endpoint — [Implemented]{.status-implemented}
-- Authenticated report API — [Implemented]{.status-implemented}
+- Ingest, hostile-input hardening, report archival, decoding and parsing — <span class="status-implemented">Implemented</span>
+- Tenant-scoped report storage, duplicate suppression, rollups — <span class="status-implemented">Implemented</span>
+- Source enrichment (reverse DNS, forward-confirmed reverse DNS, ASN) — <span class="status-implemented">Implemented</span>
+- Hosted MTA-STS policy responses and the anonymous TLS report endpoint — <span class="status-implemented">Implemented</span>
+- Authenticated report API — <span class="status-implemented">Implemented</span>
 - Assessment check modules for DMARC, SPF, DKIM, DNSSEC, MX hygiene, MTA-STS, TLS reporting, DANE and
   BIMI exist and retain the `pass`/`fail`/`warn`/`info`/`skipped`/`error` finding contract, but
-  coordinator and application integration are in progress — [Planned]{.status-planned}
-- Authenticated dashboard browser UI beyond a shell — [Planned]{.status-planned}
-- Alert and digest delivery (the `EMAIL` binding is reserved for it) — [Planned]{.status-planned}
+  coordinator and application integration are in progress — <span class="status-planned">Planned</span>
+- Authenticated dashboard browser UI beyond a shell — <span class="status-planned">Planned</span>
+- Alert and digest delivery (the `EMAIL` binding is reserved for it) — <span class="status-planned">Planned</span>
 - External SMTP/STARTTLS/DANE probing — architecturally impossible from this runtime; an optional
   authenticated external-prober seam exists for operators who want that evidence, and dependent
-  checks are `skipped` without one — [Disabled by default]{.status-disabled}
+  checks are `skipped` without one — <span class="status-disabled">Disabled by default</span>
 - Blocklist checking — implemented but gated off until a deployment supplies its own provider key
-  (`BLOCKLIST_ENABLED: "false"` in `wrangler.jsonc`) — [Disabled by default]{.status-disabled}
+  (`BLOCKLIST_ENABLED: "false"` in `wrangler.jsonc`) — <span class="status-disabled">Disabled by default</span>

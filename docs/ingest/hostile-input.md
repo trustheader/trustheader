@@ -12,7 +12,7 @@ byte that reaches a parser in this system has to survive an untrusted sender fir
 
 ## Enforced limits
 
-All limits below are [Implemented]{.status-implemented} unless marked otherwise. "Configuration key"
+All limits below are <span class="status-implemented">Implemented</span> unless marked otherwise. "Configuration key"
 is the `wrangler.jsonc` variable that overrides the default; where none is listed, the code exposes
 no override and every deployment gets the compiled-in default.
 

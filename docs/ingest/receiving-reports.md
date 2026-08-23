@@ -15,7 +15,7 @@ Mail for the reporting domain is delivered by email routing infrastructure to th
 1. **Recipient scoping.** `isRecipientWithinReportingDomain` (`src/ingest/addressing.ts:41`) checks
    the envelope recipient's domain against the `REPORTING_DOMAIN` configuration key, matching the
    domain itself or any subdomain. A malformed recipient or a malformed `REPORTING_DOMAIN` fails
-   closed — [Implemented]{.status-implemented}.
+   closed — <span class="status-implemented">Implemented</span>.
 2. **Out-of-scope disposition.** Mail addressed within the reporting domain's parent hosting but
    outside the matched recipient rule is not rejected outright — the `email()` handler only checks
    whether the recipient is within `REPORTING_DOMAIN` at all; any envelope recipient outside that
@@ -52,7 +52,7 @@ key, whether or not the message is ultimately archived.
 
 The `public` Worker exposes `POST /v1/tls` (`TLSRPT_HTTPS_PATH`, `src/ingest/tlsrpt-http.ts:11`) for
 anonymous SMTP TLS report submission — third-party mail infrastructure posts a report body directly,
-with no mail transport involved. [Implemented]{.status-implemented}.
+with no mail transport involved. <span class="status-implemented">Implemented</span>.
 
 Admission, in order:
 

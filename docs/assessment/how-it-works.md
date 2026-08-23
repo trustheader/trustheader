@@ -154,7 +154,7 @@ rather than leaving a caller to conflate them by convention.
 
 ## The live SMTP prober seam — planned, not wired
 
-[Planned]{.status-planned}
+<span class="status-planned">Planned</span>
 
 `src/assessment/prober.ts` defines a complete request/response contract for a live SMTP port-25
 prober: `SMTP_PROBE_CONTRACT_VERSION`, a fixed HTTP shape (`SMTP_PROBE_HTTP_CONTRACT`), a strict

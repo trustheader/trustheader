@@ -182,7 +182,7 @@ whose mark and domains match the assertion.
 | Check ID | Severity | What it evaluates | Skip condition |
 |---|---|---|---|
 | `hygiene-bulk-sender` | warn | A checklist against bulk-sender mandates published by large mailbox providers. | **Never returns `pass`** — see below. |
-| `hygiene-blocklist` | warn | Observed sender addresses against a reputation-listing provider. | [Disabled by default]{.status-disabled} — see below. Also skips whenever no observed sender addresses are available yet. |
+| `hygiene-blocklist` | warn | Observed sender addresses against a reputation-listing provider. | <span class="status-disabled">Disabled by default</span> — see below. Also skips whenever no observed sender addresses are available yet. |
 
 **`hygiene-bulk-sender` can never return a true pass.** Its status expression is `spf === "fail" ||
 dkim === "fail" || dmarc === "fail" ? "fail" : "skipped"` — there is no third branch
@@ -198,7 +198,7 @@ at hotmail.com, live.com and outlook.com (not Exchange Online business recipient
 no numeric daily-volume threshold at all. Remediate every failed checklist item and verify
 receiver-only evidence — PTR, TLS delivery, and spam rate — through a separate channel.
 
-**`hygiene-blocklist` is [Disabled by default]{.status-disabled}.** It stays off until an operator
+**`hygiene-blocklist` is <span class="status-disabled">Disabled by default</span>.** It stays off until an operator
 sets the `BLOCKLIST_ENABLED` configuration key to `"true"` and supplies a provider key via the
 `BLOCKLIST_DQS_KEY` deployment secret. Until then, every domain reports `skipped` for this check with
 detail explaining the provider is disabled — deliberately, per `wrangler.jsonc`: *"Blocklist checking
