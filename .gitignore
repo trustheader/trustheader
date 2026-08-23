@@ -8,6 +8,8 @@ docs/superpowers/
 # Node
 node_modules/
 dist/
+!vendor/postal-mime/dist/
+!vendor/postal-mime/dist/*.cjs
 build/
 *.tsbuildinfo
 npm-debug.log*
