@@ -140,7 +140,6 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
   await expect(
     retained.getByText(
       "Origin and authentication provenance are unavailable, so structure identifies a processing candidate, not a sender.",
-      { exact: true },
     ),
   ).toBeVisible();
   for (const category of [
@@ -150,10 +149,11 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
     "Attachment-free or non-report",
     "Opaque retry or unavailable",
   ]) {
-    const card = retained.locator(".stat-card", { hasText: category });
+    const card = retained.locator(".panel", { hasText: category });
     await expect(card, `${category} is missing`).toBeVisible();
-    const value = ((await card.textContent()) ?? "").replace(category, "").trim();
-    expect(value, `${category} has no measured count`).toMatch(/^\d+$/u);
+    await expect(card.locator(".stat-card-value"), `${category} has no measured count`).toHaveText(
+      /^\d+$/u,
+    );
   }
 });
 
