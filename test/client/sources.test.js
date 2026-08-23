@@ -30,6 +30,7 @@ describe("source decision client", () => {
     const markup = renderToStaticMarkup(createElement(SourceClassificationGuidance));
 
     expect(markup).toContain('aria-label="Optional source classification"');
+    expect(markup).not.toContain('aria-labelledby="source-classification-guidance-heading"');
     expect(markup).toContain('data-source-workflow="classification-optional"');
     expect(markup).toContain("Classify a source when the decision helps");
     expect(markup).toContain("Every observed source remains in the inventory");

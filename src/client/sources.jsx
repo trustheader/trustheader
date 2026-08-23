@@ -12,7 +12,6 @@ export function SourceInventoryRegion({ children }) {
 export function SourceClassificationGuidance() {
   return (
     <section
-      aria-labelledby="source-classification-guidance-heading"
       aria-label="Optional source classification"
       data-source-workflow="classification-optional"
     >
