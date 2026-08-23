@@ -1,5 +1,12 @@
 import { ReceiptIngestBudget } from "../../ingest/budget";
-import { concatBytes, DecodeError, decodeMessage } from "../../ingest/decode";
+import {
+  concatBytes,
+  DecodeError,
+  decodeMessage,
+  disambiguateReport,
+  type ReportType,
+  unwrapPayload,
+} from "../../ingest/decode";
 import type { IngestMessage } from "../../shared/types";
 import { type IngestMessageProcessor, PermanentQueueFailure } from "../../storage/queue-consumer";
 import { createArchivedReportProcessor } from "../../storage/report-processor";
@@ -82,19 +89,32 @@ export function createTargetReconciliationProcessor(options: {
           "the retained reconciliation archive does not exist",
         );
       }
-      let decoded: Awaited<ReturnType<typeof decodeMessage>>;
+      let reports: readonly {
+        readonly reportType: ReportType;
+        readonly error: object | null;
+      }[];
       try {
         const bytes = await readBoundedArchive(archived.body, options.maxRawBytes);
-        decoded = await decodeMessage(bytes, {
-          maxDecompressedBytes: options.maxDecompressedBytes,
-          ingestBudget: new ReceiptIngestBudget(),
-        });
+        const ingestBudget = new ReceiptIngestBudget();
+        reports = message.r2Key.endsWith(".json")
+          ? await classifyDirectArchive(
+              bytes,
+              message.r2Key,
+              options.maxDecompressedBytes,
+              ingestBudget,
+            )
+          : (
+              await decodeMessage(bytes, {
+                maxDecompressedBytes: options.maxDecompressedBytes,
+                ingestBudget,
+              })
+            ).reports;
       } catch (error: unknown) {
         if (!(error instanceof DecodeError)) throw error;
         await options.recordScreening(message, null, new Date().toISOString());
         throw new PermanentQueueFailure(error.code, error.message);
       }
-      const accepted = decoded.reports.filter((report) => report.error === null);
+      const accepted = reports.filter((report) => report.error === null);
       const targetType = accepted.some((report) => report.reportType === "dmarc-failure")
         ? "dmarc-failure"
         : accepted.some((report) => report.reportType === "tlsrpt")
@@ -107,6 +127,9 @@ export function createTargetReconciliationProcessor(options: {
           "the retained payload is not a TLS or failure-report reconciliation target",
         );
       }
+      const attachmentIndexes = reports.flatMap((report, attachmentIndex) =>
+        report.error === null && report.reportType === targetType ? [attachmentIndex] : [],
+      );
       try {
         await options.productionProcessor.process(message, attempts);
       } catch (error: unknown) {
@@ -115,9 +138,32 @@ export function createTargetReconciliationProcessor(options: {
         }
         throw error;
       }
-      return targetType;
+      return { targetType, attachmentIndexes };
     },
   };
+}
+
+async function classifyDirectArchive(
+  bytes: Uint8Array,
+  r2Key: string,
+  maxDecompressedBytes: number,
+  ingestBudget: ReceiptIngestBudget,
+): Promise<readonly { readonly reportType: ReportType; readonly error: null }[]> {
+  const payloads = await unwrapPayload(bytes, {
+    filename: r2Key.split("/").at(-1) ?? null,
+    maxDecompressedBytes,
+    ingestBudget,
+  });
+  return payloads.map((payload) => {
+    ingestBudget.charge("parsedChildren");
+    return {
+      reportType: disambiguateReport({
+        bytes: payload.bytes,
+        filename: payload.diagnostics.filename,
+      }).reportType,
+      error: null,
+    };
+  });
 }
 
 async function readBoundedArchive(

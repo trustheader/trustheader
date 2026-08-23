@@ -63,10 +63,37 @@ describe("retained production reconciliation target gate", () => {
       maxDecompressedBytes: 1_000_000,
     });
 
-    await expect(processor.process(message, 1)).resolves.toBe("tlsrpt");
+    await expect(processor.process(message, 1)).resolves.toEqual({
+      targetType: "tlsrpt",
+      attachmentIndexes: [0],
+    });
 
     expect(recordScreening).not.toHaveBeenCalled();
     expect(process).toHaveBeenCalledWith(message, 1);
+  });
+
+  it("screens and processes a directly archived TLS JSON payload", async () => {
+    const process = vi.fn(() => Promise.resolve());
+    const recordScreening = vi.fn(() => Promise.resolve());
+    const directMessage = {
+      ...message,
+      r2Key: "raw/unknown/2026-08-23/01TEST.json",
+    };
+    const processor = createTargetReconciliationProcessor({
+      archive: archive(JSON.stringify(tlsReport())),
+      productionProcessor: { process },
+      recordScreening,
+      maxRawBytes: 1_000_000,
+      maxDecompressedBytes: 1_000_000,
+    });
+
+    await expect(processor.process(directMessage, 1)).resolves.toEqual({
+      targetType: "tlsrpt",
+      attachmentIndexes: [0],
+    });
+
+    expect(recordScreening).not.toHaveBeenCalled();
+    expect(process).toHaveBeenCalledWith(directMessage, 1);
   });
 
   it("selects a standards-shaped failure report without persisting its content", async () => {
@@ -80,7 +107,10 @@ describe("retained production reconciliation target gate", () => {
       maxDecompressedBytes: 1_000_000,
     });
 
-    await expect(processor.process(message, 1)).resolves.toBe("dmarc-failure");
+    await expect(processor.process(message, 1)).resolves.toEqual({
+      targetType: "dmarc-failure",
+      attachmentIndexes: [0],
+    });
 
     expect(process).toHaveBeenCalledWith(message, 1);
     expect(recordScreening).not.toHaveBeenCalled();
@@ -142,27 +172,33 @@ describe("retained production reconciliation target gate", () => {
     expect(process).not.toHaveBeenCalled();
   });
 
-  it("retains hostile-input rejection and never reaches production writes", async () => {
-    const process = vi.fn(() => Promise.resolve());
-    const recordScreening = vi.fn(() => Promise.resolve());
-    const processor = createTargetReconciliationProcessor({
-      archive: archive(multipart("application/xml", "<!DOCTYPE feedback><feedback/>")),
-      productionProcessor: { process },
-      recordScreening,
-      maxRawBytes: 1_000_000,
-      maxDecompressedBytes: 1_000_000,
-    });
+  it.each([
+    "<!DOCTYPE feedback><feedback/>",
+    '<!ENTITY expansion SYSTEM "file:///private"><feedback>&expansion;</feedback>',
+  ])(
+    "retains hostile XML declaration rejection and never reaches production writes",
+    async (xml) => {
+      const process = vi.fn(() => Promise.resolve());
+      const recordScreening = vi.fn(() => Promise.resolve());
+      const processor = createTargetReconciliationProcessor({
+        archive: archive(multipart("application/xml", xml)),
+        productionProcessor: { process },
+        recordScreening,
+        maxRawBytes: 1_000_000,
+        maxDecompressedBytes: 1_000_000,
+      });
 
-    let failure: unknown;
-    try {
-      await processor.process(message, 1);
-    } catch (error: unknown) {
-      failure = error;
-    }
-    expect(failure).toBeInstanceOf(PermanentQueueFailure);
-    expect(recordScreening).toHaveBeenCalledWith(message, null, expect.any(String));
-    expect(process).not.toHaveBeenCalled();
-  });
+      let failure: unknown;
+      try {
+        await processor.process(message, 1);
+      } catch (error: unknown) {
+        failure = error;
+      }
+      expect(failure).toBeInstanceOf(PermanentQueueFailure);
+      expect(recordScreening).toHaveBeenCalledWith(message, null, expect.any(String));
+      expect(process).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function archive(content: string): R2Bucket {
@@ -191,32 +227,32 @@ function multipart(contentType: string, content: string, reportType?: string): s
 }
 
 function tlsMultipart(): string {
-  return multipart(
-    "application/tlsrpt+json",
-    JSON.stringify({
-      "organization-name": "Synthetic",
-      "date-range": {
-        "start-datetime": "2026-08-22T00:00:00Z",
-        "end-datetime": "2026-08-23T00:00:00Z",
-      },
-      "contact-info": "postmaster@example.invalid",
-      "report-id": "synthetic",
-      policies: [
-        {
-          policy: {
-            "policy-type": "sts",
-            "policy-string": ["version: STSv1", "mode: testing"],
-            "policy-domain": "example.invalid",
-          },
-          summary: {
-            "total-successful-session-count": 1,
-            "total-failure-session-count": 0,
-          },
+  return multipart("application/tlsrpt+json", JSON.stringify(tlsReport()), "tlsrpt");
+}
+
+function tlsReport(): Record<string, unknown> {
+  return {
+    "organization-name": "Synthetic",
+    "date-range": {
+      "start-datetime": "2026-08-22T00:00:00Z",
+      "end-datetime": "2026-08-23T00:00:00Z",
+    },
+    "contact-info": "postmaster@example.invalid",
+    "report-id": "synthetic",
+    policies: [
+      {
+        policy: {
+          "policy-type": "sts",
+          "policy-string": ["version: STSv1", "mode: testing"],
+          "policy-domain": "example.invalid",
         },
-      ],
-    }),
-    "tlsrpt",
-  );
+        summary: {
+          "total-successful-session-count": 1,
+          "total-failure-session-count": 0,
+        },
+      },
+    ],
+  };
 }
 
 function failureMultipart(): string {

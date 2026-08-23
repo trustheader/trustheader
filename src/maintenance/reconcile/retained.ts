@@ -34,9 +34,6 @@ export interface ReconciliationOwnershipResolver {
   resolveOwnedUnresolved(
     candidate: ReconciliationCandidate,
   ): Promise<ResolvedReconciliationReference | null>;
-
-  /** Re-read the tenant-owned classification after processing; never infer success from return. */
-  isStillUnresolved(candidate: ReconciliationCandidate): Promise<boolean>;
 }
 
 export interface ReconciliationReceiptStore {
@@ -56,8 +53,13 @@ export interface ReconciliationReceiptStore {
 
 export type ReconciliationTargetType = "dmarc-failure" | "tlsrpt";
 
+export interface ReconciliationTarget {
+  readonly targetType: ReconciliationTargetType;
+  readonly attachmentIndexes: readonly number[];
+}
+
 export interface ReconciliationProcessor {
-  process(message: IngestMessage, attempts: number): Promise<ReconciliationTargetType>;
+  process(message: IngestMessage, attempts: number): Promise<ReconciliationTarget>;
 }
 
 export interface ReconciliationScreeningStore {
@@ -65,7 +67,7 @@ export interface ReconciliationScreeningStore {
   recordResolved(
     candidate: ReconciliationCandidate,
     message: IngestMessage,
-    targetType: ReconciliationTargetType,
+    target: ReconciliationTarget,
     screenedAt: string,
   ): Promise<void>;
 }
@@ -138,10 +140,10 @@ export async function reconcileRetainedBatch(
       continue;
     }
 
-    let targetType: ReconciliationTargetType | null = null;
+    let target: ReconciliationTarget | null = null;
     let outcome: "resolved" | "rejected" | "unresolved" | "failed" = "resolved";
     try {
-      targetType = await dependencies.processor.process(message, 1);
+      target = await dependencies.processor.process(message, 1);
     } catch (error: unknown) {
       outcome = error instanceof PermanentQueueFailure ? "rejected" : "failed";
     }
@@ -150,18 +152,9 @@ export async function reconcileRetainedBatch(
     } catch {
       outcome = "failed";
     }
-    if (outcome === "resolved") {
+    if (outcome === "resolved" && target !== null) {
       try {
-        outcome = (await dependencies.ownership.isStillUnresolved(candidate))
-          ? "unresolved"
-          : "resolved";
-      } catch {
-        outcome = "failed";
-      }
-    }
-    if (outcome === "resolved" && targetType !== null) {
-      try {
-        await dependencies.screening.recordResolved(candidate, message, targetType, observedAt);
+        await dependencies.screening.recordResolved(candidate, message, target, observedAt);
       } catch {
         outcome = "failed";
       }

@@ -83,19 +83,6 @@ export function createD1RetainedReconciliationStore(
       if (result.meta.changes < 1) return null;
       return { message, provenance: null };
     },
-
-    async isStillUnresolved(candidate): Promise<boolean> {
-      const row = await database
-        .prepare(
-          `SELECT 1 AS present
-           FROM ingest_triage
-           WHERE tenant_id = ? AND id = ?
-             AND reprocess_status != 'resolved' AND resolved_at IS NULL`,
-        )
-        .bind(requiredTenant(candidate.tenantId), requiredId(candidate.triageId))
-        .first<{ readonly present: number }>();
-      return row !== null;
-    },
   };
 
   const receipts: ReconciliationReceiptStore = {
@@ -146,25 +133,70 @@ export function createD1RetainedReconciliationStore(
   };
 
   const screening: ReconciliationScreeningStore = {
-    async recordResolved(candidate, message, targetType, screenedAt) {
+    async recordResolved(candidate, message, target, screenedAt) {
+      const attachmentIndexes = requiredAttachmentIndexes(target.attachmentIndexes);
+      const targetIndexValues = attachmentIndexes.map(() => "(?)").join(", ");
+      const tenantId = requiredTenant(candidate.tenantId);
+      const r2Key = requiredKey(message.r2Key);
       const result = await database
         .prepare(
-          `UPDATE ingest_triage
+          `WITH target_index (attachment_index) AS (VALUES ${targetIndexValues}),
+             owned_candidate AS (
+               SELECT 1
+               FROM ingest_triage
+               WHERE tenant_id = ? AND id = ? AND r2_key = ?
+                 AND kind = 'unknown'
+                 AND error_code = 'unclassified-payload'
+                 AND reconciliation_screened_at IS NULL
+             ),
+             owned_target AS (
+               SELECT 1
+               FROM ingest_triage
+               WHERE tenant_id = ? AND r2_key = ?
+                 AND kind = 'unknown'
+                 AND error_code = 'unclassified-payload'
+                 AND attachment_index IN (SELECT attachment_index FROM target_index)
+             )
+           UPDATE ingest_triage
            SET reconciliation_screened_at = COALESCE(reconciliation_screened_at, ?),
-               reconciliation_target_type = COALESCE(reconciliation_target_type, ?)
-           WHERE tenant_id = ? AND id = ? AND r2_key = ?
-             AND reprocess_status = 'resolved' AND resolved_at IS NOT NULL`,
+               reconciliation_target_type = CASE
+                 WHEN attachment_index IN (SELECT attachment_index FROM target_index)
+                 THEN COALESCE(reconciliation_target_type, ?)
+                 ELSE reconciliation_target_type
+               END,
+               reprocess_status = CASE
+                 WHEN attachment_index IN (SELECT attachment_index FROM target_index)
+                 THEN 'resolved'
+                 ELSE reprocess_status
+               END,
+               resolved_at = CASE
+                 WHEN attachment_index IN (SELECT attachment_index FROM target_index)
+                 THEN COALESCE(resolved_at, ?)
+                 ELSE resolved_at
+               END
+           WHERE tenant_id = ? AND r2_key = ?
+             AND kind = 'unknown'
+             AND error_code = 'unclassified-payload'
+             AND reconciliation_screened_at IS NULL
+             AND EXISTS (SELECT 1 FROM owned_candidate)
+             AND EXISTS (SELECT 1 FROM owned_target)`,
         )
         .bind(
-          requiredTimestamp(screenedAt),
-          targetType,
-          requiredTenant(candidate.tenantId),
+          ...attachmentIndexes,
+          tenantId,
           requiredId(candidate.triageId),
-          requiredKey(message.r2Key),
+          r2Key,
+          tenantId,
+          r2Key,
+          requiredTimestamp(screenedAt),
+          requiredTargetType(target.targetType),
+          requiredTimestamp(screenedAt),
+          tenantId,
+          r2Key,
         )
         .run();
-      if (result.meta.changes !== 1) {
-        throw new Error("resolved reconciliation screening did not update its owned candidate");
+      if (result.meta.changes < 1) {
+        throw new Error("resolved reconciliation screening did not update its owned payload");
       }
     },
   };
@@ -293,6 +325,21 @@ function requiredId(value: number): number {
 function requiredLimit(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > 100) {
     throw new Error("reconciliation limit must be from 1 to 100");
+  }
+  return value;
+}
+
+function requiredAttachmentIndexes(values: readonly number[]): readonly number[] {
+  const unique = [...new Set(values)];
+  if (unique.length === 0 || unique.some((value) => !Number.isSafeInteger(value) || value < 0)) {
+    throw new Error("reconciliation target attachment indexes are invalid");
+  }
+  return unique;
+}
+
+function requiredTargetType(value: string): "dmarc-failure" | "tlsrpt" {
+  if (value !== "dmarc-failure" && value !== "tlsrpt") {
+    throw new Error("reconciliation target type is invalid");
   }
   return value;
 }

@@ -117,7 +117,7 @@ describe("applied D1 retained reconciliation store", () => {
     expect(reference?.message.r2Key).toBe(TLS_R2_KEY);
   });
 
-  it("keeps provenance unavailable and leaves an unresolved sibling eligible after resolved screening", async () => {
+  it("resolves target rows, screens non-target siblings, and preserves unavailable provenance", async () => {
     seedTriage(sqlite, 11, "tenant-a", 0, "first-local", "first-message");
     seedTriage(sqlite, 12, "tenant-a", 1, "second-local", "second-message");
     const store = createD1RetainedReconciliationStore(d1Database(sqlite));
@@ -127,13 +127,12 @@ describe("applied D1 retained reconciliation store", () => {
     if (reference === null) return;
 
     await store.receipts.upsertPreservingFirst(reference.message, "unavailable", SCREENED_AT);
-    sqlite
-      .prepare(
-        "UPDATE ingest_triage SET reprocess_status = 'resolved', resolved_at = ? WHERE id = 11",
-      )
-      .run(SCREENED_AT);
-    expect(await store.ownership.isStillUnresolved(candidate)).toBe(false);
-    await store.screening.recordResolved(candidate, reference.message, "tlsrpt", SCREENED_AT);
+    await store.screening.recordResolved(
+      candidate,
+      reference.message,
+      { targetType: "tlsrpt", attachmentIndexes: [1] },
+      SCREENED_AT,
+    );
 
     expect(
       sqlite
@@ -145,19 +144,28 @@ describe("applied D1 retained reconciliation store", () => {
     expect(
       sqlite
         .prepare(
-          `SELECT id, reconciliation_screened_at, reconciliation_target_type
+          `SELECT id, reprocess_status, resolved_at,
+             reconciliation_screened_at, reconciliation_target_type
            FROM ingest_triage WHERE tenant_id = 'tenant-a' ORDER BY id`,
         )
         .all(),
     ).toEqual([
       {
         id: 11,
+        reprocess_status: "pending",
+        resolved_at: null,
+        reconciliation_screened_at: SCREENED_AT,
+        reconciliation_target_type: null,
+      },
+      {
+        id: 12,
+        reprocess_status: "resolved",
+        resolved_at: SCREENED_AT,
         reconciliation_screened_at: SCREENED_AT,
         reconciliation_target_type: "tlsrpt",
       },
-      { id: 12, reconciliation_screened_at: null, reconciliation_target_type: null },
     ]);
-    expect(await store.listCandidates(100)).toContainEqual({ tenantId: "tenant-a", triageId: 12 });
+    expect(await store.listCandidates(100)).toEqual([]);
   });
 
   it("makes a non-target or permanent rejection terminal", async () => {
@@ -196,8 +204,9 @@ describe("applied D1 retained reconciliation store", () => {
     expect(await store.listCandidates(100)).toContainEqual(candidate);
   });
 
-  it("keeps a successful processor result eligible while its classification remains unresolved", async () => {
+  it("treats a successfully classified owned payload as resolved without selecting a sibling again", async () => {
     seedTriage(sqlite, 11, "tenant-a", 0, "first-local", "first-message");
+    seedTriage(sqlite, 12, "tenant-a", 1, "second-local", "second-message");
     const store = createD1RetainedReconciliationStore(d1Database(sqlite));
     const candidate = { tenantId: "tenant-a", triageId: 11 } as const;
 
@@ -207,17 +216,20 @@ describe("applied D1 retained reconciliation store", () => {
         ownership: store.ownership,
         receipts: store.receipts,
         screening: store.screening,
-        processor: { process: () => Promise.resolve("tlsrpt") },
+        processor: {
+          process: () => Promise.resolve({ targetType: "tlsrpt" as const, attachmentIndexes: [1] }),
+        },
         now: () => new Date(SCREENED_AT),
       },
       { maxItems: 1 },
     );
 
-    expect(summary.unresolved).toBe(1);
-    expect(await store.listCandidates(100)).toContainEqual(candidate);
+    expect(summary.resolved).toBe(1);
+    expect(summary.unresolved).toBe(0);
+    expect(await store.listCandidates(100)).toEqual([]);
   });
 
-  it("fails closed when resolved screening cannot update the exact owned resolved row", async () => {
+  it("fails closed when resolved screening cannot identify an owned target row", async () => {
     seedTriage(sqlite, 11, "tenant-a", 0, "first-local", "first-message");
     const store = createD1RetainedReconciliationStore(d1Database(sqlite));
     const candidate = { tenantId: "tenant-a", triageId: 11 } as const;
@@ -226,8 +238,13 @@ describe("applied D1 retained reconciliation store", () => {
     if (reference === null) return;
 
     await expect(
-      store.screening.recordResolved(candidate, reference.message, "tlsrpt", SCREENED_AT),
-    ).rejects.toThrow("did not update its owned candidate");
+      store.screening.recordResolved(
+        candidate,
+        reference.message,
+        { targetType: "tlsrpt", attachmentIndexes: [1] },
+        SCREENED_AT,
+      ),
+    ).rejects.toThrow("did not update its owned payload");
     expect(
       sqlite
         .prepare(

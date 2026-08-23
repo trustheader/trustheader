@@ -30,15 +30,14 @@ describe("retained report reconciliation", () => {
       process(message) {
         calls.push("load-and-parse");
         expect(message.tenantId).toBe("tenant-a");
-        return Promise.resolve("dmarc-failure" as const);
+        return Promise.resolve({
+          targetType: "dmarc-failure" as const,
+          attachmentIndexes: [1],
+        });
       },
       parsed() {
         calls.push("mark-parsed-if-stored");
         return Promise.resolve();
-      },
-      unresolved() {
-        calls.push("confirm-resolved");
-        return Promise.resolve(false);
       },
       screen() {
         calls.push("record-resolved-screening");
@@ -53,7 +52,6 @@ describe("retained report reconciliation", () => {
       "upsert-receipt",
       "load-and-parse",
       "mark-parsed-if-stored",
-      "confirm-resolved",
       "record-resolved-screening",
     ]);
     expect(summary).toEqual({
@@ -124,14 +122,14 @@ describe("retained report reconciliation", () => {
     );
   });
 
-  it("does not call a successful processor return a resolved classification", async () => {
-    const dependencies = harness({ unresolved: () => Promise.resolve(true) });
+  it("fails closed when the owned payload cannot be marked resolved and screened", async () => {
+    const dependencies = harness({ screen: () => Promise.reject(new Error("D1 unavailable")) });
 
     const summary = await reconcileRetainedBatch([candidate], dependencies, { maxItems: 1 });
 
     expect(summary.resolved).toBe(0);
-    expect(summary.unresolved).toBe(1);
-    expect(dependencies.screening.recordResolved).not.toHaveBeenCalled();
+    expect(summary.failed).toBe(1);
+    expect(dependencies.screening.recordResolved).toHaveBeenCalledOnce();
   });
 
   it("is bounded and continues after an unexpected item failure", async () => {
@@ -149,7 +147,7 @@ describe("retained report reconciliation", () => {
         processed += 1;
         return processed === 1
           ? Promise.reject(new Error("dependency unavailable"))
-          : Promise.resolve("tlsrpt" as const);
+          : Promise.resolve({ targetType: "tlsrpt" as const, attachmentIndexes: [0] });
       },
     });
 
@@ -204,7 +202,6 @@ describe("retained report reconciliation", () => {
 function harness(
   overrides: {
     resolve?: ReconciliationDependencies["ownership"]["resolveOwnedUnresolved"];
-    unresolved?: ReconciliationDependencies["ownership"]["isStillUnresolved"];
     upsert?: ReconciliationDependencies["receipts"]["upsertPreservingFirst"];
     parsed?: ReconciliationDependencies["receipts"]["markParsedIfStoredPreservingFirst"];
     process?: ReconciliationDependencies["processor"]["process"];
@@ -214,14 +211,16 @@ function harness(
   return {
     ownership: {
       resolveOwnedUnresolved: vi.fn(overrides.resolve ?? (() => Promise.resolve(reference()))),
-      isStillUnresolved: vi.fn(overrides.unresolved ?? (() => Promise.resolve(false))),
     },
     receipts: {
       upsertPreservingFirst: vi.fn(overrides.upsert ?? (() => Promise.resolve())),
       markParsedIfStoredPreservingFirst: vi.fn(overrides.parsed ?? (() => Promise.resolve())),
     },
     processor: {
-      process: vi.fn(overrides.process ?? (() => Promise.resolve("tlsrpt" as const))),
+      process: vi.fn(
+        overrides.process ??
+          (() => Promise.resolve({ targetType: "tlsrpt" as const, attachmentIndexes: [0] })),
+      ),
     },
     screening: {
       recordResolved: vi.fn(overrides.screen ?? (() => Promise.resolve())),
