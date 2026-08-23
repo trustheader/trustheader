@@ -274,8 +274,8 @@ function requiredTenant(value: string): string {
 
 function requiredKey(value: string): string {
   const key = value.trim();
-  if (!/^raw\/unknown\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._-]+\.eml$/u.test(key)) {
-    throw new Error("reconciliation archive key is outside raw unknown email");
+  if (!/^raw\/unknown\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._-]+\.(?:eml|json)$/u.test(key)) {
+    throw new Error("reconciliation archive key is outside retained raw unknown payloads");
   }
   return key;
 }

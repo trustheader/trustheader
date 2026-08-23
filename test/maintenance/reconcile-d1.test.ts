@@ -5,6 +5,7 @@ import { createD1RetainedReconciliationStore } from "../../src/maintenance/recon
 import { reconcileRetainedBatch } from "../../src/maintenance/reconcile/retained";
 
 const R2_KEY = "raw/unknown/2026-08-23/01SYNTHETIC.eml";
+const TLS_R2_KEY = "raw/unknown/2026-08-23/01SYNTHETIC.json";
 const RECEIVED_AT = "2026-08-23T00:00:00.000Z";
 const SCREENED_AT = "2026-08-23T01:00:00.000Z";
 
@@ -102,6 +103,18 @@ describe("applied D1 retained reconciliation store", () => {
       envelope_to: "foreign-local@receiver.example",
       message_id: "<foreign-message@private.example>",
     });
+  });
+
+  it("accepts a tenant-owned retained TLS JSON key before shared archive access", async () => {
+    seedTriage(sqlite, 11, "tenant-a", 0, "first-local", "first-message", TLS_R2_KEY);
+    const store = createD1RetainedReconciliationStore(d1Database(sqlite));
+
+    const reference = await store.ownership.resolveOwnedUnresolved({
+      tenantId: "tenant-a",
+      triageId: 11,
+    });
+
+    expect(reference?.message.r2Key).toBe(TLS_R2_KEY);
   });
 
   it("keeps provenance unavailable and leaves an unresolved sibling eligible after resolved screening", async () => {
@@ -233,6 +246,7 @@ function seedTriage(
   attachmentIndex: number,
   localPart: string,
   messageMarker: string,
+  r2Key = R2_KEY,
 ): void {
   sqlite
     .prepare(
@@ -246,7 +260,7 @@ function seedTriage(
     .run(
       id,
       tenantId,
-      R2_KEY,
+      r2Key,
       attachmentIndex,
       `${localPart}@sender.example`,
       `${localPart}@receiver.example`,
