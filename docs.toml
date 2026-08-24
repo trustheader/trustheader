@@ -66,6 +66,16 @@ Alerting = [
 ]
 
 [[site.nav]]
+"Operator workflows" = [
+    { "Bulk data export" = "operators/bulk-data-export.md" },
+    { "Assessment runs" = "operators/assessment-runs.md" },
+    { "Failure report review" = "operators/failure-report-review.md" },
+    { "Report receipt evidence" = "operators/report-receipt-evidence.md" },
+    { "Domain report triage" = "operators/domain-report-triage.md" },
+    { "Scheduled exports" = "operators/scheduled-exports.md" },
+]
+
+[[site.nav]]
 API = [
     { "Application API" = "api/README.md" },
     { "Data export" = "api/data-export.md" },
