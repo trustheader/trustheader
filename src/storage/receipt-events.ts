@@ -69,7 +69,20 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
     },
     async deleteBefore(cutoff) {
       const result = await database
-        .prepare("DELETE FROM ingest_receipt_event WHERE received_at < ?")
+        .prepare(
+          `DELETE FROM ingest_receipt_event AS receipt
+           WHERE receipt.received_at < ?
+             AND NOT EXISTS (
+               SELECT 1
+               FROM ingest_triage AS triage
+               WHERE triage.tenant_id = receipt.tenant_id
+                 AND triage.r2_key = receipt.r2_key
+                 AND (
+                   triage.kind IN ('unknown', 'malformed')
+                   OR (triage.kind = 'duplicate' AND triage.error_code = 'duplicate-report')
+                 )
+             )`,
+        )
         .bind(requiredTimestamp(cutoff, "receipt retention cutoff"))
         .run();
       return result.meta.changes;

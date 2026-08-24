@@ -102,6 +102,50 @@ describe("receipt event storage", () => {
         .first(),
     ).toEqual({ count: 1, oldest: "2026-01-01T00:00:00.000Z" });
   });
+
+  it("leaves expired non-report lifecycles for the bounded archive retention pass", async () => {
+    const tenantId = "tenant-resolved-archive-retention";
+    await database()
+      .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+      .bind(tenantId, "Resolved archive tenant", "2025-12-31T00:00:00.000Z")
+      .run();
+    const message = ingestMessage(
+      tenantId,
+      "raw/unknown/2026-01-01/non-report.eml",
+      "2026-01-01T00:00:00.000Z",
+    );
+    const store = createD1ReceiptEventDatabase(database());
+    await store.recordReceived(message);
+    await database()
+      .prepare(
+        `INSERT INTO ingest_triage (
+          tenant_id, r2_key, kind, report_type_hint, detected_report_type,
+          attachment_index, envelope_from, envelope_to, received_at, raw_size,
+          sha256, error_code, error_detail, attempt_count, reprocess_status,
+          first_seen_at, last_seen_at
+        ) VALUES (?, ?, 'unknown', 'unknown', 'unknown', 0, ?, ?, ?, 1,
+          'synthetic-digest', 'unclassified-payload', 'synthetic non-report', 1,
+          'pending', ?, ?)`,
+      )
+      .bind(
+        tenantId,
+        message.r2Key,
+        message.envelopeFrom,
+        message.envelopeTo,
+        message.receivedAt,
+        message.receivedAt,
+        message.receivedAt,
+      )
+      .run();
+
+    await store.deleteBefore("2026-04-01T00:00:00.000Z");
+    expect(
+      await database()
+        .prepare("SELECT COUNT(*) AS count FROM ingest_receipt_event WHERE tenant_id = ?")
+        .bind(tenantId)
+        .first(),
+    ).toEqual({ count: 1 });
+  });
 });
 
 function ingestMessage(

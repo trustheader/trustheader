@@ -7,6 +7,7 @@ import process from "node:process";
 
 import ts from "typescript";
 
+import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
 import { validateUnusedDeclarations } from "./unused-declarations.mjs";
@@ -379,6 +380,11 @@ async function main() {
   const failures = [];
 
   failures.push(...(await validateDatasetLicences(root)));
+  try {
+    failures.push(...(await validateAlertUids(root)));
+  } catch (error) {
+    failures.push(`Alert UID policy: ${error.message}`);
+  }
   try {
     failures.push(...(await validateApiRouteAccounting(root)).failures);
   } catch (error) {

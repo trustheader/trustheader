@@ -27,12 +27,22 @@ function createFixture(options = {}) {
   mkdirSync(path.join(root, "src/shared"), { recursive: true });
   mkdirSync(path.join(root, "src/api"), { recursive: true });
   mkdirSync(path.join(root, "src/client"), { recursive: true });
+  mkdirSync(path.join(root, "src/observability"), { recursive: true });
   mkdirSync(path.join(root, "migrations"), { recursive: true });
   writeFileSync(
     path.join(root, "src/shared/resolver.ts"),
     options.resolverSource ?? "export {};\n",
   );
   writeFileSync(path.join(root, "src/example.ts"), options.source ?? "export {};\n");
+  writeFileSync(
+    path.join(root, "src/observability/alerts.ts"),
+    `export const NO_REPORT_ALERT_TEMPLATE = { uid: "dmarc-ingest-no-report" };
+     export const STATIC_ALERT = { uid: "dmarc-ingest-fixture" };\n`,
+  );
+  writeFileSync(
+    path.join(root, "src/observability/telemetry.ts"),
+    "const SUBJECT_KEY_PATTERN = /^[0-9a-f]{16}$/u;\n",
+  );
   writeFileSync(
     path.join(root, "src/api/routes.ts"),
     options.routeSource ??
@@ -57,6 +67,8 @@ function createFixture(options = {}) {
 import "./shared/resolver";
 import "./api/routes";
 import "./client/example.jsx";
+import "./observability/alerts";
+import "./observability/telemetry";
 `,
   );
   writeFileSync(

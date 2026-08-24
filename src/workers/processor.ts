@@ -69,6 +69,10 @@ import {
   createD1ReceiptEventDatabase,
   RECEIPT_EVENT_RETENTION_DAYS,
 } from "../storage/receipt-events";
+import {
+  createD1ResolvedArchiveRetentionDatabase,
+  maintainResolvedNonReportArchives,
+} from "../storage/resolved-archive-retention";
 import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
 import {
   drainPendingAuthenticityReplays,
@@ -286,6 +290,34 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: "error",
             event: "report-detail-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
+        const result = await maintainResolvedNonReportArchives({
+          database: createD1ResolvedArchiveRetentionDatabase(env.DB),
+          archive: env.ARCHIVE,
+          now: new Date(),
+        });
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "resolved-non-report-retention-completed",
+            worker: "processor",
+            rawDeleted: result.rawDeleted,
+            lifecycleDeleted: result.lifecycleDeleted,
+            disposition: result.decision.disposition,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "resolved-non-report-retention-failed",
             worker: "processor",
           }),
         );
