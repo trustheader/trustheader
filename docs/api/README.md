@@ -42,8 +42,8 @@ and the artifact.
 |---|---|
 | Overview | `/api/v1/overview` — the dashboard landing summary. |
 | Domains | `/api/v1/domains` and `/api/v1/domains/:domain` — monitored-domain CRUD, verification, and the delegation-exit bundle. |
-| Reports | `/api/v1/reports`, its detail, raw and evidence sub-routes, object metadata, and the authenticity-override toggle. |
-| Failure reports | `/api/v1/failure-reports` listing and per-report deletion. |
+| Reports | `/api/v1/reports`, its detail, raw and evidence sub-routes, and the authenticity-override toggle. |
+| Failure reports | `/api/v1/failure-reports` tenant-scoped listing/detail and per-report complete raw-plus-derived deletion; domain purge is separately bounded. |
 | Report import | `/api/v1/reports/import` and `/api/v1/reports/reprocess`. |
 | Assessments | `/api/v1/assessments` list and trigger, and `/api/v1/assessments/:runId` detail. |
 | Export | `/api/v1/export` — the streamed bulk data-exit route (see below). |
@@ -55,6 +55,16 @@ and the artifact.
 | Alerts | `/api/v1/alerts/rules`, `/channels`, `/history`, `/digests` and `/template-trigger`. |
 | Rollout | `/api/v1/rollout` — enforcement rollout state. |
 | Diagnostics | `/api/v1/diagnostics`. |
+
+The Reports interface uses the collection route to state whether another archive-index page exists,
+and loads the canonical detail together with receipt evidence when an operator chooses **Review
+receipt evidence**. That view deliberately omits the archive object key, envelope sender and
+provenance event ID. The former object-metadata route was removed: it answered a completed one-time
+acceptance question and had no continuing operator decision.
+
+Failure-report domain deletion is bodyless and limited to 16 reports per request. The interface
+requires a separate confirmation, applies only the exact selected policy domain, and tells the
+operator when another bounded request is required.
 
 ## Error vocabulary
 

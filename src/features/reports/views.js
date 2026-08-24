@@ -1,4 +1,4 @@
-import { createElement as h, Fragment } from "react";
+import { Fragment, createElement as h } from "react";
 
 export function SourceVolumeView({ projection }) {
   return h(
@@ -279,6 +279,8 @@ export function ReportBrowserView({
   reports,
   triageItems,
   onReprocess,
+  onReviewEvidence,
+  reviewingEvidenceReportId = null,
   onAuthenticityOverride,
   authenticityOverrideResults = {},
   reprocessingReportId = null,
@@ -332,6 +334,8 @@ export function ReportBrowserView({
                 onReprocess,
                 reprocessingReportId,
                 reprocessResults,
+                onReviewEvidence,
+                reviewingEvidenceReportId,
                 onAuthenticityOverride,
                 authenticityOverrideResults,
               ),
@@ -360,6 +364,8 @@ function reportTable(
   onReprocess,
   reprocessingReportId,
   reprocessResults,
+  onReviewEvidence,
+  reviewingEvidenceReportId,
   onAuthenticityOverride,
   authenticityOverrideResults,
 ) {
@@ -452,6 +458,18 @@ function reportTable(
                     reprocessingReportId === report.id
                       ? "Queueing reprocess…"
                       : "Reprocess archived report",
+                  )
+                : null,
+              typeof onReviewEvidence === "function"
+                ? h(
+                    "button",
+                    {
+                      type: "button",
+                      "aria-controls": "report-evidence-detail",
+                      "aria-expanded": reviewingEvidenceReportId === report.id,
+                      onClick: (event) => onReviewEvidence(report, event.currentTarget),
+                    },
+                    "Review receipt evidence",
                   )
                 : null,
               reprocessResultView(reprocessResults[report.id]),

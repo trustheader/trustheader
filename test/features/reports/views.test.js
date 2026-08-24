@@ -1,18 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-
-import {
-  AlignmentBreakdownView,
-  FailureReportsView,
-  ReportImportView,
-  ReportBrowserView,
-  SourceVolumeView,
-} from "../../../src/features/reports/views.js";
 import {
   buildAlignmentBreakdown,
   projectFailureReport,
 } from "../../../src/features/reports/projections.ts";
+import {
+  AlignmentBreakdownView,
+  FailureReportsView,
+  ReportBrowserView,
+  ReportImportView,
+  SourceVolumeView,
+} from "../../../src/features/reports/views.js";
 
 describe("reports feature views", () => {
   it("labels accepted uploads as queued for parsing and keeps outcomes per file", () => {
@@ -241,6 +240,52 @@ describe("reports feature views", () => {
     expect(markup).toContain("Ingested reports, newest first");
     expect(markup).toContain('aria-label="Payloads needing triage"');
     expect(markup).toContain("Unknown format");
+  });
+
+  it("mounts receipt evidence review beside each report archive action", () => {
+    const onReviewEvidence = vi.fn();
+    const properties = {
+      filters: {},
+      reports: [
+        {
+          id: 12,
+          reportType: "dmarc-aggregate",
+          policyDomain: "example.invalid",
+          reporterName: "Example receiver",
+          periodStart: 1_787_011_200,
+          periodEnd: 1_787_097_600,
+          receivedAt: "2026-08-18T00:00:00.000Z",
+          recordCount: 2,
+          warnings: { state: "none", items: [] },
+          authenticity: {
+            state: "unknown",
+            label: "Not recorded",
+            detail: "No persisted authenticity result is available.",
+          },
+          archive: {
+            state: "unavailable",
+            objectKey: null,
+            downloadHref: null,
+            detail: "No authenticated download route is mounted.",
+          },
+        },
+      ],
+      triageItems: [],
+      onReviewEvidence,
+      reviewingEvidenceReportId: 12,
+    };
+    const markup = renderToStaticMarkup(createElement(ReportBrowserView, properties));
+    const button = findElement(
+      ReportBrowserView(properties),
+      (element) =>
+        element.type === "button" && element.props.children === "Review receipt evidence",
+    );
+
+    button.props.onClick({ currentTarget: "trigger" });
+    expect(markup).toContain("Review receipt evidence");
+    expect(markup).toContain('aria-controls="report-evidence-detail"');
+    expect(markup).toContain('aria-expanded="true"');
+    expect(onReviewEvidence).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }), "trigger");
   });
 
   it("shows ordered authenticity reasons, override controls, replay states, and the append-only limitation", () => {

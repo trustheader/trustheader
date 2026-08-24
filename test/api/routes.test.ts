@@ -59,7 +59,6 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/reports/:reportId" },
       { method: "GET", path: "/api/v1/reports/:reportId/raw" },
       { method: "GET", path: "/api/v1/reports/:reportId/evidence" },
-      { method: "GET", path: "/api/v1/reports/:reportId/object-metadata" },
       {
         method: "PUT",
         path: "/api/v1/reports/:reportId/authenticity-override",
@@ -176,44 +175,6 @@ describe("API v1 routing and authentication", () => {
     );
     expect(findReportEvidence).toHaveBeenCalledWith("tenant-a", 12);
     expect(queue.send).not.toHaveBeenCalled();
-  });
-
-  it("routes report object metadata through tenant lookup and an R2 HEAD-only dependency", async () => {
-    const findReportArchiveReference = vi.fn(() =>
-      Promise.resolve({
-        reportId: 12,
-        reportType: "dmarc-aggregate" as const,
-        r2Key: "private-object-key",
-      }),
-    );
-    const head = vi.fn(() =>
-      Promise.resolve({
-        size: 42,
-        httpMetadata: { contentType: "application/gzip" },
-        customMetadata: {
-          "envelope-from": "receiver@metadata.example.invalid",
-          "envelope-to": "reports@metadata.example.invalid",
-          sha256: "a".repeat(64),
-        },
-      }),
-    );
-    const deps = {
-      ...dependencies(),
-      reportSurfaces: { findReportArchiveReference },
-      objectMetadataArchive: { head },
-    } as unknown as ApiHandlerDependencies;
-
-    const response = await routeApiV1Request(
-      authenticatedRequest("/api/v1/reports/12/object-metadata"),
-      deps,
-    );
-
-    expect(response.status).toBe(200);
-    expect(findReportArchiveReference).toHaveBeenCalledWith("tenant-a", 12);
-    expect(head).toHaveBeenCalledWith("private-object-key");
-    expect(JSON.stringify(await response.json())).not.toContain(
-      "receiver@metadata.example.invalid",
-    );
   });
 
   it("routes a named template trigger without a recipient input", async () => {

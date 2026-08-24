@@ -151,6 +151,8 @@
             "queue": "dmarc-reporties-ingest-dlq",
             "max_retries": 5,
             "retry_delay": 30
+            // No recursive third sink: terminal D1 failure is made loud by the
+            // dead-letter-recording-terminal-failure structured-log alert.
           }
         ]
       },
@@ -301,16 +303,6 @@
         {
           "binding": "ANALYTICS",
           "dataset": "dmarc-reporties"
-        }
-      ],
-      "ratelimits": [
-        {
-          "name": "APP_RATE_LIMITER",
-          "namespace_id": "1002",
-          "simple": {
-            "limit": 100,
-            "period": 60
-          }
         }
       ],
       "triggers": {

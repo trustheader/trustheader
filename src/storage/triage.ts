@@ -49,6 +49,8 @@ export function createD1TriageDatabase(db: D1Database): TriageDatabase {
 
 export interface RecordTriageInput {
   readonly message: IngestMessage;
+  /** Null until parsing has established the payload's policy domain. Never infer this value. */
+  readonly policyDomain: string | null;
   readonly kind: TriageKind;
   readonly detectedReportType: ReportType | null;
   readonly attachmentIndex: number;
@@ -64,6 +66,7 @@ export interface TriageRow {
   readonly id: number;
   readonly tenant_id: string;
   readonly r2_key: string;
+  readonly policy_domain: string | null;
   readonly kind: TriageKind;
   readonly report_type_hint: ReportType;
   readonly detected_report_type: ReportType | null;
@@ -105,14 +108,15 @@ function recordTriageCommand(
   const resolved = status === "resolved";
   return {
     sql: `INSERT INTO ingest_triage (
-      tenant_id, r2_key, kind, report_type_hint, detected_report_type,
+      tenant_id, r2_key, policy_domain, kind, report_type_hint, detected_report_type,
       requested_report_type, attachment_index, attachment_filename,
       attachment_content_type, envelope_from, envelope_to, message_id,
       received_at, raw_size, sha256, error_code, error_detail, attempt_count,
       reprocess_status, first_seen_at, last_seen_at, resolved_at
-    ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
       '${status}', ?, ?, ${resolved ? "?" : "NULL"})
     ON CONFLICT (tenant_id, r2_key, kind, attachment_index) DO UPDATE SET
+      policy_domain = COALESCE(ingest_triage.policy_domain, excluded.policy_domain),
       detected_report_type = excluded.detected_report_type,
       attachment_filename = excluded.attachment_filename,
       attachment_content_type = excluded.attachment_content_type,
@@ -125,6 +129,7 @@ function recordTriageCommand(
     params: [
       message.tenantId,
       message.r2Key,
+      input.policyDomain,
       input.kind,
       message.reportTypeHint,
       input.detectedReportType,

@@ -1,10 +1,10 @@
 import type {
   ParseWarning,
-  ReportAuthenticity as StoredReportAuthenticity,
   ReportAuthenticityOverride,
   ReportAuthenticityReason,
-  ReportEvidence as StoredReportEvidence,
   ReportType,
+  ReportAuthenticity as StoredReportAuthenticity,
+  ReportEvidence as StoredReportEvidence,
 } from "../../shared/types";
 
 export interface SourceObservation {
@@ -233,7 +233,15 @@ export interface ReportsFeatureRepository {
     tenantId: string,
     query: ReportBrowserQuery,
   ): Promise<readonly ReportBrowserItem[]>;
-  listTriageBrowserItems(tenantId: string, limit: number): Promise<readonly TriageBrowserItem[]>;
+  /**
+   * Lists only triage rows recorded with this exact policy domain. Historical rows without a
+   * domain key are deliberately excluded rather than inferred or exposed tenant-wide.
+   */
+  listTriageBrowserItems(
+    tenantId: string,
+    policyDomain: string,
+    limit: number,
+  ): Promise<readonly TriageBrowserItem[]>;
   findReportArchiveReference(
     tenantId: string,
     reportId: number,

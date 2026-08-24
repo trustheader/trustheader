@@ -46,6 +46,23 @@ it("completely purges one failure report from raw and every applied derived stor
       'tenant-a', 77, 'auth-failure', '["dmarc"]', 'example.invalid',
       'rfc9991'
     );
+    INSERT INTO report (
+      id, tenant_id, report_type, reporter_org, reporter_email,
+      external_report_id, policy_domain, period_start, period_end, r2_key,
+      schema_generation, received_at, record_count
+    ) VALUES (
+      78, 'tenant-a', 'dmarc-failure', NULL, 'receiver.example.invalid',
+      'failure-2', 'example.invalid', 2, 2,
+      'raw/dmarc-failure/2026-08-02/other.eml', 'rfc9991',
+      '2026-08-02T00:00:00.000Z', 1
+    );
+    INSERT INTO dmarc_failure_report (
+      tenant_id, report_id, feedback_type, auth_failure, reported_domain,
+      schema_generation
+    ) VALUES (
+      'tenant-a', 78, 'auth-failure', '[]', 'example.invalid',
+      'rfc9991'
+    );
     INSERT INTO report_warning VALUES (
       'tenant-a', 77, 0, 'pre-rfc9991-field',
       'message/feedback-report/identity-alignment',
@@ -97,8 +114,6 @@ it("completely purges one failure report from raw and every applied derived stor
 
   expect(deleted).toEqual(["raw/dmarc-failure/2026-08-01/failure.eml"]);
   for (const table of [
-    "report",
-    "dmarc_failure_report",
     "report_warning",
     "report_authenticity_reason",
     "report_authenticity_replay",
@@ -107,6 +122,10 @@ it("completely purges one failure report from raw and every applied derived stor
   ]) {
     expect(sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
   }
+  expect(sqlite.prepare("SELECT id FROM report ORDER BY id").all()).toEqual([{ id: 78 }]);
+  expect(
+    sqlite.prepare("SELECT report_id FROM dmarc_failure_report ORDER BY report_id").all(),
+  ).toEqual([{ report_id: 78 }]);
   expect(
     sqlite.prepare(`SELECT tenant_id, r2_key FROM failure_report_purge_tombstone`).get(),
   ).toEqual({

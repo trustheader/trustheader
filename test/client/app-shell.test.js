@@ -23,6 +23,7 @@ describe("authenticated application shell", () => {
     expect(resolveAppRoute("/tls")).toBe("/tls");
     expect(resolveAppRoute("/alerts")).toBe("/alerts");
     expect(resolveAppRoute("/scheduled-exports")).toBe("/scheduled-exports");
+    expect(resolveAppRoute("/data-export")).toBe("/data-export");
     expect(resolveAppRoute("/rollout")).toBe("/rollout");
     expect(resolveAppRoute("/diagnostics")).toBe("/diagnostics");
   });
@@ -36,6 +37,7 @@ describe("authenticated application shell", () => {
       ["/tls", "?policyDomain=example.invalid"],
       ["/alerts", ""],
       ["/scheduled-exports", ""],
+      ["/data-export", ""],
     ]) {
       const markup = renderToStaticMarkup(createElement(AppShell, { pathname, search }));
 
@@ -46,6 +48,7 @@ describe("authenticated application shell", () => {
       expect(markup).toContain('href="/tls');
       expect(markup).toContain('href="/alerts"');
       expect(markup).toContain('href="/scheduled-exports"');
+      expect(markup).toContain('href="/data-export"');
     }
   });
 

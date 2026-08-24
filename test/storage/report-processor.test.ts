@@ -44,6 +44,7 @@ it("triages a parsed report missing required storage fields as permanent", async
   expect(failure).toBeInstanceOf(PermanentQueueFailure);
   expect(failure).toMatchObject({ code: "invalid-payload" });
   expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.params[2]).toBe("example.invalid");
   expect(triageCommands[0]?.params).toEqual(
     expect.arrayContaining(["malformed", "invalid-payload"]),
   );
@@ -83,6 +84,7 @@ it("triages a ZIP entry budget rejection as an explicit permanent hostile-input 
     code: "cardinality-budget-exceeded",
   });
   expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.params[2]).toBeNull();
   expect(triageCommands[0]?.params).toContain("cardinality-budget-exceeded");
 });
 
@@ -208,6 +210,37 @@ it.each([
   expect(triageCommands).toHaveLength(1);
   expect(triageCommands[0]?.sql).toContain("reprocess_status = 'resolved'");
   expect(triageCommands[0]?.params).not.toContain("unclassified-payload");
+});
+
+it("keys post-parse TLS-RPT unmonitored triage by the parser-established policy domain", async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(
+      tlsRptGzipMessage({
+        contentType: "application/tlsrpt+gzip",
+        filename:
+          "reporter.example.invalid!example.invalid!1786924800!1787011200!synthetic.json.gz",
+        includeReportId: true,
+      }),
+    ),
+    reports: unmonitoredReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await processor.process(
+    {
+      ...messageBody("mailed-tlsrpt-unmonitored"),
+      r2Key: "raw/unknown/2026-08-18/mailed-tlsrpt-unmonitored.eml",
+      reportTypeHint: "unknown",
+    },
+    1,
+  );
+
+  const unmonitored = triageCommands.find(({ params }) => params.includes("unmonitored-domain"));
+  expect(unmonitored?.params[2]).toBe("example.invalid");
 });
 
 it.each([
@@ -339,6 +372,7 @@ it("records duplicate failure receipts as resolved expiry references", async () 
     true,
   );
   expect(durableReferences.every(({ params }) => params.includes("duplicate"))).toBe(true);
+  expect(durableReferences.every(({ params }) => params[2] === "example.invalid")).toBe(true);
   const persisted = JSON.stringify(durableReferences);
   expect(persisted).toContain(pointer.r2Key);
   expect(persisted).not.toContain("private-sender");
@@ -401,8 +435,9 @@ it("triages every attachment when a failure hint has no failure child", async ()
   const auditRows = triageCommands.filter(({ sql }) => sql.includes("INSERT INTO ingest_triage"));
   expect(auditRows).toHaveLength(2);
   expect(auditRows.every(({ params }) => params.includes("failure-child-missing"))).toBe(true);
-  expect(auditRows.every(({ params }) => params[6] === null)).toBe(true);
+  expect(auditRows.every(({ params }) => params[2] === null)).toBe(true);
   expect(auditRows.every(({ params }) => params[7] === null)).toBe(true);
+  expect(auditRows.every(({ params }) => params[8] === null)).toBe(true);
   const persisted = JSON.stringify(auditRows);
   expect(persisted).not.toContain("sender@");
   expect(persisted).not.toContain("recipient@");
@@ -511,8 +546,9 @@ it("discards failure-report attachment metadata from triage", async () => {
   ).rejects.toMatchObject({ code: "failure-parse-failed" });
 
   expect(triageCommands).toHaveLength(1);
-  expect(triageCommands.every(({ params }) => params[6] === null)).toBe(true);
+  expect(triageCommands.every(({ params }) => params[2] === null)).toBe(true);
   expect(triageCommands.every(({ params }) => params[7] === null)).toBe(true);
+  expect(triageCommands.every(({ params }) => params[8] === null)).toBe(true);
   expect(JSON.stringify(triageCommands.map(({ params }) => params))).not.toContain(
     "private-sender",
   );
@@ -635,6 +671,23 @@ it("gives each queue message a fresh rollup budget", async () => {
   );
 });
 
+it("keys aggregate rollup triage by the parser-established policy domain", async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(aggregateMessage({ includeReporterEmail: true })),
+    reports: storingReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 0 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await processor.process({ ...messageBody("rollup-domain"), ingestOrigin: "operator-upload" }, 1);
+
+  const overflow = triageCommands.find(({ params }) => params.includes("rollup-cap-exceeded"));
+  expect(overflow?.params[2]).toBe("example.invalid");
+});
+
 it("stores one report row when the same parsed queue pointer is replayed", async () => {
   const reportRows: StoredReportRow[] = [];
   const analyticsPoints: unknown[] = [];
@@ -751,6 +804,18 @@ function storingReportDatabase(): ReportDatabase {
       return Promise.resolve(result as T | null);
     },
     batch: () => Promise.resolve(),
+  };
+}
+
+function unmonitoredReportDatabase(): ReportDatabase {
+  return {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes("FROM monitored_domain")
+        ? { tenant_id: "default", is_active: 0 }
+        : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch: () => Promise.reject(new Error("unmonitored report must not be written")),
   };
 }
 

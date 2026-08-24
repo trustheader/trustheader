@@ -639,7 +639,9 @@ describe("reports feature repository", () => {
       ),
     );
 
-    await expect(repository.listTriageBrowserItems("tenant-a", 10)).resolves.toEqual([
+    await expect(
+      repository.listTriageBrowserItems("tenant-a", "example.invalid", 10),
+    ).resolves.toEqual([
       {
         id: 4,
         objectKey: "raw/unknown/2026-08-18/synthetic.eml",
@@ -652,7 +654,8 @@ describe("reports feature repository", () => {
         reprocessStatus: "pending",
       },
     ]);
-    expect(captures[0]?.bindings).toEqual(["tenant-a", 10]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 10]);
+    expect(captures[0]?.sql).toContain("policy_domain = ?");
   });
 
   it("fails closed when any returned row crosses the tenant boundary", async () => {
@@ -677,8 +680,8 @@ describe("reports feature repository", () => {
       ),
     );
 
-    await expect(repository.listTriageBrowserItems("tenant-a", 10)).rejects.toThrow(
-      "tenant boundary",
-    );
+    await expect(
+      repository.listTriageBrowserItems("tenant-a", "example.invalid", 10),
+    ).rejects.toThrow("tenant boundary");
   });
 });

@@ -1,11 +1,12 @@
+import { TERMINAL_DLQ_FAILURE_EVENT } from "./dead-letter";
+import { LOKI_STREAM_SELECTORS, metricCountQuery } from "./queries";
 import {
   INGEST_METRICS,
-  OBSERVABILITY_STACK,
-  isOpaqueSubjectKey,
   type IngestOutcome,
   type IngestStage,
+  isOpaqueSubjectKey,
+  OBSERVABILITY_STACK,
 } from "./telemetry";
-import { metricCountQuery } from "./queries";
 
 export const DEFAULT_UNKNOWN_SPIKE_THRESHOLD = 0.05;
 export const DEFAULT_DLQ_SPIKE_THRESHOLD = 0.01;
@@ -13,7 +14,6 @@ export const SPIKE_EVALUATION_RANGE = "5m" as const;
 export const SPIKE_FOR_DURATION = "15m" as const;
 export const DOMAIN_KEY_TEMPLATE = "${domain_key}" as const;
 export const NO_REPORT_RANGE_TEMPLATE = "${established_interval}" as const;
-
 export interface AlertQuery {
   readonly refId: string;
   readonly datasource: "logs" | "expression";
@@ -148,10 +148,35 @@ export const DLQ_SPIKE_ALERT: IngestAlertDefinition = {
   },
 };
 
+export const TERMINAL_DLQ_FAILURE_ALERT: IngestAlertDefinition = {
+  stack: OBSERVABILITY_STACK,
+  uid: "dmarc-ingest-dlq-recording-terminal-failure",
+  title: "Ingest dead-letter recording terminal failure",
+  severity: "critical",
+  for: "0m",
+  noDataState: "OK",
+  errorState: "Error",
+  queries: [
+    {
+      refId: "failures",
+      datasource: "logs",
+      query: `sum(count_over_time(${LOKI_STREAM_SELECTORS.processor} | json | event=${JSON.stringify(TERMINAL_DLQ_FAILURE_EVENT)} [${SPIKE_EVALUATION_RANGE}]))`,
+    },
+  ],
+  condition: { refId: "failures", operator: "gt", threshold: 0, unit: "count" },
+  labels: { alert_family: "ingest", alert_kind: "dlq-recording-terminal-failure" },
+  annotations: {
+    summary: "A dead-letter payload reached its final recording attempt without a durable D1 row.",
+    runbook:
+      "Locate the surviving raw archive object from the structured failure event and inspect D1 availability.",
+  },
+};
+
 export const INGEST_ALERT_DEFINITIONS = Object.freeze([
   NO_REPORT_ALERT_TEMPLATE,
   UNKNOWN_SPIKE_ALERT,
   DLQ_SPIKE_ALERT,
+  TERMINAL_DLQ_FAILURE_ALERT,
 ] as const);
 
 function durationForLokiRange(

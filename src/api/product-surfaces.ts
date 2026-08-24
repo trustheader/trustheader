@@ -90,9 +90,11 @@ export async function handleReportSurface(
       requiredTenantId(dependencies.tenantId),
       query,
     );
-    // Triage rows have no policy-domain key. Returning the tenant-wide list on
-    // this domain-scoped surface would disclose unrelated ingest activity.
-    const triageItems: readonly never[] = [];
+    const triageItems = await dependencies.reportSurfaces.listTriageBrowserItems(
+      requiredTenantId(dependencies.tenantId),
+      query.policyDomain,
+      query.limit,
+    );
     const failureReports = await dependencies.failureReports.listFailureReports(
       requiredTenantId(dependencies.tenantId),
       query.policyDomain,
@@ -110,6 +112,11 @@ export async function handleReportSurface(
       alignment: buildAlignmentBreakdown(alignmentRows),
       reports,
       triageItems,
+      triageCoverage: {
+        complete: false,
+        detail:
+          "Rows received before domain-scoped triage recording are excluded; this is not total triage history.",
+      },
       failureReports,
       failureReportPrivacy: FAILURE_REPORT_PRIVACY_NOTICE,
     });

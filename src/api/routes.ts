@@ -44,11 +44,6 @@ import {
   REPORT_REPROCESS_PATH,
   type ReportImportDependencies,
 } from "./report-import";
-import {
-  handleReportObjectMetadataRequest,
-  REPORT_OBJECT_METADATA_PATH_PATTERN,
-  type ReportObjectMetadataBucket,
-} from "./report-object-metadata";
 import type {
   ApiAssessmentRepository,
   ApiReportRepository,
@@ -74,7 +69,6 @@ export const API_V1_ROUTES = [
   { method: "GET", path: "/api/v1/reports/:reportId" },
   { method: "GET", path: "/api/v1/reports/:reportId/raw" },
   { method: "GET", path: "/api/v1/reports/:reportId/evidence" },
-  { method: "GET", path: "/api/v1/reports/:reportId/object-metadata" },
   { method: "PUT", path: "/api/v1/reports/:reportId/authenticity-override" },
   { method: "DELETE", path: "/api/v1/reports/:reportId/authenticity-override" },
   { method: "DELETE", path: "/api/v1/failure-reports" },
@@ -155,7 +149,6 @@ export interface ApiHandlerDependencies
   >;
   readonly alerts?: AlertApiStore;
   readonly archive?: ArchiveBucket;
-  readonly objectMetadataArchive?: ReportObjectMetadataBucket;
   readonly reportSurfaces?: ReportsFeatureRepository & ReportAuthenticityOverrideStore;
   readonly templateTrigger?: Omit<
     TemplateTriggerDependencies,
@@ -254,21 +247,6 @@ export async function routeApiV1Request(
         archive: dependencies.archive,
         queue,
       }),
-    });
-  }
-  if (REPORT_OBJECT_METADATA_PATH_PATTERN.test(pathname)) {
-    if (
-      dependencies.objectMetadataArchive === undefined ||
-      dependencies.reportSurfaces === undefined
-    ) {
-      return apiError(500, "configuration-error", "Internal configuration error");
-    }
-    return handleReportObjectMetadataRequest(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      tenantId: dependencies.tenantId,
-      reports: dependencies.reportSurfaces,
-      archive: dependencies.objectMetadataArchive,
     });
   }
   if (/^\/api\/v1\/reports\/[^/]+\/(?:raw|evidence)$/u.test(pathname)) {

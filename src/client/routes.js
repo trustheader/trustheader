@@ -8,6 +8,7 @@ const knownRoutes = new Set([
   "/tls",
   "/alerts",
   "/scheduled-exports",
+  "/data-export",
   "/rollout",
   "/diagnostics",
 ]);

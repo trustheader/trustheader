@@ -232,8 +232,3 @@ It is bounded this tightly because CT observation is cron-only and shares one in
 budget across every monitored domain: the budget stays below the query provider's free hourly
 allowance when several domains are monitored from the same invocation, rather than scaling
 unboundedly with tenant count.
-
-**`src/assessment/spikes/extended-dns-error.ts` is dead exploratory code.** It has zero importers
-anywhere in this repository — confirmed by searching the full source tree for any reference to the
-module. Nothing calls it, nothing re-exports it, and it is not reachable from any registered check or
-from `src/assessment/index.ts`. Treat it as an abandoned spike, not as a feature in any state.

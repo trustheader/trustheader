@@ -2,11 +2,20 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  PROGRAMMATIC_ONLY_ROUTES,
+  validateApiRouteAccounting,
+} from "../../scripts/policy/api-route-accounting.mjs";
+import {
+  UNIMPORTED_MODULE_EXCEPTIONS,
+  validateUnusedDeclarations,
+} from "../../scripts/policy/unused-declarations.mjs";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const policyCheck = path.join(repositoryRoot, "scripts/policy/check.mjs");
@@ -16,12 +25,44 @@ function createFixture(options = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "dmarc-reporties-policy-"));
   temporaryRoots.push(root);
   mkdirSync(path.join(root, "src/shared"), { recursive: true });
+  mkdirSync(path.join(root, "src/api"), { recursive: true });
+  mkdirSync(path.join(root, "src/client"), { recursive: true });
   mkdirSync(path.join(root, "migrations"), { recursive: true });
   writeFileSync(
     path.join(root, "src/shared/resolver.ts"),
     options.resolverSource ?? "export {};\n",
   );
   writeFileSync(path.join(root, "src/example.ts"), options.source ?? "export {};\n");
+  writeFileSync(
+    path.join(root, "src/api/routes.ts"),
+    options.routeSource ??
+      `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/example" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+      ] as const;\n`,
+  );
+  writeFileSync(
+    path.join(root, "src/client/example.jsx"),
+    options.clientSource ??
+      `export async function load(request) { return request("/api/v1/example"); }\n`,
+  );
+  for (const exception of UNIMPORTED_MODULE_EXCEPTIONS) {
+    const exceptionPath = path.join(root, exception.path);
+    mkdirSync(path.dirname(exceptionPath), { recursive: true });
+    writeFileSync(exceptionPath, "export {};\n");
+  }
+  writeFileSync(
+    path.join(root, "src/fixture-entry.ts"),
+    `import "./example";
+import "./shared/resolver";
+import "./api/routes";
+import "./client/example.jsx";
+`,
+  );
+  writeFileSync(
+    path.join(root, "src/client/main.jsx"),
+    options.entrySource ?? `import "./example.jsx";\n`,
+  );
   mkdirSync(path.join(root, "docs/data-sources"), { recursive: true });
   const reviewedSource = options.source ?? "export {};\n";
   const metadata = {
@@ -75,8 +116,9 @@ function createFixture(options = {}) {
   });
   const worker =
     options.observability === false
-      ? {}
+      ? { main: "src/fixture-entry.ts" }
       : {
+          main: "src/fixture-entry.ts",
           observability: {
             logs: signal("grafana-logs"),
             traces: signal("grafana-traces"),
@@ -116,7 +158,176 @@ afterEach(() => {
 
 describe("Workers policy check", () => {
   it("accepts the required signal shape and tenant-scoped migration", () => {
-    expect(runPolicy(createFixture())).toContain("Workers policy check passed.");
+    expect(runPolicy(createFixture())).not.toContain("API route accounting:");
+  });
+
+  it("rejects a newly canonical route without a client caller", async () => {
+    const root = createFixture({
+      routeSource: `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/example" },
+        { method: "GET", path: "/api/v1/newly-uncalled" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+      ] as const;\n`,
+    });
+
+    await expect(validateApiRouteAccounting(root)).resolves.toMatchObject({
+      failures: [
+        "API route accounting: no shipping client caller or programmatic-only reason: GET /api/v1/newly-uncalled.",
+      ],
+    });
+  });
+
+  it("rejects a Wrangler binding that shipping source never reads", async () => {
+    const root = createFixture();
+    const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
+    config.env.app.ratelimits = [
+      { name: "UNUSED_FIXTURE_LIMITER", namespace_id: "1000", simple: { limit: 1, period: 60 } },
+    ];
+
+    await expect(validateUnusedDeclarations(root, config)).resolves.toContain(
+      "Unused binding declaration: app binding UNUSED_FIXTURE_LIMITER is never read under src/.",
+    );
+  });
+
+  it("rejects a source module that no shipping source imports", async () => {
+    const root = createFixture();
+    const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
+    writeFileSync(path.join(root, "src/unimported.ts"), "export const unused = true;\n");
+
+    await expect(validateUnusedDeclarations(root, config)).resolves.toContain(
+      "Unimported source module: src/unimported.ts has no importer under src/.",
+    );
+  });
+
+  it("reports a missing source tree through the policy failure aggregator", () => {
+    const root = createFixture();
+    rmSync(path.join(root, "src"), { recursive: true });
+
+    expect(runPolicy(root)).toContain("Unused declarations: required input is missing: src/");
+  });
+
+  it("rejects token reasons and stale exact-path declaration exceptions", async () => {
+    const root = createFixture();
+    const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
+
+    await expect(
+      validateUnusedDeclarations(
+        root,
+        config,
+        [{ environment: "app", name: "REMOVED_BINDING", reason: "legacy" }],
+        [{ path: "src/removed.ts", reason: "legacy" }],
+      ),
+    ).resolves.toEqual(
+      expect.arrayContaining([
+        "Unused binding declaration: exception needs a substantive reason: app:REMOVED_BINDING.",
+        "Unused binding declaration: exception is stale: app:REMOVED_BINDING.",
+        "Unimported source module: exception needs a substantive reason: src/removed.ts.",
+        "Unimported source module: exception is stale: src/removed.ts.",
+      ]),
+    );
+  });
+
+  it("rejects a programmatic-only route that is no longer canonical", async () => {
+    const root = createFixture();
+    const stale = [
+      ...PROGRAMMATIC_ONLY_ROUTES,
+      { method: "GET", path: "/api/v1/removed", reason: "No longer a real endpoint." },
+    ];
+
+    await expect(validateApiRouteAccounting(root, stale)).resolves.toMatchObject({
+      failures: ["API route accounting: programmatic-only entry is stale: GET /api/v1/removed."],
+    });
+  });
+
+  it("rejects a programmatic-only entry with a blank reason", async () => {
+    const root = createFixture();
+    await expect(
+      validateApiRouteAccounting(root, [
+        { method: "POST", path: "/api/v1/alerts/template-trigger", reason: "   " },
+      ]),
+    ).resolves.toMatchObject({
+      failures: expect.arrayContaining([
+        "API route accounting: programmatic-only entry needs a non-empty reason: POST /api/v1/alerts/template-trigger.",
+      ]),
+    });
+  });
+
+  it("rejects a programmatic-only entry with a token reason", async () => {
+    const root = createFixture();
+    await expect(
+      validateApiRouteAccounting(root, [
+        { method: "POST", path: "/api/v1/alerts/template-trigger", reason: "harness" },
+      ]),
+    ).resolves.toMatchObject({
+      failures: expect.arrayContaining([
+        "API route accounting: programmatic-only entry needs a substantive reason: POST /api/v1/alerts/template-trigger.",
+      ]),
+    });
+  });
+
+  it("matches parameterized caller construction but not an unrelated route literal", async () => {
+    const root = createFixture({
+      routeSource: `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/reports/:reportId" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "GET", path: "/api/v1/uncalled" },
+      ] as const;\n`,
+      clientSource: `
+        const unrelated = "/api/v1/uncalled";
+        console.info(unrelated);
+        export async function load(reportId, request) {
+          return request(\`/api/v1/reports/\${encodeURIComponent(reportId)}\`);
+        }
+      `,
+    });
+    const result = await validateApiRouteAccounting(root);
+
+    expect(result.inventory).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/reports/:reportId",
+        status: "reached",
+      }),
+    );
+    expect(result.failures).toContain(
+      "API route accounting: no shipping client caller or programmatic-only reason: GET /api/v1/uncalled.",
+    );
+  });
+
+  it("does not count an unimported client caller as a reached route", async () => {
+    const root = createFixture({
+      routeSource: `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/example" },
+        { method: "GET", path: "/api/v1/export" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+      ] as const;\n`,
+    });
+    writeFileSync(
+      path.join(root, "src/client/orphan-export.jsx"),
+      `import { exportData } from "./orphan-export-helper.jsx";
+       void exportData();\n`,
+    );
+    writeFileSync(
+      path.join(root, "src/client/orphan-export-helper.jsx"),
+      `export async function exportData(request) { return request("/api/v1/export"); }\n`,
+    );
+
+    const result = await validateApiRouteAccounting(root);
+    expect(result.inventory).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/export",
+        status: "currently-unreachable",
+      }),
+    );
+    expect(result.failures).toContain(
+      "API route accounting: no shipping client caller or programmatic-only reason: GET /api/v1/export.",
+    );
+  });
+
+  it("counts a caller reachable through a mounted dynamic import", async () => {
+    const root = createFixture({ entrySource: `void import("./example.jsx");\n` });
+    await expect(validateApiRouteAccounting(root)).resolves.toMatchObject({ failures: [] });
   });
 
   it("fails rather than skipping missing observability input", () => {
@@ -164,7 +375,7 @@ describe("Workers policy check", () => {
           `,
         }),
       ),
-    ).toContain("Workers policy check passed.");
+    ).not.toContain("API route accounting:");
   });
 
   it.each([

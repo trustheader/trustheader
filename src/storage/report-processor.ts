@@ -134,6 +134,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
               message.reportTypeHint === "dmarc-failure"
                 ? minimizedFailureTriageMessage(message)
                 : message,
+            policyDomain: null,
             kind: "malformed",
             detectedReportType: message.reportTypeHint,
             attachmentIndex: 0,
@@ -199,9 +200,15 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           isTlsRptReportPart(attachment?.mimeType) ||
           (decodedMime !== null && isTlsRptMessage(decodedMime));
         const isFailureTriage = failureSensitiveIndex !== null;
-        const triage = (kind: TriageKind, errorCode: string, errorDetail: string): Promise<void> =>
+        const triage = (
+          kind: TriageKind,
+          errorCode: string,
+          errorDetail: string,
+          policyDomain: string | null = null,
+        ): Promise<void> =>
           recordTriage(options.triage, {
             message: privacyScopedMessage,
+            policyDomain,
             kind,
             detectedReportType: decodedReport.reportType,
             attachmentIndex,
@@ -212,9 +219,10 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             attempts,
             observedAt: now().toISOString(),
           });
-        const recordDuplicateReference = (): Promise<void> =>
+        const recordDuplicateReference = (policyDomain: string | null = null): Promise<void> =>
           recordResolvedTriage(options.triage, {
             message: privacyScopedMessage,
+            policyDomain,
             kind: "duplicate",
             detectedReportType: decodedReport.reportType,
             attachmentIndex,
@@ -307,6 +315,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             failureRejected = true;
             continue;
           }
+          const failurePolicyDomain = parsed.data.reportedDomain;
           await safeTelemetry(() => options.telemetry?.parsed(message, "dmarc-failure"));
 
           let result: Awaited<ReturnType<typeof writeFailureReport>>;
@@ -328,7 +337,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           } catch (error: unknown) {
             if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
               throw error;
-            await triage("malformed", error.code, error.message);
+            await triage("malformed", error.code, error.message, failurePolicyDomain);
             if (permanentFailure === null) {
               permanentFailure = new PermanentQueueFailure(error.code, error.message);
               permanentFailureStage = "storage";
@@ -341,12 +350,13 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
               "unmonitored",
               "unmonitored-domain",
               `policy domain ${result.policyDomain} is not monitored`,
+              result.policyDomain,
             );
             continue;
           }
           if (result.status === "duplicate") {
             await safeTelemetry(() => options.telemetry?.deduped(message, "dmarc-failure"));
-            await recordDuplicateReference();
+            await recordDuplicateReference(failurePolicyDomain);
             failureReceiptDuplicate = true;
           }
           logger.info("storage-write-complete", correlation, {
@@ -387,6 +397,12 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             );
             continue;
           }
+          const firstTlsPolicyDomain = parsed.data.policies[0]?.policy.policyDomain ?? null;
+          const tlsPolicyDomain =
+            firstTlsPolicyDomain !== null &&
+            parsed.data.policies.every(({ policy }) => policy.policyDomain === firstTlsPolicyDomain)
+              ? firstTlsPolicyDomain
+              : null;
           await safeTelemetry(() => options.telemetry?.parsed(message, "tlsrpt"));
 
           let result: Awaited<ReturnType<typeof writeTlsRptReport>>;
@@ -408,7 +424,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           } catch (error: unknown) {
             if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
               throw error;
-            await triage("malformed", error.code, error.message);
+            await triage("malformed", error.code, error.message, tlsPolicyDomain);
             if (permanentFailure === null) {
               permanentFailure = new PermanentQueueFailure(error.code, error.message);
               permanentFailureStage = "storage";
@@ -420,6 +436,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
               "unmonitored",
               "unmonitored-domain",
               `policy domain ${result.policyDomain} is not monitored`,
+              result.policyDomain,
             );
             continue;
           }
@@ -474,6 +491,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           );
           continue;
         }
+        const aggregatePolicyDomain = parsed.data.policyPublished.domain;
         await safeTelemetry(() => options.telemetry?.parsed(message, "dmarc-aggregate"));
 
         let result: Awaited<ReturnType<typeof writeAggregateReport>>;
@@ -498,7 +516,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         } catch (error: unknown) {
           if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
             throw error;
-          await triage("malformed", error.code, error.message);
+          await triage("malformed", error.code, error.message, aggregatePolicyDomain);
           if (permanentFailure === null) {
             permanentFailure = new PermanentQueueFailure(error.code, error.message);
             permanentFailureStage = "storage";
@@ -510,6 +528,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             "unmonitored",
             "unmonitored-domain",
             `policy domain ${result.policyDomain} is not monitored`,
+            result.policyDomain,
           );
           continue;
         }
@@ -562,7 +581,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
                     },
               );
               for (const issue of rollupTriageIssues(replayResult)) {
-                await triage(issue.kind, issue.errorCode, issue.errorDetail);
+                await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
               }
             } catch (error: unknown) {
               await settleUnexpectedAuthenticityReplay(
@@ -592,7 +611,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         if (result.status === "stored") {
           const rollup = await writeReportRollups(options.analytics, result.rollups, rollupBudget);
           for (const issue of rollupTriageIssues(rollup)) {
-            await triage(issue.kind, issue.errorCode, issue.errorDetail);
+            await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
           }
         }
         if (result.status === "stored" && result.rollups.length > 0) {

@@ -41,9 +41,12 @@ the message took (`src/storage/receipt-events.ts`).
 !!! danger "There is no third tier"
     If the dead-letter consumer itself cannot record a message — for example because storage is
     unavailable at that moment — the consumer retries it a bounded number of times. A message that
-    exhausts *those* retries too is dropped by the platform with **no further record of it
-    anywhere**. There is nothing beyond the dead-letter queue to catch it. This is a platform limit,
-    not a configuration you can raise from here.
+    exhausts *those* retries too is dropped by the platform with **no D1 row and no further queue**.
+    Immediately before the terminal drop, the processor emits the structured error
+    `dead-letter-recording-terminal-failure` with the surviving R2 archive key, opaque correlation ID
+    and attempt count. A critical five-minute alert definition ships as code; it is not provisioned
+    automatically and was not armed in wave 22. There is deliberately no third queue, because it
+    would recurse under the same storage outage.
 
 ## Reading what was recorded
 

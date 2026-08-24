@@ -28,7 +28,7 @@ const ANCHOR = "2026-08-23T00:00:00.000Z";
 const FOREIGN_MARKER = "foreign-marker";
 
 describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
-  it("executes all 53 routes, bounds every side-effect family, and proves teardown", async () => {
+  it("executes all 52 mounted routes, bounds every side-effect family, and proves teardown", async () => {
     const sqlite = migratedDatabase();
     const database = d1Database(sqlite);
     const archive = memoryBucket();
@@ -70,7 +70,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(48);
+      expect(foreignProbes).toHaveLength(47);
       expect(createProbes).toHaveLength(5);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -155,10 +155,6 @@ function foreignAndCollectionProbes(ids) {
     foreignGet(
       `/api/v1/reports/${ids.foreignReportId}/evidence`,
       `/api/v1/reports/${ABSENT_ID}/evidence`,
-    ),
-    foreignGet(
-      `/api/v1/reports/${ids.foreignReportId}/object-metadata`,
-      `/api/v1/reports/${ABSENT_ID}/object-metadata`,
     ),
     foreignJson(
       "PUT",

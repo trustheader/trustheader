@@ -1,9 +1,9 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Bell,
   CalendarClock,
   ChevronRight,
+  Download,
   FileText,
   LayoutDashboard,
   Menu,
@@ -17,9 +17,9 @@ import {
   Sun,
   X,
 } from "lucide-react";
-
-import { Avatar, ErrorState, RouteLoadingState } from "./design-system.jsx";
+import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { Avatar, ErrorState, RouteLoadingState } from "./design-system.jsx";
 import { resolveAppRoute } from "./routes";
 import { readThemePreference, writeThemePreference } from "./theme-preference.js";
 
@@ -28,6 +28,7 @@ const DomainManagement = lazy(() => import("./domain-management.jsx"));
 const DelegationExitPage = lazy(() => import("./delegation-exit.jsx"));
 const AlertsPage = lazy(() => import("./alerts.jsx"));
 const ScheduledExportsPage = lazy(() => import("./scheduled-exports.jsx"));
+const BulkExportPage = lazy(() => import("./bulk-export.jsx"));
 const RolloutPage = lazy(() => import("./rollout.jsx"));
 const DiagnosticsPage = lazy(() => import("./diagnostics.jsx"));
 const ReportSurfacePage = lazy(() =>
@@ -96,6 +97,7 @@ const navigation = [
         label: "Scheduled exports",
         icon: CalendarClock,
       },
+      { href: "/data-export", label: "Data export", icon: Download },
     ],
   },
   {
@@ -274,6 +276,7 @@ export default function AppShell({ pathname = "/", search = "" }) {
               {route === "/tls" ? <TlsSurfacePage search={search} /> : null}
               {route === "/alerts" ? <AlertsPage /> : null}
               {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
+              {route === "/data-export" ? <BulkExportPage /> : null}
               {route === "/rollout" ? <RolloutPage /> : null}
               {route === "/diagnostics" ? <DiagnosticsPage /> : null}
             </Suspense>

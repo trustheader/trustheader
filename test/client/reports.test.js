@@ -9,8 +9,12 @@ import {
   TlsSurfacePage,
 } from "../../src/client/product-surfaces.jsx";
 import ReportsPage, {
+  epochSecondsLabel,
+  loadReportEvidence,
+  loadReportSummary,
   projectAuthenticityViewFromEvidence,
   RawDownloadLink,
+  ReportEvidenceDetail,
   submitReportAuthenticityOverride,
 } from "../../src/client/reports.jsx";
 
@@ -33,6 +37,11 @@ const failureReportPrivacy = {
 afterEach(() => vi.useRealTimers());
 
 describe("TrustHeader reports screen", () => {
+  it("renders validated report epoch seconds as readable UTC dates", () => {
+    expect(epochSecondsLabel(0)).toBe("1 Jan 1970, 00:00 UTC");
+    expect(epochSecondsLabel(86_400)).toBe("2 Jan 1970, 00:00 UTC");
+  });
+
   it("links every tenant-visible domain to the selected reports URL", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainPicker, {
@@ -279,7 +288,8 @@ describe("TrustHeader reports screen", () => {
     );
     expect(markup).toContain("Reports shown");
     expect(markup).toContain("Records processed");
-    expect(markup).toContain("Unresolved payloads");
+    expect(markup).toContain("Domain-keyed unresolved payloads shown");
+    expect(markup).toContain("Rows received before domain-scoped triage recording are excluded");
     expect(markup).toContain("Failure reports shown");
     expect(markup).toContain('role="tablist"');
     expect(markup).toContain("Ingested reports");
@@ -292,6 +302,28 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain('data-panel="report-import"');
     expect(markup).toContain('data-panel="ingested-reports"');
     expect(markup).toContain('data-panel="triage-items"');
+  });
+
+  it("does not describe an empty domain-keyed result as complete triage history", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportsPage, {
+        policyDomain: "example.invalid",
+        filters: { policyDomain: "example.invalid" },
+        reports: [],
+        failureReports: [],
+        failureReportPrivacy,
+        triageItems: [],
+        sourceVolume: { rows: [], longTail: null },
+        alignment: emptyAlignment,
+        importOutcomes: [],
+        importBusy: false,
+        onImportFiles: () => {},
+      }),
+    );
+
+    expect(markup).toContain("No domain-keyed triage items");
+    expect(markup).not.toContain("Nothing to triage");
+    expect(markup).toContain("may still exist outside this domain-keyed view");
   });
 
   it("derives every stat from the supplied report and triage data", () => {
@@ -357,7 +389,167 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain('href="/api/v1/reports/12/raw"');
     expect(markup).not.toContain("raw/dmarc-aggregate");
   });
+
+  it("loads receipt evidence through the exact tenant-scoped route and strips private metadata", async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        new globalThis.Response(
+          JSON.stringify({
+            status: "ok",
+            data: {
+              evidence: recordedEvidence({
+                objectKey: "raw/private/archive-key.xml",
+                authenticity: {
+                  ...recordedEvidence().authenticity,
+                  envelopeFrom: "private-sender@example.invalid",
+                  provenance: {
+                    source: "email-routing-activity",
+                    sourceEventId: "private-event-id",
+                    observedAt: "2026-08-20T00:00:00.000Z",
+                  },
+                },
+              }),
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const evidence = await loadReportEvidence(12, request);
+
+    expect(request).toHaveBeenCalledWith("/api/v1/reports/12/evidence", {
+      headers: { accept: "application/json" },
+    });
+    expect(JSON.stringify(evidence)).not.toContain("archive-key");
+    expect(JSON.stringify(evidence)).not.toContain("private-sender");
+    expect(JSON.stringify(evidence)).not.toContain("private-event-id");
+  });
+
+  it("loads and allowlists the canonical report summary through its detail route", async () => {
+    const request = vi.fn(() =>
+      Promise.resolve(
+        Response.json({
+          status: "ok",
+          data: {
+            report: {
+              id: 12,
+              reportType: "dmarc-aggregate",
+              policyDomain: "example.invalid",
+              periodStart: 1,
+              periodEnd: 2,
+              receivedAt: "2026-08-20T00:00:00.000Z",
+              recordCount: 3,
+              privateField: "must not survive",
+            },
+          },
+        }),
+      ),
+    );
+
+    const summary = await loadReportSummary(12, request);
+    expect(request).toHaveBeenCalledWith("/api/v1/reports/12", {
+      headers: { accept: "application/json" },
+    });
+    expect(summary).not.toHaveProperty("privateField");
+  });
+
+  it("rejects a non-string report-summary domain with the stable invalid-response error", async () => {
+    const request = () =>
+      Promise.resolve(
+        Response.json({
+          status: "ok",
+          data: {
+            report: {
+              id: 12,
+              reportType: "dmarc-aggregate",
+              policyDomain: null,
+              periodStart: 1,
+              periodEnd: 2,
+              receivedAt: "2026-08-20T00:00:00.000Z",
+              recordCount: 3,
+            },
+          },
+        }),
+      );
+
+    await expect(loadReportSummary(12, request)).rejects.toThrow(
+      "The report summary response was invalid.",
+    );
+  });
+
+  it("renders recorded receipt identity, warnings, provenance, and reasons without private fields", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportEvidenceDetail, {
+        evidenceState: { state: "ready", reportId: 12, evidence: recordedEvidence() },
+        onClose: () => {},
+      }),
+    );
+
+    expect(markup).toContain("Receipt evidence for report 12");
+    expect(markup).toContain("Recorded at receipt");
+    expect(markup).toContain("dmarc-aggregate");
+    expect(markup).toContain("rfc9990");
+    expect(markup).toContain("SHA-256");
+    expect(markup).toContain("missing-field");
+    expect(markup).toContain("email-routing-activity observed");
+    expect(markup).toContain("trusted-source");
+    expect(markup).not.toContain("raw/synthetic/report.xml");
+    expect(markup).not.toContain("sender@example.invalid");
+    expect(markup).not.toContain("provenance-event-1");
+  });
+
+  it("renders pre-capture evidence as unknown rather than an empty receipt", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportEvidenceDetail, {
+        evidenceState: {
+          state: "ready",
+          reportId: 11,
+          evidence: {
+            evidenceRecorded: false,
+            reportId: 11,
+            receivedAt: "2026-08-19T00:00:00.000Z",
+            detectedFormat: "dmarc-aggregate",
+            schemaGeneration: "rfc7489",
+            reason: "predates-evidence-capture",
+          },
+        },
+        onClose: () => {},
+      }),
+    );
+
+    expect(markup).toContain("Not recorded");
+    expect(markup).toContain("predates receipt-evidence capture");
+    expect(markup).toContain("unknown, not empty");
+  });
 });
+
+function recordedEvidence(overrides = {}) {
+  return {
+    evidenceRecorded: true,
+    reportId: 12,
+    objectKey: "raw/synthetic/report.xml",
+    receivedAt: "2026-08-20T00:00:00.000Z",
+    rawSize: 42,
+    sha256: "a".repeat(64),
+    detectedFormat: "dmarc-aggregate",
+    schemaGeneration: "rfc9990",
+    warnings: [{ code: "missing-field", message: "A field was absent.", path: "feedback" }],
+    authenticity: {
+      envelopeFrom: "sender@example.invalid",
+      assessedAt: "2026-08-20T00:00:01.000Z",
+      provenance: {
+        source: "email-routing-activity",
+        sourceEventId: "provenance-event-1",
+        observedAt: "2026-08-20T00:00:00.000Z",
+      },
+      reasons: [
+        { code: "trusted-source", signal: "supporting", detail: "Receipt was authenticated." },
+      ],
+    },
+    ...overrides,
+  };
+}
 
 function reportForStats(reportType, recordCount, id, receivedAt = "2026-08-19T12:00:00.000Z") {
   return {

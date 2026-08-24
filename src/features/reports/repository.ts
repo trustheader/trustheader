@@ -94,7 +94,7 @@ const triageBrowserSql = `
     tenant_id, id, r2_key, report_type_hint, detected_report_type, kind,
     received_at, error_code, error_detail, reprocess_status
   FROM ingest_triage
-  WHERE tenant_id = ? AND reprocess_status != 'resolved'
+  WHERE tenant_id = ? AND policy_domain = ? AND reprocess_status != 'resolved'
   ORDER BY last_seen_at DESC, id DESC
   LIMIT ?
 `;
@@ -258,9 +258,10 @@ export function createD1ReportsFeatureRepository(
       }));
     },
 
-    async listTriageBrowserItems(tenantId, limit) {
+    async listTriageBrowserItems(tenantId, policyDomain, limit) {
       const tenant = requiredTenantId(tenantId);
-      const result = await query(database, tenant, triageBrowserSql, requiredLimit(limit));
+      const domain = requiredPolicyDomain(policyDomain);
+      const result = await query(database, tenant, triageBrowserSql, domain, requiredLimit(limit));
       return result.results.map((row) => triageBrowserFromRow(row, tenant));
     },
 

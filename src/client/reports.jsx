@@ -1,8 +1,7 @@
 import { Download, Upload } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlignmentBreakdownView,
-  FailureReportsView,
   ReportBrowserView,
   ReportImportView,
   SourceVolumeView,
@@ -39,11 +38,21 @@ export default function ReportsPage({
   onReprocess,
   reprocessingReportId = null,
   reprocessResults = {},
+  reportIndex = { status: "idle" },
   request = defaultFetch,
 }) {
   const [activeTab, setActiveTab] = useState("reports");
   const [authenticityOverrideResults, setAuthenticityOverrideResults] = useState({});
   const [authenticityViews, setAuthenticityViews] = useState({});
+  const [reportEvidenceState, setReportEvidenceState] = useState({ state: "idle" });
+  const reportEvidenceRequestSequence = useRef(0);
+  const reportEvidenceRef = useRef(null);
+  const reportEvidenceTriggerRef = useRef(null);
+  const [visibleFailureReports, setVisibleFailureReports] = useState(failureReports);
+  useEffect(() => setVisibleFailureReports(failureReports), [failureReports]);
+  useEffect(() => {
+    if (reportEvidenceState.state !== "idle") reportEvidenceRef.current?.focus();
+  }, [reportEvidenceState.state]);
   const displayedReports = reports.map((report) => ({
     ...report,
     authenticity: authenticityViews[report.id] ?? report.authenticity,
@@ -86,7 +95,34 @@ export default function ReportsPage({
       }));
     }
   };
-  const stats = deriveReportStats(reports, triageItems, failureReports);
+  const reviewReportEvidence = async (report, trigger) => {
+    const sequence = reportEvidenceRequestSequence.current + 1;
+    reportEvidenceRequestSequence.current = sequence;
+    reportEvidenceTriggerRef.current = trigger;
+    setReportEvidenceState({ state: "loading", reportId: report.id });
+    try {
+      const [summary, evidence] = await Promise.all([
+        loadReportSummary(report.id, request),
+        loadReportEvidence(report.id, request),
+      ]);
+      if (reportEvidenceRequestSequence.current === sequence) {
+        setReportEvidenceState({ state: "ready", reportId: report.id, summary, evidence });
+      }
+    } catch (error) {
+      if (reportEvidenceRequestSequence.current !== sequence) return;
+      setReportEvidenceState({
+        state: "error",
+        reportId: report.id,
+        detail: error instanceof Error ? error.message : "Receipt evidence could not be loaded.",
+      });
+    }
+  };
+  const closeReportEvidence = () => {
+    reportEvidenceRequestSequence.current += 1;
+    setReportEvidenceState({ state: "idle" });
+    reportEvidenceTriggerRef.current?.focus();
+  };
+  const stats = deriveReportStats(reports, triageItems, visibleFailureReports);
   return (
     <div data-feature="reports-page" data-screen="reports">
       <header
@@ -123,7 +159,7 @@ export default function ReportsPage({
             <StatCard label="Records processed" value={stats.records} />
           </div>
           <div data-stat="unresolved">
-            <StatCard label="Unresolved payloads" value={stats.unresolved} />
+            <StatCard label="Domain-keyed unresolved payloads shown" value={stats.unresolved} />
           </div>
           <div data-stat="failures">
             <StatCard label="Failure reports shown" value={stats.failures} />
@@ -132,11 +168,14 @@ export default function ReportsPage({
         <Explanation id="report-counts-explanation" summary="What these report counts mean">
           <p>
             Reports shown counts report files for this domain; records processed counts the sending
-            observations inside them. An unresolved payload arrived but could not yet contribute
-            evidence. A failure report describes one delivery that failed authentication and is kept
-            separate from aggregate reporting totals.
+            observations inside them. Domain-keyed unresolved payloads shown counts only triage rows
+            attributed to this selected domain. Rows received before domain-scoped triage recording
+            are excluded, so this is not total triage history. A failure report describes one
+            delivery that failed authentication and is kept separate from aggregate reporting
+            totals.
           </p>
         </Explanation>
+        <ReportIndexCoverage state={reportIndex} />
       </section>
 
       <Tabs label="Report views" tabs={reportTabs} activeId={activeTab} onChange={setActiveTab} />
@@ -160,9 +199,20 @@ export default function ReportsPage({
               onReprocess={onReprocess}
               reprocessingReportId={reprocessingReportId}
               reprocessResults={reprocessResults}
+              onReviewEvidence={reviewReportEvidence}
+              reviewingEvidenceReportId={
+                reportEvidenceState.state === "idle" ? null : reportEvidenceState.reportId
+              }
               onAuthenticityOverride={applyAuthenticityOverride}
               authenticityOverrideResults={authenticityOverrideResults}
             />
+            {reportEvidenceState.state === "idle" ? null : (
+              <ReportEvidenceDetail
+                ref={reportEvidenceRef}
+                evidenceState={reportEvidenceState}
+                onClose={closeReportEvidence}
+              />
+            )}
             {reports.length === 0 ? (
               <EmptyState title="No reports yet for the selected filters">
                 Ingested reports will appear here once report files arrive for this domain.
@@ -213,15 +263,18 @@ export default function ReportsPage({
         >
           <Explanation id="triage-explanation" summary="Why a payload needs triage">
             <p>
-              Triage contains arrivals that could not become trusted evidence for this domain.
-              Reprocess only after the format or authenticity concern is understood; doing so asks
-              the pipeline to evaluate the archived payload again and does not mark it as valid.
+              Triage contains domain-keyed arrivals that could not become trusted evidence for this
+              domain. Rows received before domain-scoped triage recording are excluded; no domain is
+              inferred for them. Reprocess only after the format or authenticity concern is
+              understood; doing so asks the pipeline to evaluate the archived payload again and does
+              not mark it as valid.
             </p>
           </Explanation>
           <Panel as="div" variant="flush" data-panel="triage-items">
             {triageItems.length === 0 ? (
-              <EmptyState title="Nothing to triage">
-                Unknown and unparsed payloads will appear here when they need operator attention.
+              <EmptyState title="No domain-keyed triage items">
+                No unresolved rows attributed to this domain are shown. Earlier unkeyed triage rows
+                may still exist outside this domain-keyed view.
               </EmptyState>
             ) : (
               <ReportBrowserView
@@ -236,7 +289,23 @@ export default function ReportsPage({
             )}
           </Panel>
           <Panel>
-            <FailureReportsView reports={failureReports} />
+            <FailureReportControls
+              reports={visibleFailureReports}
+              privacy={failureReportPrivacy}
+              policyDomain={policyDomain}
+              request={request}
+              onDeleted={(reportId) => {
+                setVisibleFailureReports((current) =>
+                  current.filter((report) => report.id !== reportId),
+                );
+              }}
+              onPurged={(reportIds) => {
+                const purged = new Set(reportIds);
+                setVisibleFailureReports((current) =>
+                  current.filter((report) => !purged.has(report.id)),
+                );
+              }}
+            />
             <p style={{ color: "var(--color-ink-faint)" }}>
               {failureReportPrivacy.retained} {failureReportPrivacy.discarded}{" "}
               {failureReportPrivacy.rawArchive}
@@ -245,6 +314,775 @@ export default function ReportsPage({
         </div>
       </TabPanel>
     </div>
+  );
+}
+
+export const FAILURE_REPORT_DELETION_NOTICE =
+  "Permanently deletes this failure report's report row, minimized failure detail, warnings, authenticity evidence, override history, replay state, any triage rows for the same archived object, and the raw archived object. It retains only a content-free purge tombstone. Other reports and archived objects are not removed.";
+
+export const FAILURE_REPORT_DOMAIN_PURGE_NOTICE =
+  "Permanently deletes up to 16 failure reports for this policy domain per request. Each deletion removes the same raw and derived data as single-report deletion. Reports for other policy domains are not removed; repeat only when the result says more remain.";
+
+function ReportIndexCoverage({ state }) {
+  if (state.status === "idle") return null;
+  if (state.status === "loading") return <p role="status">Loading report archive index…</p>;
+  if (state.status === "error") {
+    return <p role="alert">The report archive index is unavailable: {state.detail}</p>;
+  }
+  const reports = Array.isArray(state.data?.reports) ? state.data.reports : null;
+  const nextCursor = state.data?.nextCursor;
+  if (reports === null || (nextCursor !== null && !isText(nextCursor))) {
+    return <p role="alert">The report archive index response was invalid.</p>;
+  }
+  return (
+    <p aria-label="Report archive index coverage">
+      Report archive index: {String(reports.length)} newest summaries loaded for this domain.{" "}
+      {nextCursor === null
+        ? "This is the final page."
+        : "More summaries are available through the next archive-index page."}
+    </p>
+  );
+}
+
+export function ReportEvidenceDetail({ ref, evidenceState, onClose }) {
+  const evidence = evidenceState.state === "ready" ? evidenceState.evidence : null;
+  const summary = evidenceState.state === "ready" ? (evidenceState.summary ?? null) : null;
+  return (
+    <section
+      ref={ref}
+      id="report-evidence-detail"
+      aria-labelledby="report-evidence-heading"
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onClose();
+      }}
+    >
+      <h3 id="report-evidence-heading">
+        Receipt evidence for report {String(evidenceState.reportId)}
+      </h3>
+      {evidenceState.state === "loading" ? <p role="status">Loading receipt evidence…</p> : null}
+      {evidenceState.state === "error" ? <p role="alert">{evidenceState.detail}</p> : null}
+      {summary === null ? null : <ReportSummaryDetail summary={summary} />}
+      {evidence === null ? null : evidence.evidenceRecorded ? (
+        <RecordedReportEvidence evidence={evidence} />
+      ) : (
+        <dl>
+          <DetailField label="Evidence capture" value="Not recorded" />
+          <DetailField label="Detected format" value={evidence.detectedFormat} />
+          <DetailField label="Schema generation" value={evidence.schemaGeneration} />
+          <DetailField label="Report received" value={evidence.receivedAt} />
+          <DetailField
+            label="Why evidence is unavailable"
+            value="This report predates receipt-evidence capture. Missing evidence is unknown, not empty."
+          />
+        </dl>
+      )}
+      <Button intent="ghost" onClick={onClose}>
+        Close receipt evidence
+      </Button>
+    </section>
+  );
+}
+
+function ReportSummaryDetail({ summary }) {
+  return (
+    <dl aria-label="Canonical report summary">
+      <DetailField label="Report type" value={summary.reportType} />
+      <DetailField label="Policy domain" value={summary.policyDomain} />
+      <DetailField label="Period start" value={epochSecondsLabel(summary.periodStart)} />
+      <DetailField label="Period end" value={epochSecondsLabel(summary.periodEnd)} />
+      <DetailField label="Records" value={String(summary.recordCount)} />
+    </dl>
+  );
+}
+
+export function epochSecondsLabel(value) {
+  const date = new Date(value * 1_000);
+  if (Number.isNaN(date.valueOf())) return `${String(value)} seconds since epoch`;
+  return `${new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  }).format(date)} UTC`;
+}
+
+function RecordedReportEvidence({ evidence }) {
+  const authenticity = evidence.authenticity;
+  return (
+    <>
+      <dl>
+        <DetailField label="Evidence capture" value="Recorded at receipt" />
+        <DetailField label="Detected format" value={evidence.detectedFormat} />
+        <DetailField label="Schema generation" value={evidence.schemaGeneration} />
+        <DetailField label="Report received" value={evidence.receivedAt} />
+        <DetailField label="Stored byte size" value={String(evidence.rawSize)} />
+        <DetailField label="SHA-256" value={evidence.sha256} />
+        <DetailField
+          label="Authenticity assessed"
+          value={authenticity.assessedAt ?? "Not evaluated at receipt"}
+        />
+        <DetailField
+          label="Trusted receipt provenance"
+          value={
+            authenticity.provenance === null
+              ? "Unavailable"
+              : `${authenticity.provenance.source} observed ${authenticity.provenance.observedAt}`
+          }
+        />
+      </dl>
+      {evidence.warnings.length === 0 ? (
+        <p>No parser warnings were recorded.</p>
+      ) : (
+        <ol aria-label="Parser warnings recorded at receipt">
+          {evidence.warnings.map((warning, index) => (
+            <li key={`${warning.code}-${String(index)}`}>
+              <strong>{warning.code}: </strong>
+              {warning.message}
+              {warning.path === null ? "" : ` (${warning.path})`}
+            </li>
+          ))}
+        </ol>
+      )}
+      {authenticity.reasons.length === 0 ? (
+        <p>No authenticity reasons were recorded.</p>
+      ) : (
+        <ol aria-label="Authenticity reasons recorded at receipt">
+          {authenticity.reasons.map((reason, index) => (
+            <li key={`${reason.code}-${String(index)}`}>
+              <strong>
+                {reason.code} · {reason.signal}:{" "}
+              </strong>
+              {reason.detail}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
+export async function loadReportEvidence(reportId, request = defaultFetch) {
+  if (!Number.isSafeInteger(reportId) || reportId < 1) {
+    throw new Error("A valid report ID is required.");
+  }
+  const response = await request(`/api/v1/reports/${String(reportId)}/evidence`, {
+    headers: { accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(
+      body?.error?.message ??
+        `The receipt evidence request failed with ${String(response.status)}.`,
+    );
+  }
+  const evidence = sanitizeReportEvidence(body.data?.evidence, reportId);
+  if (evidence === null) throw new Error("The receipt evidence response was invalid.");
+  return evidence;
+}
+
+export async function loadReportSummary(reportId, request = defaultFetch) {
+  if (!Number.isSafeInteger(reportId) || reportId < 1) {
+    throw new Error("A valid report ID is required.");
+  }
+  const response = await request(`/api/v1/reports/${String(reportId)}`, {
+    headers: { accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(
+      body?.error?.message ?? `The report summary request failed with ${String(response.status)}.`,
+    );
+  }
+  const value = body.data?.report;
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    value.id !== reportId ||
+    !REPORT_TYPES.has(value.reportType) ||
+    !isDomainOnly(value.policyDomain) ||
+    !nonNegativeInteger(value.periodStart) ||
+    !nonNegativeInteger(value.periodEnd) ||
+    !isText(value.receivedAt) ||
+    !nonNegativeInteger(value.recordCount)
+  ) {
+    throw new Error("The report summary response was invalid.");
+  }
+  return {
+    id: reportId,
+    reportType: value.reportType,
+    policyDomain: value.policyDomain,
+    periodStart: value.periodStart,
+    periodEnd: value.periodEnd,
+    receivedAt: value.receivedAt,
+    recordCount: value.recordCount,
+  };
+}
+
+const REPORT_TYPES = new Set(["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]);
+
+function nonNegativeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function sanitizeReportEvidence(value, reportId) {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    value.reportId !== reportId ||
+    !isText(value.receivedAt) ||
+    !isText(value.detectedFormat) ||
+    !isText(value.schemaGeneration)
+  ) {
+    return null;
+  }
+  const common = {
+    reportId,
+    receivedAt: value.receivedAt,
+    detectedFormat: value.detectedFormat,
+    schemaGeneration: value.schemaGeneration,
+  };
+  if (value.evidenceRecorded === false) {
+    if (
+      value.reason !== "predates-evidence-capture" ||
+      value.rawSize !== null ||
+      value.sha256 !== null ||
+      value.warnings !== null ||
+      value.authenticity !== null
+    ) {
+      return null;
+    }
+    return { ...common, evidenceRecorded: false, reason: value.reason };
+  }
+  if (
+    value.evidenceRecorded !== true ||
+    !Number.isSafeInteger(value.rawSize) ||
+    value.rawSize < 0 ||
+    !/^[0-9a-f]{64}$/u.test(value.sha256) ||
+    !Array.isArray(value.warnings)
+  ) {
+    return null;
+  }
+  const warnings = value.warnings.map(sanitizeEvidenceWarning);
+  const authenticity = sanitizeEvidenceAuthenticity(value.authenticity);
+  if (warnings.some((warning) => warning === null) || authenticity === null) return null;
+  return {
+    ...common,
+    evidenceRecorded: true,
+    rawSize: value.rawSize,
+    sha256: value.sha256,
+    warnings,
+    authenticity,
+  };
+}
+
+function sanitizeEvidenceWarning(value) {
+  return value !== null &&
+    typeof value === "object" &&
+    isText(value.code) &&
+    isText(value.message) &&
+    (value.path === null || isText(value.path))
+    ? { code: value.code, message: value.message, path: value.path }
+    : null;
+}
+
+function sanitizeEvidenceAuthenticity(value) {
+  if (value === null || typeof value !== "object") return null;
+  const provenance = value.provenance;
+  if (
+    provenance !== null &&
+    (typeof provenance !== "object" ||
+      (provenance.source !== "email-routing-activity" && provenance.source !== "operator-upload") ||
+      !isText(provenance.observedAt))
+  ) {
+    return null;
+  }
+  if (!Array.isArray(value.reasons)) return null;
+  const reasons = value.reasons.map((reason) =>
+    reason !== null &&
+    typeof reason === "object" &&
+    isText(reason.code) &&
+    (reason.signal === "supporting" ||
+      reason.signal === "concerning" ||
+      reason.signal === "unknown") &&
+    isText(reason.detail)
+      ? { code: reason.code, signal: reason.signal, detail: reason.detail }
+      : null,
+  );
+  if (reasons.some((reason) => reason === null)) return null;
+  return {
+    assessedAt: value.assessedAt === null || isText(value.assessedAt) ? value.assessedAt : null,
+    provenance:
+      provenance === null ? null : { source: provenance.source, observedAt: provenance.observedAt },
+    reasons,
+  };
+}
+
+export function FailureReportControls({
+  reports,
+  privacy,
+  policyDomain,
+  request = defaultFetch,
+  onDeleted,
+  onPurged = () => {},
+}) {
+  const [selectedId, setSelectedId] = useState(null);
+  const [detailState, setDetailState] = useState({ state: "idle" });
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deletionStatus, setDeletionStatus] = useState(null);
+  const [purgeConfirming, setPurgeConfirming] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeStatus, setPurgeStatus] = useState(null);
+  const [purgeHasMore, setPurgeHasMore] = useState(false);
+  const detailRef = useRef(null);
+  const confirmationRef = useRef(null);
+  const purgeConfirmationRef = useRef(null);
+  const deletionStatusRef = useRef(null);
+  const triggerRef = useRef(null);
+  const requestSequence = useRef(0);
+
+  useEffect(() => {
+    if (detailState.state === "ready") detailRef.current?.focus();
+  }, [detailState.state]);
+
+  useEffect(() => {
+    if (confirming) confirmationRef.current?.focus();
+  }, [confirming]);
+
+  useEffect(() => {
+    if (purgeConfirming) purgeConfirmationRef.current?.focus();
+  }, [purgeConfirming]);
+
+  useEffect(() => {
+    if (deletionStatus !== null) deletionStatusRef.current?.focus();
+  }, [deletionStatus]);
+
+  const closeDetail = () => {
+    requestSequence.current += 1;
+    setSelectedId(null);
+    setDetailState({ state: "idle" });
+    setConfirming(false);
+    triggerRef.current?.focus();
+  };
+
+  const openDetail = async (reportId, trigger) => {
+    const sequence = requestSequence.current + 1;
+    requestSequence.current = sequence;
+    triggerRef.current = trigger;
+    setSelectedId(reportId);
+    setConfirming(false);
+    setDeletionStatus(null);
+    setDetailState({ state: "loading" });
+    try {
+      const detail = await loadFailureReportDetail(reportId, request);
+      if (requestSequence.current === sequence) setDetailState({ state: "ready", detail });
+    } catch (error) {
+      if (requestSequence.current !== sequence) return;
+      setDetailState({
+        state: "error",
+        detail:
+          error instanceof Error ? error.message : "The failure report detail could not be loaded.",
+      });
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (selectedId === null || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteFailureReport(selectedId, request);
+      const deletedId = selectedId;
+      requestSequence.current += 1;
+      setSelectedId(null);
+      setDetailState({ state: "idle" });
+      setConfirming(false);
+      setDeletionStatus(
+        `Failure report ${String(deletedId)} was permanently deleted. Other reports and archived objects were left unchanged.`,
+      );
+      onDeleted(deletedId);
+    } catch (error) {
+      setDetailState({
+        state: "error",
+        detail: error instanceof Error ? error.message : "The failure report could not be deleted.",
+      });
+      setConfirming(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const confirmDomainPurge = async () => {
+    if (purging) return;
+    setPurging(true);
+    try {
+      const purge = await purgeFailureReportsForDomain(policyDomain, request);
+      onPurged(purge.purgedReportIds);
+      setPurgeConfirming(false);
+      setPurgeHasMore(purge.hasMore);
+      setPurgeStatus(formatFailureReportPurgeStatus(purge));
+    } catch (error) {
+      setPurgeStatus(
+        error instanceof Error ? error.message : "The bounded failure-report purge failed.",
+      );
+    } finally {
+      setPurging(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="failure-reports-heading">
+      <h2 id="failure-reports-heading">DMARC failure reports</h2>
+      <p>{privacy.retained}</p>
+      {purgeStatus === null ? null : <p role="status">{purgeStatus}</p>}
+      {deletionStatus === null ? null : (
+        <p ref={deletionStatusRef} role="status" tabIndex={-1}>
+          {deletionStatus}
+        </p>
+      )}
+      {reports.length === 0 ? (
+        <div role="status">
+          <h3>No failure reports received</h3>
+          <p>
+            Most major providers do not send DMARC failure reports. An empty list is normal and does
+            not mean aggregate reporting is broken.
+          </p>
+        </div>
+      ) : (
+        <ol>
+          {reports.map((report) => (
+            <li key={report.id}>
+              <article aria-labelledby={`failure-report-summary-${String(report.id)}`}>
+                <h3 id={`failure-report-summary-${String(report.id)}`}>
+                  {report.authFailure.length === 0
+                    ? report.title
+                    : `${report.title} · ${report.authFailure.join(", ")}`}
+                </h3>
+                <p>Received {report.receivedAt}</p>
+                <Button
+                  intent="ghost"
+                  aria-controls="failure-report-detail"
+                  aria-expanded={selectedId === report.id}
+                  onClick={(event) => void openDetail(report.id, event.currentTarget)}
+                >
+                  Open failure report
+                </Button>
+              </article>
+            </li>
+          ))}
+        </ol>
+      )}
+      {selectedId === null ? null : (
+        <section
+          ref={detailRef}
+          id="failure-report-detail"
+          aria-labelledby="failure-report-detail-heading"
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") closeDetail();
+          }}
+        >
+          {detailState.state === "loading" ? <p role="status">Loading failure report…</p> : null}
+          {detailState.state === "error" ? <p role="alert">{detailState.detail}</p> : null}
+          {detailState.state === "ready" ? (
+            <FailureReportDetailView
+              detail={detailState.detail}
+              confirming={confirming}
+              deleting={deleting}
+              confirmationRef={confirmationRef}
+              onRequestDelete={() => setConfirming(true)}
+              onCancelDelete={() => {
+                setConfirming(false);
+                detailRef.current?.focus();
+              }}
+              onConfirmDelete={() => void confirmDelete()}
+            />
+          ) : null}
+          <Button intent="ghost" onClick={closeDetail}>
+            Close detail
+          </Button>
+        </section>
+      )}
+      {!shouldShowFailureReportPurge(
+        reports,
+        policyDomain,
+        purgeHasMore,
+      ) ? null : purgeConfirming ? (
+        <div
+          ref={purgeConfirmationRef}
+          tabIndex={-1}
+          role="alertdialog"
+          aria-labelledby="failure-report-domain-purge-heading"
+          aria-describedby="failure-report-domain-purge-consequence"
+        >
+          <h3 id="failure-report-domain-purge-heading">
+            Purge failure reports for {policyDomain}?
+          </h3>
+          <p id="failure-report-domain-purge-consequence">{FAILURE_REPORT_DOMAIN_PURGE_NOTICE}</p>
+          <Button intent="ghost" onClick={() => setPurgeConfirming(false)}>
+            Keep domain reports
+          </Button>
+          <Button intent="danger" disabled={purging} onClick={() => void confirmDomainPurge()}>
+            {purging ? "Purging…" : "Purge up to 16 failure reports"}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <p>{FAILURE_REPORT_DOMAIN_PURGE_NOTICE}</p>
+          <Button intent="danger" onClick={() => setPurgeConfirming(true)}>
+            Purge failure reports for this domain
+          </Button>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function shouldShowFailureReportPurge(reports, policyDomain, hasMore) {
+  return isDomainOnly(policyDomain) && (reports.length > 0 || hasMore);
+}
+
+export function formatFailureReportPurgeStatus(purge) {
+  const count = purge.purgedReportIds.length;
+  const deletion =
+    count === 1
+      ? "1 failure report was permanently deleted."
+      : `${String(count)} failure reports were permanently deleted.`;
+  return `${deletion} ${
+    purge.hasMore ? "More remain for this domain." : "No further bounded purge is required."
+  }`;
+}
+
+export function FailureReportDetailView({
+  detail,
+  confirming,
+  deleting,
+  confirmationRef,
+  onRequestDelete,
+  onCancelDelete,
+  onConfirmDelete,
+}) {
+  return (
+    <article aria-labelledby="failure-report-detail-heading">
+      <h3 id="failure-report-detail-heading">Failure report {detail.id}</h3>
+      <p>Received {detail.receivedAt}</p>
+      <dl>
+        <DetailField label="Feedback type" value={detail.feedbackType} />
+        <DetailField
+          label="Authentication failure"
+          value={detail.authFailure.length === 0 ? null : detail.authFailure.join(", ")}
+        />
+        <DetailField label="Identity alignment" value={detail.identityAlignment} />
+        <DetailField label="Delivery result" value={detail.deliveryResult} />
+        <DetailField label="Reported domain" value={detail.reportedDomain} />
+        <DetailField label="Source" value={detail.sourceIp} />
+        <DetailField label="Arrival date" value={detail.arrivalDate} />
+        <DetailField label="Original envelope ID" value={detail.originalEnvelopeId} />
+        <MinimizedDetailField label="Original mail from" field={detail.originalMailFrom} />
+        <MinimizedDetailField label="Original recipient" field={detail.originalRecipient} />
+        <DetailField label="DKIM domain" value={detail.dkimDomain} />
+        <DetailField label="DKIM selector" value={detail.dkimSelector} />
+        <DetailField label="DKIM identity domain" value={detail.dkimIdentityDomain} />
+        <DetailField label="SPF DNS" value={detail.spfDns} />
+        <DetailField label="Schema generation" value={detail.schemaGeneration} />
+        <MinimizedDetailField label="Message body" field={detail.messageBody} />
+        <MinimizedDetailField label="Subject" field={detail.subject} />
+        <MinimizedDetailField label="Unnamed headers" field={detail.unnamedHeaders} />
+      </dl>
+      {confirming ? (
+        <div
+          ref={confirmationRef}
+          tabIndex={-1}
+          role="alertdialog"
+          aria-labelledby="failure-report-delete-heading"
+          aria-describedby="failure-report-delete-consequence"
+        >
+          <h4 id="failure-report-delete-heading">Permanently delete this failure report?</h4>
+          <p id="failure-report-delete-consequence">{FAILURE_REPORT_DELETION_NOTICE}</p>
+          <Button intent="ghost" onClick={onCancelDelete}>
+            Keep report
+          </Button>
+          <Button intent="danger" disabled={deleting} onClick={onConfirmDelete}>
+            {deleting ? "Deleting…" : "Permanently delete report"}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <p>{FAILURE_REPORT_DELETION_NOTICE}</p>
+          <Button intent="danger" onClick={onRequestDelete}>
+            Delete failure report
+          </Button>
+        </>
+      )}
+    </article>
+  );
+}
+
+function DetailField({ label, value }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{typeof value === "string" && value.length > 0 ? value : "Not present"}</dd>
+    </div>
+  );
+}
+
+function MinimizedDetailField({ label, field }) {
+  const value =
+    field.state === "not-present"
+      ? "Not present"
+      : field.retainedValue === null
+        ? `Redacted — ${field.reason}`
+        : `Redacted — retained domain ${field.retainedValue}. ${field.reason}`;
+  return <DetailField label={label} value={value} />;
+}
+
+export async function loadFailureReportDetail(reportId, request = defaultFetch) {
+  const path = failureReportPath(reportId);
+  const response = await request(path, { headers: { accept: "application/json" } });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(body?.error?.message ?? `The request failed with ${String(response.status)}.`);
+  }
+  const detail = sanitizeFailureReportDetail(body.data?.failureReport, reportId);
+  if (detail === null) throw new Error("The failure report detail response was invalid.");
+  return detail;
+}
+
+export async function deleteFailureReport(reportId, request = defaultFetch) {
+  const path = failureReportPath(reportId);
+  const response = await request(path, {
+    method: "DELETE",
+    headers: { accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(body?.error?.message ?? `The request failed with ${String(response.status)}.`);
+  }
+  const purge = body.data?.purge;
+  if (purge?.status !== "purged" || purge.reportId !== reportId) {
+    throw new Error("The failure report deletion response was invalid.");
+  }
+  return { status: "purged", reportId };
+}
+
+export async function purgeFailureReportsForDomain(policyDomain, request = defaultFetch) {
+  if (!isDomainOnly(policyDomain)) throw new Error("A valid policy domain is required.");
+  const parameters = new globalThis.URLSearchParams({ policyDomain, limit: "16" });
+  const response = await request(`/api/v1/failure-reports?${parameters.toString()}`, {
+    method: "DELETE",
+    headers: { accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(
+      body?.error?.message ?? `The failure-report purge failed with ${String(response.status)}.`,
+    );
+  }
+  const purge = body.data?.purge;
+  if (
+    purge === null ||
+    typeof purge !== "object" ||
+    !Array.isArray(purge.purgedReportIds) ||
+    purge.purgedReportIds.length > 16 ||
+    purge.purgedReportIds.some((id) => !Number.isSafeInteger(id) || id < 1) ||
+    new Set(purge.purgedReportIds).size !== purge.purgedReportIds.length ||
+    typeof purge.hasMore !== "boolean"
+  ) {
+    throw new Error("The failure-report purge response was invalid.");
+  }
+  return { purgedReportIds: [...purge.purgedReportIds], hasMore: purge.hasMore };
+}
+
+function failureReportPath(reportId) {
+  if (!Number.isSafeInteger(reportId) || reportId < 1) {
+    throw new Error("A valid failure report ID is required.");
+  }
+  return `/api/v1/failure-reports/${String(reportId)}`;
+}
+
+function sanitizeFailureReportDetail(value, expectedId) {
+  if (value === null || typeof value !== "object" || value.id !== expectedId) return null;
+  if (!isDiscardedField(value.messageBody) || !isDiscardedField(value.subject)) return null;
+  if (!isDiscardedField(value.unnamedHeaders)) return null;
+  if (!isMinimizedAddress(value.originalMailFrom) || !isMinimizedAddress(value.originalRecipient)) {
+    return null;
+  }
+  if (!Array.isArray(value.authFailure) || value.authFailure.some((item) => !isText(item))) {
+    return null;
+  }
+  if (!isText(value.receivedAt) || !isText(value.feedbackType) || !isText(value.schemaGeneration)) {
+    return null;
+  }
+  const textFields = [
+    "title",
+    "receivedAt",
+    "feedbackType",
+    "identityAlignment",
+    "deliveryResult",
+    "reportedDomain",
+    "sourceIp",
+    "arrivalDate",
+    "originalEnvelopeId",
+    "originalMailFromDomain",
+    "originalRcptToDomain",
+    "dkimDomain",
+    "dkimSelector",
+    "dkimIdentityDomain",
+    "spfDns",
+    "schemaGeneration",
+  ];
+  if (textFields.some((field) => value[field] != null && !isText(value[field]))) return null;
+  return Object.fromEntries([
+    ["id", value.id],
+    ...textFields.map((field) => [field, value[field] ?? null]),
+    ["authFailure", [...value.authFailure]],
+    ["originalMailFrom", value.originalMailFrom],
+    ["originalRecipient", value.originalRecipient],
+    ["messageBody", value.messageBody],
+    ["subject", value.subject],
+    ["unnamedHeaders", value.unnamedHeaders],
+  ]);
+}
+
+function isText(value) {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isDiscardedField(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    value.state === "redacted" &&
+    value.retainedValue === null &&
+    isText(value.reason)
+  );
+}
+
+function isMinimizedAddress(value) {
+  if (value === null || typeof value !== "object") return false;
+  if (value.state === "not-present") return true;
+  return (
+    value.state === "redacted" &&
+    isText(value.retainedValue) &&
+    isDomainOnly(value.retainedValue) &&
+    isText(value.reason)
+  );
+}
+
+function isDomainOnly(value) {
+  if (typeof value !== "string") return false;
+  const domain = value.toLowerCase();
+  return (
+    domain.length <= 253 &&
+    domain.includes(".") &&
+    domain
+      .split(".")
+      .every(
+        (label) =>
+          label.length >= 1 &&
+          label.length <= 63 &&
+          /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label),
+      )
   );
 }
 

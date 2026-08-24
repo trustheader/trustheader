@@ -80,6 +80,11 @@ export async function processDeadLetterBatch(
   options: {
     readonly maxRetries: number;
     readonly retryDelaySeconds?: number;
+    readonly onTerminalFailure?: (
+      message: DeadLetterEnvelope,
+      error: unknown,
+      deliveryAttempts: number,
+    ) => void;
   },
 ): Promise<void> {
   const delaySeconds = options.retryDelaySeconds ?? 30;
@@ -92,7 +97,14 @@ export async function processDeadLetterBatch(
     try {
       await recorder.record(normalized);
       message.ack();
-    } catch {
+    } catch (error: unknown) {
+      if (message.attempts >= options.maxRetries) {
+        try {
+          options.onTerminalFailure?.(normalized, error, message.attempts);
+        } catch {
+          // A best-effort signal must never suppress the queue retry decision.
+        }
+      }
       message.retry({ delaySeconds });
     }
   }

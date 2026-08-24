@@ -5,8 +5,8 @@ import {
   createAlertDigestDelivery,
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
-import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
+import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import { createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import { createPersistedTemplateTriggerResolver } from "../alerting/template-trigger-live";
@@ -21,7 +21,6 @@ import {
   type AuthenticatedApiRateLimiterNamespace,
   enforceAuthenticatedApiRateLimit,
 } from "../api/rate-limit";
-import type { ReportObjectMetadataBucket } from "../api/report-object-metadata";
 import {
   createApiAssessmentRepository,
   createApiReportRepository,
@@ -184,7 +183,6 @@ export async function handleAppRequest(
     const reportImport = reportImportFor(env);
     const reportSurfaces = createD1ReportsFeatureRepository(env.DB);
     const archive = env.ARCHIVE;
-    const objectMetadataArchive = reportObjectMetadataArchive(archive);
     const templateTrigger = templateTriggerFor(env, env.DB, tenantId, alertRepository, context);
     const scheduledExports =
       archive === undefined
@@ -227,7 +225,6 @@ export async function handleAppRequest(
           }),
       reportEvidence: reportSurfaces,
       ...(archive === undefined ? {} : { archive }),
-      ...(objectMetadataArchive === undefined ? {} : { objectMetadataArchive }),
       sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
       assessmentSurfaces: createAssessmentFeatureRepository(assessmentRepository, env.DB),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
@@ -509,15 +506,6 @@ function reportImportFor(env: AppEnvironment): ApiHandlerDependencies["reportImp
     queue: env.INGEST_QUEUE,
     maxRawBytes,
   };
-}
-
-function reportObjectMetadataArchive(
-  archive: ArchiveBucket | undefined,
-): ReportObjectMetadataBucket | undefined {
-  if (archive === undefined || !("head" in archive) || typeof archive.head !== "function") {
-    return undefined;
-  }
-  return archive as ArchiveBucket & ReportObjectMetadataBucket;
 }
 
 function templateTriggerFor(

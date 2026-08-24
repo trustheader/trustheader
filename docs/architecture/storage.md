@@ -45,7 +45,7 @@ names below are verified against `migrations/`.
 | Report identity and detail | `report`, `dmarc_row`, `dmarc_auth_dkim`, `dmarc_auth_spf`, `dmarc_override`, `tlsrpt_policy`, `tlsrpt_failure`, `dmarc_failure_report` |
 | Authenticity | `report_authenticity_reason`, `report_authenticity_override`, `report_authenticity_replay` |
 | Warnings | `report_warning` |
-| Triage | `ingest_triage` |
+| Triage | `ingest_triage` — nullable parser-established `policy_domain`; legacy or otherwise unkeyed rows are not inferred into a domain view |
 | Receipt events | `ingest_receipt_event` |
 | Pre-resolution archive | `pre_resolution_ingest_archive` |
 | Ingest address directory | `ingest_address` |
@@ -83,9 +83,10 @@ compare-and-swap (`src/storage/cache.ts:1-6`).
 
 The dead-letter queue has no further dead-letter destination (`wrangler.jsonc`, `processor` env,
 `queues.consumers`): a message that exhausts its retries on the DLQ itself is not automatically moved
-anywhere. `processDeadLetterBatch` (`src/storage/queue-consumer.ts:77-99`) treats retry exhaustion on
-the DLQ as the terminal, recorded state rather than a message to forward further — the dead letter is
-written to durable storage as a triage record for an operator to act on.
+anywhere. The consumer writes the dead letter to durable storage when D1 is available. If that write
+is still failing at the terminal attempt, it emits the storage-independent structured event
+`dead-letter-recording-terminal-failure`, carrying only the archive key, opaque correlation ID and
+attempt count. The platform then drops the queue message; the R2 archive remains the recovery point.
 
 ## Retention
 
@@ -95,9 +96,10 @@ written to durable storage as a triage record for an operator to act on.
 | Receipt events (`ingest_receipt_event`) | `RECEIPT_EVENT_RETENTION_DAYS` (`src/storage/receipt-events.ts:4`) | 90 days | No override — fixed constant |
 | Pre-resolution raw payload (unresolved recipient) | `PRE_RESOLUTION_RAW_RETENTION_DAYS` (`src/storage/pre-resolution-retention.ts:3`) | 30 days | No override — fixed constant |
 | Pre-resolution tracking row lifecycle | `PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS` (`src/storage/pre-resolution-retention.ts:4`) | 90 days | No override — fixed constant |
+| DMARC aggregate rows and children, plus TLS policy/failure details | `DEFAULT_DETAIL_RETENTION_DAYS` (`src/storage/detail-retention.ts`) | 730 days | `DETAIL_RETENTION_DAYS` — a positive integer read by the daily processor maintenance path |
 
 `DETAIL_RETENTION_DAYS` is declared in `wrangler.jsonc` (both `processor` and `app` env blocks,
-default `"730"`) and appears in generated environment typings, but nothing under `src/` reads it —
-confirmed with a repository-wide search. It does not currently implement any retention behaviour.
-This is a declared-but-unwired configuration key, not a documented 730-day report-detail retention
-window — <span class="status-planned">Planned</span>.
+default `"730"`). Daily maintenance selects at most 33 expired top-level rows, deletes at most 32,
+and reports whether more remain. DMARC child rows and overrides are removed before their parent;
+TLS failures are removed before their policy. Rows exactly at the cutoff survive, and repeating an
+exhausted run changes nothing.

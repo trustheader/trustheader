@@ -24,6 +24,7 @@ test("every mounted authenticated route reaches its named live-data screen", asy
     ["/alerts", "alerts"],
     ["/rollout", "rollout"],
     ["/diagnostics", "diagnostics"],
+    ["/data-export", "bulk-export"],
   ];
 
   for (const [path, screen] of surfaces) {

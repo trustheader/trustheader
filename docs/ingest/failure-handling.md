@@ -71,11 +71,12 @@ triage or pre-resolution row.
 **If the dead-letter consumer itself cannot record a message** — a D1 write fails, for
 example — `processDeadLetterBatch` retries that dead-letter message up to its own 5 retries. If it
 still cannot be recorded after those retries are exhausted, **the platform drops the message with no
-further queue and no further record.** This is a real operational limit, not a gap to be closed by
-more retry configuration: a message that reaches this point leaves no trace in D1 at all, only
-whatever the archive bucket and platform-level queue metrics still show. An operator troubleshooting
-a suspected silent loss should check queue-depth and dead-letter-queue metrics directly rather than
-assuming every failure is recorded in `ingest_triage` or `ingest_receipt_event`.
+further queue and no D1 record.** Immediately before that terminal drop, the processor emits
+`dead-letter-recording-terminal-failure` as a structured error outside D1. It carries the surviving
+archive key, an opaque correlation ID and attempt count, with no tenant or envelope attribution. A
+critical five-minute alert definition ships as code, but this wave does not provision or arm it.
+This is deliberately not a third queue: another consumer would recurse under the same outage.
+Recovery starts from the named R2 object.
 
 ## Recipient resolution
 
@@ -127,6 +128,13 @@ needed to diagnose the ingest failure itself.
 successfully classified and stored on a later pass (for example, after an operator-requested
 reprocess); `requestTriageReprocess` marks a row `requested` with an operator-chosen report type for
 that later pass to pick up.
+
+New rows also carry a nullable `policy_domain`. It stays `NULL` for decode failures, unknown or
+unsupported input, parse failures, and dead-letter recording: none of those states establishes a
+domain. Only a successful parser may supply it to later storage, unmonitored, duplicate or rollup
+triage. The authenticated domain view binds both tenant and exact policy domain, so historical and
+otherwise unkeyed rows remain hidden. There is intentionally no inferred backfill; the interface
+states that its count excludes those rows and is not total triage history.
 
 ## Receipt events
 

@@ -11,8 +11,9 @@ import {
   NO_REPORT_ALERT_TEMPLATE,
   OBSERVABILITY_STACK,
   opaqueSubjectKey,
-  UNKNOWN_SPIKE_ALERT,
   TEMPO_WORKER_QUERIES,
+  TERMINAL_DLQ_FAILURE_ALERT,
+  UNKNOWN_SPIKE_ALERT,
   WORKER_SCRIPT_NAMES,
 } from "../../src/observability";
 
@@ -69,6 +70,7 @@ describe("m7kni ingest alerts", () => {
       NO_REPORT_ALERT_TEMPLATE,
       UNKNOWN_SPIKE_ALERT,
       DLQ_SPIKE_ALERT,
+      TERMINAL_DLQ_FAILURE_ALERT,
     ]);
     const alertText = JSON.stringify(INGEST_ALERT_DEFINITIONS);
     expect(alertText).toContain(INGEST_METRICS.received.name);
@@ -76,6 +78,15 @@ describe("m7kni ingest alerts", () => {
     expect(alertText).toContain(INGEST_METRICS.failed.name);
     expect(alertText).toContain("${domain_key}");
     expect(alertText).toContain("${established_interval}");
+    expect(TERMINAL_DLQ_FAILURE_ALERT.queries[0]?.query).toContain(
+      'event="dead-letter-recording-terminal-failure"',
+    );
+    expect(TERMINAL_DLQ_FAILURE_ALERT.condition).toEqual({
+      refId: "failures",
+      operator: "gt",
+      threshold: 0,
+      unit: "count",
+    });
   });
 
   it("renders a per-domain no-report rule only from an opaque key", async () => {

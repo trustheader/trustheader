@@ -45,7 +45,7 @@ itself are documented on their own page, not here.
 | `EMAIL` | Send-email binding | `processor`, `app` | Outbound alert/digest delivery, scoped to an allowlist of verified destination addresses |
 | `REPORT_AUTH_DNS` | Service binding | `app` → `report_auth_dns` | The only path that can reach the DNS-publishing Worker |
 | Secrets Store bindings | Secrets Store | all Workers that need them | Named secrets (Access team domain, webhook signing key, DNS API token, and others); never a plaintext var |
-| `INGEST_RATE_LIMITER`, `APP_RATE_LIMITER`, `TLSRPT_RATE_LIMITER` | Workers Rate Limiting | `ingest`, `app`, `public` | Per-Worker admission limits |
+| `INGEST_RATE_LIMITER`, `TLSRPT_RATE_LIMITER` | Workers Rate Limiting | `ingest`, `public` | Per-Worker admission limits |
 
 ## Platform constraints that shaped the design
 

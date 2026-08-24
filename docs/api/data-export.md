@@ -1,5 +1,7 @@
 # Supported data export
 
+The authenticated application exposes this capability at `/data-export` under **Data export**.
+
 `GET /api/v1/export` is the supported way to take report data, observed sources and assessment findings out of a deployment. The route is served by the authenticated app Worker. It performs the same in-code Cloudflare Access JWT verification as every other application API handler; an outer Access policy is defence in depth, not a replacement for that check.
 
 The response is streamed from bounded, tenant-scoped D1 pages. It does not materialise the full export in Worker memory. Every storage query binds the configured tenant first, and the HTTP request cannot select another tenant.

@@ -30,7 +30,7 @@ See [ingest hardening](../ingest/hostile-input.md) for the hardening rationale b
 
 | Key | Environments | Default | Purpose | Status |
 | --- | --- | --- | --- | --- |
-| `DETAIL_RETENTION_DAYS` | processor, app | `730` | Declared as the derived aggregate and TLS detail retention window. | <span class="status-planned">Declared but unread</span> — no reference exists anywhere under `src/`. Only `FAILURE_REPORT_RETENTION_DAYS` is read for retention. |
+| `DETAIL_RETENTION_DAYS` | processor, app | `730` | Rolling derived aggregate and TLS detail retention window; daily processor maintenance deletes at most 32 top-level rows per run. | <span class="status-implemented">Implemented</span> |
 | `FAILURE_REPORT_RETENTION_DAYS` | processor | `7` | Raw-plus-derived failure-report retention window, clamped to 1–365 days at read time (`src/workers/processor.ts:615-625`). | <span class="status-implemented">Implemented</span> |
 
 ### Resolvers
@@ -81,7 +81,6 @@ check can run meaningfully.
 | `ANALYTICS` | Analytics Engine dataset | processor, app | Sampled rollups. |
 | `EMAIL` | Send Email | processor, app | Outbound notification email, restricted to an allowlist of verified destination addresses declared in `wrangler.jsonc`; both the allowlist and quota-free status depend on every entry being a verified Email Routing destination. |
 | `INGEST_RATE_LIMITER` | Rate limiter | ingest | Bounds inbound mail-handling rate (`src/ingest/smtp-admission.ts`). |
-| `APP_RATE_LIMITER` | Rate limiter | app | <span class="status-planned">Declared but unread</span> — bound in `wrangler.jsonc` and present in the generated types, but nothing under `src/` calls `.limit()` on it or otherwise references `env.APP_RATE_LIMITER`. The authenticated API's actual rate limiting goes entirely through the `AUTHENTICATED_API_RATE_LIMITER` Durable Object below. |
 | `TLSRPT_RATE_LIMITER` | Rate limiter | public | Bounds the anonymous TLS-report endpoint's request rate (`src/workers/public.ts:44`). |
 | `REPORT_AUTH_DNS` | Service binding (`WorkerEntrypoint` RPC) | app → report_auth_dns | Cross-Worker call to the DNS-authorisation publisher. `report_auth_dns`'s `fetch` handler is hard-coded to return 404; only a Worker holding this service binding can reach its RPC methods. The binding's static `props` value fixes the tenant ID; a caller cannot select one. |
 | `ASSETS` | Static assets | app | Serves the built client bundle; `run_worker_first: true` routes every request through the Worker first. |

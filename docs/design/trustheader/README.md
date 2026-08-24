@@ -106,7 +106,7 @@ The only state modeled today is `theme` and, where a screen has tabs, the active
 - Flush Panel "Assessment history" table (Started/Outcome/Score/Change), 4 rows 29 Jul → 19 Aug showing the score dropping 89.70→78.40.
 - H2 "DKIM selector health" + dashed canvas disclaimer box ("Best-effort, incomplete selector catalogue... absence is not evidence it doesn't exist") + flush Panel selector table (Selector/First-last seen/Pass rate/DNS and key/Rotation): `default` (99.1%, "1024-bit RSA (weak)", "Stale rotation"), `vendor2024` (0.0%, "DNS record missing: mail using this selector fails DKIM", "Not assessed").
 - **States**: no assessment run yet → `EmptyState` prompting to run one. Loading → Skeleton over score/chart/tables.
-- **Interactions**: read-heavy; no mutating action is modeled. A "Run assessment now" trigger is a likely needed addition — the real backend already has `assessment_run` in D1 (MSS-0041 implementation notes).
+- **Interactions**: the authenticated surface can start a manual assessment, with at most one queued or running assessment per tenant/domain. It observes terminal state through at most 60 sequential collection reads five seconds apart, then leaves any still-running work in history rather than polling without bound. Run history is directly paginated, and selecting a run loads its detail route.
 
 ### 5. Sources.dc.html
 **Purpose**: sending-source inventory grouped by network/ASN, plus a source drilldown (enrichment, heuristic classification, auth history).

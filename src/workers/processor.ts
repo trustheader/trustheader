@@ -28,11 +28,22 @@ import {
   RETAINED_RECONCILIATION_CRON,
   runRetainedReconciliation,
 } from "../maintenance/reconcile/production";
-import { createIngestTelemetry, INGEST_SPANS, type WorkerTracing } from "../observability";
+import {
+  createIngestTelemetry,
+  emitTerminalDeadLetterFailure,
+  INGEST_SPANS,
+  type WorkerTracing,
+} from "../observability";
 import { resolveStoreFirstSecret } from "../security/access";
 import { ExternalDependencyFailure } from "../shared/errors";
 import { correlationFromR2Key } from "../shared/logging";
 import { createResolver } from "../shared/resolver";
+import {
+  createD1DetailRetentionDatabase,
+  type DetailRetentionResult,
+  detailRetentionDays,
+  expireReportDetails,
+} from "../storage/detail-retention";
 import {
   createD1FailureRetentionDatabase,
   drainExpiredFailureReports,
@@ -258,6 +269,28 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
+        const result = await expireScheduledReportDetails(env, new Date());
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "report-detail-retention-completed",
+            worker: "processor",
+            ...result,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "report-detail-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
         await expireReceiptEvents(env.DB, new Date());
       } catch (error: unknown) {
         firstFailure ??= error;
@@ -382,7 +415,15 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               }
             },
           },
-          { maxRetries: 5 },
+          {
+            maxRetries: 5,
+            onTerminalFailure(message, _error, deliveryAttempts) {
+              emitTerminalDeadLetterFailure({
+                r2Key: message.body.r2Key,
+                deliveryAttempts,
+              });
+            },
+          },
         );
         return;
       }
@@ -681,6 +722,17 @@ export async function expireReceiptEvents(database: D1Database, now: Date): Prom
   return createD1ReceiptEventDatabase(database).deleteBefore(cutoff);
 }
 
+export async function expireScheduledReportDetails(
+  env: Cloudflare.ProcessorEnv,
+  now: Date,
+): Promise<DetailRetentionResult> {
+  return expireReportDetails({
+    database: createD1DetailRetentionDatabase(env.DB),
+    now,
+    retentionDays: detailRetentionDays(env.DETAIL_RETENTION_DAYS),
+  });
+}
+
 async function enqueueScheduledAssessments(env: Cloudflare.ProcessorEnv): Promise<void> {
   const result = await env.DB.prepare(
     `SELECT domain FROM monitored_domain
@@ -723,6 +775,7 @@ async function recordDeadLetter(
 ): Promise<void> {
   await recordTriage(triage, {
     message: message.body,
+    policyDomain: null,
     kind: "dead-letter",
     detectedReportType: message.body.reportTypeHint,
     attachmentIndex: -1,

@@ -4,7 +4,6 @@ export const routeInventory = [
   route("GET", "/api/v1/reports/:reportId", "reports", "foreign-detail", [404]),
   route("GET", "/api/v1/reports/:reportId/raw", "reports", "foreign-detail", [404]),
   route("GET", "/api/v1/reports/:reportId/evidence", "reports", "foreign-detail", [404]),
-  route("GET", "/api/v1/reports/:reportId/object-metadata", "reports", "foreign-detail", [404]),
   route(
     "PUT",
     "/api/v1/reports/:reportId/authenticity-override",

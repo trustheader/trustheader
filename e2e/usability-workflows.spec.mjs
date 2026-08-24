@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test } from "@playwright/test";
 
 import { readHarnessEnvironment } from "./harness-environment.mjs";
@@ -5,6 +7,19 @@ import { readHarnessEnvironment } from "./harness-environment.mjs";
 const { accessHeaders } = readHarnessEnvironment();
 
 test.use({ extraHTTPHeaders: accessHeaders });
+
+async function monitoredDomains(page) {
+  const response = await page.request.get("/api/v1/domains", {
+    headers: { accept: "application/json" },
+  });
+  expect(response.ok()).toBe(true);
+  const body = await response.json();
+  const domains = body?.data?.domains;
+  if (!Array.isArray(domains) || domains.some((item) => typeof item?.domain !== "string")) {
+    throw new Error("The monitored-domain response was invalid.");
+  }
+  return domains.map((item) => item.domain).filter(Boolean);
+}
 
 /**
  * These cover the workflows a person could not complete before Wave 17. Each one
@@ -63,6 +78,299 @@ test("an operator reaches real assessment results by choosing a monitored domain
   // The scored assessment is the result the operator came for.
   await expect(page.locator('[aria-label="Assessment score"]')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: chosen, exact: true })).toBeVisible();
+});
+
+test("a person downloads a bounded export and cannot apply finding filters to reports", async ({
+  page,
+}) => {
+  await page.goto("/data-export");
+  const screen = page.locator('[data-screen="bulk-export"]');
+  await expect(screen.getByRole("heading", { name: "Data export", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  await screen.getByLabel("Data to export").selectOption("findings");
+  await expect(screen.getByLabel("Finding status (optional)")).toBeVisible();
+  await expect(screen.getByLabel("Finding severity (optional)")).toBeVisible();
+  await screen.getByLabel("Finding status (optional)").selectOption("skipped");
+  await screen.getByLabel("Finding severity (optional)").selectOption("warn");
+
+  await screen.getByLabel("Data to export").selectOption("reports");
+  await expect(screen.getByLabel("Finding status (optional)")).toHaveCount(0);
+  await expect(screen.getByLabel("Finding severity (optional)")).toHaveCount(0);
+  await screen.getByLabel("Format").selectOption("json");
+  await screen.getByLabel("Maximum rows").fill("1");
+
+  const download = page.waitForEvent("download");
+  await screen.getByRole("button", { name: "Download export", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe("reports.json");
+  await expect(screen.getByRole("status")).toHaveText("reports.json download started.");
+});
+
+test("a person starts one bounded assessment and observes its terminal run in history", async ({
+  page,
+}) => {
+  const [policyDomain] = await monitoredDomains(page);
+  if (!policyDomain) throw new Error("No monitored domain is available for assessment proof.");
+  await page.goto(`/assessments?policyDomain=${encodeURIComponent(policyDomain)}`);
+  const screen = page.locator('[data-screen="assessments"]');
+  const controls = screen.locator('[aria-labelledby="assessment-run-controls-heading"]');
+  await expect(controls.getByRole("heading", { name: "Run assessment", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    controls.getByText(/At most one assessment can be queued or running/u),
+  ).toBeVisible();
+  await expect(controls.getByText(/at most 60 times, five seconds apart/u)).toBeVisible();
+  await expect(controls.getByRole("heading", { name: "Run history", exact: true })).toBeVisible();
+
+  const trigger = controls.getByRole("button", { name: "Run assessment", exact: true });
+  const accepted = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/assessments" &&
+      response.request().method() === "POST",
+  );
+  await trigger.click();
+  expect((await accepted).status()).toBe(202);
+  await expect(controls.getByText(/Assessment reached terminal state/u)).toBeVisible({
+    timeout: 310_000,
+  });
+  const openRun = controls.getByRole("link", { name: /^Open run \d+$/u });
+  await expect(openRun).toBeVisible();
+  const runName = await openRun.textContent();
+  if (runName === null) throw new Error("The terminal assessment did not expose its run link.");
+  const runId = runName.match(/\d+/u)?.[0];
+  if (runId === undefined) throw new Error("The terminal assessment link did not name a run ID.");
+  await expect(controls.getByRole("listitem").filter({ hasText: `Run ${runId}` })).toBeVisible();
+});
+
+test("a person reaches the report index, canonical detail and privacy-reduced receipt evidence", async ({
+  page,
+}) => {
+  const [policyDomain] = await monitoredDomains(page);
+  if (!policyDomain) throw new Error("No monitored domain is available for report evidence proof.");
+  const indexResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/reports" &&
+      response.request().method() === "GET",
+  );
+  await page.goto(`/reports?policyDomain=${encodeURIComponent(policyDomain)}`);
+  expect((await indexResponse).ok()).toBe(true);
+  const screen = page.locator('[data-screen="reports"]');
+  await expect(screen.getByLabel("Report archive index coverage")).toBeVisible({ timeout: 30_000 });
+  const review = screen
+    .getByRole("button", { name: "Review receipt evidence", exact: true })
+    .first();
+  await expect(review).toBeVisible();
+  const detailResponse = page.waitForResponse(
+    (response) =>
+      /^\/api\/v1\/reports\/\d+$/u.test(new URL(response.url()).pathname) &&
+      response.request().method() === "GET",
+  );
+  const evidenceResponse = page.waitForResponse(
+    (response) =>
+      /^\/api\/v1\/reports\/\d+\/evidence$/u.test(new URL(response.url()).pathname) &&
+      response.request().method() === "GET",
+  );
+  await review.click();
+  expect((await detailResponse).ok()).toBe(true);
+  expect((await evidenceResponse).ok()).toBe(true);
+
+  const evidence = screen.locator("#report-evidence-detail");
+  await expect(evidence).toBeFocused();
+  await expect(
+    evidence.getByRole("heading", { name: /^Receipt evidence for report \d+$/u }),
+  ).toBeVisible();
+  await expect(evidence.getByLabel("Canonical report summary")).toBeVisible();
+  await expect(evidence.getByText("Recorded at receipt", { exact: true })).toBeVisible();
+  await expect(evidence.getByText("SHA-256", { exact: true })).toBeVisible();
+  await expect(evidence.getByText("Stored byte size", { exact: true })).toBeVisible();
+  await expect(evidence.getByText("Object key", { exact: true })).toHaveCount(0);
+  await expect(evidence.getByText("Envelope sender", { exact: true })).toHaveCount(0);
+  await expect(evidence.getByText("Source event ID", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(evidence).toHaveCount(0);
+  await expect(review).toBeFocused();
+});
+
+test("domain-keyed triage appears only on the selected domain and discloses legacy exclusion", async ({
+  page,
+}) => {
+  const domains = await monitoredDomains(page);
+  if (domains.length < 2) {
+    throw new Error("Two monitored domains are required for cross-domain triage proof.");
+  }
+  const [policyDomain, otherDomain] = domains;
+  const triageRows = () => page.locator('li[aria-labelledby^="triage-item-"]');
+  const openTriage = async (domain) => {
+    await page.goto(`/reports?policyDomain=${encodeURIComponent(domain)}`);
+    const screen = page.locator('[data-screen="reports"]');
+    await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
+    await screen.getByRole("tab", { name: "Needs triage", exact: true }).click();
+    await expect(
+      screen.getByText(/Rows received before domain-scoped triage recording are excluded/u).first(),
+    ).toBeVisible();
+  };
+
+  await openTriage(policyDomain);
+  const selectedBaseline = await triageRows().count();
+  await openTriage(otherDomain);
+  const otherBaseline = await triageRows().count();
+  await openTriage(policyDomain);
+
+  const reportId = `wave22-domain-keyed-${String(Date.now())}`;
+  const malformedAfterParse = `<feedback>
+    <report_metadata><org_name>Synthetic Reporter</org_name><report_id>${reportId}</report_id><date_range><begin>1786924800</begin><end>1787011200</end></date_range></report_metadata>
+    <policy_published><domain>${policyDomain}</domain><p>none</p></policy_published>
+    <record><row><source_ip>192.0.2.201</source_ip><count>1</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row><identifiers><header_from>${policyDomain}</header_from></identifiers><auth_results/></record>
+  </feedback>`;
+  await page.getByRole("tab", { name: "Ingested reports", exact: true }).click();
+  await page.getByLabel("Select report files").setInputFiles({
+    name: "wave22-domain-keyed.xml",
+    mimeType: "application/xml",
+    buffer: Buffer.from(malformedAfterParse),
+  });
+  await expect(page.getByRole("status", { name: /Queued for parsing/u })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  await expect
+    .poll(
+      async () => {
+        await openTriage(policyDomain);
+        return triageRows().count();
+      },
+      { timeout: 120_000, intervals: [5_000] },
+    )
+    .toBe(selectedBaseline + 1);
+  await expect(
+    triageRows().filter({ hasText: "parsed aggregate report is missing a required storage field" }),
+  ).toHaveCount(1);
+
+  await openTriage(otherDomain);
+  await expect(triageRows()).toHaveCount(otherBaseline);
+});
+
+test("a person opens, cancels and deletes only disposable failure reports", async ({ page }) => {
+  const [policyDomain] = await monitoredDomains(page);
+  if (!policyDomain) throw new Error("No monitored domain is available for failure-report proof.");
+  const template = await readFile(
+    new URL("../test/fixtures/ingest/failure/standard-feedback-report.eml", import.meta.url),
+    "utf8",
+  );
+  const sources = ["192.0.2.201", "192.0.2.202"];
+  const payloads = sources.map((source, index) => ({
+    name: `wave22-disposable-failure-${String(index + 1)}.eml`,
+    mimeType: "message/rfc822",
+    buffer: Buffer.from(
+      template
+        .replace("Reported-Domain: example.invalid", `Reported-Domain: ${policyDomain}`)
+        .replace("Source-IP: 192.0.2.55", `Source-IP: ${source}`)
+        .replace(
+          "synthetic-feedback-001",
+          `wave22-disposable-${String(Date.now())}-${String(index)}`,
+        ),
+    ),
+  }));
+  const route = `/reports?policyDomain=${encodeURIComponent(policyDomain)}`;
+  const failureRows = () => page.locator('section[aria-labelledby="failure-reports-heading"] li');
+  await page.goto(route);
+  const screen = page.locator('[data-screen="reports"]');
+  await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
+  await screen.getByRole("tab", { name: "Needs triage", exact: true }).click();
+  const baseline = await failureRows().count();
+  await screen.getByRole("tab", { name: "Ingested reports", exact: true }).click();
+  await screen.getByLabel("Select report files").setInputFiles(payloads);
+  await expect(screen.getByRole("status", { name: /Queued for parsing/u })).toHaveCount(2, {
+    timeout: 30_000,
+  });
+
+  const openFailureTab = async () => {
+    await page.goto(route);
+    const mounted = page.locator('[data-screen="reports"]');
+    await expect(mounted.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
+    await mounted.getByRole("tab", { name: "Needs triage", exact: true }).click();
+  };
+  await expect
+    .poll(
+      async () => {
+        await openFailureTab();
+        return failureRows().count();
+      },
+      { timeout: 120_000, intervals: [5_000] },
+    )
+    .toBe(baseline + 2);
+
+  const rowFor = (source) => failureRows().filter({ hasText: source });
+  const deleteThroughUi = async (source) => {
+    const row = rowFor(source);
+    await expect(row).toHaveCount(1);
+    await row.getByRole("button", { name: "Open failure report", exact: true }).click();
+    const detail = page.locator("#failure-report-detail");
+    await expect(detail).toBeFocused();
+    await detail.getByRole("button", { name: "Delete failure report", exact: true }).click();
+    const dialog = detail.getByRole("alertdialog");
+    await expect(dialog).toBeFocused();
+    await expect(dialog).toContainText("raw archived object");
+    await dialog.getByRole("button", { name: "Permanently delete report", exact: true }).click();
+    await expect(rowFor(source)).toHaveCount(0);
+  };
+
+  try {
+    const first = rowFor(sources[0]);
+    await first.getByRole("button", { name: "Open failure report", exact: true }).click();
+    const detail = page.locator("#failure-report-detail");
+    await expect(detail).toBeFocused();
+    await expect(detail).not.toContainText("discarded human-readable body marker");
+    await expect(detail).not.toContainText("discarded outer subject marker");
+    await expect(detail).not.toContainText("discarded-local-part");
+    await detail.getByRole("button", { name: "Delete failure report", exact: true }).click();
+    const dialog = detail.getByRole("alertdialog");
+    await dialog.getByRole("button", { name: "Keep report", exact: true }).click();
+    await expect(detail).toBeFocused();
+    await expect(first).toHaveCount(1);
+
+    let boundedPurgeRequests = 0;
+    await page.route("**/api/v1/failure-reports?*", async (routeHandler) => {
+      if (routeHandler.request().method() !== "DELETE") return routeHandler.continue();
+      boundedPurgeRequests += 1;
+      await routeHandler.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "ok",
+          data: { purge: { purgedReportIds: [], hasMore: false } },
+        }),
+      });
+    });
+    await detail.getByRole("button", { name: "Close detail", exact: true }).click();
+    await screen
+      .getByRole("button", { name: "Purge failure reports for this domain", exact: true })
+      .click();
+    const purgeDialog = screen.getByRole("alertdialog");
+    await expect(purgeDialog).toBeFocused();
+    await expect(purgeDialog).toContainText("up to 16 failure reports");
+    await purgeDialog
+      .getByRole("button", { name: "Purge up to 16 failure reports", exact: true })
+      .click();
+    await expect(screen.getByRole("status")).toContainText(
+      "0 failure reports were permanently deleted",
+    );
+    expect(boundedPurgeRequests).toBe(1);
+    await expect(failureRows()).toHaveCount(baseline + 2);
+    await page.unroute("**/api/v1/failure-reports?*");
+
+    await deleteThroughUi(sources[0]);
+    await expect(rowFor(sources[1])).toHaveCount(1);
+    await deleteThroughUi(sources[1]);
+    await expect(failureRows()).toHaveCount(baseline);
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+    await openFailureTab();
+    for (const source of sources) {
+      if ((await rowFor(source).count()) === 1) await deleteThroughUi(source);
+    }
+  }
 });
 
 test("the header no longer offers a search control that does nothing", async ({ page }) => {
@@ -433,6 +741,198 @@ test("schedule actions belong to the selected schedule, not its downloads", asyn
   expect(consequencePrecedesAction, "removal consequence does not precede the action").toBe(true);
 });
 
+test("a person safely creates, pauses, resumes and removes one throwaway schedule", async ({
+  page,
+}) => {
+  await page.goto("/scheduled-exports");
+  const screen = page.locator('[data-screen="scheduled-exports"]');
+  await expect(screen.getByRole("heading", { name: "Scheduled exports", exact: true })).toBeVisible(
+    {
+      timeout: 30_000,
+    },
+  );
+  const rows = screen.locator("[data-schedule-row]");
+  const baselineLabels = (
+    await rows.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("aria-label") ?? "").toSorted(),
+    )
+  ).filter(Boolean);
+  const baselineWasEmpty = baselineLabels.length === 0;
+  if (baselineWasEmpty) {
+    await expect(screen.getByRole("heading", { name: "No scheduled exports" })).toBeVisible();
+  }
+
+  const candidates = [
+    { interval: "31", time: "23:59" },
+    { interval: "30", time: "23:58" },
+    { interval: "29", time: "23:57" },
+  ];
+  const chosen = candidates.find(
+    ({ interval, time }) =>
+      !baselineLabels.includes(
+        `All monitored domains, every ${interval} days at ${time} UTC, enabled`,
+      ) &&
+      !baselineLabels.includes(
+        `All monitored domains, every ${interval} days at ${time} UTC, paused`,
+      ),
+  );
+  expect(chosen, "no unique throwaway cadence remained").toBeDefined();
+  if (chosen === undefined) throw new Error("no unique throwaway cadence remained");
+  const enabledName = `All monitored domains, every ${chosen.interval} days at ${chosen.time} UTC, enabled`;
+  const pausedName = `All monitored domains, every ${chosen.interval} days at ${chosen.time} UTC, paused`;
+  let createdId = null;
+  let removed = false;
+
+  try {
+    const openForm = screen.getByRole("button", { name: "Create schedule", exact: true });
+    await openForm.focus();
+    await page.keyboard.press("Enter");
+    const form = screen
+      .getByRole("heading", { name: "Create schedule", exact: true })
+      .locator("..");
+    await screen.getByLabel("Domain scope").selectOption("policy-domain");
+    await screen
+      .getByRole("textbox", { name: "Monitored domain", exact: true })
+      .fill("not a domain");
+    let createRequests = 0;
+    const countCreate = (request) => {
+      if (
+        new URL(request.url()).pathname === "/api/v1/scheduled-exports" &&
+        request.method() === "POST"
+      ) {
+        createRequests += 1;
+      }
+    };
+    page.on("request", countCreate);
+    await form.getByRole("button", { name: "Create schedule", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(screen.getByRole("alert")).toHaveText("Enter a valid monitored domain.");
+    expect(createRequests).toBe(0);
+
+    await screen.getByLabel("Domain scope").selectOption("all-domains");
+    await screen.getByLabel("Cadence").selectOption("day");
+    await screen.getByLabel("Every").fill(chosen.interval);
+    await screen.getByLabel("UTC time").fill(chosen.time);
+    await screen.getByLabel("First reporting date").fill("2099-12-31");
+    const creation = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/v1/scheduled-exports" &&
+        response.request().method() === "POST",
+    );
+    await form.getByRole("button", { name: "Create schedule", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const creationResponse = await creation;
+    expect(creationResponse.status()).toBe(201);
+    const creationBody = await creationResponse.json();
+    expect(creationBody?.data?.schedule).toMatchObject({
+      scope: { kind: "all-domains" },
+      cadence: { unit: "day", interval: Number(chosen.interval), atUtc: chosen.time },
+      enabled: true,
+      emailChannelId: null,
+    });
+    createdId = creationBody?.data?.schedule?.scheduleId ?? null;
+    expect(typeof createdId === "string" && createdId.length > 0).toBe(true);
+    await expect(screen.getByRole("status")).toHaveText("Scheduled export created.");
+
+    const target = screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`);
+    await expect(target).toHaveCount(1);
+    await target.focus();
+    await page.keyboard.press("Enter");
+    await expect(target).toHaveAttribute("aria-pressed", "true");
+    const selected = screen.getByRole("region", { name: "Selected schedule", exact: true });
+    const management = selected.getByRole("group", { name: "Schedule management", exact: true });
+    await expect(management.getByRole("button", { name: "Pause schedule" })).toBeVisible();
+    await expect(management.getByRole("button", { name: "Remove schedule" })).toBeVisible();
+    await expect(selected).toContainText(
+      "Already-generated download files will no longer be available from this schedule.",
+    );
+
+    const patchFor = (enabled) =>
+      page.waitForResponse(async (response) => {
+        if (
+          response.request().method() !== "PATCH" ||
+          new URL(response.url()).pathname !==
+            `/api/v1/scheduled-exports/${encodeURIComponent(createdId)}`
+        ) {
+          return false;
+        }
+        const body = await response.json();
+        return (
+          body?.data?.schedule?.scheduleId === createdId && body.data.schedule.enabled === enabled
+        );
+      });
+    let changed = patchFor(false);
+    await management.getByRole("button", { name: "Pause schedule" }).click();
+    expect((await changed).status()).toBe(200);
+    await expect(screen.getByRole("status")).toHaveText("Schedule paused.");
+    const paused = screen.locator(`[data-schedule-row][aria-label="${pausedName}"]`);
+    await expect(paused).toHaveCount(1);
+    await paused.click();
+
+    changed = patchFor(true);
+    await screen.getByRole("button", { name: "Resume schedule" }).click();
+    expect((await changed).status()).toBe(200);
+    await expect(screen.getByRole("status")).toHaveText("Schedule resumed.");
+    await expect(screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`)).toHaveCount(1);
+
+    let deleteRequests = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "DELETE" &&
+        new URL(request.url()).pathname ===
+          `/api/v1/scheduled-exports/${encodeURIComponent(createdId)}`
+      ) {
+        deleteRequests += 1;
+      }
+    });
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain("Completed download files will no longer be available");
+      await dialog.dismiss();
+    });
+    await screen.getByRole("button", { name: "Remove schedule" }).click();
+    expect(deleteRequests).toBe(0);
+    await expect(screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`)).toHaveCount(1);
+
+    const deletion = page.waitForResponse(
+      (response) =>
+        response.request().method() === "DELETE" &&
+        new URL(response.url()).pathname ===
+          `/api/v1/scheduled-exports/${encodeURIComponent(createdId)}`,
+    );
+    page.once("dialog", (dialog) => dialog.accept());
+    await screen.getByRole("button", { name: "Remove schedule" }).click();
+    const deletionResponse = await deletion;
+    expect(deletionResponse.status()).toBe(200);
+    expect((await deletionResponse.json())?.data?.scheduleId).toBe(createdId);
+    removed = true;
+    await expect(screen.getByRole("status")).toHaveText("Scheduled export removed.");
+    expect(
+      (
+        await rows.evaluateAll((nodes) =>
+          nodes.map((node) => node.getAttribute("aria-label") ?? "").toSorted(),
+        )
+      ).filter(Boolean),
+    ).toEqual(baselineLabels);
+    if (baselineWasEmpty) {
+      await expect(screen.getByRole("heading", { name: "No scheduled exports" })).toBeVisible();
+    } else {
+      await expect(screen.getByRole("heading", { name: "No scheduled exports" })).toHaveCount(0);
+    }
+  } finally {
+    if (createdId !== null && !removed) {
+      await page.reload();
+      const target = screen.locator(
+        `[data-schedule-row][aria-label="${enabledName}"], [data-schedule-row][aria-label="${pausedName}"]`,
+      );
+      await expect(target).toHaveCount(1);
+      await target.click();
+      page.once("dialog", (dialog) => dialog.accept());
+      await screen.getByRole("button", { name: "Remove schedule" }).click();
+      await expect(target).toHaveCount(0);
+    }
+  }
+});
+
 test("sender inventory is the entry point and classification keeps its consequences and history", async ({
   page,
 }) => {
@@ -489,6 +989,213 @@ test("sender inventory is the entry point and classification keeps its consequen
   await expect(
     drilldown.getByRole("heading", { name: "Authentication history", exact: true }),
   ).toBeVisible();
+});
+
+test("alerts removes unavailable custom rule creation without leaving an accessibility dead end", async ({
+  page,
+}) => {
+  await page.goto("/alerts");
+  const screen = page.locator('[data-screen="alerts"]');
+  await expect(screen).toBeVisible({ timeout: 30_000 });
+  const heading = screen.getByRole("heading", {
+    name: "Alerts & notifications",
+    exact: true,
+  });
+  await expect(heading).toBeVisible();
+
+  const tablist = screen.getByRole("tablist", {
+    name: "Alert settings and history",
+    exact: true,
+  });
+  const rules = tablist.getByRole("tab", { name: "Rules", exact: true });
+  const channels = tablist.getByRole("tab", { name: "Delivery channels", exact: true });
+  const history = tablist.getByRole("tab", { name: "Alert history", exact: true });
+  await expect(tablist.getByRole("tab")).toHaveCount(3);
+  await expect(rules).toHaveAttribute("aria-selected", "true");
+  await expect(screen.getByRole("tabpanel", { name: "Rules", exact: true })).toBeVisible();
+
+  const creationName = /^(New|Create|Add) (alert )?rule$/i;
+  await expect(screen.getByRole("button", { name: creationName })).toHaveCount(0);
+  await expect(screen.getByRole("link", { name: creationName })).toHaveCount(0);
+  await expect(screen.getByText("New rule", { exact: true })).toHaveCount(0);
+  await expect(
+    screen.getByText("Custom rule creation is not available yet.", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    heading.locator("xpath=ancestor::header[1]").locator("button, a[href], [tabindex]"),
+  ).toHaveCount(0);
+  await expect(screen.locator(".new-rule-unavailable")).toHaveCount(0);
+  await expect(screen.locator("#new-rule-unavailable-description")).toHaveCount(0);
+  await expect(
+    screen.locator(
+      '[aria-describedby~="new-rule-unavailable-description"], [aria-labelledby~="new-rule-unavailable-description"]',
+    ),
+  ).toHaveCount(0);
+
+  await rules.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(channels).toBeFocused();
+  await expect(channels).toHaveAttribute("aria-selected", "true");
+  await expect(
+    screen.getByRole("tabpanel", { name: "Delivery channels", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(history).toBeFocused();
+  await expect(history).toHaveAttribute("aria-selected", "true");
+  await expect(screen.getByRole("tabpanel", { name: "Alert history", exact: true })).toBeVisible();
+});
+
+test("domain rows keep the longest status and full action set usable across desktop layouts", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/domains", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const domains = body?.data?.domains;
+    expect(
+      Array.isArray(domains) && domains.length > 0,
+      "domain population must be non-empty",
+    ).toBe(true);
+    domains[0].health = {
+      status: "unverifiable",
+      observedAt: "2026-08-24T23:59:59.000Z",
+      isStale: false,
+      staleAfterHours: 36,
+      actionNeededCount: 0,
+      uncheckedCount: 999,
+      externalAuthorization: { required: true, status: "unverifiable" },
+    };
+    await route.fulfill({ response, body: JSON.stringify(body) });
+  });
+
+  const mount = async () => {
+    const response = page.waitForResponse(
+      (candidate) =>
+        new URL(candidate.url()).pathname === "/api/v1/domains" &&
+        candidate.request().method() === "GET" &&
+        candidate.status() === 200,
+      { timeout: 30_000 },
+    );
+    await page.reload();
+    await response;
+    const screen = page.locator('[data-screen="domains"]');
+    await expect(screen).toBeVisible({ timeout: 30_000 });
+    const rows = screen.locator(".domain-list-row");
+    await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+    expect(await rows.count(), "domain population must be non-empty").toBeGreaterThan(0);
+    return rows.first();
+  };
+
+  await page.goto("/domains");
+  for (const width of [1280, 1440, 1920]) {
+    for (const theme of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
+      const row = await mount();
+      await expect(page.locator(".app")).toHaveAttribute("data-theme", theme);
+
+      const main = row.locator(".domain-list-row-main");
+      const health = row.locator(".domain-list-health .domain-health");
+      const actions = row.locator(".domain-list-actions");
+      await expect(main).not.toHaveAttribute("aria-labelledby", /.*/);
+      await expect(health).not.toHaveAttribute("aria-labelledby", /.*/);
+      await expect(
+        row.getByRole("group", {
+          name: "Domain health: Records could not be checked",
+          exact: true,
+        }),
+      ).toBeVisible();
+      const healthFields = health.locator("[data-domain-health-field]");
+      expect(await healthFields.count(), "health fields must render").toBeGreaterThan(0);
+      for (let index = 0; index < (await healthFields.count()); index += 1) {
+        await expect(healthFields.nth(index)).toHaveAttribute("aria-label", /\S/u);
+        await expect(healthFields.nth(index)).not.toHaveAttribute("aria-labelledby", /.*/);
+      }
+
+      await expect(actions.locator(".button")).toHaveCount(4);
+      const result = await row.evaluate((node) => {
+        /** @param {Element} element */
+        const box = (element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+          };
+        };
+        const mainNode = node.querySelector(".domain-list-row-main");
+        const healthNode = node.querySelector(".domain-list-health");
+        const actionsNode = node.querySelector(".domain-list-actions");
+        if (mainNode === null || healthNode === null || actionsNode === null) {
+          throw new Error("the mounted domain row is missing a required layout region");
+        }
+        const actionBoxes = [...actionsNode.querySelectorAll(".button")].map(box);
+        const copy = [
+          ...node.querySelectorAll(
+            ".domain-list-summary > strong, .domain-list-summary > small, .health-field small, .health-status-text, .domain-list-actions .button",
+          ),
+        ];
+        const lineCounts = copy.map((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const tops = [...range.getClientRects()]
+            .filter((rect) => rect.width > 0 && rect.height > 0)
+            .map((rect) => rect.top)
+            .toSorted((left, right) => left - right)
+            .filter(
+              (top, index, values) =>
+                index === 0 || Math.abs(top - (values[index - 1] ?? top)) > 0.5,
+            );
+          return { action: element.matches(".button"), lines: tops.length };
+        });
+        const tracks = getComputedStyle(node)
+          .gridTemplateColumns.split(/\s+/u)
+          .map(Number.parseFloat);
+        return {
+          main: box(mainNode),
+          health: box(healthNode),
+          actions: box(actionsNode),
+          actionBoxes,
+          actionGridColumn: getComputedStyle(actionsNode).gridColumn,
+          tracks,
+          lineCounts,
+          actionOverflow: actionsNode.scrollWidth - actionsNode.clientWidth,
+          pageOverflow:
+            Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) -
+            document.documentElement.clientWidth,
+        };
+      });
+
+      expect(result.tracks).toHaveLength(2);
+      const leftTrack = result.tracks.at(0) ?? Number.NaN;
+      const rightTrack = result.tracks.at(1) ?? Number.NaN;
+      expect(Math.abs(leftTrack - rightTrack)).toBeLessThanOrEqual(1);
+      expect(result.main.top).toBeGreaterThanOrEqual(result.health.top - 1);
+      expect(result.main.bottom).toBeLessThanOrEqual(result.health.bottom + 1);
+      expect(result.actionGridColumn).toBe("1 / -1");
+      expect(result.actions.top).toBeGreaterThanOrEqual(
+        Math.max(result.main.bottom, result.health.bottom) - 1,
+      );
+      const firstAction = result.actionBoxes.at(0);
+      expect(firstAction).toBeDefined();
+      if (firstAction === undefined) throw new Error("the domain row rendered no actions");
+      expect(result.actionBoxes.every((box) => Math.abs(box.top - firstAction.top) <= 1)).toBe(
+        true,
+      );
+      expect(
+        result.actionBoxes.every((box) => Math.abs(box.bottom - firstAction.bottom) <= 1),
+      ).toBe(true);
+      expect(result.actionOverflow).toBeLessThanOrEqual(0);
+      expect(result.pageOverflow).toBeLessThanOrEqual(0);
+      expect(result.lineCounts.every(({ lines }) => lines <= 2)).toBe(true);
+      expect(
+        result.lineCounts.filter(({ action }) => action).every(({ lines }) => lines === 1),
+      ).toBe(true);
+    }
+  }
 });
 
 const wave19Domain = process.env.WAVE19_DOMAIN;

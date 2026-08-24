@@ -2,7 +2,7 @@
 
 This directory is production-excluded evidence tooling for MSS-0196. It does not create cloud
 resources, contain credentials, or name live infrastructure. `route-inventory.mjs` is the complete
-53-route contract. `verify-evidence.mjs` accepts a redacted evidence packet only after root has run
+52-route mounted contract. `verify-evidence.mjs` accepts a redacted evidence packet only after root has run
 the authorised isolated campaign.
 
 ## Frozen topology

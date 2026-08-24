@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vitest";
 
 import {
-  PermanentQueueFailure,
   isIngestMessage,
+  PermanentQueueFailure,
   processDeadLetterBatch,
   processQueueBatch,
 } from "../../src/storage/queue-consumer";
@@ -80,6 +80,27 @@ it("normalizes a native retry-exhausted message into a dead-letter record", asyn
   });
   expect(message.ack).toHaveBeenCalledOnce();
   expect(message.retry).not.toHaveBeenCalled();
+});
+
+it("signals the terminal recording failure before the platform drops the archive pointer", async () => {
+  const wrapped = {
+    body: messageBody("terminal-recording-failure"),
+    attempts: 1,
+    failure: { code: "malformed", detail: "payload is malformed" },
+  };
+  const message = { ...queueMessage(wrapped), attempts: 5 };
+  const recordingFailure = new Error("D1 unavailable");
+  const onTerminalFailure = vi.fn();
+
+  await processDeadLetterBatch(
+    { messages: [message] },
+    { record: () => Promise.reject(recordingFailure) },
+    { maxRetries: 5, onTerminalFailure },
+  );
+
+  expect(onTerminalFailure).toHaveBeenCalledWith(wrapped, recordingFailure, 5);
+  expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
+  expect(message.ack).not.toHaveBeenCalled();
 });
 
 it("requires rawSize to be a safe nonnegative integer", () => {

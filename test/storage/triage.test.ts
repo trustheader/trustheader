@@ -1,13 +1,13 @@
 import { expect, it, vi } from "vitest";
 
 import {
-  type TriageDatabase,
-  type TriageSqlCommand,
   countUnknownTriage,
   listTriage,
   recordTriage,
   requestTriageReprocess,
   resolveClassifiedTriage,
+  type TriageDatabase,
+  type TriageSqlCommand,
 } from "../../src/storage/triage";
 
 it("records unknown payload metadata idempotently for operator triage", async () => {
@@ -23,6 +23,7 @@ it("records unknown payload metadata idempotently for operator triage", async ()
 
   await recordTriage(db, {
     message: messageBody(),
+    policyDomain: "example.invalid",
     kind: "unknown",
     detectedReportType: "unknown",
     attachmentIndex: 0,
@@ -40,16 +41,47 @@ it("records unknown payload metadata idempotently for operator triage", async ()
   expect(command?.sql).toContain("ON CONFLICT");
   expect(command?.sql).toContain("reprocess_status = 'pending'");
   expect(command?.sql).toContain("resolved_at = NULL");
+  expect(command?.sql).toContain("policy_domain");
+  expect(command?.sql.match(/\?/gu)).toHaveLength(command?.params.length ?? 0);
   expect(command?.params).toEqual(
     expect.arrayContaining([
       "default",
       "raw/unknown/2026-08-18/synthetic.eml",
+      "example.invalid",
       "unknown",
       "synthetic.bin",
       "application/octet-stream",
       "unclassified-payload",
     ]),
   );
+});
+
+it("records an explicit null domain when parsing has not established one", async () => {
+  const commands: TriageSqlCommand[] = [];
+  const db: TriageDatabase = {
+    run(command) {
+      commands.push(command);
+      return Promise.resolve({ changes: 1 });
+    },
+    all: () => Promise.resolve([]),
+    first: () => Promise.resolve(null),
+  };
+
+  await recordTriage(db, {
+    message: messageBody(),
+    policyDomain: null,
+    kind: "malformed",
+    detectedReportType: "unknown",
+    attachmentIndex: 0,
+    attachmentFilename: null,
+    attachmentContentType: null,
+    errorCode: "decode-failed",
+    errorDetail: "payload could not be decoded",
+    attempts: 1,
+    observedAt: "2026-08-18T01:02:03.000Z",
+  });
+
+  expect(commands[0]?.params[2]).toBeNull();
 });
 
 it("lists diagnostic context and exposes durable unknown volume", async () => {

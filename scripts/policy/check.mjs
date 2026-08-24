@@ -7,7 +7,9 @@ import process from "node:process";
 
 import ts from "typescript";
 
+import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
+import { validateUnusedDeclarations } from "./unused-declarations.mjs";
 
 const root = path.resolve(process.argv[2] ?? process.cwd());
 const sourceRoot = path.join(root, "src");
@@ -377,6 +379,11 @@ async function main() {
   const failures = [];
 
   failures.push(...(await validateDatasetLicences(root)));
+  try {
+    failures.push(...(await validateApiRouteAccounting(root)).failures);
+  } catch (error) {
+    failures.push(`API route accounting: ${error.message}`);
+  }
   let config;
   try {
     config = parseJsonc(await readFile(wranglerPath, "utf8"), "wrangler.jsonc");
@@ -386,6 +393,11 @@ async function main() {
   if (config) {
     checkObservability(config, failures);
     checkAppAssetAuthentication(config, failures);
+    try {
+      failures.push(...(await validateUnusedDeclarations(root, config)));
+    } catch (error) {
+      failures.push(`Unused declarations: ${error.message}`);
+    }
   }
 
   try {
@@ -430,7 +442,6 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-
   console.log("Workers policy check passed.");
   console.log("Review concerns not automated:");
   for (const concern of REVIEW_CONCERNS) console.log(`- ${concern}`);
