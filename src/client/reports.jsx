@@ -596,8 +596,8 @@ function sanitizeEvidenceAuthenticity(value) {
   ) {
     return null;
   }
-  if (!Array.isArray(value.reasons)) return null;
-  const reasons = value.reasons.map((reason) =>
+  if (value.reasons !== null && !Array.isArray(value.reasons)) return null;
+  const reasons = (value.reasons ?? []).map((reason) =>
     reason !== null &&
     typeof reason === "object" &&
     isText(reason.code) &&

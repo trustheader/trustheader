@@ -499,6 +499,23 @@ describe("TrustHeader reports screen", () => {
     expect(markup).not.toContain("provenance-event-1");
   });
 
+  it("accepts legacy receipt evidence whose unevaluated authenticity reasons are null", async () => {
+    const evidence = recordedEvidence({
+      authenticity: {
+        ...recordedEvidence().authenticity,
+        assessedAt: null,
+        provenance: null,
+        reasons: null,
+      },
+    });
+    const request = () => Promise.resolve(Response.json({ status: "ok", data: { evidence } }));
+
+    await expect(loadReportEvidence(12, request)).resolves.toMatchObject({
+      evidenceRecorded: true,
+      authenticity: { assessedAt: null, provenance: null, reasons: [] },
+    });
+  });
+
   it("renders pre-capture evidence as unknown rather than an empty receipt", () => {
     const markup = renderToStaticMarkup(
       createElement(ReportEvidenceDetail, {

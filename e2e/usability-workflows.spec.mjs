@@ -114,7 +114,8 @@ test("a person starts one bounded assessment and observes its terminal run in hi
   if (!policyDomain) throw new Error("No monitored domain is available for assessment proof.");
   await page.goto(`/assessments?policyDomain=${encodeURIComponent(policyDomain)}`);
   const screen = page.locator('[data-screen="assessments"]');
-  const controls = screen.locator('[aria-labelledby="assessment-run-controls-heading"]');
+  await expect(screen).toBeVisible({ timeout: 30_000 });
+  const controls = page.locator('[aria-labelledby="assessment-run-controls-heading"]');
   await expect(controls.getByRole("heading", { name: "Run assessment", exact: true })).toBeVisible({
     timeout: 30_000,
   });
@@ -207,6 +208,12 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
     const screen = page.locator('[data-screen="reports"]');
     await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
     await screen.getByRole("tab", { name: "Needs triage", exact: true }).click();
+    const disclosure = screen.getByRole("button", {
+      name: "Why a payload needs triage",
+      exact: true,
+    });
+    await disclosure.focus();
+    await page.keyboard.press("Enter");
     await expect(
       screen.getByText(/Rows received before domain-scoped triage recording are excluded/u).first(),
     ).toBeVisible();
@@ -230,9 +237,9 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
     mimeType: "application/xml",
     buffer: Buffer.from(malformedAfterParse),
   });
-  await expect(page.getByRole("status", { name: /Queued for parsing/u })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(
+    page.locator('[role="status"]').filter({ hasText: "Queued for parsing." }),
+  ).toBeVisible({ timeout: 30_000 });
 
   await expect
     .poll(
@@ -281,9 +288,9 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   const baseline = await failureRows().count();
   await screen.getByRole("tab", { name: "Ingested reports", exact: true }).click();
   await screen.getByLabel("Select report files").setInputFiles(payloads);
-  await expect(screen.getByRole("status", { name: /Queued for parsing/u })).toHaveCount(2, {
-    timeout: 30_000,
-  });
+  await expect(
+    screen.locator('[role="status"]').filter({ hasText: "Queued for parsing." }),
+  ).toHaveCount(2, { timeout: 30_000 });
 
   const openFailureTab = async () => {
     await page.goto(route);
