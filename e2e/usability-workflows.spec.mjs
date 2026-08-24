@@ -221,6 +221,9 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
 
   await openTriage(policyDomain);
   const selectedBaseline = await triageRows().count();
+  const matchingBaseline = await triageRows()
+    .filter({ hasText: "parsed aggregate report is missing a required storage field" })
+    .count();
   await openTriage(otherDomain);
   const otherBaseline = await triageRows().count();
   await openTriage(policyDomain);
@@ -252,7 +255,7 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
     .toBe(selectedBaseline + 1);
   await expect(
     triageRows().filter({ hasText: "parsed aggregate report is missing a required storage field" }),
-  ).toHaveCount(1);
+  ).toHaveCount(matchingBaseline + 1);
 
   await openTriage(otherDomain);
   await expect(triageRows()).toHaveCount(otherBaseline);
