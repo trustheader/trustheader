@@ -20,6 +20,31 @@ function sortedRoutes(routes) {
   );
 }
 
+function jsonBodyShape(artifact, method, path) {
+  const schema =
+    artifact.paths[path][method.toLowerCase()].requestBody.content["application/json"].schema;
+  const dereference = (candidate) =>
+    candidate.$ref === undefined
+      ? candidate
+      : artifact.components.schemas[candidate.$ref.split("/").at(-1)];
+  const shape = dereference(schema);
+  return {
+    method,
+    path,
+    required: shape.required ?? [],
+    properties: Object.keys(shape.properties ?? {}).toSorted(),
+    additionalProperties: shape.additionalProperties ?? null,
+    alternatives: (shape.oneOf ?? []).map((candidate) => {
+      const alternative = dereference(candidate);
+      return {
+        required: alternative.required ?? [],
+        properties: Object.keys(alternative.properties ?? {}).toSorted(),
+        additionalProperties: alternative.additionalProperties ?? null,
+      };
+    }),
+  };
+}
+
 describe("OpenAPI v1 artifact", () => {
   it("parses as OpenAPI 3.1 with the frozen v1 security boundary", () => {
     const artifact = readArtifact();
@@ -54,6 +79,164 @@ describe("OpenAPI v1 artifact", () => {
       expect(operation.security).toEqual([{ accessJwt: [] }]);
       expect(Object.keys(operation.responses).length).toBeGreaterThan(0);
     }
+  });
+
+  it("accounts for the request-body shape of every mounted JSON operation", () => {
+    const artifact = readArtifact();
+    const contracts = [
+      ["PUT", "/api/v1/reports/{reportId}/authenticity-override"],
+      ["POST", "/api/v1/reports/import"],
+      ["POST", "/api/v1/reports/reprocess"],
+      ["PATCH", "/api/v1/alerts/rules/{ruleId}"],
+      ["POST", "/api/v1/alerts/channels"],
+      ["POST", "/api/v1/alerts/template-trigger"],
+      ["POST", "/api/v1/assessments"],
+      ["POST", "/api/v1/scheduled-exports"],
+      ["PATCH", "/api/v1/scheduled-exports/{scheduleId}"],
+      ["PATCH", "/api/v1/sources/{sourceIp}"],
+      ["POST", "/api/v1/sources/decisions"],
+      ["PATCH", "/api/v1/sources/{sourceIp}/onboarding"],
+      ["POST", "/api/v1/domains"],
+      ["PATCH", "/api/v1/domains/{domain}"],
+    ].map(([method, path]) => jsonBodyShape(artifact, method, path));
+
+    expect(contracts).toEqual([
+      {
+        method: "PUT",
+        path: "/api/v1/reports/{reportId}/authenticity-override",
+        required: ["decision", "reason"],
+        properties: ["decision", "reason"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/reports/import",
+        required: [],
+        properties: [],
+        additionalProperties: null,
+        alternatives: [],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/reports/reprocess",
+        required: ["reportId"],
+        properties: ["reportId"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "PATCH",
+        path: "/api/v1/alerts/rules/{ruleId}",
+        required: [],
+        properties: [
+          "channelIds",
+          "delivery",
+          "enabled",
+          "parameters",
+          "scope",
+          "severity",
+          "threshold",
+        ],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/alerts/channels",
+        required: ["channelId", "kind", "target"],
+        properties: ["channelId", "kind", "target"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/alerts/template-trigger",
+        required: ["template"],
+        properties: ["template"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/assessments",
+        required: ["policyDomain"],
+        properties: ["policyDomain"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/scheduled-exports",
+        required: ["scope", "cadence", "anchorAt"],
+        properties: ["anchorAt", "cadence", "emailChannelId", "enabled", "scope"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "PATCH",
+        path: "/api/v1/scheduled-exports/{scheduleId}",
+        required: [],
+        properties: ["anchorAt", "cadence", "emailChannelId", "enabled", "scope"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "PATCH",
+        path: "/api/v1/sources/{sourceIp}",
+        required: [],
+        properties: ["decision", "forwardingVerdict", "mutedUntil", "note", "tags"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/sources/decisions",
+        required: ["sourceIps"],
+        properties: ["decision", "mutedUntil", "sourceIps", "tags"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "PATCH",
+        path: "/api/v1/sources/{sourceIp}/onboarding",
+        required: [],
+        properties: [],
+        additionalProperties: null,
+        alternatives: [
+          {
+            required: ["kind", "spfInclude"],
+            properties: ["kind", "spfInclude"],
+            additionalProperties: false,
+          },
+          { required: ["kind"], properties: ["kind"], additionalProperties: false },
+          { required: ["kind"], properties: ["kind"], additionalProperties: false },
+          { required: ["kind"], properties: ["kind"], additionalProperties: false },
+        ],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/domains",
+        required: ["domain", "ingestMode"],
+        properties: ["domain", "ingestMode"],
+        additionalProperties: false,
+        alternatives: [],
+      },
+      {
+        method: "PATCH",
+        path: "/api/v1/domains/{domain}",
+        required: [],
+        properties: [
+          "acknowledgeAddressChange",
+          "ingestMode",
+          "intentionallyNonSending",
+          "isActive",
+          "preview",
+        ],
+        additionalProperties: false,
+        alternatives: [],
+      },
+    ]);
   });
 
   it("pins the v1 envelopes, list bounds, and strict assessment trigger", () => {
@@ -142,7 +325,10 @@ describe("OpenAPI v1 artifact", () => {
     ]);
     expect(reprocessOperation.parameters).toEqual([]);
     expect(reprocessOperation.requestBody.content["application/json"].schema).toMatchObject({
-      required: ["objectKey"],
+      required: ["reportId"],
+      properties: {
+        reportId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      },
       additionalProperties: false,
     });
     expect(artifact.components.schemas.ImportOutcome).toMatchObject({

@@ -428,9 +428,13 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["objectKey"],
+                "required": ["reportId"],
                 "properties": {
-                  "objectKey": { "type": "string", "minLength": 1 }
+                  "reportId": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
                 },
                 "additionalProperties": false
               }
@@ -2170,6 +2174,9 @@
                   "isActive": {
                     "type": "boolean"
                   },
+                  "intentionallyNonSending": {
+                    "type": ["boolean", "null"]
+                  },
                   "preview": {
                     "type": "boolean"
                   },
@@ -2177,7 +2184,11 @@
                     "type": "boolean"
                   }
                 },
-                "anyOf": [{ "required": ["ingestMode"] }, { "required": ["isActive"] }],
+                "anyOf": [
+                  { "required": ["ingestMode"] },
+                  { "required": ["isActive"] },
+                  { "required": ["intentionallyNonSending"] }
+                ],
                 "additionalProperties": false
               }
             }

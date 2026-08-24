@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath, URL } from "node:url";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -8,8 +11,8 @@ import {
 } from "../../src/api/report-import";
 import type { MonitoredDomainStore } from "../../src/data/domains";
 import type { ReportArchiveReference } from "../../src/features/reports/models";
-import type { ArchiveBucket, ArchiveRawInput } from "../../src/storage/archive";
 import type { MonitoredDomainRow } from "../../src/shared/types";
+import type { ArchiveBucket, ArchiveRawInput } from "../../src/storage/archive";
 
 const TOKEN = "b".repeat(48);
 const OBJECT_KEY = "raw/dmarc-aggregate/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.xml";
@@ -223,6 +226,52 @@ describe("operator report import API", () => {
 });
 
 describe("archive reprocess API", () => {
+  it("accepts the request body published by the OpenAPI artifact", async () => {
+    const artifact = JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL("../../docs/api/openapi-v1.json", import.meta.url)),
+        "utf8",
+      ),
+    ) as {
+      paths: Record<
+        string,
+        { post: { requestBody: { content: { "application/json": { schema: unknown } } } } }
+      >;
+    };
+    const schema = artifact.paths["/api/v1/reports/reprocess"]?.post.requestBody.content[
+      "application/json"
+    ].schema as { required: string[]; properties: Record<string, unknown> };
+    expect(schema.required).toEqual(["reportId"]);
+    expect(Object.keys(schema.properties)).toEqual(["reportId"]);
+
+    const response = await handleReportImportRequest(
+      new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(Object.fromEntries(schema.required.map((key) => [key, 41]))),
+      }),
+      dependencies({
+        archive: archiveBucket({
+          body: new ReadableStream<Uint8Array>(),
+          customMetadata: {
+            "envelope-from": "operator-upload@invalid",
+            "envelope-to": `${TOKEN}@reports.example.invalid`,
+            "ingest-origin": "operator-upload",
+            "message-id": "",
+            "received-at": RECEIVED_AT,
+            "raw-size": "11",
+            sha256: SHA256,
+          },
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(202);
+  });
+
   it("denies a foreign-but-real report before reading R2 or enqueueing", async () => {
     const archive = archiveBucket({
       body: new ReadableStream<Uint8Array>(),
