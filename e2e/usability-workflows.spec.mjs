@@ -479,6 +479,10 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
 });
 
 test("an explanation is reachable by keyboard on every view that carries one", async ({ page }) => {
+  test.setTimeout(180_000);
+  // The destructive report workflow immediately before this one exercises many authenticated
+  // requests. Start the all-routes explanation sweep in a fresh production admission window.
+  await page.waitForTimeout(62_000);
   const surfaces = [
     { path: "/", screen: "overview" },
     { path: "/domains", screen: "domains" },
