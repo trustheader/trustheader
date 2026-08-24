@@ -47,6 +47,10 @@ async function resolveModuleSpecifier(fromPath, specifier) {
 function localModuleSpecifiers(sourceFile) {
   const specifiers = new Set();
   const visit = (node) => {
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) {
+      const specifier = textOf(node.moduleSpecifier);
+      if (specifier !== null) specifiers.add(specifier);
+    }
     if (ts.isImportDeclaration(node)) {
       const specifier = textOf(node.moduleSpecifier);
       if (specifier !== null) specifiers.add(specifier);
@@ -358,6 +362,11 @@ function clientCallers(source, label) {
   const callers = [];
   const visit = (node) => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      if (node.expression.text === "useSurface") {
+        for (const routePath of resolve(node.arguments[0])) {
+          callers.push({ method: "GET", path: routePath, label });
+        }
+      }
       for (const argumentIndex of knownRequestFunctions.get(node.expression.text) ?? []) {
         for (const routePath of resolve(node.arguments[argumentIndex])) {
           for (const method of requestMethods(node))
@@ -414,13 +423,14 @@ export async function validateApiRouteAccounting(
 ) {
   const routePath = path.join(root, "src/api/routes.ts");
   const routes = canonicalRoutes(await readFile(routePath, "utf8"), "src/api/routes.ts");
-  const callers = (
-    await Promise.all(
-      [...(await mountedClientSources(root))].map(async (clientPath) =>
-        clientCallers(await readFile(clientPath, "utf8"), path.relative(root, clientPath)),
-      ),
-    )
-  ).flat();
+  const mountedPaths = [...(await mountedClientSources(root))];
+  const mountedSources = await Promise.all(
+    mountedPaths.map(async (clientPath) => ({
+      label: path.relative(root, clientPath),
+      source: await readFile(clientPath, "utf8"),
+    })),
+  );
+  const callers = mountedSources.flatMap(({ source, label }) => clientCallers(source, label));
   const failures = [];
   const canonical = new Map(routes.map((route) => [routeKey(route), route]));
   const exceptionReasons = new Map();
