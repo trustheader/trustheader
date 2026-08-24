@@ -260,6 +260,10 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
 
 test("a person opens, cancels and deletes only disposable failure reports", async ({ page }) => {
   test.setTimeout(240_000);
+  // The preceding domain-triage workflow deliberately polls the authenticated API. Give this
+  // destructive workflow a clean admission window before its first request so its multi-request
+  // report screen cannot be partially mounted by the shared identity's production limiter.
+  await page.waitForTimeout(62_000);
   const [policyDomain] = await monitoredDomains(page);
   if (!policyDomain) throw new Error("No monitored domain is available for failure-report proof.");
   const template = await readFile(
@@ -283,10 +287,6 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   }));
   const route = `/reports?policyDomain=${encodeURIComponent(policyDomain)}`;
   const failureRows = () => page.locator('section[aria-labelledby="failure-reports-heading"] li');
-  // The preceding domain-triage workflow deliberately polls the authenticated API. Give this
-  // destructive workflow a clean admission window so its multi-request report screen cannot be
-  // partially mounted by the shared identity's 100-per-60-second production limiter.
-  await page.waitForTimeout(62_000);
   await page.goto(route);
   const screen = page.locator('[data-screen="reports"]');
   await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
