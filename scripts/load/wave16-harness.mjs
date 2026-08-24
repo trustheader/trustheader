@@ -40,6 +40,27 @@ function positive(values, name, fallback) {
   return value;
 }
 
+function nonNegative(values, name, fallback) {
+  const candidate = values.get(name) ?? fallback;
+  if (candidate === undefined) return undefined;
+  const value = Number(candidate);
+  if (!Number.isSafeInteger(value) || value < 0) die(`--${name} must be a non-negative integer`);
+  return value;
+}
+
+function nonNegativeInteger(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) die(`${name} must be a non-negative integer`);
+  return value;
+}
+
+function boolean(values, name, fallback) {
+  const value = values.get(name);
+  if (value === undefined) return fallback;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  die(`--${name} must be true or false`);
+}
+
 function marked(value, name) {
   if (!value.toLowerCase().includes(MARKER)) die(`${name} must contain ${MARKER}`);
   return value;
@@ -135,7 +156,13 @@ export async function generateCorpus(options) {
   const id = runId(options.runId);
   const receivedAt = (options.now ?? new Date()).toISOString();
   const runDate = receivedAt.slice(0, 10);
-  const total = options.productionVolume * options.multiplier;
+  const total = nonNegativeInteger(
+    options.normalCount ?? options.productionVolume * options.multiplier,
+    "normalCount",
+  );
+  const largeCount = nonNegativeInteger(options.largeCount ?? 1, "largeCount");
+  const includeDuplicateProbe = options.includeDuplicateProbe ?? true;
+  if (total + largeCount === 0) die("Corpus must contain at least one report");
   const records = largeRecords(id, options.largeTargetBytes, options.maxDecompressedBytes);
   await mkdir(output, { recursive: true });
   const entries = [];
@@ -154,21 +181,27 @@ export async function generateCorpus(options) {
       message: message(objectKey, item.raw, item.reportId, receivedAt),
     });
   }
-  const large = payload(id, "large", 1, records);
-  if (large.xmlBytes >= options.maxDecompressedBytes)
-    die("Large report reached the hostile-input ceiling");
-  const largeFilename = `${id}-large-000001.eml`;
-  const largeKey = key(id, "large", 1, runDate);
-  await writeFile(resolve(output, largeFilename), large.raw);
-  entries.push({
-    kind: "large",
-    filename: largeFilename,
-    key: largeKey,
-    reportId: large.reportId,
-    xmlBytes: large.xmlBytes,
-    gzipBytes: large.gzipBytes,
-    message: message(largeKey, large.raw, large.reportId, receivedAt),
-  });
+  let firstLarge;
+  for (let sequence = 1; sequence <= largeCount; sequence += 1) {
+    const large = payload(id, "large", sequence, records);
+    if (large.xmlBytes >= options.maxDecompressedBytes)
+      die("Large report reached the hostile-input ceiling");
+    const largeFilename = `${id}-large-${String(sequence).padStart(6, "0")}.eml`;
+    const largeKey = key(id, "large", sequence, runDate);
+    await writeFile(resolve(output, largeFilename), large.raw);
+    const entry = {
+      kind: "large",
+      filename: largeFilename,
+      key: largeKey,
+      reportId: large.reportId,
+      xmlBytes: large.xmlBytes,
+      gzipBytes: large.gzipBytes,
+      message: message(largeKey, large.raw, large.reportId, receivedAt),
+    };
+    firstLarge ??= entry;
+    entries.push(entry);
+  }
+  const duplicate = includeDuplicateProbe ? entries[0] : undefined;
   const manifest = {
     schema: "wave16-isolated-load-manifest-v1",
     runId: id,
@@ -176,15 +209,18 @@ export async function generateCorpus(options) {
     productionVolume: options.productionVolume,
     multiplier: options.multiplier,
     statedLoadReports: total,
+    normalCount: total,
     expectedUniqueReports: entries.length,
-    expectedQueuePublishes: entries.length + 1,
-    duplicateProbe: { key: entries[0].key, reportId: entries[0].reportId },
+    expectedQueuePublishes: entries.length + (duplicate === undefined ? 0 : 1),
+    duplicateProbe:
+      duplicate === undefined ? null : { key: duplicate.key, reportId: duplicate.reportId },
     large: {
-      key: largeKey,
+      count: largeCount,
+      key: firstLarge?.key ?? null,
       records,
-      decompressedBytes: large.xmlBytes,
-      compressedBytes: large.gzipBytes,
-      rawMessageBytes: large.raw.byteLength,
+      decompressedBytes: firstLarge?.xmlBytes ?? 0,
+      compressedBytes: firstLarge?.gzipBytes ?? 0,
+      rawMessageBytes: firstLarge?.message.rawSize ?? 0,
       maxDecompressedBytes: options.maxDecompressedBytes,
     },
     tenant: { id: TENANT, policyDomain: POLICY_DOMAIN, reportingDomain: REPORTING_DOMAIN },
@@ -224,9 +260,18 @@ export async function submit(manifestPath, options = {}) {
   const account = environment("W16_ACCOUNT_ID");
   const queue = environment("W16_QUEUE_ID");
   const token = environment("CLOUDFLARE_API_TOKEN");
-  const duplicate = manifest.entries[0];
-  if (duplicate === undefined) die("Manifest must contain at least one queue message");
-  const messages = [...manifest.entries.map((entry) => entry.message), duplicate.message];
+  const duplicate = manifest.duplicateProbe;
+  const messages = [
+    ...manifest.entries.map((entry) => entry.message),
+    ...(duplicate === null
+      ? []
+      : [
+          manifest.entries.find(
+            (entry) => entry.key === duplicate.key && entry.reportId === duplicate.reportId,
+          )?.message,
+        ]),
+  ];
+  if (messages.some((entry) => entry === undefined)) die("Duplicate probe is not in the manifest");
   const progressPath = resolve(dirname(manifestPath), "submission-progress.json");
   const fetchImpl = options.fetchImpl ?? fetch;
   let submittedCount = 0;
@@ -334,6 +379,10 @@ async function renderConfig(values) {
         },
       ],
     },
+    limits: {
+      cpu_ms: positive(values, "cpu-ms", 30_000),
+      subrequests: positive(values, "subrequests", 10_000),
+    },
     durable_objects: {
       bindings: [{ name: "TENANT_COORDINATOR", class_name: "TenantCoordinator" }],
     },
@@ -374,12 +423,22 @@ async function main() {
       ),
       productionVolume: positive(values, "production-volume"),
       multiplier: positive(values, "multiplier"),
-      maxDecompressedBytes: positive(values, "max-decompressed-bytes", MAX_DECOMPRESSED_BYTES),
+      normalCount: nonNegative(values, "normal-count", undefined),
+      largeCount: nonNegative(values, "large-count", 1),
+      includeDuplicateProbe: boolean(values, "duplicate-probe", true),
+      maxDecompressedBytes: boundedDecompressedBytes(values),
       largeTargetBytes: positive(values, "large-target-bytes", 20_000_000),
     });
   if (command === "submit") return submit(resolve(required(values, "manifest")));
   if (command === "render-config") return renderConfig(values);
   die("Usage: generate, submit, or render-config");
+}
+
+function boundedDecompressedBytes(values) {
+  const value = positive(values, "max-decompressed-bytes", MAX_DECOMPRESSED_BYTES);
+  if (value > MAX_DECOMPRESSED_BYTES)
+    die(`--max-decompressed-bytes may not exceed ${String(MAX_DECOMPRESSED_BYTES)}`);
+  return value;
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename))

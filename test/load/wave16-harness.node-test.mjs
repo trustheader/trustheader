@@ -110,6 +110,54 @@ test("Wave 16 upload script splits generated records on a real portable tab", as
   }
 });
 
+test("Wave 16 corpus can produce only multiple unique large reports without a duplicate", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wave16-harness-large-count-"));
+  try {
+    const manifest = await generateCorpus({
+      out: directory,
+      runId: "wave16-large-count-test",
+      productionVolume: 1,
+      multiplier: 1,
+      normalCount: 0,
+      largeCount: 3,
+      includeDuplicateProbe: false,
+      maxDecompressedBytes: 1_000_000,
+      largeTargetBytes: 750_000,
+      now: new Date("2027-03-04T05:06:07.000Z"),
+    });
+    assert.equal(manifest.normalCount, 0);
+    assert.equal(manifest.large.count, 3);
+    assert.equal(manifest.entries.length, 3);
+    assert.equal(new Set(manifest.entries.map((entry) => entry.key)).size, 3);
+    assert.ok(manifest.entries.every((entry) => entry.kind === "large"));
+    assert.equal(manifest.duplicateProbe, null);
+    assert.equal(manifest.expectedQueuePublishes, 3);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Wave 16 corpus rejects invalid direct report counts", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wave16-harness-invalid-count-"));
+  try {
+    await assert.rejects(
+      generateCorpus({
+        out: directory,
+        runId: "wave16-invalid-count-test",
+        productionVolume: 1,
+        multiplier: 1,
+        normalCount: -1,
+        largeCount: 1,
+        maxDecompressedBytes: 1_000_000,
+        largeTargetBytes: 750_000,
+      }),
+      /normalCount must be a non-negative integer/u,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("Wave 16 config leaves the DLQ unconsumed for operator evidence", async () => {
   const directory = await mkdtemp(join(tmpdir(), "wave16-harness-config-"));
   try {
@@ -137,6 +185,10 @@ test("Wave 16 config leaves the DLQ unconsumed for operator evidence", async () 
       "synthetic-cache-id",
       "--max-batch-size",
       "10",
+      "--cpu-ms",
+      "12345",
+      "--subrequests",
+      "6789",
     ]);
     const config = JSON.parse(await readFile(output, "utf8"));
     assert.deepEqual(
@@ -144,6 +196,7 @@ test("Wave 16 config leaves the DLQ unconsumed for operator evidence", async () 
       ["wave16-config-queue"],
     );
     assert.equal(config.queues.consumers[0].dead_letter_queue, "wave16-config-dlq");
+    assert.deepEqual(config.limits, { cpu_ms: 12_345, subrequests: 6_789 });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -190,6 +243,53 @@ test("Wave 16 submitter persists progress when a no-retry publish fails", async 
     );
     assert.equal(progress.runId, manifest.runId);
     assert.equal(progress.submittedCount, 1);
+    assert.equal(progress.expectedCount, manifest.expectedQueuePublishes);
+  } finally {
+    restoreEnvironment("W16_ACCOUNT_ID", previous.account);
+    restoreEnvironment("W16_QUEUE_ID", previous.queue);
+    restoreEnvironment("CLOUDFLARE_API_TOKEN", previous.token);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Wave 16 submitter omits the duplicate publish when the manifest disables it", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wave16-harness-submit-no-duplicate-"));
+  const previous = {
+    account: process.env.W16_ACCOUNT_ID,
+    queue: process.env.W16_QUEUE_ID,
+    token: process.env.CLOUDFLARE_API_TOKEN,
+  };
+  try {
+    const manifest = await generateCorpus({
+      out: directory,
+      runId: "wave16-submit-no-duplicate-test",
+      productionVolume: 1,
+      multiplier: 1,
+      normalCount: 0,
+      largeCount: 3,
+      includeDuplicateProbe: false,
+      maxDecompressedBytes: 1_000_000,
+      largeTargetBytes: 750_000,
+    });
+    process.env.W16_ACCOUNT_ID = "synthetic-account";
+    process.env.W16_QUEUE_ID = "synthetic-queue";
+    process.env.CLOUDFLARE_API_TOKEN = "synthetic-token";
+    let calls = 0;
+    await submit(join(directory, "manifest.json"), {
+      fetchImpl() {
+        calls += 1;
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ success: true }),
+        });
+      },
+    });
+    assert.equal(calls, 3);
+    const progress = JSON.parse(
+      await readFile(join(directory, "submission-progress.json"), "utf8"),
+    );
+    assert.equal(progress.submittedCount, 3);
     assert.equal(progress.expectedCount, manifest.expectedQueuePublishes);
   } finally {
     restoreEnvironment("W16_ACCOUNT_ID", previous.account);
