@@ -82,25 +82,34 @@ it("normalizes a native retry-exhausted message into a dead-letter record", asyn
   expect(message.retry).not.toHaveBeenCalled();
 });
 
-it("signals the terminal recording failure before the platform drops the archive pointer", async () => {
+it("signals only after the configured retries are exhausted", async () => {
   const wrapped = {
     body: messageBody("terminal-recording-failure"),
     attempts: 1,
     failure: { code: "malformed", detail: "payload is malformed" },
   };
-  const message = { ...queueMessage(wrapped), attempts: 5 };
+  const retryFive = { ...queueMessage(wrapped), attempts: 5 };
+  const terminal = { ...queueMessage(wrapped), attempts: 6 };
   const recordingFailure = new Error("D1 unavailable");
   const onTerminalFailure = vi.fn();
 
   await processDeadLetterBatch(
-    { messages: [message] },
+    { messages: [retryFive] },
+    { record: () => Promise.reject(recordingFailure) },
+    { maxRetries: 5, onTerminalFailure },
+  );
+  expect(onTerminalFailure).not.toHaveBeenCalled();
+  expect(retryFive.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
+
+  await processDeadLetterBatch(
+    { messages: [terminal] },
     { record: () => Promise.reject(recordingFailure) },
     { maxRetries: 5, onTerminalFailure },
   );
 
-  expect(onTerminalFailure).toHaveBeenCalledWith(wrapped, recordingFailure, 5);
-  expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
-  expect(message.ack).not.toHaveBeenCalled();
+  expect(onTerminalFailure).toHaveBeenCalledWith(wrapped, recordingFailure, 6);
+  expect(terminal.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
+  expect(terminal.ack).not.toHaveBeenCalled();
 });
 
 it("requires rawSize to be a safe nonnegative integer", () => {

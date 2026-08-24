@@ -98,7 +98,7 @@ export async function processDeadLetterBatch(
       await recorder.record(normalized);
       message.ack();
     } catch (error: unknown) {
-      if (message.attempts >= options.maxRetries) {
+      if (message.attempts === options.maxRetries + 1) {
         try {
           options.onTerminalFailure?.(normalized, error, message.attempts);
         } catch {
