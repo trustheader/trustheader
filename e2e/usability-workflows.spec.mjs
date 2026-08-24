@@ -482,7 +482,7 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
 });
 
 test("an explanation is reachable by keyboard on every view that carries one", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(260_000);
   // The destructive report workflow immediately before this one exercises many authenticated
   // requests. Start the all-routes explanation sweep in a fresh production admission window.
   await page.waitForTimeout(62_000);
@@ -495,7 +495,12 @@ test("an explanation is reachable by keyboard on every view that carries one", a
   ];
   let proven = 0;
 
-  for (const surface of surfaces) {
+  for (const [index, surface] of surfaces.entries()) {
+    // A full navigation mounts the application shell and its live-data requests again. The first
+    // three routes can consume the shared production admission window even though this test began
+    // in a clean one, so reset the window before the remaining two routes rather than treating a
+    // rate-limited loading/error wrapper as evidence about their explanations.
+    if (index === 3) await page.waitForTimeout(62_000);
     await page.goto(surface.path);
 
     // Wait for this route's named screen before selecting its explanation. The
