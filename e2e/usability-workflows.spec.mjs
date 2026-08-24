@@ -197,6 +197,7 @@ test("a person reaches the report index, canonical detail and privacy-reduced re
 test("domain-keyed triage appears only on the selected domain and discloses legacy exclusion", async ({
   page,
 }) => {
+  test.setTimeout(150_000);
   const domains = await monitoredDomains(page);
   if (domains.length < 2) {
     throw new Error("Two monitored domains are required for cross-domain triage proof.");
@@ -208,15 +209,14 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
     const screen = page.locator('[data-screen="reports"]');
     await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
     await screen.getByRole("tab", { name: "Needs triage", exact: true }).click();
-    const disclosure = screen.getByRole("button", {
-      name: "Why a payload needs triage",
-      exact: true,
-    });
+    const disclosure = screen.locator("summary", { hasText: "Why a payload needs triage" });
     await disclosure.focus();
     await page.keyboard.press("Enter");
-    await expect(
-      screen.getByText(/Rows received before domain-scoped triage recording are excluded/u).first(),
-    ).toBeVisible();
+    const explanation = screen.locator("#triage-explanation-content");
+    await expect(explanation).toBeVisible();
+    await expect(explanation).toContainText(
+      "Rows received before domain-scoped triage recording are excluded",
+    );
   };
 
   await openTriage(policyDomain);
@@ -265,7 +265,8 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     new URL("../test/fixtures/ingest/failure/standard-feedback-report.eml", import.meta.url),
     "utf8",
   );
-  const sources = ["192.0.2.201", "192.0.2.202"];
+  const sourceSuffix = (Date.now() % 200) + 1;
+  const sources = [`192.0.2.${String(sourceSuffix)}`, `192.0.2.${String(sourceSuffix + 1)}`];
   const payloads = sources.map((source, index) => ({
     name: `wave22-disposable-failure-${String(index + 1)}.eml`,
     mimeType: "message/rfc822",

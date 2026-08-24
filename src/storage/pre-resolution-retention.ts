@@ -86,7 +86,7 @@ export async function clearPreResolutionArchive(
 ): Promise<"cleared" | "absent"> {
   const result = await database.run({
     sql: "DELETE FROM pre_resolution_ingest_archive WHERE r2_key = ?",
-    params: [requiredArchiveKey(r2Key)],
+    params: [requiredRawArchiveKey(r2Key)],
   });
   return result.changes === 0 ? "absent" : "cleared";
 }
@@ -187,6 +187,18 @@ function requiredArchiveKey(value: string): string {
   const key = value.trim();
   if (!/^raw\/unknown\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._-]+\.(?:eml|gz|zip|xml|json)$/u.test(key)) {
     throw new Error("pre-resolution archive key is outside raw/unknown");
+  }
+  return key;
+}
+
+function requiredRawArchiveKey(value: string): string {
+  const key = value.trim();
+  if (
+    !/^raw\/(?:dmarc-aggregate|dmarc-failure|tlsrpt|unknown)\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._-]+\.(?:eml|gz|zip|xml|json)$/u.test(
+      key,
+    )
+  ) {
+    throw new Error("archive key is outside the raw ingest namespace");
   }
   return key;
 }

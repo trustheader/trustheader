@@ -15,7 +15,7 @@ it("triages a parsed report missing required storage fields as permanent", async
     (message: { readonly r2Key: string }, stage: "decode" | "parse" | "storage") => Promise<void>
   >(() => Promise.resolve());
   const processor = createArchivedReportProcessor({
-    archive: archiveWith(aggregateMessage({ includeReporterEmail: false })),
+    archive: archiveWith(aggregateXml({ includeReporterEmail: false })),
     reports: unusedReportDatabase(),
     triage: capturingTriageDatabase(triageCommands),
     analytics: {
@@ -36,7 +36,13 @@ it("triages a parsed report missing required storage fields as permanent", async
 
   let failure: unknown;
   try {
-    await processor.process(messageBody("missing-email"), 1);
+    await processor.process(
+      {
+        ...messageBody("missing-email"),
+        r2Key: "raw/dmarc-aggregate/2026-08-18/missing-email.xml",
+      },
+      1,
+    );
   } catch (error: unknown) {
     failure = error;
   }
