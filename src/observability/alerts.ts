@@ -150,7 +150,7 @@ export const DLQ_SPIKE_ALERT: IngestAlertDefinition = {
 
 export const TERMINAL_DLQ_FAILURE_ALERT: IngestAlertDefinition = {
   stack: OBSERVABILITY_STACK,
-  uid: "dmarc-ingest-dlq-recording-terminal-failure",
+  uid: "dmarc-ingest-dlq-terminal-record-fail",
   title: "Ingest dead-letter recording terminal failure",
   severity: "critical",
   for: "0m",

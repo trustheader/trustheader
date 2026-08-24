@@ -126,7 +126,7 @@ at publish time.
 | `dmarc-ingest-no-report` | No `received` counter events for a domain key inside its established reporting interval | `< 1` count in that interval | warning |
 | `dmarc-ingest-unknown-spike` | `unknown`-outcome reports as a share of received reports, evaluated over a 5-minute window and held for 15 minutes | `> 0.05` (5 percent) | warning |
 | `dmarc-ingest-dlq-spike` | Dead-lettered reports as a share of received reports, evaluated over a 5-minute window and held for 15 minutes | `> 0.01` (1 percent) | critical |
-| `dmarc-ingest-dlq-recording-terminal-failure` | A DLQ message reached its terminal attempt while D1 recording still failed | `> 0` structured events in 5 minutes | critical |
+| `dmarc-ingest-dlq-terminal-record-fail` | A DLQ message reached its terminal attempt while D1 recording still failed | `> 0` structured events in 5 minutes | critical |
 
 The no-report rule is a template: `createNoReportAlert` instantiates one concrete alert per monitored
 domain key, deriving the query range from that domain's established reporting interval and requiring
