@@ -147,7 +147,14 @@ import "./observability/telemetry";
   writeFileSync(
     path.join(root, "wrangler.jsonc"),
     JSON.stringify({
-      env: { ingest: worker, processor: worker, report_auth_dns: worker, app, public: worker },
+      env: {
+        ingest: worker,
+        processor: worker,
+        report_auth_dns: worker,
+        app,
+        mcp: worker,
+        public: worker,
+      },
     }),
   );
   return root;

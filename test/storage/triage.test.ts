@@ -169,7 +169,7 @@ it("resolves only classification triage for one tenant-bound attachment", async 
   ).resolves.toBe(2);
   expect(commands[0]?.sql).toContain("reprocess_status = 'resolved'");
   expect(commands[0]?.sql).toContain(
-    "kind IN ('unknown', 'malformed', 'unmonitored', 'unsupported')",
+    "kind IN ('unknown', 'malformed', 'processing-failure', 'unmonitored', 'unsupported')",
   );
   expect(commands[0]?.params).toEqual([
     "default",

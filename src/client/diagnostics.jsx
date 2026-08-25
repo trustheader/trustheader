@@ -13,9 +13,10 @@ import {
   TabPanel,
   Tabs,
 } from "./design-system.jsx";
+import { formatOperatorTimestamp } from "./presentation.jsx";
 
-const alertKinds = new Set(["absence", "unknown-spike", "dlq-spike"]);
-const alertSeverities = new Set(["warn", "critical"]);
+const alertSeverities = new Set(["warn", "critical", "info"]);
+const deliveryStates = new Set(["pending", "delivered", "digested", "failed"]);
 const throughputStates = new Set(["observed", "expected-empty", "unknown"]);
 
 export async function loadDiagnostics(request = defaultFetch, signal = undefined) {
@@ -95,10 +96,20 @@ export function DiagnosticsView({ diagnostics }) {
         </p>
       </header>
 
+      {diagnostics.authorizationBootstrapOpen ? (
+        <Panel variant="warning" role="alert" aria-label="Authorization bootstrap warning">
+          <h2>Authorization bootstrap warning</h2>
+          <p>
+            Every verified Access identity currently has administrator access. Configure the
+            administrator identity list before relying on role restrictions.
+          </p>
+        </Panel>
+      ) : null}
+
       <section aria-label="Pipeline total meanings" data-point-of-use-explanation="pipeline-totals">
         <div className="state-grid" aria-label="Pipeline totals">
           <StatCard
-            label={`Tenant-attributed received payloads (${String(diagnostics.window.days)}d)`}
+            label={`Received items matched to monitored domains (${String(diagnostics.window.days)}d)`}
             value={displayCount(diagnostics.totals.tenantAttributedReceivedPayloads)}
           />
           <StatCard
@@ -137,48 +148,52 @@ export function DiagnosticsView({ diagnostics }) {
       </section>
 
       <div className="page-section-heading">
-        <h2>Pipeline alerts</h2>
+        <h2>Recent pipeline alert deliveries</h2>
+        <p>This is delivery history, not an active or resolved alert state.</p>
       </div>
-      {diagnostics.alerts.length === 0 ? (
+      {diagnostics.pipelineAlertHistory.length === 0 ? (
         <Panel>
-          <StatusPill tone={diagnostics.unavailable.alerts === undefined ? "success" : "warn"}>
-            {diagnostics.unavailable.alerts === undefined
-              ? "No pipeline alerts are active"
-              : "Pipeline alert state is unavailable"}
-          </StatusPill>
-          <p>
-            {diagnostics.unavailable.alerts ??
-              "No measured absence, unknown-format spike or dead-letter spike is firing in this window."}
-          </p>
+          <StatusPill tone="neutral">No recent pipeline alert deliveries</StatusPill>
+          <p>No ingest-pipeline alert deliveries were recorded in this window.</p>
         </Panel>
       ) : (
         <Panel variant="flush">
           <div
             className="table-scroll"
             tabIndex={0}
-            aria-label="Scrollable active ingest-pipeline alerts table"
+            aria-label="Scrollable recent ingest-pipeline alert deliveries table"
           >
             <table>
-              <caption>Active ingest-pipeline alerts</caption>
+              <caption>Recent ingest-pipeline alert deliveries</caption>
               <thead>
                 <tr>
-                  <th scope="col">Condition</th>
+                  <th scope="col">Event</th>
                   <th scope="col">Severity</th>
-                  <th scope="col">Evidence</th>
-                  <th scope="col">Observed</th>
+                  <th scope="col">Delivery</th>
+                  <th scope="col">Detail</th>
+                  <th scope="col">Recorded</th>
                 </tr>
               </thead>
               <tbody>
-                {diagnostics.alerts.map((alert) => (
-                  <tr key={alert.id}>
-                    <th scope="row">{alert.title}</th>
+                {diagnostics.pipelineAlertHistory.map((alert) => (
+                  <tr key={alert.eventId}>
+                    <th scope="row">{eventTitle(alert.eventType)}</th>
                     <td>
-                      <StatusPill tone={alert.severity === "critical" ? "ember" : "warn"}>
-                        {alert.severity === "critical" ? "Critical" : "Warn"}
+                      <StatusPill
+                        tone={
+                          alert.severity === "critical"
+                            ? "ember"
+                            : alert.severity === "warn"
+                              ? "warn"
+                              : "neutral"
+                        }
+                      >
+                        {eventSeverityLabel(alert.severity)}
                       </StatusPill>
                     </td>
-                    <td>{alert.detail}</td>
-                    <td>{displayTimestamp(alert.occurredAt)}</td>
+                    <td>{deliveryStateLabel(alert.deliveryState)}</td>
+                    <td>{alert.detail ?? "No delivery detail was retained."}</td>
+                    <td>{displayTimestamp(alert.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -399,11 +414,22 @@ function displayCount(value) {
 
 function displayTimestamp(value) {
   if (value === null) return "Unknown";
-  return new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(new Date(value));
+  return formatOperatorTimestamp(value);
+}
+
+function eventTitle(value) {
+  return value
+    .trim()
+    .replace(/[_-]+/gu, " ")
+    .replace(/\b\p{L}/gu, (letter) => letter.toUpperCase());
+}
+
+function eventSeverityLabel(value) {
+  return value === "critical" ? "Critical" : value === "warn" ? "Warn" : "Info";
+}
+
+function deliveryStateLabel(value) {
+  return value.replace(/-/gu, " ").replace(/\b\p{L}/gu, (letter) => letter.toUpperCase());
 }
 
 function unresolvedPayloadTrend(diagnostics) {
@@ -423,13 +449,14 @@ function unresolvedPayloadTrend(diagnostics) {
 function isDiagnostics(value) {
   return (
     isObject(value) &&
+    typeof value.authorizationBootstrapOpen === "boolean" &&
     isWindow(value.window) &&
     isTotals(value.totals) &&
     isProvenance(value.activeUnresolvedByProvenance) &&
     isLifecycleAnnotations(value.lifecycleAnnotations) &&
     isRetainedPayloadClasses(value.retainedPayloadClasses) &&
-    Array.isArray(value.alerts) &&
-    value.alerts.every(isPipelineAlert) &&
+    Array.isArray(value.pipelineAlertHistory) &&
+    value.pipelineAlertHistory.every(isPipelineAlertDelivery) &&
     isUnavailable(value.unavailable) &&
     isObject(value.throughput) &&
     Array.isArray(value.throughput.byReporter) &&
@@ -497,15 +524,16 @@ function isRetainedPayloadClasses(value) {
   );
 }
 
-function isPipelineAlert(value) {
+function isPipelineAlertDelivery(value) {
   return (
     isObject(value) &&
-    nonEmptyString(value.id) &&
-    alertKinds.has(value.kind) &&
+    Number.isSafeInteger(value.eventId) &&
+    value.eventId > 0 &&
+    nonEmptyString(value.eventType) &&
     alertSeverities.has(value.severity) &&
-    nonEmptyString(value.title) &&
-    nonEmptyString(value.detail) &&
-    (value.occurredAt === null || validTimestamp(value.occurredAt))
+    (value.detail === null || typeof value.detail === "string") &&
+    validTimestamp(value.createdAt) &&
+    deliveryStates.has(value.deliveryState)
   );
 }
 

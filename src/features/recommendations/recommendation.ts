@@ -1,4 +1,5 @@
 import type { DomainDnsSnapshotRecord } from "../../domains/snapshot";
+import type { EvidenceAvailability } from "../reports/models";
 import { parseDmarcRecord } from "../../assessment/checks/dmarc/record";
 
 export type RecommendationEvidenceState = "available" | "skipped" | "unavailable";
@@ -38,6 +39,8 @@ export interface DomainPolicyRecommendationInput {
   readonly policyDomain: string;
   readonly intentionallyNonSending: boolean | null;
   readonly observedMessageCount: number | null;
+  /** Whether the parsed-row evidence behind observedMessageCount remains readable. */
+  readonly evidenceAvailability?: EvidenceAvailability;
   readonly currentSnapshot: RecommendationDnsSnapshot | null;
   readonly dmarc: DmarcRecommendationEvidence;
   readonly spf: RecommendationSpfEvidence;
@@ -72,6 +75,7 @@ export interface PolicyRecommendationGroup {
 
 export interface DomainPolicyRecommendation {
   readonly policyDomain: string;
+  readonly evidenceAvailability: EvidenceAvailability;
   readonly complete: boolean;
   readonly group: PolicyRecommendationGroup;
 }
@@ -80,6 +84,9 @@ export function buildDomainPolicyRecommendation(
   input: DomainPolicyRecommendationInput,
 ): DomainPolicyRecommendation {
   const policyDomain = requiredDomain(input.policyDomain);
+  const evidenceAvailability =
+    input.evidenceAvailability ??
+    (input.observedMessageCount === null ? "never-received" : "available");
   if (
     input.currentSnapshot !== null &&
     requiredDomain(input.currentSnapshot.domain) !== policyDomain
@@ -128,6 +135,7 @@ export function buildDomainPolicyRecommendation(
     ]);
     return Object.freeze({
       policyDomain,
+      evidenceAvailability,
       complete: true,
       group: Object.freeze({
         kind: "non-sending-hardening" as const,
@@ -173,6 +181,7 @@ export function buildDomainPolicyRecommendation(
     const complete = dmarcValue !== null && spfValue !== null;
     return Object.freeze({
       policyDomain,
+      evidenceAvailability,
       complete,
       group: Object.freeze({
         kind: complete ? ("sending-record-set" as const) : ("evidence-unavailable" as const),
@@ -217,6 +226,7 @@ export function buildDomainPolicyRecommendation(
   ]);
   return Object.freeze({
     policyDomain,
+    evidenceAvailability,
     complete: false,
     group: Object.freeze({
       kind: "evidence-unavailable" as const,

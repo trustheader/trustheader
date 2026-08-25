@@ -47,6 +47,7 @@ export interface DomainHandlerDependencies {
   readonly cleanup?: DomainCleanupStore;
   readonly authorizationDns?: Pick<ReportAuthorizationDnsService, "reconcile">;
   readonly createVerificationResolver?: () => Resolver;
+  readonly persistDkimKeyObservations?: (snapshot: DomainDnsSnapshot) => Promise<void>;
   readonly loadDelegationExitBundle?: (
     tenantId: string,
     domain: string,
@@ -657,12 +658,16 @@ async function detailFor(
   );
   const snapshot = await snapshots.latest(dependencies.tenantId, row.domain);
   const verification = verificationFromSnapshot(required, snapshot);
-  const observedMessageCount =
-    (await store.observedMessageCount?.(dependencies.tenantId, row.domain)) ?? null;
+  const reportEvidence = store.reportEvidence
+    ? await store.reportEvidence(dependencies.tenantId, row.domain)
+    : fallbackReportEvidence(
+        (await store.observedMessageCount?.(dependencies.tenantId, row.domain)) ?? null,
+      );
   const recommendation = buildDomainPolicyRecommendation({
     policyDomain: row.domain,
     intentionallyNonSending: intentionallyNonSendingFor(row),
-    observedMessageCount,
+    observedMessageCount: reportEvidence.observedMessageCount,
+    evidenceAvailability: reportEvidence.evidenceAvailability,
     currentSnapshot: snapshot === null ? null : { domain: row.domain, records: snapshot.records },
     dmarc: {
       state: "unavailable",
@@ -689,6 +694,14 @@ async function detailFor(
     verification,
     recommendation,
     removal: removalOutcome(retained.reports, retained.assessmentRuns),
+  };
+}
+
+function fallbackReportEvidence(observedMessageCount: number | null) {
+  return {
+    observedMessageCount,
+    evidenceAvailability:
+      observedMessageCount === null ? ("never-received" as const) : ("available" as const),
   };
 }
 
@@ -725,6 +738,7 @@ async function captureAndPersist(
       .map((record) => record.name),
   });
   await snapshots.persist(snapshot);
+  await dependencies.persistDkimKeyObservations?.(snapshot);
   return snapshot;
 }
 

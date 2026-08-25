@@ -1,12 +1,16 @@
+import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
 import {
-  createPrimaryCtClient,
-  runLookalikeCron,
   type CachedCommunitySupplement,
   type CommunitySupplementCache,
-  type LookalikeCronResult,
+  createPrimaryCtClient,
   KvLookalikeDismissalStore,
+  type LookalikeCronResult,
+  runLookalikeCron,
 } from "../assessment/checks/lookalike";
-import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import {
+  createD1SubdomainObservationRepository,
+  persistReturnedCtSubdomains,
+} from "../features/subdomains/repository";
 import { defaultFetch } from "../shared/fetcher";
 
 const SCHEDULER_KEY_PREFIX = "lookalike:scheduler:v1";
@@ -145,6 +149,14 @@ export async function runScheduledLookalikeMonitoring(
               },
             }),
       });
+      await persistReturnedCtSubdomains(
+        createD1SubdomainObservationRepository(env.DB),
+        tenantId,
+        domain,
+        result.findings,
+      );
+      // Observation upserts are idempotent. Advance only after they persist so
+      // a transient D1 failure retries this candidate batch on the next run.
       await persistCandidateCursor(env.CACHE, cursorKey, result);
       findings += result.findings.length;
       unavailableQueries += result.unavailableQueries;

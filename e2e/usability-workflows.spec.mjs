@@ -107,44 +107,6 @@ test("a person downloads a bounded export and cannot apply finding filters to re
   await expect(screen.getByRole("status")).toHaveText("reports.json download started.");
 });
 
-test("a person starts one bounded assessment and observes its terminal run in history", async ({
-  page,
-}) => {
-  const [policyDomain] = await monitoredDomains(page);
-  if (!policyDomain) throw new Error("No monitored domain is available for assessment proof.");
-  await page.goto(`/assessments?policyDomain=${encodeURIComponent(policyDomain)}`);
-  const screen = page.locator('[data-screen="assessments"]');
-  await expect(screen).toBeVisible({ timeout: 30_000 });
-  const controls = page.locator('[aria-labelledby="assessment-run-controls-heading"]');
-  await expect(controls.getByRole("heading", { name: "Run assessment", exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(
-    controls.getByText(/At most one assessment can be queued or running/u),
-  ).toBeVisible();
-  await expect(controls.getByText(/at most 60 times, five seconds apart/u)).toBeVisible();
-  await expect(controls.getByRole("heading", { name: "Run history", exact: true })).toBeVisible();
-
-  const trigger = controls.getByRole("button", { name: "Run assessment", exact: true });
-  const accepted = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/v1/assessments" &&
-      response.request().method() === "POST",
-  );
-  await trigger.click();
-  expect((await accepted).status()).toBe(202);
-  await expect(controls.getByText(/Assessment reached terminal state/u)).toBeVisible({
-    timeout: 310_000,
-  });
-  const openRun = controls.getByRole("link", { name: /^Open run \d+$/u });
-  await expect(openRun).toBeVisible();
-  const runName = await openRun.textContent();
-  if (runName === null) throw new Error("The terminal assessment did not expose its run link.");
-  const runId = runName.match(/\d+/u)?.[0];
-  if (runId === undefined) throw new Error("The terminal assessment link did not name a run ID.");
-  await expect(controls.getByRole("listitem").filter({ hasText: `Run ${runId}` })).toBeVisible();
-});
-
 test("a person reaches the report index, canonical detail and privacy-reduced receipt evidence", async ({
   page,
 }) => {

@@ -10,6 +10,7 @@ import {
   LoadingState,
   Panel,
 } from "./design-system.jsx";
+import { formatOperatorTimestamp } from "./presentation.jsx";
 
 export function ScheduledExportsGuidance() {
   return (
@@ -189,8 +190,8 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
         <div>
           <h1>Scheduled exports</h1>
           <p>
-            Durable technical, stakeholder, CSV, and JSON reports for one domain or all monitored
-            domains.
+            Durable technical reports, formatted HTML stakeholder summaries, CSV, and JSON for one
+            domain or all monitored domains.
           </p>
         </div>
         <Button intent="secondary" onClick={() => void refresh()}>
@@ -651,7 +652,7 @@ function ArtifactList({ schedule, artifacts }) {
             // Without this the accessible name is the concatenated run of every
             // field, because the fields are separated visually rather than by
             // any character a screen reader announces.
-            aria-label={`Download ${artifact.filename}, ${artifact.kind.toUpperCase()}, ${formatBytes(
+            aria-label={`Download ${artifact.filename}, ${artifactFormatLabel(artifact.kind)}, ${formatBytes(
               artifact.byteLength,
             )}, ${formatDate(artifact.createdAt)}`}
           >
@@ -661,7 +662,7 @@ function ArtifactList({ schedule, artifacts }) {
                 {artifact.filename}
               </strong>
               <small style={artifactMetadata}>
-                <span data-field="format">{artifact.kind.toUpperCase()}</span>
+                <span data-field="format">{artifactFormatLabel(artifact.kind)}</span>
                 <span data-field="size">{formatBytes(artifact.byteLength)}</span>
                 <span data-field="timestamp">{formatDate(artifact.createdAt)}</span>
               </small>
@@ -671,6 +672,21 @@ function ArtifactList({ schedule, artifacts }) {
       ))}
     </ul>
   );
+}
+
+export function artifactFormatLabel(kind) {
+  switch (kind) {
+    case "stakeholder":
+      return "Formatted HTML";
+    case "technical":
+      return "Technical Markdown";
+    case "csv":
+      return "CSV";
+    case "json":
+      return "JSON";
+    default:
+      return "Unknown format";
+  }
 }
 
 async function getJson(request, path) {
@@ -789,8 +805,7 @@ function formatBytes(value) {
 }
 
 function formatDate(value) {
-  const parsed = new Date(value);
-  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString() : value;
+  return formatOperatorTimestamp(value);
 }
 
 const layout = {

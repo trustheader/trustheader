@@ -2,9 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import AssessmentSurface from "../features/assessments/assessment-surface.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, ErrorState, Explanation, LoadingState, Panel } from "./design-system.jsx";
 import {
-  DomainSelection,
+  Button,
+  EmptyState,
+  ErrorState,
+  Explanation,
+  LoadingState,
+  Panel,
+} from "./design-system.jsx";
+import {
   isDomainList,
   parameter,
   SurfaceError,
@@ -12,7 +18,7 @@ import {
   useSurface,
 } from "./surface-shared.jsx";
 
-export function AssessmentSurfacePage({ search = "" }) {
+export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }) {
   const policyDomain = parameter(search, "policyDomain");
   const selectedRun = parameter(search, "runId");
   const [rangeDays, setRangeDays] = useState(30);
@@ -25,12 +31,10 @@ export function AssessmentSurfacePage({ search = "" }) {
       ? null
       : `/api/v1/assessment-surface?policyDomain=${encodeURIComponent(scopedPolicyDomain)}&rangeDays=${rangeDays}${selectedRun === null ? "" : `&runId=${encodeURIComponent(selectedRun)}`}`;
   const state = useSurface(path);
-  if (policyDomain === null) {
-    return <DomainSelection surface="Assessments" path="/assessments" state={domains} />;
-  }
   if (domains.status !== "ready" || !isDomainList(domains.data?.domains)) {
     return (
-      <DomainSelection
+      <DomainScopeSelector
+        onDomainScope={onDomainScope}
         surface="Assessments"
         path="/assessments"
         policyDomain={policyDomain}
@@ -41,20 +45,24 @@ export function AssessmentSurfacePage({ search = "" }) {
   if (!selectedDomainIsOwned) {
     return (
       <>
-        <DomainSelection
+        <DomainScopeSelector
+          onDomainScope={onDomainScope}
           surface="Assessments"
           path="/assessments"
           policyDomain={policyDomain}
           state={domains}
         />
-        <SurfaceError detail="The selected policy domain is not available to this authenticated tenant." />
+        {policyDomain === null ? null : (
+          <SurfaceError detail="The selected policy domain is not available to this authenticated tenant." />
+        )}
       </>
     );
   }
   if (state.status !== "ready") {
     return (
       <>
-        <DomainSelection
+        <DomainScopeSelector
+          onDomainScope={onDomainScope}
           surface="Assessments"
           path="/assessments"
           policyDomain={policyDomain}
@@ -66,7 +74,8 @@ export function AssessmentSurfacePage({ search = "" }) {
   }
   return (
     <>
-      <DomainSelection
+      <DomainScopeSelector
+        onDomainScope={onDomainScope}
         surface="Assessments"
         path="/assessments"
         policyDomain={policyDomain}
@@ -91,6 +100,71 @@ export function AssessmentSurfacePage({ search = "" }) {
   );
 }
 
+export function DomainScopeSelector({
+  surface,
+  path,
+  policyDomain = null,
+  state,
+  onDomainScope = undefined,
+}) {
+  const validDomains = state.status === "ready" && isDomainList(state.data?.domains);
+  const selectedDomain = validDomains ? ownedPolicyDomain(policyDomain, state) : null;
+  useEffect(() => {
+    if (selectedDomain !== null) onDomainScope?.(selectedDomain);
+  }, [onDomainScope, selectedDomain]);
+
+  if (state.status === "error") return <SurfaceError detail={state.detail} />;
+  if (state.status !== "ready") {
+    return <LoadingState count={1} label="Loading monitored domains" />;
+  }
+  if (!isDomainList(state.data?.domains)) {
+    return <SurfaceError detail="The monitored domains response was invalid." />;
+  }
+  if (state.data.domains.length === 0) {
+    return (
+      <EmptyState
+        title="No monitored domains yet"
+        action={
+          <Button as="a" href="/domains/new">
+            Add a domain
+          </Button>
+        }
+      >
+        <p>Add a monitored domain before viewing {surface.toLowerCase()}.</p>
+      </EmptyState>
+    );
+  }
+  return (
+    <section
+      aria-label={`${surface} domain scope`}
+      className="domain-scope-selector"
+      data-domain-scope="compact"
+    >
+      <form action={path} method="get">
+        <label>
+          Domain scope{" "}
+          <select defaultValue={selectedDomain ?? ""} name="policyDomain" required>
+            <option disabled value="">
+              Select a monitored domain
+            </option>
+            {state.data.domains.map(({ domain }) => (
+              <option key={domain} value={domain}>
+                {domain}
+              </option>
+            ))}
+          </select>
+        </label>{" "}
+        <Button type="submit">Apply scope</Button>
+      </form>
+      <p>
+        {selectedDomain === null
+          ? `Choose a domain to view ${surface} evidence.`
+          : `Viewing ${selectedDomain}. This scope carries across Reports, Assessments and TLS delivery.`}
+      </p>
+    </section>
+  );
+}
+
 export const ASSESSMENT_TRIGGER_BOUND =
   "At most one assessment can be queued or running for this domain at a time.";
 export const ASSESSMENT_TERMINAL_POLL_ATTEMPTS = 60;
@@ -111,8 +185,7 @@ export function ownedPolicyDomain(policyDomain, domainState) {
     : null;
 }
 
-export function AssessmentRunControls({ policyDomain, selectedRun = null, state }) {
-  const selectedRunId = positiveInteger(selectedRun);
+export function AssessmentRunControls({ policyDomain, state }) {
   const feedback = state.trigger;
   return (
     <Panel aria-labelledby="assessment-run-controls-heading" aria-busy={String(state.busy)}>
@@ -159,35 +232,11 @@ export function AssessmentRunControls({ policyDomain, selectedRun = null, state 
           {state.loadMoreError}
         </p>
       )}
-      <section aria-labelledby="assessment-api-history-heading">
-        <h3 id="assessment-api-history-heading">Run history</h3>
-        {state.status === "loading" ? (
-          <LoadingState count={2} label="Loading assessment run history" />
-        ) : state.status === "error" ? (
-          <ErrorState title="Assessment run history could not be loaded">{state.error}</ErrorState>
-        ) : state.runs.length === 0 ? (
-          <p>No assessment runs are available for this domain.</p>
-        ) : (
-          <ol aria-label={`Assessment runs for ${policyDomain}`}>
-            {state.runs.map((run) => (
-              <li key={run.id}>
-                <a
-                  aria-current={run.id === selectedRunId ? "page" : undefined}
-                  href={`/assessments?policyDomain=${encodeURIComponent(policyDomain)}&runId=${String(run.id)}`}
-                >
-                  Run {String(run.id)} started {run.startedAt}
-                </a>{" "}
-                — {assessmentRunStatus(run)}
-              </li>
-            ))}
-          </ol>
-        )}
-        {state.nextCursor === null ? null : (
-          <Button intent="secondary" disabled={state.loadingMore} onClick={state.onLoadMore}>
-            {state.loadingMore ? "Loading older runs" : "Load older runs"}
-          </Button>
-        )}
-      </section>
+      {state.status === "loading" ? (
+        <LoadingState count={1} label="Preparing assessment controls" />
+      ) : state.status === "error" ? (
+        <ErrorState title="Assessment controls could not be prepared">{state.error}</ErrorState>
+      ) : null}
     </Panel>
   );
 }
@@ -519,11 +568,6 @@ function isAssessmentRunSummary(run) {
 
 function isTerminalAssessment(run) {
   return run.finishedAt !== null && terminalAssessmentOutcomes.has(run.outcome);
-}
-
-function assessmentRunStatus(run) {
-  if (isTerminalAssessment(run)) return `${run.outcome}, finished ${run.finishedAt}`;
-  return "not yet terminal";
 }
 
 export function mergeAssessmentRuns(first, second) {

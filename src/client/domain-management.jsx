@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, EmptyState, Explanation, Panel } from "./design-system.jsx";
+import { DOMAIN_SECTIONS } from "./domain-sections.js";
+import { formatOperatorTimestamp } from "./presentation.jsx";
 
 const modeDetails = {
   central: {
@@ -72,8 +74,7 @@ const healthCountCopy = (count, singular, plural = `${singular}s`) =>
   `${count} ${count === 1 ? singular : plural}`;
 
 function formatObservationTime(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
+  return formatOperatorTimestamp(value);
 }
 
 export function delegationExitHref(domain) {
@@ -82,6 +83,21 @@ export function delegationExitHref(domain) {
 
 export function domainSurfaceHref(surface, domain) {
   return `/${surface}?policyDomain=${encodeURIComponent(domain)}`;
+}
+
+export function domainManagementView(pathname) {
+  if (pathname === "/domains/new") return { kind: "add", domain: null };
+  if (pathname.startsWith("/domains/")) {
+    const encoded = pathname.slice("/domains/".length).split("/")[0];
+    return encoded === ""
+      ? { kind: "list", domain: null }
+      : { kind: "detail", domain: decodeURIComponent(encoded) };
+  }
+  return { kind: "list", domain: null };
+}
+
+function navigateTo(path) {
+  globalThis.location?.assign?.(path);
 }
 
 export function needsManualVerification(health) {
@@ -350,6 +366,20 @@ export function DomainHealthIndicator({ health }) {
   );
 }
 
+export function DomainHealthChip({ health }) {
+  const state = domainHealthState(health);
+  return (
+    <span
+      className={`status-pill status-pill-${healthTone[health?.status ?? "unchecked"] ?? "neutral"} domain-health-chip`}
+      data-domain-health-chip={state}
+      aria-label={`Domain health: ${domainHealthStateCopy[state]}`}
+    >
+      <span aria-hidden="true">{domainHealthStateGlyph[state]}</span>
+      <span>{domainHealthStateCopy[state]}</span>
+    </span>
+  );
+}
+
 export function ExternalAuthorizationNotice({
   health,
   requiredRecords = [],
@@ -549,7 +579,170 @@ async function apiRequest(path, options = {}) {
   return body.data;
 }
 
+export function DomainAddForm({
+  busy,
+  draftDomain,
+  ingestMode,
+  ingestModeHelpOpen,
+  onSubmit,
+  onDomainChange,
+  onIngestModeChange,
+  onHelpToggle,
+  onHelpDismiss,
+}) {
+  return (
+    <Panel as="form" className="domain-add-panel" onSubmit={onSubmit}>
+      <h2>Domain details</h2>
+      <label className="field" htmlFor="monitored-domain">
+        <span>Monitored domain</span>
+        <input
+          id="monitored-domain"
+          name="monitored-domain"
+          autoComplete="off"
+          placeholder="your-domain.example"
+          value={draftDomain}
+          onChange={(event) => onDomainChange(event.target.value)}
+          required
+        />
+      </label>
+      <fieldset className="ingest-mode-options">
+        <legend>Ingest mode</legend>
+        {Object.entries(modeDetails).map(([value, option]) => (
+          <label
+            className={`choice ingest-mode-card${ingestMode === value ? " ingest-mode-card-selected" : ""}`}
+            key={value}
+          >
+            <input
+              type="radio"
+              className="ingest-mode-input"
+              name="ingest-mode"
+              value={value}
+              checked={ingestMode === value}
+              onChange={() => onIngestModeChange(value)}
+            />
+            <span className="ingest-mode-radio" aria-hidden="true" />
+            <span className="ingest-mode-card-copy">
+              <strong>{option.name}</strong>
+              <small>{option.detail}</small>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <Button
+        intent="ghost"
+        type="button"
+        aria-expanded={ingestModeHelpOpen}
+        aria-controls="ingest-mode-explanation"
+        onClick={onHelpToggle}
+      >
+        Compare where report mail lands
+      </Button>
+      <IngestModeDisclosure
+        domain={draftDomain}
+        open={ingestModeHelpOpen}
+        onDismiss={onHelpDismiss}
+      />
+      <Button
+        type="submit"
+        intent="primary"
+        className="button-full"
+        style={{ width: "100%" }}
+        disabled={busy}
+      >
+        <Plus aria-hidden="true" size={16} />
+        Add domain
+      </Button>
+    </Panel>
+  );
+}
+
+export function DomainList({ domains, busy, onVerify }) {
+  return (
+    <Panel variant="flush" className="domain-list-panel" aria-labelledby="monitored-heading">
+      <div className="panel-heading-row domain-list-heading">
+        <div>
+          <h2 id="monitored-heading">Monitored domains</h2>
+          <Explanation id="domain-verification-help" summary="When to verify DNS">
+            <p>
+              Automatic checks run daily. Verify is shown here when records need attention, could
+              not be checked, or are stale.
+            </p>
+          </Explanation>
+        </div>
+      </div>
+      {domains === null ? (
+        <p className="muted domain-list-loading">Loading…</p>
+      ) : domains.length === 0 ? (
+        <EmptyState title="No monitored domains yet">
+          Add a domain to begin monitoring. Nothing is collected until its records are published.
+        </EmptyState>
+      ) : (
+        <ul className="domain-list">
+          {domains.map((domain) => (
+            <li className="domain-list-row" key={domain.domain}>
+              <a
+                className="domain-list-row-main"
+                aria-label={`Open ${domain.domain}`}
+                href={`/domains/${encodeURIComponent(domain.domain)}`}
+              >
+                <span className="domain-list-icon" aria-hidden="true">
+                  <Network size={16} />
+                </span>
+                <span className="domain-list-summary">
+                  <strong>{domain.domain}</strong>
+                  <small>{modeDetails[domain.ingestMode]?.name}</small>
+                  <small className="domain-list-active-state">
+                    {domain.isActive ? "Active" : "Inactive"}
+                  </small>
+                </span>
+              </a>
+              <div className="domain-list-health">
+                <DomainHealthChip health={domain.health} />
+                <details>
+                  <summary>Health details</summary>
+                  <DomainHealthIndicator health={domain.health} />
+                </details>
+              </div>
+              <div className="domain-actions domain-list-actions">
+                <Button
+                  as="a"
+                  intent="ghost"
+                  href={`/domains/${encodeURIComponent(domain.domain)}`}
+                >
+                  Records
+                </Button>
+                <Button as="a" intent="ghost" href={domainSurfaceHref("reports", domain.domain)}>
+                  Reports
+                </Button>
+                <Button
+                  as="a"
+                  intent="ghost"
+                  href={domainSurfaceHref("assessments", domain.domain)}
+                >
+                  Assessments
+                </Button>
+                {needsManualVerification(domain.health) ? (
+                  <Button
+                    intent="ghost"
+                    type="button"
+                    aria-label={`Verify DNS for ${domain.domain}: ${domainHealthStateCopy[domainHealthState(domain.health)]}`}
+                    onClick={() => onVerify(domain.domain)}
+                    disabled={busy}
+                  >
+                    Verify
+                  </Button>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 export default function DomainManagement({ pathname = "/domains" }) {
+  const view = domainManagementView(pathname);
   const [domains, setDomains] = useState(null);
   const [error, setError] = useState("");
   // Carries a tone as well as text: a success and a problem must not be
@@ -586,16 +779,15 @@ export default function DomainManagement({ pathname = "/domains" }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (view.kind === "list") void refresh();
+  }, [refresh, view.kind]);
 
   useEffect(() => {
-    const requested = pathname.startsWith("/domains/") ? pathname.slice("/domains/".length) : "";
-    if (requested === "" || requested === "new") return;
-    void openDomain(decodeURIComponent(requested)).catch((cause) => {
+    if (view.kind !== "detail") return;
+    void openDomain(view.domain).catch((cause) => {
       setError(cause.message);
     });
-  }, [pathname, openDomain]);
+  }, [view.kind, view.domain, openDomain]);
 
   useEffect(() => {
     const domain = detail?.domain ?? null;
@@ -656,7 +848,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
         tone: "success",
         text: `${data.domain.domain} is now monitored. Publish the records below, then verify.`,
       });
-      await refresh();
+      navigateTo(`/domains/${encodeURIComponent(data.domain.domain)}`);
     });
   };
 
@@ -690,7 +882,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
       setChangeDraft(null);
       setVerified(null);
       setNotice({ tone: "info", text: data.removal.summary });
-      await refresh();
+      navigateTo("/domains");
     });
 
   const editDraft =
@@ -784,18 +976,44 @@ export default function DomainManagement({ pathname = "/domains" }) {
     <div data-screen="domains" data-usability-marker="domain-health-fields-v1">
       <header className="page-heading page-heading-with-action">
         <div>
-          <h1>Monitored domains</h1>
-          <p>Add a domain, publish the records it needs, then verify what's actually in DNS.</p>
+          <h1>
+            {view.kind === "add"
+              ? "Add a domain"
+              : view.kind === "detail"
+                ? view.domain
+                : "Monitored domains"}
+          </h1>
+          <p>
+            {view.kind === "add"
+              ? "Choose how reports reach the platform."
+              : view.kind === "detail"
+                ? "Review records, evidence, and domain settings."
+                : "Review domain health, then open a domain when it needs attention."}
+          </p>
         </div>
-        <Button
-          intent="ghost"
-          aria-label="Refresh monitored domains"
-          onClick={() => void run(refresh)}
-          disabled={busy}
-        >
-          <RefreshCw aria-hidden="true" size={14} />
-          Refresh
-        </Button>
+        <div className="domain-actions">
+          {view.kind === "list" ? (
+            <>
+              <Button
+                intent="ghost"
+                aria-label="Refresh monitored domains"
+                onClick={() => void run(refresh)}
+                disabled={busy}
+              >
+                <RefreshCw aria-hidden="true" size={14} />
+                Refresh
+              </Button>
+              <Button as="a" intent="primary" href="/domains/new">
+                <Plus aria-hidden="true" size={16} />
+                Add domain
+              </Button>
+            </>
+          ) : (
+            <Button as="a" intent="ghost" href="/domains">
+              Back to domains
+            </Button>
+          )}
+        </div>
       </header>
 
       {error ? (
@@ -809,163 +1027,25 @@ export default function DomainManagement({ pathname = "/domains" }) {
         </p>
       ) : null}
 
-      <section className="setup-grid domain-setup-grid" aria-label="Domain setup">
-        <Panel as="form" className="domain-add-panel" onSubmit={addDomain}>
-          <h2>Add a domain</h2>
-          <label className="field" htmlFor="monitored-domain">
-            <span>Monitored domain</span>
-            <input
-              id="monitored-domain"
-              name="monitored-domain"
-              autoComplete="off"
-              placeholder="your-domain.example"
-              value={draftDomain}
-              onChange={(event) => setDraftDomain(event.target.value)}
-              required
-            />
-          </label>
-
-          <fieldset className="ingest-mode-options">
-            <legend>Ingest mode</legend>
-            {Object.entries(modeDetails).map(([value, option]) => (
-              <label
-                className={`choice ingest-mode-card${ingestMode === value ? " ingest-mode-card-selected" : ""}`}
-                key={value}
-              >
-                <input
-                  type="radio"
-                  className="ingest-mode-input"
-                  name="ingest-mode"
-                  value={value}
-                  checked={ingestMode === value}
-                  onChange={() => setIngestMode(value)}
-                />
-                <span className="ingest-mode-radio" aria-hidden="true" />
-                <span className="ingest-mode-card-copy">
-                  <strong>{option.name}</strong>
-                  <small>{option.detail}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          <Button
-            intent="ghost"
-            aria-expanded={ingestModeHelpOpen}
-            aria-controls="ingest-mode-explanation"
-            onClick={() => setIngestModeHelpOpen((open) => !open)}
-          >
-            Compare where report mail lands
-          </Button>
-          <IngestModeDisclosure
-            domain={draftDomain}
-            open={ingestModeHelpOpen}
-            onDismiss={() => setIngestModeHelpOpen(false)}
-          />
-          <Button
-            type="submit"
-            intent="primary"
-            className="button-full"
-            style={{ width: "100%" }}
-            disabled={busy}
-          >
-            <Plus aria-hidden="true" size={16} />
-            Add domain
-          </Button>
-        </Panel>
-
-        <Panel variant="flush" className="domain-list-panel" aria-labelledby="monitored-heading">
-          <div className="panel-heading-row domain-list-heading">
-            <div>
-              <h2 id="monitored-heading">Monitored domains</h2>
-              <Explanation id="domain-verification-help" summary="When to verify DNS">
-                <p>
-                  Automatic checks run daily. Verify is shown here when records need attention,
-                  could not be checked, or are stale. Use Verify DNS now for a fresh check after you
-                  change a record; Records shows the required and observed values.
-                </p>
-              </Explanation>
-            </div>
-          </div>
-          {domains === null ? (
-            <p className="muted domain-list-loading">Loading…</p>
-          ) : domains.length === 0 ? (
-            <EmptyState title="No monitored domains yet">
-              Adding one is the first step. Nothing is collected until its records are published.
-            </EmptyState>
-          ) : (
-            <ul className="domain-list">
-              {domains.map((domain) => (
-                <li
-                  className={`domain-list-row${detail?.domain === domain.domain ? " domain-list-row-selected" : ""}`}
-                  key={domain.domain}
-                >
-                  <button
-                    type="button"
-                    className="domain-list-row-main"
-                    aria-label={`Open ${domain.domain}`}
-                    onClick={() => void run(() => openDomain(domain.domain))}
-                    disabled={busy}
-                  >
-                    <span className="domain-list-icon" aria-hidden="true">
-                      <Network size={16} />
-                    </span>
-                    <span className="domain-list-summary">
-                      <strong>{domain.domain}</strong>
-                      <small>
-                        {modeDetails[domain.ingestMode]?.name}
-                        {detail?.domain === domain.domain ? " · viewing below" : ""}
-                      </small>
-                      <small className="domain-list-active-state">
-                        {domain.isActive ? "Active" : "Inactive"}
-                      </small>
-                    </span>
-                  </button>
-                  <div className="domain-list-health">
-                    <DomainHealthIndicator health={domain.health} />
-                  </div>
-                  <div className="domain-actions domain-list-actions">
-                    <Button
-                      intent="ghost"
-                      type="button"
-                      onClick={() => void run(() => openDomain(domain.domain))}
-                      disabled={busy}
-                    >
-                      Records
-                    </Button>
-                    <Button
-                      as="a"
-                      intent="ghost"
-                      href={domainSurfaceHref("reports", domain.domain)}
-                    >
-                      Reports
-                    </Button>
-                    <Button
-                      as="a"
-                      intent="ghost"
-                      href={domainSurfaceHref("assessments", domain.domain)}
-                    >
-                      Assessments
-                    </Button>
-                    {needsManualVerification(domain.health) ? (
-                      <Button
-                        intent="ghost"
-                        type="button"
-                        aria-label={`Verify DNS for ${domain.domain}: ${domainHealthStateCopy[domainHealthState(domain.health)]}`}
-                        onClick={() => verifyDomain(domain.domain)}
-                        disabled={busy}
-                      >
-                        Verify
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </section>
-
-      {detail === null ? null : (
+      {view.kind === "list" ? (
+        <DomainList domains={domains} busy={busy} onVerify={verifyDomain} />
+      ) : view.kind === "add" ? (
+        <DomainAddForm
+          busy={busy}
+          draftDomain={draftDomain}
+          ingestMode={ingestMode}
+          ingestModeHelpOpen={ingestModeHelpOpen}
+          onSubmit={addDomain}
+          onDomainChange={setDraftDomain}
+          onIngestModeChange={setIngestMode}
+          onHelpToggle={() => setIngestModeHelpOpen((open) => !open)}
+          onHelpDismiss={() => setIngestModeHelpOpen(false)}
+        />
+      ) : detail === null ? (
+        <p className="muted" aria-live="polite">
+          Loading domain…
+        </p>
+      ) : (
         <DomainDetail
           detail={detail}
           verification={verified?.domain === detail.domain ? verified.verification : null}
@@ -1009,6 +1089,19 @@ export function DomainDetail({
 
   return (
     <>
+      <nav className="domain-section-tabs" aria-label="Domain sections">
+        <a href={`/domains/${encodeURIComponent(detail.domain)}`} aria-current="page">
+          Records
+        </a>
+        {DOMAIN_SECTIONS.map((section) => (
+          <a
+            key={section.path}
+            href={`/domains/${encodeURIComponent(detail.domain)}/${section.path}`}
+          >
+            {section.label}
+          </a>
+        ))}
+      </nav>
       <section className="panel domain-detail-panel" aria-labelledby="records-heading">
         <div className="domain-detail-heading">
           <div>
@@ -1128,7 +1221,7 @@ export function DomainDetail({
         {verification === null ? null : (
           <p className={`verification verification-${verification.status}`} role="status">
             {verificationCopy[verification.status]} · checked{" "}
-            {new Date(verification.checkedAt).toLocaleString()}
+            {formatOperatorTimestamp(verification.checkedAt)}
           </p>
         )}
 
@@ -1173,13 +1266,13 @@ export function DomainDetail({
                     </dd>
                   </div>
                 </dl>
-                {copyValue === null ? (
+                {copyValue === null && result?.status === "mismatch" ? (
                   <p className="muted">
                     Correct or consolidate the published DMARC record before copying a merged value.
                   </p>
-                ) : (
+                ) : copyValue !== null ? (
                   <CopyButton value={copyValue} name={record.name} />
-                )}
+                ) : null}
                 {result?.detail ? (
                   <p className={`record-detail record-detail-${result.status}`}>{result.detail}</p>
                 ) : null}
@@ -1211,14 +1304,14 @@ export function DomainDetail({
                   <li key={record.name}>
                     <code>{record.name}</code> — <code>{record.value}</code>
                     {recordVerification?.detail ? <p>{recordVerification.detail}</p> : null}
-                    {copyValue === null ? (
+                    {copyValue === null && recordVerification?.status === "mismatch" ? (
                       <p className="muted">
                         Correct or consolidate the published DMARC record before copying a merged
                         value.
                       </p>
-                    ) : (
+                    ) : copyValue !== null ? (
                       <CopyButton value={copyValue} name={record.name} />
-                    )}
+                    ) : null}
                   </li>
                 );
               })}
@@ -1249,34 +1342,54 @@ export function DomainDetail({
 
 export function DomainRecommendation({ recommendation }) {
   if (recommendation === null || recommendation === undefined) return null;
+  const seen = new Set();
+  const uniqueCopy = (value) => {
+    if (typeof value !== "string") return null;
+    const normalized = value.replace(/\s+/g, " ").trim();
+    if (normalized === "" || seen.has(normalized)) return null;
+    seen.add(normalized);
+    return normalized;
+  };
+  const groupReason = uniqueCopy(recommendation.group.reason);
+  const evidenceCopy =
+    recommendation.evidenceAvailability === "retention-expired"
+      ? "Retention expired for this window"
+      : recommendation.evidenceAvailability === "never-received"
+        ? "No reports received for this window"
+        : null;
   return (
     <section className="domain-recommendation" aria-labelledby="domain-recommendation-heading">
       <h3 id="domain-recommendation-heading">Policy recommendation</h3>
       <h4>{recommendation.group.title}</h4>
-      <p>{recommendation.group.reason}</p>
+      {groupReason === null ? null : <p>{groupReason}</p>}
+      {evidenceCopy === null ? null : <p className="notice notice-warning">{evidenceCopy}</p>}
       <p className={`notice notice-${recommendation.complete ? "info" : "warning"}`}>
         {recommendation.complete
           ? "The evidence needed for this recommendation is complete."
           : "Recommendation evidence is incomplete. Review the unavailable evidence before publishing anything."}
       </p>
       <ul className="record-list">
-        {recommendation.group.records.map((record) => (
-          <li key={record.id}>
-            <strong>
-              {record.type} {record.name}
-            </strong>
-            <p>{record.reason}</p>
-            <p className="muted">{record.risk.detail}</p>
-            {record.recommendedValue === null ? null : (
-              <>
-                <code>{record.recommendedValue}</code>
-                {recommendation.complete ? (
-                  <CopyButton value={record.recommendedValue} name={record.name} />
-                ) : null}
-              </>
-            )}
-          </li>
-        ))}
+        {recommendation.group.records.map((record) => {
+          const reason = uniqueCopy(record.reason);
+          const riskDetail = uniqueCopy(record.risk.detail);
+          return (
+            <li key={record.id}>
+              <strong>
+                {record.type} {record.name}
+              </strong>
+              {reason === null ? null : <p>{reason}</p>}
+              {riskDetail === null ? null : <p className="muted">{riskDetail}</p>}
+              {record.recommendedValue === null ? null : (
+                <>
+                  <code>{record.recommendedValue}</code>
+                  {recommendation.complete ? (
+                    <CopyButton value={record.recommendedValue} name={record.name} />
+                  ) : null}
+                </>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -1391,9 +1504,9 @@ export function DomainChangePreviewPanel({
           </span>
         </label>
       ) : null}
-      <button type="button" onClick={onApply} disabled={busy || !canApply}>
+      <Button onClick={onApply} disabled={busy || !canApply}>
         Apply changes
-      </button>
+      </Button>
     </section>
   );
 }

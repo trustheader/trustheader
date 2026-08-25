@@ -1,4 +1,9 @@
 import { assertTenantScopedSql, type TenantDatabase } from "../data/tenant";
+import {
+  createD1ReporterCoverageRepository,
+  type ReporterCoverageRepository,
+  type ReporterCoverageRow,
+} from "../features/reporter-coverage/repository";
 import type { FindingStatus, ReportType, RunOutcome } from "../shared/types";
 
 export interface ReportListQuery {
@@ -23,11 +28,17 @@ export interface ApiReportSummary {
 export interface TenantReportStore {
   listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
   findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
+  listReporterCoverage?: ReporterCoverageRepository["listReporterCoverage"];
 }
 
 export interface ApiReportRepository {
   listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
   findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
+  listReporterCoverage?(
+    tenantId: string,
+    policyDomain: string,
+    observedAt: Date,
+  ): Promise<readonly ReporterCoverageRow[]>;
 }
 
 export interface AssessmentListQuery {
@@ -137,6 +148,7 @@ const assessmentFindingsSql = `
 `;
 
 export function createD1TenantReportStore(database: TenantDatabase): TenantReportStore {
+  const reporterCoverage = createD1ReporterCoverageRepository(database);
   return {
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -162,10 +174,12 @@ export function createD1TenantReportStore(database: TenantDatabase): TenantRepor
       ).first();
       return row === null ? null : reportSummaryFromRow(row, scopedTenantId);
     },
+    listReporterCoverage: reporterCoverage.listReporterCoverage,
   };
 }
 
 export function createApiReportRepository(store: TenantReportStore): ApiReportRepository {
+  const listReporterCoverage = store.listReporterCoverage;
   return {
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
@@ -187,6 +201,21 @@ export function createApiReportRepository(store: TenantReportStore): ApiReportRe
       }
       return store.findReport(scopedTenantId, reportId);
     },
+    ...(listReporterCoverage === undefined
+      ? {}
+      : {
+          async listReporterCoverage(tenantId: string, policyDomain: string, observedAt: Date) {
+            const scopedTenantId = requiredTenantId(tenantId);
+            if (
+              policyDomain.trim().length === 0 ||
+              !(observedAt instanceof Date) ||
+              Number.isNaN(observedAt.valueOf())
+            ) {
+              throw new Error("Reporter coverage query is invalid");
+            }
+            return listReporterCoverage(scopedTenantId, policyDomain, observedAt);
+          },
+        }),
   };
 }
 

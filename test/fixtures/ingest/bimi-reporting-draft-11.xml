@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0" xmlns:bimi="urn:example:bimi-reporting:draft-11">
+  <report_metadata>
+    <org_name>Synthetic Mail Desk</org_name>
+    <email>reports@reporter.example.invalid</email>
+    <report_id>synthetic-bimi-reporting-001</report_id>
+    <date_range><begin>1786924800</begin><end>1787011200</end></date_range>
+  </report_metadata>
+  <policy_published><domain>example.invalid</domain><p>none</p></policy_published>
+  <extension>
+    <bimi:bimi>
+      <bimi:domain aligned="example.invalid" assertion="brand.example.invalid">
+        <bimi:assertion selector="default" l="https://assets.example.invalid/logo.svg" a="https://assets.example.invalid/evidence.pem">
+          <bimi:evidence evidence-date="Fri, 21 Aug 2026 10:00:00 +0000" evidence-issuer="Synthetic issuer" evidence-type="certificate" evidence-url="https://assets.example.invalid/evidence.pem" />
+          <bimi:errors>
+            <bimi:assertion class="temp" type="retrieval" description="Synthetic DNS timeout">2</bimi:assertion>
+            <bimi:evidence class="perm" type="validation" description="Synthetic validation failure">3</bimi:evidence>
+            <bimi:indicator class="perm" type="parsing">4</bimi:indicator>
+            <bimi:undefined class="temp" description="Synthetic uncategorised outcome">1</bimi:undefined>
+          </bimi:errors>
+        </bimi:assertion>
+      </bimi:domain>
+    </bimi:bimi>
+  </extension>
+  <record>
+    <row><source_ip>192.0.2.1</source_ip><count>10</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row>
+    <identifiers><header_from>example.invalid</header_from></identifiers>
+    <auth_results><dkim><domain>example.invalid</domain><selector>synthetic</selector><result>pass</result></dkim></auth_results>
+  </record>
+</feedback>

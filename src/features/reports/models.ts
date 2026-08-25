@@ -37,6 +37,14 @@ export interface SourceVolumeProjection {
   } | null;
 }
 
+/**
+ * The detail-row read path is deliberately distinct from report summaries.
+ * A retained report with no remaining positive-count detail rows indicates
+ * the rolling detail window has elapsed; it is not evidence that no report
+ * was received.
+ */
+export type EvidenceAvailability = "available" | "retention-expired" | "never-received";
+
 export interface RawDkimResult {
   readonly domain: string | null;
   readonly selector: string | null;
@@ -109,7 +117,7 @@ export interface AuthenticityView {
 }
 
 export interface ArchiveDownloadView {
-  readonly state: "available" | "unavailable";
+  readonly state: "available" | "unavailable" | "retention-expired";
   readonly objectKey: string | null;
   readonly downloadHref: string | null;
   readonly detail: string;
@@ -150,6 +158,7 @@ export interface TriageBrowserItem {
   readonly kind:
     | "unknown"
     | "malformed"
+    | "processing-failure"
     | "unmonitored"
     | "unsupported"
     | "archive-missing"
@@ -166,6 +175,7 @@ export interface ReportArchiveReference {
   readonly reportId: number;
   readonly reportType: ReportType;
   readonly r2Key: string;
+  readonly rawDeletedAt?: string | null;
 }
 
 export type ReportAuthenticity = StoredReportAuthenticity;
@@ -219,6 +229,7 @@ export interface FailureReportProjection extends FailureReportInput {
 }
 
 export interface ReportsFeatureRepository {
+  getEvidenceAvailability?(tenantId: string, policyDomain: string): Promise<EvidenceAvailability>;
   getSourceVolume(
     tenantId: string,
     policyDomain: string,

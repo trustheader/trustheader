@@ -13,6 +13,12 @@ import {
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
   ACCESS_POLICY_AUD: "a".repeat(32),
+  ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
+  DB: {
+    prepare() {
+      throw new Error("Configured admin resolution must not query D1");
+    },
+  },
 };
 
 function authenticatedRequest(path: string, method = "GET", requestBody?: object): Request {
@@ -40,10 +46,14 @@ function dependencies(reports: ApiReportRepository = repository().reports): ApiH
   return {
     accessEnvironment,
     accessVerification: {
-      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
+      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1", email: "user@example.invalid" })),
     },
     tenantId: "tenant-a",
     reports,
+    audit: {
+      append: vi.fn(() => Promise.resolve()),
+      list: vi.fn(() => Promise.resolve({ events: [], nextCursor: null })),
+    },
   };
 }
 
@@ -54,6 +64,37 @@ async function body(response: Response): Promise<unknown> {
 describe("API v1 routing and authentication", () => {
   it("defines the frozen versioned routes", () => {
     expect(API_V1_ROUTES).toEqual([
+      { method: "GET", path: "/api/v1/roles" },
+      { method: "PUT", path: "/api/v1/roles/:identityKey" },
+      { method: "DELETE", path: "/api/v1/roles/:identityKey" },
+      { method: "GET", path: "/api/v1/audit" },
+      { method: "GET", path: "/api/v1/source-entities" },
+      { method: "PATCH", path: "/api/v1/source-entities/:entityKey" },
+      { method: "GET", path: "/api/v1/usage" },
+      { method: "GET", path: "/api/v1/retention" },
+      { method: "GET", path: "/api/v1/registration" },
+      { method: "GET", path: "/api/v1/dependencies" },
+      { method: "GET", path: "/api/v1/dkim-keys" },
+      { method: "GET", path: "/api/v1/reporter-coverage" },
+      { method: "GET", path: "/api/v1/subdomains" },
+      { method: "GET", path: "/api/v1/spf-activity" },
+      { method: "GET", path: "/api/v1/setup-journey" },
+      { method: "GET", path: "/api/v1/lockdown" },
+      { method: "POST", path: "/api/v1/lockdown/verify" },
+      { method: "GET", path: "/api/v1/tls-policy-effectiveness" },
+      { method: "GET", path: "/api/v1/managed-records" },
+      { method: "POST", path: "/api/v1/managed-records/:recordKey/restore" },
+      { method: "GET", path: "/api/v1/incidents" },
+      { method: "GET", path: "/api/v1/incidents/:incidentId" },
+      { method: "PATCH", path: "/api/v1/incidents/:incidentId" },
+      { method: "GET", path: "/api/v1/incidents/:incidentId/evidence" },
+      { method: "GET", path: "/api/v1/incidents/:incidentId/takedown" },
+      { method: "GET", path: "/api/v1/compliance-evidence" },
+      { method: "GET", path: "/api/v1/channel-deliveries" },
+      { method: "PUT", path: "/api/v1/channel-deliveries/:channelId/headers" },
+      { method: "GET", path: "/api/v1/search" },
+      { method: "POST", path: "/api/v1/spam-check" },
+      { method: "GET", path: "/api/v1/instance" },
       { method: "GET", path: "/api/v1/overview" },
       { method: "GET", path: "/api/v1/reports" },
       { method: "GET", path: "/api/v1/reports/:reportId" },
@@ -169,7 +210,7 @@ describe("API v1 routing and authentication", () => {
       expect.objectContaining({
         tenantId: "tenant-a",
         reportId: 12,
-        actor: "user-1",
+        actor: "user@example.invalid",
         decision: "exclude",
       }),
     );

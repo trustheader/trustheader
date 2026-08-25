@@ -9,12 +9,13 @@ import {
   serveMtaStsPolicy,
   type MtaStsPolicyReadDatabase,
 } from "../mta-sts/serving";
+import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
 
 export type { ReportType } from "../shared/types";
 
 const logger = createLogger("public");
 
-interface PublicEnvironment extends TlsrptHttpEnvironment {
+interface PublicEnvironment extends TlsrptHttpEnvironment, OtlpExportEnvironment {
   readonly DB?: MtaStsPolicyReadDatabase;
   readonly MAX_RAW_REPORT_BYTES: string;
   readonly TLSRPT_RATE_LIMITER: RateLimit;
@@ -74,7 +75,18 @@ export async function handlePublicRequest(
 }
 
 export default {
-  fetch(request, env): Promise<Response> {
-    return handlePublicRequest(request, env);
+  fetch(request, env, context): Promise<Response> {
+    const operation = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
+    return observeDirectOtlp(
+      {
+        worker: "public",
+        operation: "fetch",
+        correlationId: operation.correlationId,
+        httpMethod: request.method,
+        environment: env,
+        context,
+      },
+      () => handlePublicRequest(request, env),
+    );
   },
 } satisfies ExportedHandler<Cloudflare.PublicEnv>;

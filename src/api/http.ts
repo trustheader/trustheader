@@ -11,6 +11,7 @@ export type ApiErrorCode =
   | "method-not-allowed"
   | "route-not-found"
   | "resource-not-found"
+  | "retention-expired"
   | "internal-error";
 
 export interface ApiSuccess<T> {

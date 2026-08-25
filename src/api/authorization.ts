@@ -1,0 +1,29 @@
+import type { JWTPayload } from "jose";
+
+import { accessAuthorizationFromPayload } from "../security/roles";
+import type { ApiRouteDescriptor } from "./routes";
+
+export interface AuthorizationDecision {
+  readonly allowed: boolean;
+  readonly reason: "allowed" | "access-denied";
+}
+
+export async function authorize(
+  identity: JWTPayload,
+  route: ApiRouteDescriptor,
+  _request: Request,
+): Promise<AuthorizationDecision> {
+  const authorization = accessAuthorizationFromPayload(identity);
+  if (authorization === null) return denied();
+  if (authorization.role === "admin") return allowed();
+  if (authorization.role === "viewer") return denied();
+  return route.path.startsWith("/api/v1/roles") ? denied() : allowed();
+}
+
+function allowed(): AuthorizationDecision {
+  return { allowed: true, reason: "allowed" };
+}
+
+function denied(): AuthorizationDecision {
+  return { allowed: false, reason: "access-denied" };
+}

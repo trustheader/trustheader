@@ -8,13 +8,15 @@ import {
   type ReportAuthorizationDnsService,
 } from "../dns/report-authorization-service";
 import { normalizeMonitoredDomain } from "../domains/records";
+import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
 import {
   resolveStoreFirstSecret,
   type SecretSource,
   type SecretStoreBinding,
 } from "../security/access";
+import { createOperationContext } from "../shared/logging";
 
-interface ReportAuthorizationDnsEnvironment {
+interface ReportAuthorizationDnsEnvironment extends OtlpExportEnvironment {
   DB?: D1Database;
   REPORTING_DOMAIN?: string;
   REPORT_AUTH_DNS_TOKEN?: string;
@@ -38,26 +40,61 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
   ReportAuthorizationDnsEnvironment,
   ReportAuthorizationDnsProps
 > {
-  async fetch(_request: Request): Promise<Response> {
-    return new Response(null, { status: 404 });
+  async fetch(request: Request): Promise<Response> {
+    const operation = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "fetch",
+        correlationId: operation.correlationId,
+        httpMethod: request.method,
+        environment: this.env,
+        context: this.ctx,
+      },
+      () => new Response(null, { status: 404 }),
+    );
   }
 
   async reconcile(policyDomain: string): Promise<ReportAuthorizationDnsResult> {
-    try {
-      const service = await serviceFor(this.env, this.ctx.props);
-      return service === null ? { status: "unavailable" } : service.reconcile(policyDomain);
-    } catch {
-      return { status: "unavailable" };
-    }
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "rpc",
+        correlationId: operation.correlationId,
+        environment: this.env,
+        context: this.ctx,
+      },
+      async () => {
+        try {
+          const service = await serviceFor(this.env, this.ctx.props);
+          return service === null ? { status: "unavailable" } : service.reconcile(policyDomain);
+        } catch {
+          return { status: "unavailable" };
+        }
+      },
+    );
   }
 
   async processDue(): Promise<{ readonly processed: number; readonly unavailable: number }> {
-    try {
-      const service = await serviceFor(this.env, this.ctx.props);
-      return service === null ? { processed: 0, unavailable: 1 } : service.processDue();
-    } catch {
-      return { processed: 0, unavailable: 1 };
-    }
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "rpc",
+        correlationId: operation.correlationId,
+        environment: this.env,
+        context: this.ctx,
+      },
+      async () => {
+        try {
+          const service = await serviceFor(this.env, this.ctx.props);
+          return service === null ? { processed: 0, unavailable: 1 } : service.processDue();
+        } catch {
+          return { processed: 0, unavailable: 1 };
+        }
+      },
+    );
   }
 }
 

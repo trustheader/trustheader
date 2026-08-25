@@ -142,7 +142,10 @@ describe("alert API store", () => {
         config: {
           scope: ["example.invalid"],
           channelIds: ["primary"],
-          parameters: { expectedReportIntervalSeconds: 172_800, severity: "warn" },
+          parameters: {
+            expectedReportIntervalSeconds: 172_800,
+            severity: "warn",
+          },
         },
       });
     } finally {
@@ -444,6 +447,7 @@ describe("alert API store", () => {
               '2026-08-19T00:00:00.000Z', 'pending')`,
         )
         .run();
+      await expect(store.listDigests("default", 10)).resolves.toEqual([]);
       sqlite
         .prepare(
           `INSERT INTO alert_digest_member

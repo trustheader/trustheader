@@ -1,0 +1,5 @@
+# provisional: synthetic Google dialect derived from third-party corroboration; replace under MSS-0297
+Authentication-Results: mx.google.com;
+ dkim=pass header.d=sender.invalid;
+ spf=pass smtp.mailfrom=sender.invalid;
+ dmarc=pass header.from=sender.invalid

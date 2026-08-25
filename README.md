@@ -53,6 +53,28 @@ that offer.
 - Provides an authenticated report API and dashboard shell plus hosted MTA-STS
   policy responses. Alert and digest delivery remain planned surfaces.
 
+## Current DMARC standards
+
+The implementation targets the May 2026 DMARC standards rather than treating
+the obsolete RFC 7489 as the current contract:
+
+- [RFC 9989](https://www.rfc-editor.org/rfc/rfc9989.html) defines the core
+  protocol. Current policy tags and the bounded DNS tree walk are covered by
+  the [record tests](test/assessment/checks/dmarc/record.test.ts) and
+  [tree-walk tests](test/assessment/checks/dmarc/discovery.test.ts).
+- [RFC 9990](https://www.rfc-editor.org/rfc/rfc9990.html) defines aggregate
+  reporting. Current-schema fields and extension preservation are covered by
+  the [aggregate parser tests](test/ingest/parse/aggregate.test.mjs) and the
+  [extension fixture](test/fixtures/ingest/rfc9990-extensions.xml).
+- [RFC 9991](https://www.rfc-editor.org/rfc/rfc9991.html) defines failure
+  reporting. Its field and privacy handling are covered by the
+  [failure-report parser tests](test/ingest/parse/failure.test.ts).
+
+The exact implemented and deliberately unimplemented boundaries are recorded
+in [Current DMARC RFC support](docs/assessment/current-rfc-support.md). This is
+a claim about linked behavior, not blanket conformance with every optional
+feature in those documents.
+
 ## Deliberate boundaries and constraints
 
 ### Live SMTP probing is external
@@ -189,6 +211,28 @@ pointer. A failure that can be retried stays on the queue; a permanently
 unusable message is sent to the dead-letter path with its failure context.
 
 ## Local development
+
+### Fast fictional evaluation
+
+The demo dataset uses a dedicated `demo` tenant and reserved example domains and addresses. Seed it
+locally with:
+
+```bash
+node scripts/demo/manage.mjs seed
+```
+
+Run the authenticated app Worker with `DEMO_MODE=true`. That flag selects only the `demo` tenant for
+app reads and adds a persistent fictional-data banner; ingest and processor Workers keep their
+normal tenant and the demo seed creates no ingest address. `DEMO_MODE` stays unset in production.
+
+Remove the fictional dataset with:
+
+```bash
+node scripts/demo/manage.mjs teardown
+```
+
+Remote seed or teardown additionally requires `--remote --confirm-demo-tenant=demo`; the explicit
+confirmation prevents an accidental remote tenant deletion.
 
 Use Node.js 24 or newer. The local harness starts four separate Worker
 processes, disables remote bindings, and persists synthetic D1, R2, KV and

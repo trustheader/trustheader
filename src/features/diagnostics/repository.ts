@@ -1,6 +1,7 @@
 import type { TenantDatabase, TenantStatement } from "../../data/tenant";
 
 const MAX_THROUGHPUT_ROWS = 500;
+const MAX_PIPELINE_ALERT_HISTORY_ROWS = 100;
 
 export interface DiagnosticsWindow {
   readonly from: string;
@@ -38,7 +39,7 @@ export interface DiagnosticsSnapshot {
     readonly attachmentFreeOrNonReport: number;
     readonly opaqueRetryOrUnavailable: number;
   };
-  readonly alerts: readonly never[];
+  readonly pipelineAlertHistory: readonly DiagnosticsPipelineAlertDelivery[];
   readonly throughput: {
     readonly byReporter: readonly DiagnosticsThroughputRow[];
     readonly byDomain: readonly DiagnosticsThroughputRow[];
@@ -56,6 +57,15 @@ export interface DiagnosticsThroughputRow {
   readonly failed: null;
   readonly unknown: null;
   readonly detail: string | null;
+}
+
+export interface DiagnosticsPipelineAlertDelivery {
+  readonly eventId: number;
+  readonly eventType: string;
+  readonly severity: "critical" | "warn" | "info";
+  readonly detail: string | null;
+  readonly createdAt: string;
+  readonly deliveryState: "pending" | "delivered" | "digested" | "failed";
 }
 
 export interface DiagnosticsRepository {
@@ -98,13 +108,12 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
         window.to,
         MAX_THROUGHPUT_ROWS + 1,
       ]).all();
-      // Query the applied alert history before declaring active alert state unavailable. Its schema
-      // records delivery state, not a firing/resolution lifecycle, so history cannot be presented as
-      // active alerts without fabricating a state transition.
-      await prepareDiagnosticsScoped(database, tenant, pipelineAlertHistorySql, [
-        window.from,
-        window.to,
-      ]).all();
+      const pipelineAlertHistoryRows = await prepareDiagnosticsScoped(
+        database,
+        tenant,
+        pipelineAlertHistorySql,
+        [window.from, window.to, MAX_PIPELINE_ALERT_HISTORY_ROWS + 1],
+      ).all();
 
       const totals = totalsFromRow(totalsRow);
       return {
@@ -112,14 +121,15 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
         activeUnresolvedByProvenance: provenanceFromRow(provenanceRow),
         lifecycleAnnotations: annotationsFromRow(totalsRow),
         retainedPayloadClasses: retainedPayloadClassesFromRow(retainedPayloadClassesRow),
-        alerts: [],
+        pipelineAlertHistory: pipelineAlertHistoryFromRows(
+          pipelineAlertHistoryRows.results,
+          tenant,
+        ),
         throughput: {
           byReporter: throughputRows(reporterRows.results, tenant, "reporter"),
           byDomain: throughputRows(domainRows.results, tenant, "domain"),
         },
         unavailable: {
-          alerts:
-            "Stored alert history records delivery, not whether an alert remains active or resolved.",
           preTenantDependencyFailures:
             "Dependency failures before recipient resolution cannot be attributed to a tenant and are excluded.",
           throughputFailures:
@@ -309,7 +319,36 @@ const domainThroughputSql = `
 `;
 
 const pipelineAlertHistorySql = `
-  SELECT event.tenant_id, event.id
+  SELECT
+    event.tenant_id,
+    event.id,
+    event.event_type,
+    event.severity,
+    event.detail,
+    event.created_at,
+    CASE
+      WHEN event.delivery_state = 'digested' THEN 'digested'
+      WHEN EXISTS (
+        SELECT 1 FROM alert_event_channel AS delivered
+        WHERE delivered.tenant_id = event.tenant_id
+          AND delivered.event_id = event.id
+          AND delivered.state = 'delivered'
+      ) THEN 'delivered'
+      WHEN EXISTS (
+        SELECT 1 FROM alert_event_channel AS pending
+        WHERE pending.tenant_id = event.tenant_id
+          AND pending.event_id = event.id
+          AND pending.state = 'pending'
+      ) THEN 'pending'
+      WHEN EXISTS (
+        SELECT 1 FROM alert_event_channel AS terminal
+        WHERE terminal.tenant_id = event.tenant_id
+          AND terminal.event_id = event.id
+      ) THEN 'failed'
+      WHEN event.delivery_state IS NULL AND event.delivered_at IS NULL THEN 'pending'
+      WHEN event.delivery_state IS NULL THEN 'delivered'
+      ELSE event.delivery_state
+    END AS delivery_state
   FROM alert_event AS event
   INNER JOIN alert_rule AS rule
     ON rule.tenant_id = event.tenant_id
@@ -319,7 +358,7 @@ const pipelineAlertHistorySql = `
     AND event.created_at >= ?
     AND event.created_at < ?
   ORDER BY event.created_at DESC, event.id DESC
-  LIMIT 501
+  LIMIT ?
 `;
 
 function totalsFromRow(value: unknown): DiagnosticsSnapshot["totals"] {
@@ -419,6 +458,37 @@ function retainedPayloadClassesFromRow(
   };
 }
 
+function pipelineAlertHistoryFromRows(
+  rows: readonly unknown[],
+  tenantId: string,
+): readonly DiagnosticsPipelineAlertDelivery[] {
+  if (rows.length > MAX_PIPELINE_ALERT_HISTORY_ROWS) {
+    throw new Error("diagnostics pipeline alert history row limit exceeded");
+  }
+  return rows.map((value) => {
+    const row = objectRow(value, "diagnostics pipeline alert delivery");
+    if (
+      row.tenant_id !== tenantId ||
+      !positiveInteger(row.id) ||
+      !isNonemptyString(row.event_type) ||
+      !alertSeverity(row.severity) ||
+      !nullableString(row.detail) ||
+      !canonicalTimestamp(row.created_at) ||
+      !deliveryState(row.delivery_state)
+    ) {
+      throw new Error("diagnostics pipeline alert delivery is invalid");
+    }
+    return {
+      eventId: row.id,
+      eventType: row.event_type,
+      severity: row.severity,
+      detail: row.detail,
+      createdAt: row.created_at,
+      deliveryState: row.delivery_state,
+    };
+  });
+}
+
 function throughputRows(
   rows: readonly unknown[],
   tenantId: string,
@@ -497,6 +567,30 @@ function nonnegativeInteger(value: unknown, label: string): number {
     throw new Error(`${label} is invalid`);
   }
   return value as number;
+}
+
+function positiveInteger(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+function isNonemptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function nullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function canonicalTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function alertSeverity(value: unknown): value is DiagnosticsPipelineAlertDelivery["severity"] {
+  return value === "critical" || value === "warn" || value === "info";
+}
+
+function deliveryState(value: unknown): value is DiagnosticsPipelineAlertDelivery["deliveryState"] {
+  return value === "pending" || value === "delivered" || value === "digested" || value === "failed";
 }
 
 function nonemptyString(value: unknown, label: string): string {

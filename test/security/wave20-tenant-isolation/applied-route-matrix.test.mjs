@@ -22,13 +22,14 @@ const CREATED_CHANNEL = "created-channel";
 const SHARED_SCHEDULE = "shared-schedule";
 const FOREIGN_SCHEDULE = "foreign-schedule";
 const FOREIGN_ARTIFACT = "foreign-artifact";
+const FOREIGN_INCIDENT = "foreign-incident";
 const ABSENT_ID = 9_999_999;
 const NOW = "2026-08-23T12:00:00.000Z";
 const ANCHOR = "2026-08-23T00:00:00.000Z";
 const FOREIGN_MARKER = "foreign-marker";
 
 describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
-  it("executes all 52 mounted routes, bounds every side-effect family, and proves teardown", async () => {
+  it("executes every mounted route, bounds every side-effect family, and proves teardown", async () => {
     const sqlite = migratedDatabase();
     const database = d1Database(sqlite);
     const archive = memoryBucket();
@@ -42,9 +43,11 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     const env = {
       ACCESS_TEAM_DOMAIN: "https://synthetic-team.cloudflareaccess.com",
       ACCESS_POLICY_AUD: "a".repeat(32),
+      ACCESS_ADMIN_IDENTITIES: "synthetic-operator@example.invalid",
       ALERT_CHANNEL_APPROVED_HOSTS: '["local-proof.example.com"]',
       APPLICATION_BASE_URL: "https://dashboard.example.invalid",
       ARCHIVE: archive,
+      CACHE: memoryKv(),
       REFERENCE_DATA: referenceData,
       DB: database,
       DEFAULT_TENANT_ID: TENANT_A,
@@ -64,19 +67,23 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       },
     };
     const verification = {
-      verifyToken: () => Promise.resolve({ sub: "synthetic-operator" }),
+      verifyToken: () =>
+        Promise.resolve({
+          sub: "synthetic-operator",
+          email: "synthetic-operator@example.invalid",
+        }),
     };
-
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(47);
-      expect(createProbes).toHaveLength(5);
+      expect(foreignProbes).toHaveLength(77);
+      expect(createProbes).toHaveLength(6);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
       );
 
       const safeBefore = sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators);
+      const auditBefore = tenantTableCount(sqlite, "audit_event", TENANT_A);
       for (const probe of foreignProbes) {
         const result = await executeProbe(probe, env, verification);
         expect(result.status, `${probe.key}: ${result.body}`).toBe(probe.expectedStatus);
@@ -92,6 +99,11 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       }
       expect(sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators)).toEqual(
         safeBefore,
+      );
+      expect(tenantTableCount(sqlite, "audit_event", TENANT_A) - auditBefore).toBe(
+        foreignProbes
+          .filter(({ key }) => !key.startsWith("GET "))
+          .reduce((count, probe) => count + 1 + (probe.absent === undefined ? 0 : 1), 0),
       );
 
       const tenantBBeforeCreates = tenantSnapshot(sqlite, TENANT_B);
@@ -115,10 +127,13 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
-        alert_rule: 2,
+        alert_rule: 5,
+        audit_event: 6,
+        dkim_key_observation: 6,
         domain_dns_snapshot: 1,
-        domain_dns_snapshot_record: 12,
+        domain_dns_snapshot_record: 18,
         export_schedule: 1,
+        identity_role: 1,
         ingest_address: 1,
         monitored_domain: 1,
       });
@@ -148,6 +163,105 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
 function foreignAndCollectionProbes(ids) {
   const probes = [
+    get("/api/v1/roles", 200),
+    foreignRequest(
+      "DELETE",
+      "/api/v1/roles/foreign-operator%40example.invalid",
+      "/api/v1/roles/absent-operator%40example.invalid",
+      ["foreign-operator@example.invalid", "absent-operator@example.invalid"],
+    ),
+    get("/api/v1/audit", 200),
+    get("/api/v1/source-entities", 200),
+    foreignJson(
+      "PATCH",
+      "/api/v1/source-entities/domain%3Aforeign.example.invalid",
+      "/api/v1/source-entities/domain%3Aabsent.example.invalid",
+      { decision: "authorized" },
+      undefined,
+      ["domain:foreign.example.invalid", "domain:absent.example.invalid"],
+    ),
+    get("/api/v1/usage", 200),
+    get("/api/v1/retention", 200),
+    get("/api/v1/registration", 200),
+    get(`/api/v1/dependencies?policyDomain=${SHARED_DOMAIN}`, 200),
+    get(`/api/v1/dkim-keys?policyDomain=${SHARED_DOMAIN}`, 200),
+    get(`/api/v1/reporter-coverage?policyDomain=${SHARED_DOMAIN}`, 200),
+    get(`/api/v1/subdomains?policyDomain=${SHARED_DOMAIN}`, 200),
+    get(`/api/v1/spf-activity?policyDomain=${SHARED_DOMAIN}&rangeDays=30`, 200),
+    foreignGet(
+      `/api/v1/setup-journey?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/setup-journey?policyDomain=${ABSENT_DOMAIN}`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignGet(
+      `/api/v1/lockdown?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/lockdown?policyDomain=${ABSENT_DOMAIN}`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "POST",
+      `/api/v1/lockdown/verify?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/lockdown/verify?policyDomain=${ABSENT_DOMAIN}`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    filteredRequest(
+      "GET",
+      `/api/v1/tls-policy-effectiveness?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/tls-policy-effectiveness?policyDomain=${ABSENT_DOMAIN}`,
+      200,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    filteredRequest(
+      "GET",
+      `/api/v1/managed-records?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/managed-records?policyDomain=${ABSENT_DOMAIN}`,
+      200,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignJson(
+      "POST",
+      `/api/v1/managed-records/foreign-record/restore?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/managed-records/absent-record/restore?policyDomain=${ABSENT_DOMAIN}`,
+      { confirm: true, expectedCurrentValues: [FOREIGN_MARKER] },
+      { confirm: true, expectedCurrentValues: ["absent-marker"] },
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN, FOREIGN_MARKER, "absent-marker"],
+    ),
+    get("/api/v1/incidents", 200),
+    foreignGet(`/api/v1/incidents/${FOREIGN_INCIDENT}`, "/api/v1/incidents/absent-incident", [
+      FOREIGN_INCIDENT,
+      "absent-incident",
+    ]),
+    foreignJson(
+      "PATCH",
+      `/api/v1/incidents/${FOREIGN_INCIDENT}`,
+      "/api/v1/incidents/absent-incident",
+      { status: "resolved" },
+      undefined,
+      [FOREIGN_INCIDENT, "absent-incident"],
+    ),
+    foreignGet(
+      `/api/v1/incidents/${FOREIGN_INCIDENT}/evidence`,
+      "/api/v1/incidents/absent-incident/evidence",
+      [FOREIGN_INCIDENT, "absent-incident"],
+    ),
+    foreignGet(
+      `/api/v1/incidents/${FOREIGN_INCIDENT}/takedown`,
+      "/api/v1/incidents/absent-incident/takedown",
+      [FOREIGN_INCIDENT, "absent-incident"],
+    ),
+    get("/api/v1/compliance-evidence", 200),
+    get("/api/v1/channel-deliveries", 200),
+    foreignJson(
+      "PUT",
+      "/api/v1/channel-deliveries/foreign-channel/headers",
+      "/api/v1/channel-deliveries/absent-channel/headers",
+      { headers: [{ name: "X-Synthetic", value: FOREIGN_MARKER }] },
+      { headers: [{ name: "X-Synthetic", value: "absent-marker" }] },
+      ["foreign-channel", "absent-channel", FOREIGN_MARKER, "absent-marker"],
+    ),
+    get(`/api/v1/search?q=${SHARED_DOMAIN}`, 200),
+    probe("POST", "/api/v1/spam-check", 400),
+    get("/api/v1/instance", 200),
     get("/api/v1/overview", 200),
     get(`/api/v1/reports?policyDomain=${SHARED_DOMAIN}`, 200),
     foreignGet(`/api/v1/reports/${ids.foreignReportId}`, `/api/v1/reports/${ABSENT_ID}`),
@@ -335,6 +449,12 @@ function foreignAndCollectionProbes(ids) {
 function createOnlyProbes() {
   return alignToInventory(
     [
+      jsonProbe(
+        "PUT",
+        "/api/v1/roles/synthetic-operator%40example.invalid",
+        { role: "admin" },
+        200,
+      ),
       jsonProbe("POST", "/api/v1/assessments", { policyDomain: FOREIGN_DOMAIN }, 202),
       jsonProbe(
         "POST",
@@ -456,6 +576,8 @@ function routePath(path) {
       "/api/v1/scheduled-exports/:scheduleId/artifacts/:artifactId",
     )
     .replace(/^\/api\/v1\/scheduled-exports\/[^/]+$/u, "/api/v1/scheduled-exports/:scheduleId")
+    .replace(/^\/api\/v1\/roles\/[^/]+$/u, "/api/v1/roles/:identityKey")
+    .replace(/^\/api\/v1\/source-entities\/[^/]+$/u, "/api/v1/source-entities/:entityKey")
     .replace(/^\/api\/v1\/sources\/[^/]+\/onboarding$/u, "/api/v1/sources/:sourceIp/onboarding")
     .replace(/^\/api\/v1\/sources\/[^/]+\/history$/u, "/api/v1/sources/:sourceIp/history")
     .replace(/^\/api\/v1\/sources\/[^/]+\/observations$/u, "/api/v1/sources/:sourceIp/observations")
@@ -463,6 +585,17 @@ function routePath(path) {
     .replace(/^\/api\/v1\/domains\/[^/]+\/verify$/u, "/api/v1/domains/:domain/verify")
     .replace(/^\/api\/v1\/domains\/[^/]+\/exit$/u, "/api/v1/domains/:domain/exit")
     .replace(/^\/api\/v1\/domains\/[^/]+$/u, "/api/v1/domains/:domain")
+    .replace(
+      /^\/api\/v1\/managed-records\/[^/]+\/restore$/u,
+      "/api/v1/managed-records/:recordKey/restore",
+    )
+    .replace(
+      /^\/api\/v1\/channel-deliveries\/[^/]+\/headers$/u,
+      "/api/v1/channel-deliveries/:channelId/headers",
+    )
+    .replace(/^\/api\/v1\/incidents\/[^/]+\/evidence$/u, "/api/v1/incidents/:incidentId/evidence")
+    .replace(/^\/api\/v1\/incidents\/[^/]+\/takedown$/u, "/api/v1/incidents/:incidentId/takedown")
+    .replace(/^\/api\/v1\/incidents\/[^/]+$/u, "/api/v1/incidents/:incidentId")
     .replace(/^\/api\/v1\/alerts\/rules\/\d+$/u, "/api/v1/alerts/rules/:ruleId")
     .replace(
       /^\/api\/v1\/alerts\/channels\/[^/]+\/test$/u,
@@ -642,6 +775,14 @@ function memoryBucket() {
   };
 }
 
+function memoryKv() {
+  return {
+    async list() {
+      return { keys: [], list_complete: true };
+    },
+  };
+}
+
 async function bytesOf(value) {
   if (typeof value === "string") return new TextEncoder().encode(value);
   if (value instanceof Uint8Array) return value;
@@ -697,6 +838,7 @@ function seedTwoTenants(sqlite) {
   seedDomain(sqlite, TENANT_B, SHARED_DOMAIN, FOREIGN_MARKER);
   seedDomain(sqlite, TENANT_B, FOREIGN_DOMAIN, FOREIGN_MARKER);
   seedDomain(sqlite, TENANT_B, CREATED_DOMAIN, FOREIGN_MARKER);
+  seedWave24CollectionEvidence(sqlite);
 
   const ownReportId = seedReport(sqlite, TENANT_A, "dmarc-aggregate", SHARED_DOMAIN, "own-marker");
   const foreignReportId = seedReport(
@@ -726,6 +868,22 @@ function seedTwoTenants(sqlite) {
   seedSource(sqlite, TENANT_A, SHARED_SOURCE, "own-marker");
   seedSource(sqlite, TENANT_B, SHARED_SOURCE, FOREIGN_MARKER);
   seedSource(sqlite, TENANT_B, FOREIGN_SOURCE, FOREIGN_MARKER);
+  sqlite
+    .prepare(
+      `INSERT INTO spoof_incident (
+        tenant_id, incident_id, source_ip, source_network, status, opened_at,
+        last_observed_at, resolution, updated_at, updated_by
+      ) VALUES (?, ?, ?, '192.0.2.0/24', 'open', ?, ?, NULL, ?, 'processor')`,
+    )
+    .run(TENANT_B, FOREIGN_INCIDENT, FOREIGN_SOURCE, NOW, NOW, NOW);
+  seedSourceEntity(sqlite, TENANT_A, SHARED_SOURCE, "domain:own.example.invalid", "own-marker");
+  seedSourceEntity(
+    sqlite,
+    TENANT_B,
+    FOREIGN_SOURCE,
+    "domain:foreign.example.invalid",
+    FOREIGN_MARKER,
+  );
   seedMtaPolicy(sqlite, TENANT_A, SHARED_DOMAIN, "own-marker");
   seedMtaPolicy(sqlite, TENANT_B, SHARED_DOMAIN, FOREIGN_MARKER);
   seedMtaPolicy(sqlite, TENANT_B, FOREIGN_DOMAIN, FOREIGN_MARKER);
@@ -804,6 +962,56 @@ function seedDomain(sqlite, tenantId, domain, marker) {
       ) VALUES (?, ?, ?, 'central', ?, 1)`,
     )
     .run(tenantId, domain, NOW, token);
+}
+
+function seedWave24CollectionEvidence(sqlite) {
+  sqlite
+    .prepare(
+      `INSERT INTO registration_state (
+        tenant_id, domain, observed_at, expires_at, lock_codes_json,
+        nameservers_json, registrant_handle, delegation_signed, rdap_url,
+        changed_fields_json
+      ) VALUES (?, ?, ?, NULL, '[]', '[]', ?, 1, ?, '[]')`,
+    )
+    .run(TENANT_B, SHARED_DOMAIN, NOW, FOREIGN_MARKER, `https://${FOREIGN_MARKER}.invalid/rdap`);
+  sqlite
+    .prepare(
+      `INSERT INTO dependency_state (
+        tenant_id, policy_domain, dependency_kind, dependency, status,
+        previous_status, detail, checked_at, state_changed_at
+      ) VALUES (?, ?, 'spf-include', ?, 'healthy', NULL, ?, ?, ?)`,
+    )
+    .run(TENANT_B, SHARED_DOMAIN, `${FOREIGN_MARKER}.invalid`, FOREIGN_MARKER, NOW, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO domain_dns_snapshot (
+        tenant_id, id, domain, observed_at, trigger
+      ) VALUES (?, ?, ?, ?, 'scheduled')`,
+    )
+    .run(TENANT_B, `${FOREIGN_MARKER}-snapshot`, SHARED_DOMAIN, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO dkim_key_observation (
+        tenant_id, snapshot_id, domain, selector, lookup_name, observed_at,
+        state, answer_count, key_fingerprint, cname_target
+      ) VALUES (?, ?, ?, ?, ?, ?, 'absent', 0, NULL, NULL)`,
+    )
+    .run(
+      TENANT_B,
+      `${FOREIGN_MARKER}-snapshot`,
+      SHARED_DOMAIN,
+      FOREIGN_MARKER,
+      `${FOREIGN_MARKER}._domainkey.${SHARED_DOMAIN}`,
+      NOW,
+    );
+  sqlite
+    .prepare(
+      `INSERT INTO subdomain_observation (
+        tenant_id, policy_domain, subdomain, provenance, first_observed_at,
+        last_observed_at
+      ) VALUES (?, ?, ?, 'certificate-transparency', ?, ?)`,
+    )
+    .run(TENANT_B, SHARED_DOMAIN, `${FOREIGN_MARKER}.${SHARED_DOMAIN}`, NOW, NOW);
 }
 
 function seedReport(sqlite, tenantId, type, domain, marker) {
@@ -916,9 +1124,32 @@ function seedSchedule(sqlite, tenantId, scheduleId, channelId) {
     .run(tenantId, scheduleId, ANCHOR, channelId, NOW, NOW);
 }
 
+function seedSourceEntity(sqlite, tenantId, sourceIp, entityKey, marker) {
+  sqlite
+    .prepare(
+      `INSERT INTO source_entity (
+        tenant_id, entity_key, name, attribution, weak, proposed_decision
+      ) VALUES (?, ?, ?, 'ptr-base-domain', 0, NULL)`,
+    )
+    .run(tenantId, entityKey, marker);
+  sqlite
+    .prepare(
+      `INSERT INTO source_entity_address (tenant_id, source_ip, entity_key)
+       VALUES (?, ?, ?)`,
+    )
+    .run(tenantId, sourceIp, entityKey);
+  sqlite
+    .prepare(
+      `INSERT INTO source_entity_decision (
+        tenant_id, entity_key, decision, operator_override, decided_at, decided_by
+      ) VALUES (?, ?, 'uncategorized', 0, ?, ?)`,
+    )
+    .run(tenantId, entityKey, NOW, marker);
+}
+
 function sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators) {
   return {
-    tenantA: tenantSnapshot(sqlite, TENANT_A),
+    tenantA: tenantSnapshot(sqlite, TENANT_A, new Set(["audit_event"])),
     tenantB: tenantSnapshot(sqlite, TENANT_B),
     ...nonD1Snapshot(archive, referenceData, queue, coordinators),
   };
@@ -935,9 +1166,9 @@ function nonD1Snapshot(archive, referenceData, queue, coordinators) {
   };
 }
 
-function tenantSnapshot(sqlite, tenantId) {
+function tenantSnapshot(sqlite, tenantId, excluded = new Set()) {
   const snapshot = {};
-  for (const table of tenantTables(sqlite)) {
+  for (const table of tenantTables(sqlite).filter((table) => !excluded.has(table))) {
     const order = sqlite
       .prepare(`PRAGMA table_info(${quotedIdentifier(table)})`)
       .all()
@@ -954,6 +1185,14 @@ function tenantSnapshot(sqlite, tenantId) {
     };
   }
   return snapshot;
+}
+
+function tenantTableCount(sqlite, table, tenantId) {
+  return Number(
+    sqlite
+      .prepare(`SELECT COUNT(*) AS count FROM ${quotedIdentifier(table)} WHERE tenant_id = ?`)
+      .get(tenantId).count,
+  );
 }
 
 function tenantCounts(sqlite, tenantId) {

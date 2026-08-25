@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT,
+  runPortfolioMonitoring,
+} from "../../src/workers/processor";
+
+describe("scheduled portfolio monitoring", () => {
+  it("runs tenants and domains sequentially within the per-tenant bound", async () => {
+    const events: string[] = [];
+    let active = 0;
+    let maximumActive = 0;
+    const work = async (event: string) => {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      events.push(event);
+      await Promise.resolve();
+      active -= 1;
+    };
+
+    const result = await runPortfolioMonitoring({
+      listTenantIds: async () => ["tenant-a", "tenant-b"],
+      listActiveDomains: async (tenantId) =>
+        Array.from(
+          { length: MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT + 1 },
+          (_, index) => `${tenantId}-${String(index)}.example`,
+        ),
+      readRotationOffset: async () => 0,
+      writeRotationOffset: async () => undefined,
+      refreshRegistration: (tenantId, domain) => work(`registration:${tenantId}:${domain}`),
+      checkDependencies: (tenantId, domain) => work(`dependencies:${tenantId}:${domain}`),
+    });
+
+    expect(maximumActive).toBe(1);
+    expect(result).toEqual({
+      tenants: 2,
+      domains: MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT * 2,
+      registrationUnavailable: 0,
+      dependencyUnavailable: 0,
+      truncatedTenants: 2,
+    });
+    expect(events.slice(0, 4)).toEqual([
+      "registration:tenant-a:tenant-a-0.example",
+      "dependencies:tenant-a:tenant-a-0.example",
+      "registration:tenant-a:tenant-a-1.example",
+      "dependencies:tenant-a:tenant-a-1.example",
+    ]);
+  });
+
+  it("isolates an unavailable external observation without skipping later domains", async () => {
+    const visited: string[] = [];
+    const result = await runPortfolioMonitoring({
+      listTenantIds: async () => ["tenant-a"],
+      listActiveDomains: async () => ["first.example", "second.example"],
+      readRotationOffset: async () => 0,
+      writeRotationOffset: async () => undefined,
+      refreshRegistration: async (_tenantId, domain) => {
+        if (domain === "first.example") throw new Error("RDAP unavailable");
+        visited.push(`registration:${domain}`);
+      },
+      checkDependencies: async (_tenantId, domain) => {
+        visited.push(`dependencies:${domain}`);
+        if (domain === "second.example") throw new Error("DNS unavailable");
+      },
+    });
+
+    expect(result).toEqual({
+      tenants: 1,
+      domains: 2,
+      registrationUnavailable: 1,
+      dependencyUnavailable: 1,
+      truncatedTenants: 0,
+    });
+    expect(visited).toEqual([
+      "dependencies:first.example",
+      "registration:second.example",
+      "dependencies:second.example",
+    ]);
+  });
+
+  it("rotates a bounded portfolio so later domains are not permanently starved", async () => {
+    const candidates = Array.from(
+      { length: MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT + 1 },
+      (_, index) => `domain-${String(index).padStart(2, "0")}.example`,
+    );
+    const visited: string[] = [];
+    let offset = 0;
+    const dependencies = {
+      listTenantIds: async () => ["tenant-a"],
+      listActiveDomains: async () => candidates,
+      readRotationOffset: async () => offset,
+      writeRotationOffset: async (_tenantId: string, nextOffset: number) => {
+        offset = nextOffset;
+      },
+      refreshRegistration: async (_tenantId: string, domain: string) => {
+        visited.push(domain);
+      },
+      checkDependencies: async () => undefined,
+    };
+
+    await runPortfolioMonitoring(dependencies);
+    await runPortfolioMonitoring(dependencies);
+
+    expect(new Set(visited)).toEqual(new Set(candidates));
+    expect(visited.slice(MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT, 35)).toEqual([
+      "domain-32.example",
+      "domain-00.example",
+      "domain-01.example",
+    ]);
+  });
+});

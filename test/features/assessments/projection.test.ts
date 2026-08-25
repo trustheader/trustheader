@@ -43,6 +43,22 @@ describe("assessment view projections", () => {
       { runId: 1, scoreChange: null },
     ]);
   });
+
+  it("collapses consecutive equivalent runs and compares against the next distinct posture", () => {
+    const history = projectAssessmentHistory([
+      summary(4, 90),
+      summary(3, 90),
+      summary(2, 90),
+      summary(1, 75),
+    ]);
+
+    expect(
+      history.map(({ runId, repeatCount, scoreChange }) => ({ runId, repeatCount, scoreChange })),
+    ).toEqual([
+      { runId: 4, repeatCount: 3, scoreChange: 15 },
+      { runId: 1, repeatCount: 1, scoreChange: null },
+    ]);
+  });
 });
 
 describe("selector health projection", () => {

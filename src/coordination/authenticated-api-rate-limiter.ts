@@ -11,6 +11,10 @@ type AdmissionSummary = Record<string, SqlStorageValue> & {
   oldest_admitted_at: number | null;
 };
 
+type ExistingAdmission = Record<string, SqlStorageValue> & {
+  sequence: number;
+};
+
 /**
  * One instance is addressed by the verified Access identity. Durable Object
  * serialization makes the read/check/write admission decision global and
@@ -22,17 +26,41 @@ export class AuthenticatedApiRateLimiter extends DurableObject<Cloudflare.AppEnv
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS admission (
         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-        admitted_at INTEGER NOT NULL
+        admitted_at INTEGER NOT NULL,
+        request_key TEXT
       );
+    `);
+    const columns = this.ctx.storage.sql
+      .exec<{ name: string }>("PRAGMA table_info(admission)")
+      .toArray();
+    if (!columns.some((column) => column.name === "request_key")) {
+      this.ctx.storage.sql.exec("ALTER TABLE admission ADD COLUMN request_key TEXT");
+    }
+    this.ctx.storage.sql.exec(`
       CREATE INDEX IF NOT EXISTS admission_by_time
         ON admission (admitted_at, sequence);
+      CREATE UNIQUE INDEX IF NOT EXISTS admission_by_request_key
+        ON admission (request_key) WHERE request_key IS NOT NULL;
     `);
   }
 
-  admit(): Promise<AuthenticatedApiRateLimitAdmission> {
+  admit(requestKey?: string): Promise<AuthenticatedApiRateLimitAdmission> {
+    const normalizedRequestKey = normalizeRequestKey(requestKey);
     const now = Date.now();
     const cutoff = now - AUTHENTICATED_API_RATE_LIMIT_WINDOW_MS;
     this.ctx.storage.sql.exec("DELETE FROM admission WHERE admitted_at <= ?", cutoff);
+
+    if (normalizedRequestKey !== null) {
+      const existing = this.ctx.storage.sql
+        .exec<ExistingAdmission>(
+          "SELECT sequence FROM admission WHERE request_key = ? LIMIT 1",
+          normalizedRequestKey,
+        )
+        .toArray()[0];
+      if (existing !== undefined) {
+        return Promise.resolve({ admitted: true, retryAfterSeconds: 0 });
+      }
+    }
 
     const summary = this.ctx.storage.sql
       .exec<AdmissionSummary>(
@@ -59,8 +87,21 @@ export class AuthenticatedApiRateLimiter extends DurableObject<Cloudflare.AppEnv
       });
     }
 
-    this.ctx.storage.sql.exec("INSERT INTO admission (admitted_at) VALUES (?)", now);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO admission (admitted_at, request_key) VALUES (?, ?)",
+      now,
+      normalizedRequestKey,
+    );
     return Promise.resolve({ admitted: true, retryAfterSeconds: 0 });
   }
+}
+
+function normalizeRequestKey(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  const normalized = value.trim();
+  if (normalized === "" || normalized.length > 128) {
+    throw new Error("Authenticated API rate-limit request key is invalid.");
+  }
+  return normalized;
 }
 import { DurableObject } from "cloudflare:workers";

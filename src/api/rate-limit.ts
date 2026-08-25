@@ -18,7 +18,14 @@ export async function enforceAuthenticatedApiRateLimit(
   }
 
   try {
-    const admission = await limiter.getByName(identityKey).admit();
+    const stub = limiter.getByName(identityKey);
+    const admissionKey = crypto.randomUUID();
+    let admission: AuthenticatedApiRateLimitAdmission;
+    try {
+      admission = await stub.admit(admissionKey);
+    } catch {
+      admission = await stub.admit(admissionKey);
+    }
     return admission.admitted
       ? null
       : apiError(429, "rate-limit-exceeded", "Rate limit exceeded", {
@@ -31,7 +38,7 @@ export async function enforceAuthenticatedApiRateLimit(
 
 export interface AuthenticatedApiRateLimiterNamespace {
   getByName(name: string): {
-    admit(): Promise<AuthenticatedApiRateLimitAdmission>;
+    admit(admissionKey?: string): Promise<AuthenticatedApiRateLimitAdmission>;
   };
 }
 

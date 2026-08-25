@@ -1,0 +1,85 @@
+import { expect, test } from "@playwright/test";
+
+import { readHarnessEnvironment } from "./harness-environment.mjs";
+
+const { accessHeaders } = readHarnessEnvironment();
+const domainSectionLabels = [
+  "Setup journey",
+  "SPF activity",
+  "DKIM keys",
+  "Subdomains",
+  "Reporters",
+  "Dependencies",
+  "Non-sending lockdown",
+  "MTA-STS effectiveness",
+  "Hosted BIMI",
+  "Managed records and rollback",
+];
+
+test.use({ extraHTTPHeaders: accessHeaders });
+
+test("an operator moves from a compact domain list to separate detail and add views", async ({
+  page,
+}) => {
+  // This workflow adds exactly three product API GETs: the domain list, the selected domain detail,
+  // and its MTA-STS preview. The add view makes no API request until the operator submits it.
+  /** @type {string[]} */
+  const productRequests = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") return;
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/domains" || url.pathname.startsWith("/api/v1/domains/")) {
+      productRequests.push(`${url.pathname}${url.search}`);
+    }
+    if (url.pathname === "/api/v1/mta-sts/preview") {
+      productRequests.push(`${url.pathname}${url.search}`);
+    }
+  });
+
+  await page.goto("/domains");
+  const screen = page.locator('[data-screen="domains"]');
+  await expect(screen.getByRole("heading", { name: "Monitored domains", exact: true })).toBeVisible(
+    {
+      timeout: 30_000,
+    },
+  );
+  await expect(screen.locator("form.domain-add-panel")).toHaveCount(0);
+
+  // Population first: without a real row, neither compact health nor row-to-detail navigation has
+  // been exercised and the remainder of this workflow would be a vacuous empty-state pass.
+  const rows = screen.locator("ul.domain-list > li.domain-list-row");
+  await expect.poll(() => rows.count()).toBeGreaterThan(0);
+  const firstRow = rows.first();
+  await expect(firstRow.locator("[data-domain-health-chip]")).toBeVisible();
+  await firstRow.getByText("Health details", { exact: true }).click();
+  await expect(firstRow.locator("[data-domain-health-state]")).toBeVisible();
+
+  const domainLink = firstRow.getByRole("link", { name: /^Open /u });
+  const domain = ((await domainLink.getAttribute("aria-label")) ?? "").replace(/^Open /u, "");
+  expect(domain.length).toBeGreaterThan(0);
+  await domainLink.click();
+  await expect(page).toHaveURL(new RegExp(`/domains/${encodeURIComponent(domain)}$`, "u"));
+  await expect(screen.locator("section.domain-list-panel")).toHaveCount(0);
+  await expect(screen.locator("form.domain-add-panel")).toHaveCount(0);
+
+  const tabs = screen.getByRole("navigation", { name: "Domain sections", exact: true });
+  await expect(tabs).toBeVisible({ timeout: 30_000 });
+  await expect(tabs.getByRole("link")).toHaveText(["Records", ...domainSectionLabels]);
+  await expect(tabs.getByRole("link", { name: "Records", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+
+  await page.goto("/domains/new");
+  await expect(screen.getByRole("heading", { name: "Add a domain", exact: true })).toBeVisible();
+  await expect(screen.locator("form.domain-add-panel")).toBeVisible();
+  await expect(screen.locator("section.domain-list-panel")).toHaveCount(0);
+  await expect(screen.locator("section.domain-detail-panel")).toHaveCount(0);
+
+  await expect.poll(() => productRequests.length).toBe(3);
+  expect(productRequests[0]).toBe("/api/v1/domains");
+  expect(productRequests[1]).toBe(`/api/v1/domains/${encodeURIComponent(domain)}`);
+  expect(productRequests[2]).toBe(
+    `/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`,
+  );
+});

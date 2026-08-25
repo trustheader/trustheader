@@ -1,8 +1,9 @@
-import { createD1ExportRepository } from "../export/d1-repository";
 import type { TenantDatabase } from "../../data/tenant";
+import { createD1ExportRepository } from "../export/d1-repository";
 import { canonicalExportPeriod, validateExportScope } from "./cadence";
 import type {
   ExportChangeSummary,
+  ExportComplianceTrend,
   ExportDomainPosture,
   ExportDomainSnapshot,
   ExportFindingSeverity,
@@ -11,12 +12,14 @@ import type {
   ExportPeriod,
   ExportScope,
   ExportSnapshot,
+  ExportSourceSummary,
   ScheduledExportDataSource,
 } from "./types";
 
 const MAX_DOMAINS = 1_000;
 const MAX_FINDINGS = 5_000;
 const MAX_CHANGES = 5_000;
+const MAX_TOP_SOURCES = 5;
 
 interface MetricRow {
   readonly policyDomain: string;
@@ -44,13 +47,16 @@ export function createD1ScheduledExportDataSource(
       const tenant = requiredTenant(tenantId);
       const scope = validateExportScope(requestedScope);
       const period = canonicalExportPeriod(requestedPeriod);
-      const [domains, metrics, assessments, findings, changes] = await Promise.all([
-        loadDomains(database, tenant, scope),
-        loadMetrics(database, tenant, scope, period),
-        loadAssessments(database, tenant, scope, period),
-        loadFindings(database, tenant, scope, period),
-        loadChanges(database, tenant, scope, period),
-      ]);
+      const [domains, metrics, assessments, findings, changes, complianceTrend, topSources] =
+        await Promise.all([
+          loadDomains(database, tenant, scope),
+          loadMetrics(database, tenant, scope, period),
+          loadAssessments(database, tenant, scope, period),
+          loadFindings(database, tenant, scope, period),
+          loadChanges(database, tenant, scope, period),
+          loadComplianceTrend(database, tenant, scope, period),
+          loadTopSources(database, tenant, scope, period),
+        ]);
       const activeDomains = new Set(domains);
       const scopedMetrics = metrics.filter(({ policyDomain }) => activeDomains.has(policyDomain));
       const scopedAssessments = assessments.filter(({ domain }) => activeDomains.has(domain));
@@ -74,11 +80,13 @@ export function createD1ScheduledExportDataSource(
           period,
         ),
       );
-      const messageCount = scopedMetrics.reduce((total, row) => total + row.messageCount, 0);
-      const alignedMessageCount = scopedMetrics.reduce(
-        (total, row) => total + row.alignedMessageCount,
-        0,
-      );
+      const observationsAvailable = scopedMetrics.length > 0;
+      const messageCount = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.messageCount, 0)
+        : null;
+      const alignedMessageCount = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.alignedMessageCount, 0)
+        : null;
       return {
         scope,
         period,
@@ -86,11 +94,18 @@ export function createD1ScheduledExportDataSource(
         totals: {
           messageCount,
           alignedMessageCount,
-          failedMessageCount: messageCount - alignedMessageCount,
-          reportCount: scopedMetrics.reduce((total, row) => total + row.reportCount, 0),
+          failedMessageCount:
+            messageCount === null || alignedMessageCount === null
+              ? null
+              : messageCount - alignedMessageCount,
+          reportCount: observationsAvailable
+            ? scopedMetrics.reduce((total, row) => total + row.reportCount, 0)
+            : null,
           domainsTotal: domains.length,
           domainsChecked: domainSnapshots.filter(({ posture }) => isCheckedPosture(posture)).length,
         },
+        complianceTrend,
+        topSources,
         domains: domainSnapshots,
         findings: scopedFindings,
         changes: scopedChanges,
@@ -134,27 +149,26 @@ async function loadMetrics(
   const result = await database
     .prepare(
       `SELECT
-         row.tenant_id,
+         report.tenant_id,
          report.policy_domain,
-         SUM(row.count) AS message_count,
+         SUM(COALESCE(row.count, 0)) AS message_count,
          SUM(CASE
            WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
              THEN row.count ELSE 0 END) AS aligned_message_count,
          COUNT(DISTINCT report.id) AS report_count
-       FROM dmarc_row AS row
-       INNER JOIN report
-         ON report.tenant_id = row.tenant_id AND report.id = row.report_id
-       WHERE row.tenant_id = ?
-         AND report.tenant_id = ?
+       FROM report AS report
+       LEFT JOIN dmarc_row AS row
+         ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+       WHERE report.tenant_id = ?
          AND report.received_at >= ?
          AND report.received_at < ?${scoped.sql}
          AND (report.authenticity_effective_disposition IS NULL
            OR report.authenticity_effective_disposition = 'include')
-       GROUP BY row.tenant_id, report.policy_domain
+       GROUP BY report.tenant_id, report.policy_domain
        ORDER BY report.policy_domain
        LIMIT ?`,
     )
-    .bind(tenantId, tenantId, period.start, period.end, ...scoped.params, MAX_DOMAINS + 1)
+    .bind(tenantId, period.start, period.end, ...scoped.params, MAX_DOMAINS + 1)
     .all();
   if (result.results.length > MAX_DOMAINS) {
     throw new Error("scheduled export metric domain limit exceeded");
@@ -171,6 +185,144 @@ async function loadMetrics(
       reportCount: nonnegativeInteger(row.report_count, "scheduled export report count"),
     };
   });
+}
+
+async function loadTopSources(
+  database: TenantDatabase,
+  tenantId: string,
+  scope: ExportScope,
+  period: ExportPeriod,
+): Promise<readonly ExportSourceSummary[]> {
+  const scoped = scopeFilter(scope, "report.policy_domain");
+  const result = await database
+    .prepare(
+      `SELECT
+         row.tenant_id,
+         COALESCE(
+           NULLIF(TRIM(source.provider_key), ''),
+           NULLIF(TRIM(source.as_org), ''),
+           'Unidentified source'
+         ) AS source_name,
+         SUM(row.count) AS message_count,
+         SUM(CASE
+           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+             THEN row.count ELSE 0 END) AS aligned_message_count
+       FROM dmarc_row AS row
+       INNER JOIN report
+         ON report.tenant_id = row.tenant_id AND report.id = row.report_id
+       INNER JOIN monitored_domain
+         ON monitored_domain.tenant_id = report.tenant_id
+        AND monitored_domain.domain = report.policy_domain
+        AND monitored_domain.is_active = 1
+       LEFT JOIN source
+         ON source.tenant_id = row.tenant_id AND source.ip = row.source_ip
+       WHERE row.tenant_id = ?
+         AND report.tenant_id = ?
+         AND report.received_at >= ?
+         AND report.received_at < ?${scoped.sql}
+         AND (report.authenticity_effective_disposition IS NULL
+           OR report.authenticity_effective_disposition = 'include')
+       GROUP BY row.tenant_id, source_name
+       ORDER BY message_count DESC, source_name
+       LIMIT ?`,
+    )
+    .bind(tenantId, tenantId, period.start, period.end, ...scoped.params, MAX_TOP_SOURCES)
+    .all();
+  return result.results.map((value) => {
+    const row = tenantRow(value, tenantId, "scheduled export source summary");
+    return {
+      name: nonemptyString(row.source_name, "scheduled export source name"),
+      messageCount: nonnegativeInteger(row.message_count, "scheduled export source message count"),
+      alignedMessageCount: nonnegativeInteger(
+        row.aligned_message_count,
+        "scheduled export source aligned message count",
+      ),
+    };
+  });
+}
+
+async function loadComplianceTrend(
+  database: TenantDatabase,
+  tenantId: string,
+  scope: ExportScope,
+  period: ExportPeriod,
+): Promise<ExportComplianceTrend> {
+  const scoped = scopeFilter(scope, "candidate.domain");
+  const result = await database
+    .prepare(
+      `WITH ranked AS (
+         SELECT
+           candidate.tenant_id,
+           candidate.domain,
+           candidate.score,
+           ROW_NUMBER() OVER (
+             PARTITION BY candidate.tenant_id, candidate.domain
+             ORDER BY COALESCE(candidate.finished_at, candidate.started_at), candidate.id
+           ) AS first_position,
+           ROW_NUMBER() OVER (
+             PARTITION BY candidate.tenant_id, candidate.domain
+             ORDER BY COALESCE(candidate.finished_at, candidate.started_at) DESC, candidate.id DESC
+           ) AS last_position,
+           COUNT(*) OVER (
+             PARTITION BY candidate.tenant_id, candidate.domain
+           ) AS score_count
+         FROM assessment_run AS candidate
+         INNER JOIN monitored_domain
+           ON monitored_domain.tenant_id = candidate.tenant_id
+          AND monitored_domain.domain = candidate.domain
+          AND monitored_domain.is_active = 1
+         WHERE candidate.tenant_id = ?
+           AND candidate.started_at >= ?
+           AND candidate.started_at < ?
+           AND candidate.score IS NOT NULL${scoped.sql}
+       ), domain_scores AS (
+         SELECT
+           tenant_id,
+           domain,
+           MAX(CASE WHEN first_position = 1 THEN score END) AS start_score,
+           MAX(CASE WHEN last_position = 1 THEN score END) AS end_score
+         FROM ranked
+         WHERE score_count >= 2
+         GROUP BY tenant_id, domain
+       )
+       SELECT
+         tenant_id,
+         AVG(start_score) AS start_score,
+         AVG(end_score) AS end_score,
+         COUNT(*) AS domains_compared
+       FROM domain_scores
+       GROUP BY tenant_id`,
+    )
+    .bind(tenantId, period.start, period.end, ...scoped.params)
+    .all();
+  const value = result.results[0];
+  if (value === undefined) return unavailableComplianceTrend();
+  const row = tenantRow(value, tenantId, "scheduled export compliance trend");
+  const domainsCompared = nonnegativeInteger(
+    row.domains_compared,
+    "scheduled export compliance trend domain count",
+  );
+  const startScore = nullableNumber(row.start_score, "scheduled export compliance start score");
+  const endScore = nullableNumber(row.end_score, "scheduled export compliance end score");
+  if (domainsCompared === 0 || startScore === null || endScore === null) {
+    return unavailableComplianceTrend();
+  }
+  return {
+    direction:
+      endScore > startScore ? "improved" : endScore < startScore ? "declined" : "unchanged",
+    startScore,
+    endScore,
+    domainsCompared,
+  };
+}
+
+function unavailableComplianceTrend(): ExportComplianceTrend {
+  return {
+    direction: "unavailable",
+    startScore: null,
+    endScore: null,
+    domainsCompared: 0,
+  };
 }
 
 async function loadAssessments(

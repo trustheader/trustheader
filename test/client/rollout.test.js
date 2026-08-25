@@ -51,8 +51,11 @@ const assessment = {
   recommendation: "hold",
   recommendationDetail: "Hold at monitoring until the observation window is complete.",
   readiness: {
+    state: "cannot-evaluate",
     suitableForEnforcement: false,
     conservative: true,
+    hasObservedSources: true,
+    blockingSourceCount: 0,
     basis: "Sender inventory is incomplete.",
     blockers: [],
   },
@@ -64,8 +67,11 @@ const assessment = {
       sourceIp: null,
       sender: null,
       messageCount: null,
+      sourceEntityKey: null,
+      sourceEntityName: null,
       detail: "The minimum observation window has not been met.",
       remediation: "Keep monitoring until 30 days of evidence are available.",
+      remediationHref: "/reports",
     },
   ],
   senderRemediations: [
@@ -213,13 +219,65 @@ describe("rollout client surface", () => {
     const markup = renderToStaticMarkup(createElement(RolloutView, { assessments: [assessment] }));
 
     expect(markup).toContain("Rollout &amp; enforcement");
-    expect(markup).toContain("Not yet · 1 blocker");
+    expect(markup).toContain("Cannot evaluate");
     expect(markup).toContain("19 of 30 minimum days observed");
     expect(markup).toContain("Impact unavailable");
     expect(markup).toContain("unavailable, not zero");
     expect(markup).toContain("Observe at least 30 days");
     expect(markup).toContain("v=DMARC1; p=quarantine; t=n");
     expect(markup).not.toContain("Advance policy");
+    expect(markup).toContain('href="/reports"');
+  });
+
+  it("renders named source blockers once with a usable remediation link", () => {
+    const entityAssessment = {
+      ...assessment,
+      readiness: {
+        ...assessment.readiness,
+        state: "not-ready",
+        blockingSourceCount: 1,
+        basis: "One named source requires a decision.",
+      },
+      blockers: [
+        {
+          ...assessment.blockers[0],
+          id: "source-entity-decision:catalogue:fictional-mail",
+          kind: "source-entity-decision",
+          messageCount: 700,
+          sourceEntityKey: "catalogue:fictional-mail",
+          sourceEntityName: "Fictional Mail",
+          detail: "Fictional Mail has no authorized or forwarder decision.",
+          remediation: "Review Fictional Mail as one source entity.",
+          remediationHref: "/sources",
+        },
+      ],
+      senderRemediations: [],
+    };
+
+    const markup = renderToStaticMarkup(
+      createElement(RolloutView, { assessments: [entityAssessment] }),
+    );
+
+    expect(markup).toContain("Not ready · 1 blocker");
+    expect(markup).toContain("Fictional Mail");
+    expect(markup).toContain("Review remediation");
+    expect(markup).toContain('href="/sources"');
+    expect(markup).toContain("Platform-level blockers are listed below");
+  });
+
+  it("frames an already-enforcing domain as maintain and verify", () => {
+    const enforcing = {
+      ...assessment,
+      currentStage: { ...assessment.currentStage, kind: "reject", policy: "reject" },
+      nextStep: null,
+      nextAction: null,
+      readiness: { ...assessment.readiness, state: "maintain-and-verify" },
+    };
+
+    const markup = renderToStaticMarkup(createElement(RolloutView, { assessments: [enforcing] }));
+
+    expect(markup).toContain("Maintain and verify · 1 blocker");
+    expect(markup).not.toContain("Not yet");
   });
 
   it("renders volume-ranked exact remediation with platform guidance", () => {
@@ -265,6 +323,6 @@ describe("rollout client surface", () => {
     expect(markup).toContain("Exact SPF or DKIM record unavailable");
     expect(markup).toContain("Dismissed as illegitimate");
     expect(markup).toContain("dismissed from remediation, not counted as fixed");
-    expect(markup).toContain('href="/sources/192.0.2.12"');
+    expect(markup).toContain('href="/sources/192.0.2.12#platform-remediation"');
   });
 });

@@ -32,6 +32,57 @@ Have all of these before starting:
 Do not put account IDs, resource IDs, monitored domains, report addresses, Access identifiers or
 secrets in a public fork. The examples below use reserved domains and placeholders.
 
+## Bootstrap in one command
+
+After `npm ci` and `npx wrangler login`, bootstrap the storage, Queues, migrations and all five
+Workers with one command. The instance prefix becomes the private resource-name prefix. The command
+records the intended reporting, app and public hostnames in its generated configuration and manual
+handoff, but deliberately creates no DNS records or custom-hostname routes.
+
+```sh
+./scripts/bootstrap/bootstrap.sh \
+  --config wrangler.jsonc \
+  --prefix <instance-prefix> \
+  --reporting-domain <reporting-domain> \
+  --application-host <app-host> \
+  --public-host <public-policy-and-tls-host>
+```
+
+For a fresh installation whose D1 and R2 storage must use the EU jurisdiction, add
+`--jurisdiction eu`. The flag is create-time only. It does not retrofit existing resources, cover
+KV or Worker compute, or make this release's existing `TenantCoordinator.getByName` Durable Object
+path EU-pinned. The full storage-layer boundary is documented under **Optional EU storage
+jurisdiction** below.
+
+The bootstrap runs the repository gate before creating anything remote. It then discovers or
+creates one D1 database, two R2 buckets, one KV namespace and two Queues; writes their resolved IDs
+only to a mode-0600 temporary configuration outside the checkout; preflights every Worker; applies
+pending D1 migrations; and deploys in dependency order. It never edits `wrangler.jsonc`. Resource
+creation, migrations and Worker deploys are all safe to repeat. If any command fails, fix the
+reported cause and run the same command again; already-created resources are discovered and reused,
+and no cleanup or state file repair is needed.
+
+The command finishes by printing these genuinely manual steps:
+
+1. Set the app Access secrets and the report-authorization DNS secrets described in **Set Worker
+   secrets** below. Configure notification and webhook secrets only when those channels are enabled.
+2. Create and test the Access allow policy for the app host. Keep the public Worker outside Access
+   and keep in-code JWT verification enabled.
+3. Onboard the reporting domain in Email Routing and route its catch-all to the ingest Worker. Add
+   exact human-address rules first if the same zone receives mail for people.
+4. Attach the app custom hostname only to the authenticated app Worker and the public hostname only
+   to the anonymous public Worker, then confirm valid certificates for both. This DNS/custom-host
+   step is manual by design.
+5. Add account-specific outbound-email, Secrets Store and OTLP destination bindings to a private
+   deployment config if those capabilities are required, then redeploy. Bootstrap deliberately
+   removes the repository owner's account-specific copies from its temporary config.
+6. Add a monitored domain, publish its generated DMARC and external-authorization DNS records, and
+   perform the synthetic ingest and anonymous public-boundary checks in **Verify ingest end to end**.
+
+Sections 1 through 6 below remain the detailed configuration and manual-command reference. They are
+useful when customising the generated shape or diagnosing a stopped bootstrap; they are not a second
+provisioning procedure that must be completed after the command.
+
 ## What gets deployed
 
 The binding names are code contracts. Keep them unchanged even when you rename the underlying
@@ -103,13 +154,88 @@ service exposure.
 
 ## 2. Create the storage and delivery resources
 
-Choose private resource names, then create one D1 database, two R2 buckets, one KV namespace and two
-Queues:
+### Optional EU storage jurisdiction (manual until MSS-0287)
+
+Data residency is an operator deployment decision, not a product feature. A
+jurisdiction is a **storage-layer** boundary: it controls where the selected
+storage primitive persists and runs its data. It does not on its own restrict
+where a Worker is invoked, where a user connects from, or every service used by
+this application.
+
+For a fresh EU-pinned installation, choose `eu` when creating the D1 database
+and both R2 buckets. This must happen before any production data is written:
 
 ```sh
+npx wrangler d1 create <d1-database-name> --jurisdiction=eu
+npx wrangler r2 bucket create <archive-bucket-name> --jurisdiction=eu
+npx wrangler r2 bucket create <reference-data-bucket-name> --jurisdiction=eu
+```
+
+Every Worker R2 binding for a jurisdictional bucket must also name that
+jurisdiction, for example:
+
+```jsonc
+{ "binding": "ARCHIVE", "bucket_name": "<archive-bucket-name>", "jurisdiction": "eu" }
+```
+
+Do the same for `REFERENCE_DATA` wherever it is bound. The R2 binding is part
+of access correctness, not merely a documentation annotation. Keep the
+resource names and IDs private as elsewhere in this guide.
+
+D1 and R2 jurisdictions are selected only at creation and cannot be added or
+changed later. The supported `eu` jurisdiction means the database, or R2
+objects, respectively run/store within the European Union. Existing resources
+are not retrofittable: create replacement EU resources, plan a migration and
+cutover, and retain the old resources until recovery evidence permits their
+removal. A location hint is not an equivalent substitute; it is placement
+advice rather than a jurisdictional guarantee.
+
+Durable Objects have the same create-time principle but a different mechanism:
+the Worker must obtain every new coordinator ID from an EU subnamespace before
+its first use, such as `env.TENANT_COORDINATOR.jurisdiction("eu").idFromName(<tenant-key>)`.
+An existing object made through the ordinary namespace is a distinct ID and
+does not become EU-pinned later. The current application obtains the tenant
+coordinator with `getByName`, so an operator cannot make the present release's
+Durable Object storage jurisdiction-pinned through a Wrangler command or
+dashboard action alone. Do not claim a fully jurisdiction-pinned instance
+until a release implements that EU namespace path and an explicit migration
+for existing coordinator state.
+
+Workers KV is deliberately not part of this guarantee. Its jurisdiction
+feature is currently private beta, permits Workers to access the namespace
+globally, and permits cache copies outside the selected jurisdiction. This
+application uses `CACHE` as a cache only; do not put a durable system of record
+or a residency claim on it.
+
+Likewise, this guide makes no whole-application compute-placement promise.
+Workers can access jurisdictional D1 and Durable Objects globally, and this
+installation's normal bootstrap has no compute-jurisdiction setting. Regional
+Services is a separate Enterprise HTTPS-traffic configuration; evaluate it
+with the provider's current compatibility and coverage documentation before
+treating it as applicable to every application path.
+
+MSS-0287 is planned to add a bootstrap jurisdiction option. Until that task
+lands, run the D1/R2 commands above manually on a fresh installation and record
+the choice in the operator's private deployment record. Its implementation
+must preserve the create-time-only rule and must not represent a resource flag
+as a retrofit for an already-created Durable Object.
+
+Primary references: [D1 data location](https://developers.cloudflare.com/d1/configuration/data-location/),
+[R2 data location](https://developers.cloudflare.com/r2/reference/data-location/),
+[Durable Objects data location](https://developers.cloudflare.com/durable-objects/reference/data-location/),
+[Workers KV data location](https://developers.cloudflare.com/kv/reference/data-location/),
+and [Regional Services](https://developers.cloudflare.com/data-localization/regional-services/).
+
+Choose private resource names. If you did not choose the EU jurisdiction above, create one D1
+database and two R2 buckets now; otherwise those three resources already exist. Every installation
+then creates one KV namespace and two Queues:
+
+```sh
+# Omit these three commands when the EU-jurisdiction commands above created them.
 npx wrangler d1 create <d1-database-name>
 npx wrangler r2 bucket create <archive-bucket-name>
 npx wrangler r2 bucket create <reference-data-bucket-name>
+
 npx wrangler kv namespace create <cache-namespace-name>
 npx wrangler queues create <ingest-queue-name>
 npx wrangler queues create <ingest-dlq-name>

@@ -1,0 +1,67 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import {
+  domainSubdomainsPath,
+  SubdomainInventory,
+  subdomainInventoryState,
+} from "../../src/client/domain-subdomains.jsx";
+
+describe("subdomain inventory domain section", () => {
+  it("uses the exact encoded subdomain inventory route", () => {
+    expect(domainSubdomainsPath("example.invalid/path")).toBe(
+      "/api/v1/subdomains?policyDomain=example.invalid%2Fpath",
+    );
+  });
+
+  it("renders provenance, verified coverage, and an uncovered lockdown path without a stub", () => {
+    const data = subdomainInventoryState({
+      policyDomain: "example.invalid",
+      certificateTransparencyCoverage: "persisted-observations-only",
+      inventoryTruncated: false,
+      inventory: [
+        {
+          subdomain: "mail.example.invalid",
+          provenance: ["report", "certificate-transparency"],
+          firstObservedAt: "2026-08-23T10:00:00.000Z",
+          lastObservedAt: "2026-08-24T10:00:00.000Z",
+          coverage: {
+            status: "ancestor-policy",
+            policyDomain: "example.invalid",
+          },
+        },
+        {
+          subdomain: "unused.example.invalid",
+          provenance: ["certificate-transparency"],
+          firstObservedAt: "2026-08-24T11:00:00.000Z",
+          lastObservedAt: "2026-08-24T11:00:00.000Z",
+          coverage: { status: "uncovered", policyDomain: null },
+        },
+      ],
+    });
+    const markup = renderToStaticMarkup(
+      createElement(SubdomainInventory, { data, domain: "example.invalid" }),
+    );
+
+    expect(markup).toContain("mail.example.invalid");
+    expect(markup).toContain("Report evidence");
+    expect(markup).toContain("Certificate transparency observation");
+    expect(markup).toContain("Inherited policy verified at example.invalid");
+    expect(markup).toContain("No effective policy found by the bounded DNS tree walk");
+    expect(markup).toContain("/domains/example.invalid/lockdown?subdomain=unused.example.invalid");
+    expect(markup).toContain("Persisted certificate observations are not a complete CT census");
+    expect(markup).not.toContain("data-wave24-stub");
+  });
+
+  it("rejects an inventory that labels unknown provenance or coverage as fact", () => {
+    expect(
+      subdomainInventoryState({
+        policyDomain: "example.invalid",
+        certificateTransparencyCoverage: "complete-census",
+        inventoryTruncated: false,
+        inventory: [],
+      }),
+    ).toBeNull();
+  });
+});

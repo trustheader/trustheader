@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+# The release action receives its GitHub App token from OpenBao below. No PAT or
+# repository secret is used for release authentication.
+permissions: {}
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Maintain release PR and create release
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: arc-arm64
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      # The ARC runner reaches OpenBao through the in-cluster egress proxy. The
+      # broker token is scoped to this repository and expires after the run.
+      - name: Mint a scoped release token
+        id: bao
+        uses: rknightion/.github/.github/actions/broker-token@bc58399e49a8d8131a379f530fffe8c9659667f9 # v1.9.4
+        with:
+          permission-set: dmarc-reporties-release-write
+          role: dmarc-reporties-release-write
+          join-tailnet: "false"
+          resolve-via: openbao.tailscale.svc.cluster.local
+
+      # No checkout or reusable workflow is needed: release-please reads and
+      # writes the repository through the scoped installation token.
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.bao.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # Release-please generates the changelog and release body from commits.
+      # Add the changed immutable migration files to the GitHub Release so an
+      # operator can compare the release note with D1's pending-migration list.
+      - name: Append migration inventory to the GitHub Release
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.bao.outputs.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          repo="$GITHUB_REPOSITORY"
+          scratch_dir="$(mktemp -d)"
+          cleanup() { rm -rf "$scratch_dir"; }
+          trap cleanup EXIT
+
+          releases_json="$(gh release list \
+            --repo "$repo" \
+            --limit 100 \
+            --exclude-drafts \
+            --exclude-pre-releases \
+            --json tagName,publishedAt)"
+          previous_tag="$(jq -r --arg current "$RELEASE_TAG" \
+            "[.[] | select(.tagName != \$current)] | sort_by(.publishedAt) | reverse | .[0].tagName // \"\"" \
+            <<<"$releases_json")"
+
+          if [[ -n "$previous_tag" ]]; then
+            gh api "repos/$repo/compare/$previous_tag...$RELEASE_TAG" \
+              --jq '.files[]? | select(.filename | startswith("migrations/")) | select(.filename | endswith(".sql")) | select(.status != "removed") | .filename' \
+              | sort -V -u > "$scratch_dir/migrations"
+            migration_scope="added since \`$previous_tag\`"
+          else
+            gh api "repos/$repo/git/trees/$RELEASE_TAG?recursive=1" \
+              --jq '.tree[]? | select(.path | startswith("migrations/")) | select(.path | endswith(".sql")) | .path' \
+              | sort -V -u > "$scratch_dir/migrations"
+            migration_scope="present in the initial release"
+          fi
+
+          gh release view "$RELEASE_TAG" \
+            --repo "$repo" \
+            --json body \
+            --jq '.body // ""' > "$scratch_dir/current-notes"
+
+          # Make a retry of the workflow harmless if the release already has
+          # this inventory section.
+          if grep -Fq '## Database migrations included' "$scratch_dir/current-notes"; then
+            echo "migration inventory already present on $RELEASE_TAG"
+            exit 0
+          fi
+
+          {
+            cat "$scratch_dir/current-notes"
+            printf '\n\n## Database migrations included\n\n'
+            printf 'The deployment for this release applies these forward migrations when they are pending (%s):\n\n' "$migration_scope"
+            if [[ -s "$scratch_dir/migrations" ]]; then
+              awk '{ print "- `" $0 "`" }' "$scratch_dir/migrations"
+            else
+              printf '%s\n' '- None; this release changes no migration files.'
+            fi
+          } > "$scratch_dir/updated-notes"
+
+          gh release edit "$RELEASE_TAG" \
+            --repo "$repo" \
+            --notes-file "$scratch_dir/updated-notes"

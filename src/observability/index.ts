@@ -24,6 +24,21 @@ export {
   type TerminalDeadLetterFailureSink,
 } from "./dead-letter";
 export {
+  createDirectOtlpExporter,
+  type DirectOtlpExporter,
+  type DirectOtlpExporterOptions,
+  OTLP_LOG_TRACE_SAMPLE_RATE,
+  OTLP_MAX_EVENTS_PER_BATCH,
+  OTLP_MAX_PAYLOAD_BYTES,
+  type OtlpExportEnvironment,
+  type OtlpOperation,
+  type OtlpOperationEvent,
+  type OtlpOutcome,
+  type OtlpWaitUntilContext,
+  type OtlpWorker,
+  observeDirectOtlp,
+} from "./otlp";
+export {
   allIngestMetricNames,
   groupedMetricCountQuery,
   LOKI_STREAM_SELECTORS,

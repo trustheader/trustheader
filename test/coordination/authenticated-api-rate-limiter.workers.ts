@@ -47,6 +47,29 @@ describe("AuthenticatedApiRateLimiter", () => {
     await expect(limiter.admit()).resolves.toEqual({ admitted: true, retryAfterSeconds: 0 });
   });
 
+  it("does not count an idempotent retry as another admission", async () => {
+    freezeTime();
+    const limiter = stub("idempotent-retry");
+
+    await expect(limiter.admit("same-request")).resolves.toEqual({
+      admitted: true,
+      retryAfterSeconds: 0,
+    });
+    await expect(limiter.admit("same-request")).resolves.toEqual({
+      admitted: true,
+      retryAfterSeconds: 0,
+    });
+    const remaining = await Promise.all(
+      Array.from({ length: 99 }, (_, index) => limiter.admit(`other-request-${index}`)),
+    );
+    expect(remaining.every((decision) => decision.admitted)).toBe(true);
+
+    await expect(limiter.admit("request-101")).resolves.toEqual({
+      admitted: false,
+      retryAfterSeconds: 60,
+    });
+  });
+
   it("records local directional RPC overhead without treating it as platform latency", async () => {
     const limiter = stub(`measurement-${crypto.randomUUID()}`);
     await limiter.admit();

@@ -5,7 +5,7 @@ import {
 import type { TrustedAuthenticationEvidence } from "../ingest/authenticity-provenance";
 import { ReceiptIngestBudget } from "../ingest/budget";
 import type { ParsedAggregateReport, ParsedFailureReport } from "../ingest/parse";
-import { MalformedInput } from "../shared/errors";
+import { InternalFailure, MalformedInput } from "../shared/errors";
 import type { ParseWarning, SchemaGeneration } from "../shared/types";
 import type { RollupPoint } from "./analytics";
 import { loadAuthenticityBaseline } from "./report-authenticity";
@@ -418,7 +418,14 @@ export async function writeAggregateReport(
       ],
     });
     for (const dkim of record.authResults.dkim) {
-      if (dkim.domain === null || dkim.result === null) invalidParsedReport();
+      if (dkim.domain === null || dkim.result === null) {
+        invalidParsedReport(
+          [
+            dkim.domain === null ? "record.auth_results.dkim.domain" : null,
+            dkim.result === null ? "record.auth_results.dkim.result" : null,
+          ].filter((field): field is string => field !== null),
+        );
+      }
       statements.push({
         sql: insertDkimSql,
         params: [input.tenantId, rowId, dkim.domain, dkim.selector, dkim.result, dkim.humanResult],
@@ -426,7 +433,12 @@ export async function writeAggregateReport(
     }
     for (const spf of record.authResults.spf) {
       if (spf.domain === null || spf.result === null) {
-        invalidParsedReport();
+        invalidParsedReport(
+          [
+            spf.domain === null ? "record.auth_results.spf.domain" : null,
+            spf.result === null ? "record.auth_results.spf.result" : null,
+          ].filter((field): field is string => field !== null),
+        );
       }
       statements.push({
         sql: insertSpfSql,
@@ -434,7 +446,9 @@ export async function writeAggregateReport(
       });
     }
     for (const reason of record.row.policyEvaluated.reasons) {
-      if (reason.type === null) invalidParsedReport();
+      if (reason.type === null) {
+        invalidParsedReport(["record.row.policy_evaluated.reason.type"]);
+      }
       statements.push({
         sql: insertOverrideSql,
         params: [input.tenantId, rowId, reason.type, reason.comment],
@@ -695,7 +709,15 @@ function requiredReportFields(report: ParsedAggregateReport) {
     reportMetadata.dateRange.end === null ||
     policyPublished.domain === null
   ) {
-    return invalidParsedReport();
+    invalidParsedReport(
+      [
+        reportMetadata.email === null ? "report_metadata.email" : null,
+        reportMetadata.reportId === null ? "report_metadata.report_id" : null,
+        reportMetadata.dateRange.begin === null ? "report_metadata.date_range.begin" : null,
+        reportMetadata.dateRange.end === null ? "report_metadata.date_range.end" : null,
+        policyPublished.domain === null ? "policy_published.domain" : null,
+      ].filter((field): field is string => field !== null),
+    );
   }
   return {
     reporterOrg: reportMetadata.orgName,
@@ -721,7 +743,16 @@ function requiredRowFields(record: ParsedAggregateReport["records"][number]) {
     row.policyEvaluated.spf === null ||
     identifiers.headerFrom === null
   ) {
-    return invalidParsedReport();
+    invalidParsedReport(
+      [
+        row.sourceIp === null ? "record.row.source_ip" : null,
+        row.count === null ? "record.row.count" : null,
+        row.policyEvaluated.disposition === null ? "record.row.policy_evaluated.disposition" : null,
+        row.policyEvaluated.dkim === null ? "record.row.policy_evaluated.dkim" : null,
+        row.policyEvaluated.spf === null ? "record.row.policy_evaluated.spf" : null,
+        identifiers.headerFrom === null ? "record.identifiers.header_from" : null,
+      ].filter((field): field is string => field !== null),
+    );
   }
   return {
     sourceIp: row.sourceIp,
@@ -733,10 +764,10 @@ function requiredRowFields(record: ParsedAggregateReport["records"][number]) {
   };
 }
 
-function invalidParsedReport(): never {
-  throw new MalformedInput(
-    "parsed aggregate report is missing a required storage field",
-    "invalid-payload",
+function invalidParsedReport(missingFields: readonly string[]): never {
+  throw new InternalFailure(
+    `parsed aggregate report violates the storage contract: missing ${missingFields.join(", ")}`,
+    "broken-invariant",
   );
 }
 

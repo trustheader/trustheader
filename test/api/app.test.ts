@@ -16,6 +16,33 @@ function allowRateLimiter(): AuthenticatedApiRateLimiterNamespace {
 }
 
 describe("application API integration", () => {
+  it("injects the exact demo hint into HTML only when demo mode is explicitly enabled", async () => {
+    const asset = vi.fn(() =>
+      Promise.resolve(
+        new Response("<!doctype html><html><head><title>App</title></head><body></body></html>", {
+          headers: { "content-type": "text/html; charset=utf-8", "content-length": "72" },
+        }),
+      ),
+    );
+    const base = {
+      ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+      ACCESS_POLICY_AUD: "a".repeat(32),
+      ASSETS: { fetch: asset },
+    };
+    const request = () =>
+      new Request("https://dashboard.example.invalid/", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      });
+    const verification = { verifyToken: () => Promise.resolve({ sub: "operator" }) };
+
+    const normal = await handleAppRequest(request(), base, verification);
+    const demo = await handleAppRequest(request(), { ...base, DEMO_MODE: "true" }, verification);
+
+    expect(await normal.text()).not.toContain("trustheader-demo-mode");
+    expect(await demo.text()).toContain('<meta name="trustheader-demo-mode" content="true">');
+    expect(demo.headers.get("content-length")).toBeNull();
+  });
+
   it.each([
     ["authenticated API", "https://dashboard.example.invalid/api/v1/reports"],
     ["authenticated asset", "https://dashboard.example.invalid/"],
@@ -249,6 +276,7 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
         DEFAULT_TENANT_ID: "tenant-a",
         DB: database,
         AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
@@ -297,6 +325,7 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: () => statement },
         EMAIL: { send },
@@ -313,6 +342,7 @@ describe("application API integration", () => {
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
             sub: "user-1",
+            email: "user@example.invalid",
           }),
       },
     );
@@ -336,6 +366,7 @@ describe("application API integration", () => {
                 kind: "email",
                 enabled: 1,
                 target: "operator@example.invalid",
+                custom_headers_json: "[]",
               });
             }
             if (/FROM alert_event AS event/iu.test(sql)) {
@@ -403,6 +434,7 @@ describe("application API integration", () => {
         {
           ACCESS_TEAM_DOMAIN: issuer,
           ACCESS_POLICY_AUD: audience,
+          ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
           DEFAULT_TENANT_ID: "tenant-a",
           DB: database,
           EMAIL: { send },
@@ -419,11 +451,12 @@ describe("application API integration", () => {
               iss: issuer,
               exp: Math.floor(Date.now() / 1000) + 60,
               sub: "user-1",
+              email: "user@example.invalid",
             }),
         },
       );
 
-      expect(response.status).toBe(200);
+      expect(response.status, await response.clone().text()).toBe(200);
       expect(send).toHaveBeenCalledOnce();
       const event = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
       expect(event).toMatchObject({
@@ -464,6 +497,7 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
         DEFAULT_TENANT_ID: "tenant-a",
         DB: {
           prepare(sql: string) {
@@ -483,6 +517,7 @@ describe("application API integration", () => {
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
             sub: "user-1",
+            email: "user@example.invalid",
           }),
       },
     );
@@ -515,6 +550,7 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: () => statement },
         APPLICATION_BASE_URL: "https://app.example.invalid",
@@ -541,6 +577,7 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
         DEFAULT_TENANT_ID: "tenant-a",
         DB: alertChannelTestDatabase(),
         APPLICATION_BASE_URL: "https://app.example.invalid/prefix",
@@ -556,6 +593,7 @@ describe("application API integration", () => {
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
             sub: "user-1",
+            email: "user@example.invalid",
           }),
       },
     );
@@ -585,6 +623,7 @@ describe("application API integration", () => {
       {
         ACCESS_TEAM_DOMAIN: issuer,
         ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "user@example.invalid",
         DEFAULT_TENANT_ID: "tenant-a",
         DB: { prepare: vi.fn() },
         REPORTING_DOMAIN: "reports.example.invalid",
@@ -604,6 +643,7 @@ describe("application API integration", () => {
             iss: issuer,
             exp: Math.floor(Date.now() / 1000) + 60,
             sub: "user-1",
+            email: "user@example.invalid",
           }),
       },
     );

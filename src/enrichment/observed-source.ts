@@ -1,4 +1,5 @@
 import type { CachedResolver } from "../assessment/cache";
+import type { SourceEntityIdentity } from "../features/sources/entities";
 import type { AsnLookup } from "./asn-index";
 import { resolveReverseDns, type ReverseDnsResult, type ReverseDnsState } from "./reverse-dns";
 
@@ -20,6 +21,7 @@ export interface SourceEnrichmentWrite extends ObservedSource {
   readonly asn: number | null;
   readonly operator: string | null;
   readonly asn_source: AsnLookup["source"] | null;
+  readonly entity?: SourceEntityIdentity;
 }
 
 export interface ObservedSourceEnrichmentCache {
@@ -37,6 +39,12 @@ export interface ObservedSourceEnrichmentDependencies {
   readonly cache: ObservedSourceEnrichmentCache;
   readonly sink: ObservedSourceEnrichmentSink;
   readonly now?: () => number;
+  readonly resolveEntity?: (input: {
+    readonly ip: string;
+    readonly ptr: string | null;
+    readonly asn: number | null;
+    readonly networkOperator: string | null;
+  }) => SourceEntityIdentity;
 }
 
 export interface ObservedSourceEnrichmentResult {
@@ -73,6 +81,12 @@ export async function enrichObservedSource(
   const reverse = await resolveReverseDnsFailOpen(source.ip, dependencies);
   const ip = reverse.address;
   const asn = await resolveAsnFailOpen(ip, dependencies);
+  const entity = dependencies.resolveEntity?.({
+    ip,
+    ptr: reverse.ptr,
+    asn: asn.lookup?.asn ?? null,
+    networkOperator: asn.lookup?.operator ?? null,
+  });
   const write: SourceEnrichmentWrite = {
     ...source,
     ip,
@@ -82,6 +96,7 @@ export async function enrichObservedSource(
     asn: asn.lookup?.asn ?? null,
     operator: asn.lookup?.operator ?? null,
     asn_source: asn.lookup?.source ?? null,
+    ...(entity === undefined ? {} : { entity }),
   };
 
   await dependencies.sink.upsert(write);

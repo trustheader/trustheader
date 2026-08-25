@@ -66,9 +66,12 @@ export async function handleReportSurface(
   if (
     request.body !== null ||
     dependencies.reportSurfaces === undefined ||
+    dependencies.reportSurfaces.getEvidenceAvailability === undefined ||
     dependencies.failureReports === undefined
   ) {
-    return dependencies.reportSurfaces === undefined || dependencies.failureReports === undefined
+    return dependencies.reportSurfaces === undefined ||
+      dependencies.reportSurfaces.getEvidenceAvailability === undefined ||
+      dependencies.failureReports === undefined
       ? configurationError()
       : invalidRequest();
   }
@@ -76,6 +79,10 @@ export async function handleReportSurface(
   if (query === null) return invalidRequest();
 
   try {
+    const evidenceAvailability = await dependencies.reportSurfaces.getEvidenceAvailability(
+      requiredTenantId(dependencies.tenantId),
+      query.policyDomain,
+    );
     const sourceVolume = await dependencies.reportSurfaces.getSourceVolume(
       requiredTenantId(dependencies.tenantId),
       query.policyDomain,
@@ -104,12 +111,13 @@ export async function handleReportSurface(
       policyDomain: query.policyDomain,
       sourceVolume: {
         ...sourceVolume,
+        evidenceAvailability,
         rows: sourceVolume.rows.map((row) => ({
           ...row,
           sourceHref: `/sources/${encodeURIComponent(row.sourceIp)}`,
         })),
       },
-      alignment: buildAlignmentBreakdown(alignmentRows),
+      alignment: { ...buildAlignmentBreakdown(alignmentRows), evidenceAvailability },
       reports,
       triageItems,
       triageCoverage: {

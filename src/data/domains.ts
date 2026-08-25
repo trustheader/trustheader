@@ -1,5 +1,6 @@
 import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainRow } from "../shared/types";
+import type { EvidenceAvailability } from "../features/reports/models";
 import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
 export type DomainDatabase = TenantDatabase;
@@ -7,6 +8,11 @@ export type DomainDatabase = TenantDatabase;
 export interface RetainedCounts {
   readonly reports: number;
   readonly assessmentRuns: number;
+}
+
+export interface DomainReportEvidence {
+  readonly observedMessageCount: number | null;
+  readonly evidenceAvailability: EvidenceAvailability;
 }
 
 export interface MonitoredDomainStore {
@@ -30,6 +36,7 @@ export interface MonitoredDomainStore {
   remove(tenantId: string, domain: string): Promise<boolean>;
   retainedCounts(tenantId: string, domain: string): Promise<RetainedCounts>;
   observedMessageCount?(tenantId: string, domain: string): Promise<number | null>;
+  reportEvidence?(tenantId: string, domain: string): Promise<DomainReportEvidence>;
 }
 
 export function createD1MonitoredDomainStore(database: DomainDatabase): MonitoredDomainStore {
@@ -87,6 +94,7 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
         ingestAddressUpsert(database, tenantId, domain, ingestMode, reportToken, "active", addedAt),
         noReportRuleReconcile(database, tenantId, domain, addedAt),
         pipelineQuietRuleReconcile(database, tenantId, addedAt),
+        ...wave24RuleReconcile(database, tenantId, domain, addedAt),
       ];
       await atomicBatch(database, statements);
     },
@@ -202,21 +210,61 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
     },
 
     async observedMessageCount(tenantId, domain) {
-      const row = (await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
-         FROM report
-         LEFT JOIN dmarc_row
-           ON dmarc_row.tenant_id = report.tenant_id
-          AND dmarc_row.report_id = report.id
-         WHERE report.tenant_id = ? AND report.policy_domain = ?`,
-        [domain],
-      ).first()) as { message_count?: number | null } | null;
-      const count = row?.message_count;
-      return typeof count === "number" && Number.isSafeInteger(count) ? count : null;
+      return (await loadReportEvidence(database, tenantId, domain)).observedMessageCount;
+    },
+
+    async reportEvidence(tenantId, domain) {
+      return loadReportEvidence(database, tenantId, domain);
     },
   };
+}
+
+async function loadReportEvidence(
+  database: DomainDatabase,
+  tenantId: string,
+  domain: string,
+): Promise<DomainReportEvidence> {
+  const row = (await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT
+       COALESCE(SUM(dmarc_row.count), 0) AS message_count,
+       COUNT(DISTINCT report.id) AS report_count,
+       COUNT(DISTINCT CASE WHEN report.record_count > 0 THEN report.id END)
+         AS positive_record_report_count,
+       COUNT(dmarc_row.id) AS detail_row_count
+     FROM report
+     LEFT JOIN dmarc_row
+       ON dmarc_row.tenant_id = report.tenant_id
+      AND dmarc_row.report_id = report.id
+     WHERE report.tenant_id = ? AND report.policy_domain = ?
+       AND report.report_type = 'dmarc-aggregate'
+       AND (report.authenticity_effective_disposition IS NULL
+         OR report.authenticity_effective_disposition = 'include')`,
+    [domain],
+  ).first()) as {
+    message_count?: number | null;
+    report_count?: number | null;
+    positive_record_report_count?: number | null;
+    detail_row_count?: number | null;
+  } | null;
+  const observedMessageCount = safeNonNegativeInteger(row?.message_count);
+  const reportCount = safeNonNegativeInteger(row?.report_count) ?? 0;
+  const positiveRecordReportCount = safeNonNegativeInteger(row?.positive_record_report_count) ?? 0;
+  const detailRowCount = safeNonNegativeInteger(row?.detail_row_count) ?? 0;
+  const evidenceAvailability: EvidenceAvailability =
+    detailRowCount > 0
+      ? "available"
+      : positiveRecordReportCount > 0
+        ? "retention-expired"
+        : reportCount > 0
+          ? "available"
+          : "never-received";
+  return { observedMessageCount, evidenceAvailability };
+}
+
+function safeNonNegativeInteger(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 type IngestAddressState = "active" | "inactive" | "removed";
@@ -329,6 +377,43 @@ function pipelineQuietRuleReconcile(
      )`,
     [config, createdAt],
   );
+}
+
+function wave24RuleReconcile(
+  database: TenantDatabase,
+  tenantId: string,
+  domain: string,
+  createdAt: string,
+): readonly TenantStatement[] {
+  return ["registration-change", "dependency-failure", "lockdown-drift"].map((ruleType) => {
+    const config = JSON.stringify({
+      configVersion: 1,
+      delivery: "digest",
+      scope: [domain],
+      channelIds: [],
+      threshold: 1,
+      evaluationIntervalSeconds: 86_400,
+      dedupeWindowSeconds: 86_400,
+      baselineWindowDays: null,
+      comparisonWindowDays: null,
+      suppressions: [],
+      parameters: { severity: "warn" },
+    });
+    return prepareTenantScoped(
+      database,
+      tenantId,
+      `INSERT INTO alert_rule (
+         tenant_id, rule_type, subject_domain, config_json, is_enabled,
+         created_at, updated_at
+       )
+       SELECT ?1, ?2, ?3, ?4, 0, ?5, ?5
+       WHERE NOT EXISTS (
+         SELECT 1 FROM alert_rule
+         WHERE tenant_id = ?1 AND rule_type = ?2 AND subject_domain = ?3
+       )`,
+      [ruleType, domain, config, createdAt],
+    );
+  });
 }
 
 function atomicBatch(

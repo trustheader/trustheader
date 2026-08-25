@@ -1,5 +1,95 @@
-import { availableAsnFilters, groupSourcesByAsn } from "./model";
 import { Button, EmptyState, Panel, Select, StatusPill } from "../../client/design-system.jsx";
+import { formatOperatorTimestamp } from "../../client/presentation.jsx";
+import { availableAsnFilters, groupSourcesByAsn } from "./model";
+
+export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
+  if (entities.length === 0) {
+    return (
+      <EmptyState title="No sending sources observed">
+        <p>Named sources appear after report observations have been attributed.</p>
+      </EmptyState>
+    );
+  }
+  return (
+    <section aria-labelledby="source-entity-heading">
+      <p className="eyebrow">Sending infrastructure</p>
+      <h1 id="source-entity-heading">Sending sources</h1>
+      <p>
+        One row represents one attributed sending service. Addresses remain evidence beneath it.
+      </p>
+      <div role="list" aria-label="Named sending sources">
+        {entities.map((entity) => (
+          <Panel as="article" role="listitem" key={entity.key}>
+            <div className="panel-heading-row">
+              <div>
+                <h2>{entity.name}</h2>
+                <p>{attributionLabel(entity)}</p>
+              </div>
+              <StatusPill tone={decisionTone(entity.decision)}>
+                {decisionLabel(entity.decision)}
+              </StatusPill>
+            </div>
+            <dl>
+              <div>
+                <dt>Compliance</dt>
+                <dd>
+                  {entity.compliancePercent === null
+                    ? "No messages"
+                    : `${entity.compliancePercent}%`}
+                </dd>
+              </div>
+              <div>
+                <dt>Volume</dt>
+                <dd>{messageLabel(entity.messageCount)}</dd>
+              </div>
+            </dl>
+            {entity.decisionConflict === null ? null : (
+              <p className="notice notice-warning">{entity.decisionConflict}</p>
+            )}
+            {entity.proposedDecision === "forwarder" && entity.decision !== "forwarder" ? (
+              <p>System proposal: forwarder. Review or override this proposal.</p>
+            ) : null}
+            <label>
+              Decision
+              <select
+                value={entity.decision}
+                disabled={busyKey === entity.key}
+                onChange={(event) => onDecision?.(entity.key, event.target.value)}
+              >
+                <option value="uncategorized">Uncategorized — review queue</option>
+                <option value="authorized">Authorized</option>
+                <option value="unauthorized">Unauthorized</option>
+                <option value="forwarder">Forwarder</option>
+                <option value="suspicious">Suspicious</option>
+              </select>
+            </label>
+            <details open={entity.showAddressesByDefault}>
+              <summary>
+                {entity.addresses.length} {entity.addresses.length === 1 ? "address" : "addresses"}
+              </summary>
+              <ul>
+                {entity.addresses.map((address) => (
+                  <li key={address.ip}>
+                    <a href={`/sources/${encodeURIComponent(address.ip)}`}>
+                      <code>{address.ip}</code>
+                    </a>{" "}
+                    {address.ptr ?? "No PTR"} · {messageLabel(address.messageCount)}
+                    {address.lastSeen === null
+                      ? ""
+                      : ` · last seen ${formatDate(address.lastSeen)}`}
+                  </li>
+                ))}
+              </ul>
+              {entity.attribution === "unresolved" ? (
+                <p>Per-address decisions remain available here as an attribution escape hatch.</p>
+              ) : null}
+            </details>
+          </Panel>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 export default function SourceInventory({
   sources,
@@ -149,11 +239,25 @@ function formatMessageCount(value) {
 }
 
 function formatDate(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf())
-    ? "date unavailable"
-    : new Intl.DateTimeFormat("en-GB", {
-        dateStyle: "medium",
-        timeZone: "UTC",
-      }).format(date);
+  return formatOperatorTimestamp(value);
+}
+
+function messageLabel(value) {
+  return `${Number(value).toLocaleString("en-GB")} ${value === 1 ? "message" : "messages"}`;
+}
+
+function attributionLabel(entity) {
+  if (entity.attribution === "catalogue") return "Catalogue attribution";
+  if (entity.attribution === "ptr-base-domain") return "Reverse-DNS base domain";
+  if (entity.attribution === "asn-weak") return "Weak ASN-derived attribution · not cached";
+  return "Unidentified address";
+}
+
+function decisionLabel(value) {
+  return value === "uncategorized" ? "Needs review" : value;
+}
+
+function decisionTone(value) {
+  if (value === "authorized" || value === "forwarder") return "success";
+  return value === "uncategorized" ? "ember" : "danger";
 }

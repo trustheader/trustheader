@@ -1,0 +1,409 @@
+import { defaultFetch } from "../shared/fetcher";
+
+/**
+ * Direct OTLP export deliberately has no module-scoped event buffer. A Worker
+ * isolate can serve unrelated tenants, so cross-request buffering would both
+ * leak request state and make its memory/cost unbounded. Callers hand one
+ * request-local batch to `schedule`; it is capped before any network call and
+ * always settles inside `waitUntil`.
+ */
+export const OTLP_MAX_EVENTS_PER_BATCH = 32;
+export const OTLP_MAX_PAYLOAD_BYTES = 64 * 1024;
+export const OTLP_LOG_TRACE_SAMPLE_RATE = 0.1;
+
+const OTLP_SCOPE_NAME = "dmarc-reporties.direct-otlp";
+const OTLP_SCOPE_VERSION = "1.0.0";
+const OTLP_METRIC_OPERATION_COUNT = "dmarc.worker.operations";
+const OTLP_METRIC_OPERATION_DURATION = "dmarc.worker.operation.duration";
+
+export type OtlpWorker = "ingest" | "processor" | "app" | "public" | "report_auth_dns" | "mcp";
+export type OtlpOperation = "fetch" | "email" | "queue" | "scheduled" | "rpc";
+export type OtlpOutcome = "success" | "error";
+
+export interface OtlpOperationEvent {
+  readonly worker: OtlpWorker;
+  readonly operation: OtlpOperation;
+  readonly outcome: OtlpOutcome;
+  readonly correlationId: string;
+  readonly startedAt: Date;
+  readonly endedAt: Date;
+  readonly httpMethod?: string;
+  readonly httpStatus?: number;
+}
+
+export interface OtlpExportEnvironment {
+  readonly OTLP_EXPORT_ENDPOINT?: string;
+  readonly OTLP_EXPORT_AUTHORIZATION?: string;
+}
+
+export interface OtlpWaitUntilContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export interface DirectOtlpExporter {
+  readonly enabled: boolean;
+  schedule(context: OtlpWaitUntilContext, events: readonly OtlpOperationEvent[]): void;
+}
+
+type OtlpFetcher = (input: string, init: RequestInit) => Promise<Pick<Response, "ok">>;
+
+export interface DirectOtlpExporterOptions {
+  readonly fetcher?: OtlpFetcher;
+  /** A test seam; production sampling uses Worker Web Crypto. */
+  readonly sample?: () => boolean;
+  /** A test seam; production IDs use Worker Web Crypto. */
+  readonly randomBytes?: (length: number) => Uint8Array;
+}
+
+interface OtlpExportConfiguration {
+  readonly authorization: string;
+  readonly logsUrl: string;
+  readonly metricsUrl: string;
+  readonly tracesUrl: string;
+}
+
+interface OtlpAttribute {
+  readonly key: string;
+  readonly value: { readonly stringValue?: string; readonly intValue?: string };
+}
+
+function configuredExporter(
+  environment: OtlpExportEnvironment,
+): OtlpExportConfiguration | undefined {
+  const endpoint = environment.OTLP_EXPORT_ENDPOINT?.trim();
+  const authorization = environment.OTLP_EXPORT_AUTHORIZATION?.trim();
+  if (
+    endpoint === undefined ||
+    endpoint === "" ||
+    authorization === undefined ||
+    authorization === ""
+  ) {
+    return undefined;
+  }
+
+  try {
+    const base = new URL(endpoint);
+    if (
+      base.protocol !== "https:" ||
+      base.username !== "" ||
+      base.password !== "" ||
+      base.search !== "" ||
+      base.hash !== ""
+    ) {
+      return undefined;
+    }
+    if (!base.pathname.endsWith("/")) base.pathname = `${base.pathname}/`;
+    return {
+      authorization,
+      logsUrl: new URL("v1/logs", base).toString(),
+      tracesUrl: new URL("v1/traces", base).toString(),
+      metricsUrl: new URL("v1/metrics", base).toString(),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function defaultRandomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+function defaultSample(): boolean {
+  const bytes = defaultRandomBytes(4);
+  const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
+  return value / 2 ** 32 < OTLP_LOG_TRACE_SAMPLE_RATE;
+}
+
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function timestampNanoseconds(value: Date): string {
+  return String(BigInt(value.getTime()) * 1_000_000n);
+}
+
+function serviceName(worker: OtlpWorker): string {
+  return worker === "report_auth_dns"
+    ? "dmarc-reporties-report-authorization-dns"
+    : `dmarc-reporties-${worker}`;
+}
+
+function resource(worker: OtlpWorker): {
+  readonly attributes: readonly OtlpAttribute[];
+} {
+  return {
+    attributes: [
+      { key: "service.name", value: { stringValue: serviceName(worker) } },
+      { key: "service.namespace", value: { stringValue: "dmarc-reporties" } },
+      { key: "cloud.provider", value: { stringValue: "cloudflare" } },
+    ],
+  };
+}
+
+function scope(): { readonly name: string; readonly version: string } {
+  return { name: OTLP_SCOPE_NAME, version: OTLP_SCOPE_VERSION };
+}
+
+function boundedHttpMethod(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim().toUpperCase();
+  return /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/u.test(normalized) ? normalized : undefined;
+}
+
+function boundedHttpStatus(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isInteger(value) && value >= 100 && value <= 599
+    ? value
+    : undefined;
+}
+
+function attributes(event: OtlpOperationEvent): readonly OtlpAttribute[] {
+  const method = boundedHttpMethod(event.httpMethod);
+  const status = boundedHttpStatus(event.httpStatus);
+  return [
+    { key: "dmarc.worker", value: { stringValue: event.worker } },
+    { key: "dmarc.operation", value: { stringValue: event.operation } },
+    { key: "dmarc.outcome", value: { stringValue: event.outcome } },
+    {
+      key: "dmarc.correlation_id",
+      value: { stringValue: event.correlationId },
+    },
+    ...(method === undefined
+      ? []
+      : [{ key: "http.request.method", value: { stringValue: method } }]),
+    ...(status === undefined
+      ? []
+      : [
+          {
+            key: "http.response.status_code",
+            value: { intValue: String(status) },
+          },
+        ]),
+  ];
+}
+
+function selectedEvents(events: readonly OtlpOperationEvent[]): readonly OtlpOperationEvent[] {
+  return events.slice(0, OTLP_MAX_EVENTS_PER_BATCH);
+}
+
+function boundedJson<T>(
+  events: readonly OtlpOperationEvent[],
+  build: (events: readonly OtlpOperationEvent[]) => T,
+): string | undefined {
+  let current = events;
+  while (current.length > 0) {
+    const encoded = JSON.stringify(build(current));
+    if (encoded.length <= OTLP_MAX_PAYLOAD_BYTES) return encoded;
+    current = current.slice(0, -1);
+  }
+  return undefined;
+}
+
+function logsPayload(events: readonly OtlpOperationEvent[]): object {
+  const worker = events[0]?.worker;
+  if (worker === undefined) return { resourceLogs: [] };
+  return {
+    resourceLogs: [
+      {
+        resource: resource(worker),
+        scopeLogs: [
+          {
+            scope: scope(),
+            logRecords: events.map((event) => ({
+              timeUnixNano: timestampNanoseconds(event.endedAt),
+              severityNumber: event.outcome === "success" ? 9 : 17,
+              severityText: event.outcome === "success" ? "INFO" : "ERROR",
+              body: {
+                stringValue:
+                  event.outcome === "success"
+                    ? "worker operation completed"
+                    : "worker operation failed",
+              },
+              attributes: attributes(event),
+            })),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function tracesPayload(
+  events: readonly OtlpOperationEvent[],
+  randomBytes: (length: number) => Uint8Array,
+): object {
+  const worker = events[0]?.worker;
+  if (worker === undefined) return { resourceSpans: [] };
+  return {
+    resourceSpans: [
+      {
+        resource: resource(worker),
+        scopeSpans: [
+          {
+            scope: scope(),
+            spans: events.map((event) => ({
+              traceId: base64(randomBytes(16)),
+              spanId: base64(randomBytes(8)),
+              name: event.operation,
+              kind: event.operation === "fetch" ? "SPAN_KIND_SERVER" : "SPAN_KIND_INTERNAL",
+              startTimeUnixNano: timestampNanoseconds(event.startedAt),
+              endTimeUnixNano: timestampNanoseconds(event.endedAt),
+              attributes: attributes(event),
+              status: {
+                code: event.outcome === "success" ? "STATUS_CODE_OK" : "STATUS_CODE_ERROR",
+              },
+            })),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function metricsPayload(events: readonly OtlpOperationEvent[]): object {
+  const worker = events[0]?.worker;
+  if (worker === undefined) return { resourceMetrics: [] };
+  return {
+    resourceMetrics: [
+      {
+        resource: resource(worker),
+        scopeMetrics: [
+          {
+            scope: scope(),
+            metrics: [
+              {
+                name: OTLP_METRIC_OPERATION_COUNT,
+                unit: "{operation}",
+                sum: {
+                  dataPoints: events.map((event) => ({
+                    attributes: attributes(event),
+                    startTimeUnixNano: timestampNanoseconds(event.startedAt),
+                    timeUnixNano: timestampNanoseconds(event.endedAt),
+                    asInt: "1",
+                  })),
+                  aggregationTemporality: 1,
+                  isMonotonic: true,
+                },
+              },
+              {
+                name: OTLP_METRIC_OPERATION_DURATION,
+                unit: "ms",
+                gauge: {
+                  dataPoints: events.map((event) => ({
+                    attributes: attributes(event),
+                    timeUnixNano: timestampNanoseconds(event.endedAt),
+                    asDouble: Math.max(0, event.endedAt.getTime() - event.startedAt.getTime()),
+                  })),
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+async function post(
+  fetcher: OtlpFetcher,
+  url: string,
+  authorization: string,
+  body: string,
+): Promise<void> {
+  try {
+    await fetcher(url, {
+      method: "POST",
+      headers: {
+        authorization,
+        "content-type": "application/json",
+      },
+      body,
+    });
+  } catch {
+    // Direct export is optional telemetry. A collector outage is never a
+    // request-path error, and logging the error here would recursively emit.
+  }
+}
+
+export function createDirectOtlpExporter(
+  environment: OtlpExportEnvironment,
+  options: DirectOtlpExporterOptions = {},
+): DirectOtlpExporter {
+  const configuration = configuredExporter(environment);
+  if (configuration === undefined) {
+    return { enabled: false, schedule: () => undefined };
+  }
+
+  const fetcher = options.fetcher ?? defaultFetch;
+  const sample = options.sample ?? defaultSample;
+  const randomBytes = options.randomBytes ?? defaultRandomBytes;
+
+  return {
+    enabled: true,
+    schedule(context, input): void {
+      try {
+        const events = selectedEvents(input);
+        if (events.length === 0) return;
+        const sampled = events.filter(() => sample());
+        const logs = boundedJson(sampled, logsPayload);
+        const traces = boundedJson(sampled, (batch) => tracesPayload(batch, randomBytes));
+        const metrics = boundedJson(events, metricsPayload);
+        const exportWork = Promise.all([
+          ...(logs === undefined
+            ? []
+            : [post(fetcher, configuration.logsUrl, configuration.authorization, logs)]),
+          ...(traces === undefined
+            ? []
+            : [post(fetcher, configuration.tracesUrl, configuration.authorization, traces)]),
+          ...(metrics === undefined
+            ? []
+            : [post(fetcher, configuration.metricsUrl, configuration.authorization, metrics)]),
+        ]).then(() => undefined);
+        context.waitUntil(exportWork);
+      } catch {
+        // Payload construction, a non-standard execution context, and export
+        // registration are all optional telemetry work. None may turn into an
+        // application-path error.
+      }
+    },
+  };
+}
+
+export async function observeDirectOtlp<T>(
+  input: Omit<OtlpOperationEvent, "outcome" | "startedAt" | "endedAt"> & {
+    readonly environment: OtlpExportEnvironment;
+    readonly context: OtlpWaitUntilContext;
+    readonly now?: () => Date;
+    readonly exporterOptions?: DirectOtlpExporterOptions;
+  },
+  operation: () => T | Promise<T>,
+): Promise<T> {
+  const now = input.now ?? (() => new Date());
+  const startedAt = now();
+  const exporter = createDirectOtlpExporter(input.environment, input.exporterOptions);
+  const { context, environment, exporterOptions: _exporterOptions, now: _now, ...event } = input;
+  void environment;
+  void _exporterOptions;
+  void _now;
+  try {
+    const result = await operation();
+    exporter.schedule(context, [
+      {
+        ...event,
+        startedAt,
+        endedAt: now(),
+        outcome: "success",
+        ...(event.httpStatus === undefined && result instanceof Response
+          ? { httpStatus: result.status }
+          : {}),
+      },
+    ]);
+    return result;
+  } catch (error) {
+    exporter.schedule(context, [{ ...event, startedAt, endedAt: now(), outcome: "error" }]);
+    throw error;
+  }
+}

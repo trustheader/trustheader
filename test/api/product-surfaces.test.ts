@@ -73,6 +73,10 @@ describe("authenticated product surface routes", () => {
         ]),
     );
     const reportSurfaces: ReportsFeatureRepository = {
+      getEvidenceAvailability() {
+        events.push("evidence");
+        return Promise.resolve("available");
+      },
       getSourceVolume() {
         events.push("volume");
         return Promise.resolve({
@@ -135,13 +139,14 @@ describe("authenticated product surface routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(events).toEqual(["volume", "alignment", "reports", "failure-reports"]);
+    expect(events).toEqual(["evidence", "volume", "alignment", "reports", "failure-reports"]);
     expect(listTriageBrowserItems).toHaveBeenCalledWith("tenant-a", "example.invalid", 25);
     const body: unknown = await response.json();
     expect(body).toMatchObject({
       status: "ok",
       data: {
         sourceVolume: {
+          evidenceAvailability: "available",
           rows: [
             {
               sourceIp: "192.0.2.8",
@@ -149,7 +154,7 @@ describe("authenticated product surface routes", () => {
             },
           ],
         },
-        alignment: { totalMessages: 0 },
+        alignment: { evidenceAvailability: "available", totalMessages: 0 },
         triageItems: [{ id: 1, errorDetail: "Domain-scoped triage" }],
         triageCoverage: {
           complete: false,

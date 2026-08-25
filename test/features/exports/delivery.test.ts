@@ -24,10 +24,20 @@ describe("scheduled export delivery", () => {
       downloadBasePath: "https://dashboard.example.invalid/api/v1/scheduled-exports",
     });
 
-    await delivery.deliver("tenant-a", schedule(), period(), [artifact()]);
+    await delivery.deliver("tenant-a", schedule(), period(), [
+      artifact({ kind: "technical", filename: "technical.md" }),
+      artifact({
+        kind: "stakeholder",
+        filename: "summary.html",
+        artifactId: "summary-1",
+      }),
+    ]);
 
-    expect(deliver.mock.calls[0]?.[1].detail).toContain(
-      "https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/artifact-1",
+    const detail = deliver.mock.calls[0]?.[1].detail ?? "";
+    expect(detail).toContain("Formatted summary: summary.html");
+    expect(detail.indexOf("summary.html")).toBeLessThan(detail.indexOf("technical.md"));
+    expect(detail).toContain(
+      "https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1",
     );
   });
 });
@@ -53,7 +63,7 @@ function period(): ExportPeriod {
   };
 }
 
-function artifact(): StoredExportArtifact {
+function artifact(overrides: Partial<StoredExportArtifact> = {}): StoredExportArtifact {
   return {
     artifactId: "artifact-1",
     tenantId: "tenant-a",
@@ -64,5 +74,6 @@ function artifact(): StoredExportArtifact {
     contentType: "text/markdown; charset=utf-8",
     byteLength: 12,
     createdAt: "2026-08-02T09:01:00.000Z",
+    ...overrides,
   };
 }

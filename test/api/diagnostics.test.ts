@@ -8,6 +8,19 @@ import {
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
   ACCESS_POLICY_AUD: "a".repeat(32),
+  DB: {
+    prepare() {
+      const statement = {
+        bind() {
+          return statement;
+        },
+        first() {
+          return Promise.resolve({ role: null, assignment_count: 0 });
+        },
+      };
+      return statement;
+    },
+  },
 };
 
 describe("diagnostics API", () => {
@@ -35,7 +48,9 @@ describe("diagnostics API", () => {
     });
     await expect(response.json()).resolves.toMatchObject({
       status: "ok",
-      data: { diagnostics: measuredDiagnostics },
+      data: {
+        diagnostics: { authorizationBootstrapOpen: true, ...measuredDiagnostics },
+      },
     });
   });
 
@@ -100,12 +115,10 @@ const measuredDiagnostics = {
     attachmentFreeOrNonReport: 0,
     opaqueRetryOrUnavailable: 0,
   },
-  alerts: [],
+  pipelineAlertHistory: [],
   throughput: {
     byReporter: [],
     byDomain: [],
   },
-  unavailable: {
-    alerts: "Active alert state is unavailable.",
-  },
+  unavailable: {},
 };

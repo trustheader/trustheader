@@ -52,7 +52,7 @@ describe("D1 monitored-domain store", () => {
     expect(batch.mock.calls[0]?.[0]).toHaveLength(3);
   });
 
-  it("atomically provisions disabled domain and pipeline liveness rules", async () => {
+  it("atomically provisions disabled domain and registered alert rules", async () => {
     const statements: { sql: string; values: unknown[] }[] = [];
     const prepare = vi.fn((sql: string) => {
       const statement = {
@@ -81,7 +81,7 @@ describe("D1 monitored-domain store", () => {
     );
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls[0]?.[0]).toHaveLength(4);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(7);
     const domainInsert = statements.find((item) =>
       item.sql.includes("INSERT INTO monitored_domain"),
     );
@@ -116,6 +116,23 @@ describe("D1 monitored-domain store", () => {
       parameters: { severity: "critical" },
     });
     expect(pipelineRuleInsert?.sql).toContain("SELECT ?1, 'ingest-pipeline-quiet', NULL, ?2, 0");
+    for (const ruleType of ["registration-change", "dependency-failure", "lockdown-drift"]) {
+      const wave24RuleInsert = ruleInserts.find((item) => item.values[1] === ruleType);
+      expect(wave24RuleInsert?.values).toEqual([
+        "tenant-a",
+        ruleType,
+        "example.invalid",
+        expect.any(String),
+        "2026-08-23T12:00:00.000Z",
+      ]);
+      expect(wave24RuleInsert?.sql).toContain("SELECT ?1, ?2, ?3, ?4, 0, ?5, ?5");
+      expect(JSON.parse(String(wave24RuleInsert?.values[3]))).toMatchObject({
+        delivery: "digest",
+        scope: ["example.invalid"],
+        channelIds: [],
+        parameters: { severity: "warn" },
+      });
+    }
   });
 
   it("returns false when no monitored domain matches the tenant and domain", async () => {
@@ -139,7 +156,7 @@ describe("D1 monitored-domain store", () => {
     await expect(store.update("tenant-b", "absent.invalid", "central", 1, 0)).resolves.toBe(false);
   });
 
-  it("counts observed messages through tenant-inclusive report relationships", async () => {
+  it("classifies expired parsed detail separately from never-received evidence", async () => {
     const statements: { sql: string; values: unknown[] }[] = [];
     const prepare = vi.fn((sql: string) => {
       const statement = {
@@ -150,13 +167,23 @@ describe("D1 monitored-domain store", () => {
           statements.push(statement);
           return statement;
         },
-        first: vi.fn(() => Promise.resolve({ message_count: 17 })),
+        first: vi.fn(() =>
+          Promise.resolve({
+            message_count: 0,
+            report_count: 2,
+            positive_record_report_count: 2,
+            detail_row_count: 0,
+          }),
+        ),
       };
       return statement;
     });
     const store = createD1MonitoredDomainStore({ prepare } as never);
 
-    await expect(store.observedMessageCount?.("tenant-a", "example.invalid")).resolves.toBe(17);
+    await expect(store.reportEvidence?.("tenant-a", "example.invalid")).resolves.toEqual({
+      observedMessageCount: 0,
+      evidenceAvailability: "retention-expired",
+    });
 
     expect(statements[0]?.values).toEqual(["tenant-a", "example.invalid"]);
     expect(statements[0]?.sql).toContain("dmarc_row.tenant_id = report.tenant_id");

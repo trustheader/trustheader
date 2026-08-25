@@ -1,5 +1,10 @@
 import ComplianceTrend from "../../client/compliance-trend.jsx";
 import { Panel, StatusPill } from "../../client/design-system.jsx";
+import {
+  formatAssessmentScore,
+  formatOperatorTimestamp,
+  Timestamp,
+} from "../../client/presentation.jsx";
 
 const POSTURE_TILES = [
   { id: "spf", label: "SPF" },
@@ -56,7 +61,6 @@ export default function AssessmentSurface({
         </>
       )}
 
-      <AssessmentHistory history={history} />
       {detail === null ? (
         <section className="empty-state" aria-labelledby="assessment-empty">
           <h2 id="assessment-empty">No completed assessment yet</h2>
@@ -68,6 +72,7 @@ export default function AssessmentSurface({
       ) : (
         <AssessmentDetails detail={detail} />
       )}
+      <AssessmentHistory history={history} />
       <SelectorHealth response={selectorHealth} />
       <AssessmentTrend complianceTrend={complianceTrend} onRangeChange={onRangeChange} />
     </div>
@@ -95,12 +100,13 @@ export function AssessmentScorePanel({ detail, history }) {
         <div style={{ display: "flex", alignItems: "baseline", gap: "0.75rem" }}>
           <span
             className="assessment-score-value"
+            data-presentation="rounded-score"
             style={{
               font: "700 2.25rem/1 var(--font-mono)",
               letterSpacing: "-0.02em",
             }}
           >
-            {score === null ? "Not available" : score.toFixed(2)}
+            {score === null ? "Not available" : formatAssessmentScore(score)}
           </span>
           {score === null ? null : (
             <span>
@@ -113,7 +119,8 @@ export function AssessmentScorePanel({ detail, history }) {
           <StatusPill tone="neutral">No previous run</StatusPill>
         ) : (
           <StatusPill tone={comparison.scoreChange < 0 ? "ember" : "success"}>
-            {formatChange(comparison.scoreChange)} vs previous run · {comparison.startedAt}
+            {formatChange(comparison.scoreChange)} vs previous run ·{" "}
+            <Timestamp value={comparison.startedAt} />
           </StatusPill>
         )}
       </div>
@@ -204,6 +211,7 @@ export function AssessmentHistory({ history }) {
                 <th scope="col">Outcome</th>
                 <th scope="col">Score</th>
                 <th scope="col">Change</th>
+                <th scope="col">Runs</th>
               </tr>
             </thead>
             <tbody>
@@ -213,12 +221,17 @@ export function AssessmentHistory({ history }) {
                     <a
                       href={`/assessments?policyDomain=${encodeURIComponent(run.policyDomain)}&runId=${run.runId}`}
                     >
-                      {run.startedAt}
+                      <Timestamp value={run.startedAt} />
                     </a>
                   </th>
                   <td>{run.outcome}</td>
                   <td>{formatScore(run.score, run.grade)}</td>
                   <td>{formatChange(run.scoreChange)}</td>
+                  <td>
+                    {run.repeatCount === 1
+                      ? "1 run"
+                      : `${run.repeatCount} identical consecutive runs`}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -558,16 +571,18 @@ function discoverySource(source, catalogueOperator) {
 
 function formatScore(score, grade) {
   if (score === null) return "Not available";
-  return `${score.toFixed(2)}${grade === null ? "" : ` · ${grade}`}`;
+  return `${formatAssessmentScore(score)}${grade === null ? "" : ` · ${grade}`}`;
 }
 
 function formatChange(change) {
   if (change === null) return "No comparison";
-  return `${change > 0 ? "+" : ""}${change.toFixed(2)}`;
+  return formatAssessmentScore(change, { signed: true });
 }
 
 function formatEpoch(epoch) {
-  return epoch === null ? "Not observed" : new Date(epoch * 1_000).toISOString().slice(0, 10);
+  return epoch === null
+    ? "Not observed"
+    : formatOperatorTimestamp(new Date(epoch * 1_000).toISOString());
 }
 
 function formatRate(rate) {

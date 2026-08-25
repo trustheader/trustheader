@@ -6,18 +6,25 @@ import {
   jwtVerify,
 } from "jose";
 
+import {
+  type AccessRoleEnvironment,
+  attachAccessAuthorization,
+  resolveAccessAuthorization,
+  roleResolutionEnvironment,
+} from "./roles";
+
 export const accessJwtHeader = "cf-access-jwt-assertion";
 
 export type SecretStoreBinding = Pick<SecretsStoreSecret, "get">;
 
-export interface AccessEnvironment {
+export interface AccessEnvironment extends AccessRoleEnvironment {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_POLICY_AUD?: string;
   ACCESS_TEAM_DOMAIN_STORE?: SecretStoreBinding;
   ACCESS_POLICY_AUD_STORE?: SecretStoreBinding;
 }
 
-export interface ResolvedAccessEnvironment {
+export interface ResolvedAccessEnvironment extends AccessRoleEnvironment {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_POLICY_AUD?: string;
 }
@@ -139,6 +146,11 @@ export async function resolveAccessEnvironment(
   return {
     ACCESS_TEAM_DOMAIN: teamDomain,
     ACCESS_POLICY_AUD: audience,
+    ...(env.ACCESS_ADMIN_IDENTITIES === undefined
+      ? {}
+      : { ACCESS_ADMIN_IDENTITIES: env.ACCESS_ADMIN_IDENTITIES }),
+    ...(env.DB === undefined ? {} : { DB: env.DB }),
+    ...(env.DEFAULT_TENANT_ID === undefined ? {} : { DEFAULT_TENANT_ID: env.DEFAULT_TENANT_ID }),
   };
 }
 
@@ -259,5 +271,17 @@ export async function authenticateAccessRequest(
   }
 
   const verifier = options.verifyToken ?? verifyAccessJwt;
-  return verifier(token, config, options.keyResolver);
+  const payload = await verifier(token, config, options.keyResolver);
+  const roleEnvironment = roleResolutionEnvironment(env);
+  const pathname = new URL(request.url).pathname;
+  if (
+    roleEnvironment === null ||
+    (request.method === "GET" && !pathname.startsWith("/api/v1/roles"))
+  ) {
+    return payload;
+  }
+  return attachAccessAuthorization(
+    payload,
+    await resolveAccessAuthorization(payload, roleEnvironment),
+  );
 }

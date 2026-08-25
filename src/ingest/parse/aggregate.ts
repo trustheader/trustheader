@@ -1,9 +1,11 @@
 import type { SaxesTagNS } from "saxes";
 import { SaxesParser } from "saxes";
 import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
+import { extractBimiReporting } from "./bimi-reporting";
 
 import type {
   AggregateParseResult,
+  ParsedAggregateExtension,
   ParsedAggregateRecord,
   ParsedAggregateReport,
   ParsedAuthResults,
@@ -96,6 +98,7 @@ interface Frame {
   path: string;
   attributes: Record<string, string>;
   text: string;
+  extension: ParsedAggregateExtension | null;
 }
 
 interface MutableState {
@@ -111,6 +114,7 @@ interface MutableState {
   version: string | null;
   metadata: ParsedReportMetadata;
   policy: ParsedPolicyPublished;
+  extensions: ParsedAggregateExtension[];
   records: ParsedAggregateRecord[];
   currentRecord: ParsedAggregateRecord | null;
   currentPolicyEvaluated: ParsedPolicyEvaluated | null;
@@ -187,6 +191,7 @@ function createState(ingestBudget: ReceiptIngestBudget): MutableState {
     version: null,
     metadata: createMetadata(),
     policy: createPolicy(),
+    extensions: [],
     records: [],
     currentRecord: null,
     currentPolicyEvaluated: null,
@@ -367,14 +372,57 @@ function isAuthChild(state: MutableState): boolean {
 function onOpenTag(state: MutableState, tag: SaxesTagNS): void {
   const local = tag.local;
   const uri = tag.uri;
+  const parent = state.stack.at(-1);
+  const grandparent = state.stack.at(-2);
+  const parentExtension = parent?.extension ?? null;
+  const isFileExtension =
+    parent?.local === "extension" &&
+    grandparent?.local === "feedback" &&
+    uri !== "" &&
+    uri !== DMARC_CURRENT_NAMESPACE;
+  const isRecordExtension =
+    parent?.local === "record" && uri !== "" && uri !== DMARC_CURRENT_NAMESPACE;
+  const extensionRoot = isFileExtension || isRecordExtension;
+  const extension = extensionRoot
+    ? {
+        local,
+        namespace: uri,
+        attributes: attributesOf(tag),
+        text: null,
+        children: [],
+      }
+    : parentExtension;
   const frame: Frame = {
     local,
     uri,
-    path: pathOf([...state.stack, { local, uri, path: "", attributes: {}, text: "" }]),
+    path: pathOf([
+      ...state.stack,
+      { local, uri, path: "", attributes: {}, text: "", extension: null },
+    ]),
     attributes: attributesOf(tag),
     text: "",
+    extension,
   };
   state.stack.push(frame);
+
+  if (extensionRoot) {
+    state.ingestBudget.charge("parsedChildren");
+    if (isFileExtension) state.extensions.push(extension as ParsedAggregateExtension);
+    else if (state.currentRecord) {
+      state.currentRecord.extensions ??= [];
+      state.currentRecord.extensions.push(extension as ParsedAggregateExtension);
+    }
+  } else if (parentExtension !== null) {
+    state.ingestBudget.charge("parsedChildren");
+    parentExtension.children.push({
+      local,
+      namespace: uri,
+      attributes: attributesOf(tag),
+      text: null,
+      children: [],
+    });
+    frame.extension = parentExtension.children.at(-1) ?? null;
+  }
 
   if (state.stack.length > MAX_XML_DEPTH) {
     state.parserError ??= "XML nesting exceeds the parser depth ceiling.";
@@ -387,8 +435,6 @@ function onOpenTag(state: MutableState, tag: SaxesTagNS): void {
       );
     state.depthExceeded = true;
   }
-  parseAttributesAndLang(state, frame);
-
   if (state.stack.length === 1 && local === "feedback") {
     if (uri !== "" && uri !== DMARC_CURRENT_NAMESPACE) {
       state.parserError ??= "The feedback root namespace is not supported.";
@@ -405,8 +451,15 @@ function onOpenTag(state: MutableState, tag: SaxesTagNS): void {
     if (uri === DMARC_CURRENT_NAMESPACE) state.currentSchemaCue = true;
   }
 
-  const parent = parentOf(state)?.local;
-  if (local === "record" && parent === "feedback") {
+  // Extension content is opaque to the DMARC schema parser.  Its local
+  // element names may coincide with normal DMARC fields, so parsing it as
+  // schema data would let a sender overwrite the enclosing record.
+  if (frame.extension !== null) return;
+
+  parseAttributesAndLang(state, frame);
+
+  const parentLocal = parentOf(state)?.local;
+  if (local === "record" && parentLocal === "feedback") {
     state.ingestBudget.charge("aggregateRecords");
     state.currentRecord = createRecord();
   }
@@ -414,7 +467,7 @@ function onOpenTag(state: MutableState, tag: SaxesTagNS): void {
     state.currentPolicyEvaluated = state.currentRecord.row.policyEvaluated;
   if (local === "auth_results" && state.currentRecord)
     state.currentAuthResults = state.currentRecord.authResults;
-  if (local === "dkim" && parent === "auth_results" && state.currentAuthResults) {
+  if (local === "dkim" && parentLocal === "auth_results" && state.currentAuthResults) {
     state.ingestBudget.charge("parsedChildren");
     state.currentDkim = {
       domain: null,
@@ -423,7 +476,7 @@ function onOpenTag(state: MutableState, tag: SaxesTagNS): void {
       humanResult: null,
     };
   }
-  if (local === "spf" && parent === "auth_results" && state.currentAuthResults) {
+  if (local === "spf" && parentLocal === "auth_results" && state.currentAuthResults) {
     state.ingestBudget.charge("parsedChildren");
     state.currentSpf = {
       domain: null,
@@ -451,6 +504,12 @@ function onCloseTag(state: MutableState, tagName: string): void {
   const closingLocal = tagName.split(":").at(-1) ?? tagName;
   if (frame.local !== closingLocal && closingLocal.length > 0)
     warning(state, "xml-tag-mismatch", "XML closing tag did not match its opener.", path);
+
+  if (frame.extension !== null) frame.extension.text = value;
+
+  // Preserve the opaque subtree but never interpret its local names as
+  // standard DMARC fields.
+  if (frame.extension !== null) return;
 
   if (frame.local === "feedback" && state.stack.length === 0) {
     state.rootClosed = true;
@@ -731,7 +790,12 @@ function finish(state: MutableState): AggregateParseResult {
     policyPublished: state.policy,
     records: state.records,
   };
+  if (state.extensions.length > 0) data.extensions = state.extensions;
   const error = state.parserError ?? (state.rootSeen ? null : "empty document");
+  if (error === null) {
+    const bimiReporting = extractBimiReporting(state.extensions);
+    if (bimiReporting !== undefined) data.bimiReporting = bimiReporting;
+  }
   return {
     ok: state.rootSeen && state.rootClosed && state.parserError === null,
     schemaGeneration,

@@ -1,13 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  BLOCKLIST_DELISTING_GUIDANCE,
   BLOCKLIST_REPUTATION_CODES,
   checkBlocklistIps,
   classifyBlocklistResponse,
   createDohBlocklistResolver,
 } from "../../../../src/assessment/checks/blocklist";
+import blocklistPlugin from "../../../../src/assessment/checks/blocklist/assessment";
 
 describe("blocklist response classification", () => {
+  it("has immutable guidance for every emitted reputation class", () => {
+    const emittedClasses = new Set(Object.values(BLOCKLIST_REPUTATION_CODES));
+
+    expect(Object.keys(BLOCKLIST_DELISTING_GUIDANCE).sort()).toEqual([...emittedClasses].sort());
+    for (const reputation of emittedClasses) {
+      const entry = BLOCKLIST_DELISTING_GUIDANCE[reputation];
+      expect(entry.provider).toBe("Spamhaus");
+      expect(entry.listName.length).toBeGreaterThan(0);
+      expect(entry.processUrl).toMatch(/^https:\/\//u);
+      expect(entry.evidence.length).toBeGreaterThan(0);
+      expect(Object.isFrozen(entry)).toBe(true);
+    }
+    expect(Object.isFrozen(BLOCKLIST_DELISTING_GUIDANCE)).toBe(true);
+    expect(BLOCKLIST_DELISTING_GUIDANCE.drop.evidence).toContain(
+      "no separate DROP removal request",
+    );
+  });
+
   it("is explicitly unavailable when no deployment key is configured", async () => {
     const query = vi.fn();
 
@@ -145,6 +165,65 @@ describe("blocklist response classification", () => {
     ]);
     expect(query).toHaveBeenCalledTimes(5);
     expect(maximum).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("blocklist finding guidance", () => {
+  it("links every listed class to its process and remediation evidence", async () => {
+    const finding = await blocklistPlugin.check.run({
+      domain: "example.test",
+      resolver: {
+        query: () =>
+          Promise.resolve({
+            transport: "json" as const,
+            message: {
+              Status: 0,
+              Answer: [
+                { name: "query.invalid", type: 1, TTL: 60, data: "127.0.0.2" },
+                { name: "query.invalid", type: 1, TTL: 60, data: "127.0.0.3" },
+                { name: "query.invalid", type: 1, TTL: 60, data: "127.0.0.4" },
+                { name: "query.invalid", type: 1, TTL: 60, data: "127.0.0.9" },
+              ],
+            },
+          }),
+      },
+      observedSourceIps: ["192.0.2.1"],
+      blocklistEnabled: true,
+      blocklistKey: "deployment-key",
+    });
+
+    expect(finding.status).toBe("fail");
+    for (const reputation of ["sbl", "css", "xbl", "drop"] as const) {
+      const guidance = BLOCKLIST_DELISTING_GUIDANCE[reputation];
+      expect(finding.detail).toContain(guidance.listName);
+      expect(finding.detail).toContain(guidance.processUrl);
+      expect(finding.detail).toContain(guidance.evidence);
+    }
+  });
+
+  it("links the informational PBL guidance without turning it into a failure", async () => {
+    const finding = await blocklistPlugin.check.run({
+      domain: "example.test",
+      resolver: {
+        query: () =>
+          Promise.resolve({
+            transport: "json" as const,
+            message: {
+              Status: 0,
+              Answer: [{ name: "query.invalid", type: 1, TTL: 60, data: "127.0.0.10" }],
+            },
+          }),
+      },
+      observedSourceIps: ["192.0.2.1"],
+      blocklistEnabled: true,
+      blocklistKey: "deployment-key",
+    });
+
+    const guidance = BLOCKLIST_DELISTING_GUIDANCE["dynamic-range"];
+    expect(finding.status).toBe("info");
+    expect(finding.detail).toContain(guidance.listName);
+    expect(finding.detail).toContain(guidance.processUrl);
+    expect(finding.detail).toContain(guidance.evidence);
   });
 });
 

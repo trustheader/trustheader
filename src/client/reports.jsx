@@ -13,9 +13,11 @@ import {
   Explanation,
   Panel,
   StatCard,
+  StatusPill,
   TabPanel,
   Tabs,
 } from "./design-system.jsx";
+import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 
 const reportTabs = [
   { id: "reports", label: "Ingested reports" },
@@ -39,6 +41,7 @@ export default function ReportsPage({
   reprocessingReportId = null,
   reprocessResults = {},
   reportIndex = { status: "idle" },
+  evidenceAvailability = "available",
   request = defaultFetch,
 }) {
   const [activeTab, setActiveTab] = useState("reports");
@@ -159,7 +162,7 @@ export default function ReportsPage({
             <StatCard label="Records processed" value={stats.records} />
           </div>
           <div data-stat="unresolved">
-            <StatCard label="Domain-keyed unresolved payloads shown" value={stats.unresolved} />
+            <StatCard label="Unresolved report items" value={stats.unresolved} />
           </div>
           <div data-stat="failures">
             <StatCard label="Failure reports shown" value={stats.failures} />
@@ -168,11 +171,10 @@ export default function ReportsPage({
         <Explanation id="report-counts-explanation" summary="What these report counts mean">
           <p>
             Reports shown counts report files for this domain; records processed counts the sending
-            observations inside them. Domain-keyed unresolved payloads shown counts only triage rows
-            attributed to this selected domain. Rows received before domain-scoped triage recording
-            are excluded, so this is not total triage history. A failure report describes one
-            delivery that failed authentication and is kept separate from aggregate reporting
-            totals.
+            observations inside them. Unresolved report items counts only triage rows attributed to
+            this selected domain. Rows received before domain-scoped triage recording are excluded,
+            so this is not total triage history. A failure report describes one delivery that failed
+            authentication and is kept separate from aggregate reporting totals.
           </p>
         </Explanation>
         <ReportIndexCoverage state={reportIndex} />
@@ -191,11 +193,9 @@ export default function ReportsPage({
             />
           </Panel>
           <Panel as="div" variant="flush" data-panel="ingested-reports">
-            <ReportBrowserView
-              section="reports"
+            <CompactReportBrowser
               filters={filters}
               reports={displayedReports}
-              triageItems={triageItems}
               onReprocess={onReprocess}
               reprocessingReportId={reprocessingReportId}
               reprocessResults={reprocessResults}
@@ -206,6 +206,7 @@ export default function ReportsPage({
               onAuthenticityOverride={applyAuthenticityOverride}
               authenticityOverrideResults={authenticityOverrideResults}
             />
+            <EvidenceAvailabilityNotice availability={evidenceAvailability} />
             {reportEvidenceState.state === "idle" ? null : (
               <ReportEvidenceDetail
                 ref={reportEvidenceRef}
@@ -213,11 +214,6 @@ export default function ReportsPage({
                 onClose={closeReportEvidence}
               />
             )}
-            {reports.length === 0 ? (
-              <EmptyState title="No reports yet for the selected filters">
-                Ingested reports will appear here once report files arrive for this domain.
-              </EmptyState>
-            ) : null}
           </Panel>
         </div>
       </TabPanel>
@@ -236,6 +232,7 @@ export default function ReportsPage({
               identifies sending sources to investigate before tightening policy.
             </p>
           </Explanation>
+          <EvidenceAvailabilityNotice availability={evidenceAvailability} />
           {alignment.totalMessages === 0 && sourceVolume.rows.length === 0 ? (
             <EmptyState title="No report volume yet">
               Alignment and sending-source rankings appear after parsed report rows are available
@@ -317,6 +314,346 @@ export default function ReportsPage({
   );
 }
 
+export function EvidenceAvailabilityNotice({ availability }) {
+  if (availability === "retention-expired") {
+    return <p role="status">Retention expired for this window</p>;
+  }
+  if (availability === "never-received") {
+    return <p role="status">No reports received for this window</p>;
+  }
+  return null;
+}
+
+export function CompactReportBrowser({
+  filters,
+  reports,
+  onReprocess,
+  onReviewEvidence,
+  reviewingEvidenceReportId = null,
+  onAuthenticityOverride,
+  authenticityOverrideResults = {},
+  reprocessingReportId = null,
+  reprocessResults = {},
+}) {
+  return (
+    <section aria-labelledby="report-browser-heading" aria-label="Ingested reports">
+      <div className="report-browser-heading">
+        <div>
+          <h2 id="report-browser-heading">Report browser</h2>
+          <p>Newest reports matching the selected filters.</p>
+        </div>
+        <form className="report-filter" role="search" aria-label="Filter reports">
+          <input type="hidden" name="policyDomain" value={filters.policyDomain ?? ""} />
+          <label>
+            Reporter <input name="reporter" defaultValue={filters.reporter ?? ""} />
+          </label>
+          <label>
+            Period starts on or after
+            <input type="date" name="periodStart" defaultValue={filterDate(filters.periodStart)} />
+          </label>
+          <label>
+            Period ends on or before
+            <input type="date" name="periodEnd" defaultValue={filterDate(filters.periodEnd)} />
+          </label>
+          <label>
+            Report type
+            <select name="reportType" defaultValue={filters.reportType ?? ""}>
+              <option value="">All report types</option>
+              <option value="dmarc-aggregate">DMARC aggregate</option>
+              <option value="dmarc-failure">DMARC failure</option>
+              <option value="tlsrpt">SMTP TLS</option>
+              <option value="unknown">Unknown</option>
+            </select>
+          </label>
+          <Button intent="secondary" type="submit">
+            Apply filters
+          </Button>
+        </form>
+      </div>
+      <Explanation id="report-row-explanation" summary="How to read report rows">
+        <p>
+          Authenticity confidence is an assessment of the receipt evidence, not proof of the
+          sender's identity. Analytics Engine is append-only: excluding a report prevents future use
+          but cannot subtract rollups already written.
+        </p>
+      </Explanation>
+      {reports.length === 0 ? (
+        <p role="status" className="report-browser-empty">
+          No reports match these filters.
+        </p>
+      ) : (
+        <div
+          className="table-scroll"
+          tabIndex={0}
+          role="region"
+          aria-label="Scrollable report table"
+        >
+          <table className="report-table">
+            <caption>Ingested reports, newest first</caption>
+            <thead>
+              <tr>
+                <th scope="col">Reporter</th>
+                <th scope="col">Range</th>
+                <th scope="col">Type</th>
+                <th scope="col">Records</th>
+                <th scope="col">Status</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reports.map((report) => (
+                <CompactReportRows
+                  key={report.id}
+                  report={report}
+                  onReprocess={onReprocess}
+                  onReviewEvidence={onReviewEvidence}
+                  reviewingEvidence={reviewingEvidenceReportId === report.id}
+                  onAuthenticityOverride={onAuthenticityOverride}
+                  authenticityOverrideResult={authenticityOverrideResults[report.id]}
+                  reprocessingReportId={reprocessingReportId}
+                  reprocessResult={reprocessResults[report.id]}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CompactReportRows({
+  report,
+  onReprocess,
+  onReviewEvidence,
+  reviewingEvidence,
+  onAuthenticityOverride,
+  authenticityOverrideResult,
+  reprocessingReportId,
+  reprocessResult,
+}) {
+  const warnings = Array.isArray(report.warnings?.items) ? report.warnings.items : [];
+  const authenticityReasons = Array.isArray(report.authenticity?.reasons)
+    ? report.authenticity.reasons
+    : [];
+  const canReprocess =
+    typeof onReprocess === "function" &&
+    typeof report.archive?.objectKey === "string" &&
+    report.archive.objectKey.length > 0;
+  return (
+    <>
+      <tr data-report-row={report.id}>
+        <th scope="row">{report.reporterName ?? "Unknown reporter"}</th>
+        <td>{compactReportRange(report.periodStart, report.periodEnd)}</td>
+        <td>{reportTypeLabel(report.reportType)}</td>
+        <td>{new Intl.NumberFormat("en").format(report.recordCount)}</td>
+        <td>
+          <div className="report-row-statuses">
+            <StatusPill tone={warningTone(report.warnings)}>
+              {warningSummary(report.warnings)}
+            </StatusPill>
+            <StatusPill tone={authenticityTone(report.authenticity)}>
+              {report.authenticity?.label ?? "Authenticity unknown"}
+            </StatusPill>
+            <StatusPill tone={archiveTone(report.archive)}>
+              {archiveSummary(report.archive)}
+            </StatusPill>
+          </div>
+        </td>
+        <td>
+          <div className="report-row-actions">
+            {report.archive?.state === "available" && report.archive.downloadHref !== null ? (
+              <Button as="a" intent="secondary" href={report.archive.downloadHref} download>
+                <Download aria-hidden="true" size={15} /> Download
+              </Button>
+            ) : null}
+            {canReprocess ? (
+              <Button
+                intent="secondary"
+                disabled={reprocessingReportId !== null}
+                onClick={() => onReprocess(report)}
+              >
+                {reprocessingReportId === report.id ? "Queueing…" : "Reprocess"}
+              </Button>
+            ) : null}
+            {typeof onReviewEvidence === "function" ? (
+              <Button
+                intent="secondary"
+                aria-controls="report-evidence-detail"
+                aria-expanded={reviewingEvidence}
+                onClick={(event) => onReviewEvidence(report, event.currentTarget)}
+              >
+                Receipt evidence
+              </Button>
+            ) : null}
+          </div>
+        </td>
+      </tr>
+      <tr className="report-detail-row">
+        <td colSpan={6}>
+          <details className="report-row-detail">
+            <summary>{warningSummary(report.warnings)} · report details</summary>
+            <div className="report-row-detail-content">
+              <div>
+                <h3>Parse warnings</h3>
+                {warnings.length === 0 ? (
+                  <p>{report.warnings?.detail ?? "No parse warnings were recorded."}</p>
+                ) : (
+                  <ul>
+                    {warnings.map((warning, index) => (
+                      <li key={`${warning.code}:${warning.path ?? ""}:${String(index)}`}>
+                        <strong>{warning.code}: </strong>
+                        {warning.message}
+                        {warning.path === null ? "" : ` (${warning.path})`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div>
+                <h3>Authenticity</h3>
+                <p>{report.authenticity?.detail ?? "No authenticity detail is available."}</p>
+                {authenticityReasons.length === 0 ? null : (
+                  <ul>
+                    {authenticityReasons.map((reason, index) => (
+                      <li key={`${reason.code}:${String(index)}`}>
+                        <strong>{reason.signal}: </strong>
+                        {reason.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <AuthenticityOverrideDetail
+                  report={report}
+                  onAuthenticityOverride={onAuthenticityOverride}
+                  result={authenticityOverrideResult}
+                />
+              </div>
+              <div>
+                <h3>Archive</h3>
+                <p>{report.archive?.detail ?? "Archive state is unavailable."}</p>
+                <CompactReprocessResult result={reprocessResult} />
+              </div>
+            </div>
+          </details>
+        </td>
+      </tr>
+    </>
+  );
+}
+
+function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) {
+  const authenticity = report.authenticity;
+  if (
+    typeof onAuthenticityOverride !== "function" ||
+    authenticity?.evidenceRecorded !== true ||
+    authenticity.excludedFromAnalyticsByDefault === null ||
+    authenticity.excludedFromAnalyticsByDefault === undefined
+  ) {
+    return null;
+  }
+  return (
+    <form
+      className="authenticity-override-form"
+      aria-label={`Authenticity override for report ${String(report.id)}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        const decision = event.nativeEvent?.submitter?.value;
+        const reason = new globalThis.FormData(event.currentTarget).get("reason");
+        if (
+          (decision === "include" || decision === "exclude") &&
+          typeof reason === "string" &&
+          reason.trim() !== ""
+        ) {
+          onAuthenticityOverride(report, decision, reason.trim());
+        }
+      }}
+    >
+      <label>
+        Operator reason <textarea name="reason" required maxLength={1000} />
+      </label>
+      <div className="report-row-actions">
+        <Button intent="secondary" type="submit" name="decision" value="include">
+          Include in future analytics
+        </Button>
+        <Button intent="secondary" type="submit" name="decision" value="exclude">
+          Exclude from future analytics
+        </Button>
+        {authenticity.override === null || authenticity.override === undefined ? null : (
+          <Button intent="secondary" onClick={() => onAuthenticityOverride(report, "clear", "")}>
+            Clear override
+          </Button>
+        )}
+      </div>
+      {result === undefined ? null : (
+        <p role={result.state === "failed" ? "alert" : "status"}>{result.detail}</p>
+      )}
+    </form>
+  );
+}
+
+function CompactReprocessResult({ result }) {
+  if (result === undefined) return null;
+  return result.state === "complete" ? (
+    <p role="status">
+      {result.outcome?.queued ? "Queued for parsing." : "Stored, but not queued."}
+    </p>
+  ) : (
+    <p role="alert">Reprocess request rejected. {result.reason}</p>
+  );
+}
+
+function compactReportRange(periodStart, periodEnd) {
+  const start = epochSecondsLabel(periodStart).split(",", 1)[0];
+  const end = epochSecondsLabel(periodEnd).split(",", 1)[0];
+  return `${start} – ${end}`;
+}
+
+function filterDate(value) {
+  return value === undefined ? "" : new Date(value * 1_000).toISOString().slice(0, 10);
+}
+
+function reportTypeLabel(reportType) {
+  return (
+    {
+      "dmarc-aggregate": "DMARC aggregate",
+      "dmarc-failure": "DMARC failure",
+      tlsrpt: "SMTP TLS",
+      unknown: "Unknown",
+    }[reportType] ?? "Unknown"
+  );
+}
+
+function warningSummary(warnings) {
+  if (warnings?.state === "unavailable") return "Warnings unavailable";
+  const count = Array.isArray(warnings?.items) ? warnings.items.length : 0;
+  return count === 1 ? "1 parse warning" : `${String(count)} parse warnings`;
+}
+
+function warningTone(warnings) {
+  if (warnings?.state === "unavailable") return "neutral";
+  return Array.isArray(warnings?.items) && warnings.items.length > 0 ? "warn" : "success";
+}
+
+function authenticityTone(authenticity) {
+  if (authenticity?.state === "high") return "success";
+  if (authenticity?.state === "medium") return "warn";
+  if (authenticity?.state === "low") return "ember";
+  return "neutral";
+}
+
+function archiveTone(archive) {
+  if (archive?.state === "available") return "success";
+  if (archive?.state === "retention-expired") return "warn";
+  return "neutral";
+}
+
+function archiveSummary(archive) {
+  if (archive?.state === "available") return "Archived";
+  if (archive?.state === "retention-expired") return "Archive expired";
+  return "Archive unavailable";
+}
+
 export const FAILURE_REPORT_DELETION_NOTICE =
   "Permanently deletes this failure report's report row, minimized failure detail, warnings, authenticity evidence, override history, replay state, any triage rows for the same archived object, and the raw archived object. It retains only a content-free purge tombstone. Other reports and archived objects are not removed.";
 
@@ -370,7 +707,10 @@ export function ReportEvidenceDetail({ ref, evidenceState, onClose }) {
           <DetailField label="Evidence capture" value="Not recorded" />
           <DetailField label="Detected format" value={evidence.detectedFormat} />
           <DetailField label="Schema generation" value={evidence.schemaGeneration} />
-          <DetailField label="Report received" value={evidence.receivedAt} />
+          <DetailField
+            label="Report received"
+            value={formatOperatorTimestamp(evidence.receivedAt)}
+          />
           <DetailField
             label="Why evidence is unavailable"
             value="This report predates receipt-evidence capture. Missing evidence is unknown, not empty."
@@ -399,11 +739,7 @@ function ReportSummaryDetail({ summary }) {
 export function epochSecondsLabel(value) {
   const date = new Date(value * 1_000);
   if (Number.isNaN(date.valueOf())) return `${String(value)} seconds since epoch`;
-  return `${new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(date)} UTC`;
+  return formatOperatorTimestamp(date.toISOString());
 }
 
 function RecordedReportEvidence({ evidence }) {
@@ -414,19 +750,23 @@ function RecordedReportEvidence({ evidence }) {
         <DetailField label="Evidence capture" value="Recorded at receipt" />
         <DetailField label="Detected format" value={evidence.detectedFormat} />
         <DetailField label="Schema generation" value={evidence.schemaGeneration} />
-        <DetailField label="Report received" value={evidence.receivedAt} />
+        <DetailField label="Report received" value={formatOperatorTimestamp(evidence.receivedAt)} />
         <DetailField label="Stored byte size" value={String(evidence.rawSize)} />
         <DetailField label="SHA-256" value={evidence.sha256} />
         <DetailField
           label="Authenticity assessed"
-          value={authenticity.assessedAt ?? "Not evaluated at receipt"}
+          value={
+            authenticity.assessedAt === null
+              ? "Not evaluated at receipt"
+              : formatOperatorTimestamp(authenticity.assessedAt)
+          }
         />
         <DetailField
           label="Trusted receipt provenance"
           value={
             authenticity.provenance === null
               ? "Unavailable"
-              : `${authenticity.provenance.source} observed ${authenticity.provenance.observedAt}`
+              : `${authenticity.provenance.source} observed ${formatOperatorTimestamp(authenticity.provenance.observedAt)}`
           }
         />
       </dl>
@@ -757,7 +1097,9 @@ export function FailureReportControls({
                     ? report.title
                     : `${report.title} · ${report.authFailure.join(", ")}`}
                 </h3>
-                <p>Received {report.receivedAt}</p>
+                <p>
+                  Received <Timestamp value={report.receivedAt} />
+                </p>
                 <Button
                   intent="ghost"
                   aria-controls="failure-report-detail"
@@ -864,7 +1206,9 @@ export function FailureReportDetailView({
   return (
     <article aria-labelledby="failure-report-detail-heading">
       <h3 id="failure-report-detail-heading">Failure report {detail.id}</h3>
-      <p>Received {detail.receivedAt}</p>
+      <p>
+        Received <Timestamp value={detail.receivedAt} />
+      </p>
       <dl>
         <DetailField label="Feedback type" value={detail.feedbackType} />
         <DetailField
@@ -1162,7 +1506,7 @@ export function projectAuthenticityViewFromEvidence(current, evidence) {
 
 export function RawDownloadLink({ reportId }) {
   return (
-    <Button as="a" intent="ghost" href={`/api/v1/reports/${String(reportId)}/raw`} download>
+    <Button as="a" intent="secondary" href={`/api/v1/reports/${String(reportId)}/raw`} download>
       <Download aria-hidden="true" size={15} />
       Download
     </Button>

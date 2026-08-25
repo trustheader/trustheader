@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-
-import type { MonitoredDomainStore } from "../../../src/data/domains";
 import type { DomainDnsSnapshotStore } from "../../../src/data/domain-snapshots";
+import type { MonitoredDomainStore } from "../../../src/data/domains";
 import {
   buildRolloutRemediationEvidence,
   createRolloutRepository,
@@ -9,6 +8,48 @@ import {
 } from "../../../src/features/rollout/repository";
 
 describe("rollout repository", () => {
+  it("loads source entities once and intersects them with each domain inventory", async () => {
+    const loadSourceEntities = vi.fn(() =>
+      Promise.resolve([sourceEntity("catalogue:fictional-mail", ["192.0.2.1", "192.0.2.99"])]),
+    );
+    const repository = createRolloutRepository({
+      domains: domainsStore(),
+      snapshots: snapshotStore(),
+      loadInventory: () =>
+        Promise.resolve({
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
+          sources: [
+            {
+              sourceIp: "192.0.2.1",
+              classification: "unknown",
+              authentication: "fail",
+              messageCount: 10,
+              periodsObserved: 2,
+            },
+          ],
+        }),
+      loadReportObservations: () => Promise.resolve([]),
+      loadSourceEntities,
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
+    });
+
+    const assessments = await repository.load("tenant-a");
+
+    expect(loadSourceEntities).toHaveBeenCalledOnce();
+    expect(assessments[0]?.readiness.blockingSourceCount).toBe(1);
+    expect(assessments[0]?.blockers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "source-entity-decision",
+          sourceEntityKey: "catalogue:fictional-mail",
+          messageCount: 10,
+        }),
+      ]),
+    );
+  });
+
   it("projects a monitored domain from persisted DNS and complete sender evidence", async () => {
     const repository = createRolloutRepository({
       domains: domainsStore(),
@@ -99,6 +140,34 @@ describe("rollout repository", () => {
 
     expect(loadReportObservationsForDomains).toHaveBeenCalledWith("tenant-a", ["example.invalid"]);
     expect(loadReportObservations).not.toHaveBeenCalled();
+  });
+
+  it("keeps retention-expired evidence distinct from no received reports", async () => {
+    const repository = createRolloutRepository({
+      domains: domainsStore(),
+      snapshots: snapshotStore(),
+      loadInventory: () =>
+        Promise.resolve({
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
+          sources: [],
+        }),
+      loadReportObservations: () => Promise.resolve([]),
+      loadReportEvidenceAvailabilityForDomains: () =>
+        Promise.resolve(new Map([["example.invalid", "retention-expired" as const]])),
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
+    });
+
+    await expect(repository.load("tenant-a")).resolves.toMatchObject([
+      {
+        observationWindow: { evidenceAvailability: "retention-expired" },
+        impacts: [
+          { evidenceAvailability: "retention-expired", affectedMessages: null },
+          { evidenceAvailability: "retention-expired", affectedMessages: null },
+        ],
+      },
+    ]);
   });
 
   it("passes durable remediation evidence into the rollout projection", async () => {
@@ -372,6 +441,31 @@ describe("rollout repository", () => {
     ]);
   });
 });
+
+function sourceEntity(key: string, addresses: readonly string[]) {
+  return {
+    key,
+    name: "Fictional Mail",
+    attribution: "catalogue" as const,
+    weak: false,
+    decision: "uncategorized" as const,
+    proposedDecision: null,
+    decisionConflict: null,
+    messageCount: 11,
+    compliancePercent: 0,
+    addresses: addresses.map((ip, index) => ({
+      ip,
+      ptr: null,
+      asn: null,
+      networkOperator: null,
+      firstSeen: "2026-07-01T00:00:00.000Z",
+      lastSeen: "2026-08-10T00:00:00.000Z",
+      messageCount: index === 0 ? 10 : 1,
+      passingMessages: 0,
+    })),
+    showAddressesByDefault: true,
+  };
+}
 
 function domainsStore(): MonitoredDomainStore {
   return {

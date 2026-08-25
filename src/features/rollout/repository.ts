@@ -1,26 +1,28 @@
-import { createD1MonitoredDomainStore, type MonitoredDomainStore } from "../../data/domains";
+import type { RolloutRepository } from "../../api/rollout";
 import {
   createD1DomainSnapshotStore,
   type DomainDnsSnapshotStore,
 } from "../../data/domain-snapshots";
+import { createD1MonitoredDomainStore, type MonitoredDomainStore } from "../../data/domains";
+import { prepareTenantScoped } from "../../data/tenant";
 import type { DomainDnsSnapshot } from "../../domains/snapshot";
 import {
   loadPlatformSourceIntelligence,
   type PlatformSpfDataset,
 } from "../../enrichment/platform-refresh";
 import type { VersionedR2Bucket } from "../../reference-data/versioned-r2";
-import { prepareTenantScoped } from "../../data/tenant";
-import type { RolloutRepository } from "../../api/rollout";
-import { createD1SourceDatabase } from "../sources/repository";
-import { loadSenderInventoryForRollout } from "../sources/onboarding-repository";
-import type { SenderInventoryInput } from "../sources/onboarding";
+import type { EvidenceAvailability } from "../reports/models";
+import { loadSourceEntities, type SourceEntity, sourceEntityCompliance } from "../sources/entities";
 import type { SourceDecision } from "../sources/model";
+import type { SenderInventoryInput } from "../sources/onboarding";
+import { loadSenderInventoryForRollout } from "../sources/onboarding-repository";
+import { createD1SourceDatabase } from "../sources/repository";
+import { buildRolloutAssessment } from "./projection";
 import type {
   RolloutAssessment,
   RolloutReportObservation,
   RolloutSenderRemediationEvidence,
 } from "./types";
-import { buildRolloutAssessment } from "./projection";
 
 export interface RolloutRepositoryDependencies {
   readonly domains: MonitoredDomainStore;
@@ -37,11 +39,16 @@ export interface RolloutRepositoryDependencies {
     tenantId: string,
     policyDomains: readonly string[],
   ) => Promise<ReadonlyMap<string, readonly RolloutReportObservation[]>>;
+  readonly loadReportEvidenceAvailabilityForDomains?: (
+    tenantId: string,
+    policyDomains: readonly string[],
+  ) => Promise<ReadonlyMap<string, EvidenceAvailability>>;
   readonly loadRemediationEvidence?: (
     tenantId: string,
     policyDomain: string,
     snapshot: DomainDnsSnapshot | null,
   ) => Promise<readonly RolloutSenderRemediationEvidence[]>;
+  readonly loadSourceEntities?: (tenantId: string) => Promise<readonly SourceEntity[]>;
   readonly now?: () => Date;
 }
 
@@ -67,6 +74,14 @@ interface RolloutReportRow {
   readonly period_end: number;
 }
 
+interface RolloutReportEvidenceRow {
+  readonly tenant_id: string;
+  readonly policy_domain: string;
+  readonly report_count: number;
+  readonly positive_record_report_count: number;
+  readonly detail_row_count: number;
+}
+
 export function createD1RolloutRepository(
   database: D1Database,
   referenceData?: VersionedR2Bucket,
@@ -82,8 +97,11 @@ export function createD1RolloutRepository(
       loadD1ReportObservations(database, tenantId, policyDomain),
     loadReportObservationsForDomains: (tenantId, policyDomains) =>
       loadD1ReportObservationsForDomains(database, tenantId, policyDomains),
+    loadReportEvidenceAvailabilityForDomains: (tenantId, policyDomains) =>
+      loadD1ReportEvidenceAvailabilityForDomains(database, tenantId, policyDomains),
     loadRemediationEvidence: (tenantId, policyDomain, snapshot) =>
       loadD1RolloutRemediationEvidence(database, referenceData, tenantId, policyDomain, snapshot),
+    loadSourceEntities: (tenantId) => loadSourceEntities(sourceDatabase, tenantId),
     ...(now === undefined ? {} : { now }),
   });
 }
@@ -101,7 +119,15 @@ export function createRolloutRepository(
               tenantId,
               domains.map(({ domain }) => domain),
             );
+      const reportEvidenceAvailabilityByDomain =
+        dependencies.loadReportEvidenceAvailabilityForDomains === undefined
+          ? null
+          : await dependencies.loadReportEvidenceAvailabilityForDomains(
+              tenantId,
+              domains.map(({ domain }) => domain),
+            );
       const assessments: RolloutAssessment[] = [];
+      const sourceEntities = (await dependencies.loadSourceEntities?.(tenantId)) ?? null;
       for (const domain of domains) {
         const inventory = await dependencies.loadInventory(tenantId, domain.domain);
         if (inventory === null) continue;
@@ -115,6 +141,9 @@ export function createRolloutRepository(
           reportObservationsByDomain === null
             ? await dependencies.loadReportObservations(tenantId, domain.domain)
             : (reportObservationsByDomain.get(domain.domain) ?? []);
+        const reportEvidenceAvailability =
+          reportEvidenceAvailabilityByDomain?.get(domain.domain) ??
+          (reportObservations.length === 0 ? "never-received" : "available");
         const remediationEvidence =
           (await dependencies.loadRemediationEvidence?.(tenantId, domain.domain, snapshot)) ?? [];
         assessments.push(
@@ -122,6 +151,7 @@ export function createRolloutRepository(
             policyDomain: domain.domain,
             inventory,
             reportObservations,
+            reportEvidenceAvailability,
             currentPolicy: {
               record: records.length === 1 ? (records[0]?.value ?? "") : "",
               observedAt: snapshot?.observedAt ?? domain.added_at,
@@ -129,12 +159,48 @@ export function createRolloutRepository(
             now: rolloutCurrentTimestamp(dependencies.now?.() ?? new Date()),
             delegation: { configured: false },
             remediationEvidence,
+            ...(sourceEntities === null
+              ? {}
+              : { sourceEntities: sourceEntitiesForInventory(sourceEntities, inventory) }),
           }),
         );
       }
       return Object.freeze(assessments);
     },
   };
+}
+
+function sourceEntitiesForInventory(
+  entities: readonly SourceEntity[],
+  inventory: SenderInventoryInput,
+): readonly SourceEntity[] {
+  const sources = new Map(inventory.sources.map((source) => [source.sourceIp, source]));
+  return Object.freeze(
+    entities.flatMap((entity) => {
+      const addresses = entity.addresses.flatMap((address) => {
+        const source = sources.get(address.ip);
+        if (source === undefined) return [];
+        return [
+          Object.freeze({
+            ...address,
+            messageCount: source.messageCount,
+            passingMessages: source.authentication === "pass" ? source.messageCount : 0,
+          }),
+        ];
+      });
+      if (addresses.length === 0) return [];
+      const messageCount = addresses.reduce((sum, address) => sum + address.messageCount, 0);
+      const passingMessages = addresses.reduce((sum, address) => sum + address.passingMessages, 0);
+      return [
+        Object.freeze({
+          ...entity,
+          messageCount,
+          compliancePercent: sourceEntityCompliance(passingMessages, messageCount),
+          addresses: Object.freeze(addresses),
+        }),
+      ];
+    }),
+  );
 }
 
 function rolloutCurrentTimestamp(value: Date): string {
@@ -343,6 +409,64 @@ async function loadD1ReportObservationsForDomains(
   return new Map(
     [...grouped].map(([policyDomain, observations]) => [policyDomain, Object.freeze(observations)]),
   );
+}
+
+async function loadD1ReportEvidenceAvailabilityForDomains(
+  database: D1Database,
+  tenantId: string,
+  policyDomains: readonly string[],
+): Promise<ReadonlyMap<string, EvidenceAvailability>> {
+  const requested = new Set(policyDomains);
+  const availability = new Map<string, EvidenceAvailability>(
+    [...requested].map((policyDomain) => [policyDomain, "never-received"]),
+  );
+  if (requested.size === 0) return availability;
+  const placeholders = [...requested].map(() => "?").join(", ");
+  const result = await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT
+       report.tenant_id, report.policy_domain,
+       COUNT(report.id) AS report_count,
+       SUM(CASE WHEN report.record_count > 0 THEN 1 ELSE 0 END) AS positive_record_report_count,
+       COUNT(row.id) AS detail_row_count
+     FROM report
+     LEFT JOIN dmarc_row AS row
+       ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+     WHERE report.tenant_id = ?
+       AND report.policy_domain IN (${placeholders})
+       AND report.report_type = 'dmarc-aggregate'
+       AND (report.authenticity_effective_disposition IS NULL
+         OR report.authenticity_effective_disposition = 'include')
+     GROUP BY report.tenant_id, report.policy_domain`,
+    [...requested],
+  ).all();
+  for (const row of result.results as RolloutReportEvidenceRow[]) {
+    if (row.tenant_id !== tenantId || !requested.has(row.policy_domain)) {
+      throw new Error("rollout report evidence read returned an unexpected row");
+    }
+    if (
+      !Number.isSafeInteger(row.report_count) ||
+      !Number.isSafeInteger(row.positive_record_report_count) ||
+      !Number.isSafeInteger(row.detail_row_count) ||
+      row.report_count < 0 ||
+      row.positive_record_report_count < 0 ||
+      row.detail_row_count < 0
+    ) {
+      throw new Error("rollout report evidence read returned invalid counts");
+    }
+    availability.set(
+      row.policy_domain,
+      row.detail_row_count > 0
+        ? "available"
+        : row.positive_record_report_count > 0
+          ? "retention-expired"
+          : row.report_count > 0
+            ? "available"
+            : "never-received",
+    );
+  }
+  return availability;
 }
 
 async function loadD1ReportObservationRows(

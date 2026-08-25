@@ -411,7 +411,17 @@ describe("reports feature views", () => {
     const withoutObjectKey = renderToStaticMarkup(
       createElement(ReportBrowserView, {
         filters: {},
-        reports: [{ ...report, archive: { ...report.archive, objectKey: null } }],
+        reports: [
+          {
+            ...report,
+            archive: {
+              state: "retention-expired",
+              objectKey: null,
+              downloadHref: null,
+              detail: "Retention expired for this window",
+            },
+          },
+        ],
         triageItems: [],
         onReprocess: () => {},
       }),
@@ -422,6 +432,7 @@ describe("reports feature views", () => {
     expect(withCallback).toContain("Queued for parsing");
     expect(withCallback).toContain("archive-reprocess");
     expect(withoutObjectKey).not.toContain("Reprocess archived report");
+    expect(withoutObjectKey).toContain("Retention expired for this window");
   });
 
   it("offers the frozen archive reprocess action from a triage item", () => {

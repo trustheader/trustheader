@@ -1,8 +1,8 @@
-import type { AlertDispatchRequest } from "../../alerting/engine";
 import type {
   AlertChannelDeliveryResult,
   AlertNotificationIdentity,
 } from "../../alerting/channels";
+import type { AlertDispatchRequest } from "../../alerting/engine";
 import type {
   ExportPeriod,
   ExportSchedule,
@@ -68,10 +68,17 @@ function deliveryDetail(
   artifacts: readonly StoredExportArtifact[],
   downloadBasePath: string,
 ): string {
-  const links = artifacts.map((artifact) => {
+  const orderedArtifacts = [...artifacts].sort((left, right) => {
+    if (left.kind === right.kind) return 0;
+    if (left.kind === "stakeholder") return -1;
+    if (right.kind === "stakeholder") return 1;
+    return 0;
+  });
+  const links = orderedArtifacts.map((artifact) => {
     const schedulePart = encodeURIComponent(schedule.scheduleId);
     const artifactPart = encodeURIComponent(artifact.artifactId);
-    return `${artifact.filename}: ${downloadBasePath}/${schedulePart}/artifacts/${artifactPart}`;
+    const label = artifact.kind === "stakeholder" ? "Formatted summary" : artifact.filename;
+    return `${label}: ${artifact.filename}: ${downloadBasePath}/${schedulePart}/artifacts/${artifactPart}`;
   });
   return [
     `Scheduled export for ${period.start} through ${period.end}.`,

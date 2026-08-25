@@ -49,8 +49,12 @@ Platform = [
 [[site.nav]]
 "Domain assessment" = [
     { "How assessment works" = "assessment/how-it-works.md" },
+    { "Scoring methodology" = "assessment/methodology.md" },
+    { "Enforcement readiness" = "assessment/readiness.md" },
+    { "Current DMARC RFC support" = "assessment/current-rfc-support.md" },
     { "Check catalogue" = "assessment/check-catalogue.md" },
     { "DNS and enrichment" = "assessment/dns-and-enrichment.md" },
+    { "DKIM key rotation" = "assessment/dkim-key-rotation.md" },
     { "Reference datasets" = [
         { Overview = "data-sources/README.md" },
         { "DKIM selectors" = "data-sources/dkim-selectors.md" },
@@ -72,6 +76,9 @@ Alerting = [
     { "Failure report review" = "operators/failure-report-review.md" },
     { "Report receipt evidence" = "operators/report-receipt-evidence.md" },
     { "Domain report triage" = "operators/domain-report-triage.md" },
+    { "Blocklist delisting" = "operators/blocklist-delisting.md" },
+    { "Audit log" = "operators/audit-log.md" },
+    { "Sending sources" = "operators/sources.md" },
     { "Scheduled exports" = "operators/scheduled-exports.md" },
 ]
 
@@ -89,7 +96,10 @@ Operations = [
     { "Configuration reference" = "operations/configuration.md" },
     { Deployment = "operations/deployment.md" },
     { Observability = "operations/observability.md" },
+    { "Published limits" = "operations/limits.md" },
     { "Email routing" = "operators/email-routing.md" },
+    { "Inbound analysis" = "operators/inbound-analysis.md" },
+    { "Registration monitoring" = "operators/registration-monitoring.md" },
     { "Secrets store" = "operators/secrets-store.md" },
     { "Failure reporting" = "operators/failure-reporting.md" },
     { "Operating costs" = "operators/operating-costs.md" },
@@ -101,6 +111,7 @@ Runbooks = [
     { "The dead-letter queue is filling" = "runbooks/dead-letter-queue.md" },
     { "Reprocess a stored report" = "runbooks/reprocess-a-report.md" },
     { "Rotate a deployment credential" = "runbooks/rotate-a-deployment-credential.md" },
+    { "Back up and restore" = "runbooks/backup-and-restore.md" },
 ]
 
 [[site.nav]]
@@ -118,10 +129,15 @@ Verification = [
     { "Hosted MTA-STS onboarding" = "design/hosted-mta-sts-onboarding/README.md" },
     { "Per-zone email routing" = "design/per-zone-email-routing/README.md" },
     { "Provider DNS onboarding" = "design/provider-dns/README.md" },
+    { "Hosted SPF" = "design/hosted-spf.md" },
+    { "Secure relay" = "design/secure-relay.md" },
+    { "Browser reporting ingest" = "design/browser-reporting.md" },
+    { "DKIM2 readiness" = "design/dkim2-readiness.md" },
 ]
 
 [[site.nav]]
 "Security and licensing" = [
     { "XML parser decision" = "security/xml-parser-decision.md" },
+    { "Failure-report privacy" = "security/failure-report-privacy.md" },
     { "Dependency and licence audit" = "legal/dependency-supply-chain-and-licence-audit.md" },
 ]

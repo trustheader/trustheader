@@ -10,6 +10,7 @@ import {
   Moon,
   Network,
   Plane,
+  Search,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -20,8 +21,13 @@ import {
 import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Avatar, ErrorState, RouteLoadingState } from "./design-system.jsx";
+import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import { resolveAppRoute } from "./routes";
-import { readThemePreference, writeThemePreference } from "./theme-preference.js";
+import {
+  applyThemePreference,
+  readThemePreference,
+  writeThemePreference,
+} from "./theme-preference.js";
 
 const OverviewPage = lazy(() => import("./overview.jsx"));
 const DomainManagement = lazy(() => import("./domain-management.jsx"));
@@ -31,6 +37,20 @@ const ScheduledExportsPage = lazy(() => import("./scheduled-exports.jsx"));
 const BulkExportPage = lazy(() => import("./bulk-export.jsx"));
 const RolloutPage = lazy(() => import("./rollout.jsx"));
 const DiagnosticsPage = lazy(() => import("./diagnostics.jsx"));
+const RolesPage = lazy(() => import("./roles.jsx"));
+const AuditPage = lazy(() => import("./audit.jsx"));
+const UsagePage = lazy(() => import("./usage.jsx"));
+const RetentionPage = lazy(() => import("./retention.jsx"));
+const IncidentsPage = lazy(() => import("./incidents.jsx"));
+const RegistrationPage = lazy(() => import("./registration.jsx"));
+const CompliancePage = lazy(() => import("./compliance.jsx"));
+const PendingChangesPage = lazy(() => import("./pending-changes.jsx"));
+const SpamCheckPage = lazy(() => import("./spam-check.jsx"));
+const SearchPage = lazy(() => import("./search.jsx"));
+const NotFoundPage = lazy(() => import("./not-found.jsx"));
+const domainSectionPages = new Map(
+  DOMAIN_SECTIONS.map((section) => [section.path, lazy(section.load)]),
+);
 const ReportSurfacePage = lazy(() =>
   import("./product-surfaces.jsx").then((module) => ({
     default: module.ReportSurfacePage,
@@ -82,6 +102,8 @@ const navigation = [
         match: (route) => route.startsWith("/sources"),
       },
       { href: "/tls", label: "TLS delivery", icon: ShieldAlert },
+      { href: "/incidents", label: "Spoof incidents", icon: ShieldAlert },
+      { href: "/registration", label: "Registrations", icon: Network },
     ],
   },
   {
@@ -101,6 +123,24 @@ const navigation = [
     ],
   },
   {
+    label: "Reporting",
+    items: [{ href: "/compliance", label: "Compliance evidence", icon: FileText }],
+  },
+  {
+    label: "Tools",
+    items: [{ href: "/spam-check", label: "Spam check", icon: ShieldCheck }],
+  },
+  {
+    label: "Administration",
+    items: [
+      { href: "/roles", label: "Access and roles", icon: ShieldCheck },
+      { href: "/audit", label: "Audit log", icon: Activity },
+      { href: "/usage", label: "Storage and usage", icon: Server },
+      { href: "/retention", label: "Retention", icon: CalendarClock },
+      { href: "/pending-changes", label: "Pending changes", icon: FileText },
+    ],
+  },
+  {
     label: "Platform",
     items: [{ href: "/diagnostics", label: "Diagnostics", icon: Activity }],
   },
@@ -108,18 +148,46 @@ const navigation = [
 
 const drawerFocusableSelector =
   'a[href], button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const domainScopeRoutes = new Set(["/reports", "/assessments", "/tls"]);
 
-export default function AppShell({ pathname = "/", search = "" }) {
+export const POLICY_DOMAIN_SCOPE_STORAGE_KEY = "trustheader-policy-domain-scope";
+
+export default function AppShell({ pathname = "/", search = "", instanceRequest = defaultFetch }) {
   const [theme, setTheme] = useState(readThemePreference);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
   const sidebarRef = useRef(null);
   const navigationTriggerRef = useRef(null);
   const sidebarWasOpen = useRef(false);
   const route = resolveAppRoute(pathname);
-  const policyDomain = selectedPolicyDomain(search);
+  const domainScope = resolvePolicyDomainScope(pathname, search);
+  const policyDomain = domainScope.policyDomain;
   const currentLabel = findCurrentLabel(route);
 
   useEffect(() => writeThemePreference(undefined, theme), [theme]);
+  useEffect(() => {
+    if (!hasDemoModeHint()) return undefined;
+    let cancelled = false;
+    void loadInstanceStatus(instanceRequest)
+      .then((status) => {
+        if (!cancelled) setDemoMode(status.demoMode);
+      })
+      .catch(() => {
+        if (!cancelled) setDemoMode(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [instanceRequest]);
+  useEffect(() => {
+    if (!domainScope.restored || globalThis.history?.replaceState === undefined) return;
+    const hash = globalThis.location?.hash ?? "";
+    globalThis.history.replaceState(
+      globalThis.history.state,
+      "",
+      `${pathname}${domainScope.search}${hash}`,
+    );
+  }, [domainScope.restored, domainScope.search, pathname]);
   useEffect(() => {
     if (sidebarOpen) {
       sidebarRef.current?.focus();
@@ -220,6 +288,7 @@ export default function AppShell({ pathname = "/", search = "" }) {
       ) : null}
 
       <div className="app-column" inert={sidebarOpen ? true : undefined}>
+        <DemoModeBanner demoMode={demoMode} />
         <header className="app-topbar">
           <div className="topbar-inner">
             <button
@@ -238,6 +307,10 @@ export default function AppShell({ pathname = "/", search = "" }) {
               <span>{currentLabel}</span>
             </nav>
             <div className="header-actions">
+              <a className="search-trigger" href="/search" aria-label="Search">
+                <Search aria-hidden="true" size={15} />
+                <span>Search</span>
+              </a>
               <label className="theme-picker" htmlFor="theme-preference">
                 <span className="visually-hidden">Theme</span>
                 {theme === "dark" ? (
@@ -248,7 +321,12 @@ export default function AppShell({ pathname = "/", search = "" }) {
                 <select
                   id="theme-preference"
                   value={theme}
-                  onChange={(event) => setTheme(event.target.value)}
+                  onChange={(event) => {
+                    const nextTheme = event.target.value;
+                    writeThemePreference(undefined, nextTheme);
+                    applyThemePreference(undefined, nextTheme);
+                    setTheme(nextTheme);
+                  }}
                 >
                   <option value="system">System</option>
                   <option value="light">Light</option>
@@ -260,7 +338,7 @@ export default function AppShell({ pathname = "/", search = "" }) {
         </header>
 
         <main id="main-content" className="main-content" tabIndex="-1">
-          <RouteErrorBoundary key={`${route}:${search}`}>
+          <RouteErrorBoundary key={`${route}:${domainScope.search}`}>
             <Suspense fallback={<RouteLoadingState />}>
               {route === "/" ? <OverviewPage /> : null}
               {route === "/domains/:domain/exit" ? (
@@ -269,22 +347,66 @@ export default function AppShell({ pathname = "/", search = "" }) {
               {route === "/domains" || route === "/domains/new" || route === "/domains/:domain" ? (
                 <DomainManagement pathname={pathname} />
               ) : null}
-              {route === "/reports" ? <ReportSurfacePage search={search} /> : null}
-              {route === "/assessments" ? <AssessmentSurfacePage search={search} /> : null}
+              {route === "/domains/:domain/:section" ? (
+                <DomainSectionRoute pathname={pathname} />
+              ) : null}
+              {route === "/reports" ? (
+                <ReportSurfacePage
+                  onDomainScope={writeRememberedPolicyDomain}
+                  search={domainScope.search}
+                />
+              ) : null}
+              {route === "/assessments" ? (
+                <AssessmentSurfacePage
+                  onDomainScope={writeRememberedPolicyDomain}
+                  search={domainScope.search}
+                />
+              ) : null}
               {route === "/sources" ? <SourceInventoryPage /> : null}
               {route === "/sources/:source" ? <SourceDrilldownPage pathname={pathname} /> : null}
-              {route === "/tls" ? <TlsSurfacePage search={search} /> : null}
+              {route === "/tls" ? (
+                <TlsSurfacePage
+                  onDomainScope={writeRememberedPolicyDomain}
+                  search={domainScope.search}
+                />
+              ) : null}
               {route === "/alerts" ? <AlertsPage /> : null}
               {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
               {route === "/data-export" ? <BulkExportPage /> : null}
               {route === "/rollout" ? <RolloutPage /> : null}
               {route === "/diagnostics" ? <DiagnosticsPage /> : null}
+              {route === "/roles" ? <RolesPage /> : null}
+              {route === "/audit" ? <AuditPage /> : null}
+              {route === "/usage" ? <UsagePage /> : null}
+              {route === "/retention" ? <RetentionPage /> : null}
+              {route === "/incidents" ? <IncidentsPage /> : null}
+              {route === "/registration" ? <RegistrationPage /> : null}
+              {route === "/compliance" ? <CompliancePage /> : null}
+              {route === "/pending-changes" ? <PendingChangesPage /> : null}
+              {route === "/spam-check" ? <SpamCheckPage /> : null}
+              {route === "/search" ? <SearchPage search={domainScope.search} /> : null}
+              {route === "/not-found" ? <NotFoundPage /> : null}
             </Suspense>
           </RouteErrorBoundary>
         </main>
       </div>
     </div>
   );
+}
+
+function DomainSectionRoute({ pathname }) {
+  const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname);
+  if (match === null) return null;
+  let domain;
+  try {
+    domain = decodeURIComponent(match[1]).trim().toLowerCase();
+  } catch {
+    return null;
+  }
+  const section = DOMAIN_SECTIONS.find(({ path }) => path === match[2]);
+  const Page = section === undefined ? undefined : domainSectionPages.get(section.path);
+  if (domain === "" || Page === undefined) return null;
+  return <Page domain={domain} pathname={pathname} />;
 }
 
 export async function loadDelegationExitBundle(domain, request = defaultFetch, signal = undefined) {
@@ -411,20 +533,96 @@ export function drawerFocusTarget(activeElement, container, focusable, shiftKey)
   return null;
 }
 
-function selectedPolicyDomain(search) {
+export function selectedPolicyDomain(search) {
   const values = new globalThis.URLSearchParams(search).getAll("policyDomain");
   if (values.length !== 1) return null;
   const value = values[0]?.trim();
   return value ? value : null;
 }
 
-function domainSurfaceHref(path, policyDomain) {
+export function readRememberedPolicyDomain(storage = undefined) {
+  if (storage === null) return null;
+  try {
+    const target =
+      storage ?? (typeof globalThis.window === "undefined" ? undefined : globalThis.localStorage);
+    const value = target?.getItem(POLICY_DOMAIN_SCOPE_STORAGE_KEY)?.trim();
+    return value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeRememberedPolicyDomain(domain, storage = undefined) {
+  if (storage === null) return;
+  const normalized = typeof domain === "string" ? domain.trim() : "";
+  if (normalized === "") return;
+  try {
+    const target =
+      storage ?? (typeof globalThis.window === "undefined" ? undefined : globalThis.localStorage);
+    target?.setItem(POLICY_DOMAIN_SCOPE_STORAGE_KEY, normalized);
+  } catch {
+    // A blocked storage API must not make an authenticated surface unusable.
+  }
+}
+
+export function resolvePolicyDomainScope(pathname, search, storage = undefined) {
+  const selected = selectedPolicyDomain(search);
+  const remembered = readRememberedPolicyDomain(storage);
+  const policyDomain = selected ?? remembered;
+  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(pathname)) {
+    return Object.freeze({ policyDomain, search, restored: false });
+  }
+  const parameters = new globalThis.URLSearchParams(search);
+  parameters.set("policyDomain", policyDomain);
+  return Object.freeze({
+    policyDomain,
+    search: `?${parameters.toString()}`,
+    restored: true,
+  });
+}
+
+export function domainSurfaceHref(path, policyDomain) {
   if (!["/reports", "/assessments", "/tls"].includes(path) || policyDomain === null) return path;
   return `${path}?policyDomain=${encodeURIComponent(policyDomain)}`;
 }
 
+export async function loadInstanceStatus(request = defaultFetch) {
+  const response = await request("/api/v1/instance", {
+    headers: { accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  if (
+    !response.ok ||
+    body?.status !== "ok" ||
+    body.data === null ||
+    typeof body.data !== "object" ||
+    typeof body.data.demoMode !== "boolean"
+  ) {
+    throw new Error(body?.error?.message ?? "The instance response was invalid.");
+  }
+  return Object.freeze({ demoMode: body.data.demoMode });
+}
+
+export function hasDemoModeHint(document = globalThis.document) {
+  return (
+    document?.querySelector?.('meta[name="trustheader-demo-mode"]')?.getAttribute("content") ===
+    "true"
+  );
+}
+
+export function DemoModeBanner({ demoMode }) {
+  if (!demoMode) return null;
+  return (
+    <div className="panel panel-warning demo-mode-banner" role="status" data-demo-mode="true">
+      <strong>Demo mode</strong>
+      <span>Fictional evaluation data only. Do not use this instance for real reports.</span>
+    </div>
+  );
+}
+
 function findCurrentLabel(route) {
   if (route === "/domains/:domain/exit") return "Exit and portability";
+  if (route === "/not-found") return "Page not found";
   for (const group of navigation) {
     const item = group.items.find(
       (candidate) => candidate.match?.(route) ?? route === candidate.href,

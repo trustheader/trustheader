@@ -22,6 +22,20 @@ const snapshot: ExportSnapshot = {
     domainsTotal: 1,
     domainsChecked: 1,
   },
+  complianceTrend: {
+    direction: "declined",
+    startScore: 86,
+    endScore: 72,
+    domainsCompared: 1,
+  },
+  topSources: [
+    { name: "Example Mail", messageCount: 900, alignedMessageCount: 855 },
+    {
+      name: "Unidentified source",
+      messageCount: 300,
+      alignedMessageCount: 225,
+    },
+  ],
   domains: [
     {
       policyDomain: "example.invalid",
@@ -65,12 +79,23 @@ describe("scheduled report formats", () => {
     expect(report).toContain("This report does not infer missing data as a pass.");
   });
 
-  it("renders a concise stakeholder summary with a distinct posture answer", () => {
+  it("renders a self-contained stakeholder HTML report with decision-useful sections", () => {
     const summary = renderStakeholderSummary(snapshot);
 
-    expect(summary).toContain("DMARC posture summary");
-    expect(summary).toContain("Overall: Action needed");
-    expect(summary).toContain("What to do next:");
+    expect(summary).toContain("<!doctype html>");
+    expect(summary).toContain("<title>DMARC posture summary</title>");
+    expect(summary).toContain("Compliance trend");
+    expect(summary).toContain("Declined from 86 to 72");
+    expect(summary).toContain("Messages observed");
+    expect(summary).toContain("1,200");
+    expect(summary).toContain("Top sending sources");
+    expect(summary).toContain("Example Mail");
+    expect(summary).toContain("Current posture");
+    expect(summary).toContain("Notable changes");
+    expect(summary).toContain("Open issues");
+    expect(summary).toContain("Action needed");
+    expect(summary).not.toMatch(/<(?:link|img|script)\b/iu);
+    expect(summary).not.toMatch(/\s(?:href|src)=/iu);
     expect(summary).not.toContain("Assessment score: 72 (C)");
     expect(summary).not.toContain("Technical DMARC report");
   });
@@ -92,5 +117,35 @@ describe("scheduled report formats", () => {
 
     expect(report).toContain("Overall: Could not check");
     expect(report).toContain("No conclusion is drawn where data was unavailable.");
+  });
+
+  it("labels an unobserved period as unavailable instead of reporting zero measurements", () => {
+    const report = renderStakeholderSummary({
+      ...snapshot,
+      totals: {
+        messageCount: null,
+        alignedMessageCount: null,
+        failedMessageCount: null,
+        reportCount: null,
+        domainsTotal: 1,
+        domainsChecked: 0,
+      },
+      complianceTrend: {
+        direction: "unavailable",
+        startScore: null,
+        endScore: null,
+        domainsCompared: 0,
+      },
+      topSources: [],
+      domains: [],
+      findings: [],
+      changes: [],
+    });
+
+    expect(report).toContain("No report observations were available for this period");
+    expect(report).toContain("Not measured");
+    expect(report).toContain("Not enough assessment history was available");
+    expect(report).not.toContain(">0<");
+    expect(report).not.toContain("0%");
   });
 });

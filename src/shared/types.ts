@@ -57,16 +57,7 @@ export type ParsedWarning = ParseWarning;
 
 export type AssessmentContext = unknown;
 
-export type CheckCategory =
-  | "spf"
-  | "dkim"
-  | "dmarc"
-  | "mx"
-  | "dnssec"
-  | "tls"
-  | "bimi"
-  | "arc"
-  | "hygiene";
+export type CheckCategory = "spf" | "dkim" | "dmarc" | "mx" | "dnssec" | "tls" | "bimi" | "hygiene";
 
 export type FindingStatus = "pass" | "fail" | "warn" | "info" | "skipped" | "error";
 

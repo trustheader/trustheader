@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0" xmlns:sample="urn:example:aggregate-extension">
+  <report_metadata>
+    <org_name>Synthetic Mail Desk</org_name>
+    <email>reports@reporter.example.invalid</email>
+    <report_id>synthetic-extension-001</report_id>
+    <date_range><begin>1786924800</begin><end>1787011200</end></date_range>
+  </report_metadata>
+  <policy_published><domain>example.invalid</domain><p>none</p></policy_published>
+  <extension>
+    <sample:file-data source="synthetic"><sample:detail>preserve file data</sample:detail></sample:file-data>
+  </extension>
+  <record>
+    <row><source_ip>192.0.2.1</source_ip><count>1</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row>
+    <identifiers><header_from>example.invalid</header_from></identifiers>
+    <auth_results><dkim><domain>example.invalid</domain><selector>synthetic</selector><result>pass</result></dkim></auth_results>
+    <sample:record-data source="synthetic"><sample:detail>preserve record data</sample:detail></sample:record-data>
+  </record>
+</feedback>

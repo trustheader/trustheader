@@ -27,6 +27,14 @@
           "bucket_name": "dmarc-reporties-archive"
         }
       ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
       "queues": {
         "producers": [
           {
@@ -58,9 +66,10 @@
       // The destination must already be a verified Email Routing destination
       // address, or Cloudflare refuses the forward at delivery time.
       "secrets": {
-        "required": ["OUT_OF_SCOPE_MAIL_FORWARD_TO"]
+        "required": ["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]
       },
       "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "OUT_OF_SCOPE_MAIL_DISPOSITION": "forward",
@@ -121,7 +130,7 @@
         }
       ],
       "triggers": {
-        "crons": ["17 3 * * *"]
+        "crons": ["17 3 * * *", "17 15 * * *"]
       },
       "analytics_engine_datasets": [
         {
@@ -188,11 +197,17 @@
           "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
         }
       ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+      },
       "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
         "DEFAULT_TENANT_ID": "default",
+        "ASSESSMENT_SCHEDULE": "daily",
+        "AUDIT_RETENTION_DAYS": "365",
         "DETAIL_RETENTION_DAYS": "730",
         "FAILURE_REPORT_RETENTION_DAYS": "7",
         "MAX_RAW_REPORT_BYTES": "26214400",
@@ -345,7 +360,11 @@
           "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
         }
       ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+      },
       "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
@@ -399,8 +418,47 @@
           "secret_name": "REPORT_AUTH_ZONE_ID"
         }
       ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+      },
       "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid"
+      }
+    },
+    "mcp": {
+      "name": "dmarc-reporties-mcp",
+      "main": "src/workers/mcp.ts",
+      "workers_dev": true,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": true
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": true
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "secrets": {
+        "required": ["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]
+      },
+      "vars": {
+        "DEFAULT_TENANT_ID": "default",
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp"
       }
     },
     "public": {
@@ -460,7 +518,11 @@
           }
         }
       ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+      },
       "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "DEFAULT_TENANT_ID": "default",

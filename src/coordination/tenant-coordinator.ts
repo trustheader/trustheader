@@ -12,6 +12,16 @@ import type {
 import { createLeaseKindHandlerRegistry, type LeaseKindHandlerRegistry } from "./handlers";
 
 export const CLAIM_GRACE_MS = 60_000;
+export const DAILY_ASSESSMENT_CRON = "17 3 * * *";
+export const TWICE_DAILY_ASSESSMENT_CRON = "17 15 * * *";
+
+export function assessmentScheduleDue(value: string | undefined, cron: string): boolean {
+  const schedule = value?.trim().toLowerCase() === "twice-daily" ? "twice-daily" : "daily";
+  return (
+    cron === DAILY_ASSESSMENT_CRON ||
+    (schedule === "twice-daily" && cron === TWICE_DAILY_ASSESSMENT_CRON)
+  );
+}
 
 const LEASE_KINDS: readonly LeaseKind[] = [
   "assessment",

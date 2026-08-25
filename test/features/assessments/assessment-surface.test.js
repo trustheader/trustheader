@@ -239,6 +239,7 @@ describe("assessment product surface", () => {
             outcome: "completed",
             errorCode: null,
             scoreChange: -12.8,
+            repeatCount: 3,
           },
         ],
         detail,
@@ -259,7 +260,8 @@ describe("assessment product surface", () => {
     expect(markup).toContain("assessment-eyebrow");
     expect(markup).toContain("Domain posture");
     expect(markup).toContain("assessment-score-panel");
-    expect(markup).toContain("78.40");
+    expect(markup).toContain('data-presentation="rounded-score"');
+    expect(markup).toContain(">78</span>");
     expect(markup).toContain("Grade C");
     expect(markup).toContain("58.80 earned weight");
     expect(markup).toContain("75.00 available weight");
@@ -274,6 +276,8 @@ describe("assessment product surface", () => {
     expect(markup).not.toMatch(/data-category="mta-sts"[^>]*data-status="pass"/);
     expect(markup).toContain("Skipped — not a pass.");
     expect(markup).toContain("Assessment history");
+    expect(markup).toContain("3 identical consecutive runs");
     expect(markup).toContain("DKIM selector health");
+    expect(markup.indexOf("Assessment results")).toBeLessThan(markup.indexOf("Assessment history"));
   });
 });

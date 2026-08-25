@@ -63,8 +63,9 @@ what its designer already thought to test.
 before changing anything, and change it only to test a specific transition, never to tidy it.
 
 It also sits directly under a country-code top-level domain that has a registrable second level in
-common use. The organisational-domain derivation reads the real public suffix list, and nothing else
-in this set exercises a suffix of that shape.
+common use. In the current DMARC contract, organisational-domain derivation follows RFC 9989's
+bounded DNS tree walk. The public suffix list is retained only as comparison evidence; it does not
+decide policy discovery. Nothing else in this set exercises a suffix of that shape.
 
 ## Registrable domains versus subdomains
 

@@ -1,8 +1,9 @@
 import {
-  parseDmarcRecord,
   type DmarcPolicy,
   type ParsedDmarcRecord,
+  parseDmarcRecord,
 } from "../../assessment/checks/dmarc/record";
+import { blockerCountBySource, type SourceEntity } from "../sources/entities";
 import {
   buildSenderInventory,
   type SenderInventory,
@@ -24,8 +25,8 @@ import {
   type RolloutPolicyRecord,
   type RolloutPolicyStep,
   type RolloutProjectionInput,
-  type RolloutReportObservation,
   type RolloutRemediationRecord,
+  type RolloutReportObservation,
   type RolloutSenderRemediation,
   type RolloutSenderRemediationEvidence,
   type RolloutStage,
@@ -73,16 +74,20 @@ export function projectRollout(input: RolloutProjectionInput): RolloutAssessment
   const history = normalizePolicyHistory(input.policyHistory ?? [], policy);
   const now = canonicalTimestamp(input.now ?? new Date().toISOString(), "now");
   const stalledAfterDays = validStalledAfterDays(input.stalledAfterDays);
+  const reportEvidenceAvailability =
+    input.reportEvidenceAvailability ??
+    (input.reportObservations.length === 0 ? "never-received" : "available");
   const observationWindow = projectObservationWindow(
     inventory,
     input.inventory,
     input.observationWindow,
+    reportEvidenceAvailability,
   );
   const hasObservedSources = inventoryHasObservedSources(inventory, input.inventory);
   const reportRows = input.reportObservations.map(normalizeReportObservation);
   const impacts = Object.freeze([
-    projectPolicyImpact("quarantine", reportRows),
-    projectPolicyImpact("reject", reportRows),
+    projectPolicyImpact("quarantine", reportRows, reportEvidenceAvailability),
+    projectPolicyImpact("reject", reportRows, reportEvidenceAvailability),
   ]);
 
   const stageComputation = projectCurrentStage(policy, history, now, stalledAfterDays);
@@ -96,11 +101,21 @@ export function projectRollout(input: RolloutProjectionInput): RolloutAssessment
     stageComputation.signature,
     stalledAfterDays,
     remediationEvidence,
+    input.sourceEntities,
   );
   const senderRemediations = projectSenderRemediations(blockers, reportRows, remediationEvidence);
   const nextStep = projectNextStep(policy.parsed, stageComputation.stage, policyDomain);
   const nextAction = nextStep ? projectNextAction(nextStep, input.delegation, blockers) : null;
   const recommendation = recommendationFor(stageComputation.stage, nextStep, blockers);
+  const blockingSourceCount =
+    input.sourceEntities === undefined ? 0 : blockerCountBySource(input.sourceEntities);
+  const readinessState = readinessStateFor(
+    stageComputation.stage,
+    hasObservedSources,
+    observationWindow,
+    reportRows,
+    blockers,
+  );
 
   return Object.freeze({
     policyDomain,
@@ -111,12 +126,14 @@ export function projectRollout(input: RolloutProjectionInput): RolloutAssessment
     recommendation: recommendation.kind,
     recommendationDetail: recommendation.detail,
     readiness: Object.freeze({
+      state: readinessState,
       suitableForEnforcement:
-        blockers.length === 0 &&
+        readinessState === "ready" &&
         (recommendation.kind === "advance" || recommendation.kind === "complete"),
       conservative: true as const,
       hasObservedSources,
-      basis: inventory.readiness.basis,
+      blockingSourceCount,
+      basis: readinessBasis(readinessState, blockers, blockingSourceCount),
       blockers,
     }),
     blockers,
@@ -394,6 +411,7 @@ function projectObservationWindow(
   inventory: SenderInventory,
   original: RolloutInventory,
   explicit: RolloutProjectionInput["observationWindow"],
+  evidenceAvailability: RolloutObservationWindow["evidenceAvailability"],
 ): RolloutObservationWindow {
   const sourceWindow = explicit ?? (isInventoryInput(original) ? original : null);
   let observedSince: string | null = null;
@@ -408,6 +426,7 @@ function projectObservationWindow(
   const observedDays = inventory.observationDays;
   const adequate = observedDays >= ENFORCEMENT_OBSERVATION_DAYS;
   return Object.freeze({
+    evidenceAvailability,
     observedSince,
     observedUntil,
     observedDays,
@@ -471,10 +490,12 @@ function normalizeReportObservation(input: RolloutReportObservation): Normalized
 function projectPolicyImpact(
   targetPolicy: "quarantine" | "reject",
   rows: readonly NormalizedReportObservation[],
+  evidenceAvailability: RolloutPolicyImpact["evidenceAvailability"],
 ): RolloutPolicyImpact {
   if (rows.length === 0) {
     return Object.freeze({
       targetPolicy,
+      evidenceAvailability,
       evidenceState: "unavailable" as const,
       observedMessages: 0,
       evaluatedMessages: 0,
@@ -544,6 +565,7 @@ function projectPolicyImpact(
       : `${String(affectedSenders.length)} observed sender${affectedSenders.length === 1 ? "" : "s"} would be affected.`;
   return Object.freeze({
     targetPolicy,
+    evidenceAvailability,
     evidenceState: "available" as const,
     observedMessages,
     evaluatedMessages,
@@ -794,6 +816,7 @@ function buildBlockers(
   stageSignatureValue: string,
   stalledAfterDays: number,
   remediationEvidence: ReadonlyMap<string, RolloutSenderRemediationEvidence>,
+  sourceEntities: readonly SourceEntity[] | undefined,
 ): readonly RolloutBlocker[] {
   const blockers: RolloutBlocker[] = [];
   const bySource = new Map<string, MutableBlockerSource>();
@@ -824,14 +847,18 @@ function buildBlockers(
     }
     sourceFor(source).kinds.add(kind);
   };
-  for (const source of inventory.unidentified) {
-    addSourceKind(source, "unidentified-sender");
-  }
-  for (const source of inventory.unauthenticated) {
-    addSourceKind(source, "unauthenticated-sender");
-  }
-  for (const source of inventory.lowFrequencyRisk) {
-    addSourceKind(source, "low-frequency-sender");
+  if (sourceEntities === undefined) {
+    for (const source of inventory.unidentified) {
+      addSourceKind(source, "unidentified-sender");
+    }
+    for (const source of inventory.unauthenticated) {
+      addSourceKind(source, "unauthenticated-sender");
+    }
+    for (const source of inventory.lowFrequencyRisk) {
+      addSourceKind(source, "low-frequency-sender");
+    }
+  } else {
+    addSourceEntityBlockers(blockers, sourceEntities, inventory);
   }
 
   if (!hasObservedSources) {
@@ -910,6 +937,7 @@ function buildBlockers(
       .map((source) => source.sourceIp),
   );
   if (
+    sourceEntities === undefined &&
     !inventory.readiness.suitableForEnforcement &&
     blockers.length === 0 &&
     unresolvedInventorySources.size > 0
@@ -993,17 +1021,178 @@ function blocker(
   messageCount: number | null,
   detail: string,
   remediation: string,
+  options: {
+    readonly sourceEntityKey?: string;
+    readonly sourceEntityName?: string;
+    readonly remediationHref?: string;
+  } = {},
 ): RolloutBlocker {
+  const kind = id.split(":", 1)[0] as RolloutBlocker["kind"];
   return Object.freeze({
     id,
-    kind: id.split(":", 1)[0] as RolloutBlocker["kind"],
+    kind,
     severity,
     sourceIp,
     sender,
     messageCount,
+    sourceEntityKey: options.sourceEntityKey ?? null,
+    sourceEntityName: options.sourceEntityName ?? null,
     detail,
     remediation,
+    remediationHref: options.remediationHref ?? remediationHrefFor(kind, sourceIp),
   });
+}
+
+function addSourceEntityBlockers(
+  blockers: RolloutBlocker[],
+  entities: readonly SourceEntity[],
+  inventory: SenderInventory,
+): void {
+  const expectedDecisionBlockers = blockerCountBySource(entities);
+  let decisionBlockers = 0;
+  const lowFrequency = new Set(inventory.lowFrequencyRisk.map(({ sourceIp }) => sourceIp));
+  const coveredAddresses = new Set<string>();
+  for (const entity of entities) {
+    for (const address of entity.addresses) coveredAddresses.add(address.ip);
+    const options = {
+      sourceEntityKey: entity.key,
+      sourceEntityName: entity.name,
+      remediationHref: "/sources",
+    } as const;
+    if (entity.decision !== "authorized" && entity.decision !== "forwarder") {
+      decisionBlockers += 1;
+      blockers.push(
+        blocker(
+          `source-entity-decision:${entity.key}`,
+          "critical",
+          null,
+          entity.name,
+          entity.messageCount,
+          `${entity.name} has no authorized or forwarder decision.`,
+          `Review ${entity.name} as one source entity and record whether it is authorized, unauthorized, a forwarder or suspicious.`,
+          options,
+        ),
+      );
+      continue;
+    }
+    if (entity.compliancePercent === null || entity.compliancePercent < 100) {
+      blockers.push(
+        blocker(
+          `source-entity-authentication:${entity.key}`,
+          "critical",
+          null,
+          entity.name,
+          entity.messageCount,
+          `${entity.name} is approved but observed authentication is not fully passing.`,
+          `Review the failing addresses under ${entity.name}, then repair DKIM or SPF alignment using values supplied by the sender owner.`,
+          options,
+        ),
+      );
+      continue;
+    }
+    if (entity.addresses.some(({ ip }) => lowFrequency.has(ip))) {
+      blockers.push(
+        blocker(
+          `source-entity-low-frequency:${entity.key}`,
+          "warn",
+          null,
+          entity.name,
+          entity.messageCount,
+          `${entity.name} includes an address seen only at low frequency.`,
+          `Keep observing ${entity.name} and verify its infrequent sending paths before advancing.`,
+          options,
+        ),
+      );
+    }
+  }
+  if (decisionBlockers !== expectedDecisionBlockers) {
+    throw new Error("Named-source blocker projection diverged from blockerCountBySource.");
+  }
+  const inventoryAddresses = new Set(
+    [
+      ...inventory.knownGood,
+      ...inventory.unidentified,
+      ...inventory.unauthenticated,
+      ...inventory.lowFrequencyRisk,
+    ].map(({ sourceIp }) => sourceIp),
+  );
+  if ([...inventoryAddresses].some((sourceIp) => !coveredAddresses.has(sourceIp))) {
+    blockers.push(
+      blocker(
+        "inventory-incomplete:source-entity-coverage",
+        "critical",
+        null,
+        null,
+        null,
+        "The domain inventory contains an address that is not represented by the named-source model.",
+        "Refresh source attribution and resolve every address into a named source entity before assessing enforcement.",
+        { remediationHref: "/sources" },
+      ),
+    );
+  }
+}
+
+function remediationHrefFor(kind: RolloutBlocker["kind"], sourceIp: string | null): string {
+  if (
+    kind === "unidentified-sender" ||
+    kind === "unauthenticated-sender" ||
+    kind === "low-frequency-sender"
+  ) {
+    return sourceIp === null
+      ? "/sources"
+      : `/sources/${encodeURIComponent(sourceIp)}#platform-remediation`;
+  }
+  if (
+    kind === "empty-inventory" ||
+    kind === "observation-window" ||
+    kind === "report-evidence-unavailable" ||
+    kind === "unevaluated-report-data"
+  ) {
+    return "/reports";
+  }
+  if (kind === "invalid-policy") return "/domains";
+  if (kind === "inventory-incomplete") return "/sources";
+  return "/rollout";
+}
+
+function readinessStateFor(
+  stage: RolloutStage,
+  hasObservedSources: boolean,
+  observationWindow: RolloutObservationWindow,
+  reportRows: readonly NormalizedReportObservation[],
+  blockers: readonly RolloutBlocker[],
+): RolloutReadinessState {
+  if (stage.kind === "reject") return "maintain-and-verify";
+  if (
+    stage.kind === "unavailable" ||
+    !hasObservedSources ||
+    !observationWindow.adequate ||
+    reportRows.length === 0
+  ) {
+    return "cannot-evaluate";
+  }
+  return blockers.length === 0 ? "ready" : "not-ready";
+}
+
+type RolloutReadinessState = "ready" | "not-ready" | "cannot-evaluate" | "maintain-and-verify";
+
+function readinessBasis(
+  state: RolloutReadinessState,
+  blockers: readonly RolloutBlocker[],
+  blockingSourceCount: number,
+): string {
+  if (state === "cannot-evaluate") {
+    return "Enforcement readiness cannot be evaluated until the required report evidence, observation window and policy record are available.";
+  }
+  if (state === "maintain-and-verify") {
+    return blockers.length === 0
+      ? "Active p=reject is already at the enforcement target; maintain source decisions and verify new report evidence."
+      : `Active p=reject is already at the enforcement target; maintain and verify ${String(blockers.length)} open blocker${blockers.length === 1 ? "" : "s"}.`;
+  }
+  if (state === "not-ready") {
+    return `${String(blockingSourceCount)} named source ${blockingSourceCount === 1 ? "requires" : "entities require"} a decision; ${String(blockers.length)} total blocker${blockers.length === 1 ? "" : "s"} remain.`;
+  }
+  return "The minimum observation window is available, observed authentication passes, named sources are approved, and no blocker is open.";
 }
 
 function recommendationFor(
@@ -1016,6 +1205,15 @@ function recommendationFor(
       kind: "unavailable",
       detail:
         "No conservative rollout recommendation is available until the current policy record is valid.",
+    };
+  }
+  if (stage.kind === "reject") {
+    return {
+      kind: blockers.length === 0 ? "complete" : "hold",
+      detail:
+        blockers.length === 0
+          ? "Maintain and verify active p=reject enforcement as source decisions and report evidence change."
+          : `Maintain and verify active p=reject enforcement while resolving ${String(blockers.length)} open blocker${blockers.length === 1 ? "" : "s"}; no stricter policy step remains.`,
     };
   }
   if (blockers.length > 0 && nextStep === null) {

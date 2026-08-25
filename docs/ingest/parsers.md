@@ -36,6 +36,13 @@ fails.
 root declared the current DMARC namespace, or `rfc7489` if it declared no namespace at all — both
 shapes are accepted and stored; the tag records which one was seen, it does not gate acceptance.
 
+**RFC 9990 extensions.** The optional file-level `<extension>` container and namespaced elements
+appended to a `<record>` are accepted without product-specific interpretation. The parser preserves
+each element on the relevant optional `extensions` field as its local name, namespace, attributes,
+text, and nested children. Extension data remains sender-controlled input: it enters only after the
+normal DOCTYPE/entity, decompressed-size, and container-depth guards, and every retained extension
+element consumes the shared parsed-child cardinality budget.
+
 ### Non-fatal deviations retained
 
 | Warning code | Meaning | What the parser does with the value |

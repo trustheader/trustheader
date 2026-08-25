@@ -43,6 +43,32 @@ function database(
 }
 
 describe("reports feature repository", () => {
+  it("distinguishes expired parsed rows from reports that were never received", async () => {
+    const expired = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: "tenant-a",
+              report_count: 3,
+              positive_record_report_count: 3,
+              detail_row_count: 0,
+            },
+          ],
+        ],
+        [],
+      ),
+    );
+    const neverReceived = createD1ReportsFeatureRepository(database([[]], []));
+
+    await expect(expired.getEvidenceAvailability("tenant-a", "example.invalid")).resolves.toBe(
+      "retention-expired",
+    );
+    await expect(
+      neverReceived.getEvidenceAvailability("tenant-a", "example.invalid"),
+    ).resolves.toBe("never-received");
+  });
+
   it("lists tenant-scoped failure reports with a same-source aggregate correlation", async () => {
     const captures: CapturedQuery[] = [];
     const repository = createD1ReportsFeatureRepository(
@@ -366,7 +392,7 @@ describe("reports feature repository", () => {
     expect(captures.every(({ bindings }) => bindings[0] === "tenant-a")).toBe(true);
   });
 
-  it("marks legacy warning and authenticity data unavailable while keeping raw retrieval reachable", async () => {
+  it("marks retained report evidence and expired raw bytes independently", async () => {
     const repository = createD1ReportsFeatureRepository(
       database(
         [
@@ -382,6 +408,7 @@ describe("reports feature repository", () => {
               received_at: "2026-08-18T00:00:00.000Z",
               record_count: 2,
               r2_key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+              raw_deleted_at: "2026-08-24T00:00:00.000Z",
               schema_generation: "rfc9990",
               raw_size: null,
               sha256: null,
@@ -405,9 +432,10 @@ describe("reports feature repository", () => {
 
     expect(report?.warnings.state).toBe("unavailable");
     expect(report?.authenticity.state).toBe("unknown");
-    expect(report?.archive.state).toBe("available");
-    expect(report?.archive.downloadHref).toBe("/api/v1/reports/12/raw");
-    expect(report?.archive.objectKey).toBe("raw/dmarc-aggregate/2026-08-18/synthetic.xml");
+    expect(report?.archive.state).toBe("retention-expired");
+    expect(report?.archive.downloadHref).toBeNull();
+    expect(report?.archive.objectKey).toBeNull();
+    expect(report?.archive.detail).toBe("Retention expired for this window");
   });
 
   it("renders persisted warnings and receipt-time authenticity without recomputing them", async () => {
@@ -497,6 +525,7 @@ describe("reports feature repository", () => {
       reportId: 12,
       reportType: "dmarc-aggregate",
       r2Key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+      rawDeletedAt: null,
     });
     expect(captures[0]?.bindings).toEqual(["tenant-a", 12]);
   });

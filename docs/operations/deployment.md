@@ -138,6 +138,75 @@ backup for a populated database. There is no automated down-migration. Treat a b
 something you roll forward from, not back through, unless you have already taken and verified a D1
 backup.
 
+## Versioned releases and self-host upgrades
+
+Versioned releases are created from Conventional Commits by
+[`release-please`](https://github.com/googleapis/release-please). The release workflow maintains a
+release pull request on `main`; merging it creates a `vX.Y.Z` tag, updates `package.json` and the
+generated `CHANGELOG.md`, and creates a GitHub Release. The first release is `v0.1.0`.
+
+The GitHub Release body has an additional **Database migrations included** section. The workflow
+fills it with the immutable `migrations/*.sql` files changed since the previous release; for the
+first release it lists every migration present at the tag. That list is the release's migration
+inventory, not a claim that every installation has already applied it. An installation applies the
+listed files, and any other pending files, through Wrangler against its own D1 database.
+
+### Supported upgrade path
+
+Upgrade a self-hosted installation from a release tag, never from an arbitrary moving branch:
+
+1. Select the target `vX.Y.Z` tag and read its GitHub Release notes, including the migration
+   inventory. Keep a record of the current Worker version IDs and the current release tag.
+2. Back up D1 and confirm that the R2 archive is intact. Do not start an upgrade without a verified
+   recovery point.
+3. Check out the target tag in a clean working tree, install its locked dependencies with `npm ci`,
+   and run `npm run gate`. Resolve the operator's private D1 and KV identifiers to a temporary
+   Wrangler configuration with `scripts/ci/resolve-config.mjs`; do not put those identifiers in the
+   repository.
+4. Preflight each Worker against the resolved configuration:
+
+   ```sh
+   for worker_env in ingest processor report_auth_dns app public; do
+     npx wrangler deploy --dry-run \
+       --config "$SELF_HOST_CONFIG" \
+       --env "$worker_env"
+   done
+   ```
+
+5. Apply D1 migrations through the `processor` environment before uploading new Worker versions:
+
+   ```sh
+   npx wrangler d1 migrations apply DB \
+     --remote \
+     --config "$SELF_HOST_CONFIG" \
+     --env processor
+   npx wrangler d1 migrations list DB \
+     --remote \
+     --config "$SELF_HOST_CONFIG" \
+     --env processor
+   ```
+
+   The second command must report no unapplied migration files. Do not enable a feature or deploy a
+   Worker that expects a schema until this check is clean.
+6. Deploy in dependency order: `processor`, `ingest`, `report_auth_dns`, `app`, then `public`. Use
+   the version-only upload/deploy sequence described above when the installation is already
+   bootstrapped; do not reconcile routes or custom domains as part of a routine upgrade.
+7. Run the authenticated smoke check, wait for the deployed assets, and exercise the relevant
+   operator workflow. Re-check anonymous policy and TLS-report endpoints whenever the public Worker
+   changed. Record the deployed Worker version IDs, migration output and verification results with
+   the release tag.
+
+The migration order is the numeric filename order. Migration numbers are immutable and migrations
+are forward-only. A migration failure must stop the upgrade; repair it with a new additive migration
+or restore the verified backup, never by editing an applied migration or applying files out of order.
+
+### Rollback boundary
+
+If code is bad but the schema is compatible, redeploy the previously recorded Worker version IDs.
+There is no automated down-migration. If the target release applied a schema change, keep that
+migration applied and repair forward, or restore the verified backup and then deploy a compatible
+version. Do not roll back code across a migration solely because the release tag is older.
+
 ## Cross-references
 
 - Every secret and variable this pipeline resolves or requires: [operations/configuration.md](configuration.md).

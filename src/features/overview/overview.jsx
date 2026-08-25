@@ -8,6 +8,7 @@ import {
   StatusPill,
   Stepper,
 } from "../../client/design-system.jsx";
+import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
 
 const attentionPresentation = {
   "action-needed": {
@@ -43,15 +44,7 @@ export default function Overview({ overview }) {
         </p>
       </div>
 
-      <section
-        aria-label="Overview statistics"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-          gap: "1rem",
-          marginBottom: "1.75rem",
-        }}
-      >
+      <section aria-label="Overview statistics" className="overview-statistics-grid">
         <StatCard label="Domains monitored" value={overview.monitoredDomains} />
         <StatCard label="Messages observed (30d)" value={formatInteger(overview.messageVolume)} />
         <StatCard
@@ -204,7 +197,7 @@ function ActivityPanel({ items }) {
                     {item.detail}
                   </span>
                 </a>
-                <time dateTime={item.occurredAt}>{formatDate(item.occurredAt)}</time>
+                <Timestamp value={item.occurredAt} />
               </li>
             );
           })}
@@ -285,7 +278,11 @@ function attentionDetail(item) {
       `${item.uncheckedCount} record${item.uncheckedCount === 1 ? "" : "s"} could not be checked`,
     );
   }
-  if (item.stale) counts.push(`Last checked ${formatDate(item.observedAt)}`);
+  if (item.stale) {
+    counts.push(
+      `Last checked ${item.observedAt === null ? "Unavailable" : formatOperatorTimestamp(item.observedAt)}`,
+    );
+  }
   return counts.length === 0 ? "Stored status needs review." : counts.join(" · ");
 }
 
@@ -299,18 +296,6 @@ function formatPercent(value) {
 
 function clampPercent(value) {
   return Math.min(100, Math.max(0, Number(value)));
-}
-
-function formatDate(value) {
-  if (value === null) return "Unavailable";
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf())
-    ? "Unavailable"
-    : `${new Intl.DateTimeFormat("en-GB", {
-        dateStyle: "short",
-        timeStyle: "medium",
-        timeZone: "UTC",
-      }).format(date)} UTC`;
 }
 
 const panelHeadingStyle = {

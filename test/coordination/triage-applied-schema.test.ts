@@ -104,7 +104,7 @@ it("dead-letters a domain-keyed operator upload with missing storage fields", as
   expect(queuedMessage.retry).not.toHaveBeenCalled();
   expect(deadLetters).toEqual([
     expect.objectContaining({
-      failure: expect.objectContaining({ code: "invalid-payload" }),
+      failure: expect.objectContaining({ code: "broken-invariant" }),
     }),
   ]);
   await expect(
@@ -116,7 +116,7 @@ it("dead-letters a domain-keyed operator upload with missing storage fields", as
       .first(),
   ).resolves.toMatchObject({
     policy_domain: "example.invalid",
-    error_code: "invalid-payload",
+    error_code: "broken-invariant",
   });
 });
 

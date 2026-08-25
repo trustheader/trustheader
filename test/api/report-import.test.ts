@@ -420,6 +420,39 @@ describe("archive reprocess API", () => {
       error: { code: "internal-error" },
     });
   });
+
+  it("does not reprocess a report whose raw archive retention expired", async () => {
+    const archive = archiveBucket();
+    const response = await handleReportImportRequest(
+      new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ reportId: 41 }),
+      }),
+      dependencies({
+        archive,
+        reports: {
+          findReportArchiveReference: vi.fn(() =>
+            Promise.resolve({
+              reportId: 41,
+              reportType: "dmarc-aggregate" as const,
+              r2Key: OBJECT_KEY,
+              rawDeletedAt: "2026-08-24T00:00:00.000Z",
+            }),
+          ),
+        },
+      }),
+    );
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "retention-expired" },
+    });
+    expect(archive.get).not.toHaveBeenCalled();
+  });
 });
 
 describe("raw report retrieval and evidence API", () => {
@@ -524,6 +557,24 @@ describe("raw report retrieval and evidence API", () => {
     const response = await handleReportArchiveRequest(retrievalRequest("raw"), dependencies);
 
     expect(response.status).toBe(404);
+    expect(dependencies.archive.get).not.toHaveBeenCalled();
+  });
+
+  it("reports retention expiry without attempting to read a deleted raw object", async () => {
+    const dependencies = archiveDependencies();
+    dependencies.reports.findReportArchiveReference.mockResolvedValueOnce({
+      reportId: 12,
+      reportType: "dmarc-aggregate",
+      r2Key: OBJECT_KEY,
+      rawDeletedAt: "2026-08-24T00:00:00.000Z",
+    });
+
+    const response = await handleReportArchiveRequest(retrievalRequest("raw"), dependencies);
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "retention-expired" },
+    });
     expect(dependencies.archive.get).not.toHaveBeenCalled();
   });
 

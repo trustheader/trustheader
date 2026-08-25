@@ -1,6 +1,6 @@
 import type { AssessmentContext, Check, CheckCategory, Finding } from "../shared/types";
 
-const CHECK_CATEGORIES: readonly CheckCategory[] = [
+export const CHECK_CATEGORIES: readonly CheckCategory[] = [
   "spf",
   "dkim",
   "dmarc",
@@ -8,7 +8,6 @@ const CHECK_CATEGORIES: readonly CheckCategory[] = [
   "dnssec",
   "tls",
   "bimi",
-  "arc",
   "hygiene",
 ];
 

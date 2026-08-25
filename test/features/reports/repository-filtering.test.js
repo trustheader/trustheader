@@ -38,7 +38,8 @@ describe("report browser D1 filtering", () => {
         authenticity_confidence_score INTEGER,
         authenticity_flagged INTEGER,
         authenticity_excluded_by_default INTEGER,
-        authenticity_effective_disposition TEXT
+        authenticity_effective_disposition TEXT,
+        raw_deleted_at TEXT
       );
       CREATE TABLE report_warning (
         tenant_id TEXT NOT NULL,
@@ -107,7 +108,8 @@ describe("source volume D1 classification", () => {
         tenant_id TEXT NOT NULL,
         policy_domain TEXT NOT NULL,
         period_end INTEGER NOT NULL,
-        authenticity_effective_disposition TEXT
+        authenticity_effective_disposition TEXT,
+        raw_deleted_at TEXT
       );
       CREATE TABLE dmarc_row (
         id INTEGER PRIMARY KEY,
@@ -125,8 +127,8 @@ describe("source volume D1 classification", () => {
         provider_key TEXT
       );
       INSERT INTO report VALUES
-        (1, 'tenant-a', 'example.invalid', 200, NULL),
-        (2, 'tenant-a', 'example.invalid', 300, 'exclude');
+        (1, 'tenant-a', 'example.invalid', 200, NULL, NULL),
+        (2, 'tenant-a', 'example.invalid', 300, 'exclude', NULL);
       INSERT INTO dmarc_row VALUES
         (1, 'tenant-a', 1, '192.0.2.30', 6, 'temperror', 'fail'),
         (2, 'tenant-a', 1, '192.0.2.30', 4, 'pass', 'unknown'),
@@ -182,6 +184,7 @@ describe("report evidence migration compatibility", () => {
       "0015_mta_sts_legacy_none.sql",
       "0016_report_identity.sql",
       "0018_report_authenticity_shape.sql",
+      "0034_raw_archive_retention.sql",
     ]) {
       sqlite.exec(migration(name));
     }

@@ -9,6 +9,8 @@ import {
   TlsSurfacePage,
 } from "../../src/client/product-surfaces.jsx";
 import ReportsPage, {
+  CompactReportBrowser,
+  EvidenceAvailabilityNotice,
   epochSecondsLabel,
   loadReportEvidence,
   loadReportSummary,
@@ -37,9 +39,58 @@ const failureReportPrivacy = {
 afterEach(() => vi.useRealTimers());
 
 describe("TrustHeader reports screen", () => {
+  it("renders reports as compact rows with shared caveats and collapsed warning detail", () => {
+    const report = {
+      ...reportForStats("dmarc-aggregate", 12, 1),
+      reporterName: null,
+      warnings: {
+        state: "present",
+        items: [
+          { code: "missing-field", message: "A field was absent.", path: "feedback" },
+          { code: "unknown-value", message: "A value was unknown.", path: null },
+        ],
+      },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(CompactReportBrowser, {
+        filters: { policyDomain: "example.com" },
+        reports: [report, { ...report, id: 2, reporterName: "Example receiver" }],
+        onReprocess: () => {},
+        onReviewEvidence: () => {},
+      }),
+    );
+
+    expect(markup.match(/Analytics Engine is append-only/gu)).toHaveLength(1);
+    expect(markup.match(/Authenticity confidence is an assessment/gu)).toHaveLength(1);
+    expect(markup).toContain("Unknown reporter");
+    expect(markup).not.toContain("Reporter not supplied");
+    expect(markup).toContain("2 parse warnings");
+    expect(markup).toContain("<details");
+    expect(markup).toContain('class="button button-secondary');
+    expect(markup).not.toMatch(/<summary[^>]*>[^<]*A field was absent/gu);
+  });
+
+  it("states unavailable evidence without presenting it as empty", () => {
+    expect(
+      renderToStaticMarkup(
+        createElement(EvidenceAvailabilityNotice, { availability: "retention-expired" }),
+      ),
+    ).toContain("Retention expired for this window");
+    expect(
+      renderToStaticMarkup(
+        createElement(EvidenceAvailabilityNotice, { availability: "never-received" }),
+      ),
+    ).toContain("No reports received for this window");
+    expect(
+      renderToStaticMarkup(
+        createElement(EvidenceAvailabilityNotice, { availability: "available" }),
+      ),
+    ).toBe("");
+  });
+
   it("renders validated report epoch seconds as readable UTC dates", () => {
-    expect(epochSecondsLabel(0)).toBe("1 Jan 1970, 00:00 UTC");
-    expect(epochSecondsLabel(86_400)).toBe("2 Jan 1970, 00:00 UTC");
+    expect(epochSecondsLabel(0)).toBe("01 Jan 1970, 00:00 UTC");
+    expect(epochSecondsLabel(86_400)).toBe("02 Jan 1970, 00:00 UTC");
   });
 
   it("links every tenant-visible domain to the selected reports URL", () => {
@@ -288,7 +339,7 @@ describe("TrustHeader reports screen", () => {
     );
     expect(markup).toContain("Reports shown");
     expect(markup).toContain("Records processed");
-    expect(markup).toContain("Domain-keyed unresolved payloads shown");
+    expect(markup).toContain("Unresolved report items");
     expect(markup).toContain("Rows received before domain-scoped triage recording are excluded");
     expect(markup).toContain("Failure reports shown");
     expect(markup).toContain('role="tablist"');

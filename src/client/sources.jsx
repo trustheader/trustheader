@@ -80,6 +80,29 @@ export async function updateSourceDecision(sourceIp, patch, request = defaultFet
   );
 }
 
+export async function updateSourceEntityDecision(entityKey, decision, request = defaultFetch) {
+  return sourceDecisionRequest(
+    `/api/v1/source-entities/${encodeURIComponent(entityKey)}`,
+    { method: "PATCH", body: JSON.stringify({ decision }) },
+    request,
+    null,
+  );
+}
+
+/** Address-level escape-hatch reads retained for unresolved ranges and drilldown tooling. */
+export async function fetchAddressInventory(request = defaultFetch) {
+  return sourceDecisionRequest("/api/v1/sources", { method: "GET" }, request, null);
+}
+
+export async function fetchAddressOnboardingQueue(request = defaultFetch) {
+  return sourceDecisionRequest(
+    "/api/v1/sources/onboarding",
+    { method: "GET" },
+    request,
+    "onboarding",
+  );
+}
+
 export async function updateSourceDecisions(sourceIps, patch, request = defaultFetch) {
   return sourceDecisionRequest(
     "/api/v1/sources/decisions",

@@ -1,3 +1,5 @@
+import { DOMAIN_SECTION_PATHS } from "./domain-sections.js";
+
 const knownRoutes = new Set([
   "/",
   "/domains",
@@ -11,6 +13,17 @@ const knownRoutes = new Set([
   "/data-export",
   "/rollout",
   "/diagnostics",
+  "/roles",
+  "/audit",
+  "/usage",
+  "/retention",
+  "/incidents",
+  "/registration",
+  "/compliance",
+  "/pending-changes",
+  "/spam-check",
+  "/search",
+  "/not-found",
 ]);
 
 export function resolveAppRoute(pathname) {
@@ -20,9 +33,13 @@ export function resolveAppRoute(pathname) {
   if (/^\/domains\/[^/]+\/exit$/u.test(path)) {
     return "/domains/:domain/exit";
   }
-  if (path.startsWith("/domains/")) return "/domains/:domain";
-  if (path.startsWith("/sources/")) return "/sources/:source";
-  return "/";
+  const domainSection = /^\/domains\/[^/]+\/([^/]+)$/u.exec(path)?.[1];
+  if (domainSection !== undefined && DOMAIN_SECTION_PATHS.has(domainSection)) {
+    return "/domains/:domain/:section";
+  }
+  if (/^\/domains\/[^/]+$/u.test(path)) return "/domains/:domain";
+  if (/^\/sources\/[^/]+$/u.test(path)) return "/sources/:source";
+  return "/not-found";
 }
 
 export function routeLabel(pathname) {

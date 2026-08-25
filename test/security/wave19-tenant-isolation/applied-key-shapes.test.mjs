@@ -9,6 +9,9 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "alert_digest",
   "alert_digest_member",
   "alert_event_channel",
+  "correspondent",
+  "dependency_state",
+  "dkim_key_observation",
   "dkim_selector_provenance",
   "dmarc_aggregate_arrival",
   "dmarc_failure_report",
@@ -21,16 +24,27 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "export_schedule",
   "failure_report_purge_authorization",
   "failure_report_purge_tombstone",
+  "identity_role",
+  "inbound_evidence",
   "ingest_address",
+  "lockdown_state",
   "monitored_domain",
   "mta_sts_policy",
+  "registration_state",
   "report_authenticity_override",
   "report_authenticity_reason",
   "report_authenticity_replay",
   "report_warning",
   "source",
   "source_decision",
+  "source_entity",
+  "source_entity_address",
+  "source_entity_decision",
   "source_label",
+  "spoof_incident",
+  "spoof_incident_evidence",
+  "spoof_incident_timeline",
+  "subdomain_observation",
   "tenant",
 ];
 
@@ -38,6 +52,7 @@ const GLOBAL_INTEGER_PRIMARY_KEYS = [
   "alert_event",
   "alert_rule",
   "assessment_run",
+  "audit_event",
   "coordinator_failure",
   "dmarc_row",
   "ingest_receipt_event",
@@ -93,7 +108,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(45);
+      ).toBe(60);
     } finally {
       closeAndProveTeardown(database);
     }

@@ -1,0 +1,154 @@
+# Inbound mail analysis
+
+Inbound analysis is opt-in, admin-facing visibility into the authentication results and sender-domain
+posture observed in mail received by your organisation. It builds a correspondent inventory from
+header-derived metadata and shows what your receiving infrastructure reported about SPF, DKIM, DMARC
+and related evidence.
+
+It is not a mail filter. It does not inspect message content, inject banners, move or delete mail,
+write to mailboxes, or take a pre-delivery or post-delivery action. It does not prove who controls an
+observed sender domain. A correspondent is a domain seen in inbound flow, not an authenticated
+identity or an ownership claim.
+
+The capability defaults off. Keep `INBOUND_ANALYSIS_ENABLED` false until the installed release:
+
+- exposes a tenant-specific address shaped like
+  `inbound-<token>@<reporting-domain>`;
+- publishes and enforces its per-tenant message, rate and correspondent-cardinality budgets; and
+- can show a controlled test copy as either assessable or explicitly not assessable.
+
+The address token is a routing capability, not sender authentication. Do not publish it. An unknown,
+inactive or ambiguous token is never attributed to a tenant by inference.
+
+## Trust model
+
+The label **evaluated by your receiving infrastructure** means that the platform read an
+authentication result produced by the system that received the original SMTP connection. The
+platform did not replay that connection or independently perform the receiver's SPF, DKIM or DMARC
+evaluation.
+
+`Authentication-Results` is designed to carry results within an administrative trust boundary, and
+the field has no integrity mechanism of its own. RFC 8601 specifically warns that a copy which leaves
+and re-enters that boundary, including a `message/rfc822` attachment, cannot be trusted merely because
+the header is present. Inbound copies reach this platform through anonymous SMTP, so every embedded
+verdict is stored with `unverified-channel` provenance even when it is syntactically valid.
+
+That provenance means:
+
+- the platform can report “the copy says the receiving infrastructure evaluated this result”;
+- it cannot report “TrustHeader independently verified this result”;
+- possession of the token does not make a sender, wrapper or header trustworthy; and
+- ARC can help explain an intermediary's handling, but it never upgrades an anonymous-SMTP verdict.
+  RFC 8617 authenticates a chain of assertions; it explicitly does not assess the trustworthiness of
+  the actors making them.
+
+`provider-api` is reserved for a future authenticated provider API whose transport establishes the
+provenance of the evidence. It is not assigned to SMTP copies.
+
+### When the platform does not score
+
+The platform reports **not assessable**, rather than pass or fail, whenever it cannot establish that
+the displayed verdict describes the original receiving hop. This includes:
+
+- the expected authentication-result headers are absent;
+- a gateway or forwarding hop caused a downstream re-evaluation and the original receiver's result
+  cannot be identified;
+- the tenant's MX and gateway configuration do not match the receiving path represented by the
+  result;
+- the copy shape or provider dialect cannot be parsed within the supported header bounds; or
+- capture is incomplete, ambiguous, or has only an ARC assertion with no usable receiving verdict.
+
+A missing or unassessable result is excluded from scoring. It is never treated as a pass.
+
+## Privacy boundary
+
+The providers described below send a full message copy over SMTP. The application's metadata-only
+boundary begins when its ingest Worker receives that copy:
+
+- the body is discarded before any write;
+- raw inbound copies are never archived in R2;
+- bodies cannot enter the Queue, D1, Analytics Engine, logs, triage or the dead-letter queue;
+- subjects and address local parts are not retained; and
+- only bounded, allowlisted, header-derived dimensions are eligible for storage.
+
+This is stricter than the temporary raw retention used for DMARC failure reports. It does not erase
+the provider-side copy, SMTP transit, or any copy retained by upstream infrastructure. Before
+enabling the route, review your organisation's notice, legal-basis, employee-monitoring, retention
+and access-control obligations. Limit access to the authenticated administration surface.
+
+## Provider setup
+
+Create the tenant's inbound address in TrustHeader before changing provider routing. Start with a
+small administrative test scope, confirm the privacy and not-assessable behaviour, then expand the
+provider rule. Never use a real mailbox address as the destination.
+
+### Microsoft 365 / Exchange Online
+
+Exchange Online journaling sends a journal report to an external SMTP destination. Microsoft states
+that an Exchange Online mailbox cannot be the journaling mailbox and that the original matching
+message is included unaltered as an attachment to the journal report.
+
+1. Copy the tenant-specific inbound address from TrustHeader.
+2. In the Microsoft Purview compliance portal, open **Solutions → Data lifecycle management →
+   Exchange (legacy) → Journal rules**, then create a rule.
+3. Set **Send journal reports to** to the tenant-specific inbound address.
+4. Select the intended recipients. For authentication analysis that includes self-spoofed messages,
+   use the **Global** message scope. Exchange classifies a message whose SMTP `MAIL FROM` uses an
+   accepted domain as internal even when it arrived anonymously, so an External-only rule can miss
+   that case.
+5. Enable the rule only after reviewing the full-copy privacy impact and your alternate-journal
+   failure handling. The ingest pipeline classifies and drops outbound copies produced by the Global
+   scope; that downstream filtering does not reduce what Exchange sends across the SMTP channel.
+6. Send a controlled inbound test and confirm that the application reports receipt. Do not infer
+   header survival from successful journal delivery: Microsoft does not document whether the
+   receiving `Authentication-Results` header survives in the journalled copy.
+
+Monitor journal non-delivery reports. Microsoft documents retries for an unavailable journaling
+mailbox, but a successful provider rule does not guarantee complete evidence in this application.
+
+### Google Workspace / Gmail
+
+Use Gmail dual delivery with Gmail as the primary server and the TrustHeader route as the secondary
+destination:
+
+1. Add the reporting route as a non-Gmail host in the Admin console's **Add Route** setting. Route
+   copies to the tenant-specific inbound address, not to a person's mailbox.
+2. Open **Apps → Google Workspace → Gmail → Routing** and add a routing rule for the smallest test
+   organisational unit or group.
+3. Select **Inbound messages** only. Under **Modify message → Also deliver to**, add the secondary
+   recipient, choose **Advanced**, enable **Change route**, and select the route created in step 1.
+4. Save the recipient and routing rule. Google notes that changes can take up to 24 hours.
+5. Send a controlled message from outside the organisation and confirm receipt. Do not treat a
+   delivered copy as proof that its authentication headers survived: Google does not document that
+   property, and the commonly observed `mx.google.com` authentication service identifier still
+   requires an operator-controlled capture before it can be relied upon.
+
+Do not select internal outbound messages for this capability. It is intended to describe received
+mail, and duplicating outbound traffic expands the privacy surface without making inbound verdicts
+more reliable.
+
+## Published bounds
+
+| Boundary | Published behaviour | Operator consequence |
+| --- | --- | --- |
+| Enablement | Off by default; tenant opt-in through `INBOUND_ANALYSIS_ENABLED` | No inbound copy is admitted until explicitly enabled. |
+| SMTP message size | 25 MiB maximum at Cloudflare Email Routing | Larger messages are rejected before the Worker can analyse them. This upstream ceiling is not an application quota. |
+| Raw inbound body retention | 0 bytes, no retention period | Bodies are discarded before any Queue, archive, database, analytics, log or failure-path write. |
+| Stored identity detail | Sender domains and bounded header-derived dimensions only | Subjects, message bodies and address local parts are not retained. |
+| Tenant attribution | Exact active token match | Unknown, inactive and ambiguous tokens are not guessed or assigned. |
+| Verdict provenance | Anonymous SMTP is always `unverified-channel` | Syntax validity does not become independent verification. |
+| Scoring denominator | Assessable evidence only | Missing and skipped evidence is excluded; it cannot inflate the score. |
+| Per-tenant volume, rate and cardinality | No supported value is published until the ingest implementation enforces one | Keep the feature disabled on a release that does not display these enforced values. Do not estimate capacity from the 25 MiB transport ceiling. |
+
+The 25 MiB limit is the current Email Routing inbound-message ceiling, not a promise that every
+message below it will produce evidence. Provider routing, SMTP delivery, hostile-input rejection,
+header budgets and quota enforcement can all prevent a copy from becoming assessable.
+
+## Primary references
+
+- [Microsoft: Journaling in Exchange Online](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/journaling)
+- [Microsoft: Manage journaling in Exchange Online](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/manage-journaling)
+- [Google Workspace: Deliver email to multiple inboxes with dual delivery](https://knowledge.workspace.google.com/admin/gmail/advanced/deliver-email-to-multiple-inboxes-with-dual-delivery)
+- [RFC 8601: Message Header Field for Indicating Message Authentication Status](https://www.rfc-editor.org/rfc/rfc8601)
+- [RFC 8617: The Authenticated Received Chain (ARC) Protocol](https://www.rfc-editor.org/rfc/rfc8617)
+- [Cloudflare Email Routing limits](https://developers.cloudflare.com/email-routing/limits/)

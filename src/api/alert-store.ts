@@ -74,9 +74,9 @@ export function createAlertChannelTestAttemptStore(database: AlertStoreDatabase)
           sql: `
             INSERT INTO alert_delivery_attempt (
               tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail
+              attempt_number, at, outcome, status_code, detail, idempotency_key
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             WHERE EXISTS (
               SELECT 1
               FROM alert_channel
@@ -84,7 +84,7 @@ export function createAlertChannelTestAttemptStore(database: AlertStoreDatabase)
             )
             RETURNING
               tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail
+              attempt_number, at, outcome, status_code, detail, idempotency_key
           `,
           params: [
             tenant,
@@ -97,6 +97,7 @@ export function createAlertChannelTestAttemptStore(database: AlertStoreDatabase)
             attempt.outcome,
             attempt.statusCode,
             attempt.detail,
+            attempt.idempotencyKey ?? null,
             tenant,
             attempt.channelId,
           ],
@@ -382,7 +383,7 @@ export function createAlertApiStore(
           SELECT
             tenant_id, digest_id, channel_id, period_start, period_end, state
           FROM alert_digest
-          WHERE tenant_id = ?
+          WHERE tenant_id = ? AND state != 'open'
           ORDER BY period_end DESC, digest_id DESC
           LIMIT ?
         `,
@@ -405,7 +406,7 @@ export function createAlertApiStore(
         sql: `
           SELECT
             tenant_id, attempt_id, event_id, digest_id, channel_id,
-            attempt_number, at, outcome, status_code, detail
+            attempt_number, at, outcome, status_code, detail, idempotency_key
           FROM alert_delivery_attempt
           WHERE tenant_id = ? AND digest_id IN (${placeholders})
           ORDER BY at, attempt_number, attempt_id
@@ -616,6 +617,7 @@ function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDe
     !isAttemptOutcome(row.outcome) ||
     !nullableStatusCode(row.status_code) ||
     !nullableString(row.detail) ||
+    !nullableString(row.idempotency_key) ||
     (row.event_id !== null && row.digest_id !== null)
   ) {
     throw new Error("alert delivery attempt query returned an invalid row");
@@ -625,6 +627,7 @@ function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDe
     eventId: row.event_id,
     digestId: row.digest_id,
     channelId: row.channel_id,
+    ...(row.idempotency_key === null ? {} : { idempotencyKey: row.idempotency_key }),
     attemptNumber: row.attempt_number,
     at: row.at,
     outcome: row.outcome,

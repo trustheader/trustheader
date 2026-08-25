@@ -1,27 +1,27 @@
-import {
-  archiveRaw,
-  createArchiveKeyGenerator,
-  decodeArchiveMetadata,
-  type ArchiveBucket,
-  type ArchiveKeyInput,
-  type ArchiveRawInput,
-  type ArchivedRaw,
-  type FixedLengthStreamFactory,
-} from "../storage/archive";
-import { disambiguateReport } from "../ingest/decode";
-import { reportAddressFor } from "../domains/records";
-import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainStore } from "../data/domains";
+import { reportAddressFor } from "../domains/records";
 import type {
   ReportEvidenceRepository,
   ReportsFeatureRepository,
 } from "../features/reports/models";
+import type { IngestMode } from "../ingest/addressing";
+import { disambiguateReport } from "../ingest/decode";
 import {
-  authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
 import type { IngestMessage, ReportType } from "../shared/types";
+import {
+  type ArchiveBucket,
+  type ArchivedRaw,
+  type ArchiveKeyInput,
+  type ArchiveRawInput,
+  archiveRaw,
+  createArchiveKeyGenerator,
+  decodeArchiveMetadata,
+  type FixedLengthStreamFactory,
+} from "../storage/archive";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
@@ -113,6 +113,7 @@ async function rawReport(
     return internalError();
   }
   if (reference === null) return reportResourceNotFound();
+  if (reference.rawDeletedAt != null) return reportRetentionExpired();
   let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;
   try {
     archived = await dependencies.archive.get(reference.r2Key);
@@ -152,6 +153,10 @@ function pathReportId(value: string | undefined): number | null {
 
 function reportResourceNotFound(): Response {
   return apiError(404, "resource-not-found", "Report archive not found");
+}
+
+function reportRetentionExpired(): Response {
+  return apiError(410, "retention-expired", "Retention expired for this window");
 }
 
 export async function handleReportImportRequest(
@@ -312,6 +317,7 @@ async function reprocessReport(
     return internalError();
   }
   if (reference === null) return reportResourceNotFound();
+  if (reference.rawDeletedAt != null) return reportRetentionExpired();
   const match = archiveKeyPattern.exec(reference.r2Key);
   if (match === null || match[1] !== reference.reportType) return internalError();
   let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;

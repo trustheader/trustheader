@@ -26,6 +26,9 @@ describe("authenticated application shell", () => {
     expect(resolveAppRoute("/data-export")).toBe("/data-export");
     expect(resolveAppRoute("/rollout")).toBe("/rollout");
     expect(resolveAppRoute("/diagnostics")).toBe("/diagnostics");
+    expect(resolveAppRoute("/a-bookmark-with-a-typo")).toBe("/not-found");
+    expect(resolveAppRoute("/domains/example.invalid/unknown-section")).toBe("/not-found");
+    expect(resolveAppRoute("/sources/192.0.2.1/unknown-section")).toBe("/not-found");
   });
 
   it("mounts every read surface behind the authenticated SPA shell", () => {
@@ -85,13 +88,13 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("Platform");
   });
 
-  it("does not present an unavailable global search control", () => {
+  it("presents a functional keyboard-reachable global search link", () => {
     const markup = renderToStaticMarkup(createElement(AppShell, { pathname: "/" }));
 
-    expect(markup).not.toContain('class="search-trigger"');
-    expect(markup).not.toContain("Search is not available yet");
-    expect(markup).not.toContain("Search…");
-    expect(markup).not.toContain("⌘K");
+    expect(markup).toContain('class="search-trigger"');
+    expect(markup).toContain('href="/search"');
+    expect(markup).toContain('aria-label="Search"');
+    expect(markup).not.toContain('aria-disabled="true"');
   });
 
   it("wraps keyboard focus within the narrow navigation drawer", () => {

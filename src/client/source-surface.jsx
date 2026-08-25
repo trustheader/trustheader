@@ -1,162 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { resolveSenderOnboarding } from "../features/sources/onboarding";
 import SourceDrilldown from "../features/sources/source-drilldown.jsx";
-import SourceInventory from "../features/sources/source-inventory.jsx";
+import { NamedSourceInventory } from "../features/sources/source-inventory.jsx";
+import { platformRemediationForEntity } from "../reference-data/platform-remediation.ts";
 import { Button, EmptyState, Panel, StatusPill } from "./design-system.jsx";
+import { formatOperatorTimestamp } from "./presentation.jsx";
 import {
-  SourceClassificationGuidance,
   SourceInventoryRegion,
-  updateSenderOnboarding,
   updateSourceDecision,
-  updateSourceDecisions,
+  updateSourceEntityDecision,
 } from "./sources.jsx";
-import { safeDecode, SurfaceError, SurfaceState, useSurface } from "./surface-shared.jsx";
+import { SurfaceError, SurfaceState, safeDecode, useSurface } from "./surface-shared.jsx";
 
 export function SourceInventoryPage() {
-  const state = useSurface("/api/v1/sources");
-  const onboardingState = useSurface("/api/v1/sources/onboarding");
-  const [selectedAsn, setSelectedAsn] = useState("all");
-  const [selectedSourceIp, setSelectedSourceIp] = useState(null);
-  const [selectedSourceIps, setSelectedSourceIps] = useState([]);
-  const [bulkState, setBulkState] = useState({
-    busy: false,
-    outcome: null,
-    message: null,
-  });
-  const [onboardingOverrides, setOnboardingOverrides] = useState(null);
-  const [onboardingBusy, setOnboardingBusy] = useState(null);
-  const bulkBusyRef = useRef(false);
-  const onboardingBusyRef = useRef(false);
-  const sourceDetailRef = useRef(null);
-  const onboardingEntries =
-    onboardingOverrides ??
-    (onboardingState.status === "ready" ? onboardingState.data.onboarding : []);
-  const updateSelection = useCallback((sourceIp, selected) => {
-    setSelectedSourceIps((current) =>
-      selected
-        ? [...new Set([...current, sourceIp])]
-        : current.filter((candidate) => candidate !== sourceIp),
-    );
-  }, []);
-  const applyBulkDecision = useCallback(async (sourceIps, decision) => {
-    if (bulkBusyRef.current) return;
-    bulkBusyRef.current = true;
-    setBulkState({ busy: true, outcome: null, message: null });
-    try {
-      const outcome = await updateSourceDecisions(sourceIps, { decision });
-      setSelectedSourceIps([]);
-      setBulkState({
-        busy: false,
-        outcome: outcome.rejected.length === 0 ? "success" : "failure",
-        message: `${outcome.applied.length} applied; ${outcome.rejected.length} rejected.`,
-      });
-    } catch (error) {
-      setBulkState({
-        busy: false,
-        outcome: "failure",
-        message:
-          error instanceof Error ? error.message : "The source decisions could not be stored.",
-      });
-    } finally {
-      bulkBusyRef.current = false;
-    }
-  }, []);
-  const openSourceInPage = useCallback((event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const anchor = event.target?.closest?.('a[href^="/sources/"]');
-    const href = anchor?.getAttribute("href");
-    if (href === null || href === undefined) return;
-    const sourceIp = safeDecode(href.slice("/sources/".length));
-    if (sourceIp === null || sourceIp === "") return;
-    event.preventDefault();
-    setSelectedSourceIp(sourceIp);
-  }, []);
-  useEffect(() => {
-    if (selectedSourceIp !== null) {
-      sourceDetailRef.current?.focus();
-      sourceDetailRef.current?.scrollIntoView({ block: "start" });
-    }
-  }, [selectedSourceIp]);
+  const state = useSurface("/api/v1/source-entities");
+  const [override, setOverride] = useState(null);
+  const [busyKey, setBusyKey] = useState(null);
+  const [feedback, setFeedback] = useState({ outcome: null, message: null });
   if (state.status !== "ready") return <SurfaceState state={state} />;
-  const resolveOnboarding = async (entry, resolution) => {
-    if (onboardingBusyRef.current) return;
-    onboardingBusyRef.current = true;
-    setOnboardingBusy(entry.sourceIp);
-    setBulkState({ busy: false, outcome: null, message: null });
+  const entities = override ?? state.data.entities;
+  const applyDecision = async (entityKey, decision) => {
+    if (busyKey !== null) return;
+    setBusyKey(entityKey);
     try {
-      await updateSenderOnboarding(entry.sourceIp, resolution);
-      setOnboardingOverrides((current) =>
-        (current ?? onboardingEntries).map((candidate) =>
-          candidate.sourceIp === entry.sourceIp
-            ? {
-                ...resolveSenderOnboarding(candidate, resolution),
-                stateChangedAt: new Date().toISOString(),
-              }
-            : candidate,
-        ),
+      await updateSourceEntityDecision(entityKey, decision);
+      setOverride(
+        entities.map((entity) => (entity.key === entityKey ? { ...entity, decision } : entity)),
       );
-      setBulkState({
-        busy: false,
-        outcome: "success",
-        message: `Onboarding state updated for ${entry.sourceIp}.`,
-      });
+      setFeedback({ outcome: "success", message: "Source decision stored." });
     } catch (error) {
-      setBulkState({
-        busy: false,
+      setFeedback({
         outcome: "failure",
         message:
-          error instanceof Error ? error.message : "The onboarding resolution could not be stored.",
+          error instanceof Error ? error.message : "The source decision could not be stored.",
       });
     } finally {
-      onboardingBusyRef.current = false;
-      setOnboardingBusy(null);
+      setBusyKey(null);
     }
   };
   return (
-    <div data-screen="sources" onClick={openSourceInPage}>
-      <SourceMutationFeedback outcome={bulkState.outcome} message={bulkState.message} />
+    <div data-screen="sources" data-source-model="named-entities">
+      <SourceMutationFeedback outcome={feedback.outcome} message={feedback.message} />
       <SourceInventoryRegion>
-        <SourceInventory
-          sources={state.data.sources}
-          truncated={state.data.truncated}
-          selectedAsn={selectedAsn}
-          onAsnChange={setSelectedAsn}
-          selectedSourceIps={selectedSourceIps}
-          onSelectionChange={updateSelection}
-          onBulkDecision={selectedSourceIps.length === 0 ? undefined : applyBulkDecision}
-          busy={bulkState.busy}
-        />
+        <NamedSourceInventory entities={entities} busyKey={busyKey} onDecision={applyDecision} />
       </SourceInventoryRegion>
-      <SourceClassificationGuidance />
-      {onboardingState.status === "ready" ? (
-        <SenderOnboardingQueue
-          entries={onboardingEntries}
-          busy={onboardingBusy !== null}
-          onResolve={resolveOnboarding}
-        />
-      ) : (
-        <section aria-labelledby="sender-onboarding-heading">
-          <div className="page-section-heading">
-            <h2 id="sender-onboarding-heading">Sender onboarding</h2>
-          </div>
-          <SurfaceState state={onboardingState} />
-        </section>
-      )}
-      {state.data.sources.length === 0 ? null : selectedSourceIp === null ? (
-        <Panel className="source-selection-prompt">
-          <p className="eyebrow">Source drilldown</p>
-          <h2>Select a source above</h2>
-          <p>
-            Open an observed address to inspect its enrichment, operator decision, and retained
-            authentication history.
-          </p>
-        </Panel>
-      ) : (
-        <div id="source-drilldown" ref={sourceDetailRef} tabIndex={-1}>
-          <SourceDrilldownSurface sourceIp={selectedSourceIp} embedded />
-        </div>
-      )}
     </div>
   );
 }
@@ -308,14 +195,7 @@ function onboardingLabel(state) {
 }
 
 function formatUtc(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf())
-    ? "Unknown"
-    : new Intl.DateTimeFormat("en-GB", {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: "UTC",
-      }).format(date);
+  return formatOperatorTimestamp(value);
 }
 
 export function SourceDrilldownPage({ pathname }) {
@@ -330,6 +210,7 @@ export function SourceDrilldownPage({ pathname }) {
 function SourceDrilldownSurface({ sourceIp, embedded = false }) {
   const path = sourceIp === "" ? null : `/api/v1/sources/${encodeURIComponent(sourceIp)}`;
   const state = useSurface(path);
+  const sourceEntities = useSurface(path === null ? null : "/api/v1/source-entities");
   const observations = useSourceObservations(sourceIp);
   const [decisionState, setDecisionState] = useState({
     decision: null,
@@ -368,6 +249,10 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
   if (state.status !== "ready") return <SurfaceState state={state} />;
   const history =
     observations.status === "ready" ? observations.items : state.data.source.data.history;
+  const sourceEntity =
+    sourceEntities.status === "ready"
+      ? sourceEntityForIp(sourceEntities.data.entities, sourceIp)
+      : null;
   return (
     <div data-screen={embedded ? undefined : "sources"} data-embedded-source={String(embedded)}>
       {embedded ? null : (
@@ -380,6 +265,16 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
           {decisionState.error}
         </p>
       )}
+      <ForwardedMailExplanation
+        forwarding={state.data.source.forwarding}
+        entity={sourceEntity}
+        entityEvidenceAvailable={sourceEntities.status === "ready"}
+      />
+      <PlatformRemediationPanel
+        entity={sourceEntity}
+        entityEvidenceAvailable={sourceEntities.status === "ready"}
+        hasRetainedFailure={hasRetainedDmarcFailure(history)}
+      />
       <SourceDrilldown
         data={{ ...state.data.source.data, history }}
         forwarding={state.data.source.forwarding}
@@ -507,4 +402,248 @@ async function fetchObservationPage(sourceIp, cursor, signal) {
 export function appendUniqueObservations(current, next) {
   const seen = new Set(current.map((item) => item.rowId));
   return [...current, ...next.filter((item) => !seen.has(item.rowId))];
+}
+
+export function sourceEntityForIp(entities, sourceIp) {
+  return (
+    entities.find((entity) => entity.addresses.some((address) => address.ip === sourceIp)) ?? null
+  );
+}
+
+export function hasRetainedDmarcFailure(history) {
+  return history.some(
+    (point) =>
+      String(point.dkimEvaluated).toLowerCase() !== "pass" &&
+      String(point.spfEvaluated).toLowerCase() !== "pass",
+  );
+}
+
+export function PlatformRemediationPanel({
+  entity,
+  entityEvidenceAvailable = true,
+  hasRetainedFailure = false,
+}) {
+  const entityShowsFailure =
+    typeof entity?.compliancePercent === "number" && entity.compliancePercent < 100;
+  if (!hasRetainedFailure && !entityShowsFailure) return null;
+  const resolution = platformRemediationForEntity(entity, entityEvidenceAvailable);
+  if (resolution.kind !== "known") {
+    return (
+      <Panel
+        id="platform-remediation"
+        aria-labelledby="platform-remediation-heading"
+        data-platform-remediation-key={resolution.kind}
+      >
+        <p className="eyebrow">Source remediation</p>
+        <h2 id="platform-remediation-heading">Identify the sender before changing DNS</h2>
+        <p>{resolution.reason}</p>
+        <ol>
+          <li>
+            Confirm the sending service from an expected message or an operator-owned account.
+          </li>
+          <li>Use that service's current domain-authentication instructions.</li>
+          <li>Do not add an SPF include based on PTR or network ownership alone.</li>
+          <li>Verify the change with a new message and new aggregate-report evidence.</li>
+        </ol>
+      </Panel>
+    );
+  }
+  return (
+    <Panel
+      id="platform-remediation"
+      aria-labelledby="platform-remediation-heading"
+      data-platform-remediation-key={resolution.platformKey}
+    >
+      <p className="eyebrow">Source remediation</p>
+      <h2 id="platform-remediation-heading">Authenticate {resolution.name}</h2>
+      <h3>SPF authorization</h3>
+      <p>{resolution.spf.summary}</p>
+      <ol>
+        {resolution.spf.steps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      <h3>DKIM signing</h3>
+      <p>{resolution.dkim.summary}</p>
+      <ol>
+        {resolution.dkim.steps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      <h3>What alignment this can achieve</h3>
+      <p>{resolution.alignment}</p>
+      <details>
+        <summary>Official sources, verified 25 Aug 2026</summary>
+        <ul>
+          {resolution.sources.map((source) => (
+            <li key={source.url}>
+              <a className="inline-link" href={source.url}>
+                {source.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </Panel>
+  );
+}
+
+export function forwardedMailPresentation(forwarding, entity, entityEvidenceAvailable = true) {
+  const forwardedMessages = nonnegativeCount(forwarding?.likelyForwardedMessages);
+  const unauthorisedMessages = nonnegativeCount(forwarding?.likelyUnauthorisedMessages);
+  const entityDecision = entity?.decision ?? "uncategorized";
+  const entityMarksForwarder =
+    entityDecision === "forwarder" || entity?.proposedDecision === "forwarder";
+  const entityMarksUnauthorised =
+    entityDecision === "unauthorized" || entityDecision === "suspicious";
+  const forwardedPattern = forwarding?.label === "likely-forwarded";
+  const bothFailedPattern = forwarding?.label === "likely-unauthorised";
+  const evidence = [...(forwarding?.signals ?? [])];
+
+  if (forwardedMessages > 0) {
+    evidence.unshift(
+      `${formatCount(forwardedMessages)} messages passed aligned DKIM while aligned SPF failed.`,
+    );
+  }
+  if (unauthorisedMessages > 0) {
+    evidence.unshift(
+      `For ${formatCount(unauthorisedMessages)} messages, both aligned DKIM and aligned SPF failed.`,
+    );
+  }
+  if (!entityEvidenceAvailable) {
+    evidence.push(
+      "Source-entity evidence is unavailable, so this explanation uses authentication evidence only.",
+    );
+  } else if (entity === null) {
+    evidence.push("No matching source-entity attribution or operator decision is recorded.");
+  } else {
+    evidence.push(entityEvidence(entity));
+  }
+
+  if (entityMarksUnauthorised && bothFailedPattern) {
+    return {
+      kind: "spoofing-evidence",
+      heading: "Treat this as spoofing evidence, not benign forwarding",
+      summary:
+        "Both aligned SPF and aligned DKIM failed, so no surviving aligned identity explains the traffic as benign forwarding.",
+      evidence,
+      action:
+        "Investigate whether this source was expected and preserve a representative message if available. Do not whitelist it as a forwarder. Aggregate reports support this treatment but do not prove sender intent.",
+    };
+  }
+
+  if (entityMarksForwarder && bothFailedPattern) {
+    return {
+      kind: "signature-breaking-intermediary",
+      heading: "A forwarding intermediary may be breaking DKIM",
+      summary:
+        "SPF commonly fails after forwarding, but DKIM also failed here. A forwarder that rewrites signed headers or the signed body can break the signature that would otherwise preserve DMARC alignment.",
+      evidence,
+      action:
+        "Confirm that this intermediary is expected, then configure it to preserve the original signature or apply a new aligned DKIM signature. Do not add it to the original sender's SPF merely to hide the forwarded SPF failure.",
+    };
+  }
+
+  if (forwardedPattern) {
+    return {
+      kind: "benign-forwarding",
+      heading: "Benign forwarding is likely",
+      summary:
+        "SPF checks the forwarding server against the original envelope sender, so that server is usually not authorised by the original sender's SPF record. DMARC alignment survived because an aligned DKIM signature still passed after the forwarding hop.",
+      evidence,
+      action:
+        "If this is an expected intermediary, no SPF change is needed. Monitor whether aligned DKIM continues to survive. Do not add the forwarder to the original sender's SPF solely to make forwarded mail pass SPF.",
+    };
+  }
+
+  return {
+    kind: "unresolved",
+    heading: "The failure pattern is not classified yet",
+    summary:
+      "SPF failure can be caused by forwarding, while simultaneous SPF and DKIM failure can also be caused by signature rewriting, misconfiguration, or spoofing. The retained evidence does not distinguish them safely.",
+    evidence,
+    action:
+      "Do not classify this as forwarding or spoofing yet. Check whether the source is expected and look for a repeated DKIM-pass/SPF-fail pattern or a corroborating operator decision.",
+  };
+}
+
+export function ForwardedMailExplanation({
+  forwarding,
+  entity,
+  entityEvidenceAvailable = true,
+  idPrefix = "forwarded-mail",
+}) {
+  const presentation = forwardedMailPresentation(forwarding, entity, entityEvidenceAvailable);
+  const headingId = `${idPrefix}-heading`;
+  return (
+    <Panel
+      aria-labelledby={headingId}
+      data-forwarded-mail-explanation=""
+      data-forwarded-mail-kind={presentation.kind}
+    >
+      <p className="eyebrow">Forwarded-mail triage</p>
+      <h2 id={headingId}>{presentation.heading}</h2>
+      <h3>Why SPF fails after forwarding</h3>
+      <p>{presentation.summary}</p>
+      <h3>Evidence behind this classification</h3>
+      <ul>
+        {presentation.evidence.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+      <h3>What to do</h3>
+      <p>{presentation.action}</p>
+      <ForwardedMailDecisionGuide />
+    </Panel>
+  );
+}
+
+function ForwardedMailDecisionGuide() {
+  return (
+    <details>
+      <summary>How the three cases differ</summary>
+      <dl className="boundary-list" aria-label="Forwarded mail decision guide">
+        <div>
+          <dt>Benign forwarding</dt>
+          <dd>Aligned SPF fails at the new sending server, while aligned DKIM still passes.</dd>
+        </div>
+        <div>
+          <dt>Signature-breaking intermediary</dt>
+          <dd>
+            The source is known or proposed as a forwarder, but both aligned SPF and aligned DKIM
+            fail after the intermediary handled the message.
+          </dd>
+        </div>
+        <div>
+          <dt>Spoofing evidence</dt>
+          <dd>
+            Both mechanisms fail and an operator decision identifies the source entity as
+            unauthorised or suspicious. Aggregate evidence still does not prove intent.
+          </dd>
+        </div>
+      </dl>
+    </details>
+  );
+}
+
+function entityEvidence(entity) {
+  const strength = entity.weak ? "weak attribution" : `${entity.attribution} attribution`;
+  if (entity.decision === "unauthorized" || entity.decision === "suspicious") {
+    return `Source-entity evidence: the operator classified this source entity as ${entity.decision}; ${strength}.`;
+  }
+  if (entity.decision === "forwarder") {
+    return `Source-entity evidence: the operator classified this source entity as a forwarder; ${strength}.`;
+  }
+  if (entity.proposedDecision === "forwarder") {
+    return `Source-entity evidence proposes a forwarder classification; ${strength}.`;
+  }
+  return `Source-entity evidence is ${entity.decision}; ${strength}.`;
+}
+
+function nonnegativeCount(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+function formatCount(value) {
+  return Number(value).toLocaleString("en-GB");
 }

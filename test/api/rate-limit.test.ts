@@ -55,4 +55,24 @@ describe("enforceAuthenticatedApiRateLimit", () => {
 
     expect(response?.status).toBe(500);
   });
+
+  it("retries an ambiguous RPC once with the same admission key", async () => {
+    const admissionKeys: string[] = [];
+    const admit = vi.fn((admissionKey?: string) => {
+      admissionKeys.push(admissionKey ?? "");
+      return admissionKeys.length === 1
+        ? Promise.reject(new Error("RPC response canceled"))
+        : Promise.resolve({ admitted: true, retryAfterSeconds: 0 });
+    });
+
+    const response = await enforceAuthenticatedApiRateLimit(
+      { sub: "human-1" },
+      { getByName: () => ({ admit }) },
+    );
+
+    expect(response).toBeNull();
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(admissionKeys[0]).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(admissionKeys[1]).toBe(admissionKeys[0]);
+  });
 });

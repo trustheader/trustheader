@@ -9,7 +9,9 @@ import {
   DelegationExitLink,
   DomainChangePreviewPanel,
   DomainDetail,
+  DomainHealthChip,
   DomainHealthIndicator,
+  DomainList,
   default as DomainManagement,
   DomainRecommendation,
   delegationExitHref,
@@ -20,6 +22,7 @@ import {
   MtastsPreview,
   needsManualVerification,
 } from "../../src/client/domain-management.jsx";
+import { DOMAIN_SECTIONS } from "../../src/client/domain-sections.js";
 
 describe("ingest mode disclosure", () => {
   it("shows side-by-side address patterns, mail destinations, and the inbound-mail consequence", () => {
@@ -79,30 +82,81 @@ describe("domain surface links", () => {
 });
 
 describe("domain management handoff structure", () => {
-  it("renders the monitored-domains heading, refresh action, and two-column setup", () => {
+  it("renders the domain list as the primary view without the add form", () => {
     const markup = renderToStaticMarkup(createElement(DomainManagement));
 
     expect(markup).toContain("<h1>Monitored domains</h1>");
-    expect(markup).toContain("Add a domain, publish the records it needs, then verify what");
     expect(markup).toContain('aria-label="Refresh monitored domains"');
     expect(markup).toContain(">Refresh</button>");
-    expect(markup).toContain('class="setup-grid domain-setup-grid"');
-    expect(markup).toContain('class="panel panel-default domain-add-panel"');
     expect(markup).toContain('class="panel panel-flush domain-list-panel"');
+    expect(markup).toContain('href="/domains/new"');
+    expect(markup).not.toContain('class="panel panel-default domain-add-panel"');
+    expect(markup).not.toContain('class="domain-detail-panel"');
     expect(markup).toContain('data-usability-marker="domain-health-fields-v1"');
-    expect(markup).toContain('aria-expanded="false"');
-    expect(markup).toContain('aria-controls="ingest-mode-explanation"');
   });
 
-  it("renders radio-style ingest cards without changing their contract values", () => {
-    const markup = renderToStaticMarkup(createElement(DomainManagement));
+  it("renders the add form on demand without the domain list", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainManagement, { pathname: "/domains/new" }),
+    );
 
+    expect(markup).toContain("<h1>Add a domain</h1>");
+    expect(markup).toContain('class="panel panel-default domain-add-panel"');
+    expect(markup).not.toContain('class="panel panel-flush domain-list-panel"');
     expect(markup).toContain('class="choice ingest-mode-card ingest-mode-card-selected"');
     expect(markup).toContain('class="choice ingest-mode-card"');
     expect(markup).toContain('value="central"');
     expect(markup).toContain('value="per-zone"');
     expect(markup).toContain("Central routing");
     expect(markup).toContain("Per-domain routing");
+  });
+
+  it("keeps detail as a separate loading view", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainManagement, { pathname: "/domains/example.invalid" }),
+    );
+
+    expect(markup).toContain("Loading domain…");
+    expect(markup).not.toContain('class="panel panel-default domain-add-panel"');
+    expect(markup).not.toContain('class="panel panel-flush domain-list-panel"');
+  });
+});
+
+describe("compact domain list", () => {
+  it("leads with a health chip and expands verbose health bookkeeping", () => {
+    const domain = {
+      domain: "example.invalid",
+      ingestMode: "central",
+      isActive: true,
+      health: {
+        status: "incomplete",
+        observedAt: "2026-08-20T00:00:00.000Z",
+        isStale: false,
+        staleAfterHours: 36,
+        actionNeededCount: 2,
+        uncheckedCount: 1,
+      },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(DomainList, {
+        domains: [domain],
+        busy: false,
+        onVerify: () => {},
+      }),
+    );
+
+    expect(markup).toContain('data-domain-health-chip="action-needed"');
+    expect(markup).toContain("Records need action");
+    expect(markup).toContain("<details");
+    expect(markup).toContain("Health details");
+    expect(markup).toContain("2 records need action");
+    expect(markup).toContain('href="/domains/example.invalid"');
+  });
+
+  it("renders a standalone health chip", () => {
+    const markup = renderToStaticMarkup(createElement(DomainHealthChip, { health: null }));
+    expect(markup).toContain('data-domain-health-chip="unchecked"');
+    expect(markup).toContain("Not yet checked");
   });
 });
 
@@ -392,6 +446,70 @@ describe("domain records verification route", () => {
     expect(markup).toContain('aria-label="Force DNS check for customer.example.invalid"');
     expect(markup).toContain('id="domain-records-help"');
     expect(markup).toContain("A record that could not be checked is unknown, not missing.");
+    expect(markup).toContain('aria-label="Domain sections"');
+    expect(markup).toContain('aria-current="page"');
+    let previousIndex = markup.indexOf("Records");
+    for (const section of DOMAIN_SECTIONS) {
+      const index = markup.indexOf(section.label);
+      expect(index).toBeGreaterThan(previousIndex);
+      expect(markup).toContain(`href="/domains/customer.example.invalid/${section.path}"`);
+      previousIndex = index;
+    }
+  });
+
+  it("does not show consolidate guidance beside a published DMARC record", () => {
+    const detail = {
+      domain: "customer.example.invalid",
+      reportAddress: "reports@example.invalid",
+      ingestMode: "central",
+      isActive: true,
+      intentionallyNonSending: null,
+      health: null,
+      observedMessageCount: 1,
+      requiredRecords: [
+        {
+          kind: "dmarc-policy",
+          name: "_dmarc.customer.example.invalid",
+          type: "TXT",
+          value: "v=DMARC1; p=none",
+          publishedBy: "customer",
+          rationale: "Receive aggregate reports.",
+        },
+      ],
+      recommendation: null,
+      removal: { summary: "Reports and assessments are retained." },
+    };
+    const verification = {
+      status: "verified",
+      checkedAt: "2026-08-24T00:00:00.000Z",
+      records: [
+        {
+          name: "_dmarc.customer.example.invalid",
+          status: "published",
+          suggestedValue: null,
+          observed: ["v=DMARC1; p=none"],
+        },
+      ],
+      missingRecords: [],
+    };
+    const markup = renderToStaticMarkup(
+      createElement(DomainDetail, {
+        detail,
+        verification,
+        busy: false,
+        onVerify: () => {},
+        onRemove: () => {},
+        editDraft: { ...detail, preview: null, acknowledged: false },
+        onEditChange: () => {},
+        onPreviewChange: () => {},
+        onApplyChange: () => {},
+        mtastsPreview: null,
+        onAcknowledge: () => {},
+      }),
+    );
+
+    expect(markup).toContain("Published");
+    expect(markup).not.toContain("Correct or consolidate");
   });
 });
 
@@ -512,6 +630,51 @@ describe("domain recommendation consumer", () => {
     expect(markup).toContain("Recommendation evidence is incomplete");
     expect(markup).toContain("v=spf1 -all");
     expect(markup).not.toContain("<button");
+  });
+
+  it.each([
+    ["retention-expired", "Retention expired for this window"],
+    ["never-received", "No reports received for this window"],
+  ])("renders exact unavailable-evidence copy for %s", (evidenceAvailability, copy) => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainRecommendation, {
+        recommendation: {
+          complete: false,
+          evidenceAvailability,
+          group: { title: "Evidence unavailable", reason: "Review evidence.", records: [] },
+        },
+      }),
+    );
+
+    expect(markup).toContain(copy);
+  });
+
+  it("renders duplicated recommendation prose only once", () => {
+    const duplicate = "Review this policy before publishing.";
+    const markup = renderToStaticMarkup(
+      createElement(DomainRecommendation, {
+        recommendation: {
+          complete: false,
+          evidenceAvailability: "available",
+          group: {
+            title: "Review policy",
+            reason: duplicate,
+            records: [
+              {
+                id: "dmarc",
+                name: "_dmarc.example.invalid",
+                type: "TXT",
+                reason: `  ${duplicate}  `,
+                recommendedValue: null,
+                risk: { level: "warning", detail: duplicate },
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(markup.split(duplicate)).toHaveLength(2);
   });
 });
 

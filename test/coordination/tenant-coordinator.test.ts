@@ -1,9 +1,12 @@
-import { env } from "cloudflare:workers";
 import { adminSecretsStore, applyD1Migrations, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { channelCeilingKey } from "../../src/alerting/channels/channel-ceiling";
 import { createLeaseKindHandlerRegistry } from "../../src/coordination/handlers";
-import type { TenantCoordinator } from "../../src/coordination/tenant-coordinator";
+import {
+  assessmentScheduleDue,
+  type TenantCoordinator,
+} from "../../src/coordination/tenant-coordinator";
 import { handleAppRequest } from "../../src/workers/app";
 
 beforeAll(async () => {
@@ -24,6 +27,16 @@ beforeEach(async () => {
     database.prepare("DELETE FROM coordinator_failure"),
   ]);
   await resetCoordinator("default");
+});
+
+describe("assessment schedule cadence", () => {
+  it("runs daily at 03:17 and adds 15:17 only when twice-daily is configured", () => {
+    expect(assessmentScheduleDue(undefined, "17 3 * * *")).toBe(true);
+    expect(assessmentScheduleDue("daily", "17 15 * * *")).toBe(false);
+    expect(assessmentScheduleDue("twice-daily", "17 3 * * *")).toBe(true);
+    expect(assessmentScheduleDue("twice-daily", "17 15 * * *")).toBe(true);
+    expect(assessmentScheduleDue("unexpected", "17 15 * * *")).toBe(false);
+  });
 });
 
 describe("TenantCoordinator alarm failure history", () => {
@@ -703,6 +716,7 @@ describe("assessment API coordination round trip", () => {
         iss: issuer,
         exp: Math.floor(Date.now() / 1_000) + 60,
         sub: "user-1",
+        email: "user@example.invalid",
       }),
     );
     const namespace = required(env.TENANT_COORDINATOR) as DurableObjectNamespace<TenantCoordinator>;
@@ -798,7 +812,7 @@ describe("assessment API coordination round trip", () => {
       throw new Error("Assessment list response has an invalid shape.");
     }
     expect(["complete", "partial"]).toContain(body.data.assessments[0].outcome);
-    expect(verifyToken).toHaveBeenCalledTimes(4);
+    expect(verifyToken).toHaveBeenCalledTimes(5);
   }, 20_000);
 });
 

@@ -1,6 +1,8 @@
 import type { DmarcPolicy, ParsedDmarcRecord } from "../../assessment/checks/dmarc/record";
-import type { SenderInventory, SenderInventoryInput } from "../sources/onboarding";
+import type { EvidenceAvailability } from "../reports/models";
+import type { SourceEntity } from "../sources/entities";
 import type { SourceDecision } from "../sources/model";
+import type { SenderInventory, SenderInventoryInput } from "../sources/onboarding";
 
 /** The minimum observation window used by the enforcement recommendation. */
 export const ENFORCEMENT_OBSERVATION_DAYS = 30;
@@ -114,6 +116,9 @@ export type RolloutBlockerKind =
   | "unidentified-sender"
   | "unauthenticated-sender"
   | "low-frequency-sender"
+  | "source-entity-decision"
+  | "source-entity-authentication"
+  | "source-entity-low-frequency"
   | "inventory-incomplete"
   | "report-evidence-unavailable"
   | "unevaluated-report-data"
@@ -127,8 +132,11 @@ export interface RolloutBlocker {
   readonly sourceIp: string | null;
   readonly sender: string | null;
   readonly messageCount: number | null;
+  readonly sourceEntityKey?: string | null;
+  readonly sourceEntityName?: string | null;
   readonly detail: string;
   readonly remediation: string;
+  readonly remediationHref?: string;
 }
 
 export interface RolloutImpactSender {
@@ -140,6 +148,7 @@ export interface RolloutImpactSender {
 
 export interface RolloutPolicyImpact {
   readonly targetPolicy: "quarantine" | "reject";
+  readonly evidenceAvailability: EvidenceAvailability;
   readonly evidenceState: "available" | "unavailable";
   readonly observedMessages: number;
   readonly evaluatedMessages: number;
@@ -152,6 +161,7 @@ export interface RolloutPolicyImpact {
 }
 
 export interface RolloutObservationWindow {
+  readonly evidenceAvailability: EvidenceAvailability;
   readonly observedSince: string | null;
   readonly observedUntil: string | null;
   readonly observedDays: number;
@@ -161,9 +171,12 @@ export interface RolloutObservationWindow {
 }
 
 export interface RolloutReadiness {
+  readonly state?: "ready" | "not-ready" | "cannot-evaluate" | "maintain-and-verify";
   readonly suitableForEnforcement: boolean;
   readonly conservative: true;
   readonly hasObservedSources: boolean;
+  /** Named entities awaiting an authorized or forwarder decision, per the C1 seam. */
+  readonly blockingSourceCount?: number;
   readonly basis: string;
   readonly blockers: readonly RolloutBlocker[];
 }
@@ -236,6 +249,8 @@ export interface RolloutProjectionInput {
   readonly policyDomain: string;
   readonly inventory: RolloutInventory;
   readonly reportObservations: readonly RolloutReportObservation[];
+  /** The detail-row availability independent of the retained report summary. */
+  readonly reportEvidenceAvailability?: EvidenceAvailability;
   readonly currentPolicy: RolloutPolicyObservation;
   readonly policyHistory?: readonly RolloutPolicyObservation[];
   readonly observationWindow?: RolloutObservationWindowInput;
@@ -243,6 +258,8 @@ export interface RolloutProjectionInput {
   readonly stalledAfterDays?: number;
   readonly delegation?: RolloutDelegation;
   readonly remediationEvidence?: readonly RolloutSenderRemediationEvidence[];
+  /** Domain-relevant named source entities projected from the C1 entity model. */
+  readonly sourceEntities?: readonly SourceEntity[];
 }
 
 export interface RolloutAssessment {

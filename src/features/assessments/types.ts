@@ -15,6 +15,7 @@ export interface AssessmentHistoryItem {
   readonly outcome: RunOutcome | "unknown";
   readonly errorCode: string | null;
   readonly scoreChange: number | null;
+  readonly repeatCount: number;
 }
 
 export interface AssessmentScoreComponentView {

@@ -75,6 +75,645 @@
         }
       }
     },
+    "/api/v1/roles": {
+      "get": {
+        "operationId": "listIdentityRoles",
+        "description": "Returns tenant-scoped role assignments and the current authorization state.",
+        "responses": {
+          "200": {
+            "description": "Role assignments for the authenticated tenant.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/roles/{identityKey}": {
+      "put": {
+        "operationId": "setIdentityRole",
+        "description": "Creates or replaces one tenant-scoped role assignment.",
+        "parameters": [
+          {
+            "name": "identityKey",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role assignment updated.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteIdentityRole",
+        "description": "Removes one tenant-scoped role assignment while preserving the final bootstrap administrator.",
+        "parameters": [
+          {
+            "name": "identityKey",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role assignment removal result.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/audit": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "description": "Returns bounded, filterable, append-only audit events for the authenticated tenant.",
+        "responses": {
+          "200": {
+            "description": "Tenant audit events.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/source-entities": {
+      "get": {
+        "operationId": "listSourceEntities",
+        "description": "Returns tenant-scoped sending-source entities, address evidence, decisions, and rollout blocker count.",
+        "responses": {
+          "200": {
+            "description": "Tenant source entities.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/source-entities/{entityKey}": {
+      "patch": {
+        "operationId": "setSourceEntityDecision",
+        "description": "Sets one operator decision on a tenant-owned source entity.",
+        "parameters": [
+          {
+            "name": "entityKey",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 300 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source entity decision updated.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/usage": {
+      "get": {
+        "operationId": "getUsage",
+        "description": "Returns measured or explicitly unavailable storage usage for the authenticated tenant.",
+        "responses": {
+          "200": {
+            "description": "Tenant storage measurements.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/retention": {
+      "get": {
+        "operationId": "getRetention",
+        "description": "Returns the effective raw-archive retention policy and a read-only reclaim preview.",
+        "responses": {
+          "200": {
+            "description": "Tenant raw-archive retention state.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/registration": {
+      "get": {
+        "operationId": "getRegistrationPortfolio",
+        "description": "Returns persisted registration observations for active domains in the authenticated tenant.",
+        "responses": {
+          "200": {
+            "description": "Tenant registration portfolio.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/dependencies": {
+      "get": {
+        "operationId": "getDomainDependencies",
+        "description": "Returns persisted external dependency state for one tenant-owned policy domain.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Dependency observations for the requested domain.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/dkim-keys": {
+      "get": {
+        "operationId": "getDkimKeys",
+        "description": "Returns persisted DKIM selector and delegation observations for one tenant-owned policy domain.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "DKIM key observations for the requested domain.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/reporter-coverage": {
+      "get": {
+        "operationId": "getReporterCoverage",
+        "description": "Returns tenant-scoped reporter receipt coverage without treating absent evidence as zero volume.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Reporter coverage for the requested domain.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/subdomains": {
+      "get": {
+        "operationId": "getSubdomains",
+        "description": "Returns bounded observed subdomains and their verified DMARC tree-walk coverage.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Observed subdomain inventory for the requested domain.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/spf-activity": {
+      "get": {
+        "operationId": "getSpfActivity",
+        "description": "Returns evidence-bounded SPF term activity and a read-only prune preview for one tenant-owned domain.",
+        "parameters": [
+          { "$ref": "#/components/parameters/PolicyDomain" },
+          {
+            "name": "rangeDays",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "enum": [7, 30, 90], "default": 30 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SPF activity evidence and a non-publishing prune preview.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/setup-journey": {
+      "get": {
+        "operationId": "getSetupJourney",
+        "description": "Returns evidence-derived setup steps for one tenant-owned domain.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Setup journey and current step states.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/lockdown": {
+      "get": {
+        "operationId": "getLockdownGuide",
+        "description": "Returns generated non-sending lockdown records and persisted verification evidence for one tenant-owned domain.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Non-sending lockdown guide.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/lockdown/verify": {
+      "post": {
+        "operationId": "verifyLockdown",
+        "description": "Verifies the displayed lockdown records for one tenant-owned domain without publishing DNS.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Updated lockdown verification evidence.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/tls-policy-effectiveness": {
+      "get": {
+        "operationId": "getTlsPolicyEffectiveness",
+        "description": "Correlates MTA-STS policy versions with TLS reporting evidence while preserving cache-window ambiguity.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "TLS policy effectiveness evidence for the requested domain.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/managed-records": {
+      "get": {
+        "operationId": "getManagedRecords",
+        "description": "Lists managed and observed DNS records side by side for one tenant-owned domain.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Managed-record state and rollback eligibility.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/managed-records/{recordKey}/restore": {
+      "post": {
+        "operationId": "restoreManagedRecord",
+        "description": "Restores one managed DNS record after explicit confirmation and current-value comparison.",
+        "parameters": [
+          { "$ref": "#/components/parameters/PolicyDomain" },
+          {
+            "name": "recordKey",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["confirm", "expectedCurrentValues"],
+                "properties": {
+                  "confirm": { "type": "boolean", "const": true },
+                  "expectedCurrentValues": { "type": "array", "items": { "type": "string" } }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restored record and audit boundary result.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/incidents": {
+      "get": {
+        "operationId": "listSpoofIncidents",
+        "description": "Lists tenant-scoped spoof incidents derived from aggregate evidence.",
+        "responses": {
+          "200": {
+            "description": "Spoof incident summaries.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/incidents/{incidentId}": {
+      "get": {
+        "operationId": "getSpoofIncident",
+        "parameters": [
+          {
+            "name": "incidentId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One tenant-scoped incident.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      },
+      "patch": {
+        "operationId": "updateSpoofIncident",
+        "parameters": [
+          {
+            "name": "incidentId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["open", "investigating", "mitigated", "resolved"]
+                  },
+                  "note": { "type": "string", "maxLength": 4000 },
+                  "resolution": { "type": "string", "maxLength": 4000 }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated incident.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/incidents/{incidentId}/evidence": {
+      "get": {
+        "operationId": "getSpoofIncidentEvidence",
+        "parameters": [
+          {
+            "name": "incidentId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregate-only evidence pack.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/incidents/{incidentId}/takedown": {
+      "get": {
+        "operationId": "getSpoofIncidentTakedownLetter",
+        "parameters": [
+          {
+            "name": "incidentId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Review-only unsent takedown letter.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/instance": {
+      "get": {
+        "operationId": "getInstanceMode",
+        "description": "Returns whether the authenticated app is serving the dedicated fictional demo tenant.",
+        "responses": {
+          "200": {
+            "description": "Instance mode.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "searchOperatorEntities",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded tenant-scoped search groups.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/compliance-evidence": {
+      "get": {
+        "operationId": "getComplianceEvidence",
+        "description": "Builds a reproducible tenant evidence pack at an optional exact UTC point.",
+        "parameters": [
+          {
+            "name": "at",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "format": "date-time" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reproducible compliance evidence pack.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/channel-deliveries": {
+      "get": {
+        "operationId": "getChannelDeliveries",
+        "description": "Returns a bounded tenant delivery log with attempt chains and masked custom-header metadata.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent channel deliveries.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/channel-deliveries/{channelId}/headers": {
+      "put": {
+        "operationId": "replaceChannelHeaders",
+        "description": "Replaces custom webhook headers while returning only masked values.",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["headers"],
+                "properties": {
+                  "headers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["name", "value"],
+                      "properties": { "name": { "type": "string" }, "value": { "type": "string" } },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated masked custom-header metadata.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/spam-check": {
+      "post": {
+        "operationId": "analyzeSpamScore",
+        "description": "Proxies one explicitly submitted RFC 5322 message to the configured analysis service without retaining it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "message/rfc822": {
+              "schema": { "type": "string", "format": "binary", "maxLength": 10485760 }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Spam score and rule results.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ApiError" },
+          "429": { "$ref": "#/components/responses/ApiError" },
+          "502": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/rollout": {
       "get": {
         "operationId": "getRolloutAssessments",
@@ -211,6 +850,7 @@
               }
             }
           },
+          "410": { "$ref": "#/components/responses/ApiError" },
           "default": { "$ref": "#/components/responses/ApiError" }
         }
       }
@@ -401,6 +1041,7 @@
               }
             }
           },
+          "410": { "$ref": "#/components/responses/ApiError" },
           "default": { "$ref": "#/components/responses/ApiError" }
         }
       }
@@ -3474,6 +4115,7 @@
                   "method-not-allowed",
                   "route-not-found",
                   "resource-not-found",
+                  "retention-expired",
                   "internal-error"
                 ]
               },

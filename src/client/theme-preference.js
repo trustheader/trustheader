@@ -21,6 +21,11 @@ export function writeThemePreference(storage = browserStorage(), theme) {
   }
 }
 
+export function applyThemePreference(root = browserRoot(), theme) {
+  if (root === null || !supportedThemes.has(theme)) return;
+  root.setAttribute("data-theme", theme);
+}
+
 function browserStorage() {
   if (typeof globalThis.window === "undefined") return null;
   try {
@@ -28,4 +33,9 @@ function browserStorage() {
   } catch {
     return null;
   }
+}
+
+function browserRoot() {
+  if (typeof globalThis.document === "undefined") return null;
+  return globalThis.document.documentElement ?? null;
 }

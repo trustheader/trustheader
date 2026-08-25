@@ -90,6 +90,44 @@ describe("alerts dashboard", () => {
     ).toBe("https://hooks.example.invalid/••••••••");
   });
 
+  it("keeps provisioned rules visible when only digest history fails", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AlertsDashboard, {
+        rules: [
+          {
+            ruleId: 7,
+            ruleType: "assessment-regression",
+            enabled: true,
+            severity: "warn",
+            config: {
+              configVersion: 1,
+              delivery: "digest",
+              scope: "all",
+              channelIds: [],
+              threshold: 5,
+              evaluationIntervalSeconds: 3600,
+              dedupeWindowSeconds: 3600,
+              suppressions: [],
+              parameters: {},
+            },
+          },
+        ],
+        channels: [],
+        events: [],
+        digests: [],
+        sectionErrors: { digests: "Internal server error" },
+        onSaveRule: () => {},
+        onAddChannel: () => {},
+        onTestChannel: () => {},
+        onRemoveChannel: () => {},
+      }),
+    );
+
+    expect(markup).toContain("assessment-regression");
+    expect(markup).toContain("Digest history could not load");
+    expect(markup).not.toContain("The shipped rule catalogue could not be loaded.");
+  });
+
   it("keeps tenant-wide scope focusable and explains why it cannot change", () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {
@@ -148,7 +186,10 @@ describe("alerts dashboard", () => {
               evaluationIntervalSeconds: 3600,
               dedupeWindowSeconds: 86400,
               suppressions: [],
-              parameters: { severity: "warn", expectedReportIntervalSeconds: 86400 },
+              parameters: {
+                severity: "warn",
+                expectedReportIntervalSeconds: 86400,
+              },
             },
           },
         ],

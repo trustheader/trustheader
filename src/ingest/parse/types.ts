@@ -1,4 +1,5 @@
 import type { ParseResult, ParseWarning, SchemaGeneration } from "../../shared/types";
+import type { ParsedBimiReporting } from "./bimi-reporting";
 
 export type { ParseResult, ParseWarning, SchemaGeneration };
 
@@ -72,10 +73,25 @@ export interface ParsedAuthResults {
   spf: ParsedSpfAuthResult[];
 }
 
+/**
+ * An RFC 9990 extension element preserved without assigning it product
+ * semantics.  Extension content is sender-controlled, so it remains bounded
+ * by the normal XML depth, text and receipt-cardinality limits.
+ */
+export interface ParsedAggregateExtension {
+  local: string;
+  namespace: string;
+  attributes: Record<string, string>;
+  text: string | null;
+  children: ParsedAggregateExtension[];
+}
+
 export interface ParsedAggregateRecord {
   row: ParsedAggregateRow;
   identifiers: ParsedIdentifiers;
   authResults: ParsedAuthResults;
+  /** RFC 9990 namespaced extension elements appended to this record. */
+  extensions?: ParsedAggregateExtension[];
 }
 
 export interface ParsedAggregateReport {
@@ -83,6 +99,10 @@ export interface ParsedAggregateReport {
   reportMetadata: ParsedReportMetadata;
   policyPublished: ParsedPolicyPublished;
   records: ParsedAggregateRecord[];
+  /** RFC 9990 namespaced elements inside the file-level extension container. */
+  extensions?: ParsedAggregateExtension[];
+  /** Typed projection of draft-adams-bimi-reporting-11 when present. */
+  bimiReporting?: ParsedBimiReporting;
 }
 
 export type AggregateParseResult = ParseResult<ParsedAggregateReport>;

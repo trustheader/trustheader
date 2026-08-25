@@ -1,9 +1,9 @@
-import type { ApiAssessmentRun, ApiAssessmentRunSummary } from "../../api/repository";
 import {
   buildComplianceTrend,
   type ComplianceTrendRangeDays,
   type ComplianceTrendRow,
 } from "../../analytics/compliance-trend";
+import type { ApiAssessmentRun, ApiAssessmentRunSummary } from "../../api/repository";
 import type { CheckCatalogueEntry } from "../../assessment/catalogue";
 import {
   DKIM_SELECTOR_CATALOGUE,
@@ -22,9 +22,9 @@ import type {
   AssessmentFindingView,
   AssessmentHistoryItem,
   ComplianceTrendResponse,
+  SelectorAssessmentInput,
   SelectorDiscoverySource,
   SelectorDnsState,
-  SelectorAssessmentInput,
   SelectorHealthItem,
   SelectorHealthResponse,
   SelectorKeyStrength,
@@ -49,9 +49,23 @@ const statusOrder = {
 export function projectAssessmentHistory(
   runs: readonly ApiAssessmentRunSummary[],
 ): readonly AssessmentHistoryItem[] {
+  const groups: { run: ApiAssessmentRunSummary; repeatCount: number }[] = [];
+  for (const run of runs) {
+    const current = groups.at(-1);
+    if (
+      current !== undefined &&
+      run.finishedAt !== null &&
+      current.run.finishedAt !== null &&
+      equivalentAssessmentSummary(current.run, run)
+    ) {
+      current.repeatCount += 1;
+      continue;
+    }
+    groups.push({ run, repeatCount: 1 });
+  }
   return Object.freeze(
-    runs.map((run, index) => {
-      const previous = runs[index + 1];
+    groups.map(({ run, repeatCount }, index) => {
+      const previous = groups[index + 1]?.run;
       return Object.freeze({
         runId: run.id,
         policyDomain: run.policyDomain,
@@ -65,8 +79,22 @@ export function projectAssessmentHistory(
           run.score === null || previous?.score === null || previous === undefined
             ? null
             : round(run.score - previous.score),
+        repeatCount,
       });
     }),
+  );
+}
+
+function equivalentAssessmentSummary(
+  left: ApiAssessmentRunSummary,
+  right: ApiAssessmentRunSummary,
+): boolean {
+  return (
+    left.policyDomain === right.policyDomain &&
+    left.score === right.score &&
+    left.grade === right.grade &&
+    left.outcome === right.outcome &&
+    left.errorCode === right.errorCode
   );
 }
 
@@ -302,7 +330,6 @@ function categoryFromCheckId(checkId: string): AssessmentFindingCategory {
     prefix === "dnssec" ||
     prefix === "tls" ||
     prefix === "bimi" ||
-    prefix === "arc" ||
     prefix === "hygiene"
     ? prefix
     : "unknown";

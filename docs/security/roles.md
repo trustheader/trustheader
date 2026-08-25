@@ -1,0 +1,56 @@
+# Access roles
+
+The authenticated application enforces three roles in the Worker, after validating the Cloudflare
+Access JWT and before dispatching any non-GET API route.
+
+| Role | Access |
+|---|---|
+| `admin` | Every read and mutation, including assigning and removing roles |
+| `operator` | Every product read and mutation except role assignment |
+| `viewer` | Read-only; every non-GET API route is denied with `access-denied` |
+
+User identities use the Access JWT `email` claim. Access service tokens use `common_name`; this is
+the stable name in the service-token application JWT, whose `sub` is empty. Identity keys are
+trimmed and otherwise compared exactly. A stored service-token assignment can therefore give an
+automation client the `viewer` role without granting product mutations.
+
+## Resolution order
+
+The Worker resolves a role in this order:
+
+1. An exact identity in the comma-separated `ACCESS_ADMIN_IDENTITIES` Worker secret is `admin`.
+2. Otherwise, the tenant-scoped `identity_role` row supplies `admin`, `operator`, or `viewer`.
+3. Otherwise, the identity is `viewer`.
+
+The `/roles` page is admin-only. Its assignments are persisted in D1 and survive Worker deploys.
+Removing a stored assignment returns the identity to the resolution order above. A configured admin
+identity remains an admin even if a conflicting D1 row exists.
+
+When the configured admin secret is empty, the API prevents creating the first non-admin assignment
+and prevents demoting or removing the last stored admin. This closes the self-lockout path where the
+first viewer assignment would otherwise end bootstrap-open with nobody able to manage roles.
+
+## Bootstrap-open state
+
+For upgrade safety, the application is bootstrap-open only when both conditions are true:
+
+- `ACCESS_ADMIN_IDENTITIES` is absent or empty; and
+- the current tenant has no `identity_role` rows.
+
+In that one state every valid Access identity resolves to `admin`, matching the pre-role behavior.
+The Roles and Diagnostics pages show a prominent warning. Adding any role row closes bootstrap-open;
+unlisted identities then become viewers even while the admin secret is absent.
+
+To close bootstrap-open safely, set `ACCESS_ADMIN_IDENTITIES` on the app Worker to two
+comma-separated values: the owner's Access JWT `email` identity and the deployed-person CI service
+token's `common_name`. Then deploy and rerun the complete deployed-person suite. Omitting the CI
+service-token identity makes its non-GET checks fail closed.
+
+Do not commit identity values or put this secret in `wrangler.jsonc`. Configure it as a Worker
+secret. Production intentionally remains bootstrap-open until the operator completes this step.
+
+## Failure behavior
+
+Missing role resolution never grants mutation access. A JWT without a usable `email` or
+`common_name`, an unavailable role store, or an unannotated identity fails closed. Role changes are
+ordinary authenticated API mutations and flow through the append-only audit recorder.

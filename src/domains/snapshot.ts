@@ -18,7 +18,7 @@ export type SnapshotRecordKind =
 export interface DomainDnsSnapshotRecord {
   readonly recordKind: SnapshotRecordKind;
   readonly lookupName: string;
-  readonly recordType: "TXT" | "MX";
+  readonly recordType: "TXT" | "MX" | "CNAME";
   readonly selectorKey: string;
   readonly answerIndex: number;
   readonly state: SnapshotRecordState;
@@ -119,6 +119,12 @@ export async function captureDomainDnsSnapshot(
       recordType: "TXT",
       selectorKey: selector,
     });
+    lookups.push({
+      recordKind: "dkim",
+      lookupName: `${selector}._domainkey.${domain}`,
+      recordType: "CNAME",
+      selectorKey: selector,
+    });
   }
 
   const records = await captureLookups(options.resolver, lookups);
@@ -162,7 +168,7 @@ async function captureLookups(
 interface SnapshotLookup {
   readonly recordKind: SnapshotRecordKind;
   readonly lookupName: string;
-  readonly recordType: "TXT" | "MX";
+  readonly recordType: "TXT" | "MX" | "CNAME";
   readonly selectorKey: string;
 }
 
@@ -248,7 +254,9 @@ function validSelector(value: string): boolean {
 }
 
 function recordTypeCode(type: RecordType): number {
-  return type === "TXT" ? 16 : 15;
+  if (type === "TXT") return 16;
+  if (type === "MX") return 15;
+  return 5;
 }
 
 function mxPreference(value: string): number | null {

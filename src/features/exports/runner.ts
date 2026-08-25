@@ -1,7 +1,7 @@
 import {
-  MAX_EXPORT_LIMIT,
   type ExportRow,
   type FindingExportRow,
+  MAX_EXPORT_LIMIT,
   type ReportExportRow,
   type SourceExportRow,
 } from "../../api/export";
@@ -23,6 +23,7 @@ import type {
 } from "./types";
 
 const REPORT_CONTENT_TYPE = "text/markdown; charset=utf-8";
+const HTML_CONTENT_TYPE = "text/html; charset=utf-8";
 const CSV_CONTENT_TYPE = "text/csv; charset=utf-8";
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
@@ -259,8 +260,8 @@ export async function createGeneratedExportPlan(options: {
         schedule,
         period,
         "stakeholder",
-        `scheduled-summary-${periodStamp(period)}.md`,
-        REPORT_CONTENT_TYPE,
+        `scheduled-summary-${periodStamp(period)}.html`,
+        HTML_CONTENT_TYPE,
         () => textStream(stakeholder),
         options.createdAt,
       ),

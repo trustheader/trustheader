@@ -7,6 +7,10 @@ import {
 } from "../alerting/channels";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
+import {
+  createChannelDeliveryLogStore,
+  createD1ChannelDeliveryLogDatabase,
+} from "../alerting/channels/delivery-log";
 import { createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import { createPersistedTemplateTriggerResolver } from "../alerting/template-trigger-live";
@@ -17,6 +21,9 @@ import {
   createD1AlertStoreDatabase,
 } from "../api/alert-store";
 import { apiError } from "../api/http";
+import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
+import { createD1RegistrationStore } from "../api/modules/registration";
+import { isDemoModeEnabled } from "../api/modules/instance";
 import {
   type AuthenticatedApiRateLimiterNamespace,
   enforceAuthenticatedApiRateLimit,
@@ -32,14 +39,21 @@ import {
   apiAccessErrorResponse,
   routeApiV1Request,
 } from "../api/routes";
+import { createD1AuditStore } from "../audit/recorder";
 import { AuthenticatedApiRateLimiter as AuthenticatedApiRateLimiterBase } from "../coordination/authenticated-api-rate-limiter";
 import type { TenantCoordinator } from "../coordination/tenant-coordinator";
 import { createD1DomainCleanupStore } from "../data/domain-cleanup";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
 import { resolveDefaultTenantId, type TenantDatabase } from "../data/tenant";
+import { createD1DependencyStateStore } from "../dns/dependencies";
+import {
+  createD1ManagedRecordRepository,
+  createManagedRecordService,
+} from "../dns/managed-records";
 import type { ReportAuthorizationDnsService } from "../dns/report-authorization-service";
 import { createAssessmentFeatureRepository } from "../features/assessments";
+import { createD1ComplianceEvidenceRepository } from "../features/compliance/repository";
 import { createD1DiagnosticsRepository } from "../features/diagnostics";
 import { createD1ExportRepository } from "../features/export/d1-repository";
 import {
@@ -47,12 +61,21 @@ import {
   createD1ScheduledExportRepository,
 } from "../features/exports/persistence";
 import { createD1OverviewRepository } from "../features/overview";
+import { createD1IncidentRepository, createRdapAbuseContactLookup } from "../features/incidents";
 import { createD1ReportsFeatureRepository } from "../features/reports";
 import { createD1RolloutRepository } from "../features/rollout";
 import { createD1SourceDatabase } from "../features/sources/repository";
+import { createD1SubdomainObservationRepository } from "../features/subdomains/repository";
 import { createD1TlsRptAnalyticsRepository } from "../features/tls/analytics-repository";
+import { createD1TlsPolicyEffectivenessRepository } from "../features/tls/policy-effectiveness-repository";
+import {
+  createUsageRepository,
+  type UsageArchiveBucket,
+  type UsageCache,
+} from "../features/usage/repository";
 import { isSourceAvailabilityPath, sourceAvailabilityResponse } from "../legal/source-availability";
 import { createD1MtaStsPolicyRepository } from "../mta-sts/repository";
+import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
 import { createDelegationExitBundle } from "../onboarding/delegation-exit";
 import type { VersionedR2Bucket } from "../reference-data/versioned-r2";
 import {
@@ -72,26 +95,37 @@ import { createResolver } from "../shared/resolver";
 import type { IngestMessage } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
 import {
+  createD1DkimKeyObservationDatabase,
+  createDkimKeyObservationStore,
+  persistDkimKeyObservations,
+} from "../storage/dkim-selectors";
+import {
   createD1FailureRetentionDatabase,
   purgeFailureReport,
   purgeFailureReportsForDomain,
 } from "../storage/failure-retention";
+import {
+  createD1RawArchiveRetentionDatabase,
+  createRawArchiveRetentionReader,
+} from "../storage/raw-archive-retention";
 
 export type { Finding, ReportType } from "../shared/types";
 export class AuthenticatedApiRateLimiter extends AuthenticatedApiRateLimiterBase {}
 
 const logger = createLogger("app");
 
-interface AppEnvironment extends AccessEnvironment {
+interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   ASSETS?: Pick<Fetcher, "fetch">;
   DB?: TenantDatabase;
   DEFAULT_TENANT_ID?: string;
+  DEMO_MODE?: string;
   REPORTING_DOMAIN?: string;
   DNS_RESOLVER_PRIMARY?: string;
   DNS_RESOLVER_SECONDARY?: string;
   REPORT_AUTH_DNS?: ReportAuthorizationDnsService;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
   ARCHIVE?: ArchiveBucket;
+  CACHE?: UsageCache;
   REFERENCE_DATA?: VersionedR2Bucket;
   INGEST_QUEUE?: { send(message: IngestMessage): Promise<unknown> };
   MAX_RAW_REPORT_BYTES?: string;
@@ -102,6 +136,7 @@ interface AppEnvironment extends AccessEnvironment {
   ALERT_CHANNEL_APPROVED_HOSTS?: string;
   ALERT_CHANNEL_APPROVED_HOSTS_STORE?: SecretStoreBinding;
   APPLICATION_BASE_URL?: string;
+  RAW_ARCHIVE_RETENTION_DAYS?: string;
   AUTHENTICATED_API_RATE_LIMITER?: AuthenticatedApiRateLimiterNamespace;
 }
 
@@ -160,7 +195,9 @@ export async function handleAppRequest(
     if (env.DB === undefined) {
       return apiError(500, "configuration-error", "Internal configuration error");
     }
-    const tenantId = resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
+    const database = env.DB;
+    const demoMode = isDemoModeEnabled(env.DEMO_MODE);
+    const tenantId = demoMode ? "demo" : resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
     const coordinator = env.TENANT_COORDINATOR?.getByName(tenantId) ?? undefined;
     const assessmentRepository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(env.DB),
@@ -201,6 +238,69 @@ export async function handleAppRequest(
       accessVerification: verification,
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
+      audit: createD1AuditStore(env.DB),
+      registration: createD1RegistrationStore(env.DB),
+      dependencyStates: createD1DependencyStateStore(env.DB),
+      dkimKeys: createDkimKeyObservationStore(
+        createD1DkimKeyObservationDatabase(env.DB as D1Database),
+      ),
+      persistDkimKeyObservations: (snapshot) =>
+        persistDkimKeyObservations(env.DB as D1Database, snapshot),
+      subdomains: createD1SubdomainObservationRepository(env.DB as D1Database),
+      ...(archive === undefined || env.CACHE === undefined
+        ? {}
+        : {
+            usage: createUsageRepository({
+              database: env.DB as D1Database,
+              archive: archive as ArchiveBucket & UsageArchiveBucket,
+              cache: env.CACHE,
+            }),
+          }),
+      retention: createRawArchiveRetentionReader(
+        createD1RawArchiveRetentionDatabase(env.DB as D1Database),
+        env.RAW_ARCHIVE_RETENTION_DAYS,
+      ),
+      complianceEvidence: createD1ComplianceEvidenceRepository(env.DB),
+      incidents: createD1IncidentRepository(env.DB),
+      incidentAbuseContacts: createRdapAbuseContactLookup(),
+      ...(env.DEMO_MODE === undefined ? {} : { demoMode: env.DEMO_MODE }),
+      channelDeliveries: createChannelDeliveryLogStore(
+        createD1ChannelDeliveryLogDatabase(env.DB as D1Database),
+      ),
+      managedRecords: createManagedRecordService(
+        createD1ManagedRecordRepository(env.DB as D1Database),
+        [],
+      ),
+      ...(reportingDomain === undefined || reportingDomain === ""
+        ? {}
+        : {
+            lockdown: createD1LockdownStateStore(env.DB as D1Database, reportingDomain),
+          }),
+      ...(reportingDomain === undefined || reportingDomain === "" || resolverEndpoints === null
+        ? {}
+        : {
+            lockdownVerifier: createLockdownVerifier({
+              resolver: createResolver(resolverEndpoints),
+              observedMessageCount: async (scopeTenantId, policyDomain) => {
+                const row = (await database
+                  .prepare(
+                    `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
+                     FROM report
+                     LEFT JOIN dmarc_row
+                       ON dmarc_row.tenant_id = report.tenant_id
+                      AND dmarc_row.report_id = report.id
+                    WHERE report.tenant_id = ? AND report.policy_domain = ?`,
+                  )
+                  .bind(scopeTenantId, policyDomain)
+                  .first()) as { readonly message_count?: unknown } | null;
+                return typeof row?.message_count === "number" &&
+                  Number.isSafeInteger(row.message_count) &&
+                  row.message_count >= 0
+                  ? row.message_count
+                  : null;
+              },
+            }),
+          }),
       assessments: assessmentRepository,
       reportSurfaces,
       failureReports: reportSurfaces,
@@ -228,6 +328,7 @@ export async function handleAppRequest(
       sourceSurfaces: createD1SourceDatabase(env.DB as D1Database),
       assessmentSurfaces: createAssessmentFeatureRepository(assessmentRepository, env.DB),
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
+      tlsPolicyEffectiveness: createD1TlsPolicyEffectivenessRepository(env.DB),
       diagnostics: createD1DiagnosticsRepository(env.DB),
       rollout: createD1RolloutRepository(env.DB as D1Database, env.REFERENCE_DATA),
       alerts,
@@ -288,6 +389,7 @@ export async function handleAppRequest(
       ...(resolverEndpoints === null
         ? {}
         : {
+            subdomainResolver: createResolver(resolverEndpoints),
             createVerificationResolver: (): ReturnType<typeof createResolver> =>
               createResolver(resolverEndpoints),
           }),
@@ -344,7 +446,7 @@ export async function handleAppRequest(
       outcome: "accepted",
       httpStatus: response.status,
     });
-    return response;
+    return isDemoModeEnabled(env.DEMO_MODE) ? injectDemoModeHint(response) : response;
   }
 
   logger.info("request-rejected", context, {
@@ -354,6 +456,22 @@ export async function handleAppRequest(
   return new Response("Not found", {
     status: 404,
     headers: { "x-correlation-id": context.correlationId },
+  });
+}
+
+async function injectDemoModeHint(response: Response): Promise<Response> {
+  if (!response.headers.get("content-type")?.toLowerCase().includes("text/html")) return response;
+  const html = await response.text();
+  const marker = '<meta name="trustheader-demo-mode" content="true">';
+  if (html.includes(marker)) return new Response(html, response);
+  const headEnd = html.toLowerCase().indexOf("</head>");
+  if (headEnd < 0) return new Response(html, response);
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  return new Response(`${html.slice(0, headEnd)}${marker}${html.slice(headEnd)}`, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
   });
 }
 
@@ -611,22 +729,45 @@ function optionalPositiveInteger(value: string): number | null {
 }
 
 export default {
-  fetch(request, env): Promise<Response> {
-    return handleAppRequest(request, {
-      ...env,
-      TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
-      AUTHENTICATED_API_RATE_LIMITER:
-        env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-      REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
-    });
+  fetch(request, env, context): Promise<Response> {
+    const operation = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
+    return observeDirectOtlp(
+      {
+        worker: "app",
+        operation: "fetch",
+        correlationId: operation.correlationId,
+        httpMethod: request.method,
+        environment: env,
+        context,
+      },
+      () =>
+        handleAppRequest(request, {
+          ...env,
+          TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+          AUTHENTICATED_API_RATE_LIMITER:
+            env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
+        }),
+    );
   },
-  scheduled(_controller, env): Promise<void> {
-    return handleAppScheduled({
-      ...env,
-      TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
-      AUTHENTICATED_API_RATE_LIMITER:
-        env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-      REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
-    });
+  scheduled(_controller, env, context): Promise<void> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "app",
+        operation: "scheduled",
+        correlationId: operation.correlationId,
+        environment: env,
+        context,
+      },
+      () =>
+        handleAppScheduled({
+          ...env,
+          TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+          AUTHENTICATED_API_RATE_LIMITER:
+            env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
+        }),
+    );
   },
 } satisfies ExportedHandler<Cloudflare.AppEnv>;

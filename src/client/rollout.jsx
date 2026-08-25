@@ -10,6 +10,7 @@ import {
   Panel,
   StatusPill,
 } from "./design-system.jsx";
+import { formatOperatorTimestamp } from "./presentation.jsx";
 
 const policies = new Set(["none", "quarantine", "reject"]);
 const stageKinds = new Set([
@@ -22,6 +23,7 @@ const stageKinds = new Set([
 ]);
 const stageMechanisms = new Set(["none", "legacy-pct", "current-t"]);
 const recommendations = new Set(["advance", "hold", "complete", "unavailable"]);
+const readinessStates = new Set(["ready", "not-ready", "cannot-evaluate", "maintain-and-verify"]);
 const blockerSeverities = new Set(["warn", "critical"]);
 const blockerKinds = new Set([
   "empty-inventory",
@@ -29,6 +31,9 @@ const blockerKinds = new Set([
   "unidentified-sender",
   "unauthenticated-sender",
   "low-frequency-sender",
+  "source-entity-decision",
+  "source-entity-authentication",
+  "source-entity-low-frequency",
   "inventory-incomplete",
   "report-evidence-unavailable",
   "unevaluated-report-data",
@@ -274,8 +279,17 @@ function RolloutAssessmentSection({ assessment, id }) {
       </div>
       {assessment.senderRemediations.length === 0 ? (
         <Panel>
-          <StatusPill tone="success">No sender remediation open</StatusPill>
-          <p>No observed sender currently blocks this rollout.</p>
+          {assessment.blockers.some(({ sourceEntityKey }) => sourceEntityKey !== null) ? (
+            <>
+              <StatusPill tone="warn">Platform review required</StatusPill>
+              <p>Platform-level blockers are listed below; each named source is counted once.</p>
+            </>
+          ) : (
+            <>
+              <StatusPill tone="success">No sender remediation open</StatusPill>
+              <p>No observed sender currently blocks this rollout.</p>
+            </>
+          )}
         </Panel>
       ) : (
         <div className="panel-stack">
@@ -302,6 +316,9 @@ function RolloutAssessmentSection({ assessment, id }) {
               </StatusPill>
               <h3>{blocker.detail}</h3>
               <p>{blocker.remediation}</p>
+              <Button as="a" intent="secondary" href={blocker.remediationHref}>
+                Review remediation
+              </Button>
             </Panel>
           ))}
         </div>
@@ -342,7 +359,7 @@ function RolloutAssessmentSection({ assessment, id }) {
 
 function SenderRemediation({ remediation }) {
   const progress = progressPresentation(remediation.progress);
-  const sourceHref = `/sources/${encodeURIComponent(remediation.sourceIp)}`;
+  const sourceHref = `/sources/${encodeURIComponent(remediation.sourceIp)}#platform-remediation`;
   return (
     <Panel>
       <div className="panel-heading-row">
@@ -427,10 +444,7 @@ function progressPresentation(progress) {
 }
 
 function formatDate(value) {
-  return new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(new Date(value));
+  return formatOperatorTimestamp(value);
 }
 
 function PolicyImpact({ impact }) {
@@ -481,6 +495,26 @@ function PolicyImpact({ impact }) {
 }
 
 function recommendationStatus(assessment) {
+  if (assessment.readiness.state === "ready") {
+    return { tone: "success", label: "Ready" };
+  }
+  if (assessment.readiness.state === "cannot-evaluate") {
+    return { tone: "neutral", label: "Cannot evaluate" };
+  }
+  if (assessment.readiness.state === "maintain-and-verify") {
+    const count = assessment.blockers.length;
+    return {
+      tone: count === 0 ? "success" : "warn",
+      label: `Maintain and verify${count === 0 ? "" : ` · ${String(count)} ${count === 1 ? "blocker" : "blockers"}`}`,
+    };
+  }
+  if (assessment.readiness.state === "not-ready") {
+    const count = assessment.blockers.length;
+    return {
+      tone: "ember",
+      label: `Not ready · ${String(count)} ${count === 1 ? "blocker" : "blockers"}`,
+    };
+  }
   if (assessment.recommendation === "advance") {
     return { tone: "success", label: "Likely safe to advance" };
   }
@@ -679,8 +713,11 @@ function isNextAction(value) {
 function isReadiness(value) {
   return (
     isObject(value) &&
+    readinessStates.has(value.state) &&
     typeof value.suitableForEnforcement === "boolean" &&
     value.conservative === true &&
+    typeof value.hasObservedSources === "boolean" &&
+    nonNegativeInteger(value.blockingSourceCount) &&
     nonEmptyString(value.basis) &&
     Array.isArray(value.blockers) &&
     value.blockers.every(isBlocker)
@@ -691,13 +728,16 @@ function isBlocker(value) {
   return (
     isObject(value) &&
     nonEmptyString(value.id) &&
-    nonEmptyString(value.kind) &&
+    blockerKinds.has(value.kind) &&
     blockerSeverities.has(value.severity) &&
     optionalString(value.sourceIp) &&
     optionalString(value.sender) &&
     (value.messageCount === null || nonNegativeInteger(value.messageCount)) &&
+    optionalString(value.sourceEntityKey) &&
+    optionalString(value.sourceEntityName) &&
     nonEmptyString(value.detail) &&
-    nonEmptyString(value.remediation)
+    nonEmptyString(value.remediation) &&
+    localPath(value.remediationHref)
   );
 }
 
@@ -738,6 +778,10 @@ function nonNegativeInteger(value) {
 
 function optionalString(value) {
   return value === null || nonEmptyString(value);
+}
+
+function localPath(value) {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//");
 }
 
 function nonEmptyString(value) {

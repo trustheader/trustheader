@@ -239,6 +239,20 @@ describe("OpenAPI v1 artifact", () => {
     ]);
   });
 
+  it("pins the spam-check raw-message boundary", () => {
+    const operation = readArtifact().paths["/api/v1/spam-check"].post;
+
+    expect(operation.requestBody).toEqual({
+      required: true,
+      content: {
+        "message/rfc822": {
+          schema: { type: "string", format: "binary", maxLength: 10 * 1024 * 1024 },
+        },
+      },
+    });
+    expect(Object.keys(operation.responses).toSorted()).toEqual(["200", "400", "429", "502"]);
+  });
+
   it("pins the v1 envelopes, list bounds, and strict assessment trigger", () => {
     const artifact = readArtifact();
 
@@ -257,6 +271,7 @@ describe("OpenAPI v1 artifact", () => {
         "method-not-allowed",
         "route-not-found",
         "resource-not-found",
+        "retention-expired",
         "internal-error",
       ],
     );
@@ -314,6 +329,7 @@ describe("OpenAPI v1 artifact", () => {
     const artifact = readArtifact();
     const importOperation = artifact.paths["/api/v1/reports/import"].post;
     const reprocessOperation = artifact.paths["/api/v1/reports/reprocess"].post;
+    const rawOperation = artifact.paths["/api/v1/reports/{reportId}/raw"].get;
 
     expect(Object.keys(importOperation.requestBody.content).toSorted()).toEqual([
       "application/gzip",
@@ -330,6 +346,12 @@ describe("OpenAPI v1 artifact", () => {
         reportId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
       },
       additionalProperties: false,
+    });
+    expect(rawOperation.responses["410"]).toEqual({
+      $ref: "#/components/responses/ApiError",
+    });
+    expect(reprocessOperation.responses["410"]).toEqual({
+      $ref: "#/components/responses/ApiError",
     });
     expect(artifact.components.schemas.ImportOutcome).toMatchObject({
       required: [

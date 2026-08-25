@@ -38,6 +38,13 @@ const snapshot: ExportSnapshot = {
     domainsTotal: 0,
     domainsChecked: 0,
   },
+  complianceTrend: {
+    direction: "unavailable",
+    startScore: null,
+    endScore: null,
+    domainsCompared: 0,
+  },
+  topSources: [],
   domains: [],
   findings: [],
   changes: [],
@@ -127,6 +134,10 @@ describe("scheduled export runner", () => {
     expect(result).toMatchObject({ inspected: 1, claimed: 1, generated: 1 });
     expect(result.failures).toEqual([]);
     expect(stored.map(({ kind }) => kind)).toEqual(["technical", "stakeholder", "csv", "json"]);
+    expect(stored.find(({ kind }) => kind === "stakeholder")).toMatchObject({
+      filename: "scheduled-summary-2026-08-02.html",
+      contentType: "text/html; charset=utf-8",
+    });
     expect(calls).toContain("rows:reports:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");
     expect(calls).toContain("rows:sources:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");
     expect(calls).toContain("rows:findings:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");

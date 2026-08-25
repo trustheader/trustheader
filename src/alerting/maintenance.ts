@@ -1,6 +1,7 @@
 import type { AlertDispatchRequest } from "./engine";
 import type { AlertAttemptOutcome, AlertDatabase, AlertQuery } from "./repository";
 import type { AlertSeverity } from "../shared/types";
+import { deliveryIdempotencyKey } from "./channels/webhook-delivery";
 
 const RETRY_BASE_MS = 5_000;
 const MAX_ATTEMPTS = 3;
@@ -61,6 +62,7 @@ export interface AlertMaintenanceStore {
       eventId: number | null;
       digestId: string | null;
       channelId: string;
+      idempotencyKey?: string;
       attemptNumber: number;
       at: string;
       outcome: AlertAttemptOutcome;
@@ -176,6 +178,10 @@ export class AlertMaintenanceProcessor {
           eventId: obligation.eventId,
           digestId: null,
           channelId: obligation.channelId,
+          idempotencyKey: deliveryIdempotencyKey({
+            eventId: obligation.eventId,
+            channelId: obligation.channelId,
+          }),
           attemptNumber: obligation.attemptNumber,
           at: now.toISOString(),
           ...result,
@@ -285,6 +291,10 @@ export class AlertMaintenanceProcessor {
         eventId: null,
         digestId: digest.digestId,
         channelId: digest.channelId,
+        idempotencyKey: deliveryIdempotencyKey({
+          digestId: digest.digestId,
+          channelId: digest.channelId,
+        }),
         attemptNumber,
         at: now.toISOString(),
         ...result,
@@ -465,8 +475,8 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
           sql: `
             INSERT INTO alert_delivery_attempt (
               tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              attempt_number, at, outcome, status_code, detail, idempotency_key
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           params: [
             tenant,
@@ -479,6 +489,7 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
             attempt.outcome,
             attempt.statusCode,
             attempt.detail,
+            attempt.idempotencyKey ?? null,
           ],
         },
         {

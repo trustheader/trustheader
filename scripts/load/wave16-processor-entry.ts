@@ -210,14 +210,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export default {
-  async queue(batch: MessageBatch, env: Cloudflare.ProcessorEnv): Promise<void> {
+  async queue(
+    batch: MessageBatch,
+    env: Cloudflare.ProcessorEnv,
+    context: ExecutionContext,
+  ): Promise<void> {
     const measurement = createInvocationMeasurement();
     const measuredEnvironment = createMeasuredProcessorEnvironment(
       { ...env, ANALYTICS: isolatedAnalytics },
       measurement,
     );
     try {
-      await processor.queue?.(batch, measuredEnvironment);
+      await processor.queue?.(batch, measuredEnvironment, context);
     } finally {
       console.log(JSON.stringify(invocationMeasurementLog(batch, measurement)));
     }

@@ -170,9 +170,52 @@ describe("domain DNS snapshot capture", () => {
       dkimSelectors: ["selector-a"],
     });
 
-    expect(snapshot.records.filter((record) => record.selectorKey === "selector-a")).toMatchObject([
-      { answerIndex: 0, state: "present", value: '"v=DKIM1; p=one"' },
-      { answerIndex: 1, state: "present", value: '"v=DKIM1; p=two"' },
+    expect(
+      snapshot.records.filter(
+        (record) => record.selectorKey === "selector-a" && record.recordType === "TXT",
+      ),
+    ).toMatchObject([
+      { answerIndex: 0, recordType: "TXT", state: "present", value: '"v=DKIM1; p=one"' },
+      { answerIndex: 1, recordType: "TXT", state: "present", value: '"v=DKIM1; p=two"' },
     ]);
+  });
+
+  it("preserves a DKIM selector CNAME alongside alias-followed TXT answers", async () => {
+    const resolver = {
+      query: vi.fn((name: string, type: string) =>
+        Promise.resolve(
+          name === "selector-a._domainkey.example.invalid" && type === "CNAME"
+            ? response(0, [{ type: 5, data: "selector-a.provider.invalid." }])
+            : name === "selector-a._domainkey.example.invalid" && type === "TXT"
+              ? response(0, [{ type: 16, data: '"v=DKIM1; p=b25l"' }])
+              : response(0, []),
+        ),
+      ),
+    } as unknown as Resolver;
+
+    const snapshot = await captureDomainDnsSnapshot({
+      tenantId: "tenant-a",
+      domain: "example.invalid",
+      trigger: "scheduled",
+      observedAt: "2026-08-19T00:00:00.000Z",
+      resolver,
+      reportingDomain: "reports.example.invalid",
+      dkimSelectors: ["selector-a"],
+    });
+
+    expect(snapshot.records.filter((record) => record.selectorKey === "selector-a")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          recordType: "CNAME",
+          state: "present",
+          value: "selector-a.provider.invalid.",
+        }),
+        expect.objectContaining({
+          recordType: "TXT",
+          state: "present",
+          value: '"v=DKIM1; p=b25l"',
+        }),
+      ]),
+    );
   });
 });

@@ -3,6 +3,7 @@ import type { IngestMessage, ReportType } from "../shared/types";
 export type TriageKind =
   | "unknown"
   | "malformed"
+  | "processing-failure"
   | "unmonitored"
   | "unsupported"
   | "duplicate"
@@ -214,7 +215,7 @@ export async function resolveClassifiedTriage(
       WHERE tenant_id = (SELECT tenant_id FROM input)
         AND r2_key = (SELECT r2_key FROM input)
         AND attachment_index = (SELECT attachment_index FROM input)
-        AND kind IN ('unknown', 'malformed', 'unmonitored', 'unsupported')
+        AND kind IN ('unknown', 'malformed', 'processing-failure', 'unmonitored', 'unsupported')
         AND reprocess_status != 'resolved'`,
     params: [input.tenantId, input.r2Key, input.attachmentIndex, input.resolvedAt],
   });

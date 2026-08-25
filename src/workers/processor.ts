@@ -4,14 +4,29 @@ import {
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
+import { createD1RegistrationPersistence } from "../api/modules/registration";
 import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
 import { createCachedResolver } from "../assessment/cache";
-import { refreshPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import {
+  loadPublicSuffixIndex,
+  refreshPublicSuffixIndex,
+} from "../assessment/checks/dmarc/public-suffix";
 import { runScheduledLookalikeMonitoring } from "../coordination/lookalike";
-import { TenantCoordinator as TenantCoordinatorBase } from "../coordination/tenant-coordinator";
+import {
+  assessmentScheduleDue,
+  TenantCoordinator as TenantCoordinatorBase,
+} from "../coordination/tenant-coordinator";
+import { createD1MonitoredDomainStore } from "../data/domains";
+import { createD1DependencyStateStore, createDependencyMonitor } from "../dns/dependencies";
+import { createRdapClient, type RdapCache } from "../domains/rdap";
 import { lookupAsn, refreshAsnIndex } from "../enrichment/asn-index";
 import { enrichObservedSource } from "../enrichment/observed-source";
-import { refreshPlatformSourceIntelligence } from "../enrichment/platform-refresh";
+import {
+  loadPlatformSourceIntelligence,
+  type PlatformSpfDataset,
+  refreshPlatformSourceIntelligence,
+} from "../enrichment/platform-refresh";
+import { matchPlatformPrefix } from "../enrichment/sending-platforms";
 import { createScheduledExportDelivery } from "../features/exports/delivery";
 import {
   createD1ExportPersistenceDatabase,
@@ -23,7 +38,14 @@ import {
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
+import { resolveSourceEntityIdentity } from "../features/sources/entities";
+import { createD1IncidentRepository } from "../features/incidents";
 import { createD1IngestAddressDirectory } from "../ingest/addressing";
+import { isInboundCopyMessage, persistInboundCopyMessage } from "../ingest/inbound/queue";
+import {
+  createD1AuditRetentionDatabase,
+  maintainAuditRetention,
+} from "../maintenance/audit-retention";
 import {
   RETAINED_RECONCILIATION_CRON,
   runRetainedReconciliation,
@@ -32,11 +54,12 @@ import {
   createIngestTelemetry,
   emitTerminalDeadLetterFailure,
   INGEST_SPANS,
+  observeDirectOtlp,
   type WorkerTracing,
 } from "../observability";
 import { resolveStoreFirstSecret } from "../security/access";
 import { ExternalDependencyFailure } from "../shared/errors";
-import { correlationFromR2Key } from "../shared/logging";
+import { correlationFromR2Key, createOperationContext } from "../shared/logging";
 import { createResolver } from "../shared/resolver";
 import {
   createD1DetailRetentionDatabase,
@@ -66,13 +89,13 @@ import {
   processQueueBatch,
 } from "../storage/queue-consumer";
 import {
+  createD1RawArchiveRetentionDatabase,
+  maintainRawArchives,
+} from "../storage/raw-archive-retention";
+import {
   createD1ReceiptEventDatabase,
   RECEIPT_EVENT_RETENTION_DAYS,
 } from "../storage/receipt-events";
-import {
-  createD1ResolvedArchiveRetentionDatabase,
-  maintainResolvedNonReportArchives,
-} from "../storage/resolved-archive-retention";
 import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
 import {
   drainPendingAuthenticityReplays,
@@ -81,6 +104,10 @@ import {
 import { createArchivedReportProcessor } from "../storage/report-processor";
 import { createRollupBudget } from "../storage/report-rollup";
 import { createD1ReportDatabase } from "../storage/report-writer";
+import {
+  createD1ResolvedArchiveRetentionDatabase,
+  maintainResolvedNonReportArchives,
+} from "../storage/resolved-archive-retention";
 import { createD1TriageDatabase, recordTriage } from "../storage/triage";
 
 export type { IngestMessage, ReportType } from "../shared/types";
@@ -102,6 +129,9 @@ interface ProcessorSecretEnvironment {
   readonly WEBHOOK_SIGNING_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
   readonly ALERT_CHANNEL_APPROVED_HOSTS?: string;
   readonly ALERT_CHANNEL_APPROVED_HOSTS_STORE?: Pick<SecretsStoreSecret, "get">;
+  readonly RAW_ARCHIVE_RETENTION_DAYS?: string;
+  readonly AUDIT_RETENTION_DAYS?: string;
+  readonly ASSESSMENT_SCHEDULE?: string;
 }
 
 async function telemetrySubjectKeySecret(
@@ -150,6 +180,164 @@ export async function runScheduledExportWork(
   });
 }
 
+export const MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT = 32;
+
+export interface PortfolioMonitoringResult {
+  readonly tenants: number;
+  readonly domains: number;
+  readonly registrationUnavailable: number;
+  readonly dependencyUnavailable: number;
+  readonly truncatedTenants: number;
+}
+
+export interface PortfolioMonitoringDependencies {
+  readonly listTenantIds: () => Promise<readonly string[]>;
+  readonly listActiveDomains: (tenantId: string) => Promise<readonly string[]>;
+  readonly readRotationOffset: (tenantId: string) => Promise<number>;
+  readonly writeRotationOffset: (tenantId: string, nextOffset: number) => Promise<void>;
+  readonly refreshRegistration: (tenantId: string, domain: string) => Promise<void>;
+  readonly checkDependencies: (tenantId: string, domain: string) => Promise<void>;
+}
+
+/**
+ * Keeps external portfolio checks deliberately serial. RDAP and DNS providers
+ * are shared infrastructure, and one tenant must not occupy an unbounded cron
+ * invocation merely because its portfolio grew.
+ */
+export async function runPortfolioMonitoring(
+  dependencies: PortfolioMonitoringDependencies,
+): Promise<PortfolioMonitoringResult> {
+  const tenantIds = await dependencies.listTenantIds();
+  let domains = 0;
+  let registrationUnavailable = 0;
+  let dependencyUnavailable = 0;
+  let truncatedTenants = 0;
+  for (const tenantId of tenantIds) {
+    const candidates = [...(await dependencies.listActiveDomains(tenantId))].sort();
+    if (candidates.length > MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT) truncatedTenants += 1;
+    const requestedOffset = await dependencies.readRotationOffset(tenantId);
+    const startOffset =
+      candidates.length === 0 ? 0 : Math.max(0, Math.trunc(requestedOffset)) % candidates.length;
+    const selected = Array.from(
+      {
+        length: Math.min(candidates.length, MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT),
+      },
+      (_, index) => {
+        const domain = candidates[(startOffset + index) % candidates.length];
+        if (domain === undefined) throw new Error("portfolio rotation selected no domain");
+        return domain;
+      },
+    );
+    for (const domain of selected) {
+      domains += 1;
+      try {
+        await dependencies.refreshRegistration(tenantId, domain);
+      } catch {
+        registrationUnavailable += 1;
+      }
+      try {
+        await dependencies.checkDependencies(tenantId, domain);
+      } catch {
+        dependencyUnavailable += 1;
+      }
+    }
+    if (candidates.length > 0) {
+      await dependencies.writeRotationOffset(
+        tenantId,
+        (startOffset + selected.length) % candidates.length,
+      );
+    }
+  }
+  return {
+    tenants: tenantIds.length,
+    domains,
+    registrationUnavailable,
+    dependencyUnavailable,
+    truncatedTenants,
+  };
+}
+
+export async function runScheduledPortfolioMonitoring(
+  env: Cloudflare.ProcessorEnv,
+): Promise<PortfolioMonitoringResult> {
+  const monitoredDomains = createD1MonitoredDomainStore(env.DB);
+  const registration = createD1RegistrationPersistence(env.DB);
+  const rdap = createRdapClient({ cache: createRdapKvCache(env.CACHE) });
+  const dependencyMonitor = createDependencyMonitor({
+    resolver: createCachedResolver({
+      resolver: createResolver({
+        primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+        secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+      }),
+      cache: env.CACHE,
+      policy: {
+        ttlFloorSeconds: 60 * 60,
+        ttlCeilingSeconds: 24 * 60 * 60,
+        negativeTtlSeconds: 5 * 60,
+      },
+    }),
+    states: createD1DependencyStateStore(env.DB),
+  });
+  return runPortfolioMonitoring({
+    async listTenantIds() {
+      const result = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
+        tenant_id: string;
+      }>();
+      return result.results.map(({ tenant_id }) => tenant_id);
+    },
+    async listActiveDomains(tenantId) {
+      return (await monitoredDomains.list(tenantId))
+        .filter(({ is_active }) => is_active === 1)
+        .map(({ domain }) => domain);
+    },
+    async readRotationOffset(tenantId) {
+      const stored = await env.CACHE.get(portfolioRotationKey(tenantId), "text");
+      if (stored === null || !/^(?:0|[1-9][0-9]*)$/u.test(stored)) return 0;
+      const parsed = Number(stored);
+      return Number.isSafeInteger(parsed) ? parsed : 0;
+    },
+    async writeRotationOffset(tenantId, nextOffset) {
+      await env.CACHE.put(portfolioRotationKey(tenantId), String(nextOffset));
+    },
+    async refreshRegistration(tenantId, domain) {
+      await registration.save(
+        tenantId,
+        domain,
+        await rdap.lookup(domain),
+        new Date().toISOString(),
+      );
+    },
+    async checkDependencies(tenantId, domain) {
+      await dependencyMonitor.check(tenantId, domain);
+    },
+  });
+}
+
+function portfolioRotationKey(tenantId: string): string {
+  return `portfolio-monitor:rotation:${encodeURIComponent(tenantId)}`;
+}
+
+function promotedPlatformKey(address: string, dataset: PlatformSpfDataset | null): string | null {
+  if (dataset === null) return null;
+  return (
+    dataset.entries
+      .map((entry) => ({ entry, match: matchPlatformPrefix(address, entry.expansion.prefixes) }))
+      .filter(
+        (
+          candidate,
+        ): candidate is {
+          readonly entry: PlatformSpfDataset["entries"][number];
+          readonly match: NonNullable<ReturnType<typeof matchPlatformPrefix>>;
+        } => candidate.match !== null,
+      )
+      .sort(
+        (left, right) =>
+          right.match.prefixLength - left.match.prefixLength ||
+          left.entry.key.localeCompare(right.entry.key),
+      )[0]?.entry.key ?? null
+  );
+}
+
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
     async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
@@ -170,15 +358,49 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         return;
       }
       let firstFailure: unknown;
+      if (
+        assessmentScheduleDue(
+          (env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE,
+          controller.cron,
+        )
+      ) {
+        try {
+          await enqueueScheduledAssessments(env);
+        } catch (error: unknown) {
+          firstFailure = error;
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              event: "assessment-scheduling-failed",
+              worker: "processor",
+              cron: controller.cron,
+            }),
+          );
+        }
+      }
       try {
-        await enqueueScheduledAssessments(env);
+        const result = await runScheduledPortfolioMonitoring(env);
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level:
+              result.registrationUnavailable === 0 && result.dependencyUnavailable === 0
+                ? "info"
+                : "warn",
+            event: "portfolio-monitoring-completed",
+            worker: "processor",
+            cron: controller.cron,
+            ...result,
+          }),
+        );
       } catch (error: unknown) {
-        firstFailure = error;
+        firstFailure ??= error;
         console.error(
           JSON.stringify({
             timestamp: new Date().toISOString(),
             level: "error",
-            event: "assessment-scheduling-failed",
+            event: "portfolio-monitoring-failed",
             worker: "processor",
             cron: controller.cron,
           }),
@@ -295,6 +517,40 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
+        const result = await maintainRawArchives({
+          database: createD1RawArchiveRetentionDatabase(env.DB),
+          archive: env.ARCHIVE,
+          now: new Date(),
+          ...((env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS === undefined
+            ? {}
+            : {
+                retentionDays: (env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS,
+              }),
+        });
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "raw-archive-retention-completed",
+            worker: "processor",
+            mode: result.mode,
+            retentionDays: result.retentionDays,
+            rawDeleted: result.rawDeleted,
+            disposition: result.decision.disposition,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "raw-archive-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
         const result = await maintainResolvedNonReportArchives({
           database: createD1ResolvedArchiveRetentionDatabase(env.DB),
           archive: env.ARCHIVE,
@@ -331,6 +587,34 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: "error",
             event: "receipt-event-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
+        const result = await maintainAuditRetention({
+          database: createD1AuditRetentionDatabase(env.DB),
+          now: new Date(),
+          ...((env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS === undefined
+            ? {}
+            : { retentionDays: (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS }),
+        });
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "audit-retention-completed",
+            worker: "processor",
+            ...result,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "audit-retention-failed",
             worker: "processor",
           }),
         );
@@ -418,8 +702,29 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       const triage = createD1TriageDatabase(env.DB);
       const receiptEvents = createD1ReceiptEventDatabase(env.DB);
       if (batch.queue.endsWith("-dlq")) {
+        const reportDeadLetters: Message[] = [];
+        for (const message of batch.messages) {
+          if (!isInboundCopyMessage(message.body)) {
+            reportDeadLetters.push(message);
+            continue;
+          }
+          try {
+            await persistInboundCopyMessage(env.DB, message.body);
+            message.ack();
+          } catch (error: unknown) {
+            if (message.attempts === 6) {
+              console.error({
+                event: "inbound-evidence-dead-letter-terminal-failure",
+                worker: "processor",
+                attempts: message.attempts,
+                error: error instanceof Error ? error.message.slice(0, 240) : "unknown",
+              });
+            }
+            message.retry({ delaySeconds: 30 });
+          }
+        }
         await processDeadLetterBatch(
-          batch,
+          { messages: reportDeadLetters },
           {
             record: async (message) => {
               const preResolutionOutcome = preResolutionOutcomeFromDeadLetter(message);
@@ -481,6 +786,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       const enrichmentSink = createObservedSourceEnrichmentSink(
         createD1ObservedSourceDatabase(env.DB),
       );
+      const incidents = createD1IncidentRepository(env.DB);
       const correlationIds = new WeakMap<object, string>();
       const correlationIdFor = (message: { readonly r2Key: string }): string => {
         const cached = correlationIds.get(message);
@@ -501,6 +807,10 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           "MAX_DECOMPRESSED_BYTES",
         ),
         async enrichSource(source): Promise<void> {
+          const [platforms, publicSuffixIndex] = await Promise.all([
+            loadPlatformSourceIntelligence({ bucket: env.REFERENCE_DATA }),
+            loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }).catch(() => undefined),
+          ]);
           await enrichObservedSource(source, {
             resolver,
             lookupAsn: (address) =>
@@ -509,6 +819,22 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               }),
             cache: env.CACHE,
             sink: enrichmentSink,
+            resolveEntity: ({ ip, ptr, asn, networkOperator }) =>
+              resolveSourceEntityIdentity({
+                ip,
+                providerKey: promotedPlatformKey(ip, platforms),
+                ptr,
+                asn,
+                networkOperator,
+                ...(publicSuffixIndex === undefined ? {} : { publicSuffixIndex }),
+              }),
+          });
+        },
+        async observeSpoof(observation): Promise<void> {
+          await incidents.cluster({
+            ...observation,
+            sourceNetwork: sourceNetwork(observation.sourceIp),
+            verdictQuality: "observed",
           });
         },
         telemetry: {
@@ -584,8 +910,23 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           }
         },
       };
+      const reportMessages: Message[] = [];
+      for (const message of batch.messages) {
+        if (!isInboundCopyMessage(message.body)) {
+          reportMessages.push(message);
+          continue;
+        }
+        try {
+          await persistInboundCopyMessage(env.DB, message.body);
+          message.ack();
+        } catch {
+          // The queue contains metadata only. Exhausted retries move the same
+          // body-free payload to the configured DLQ for another D1 attempt.
+          message.retry({ delaySeconds: 30 });
+        }
+      }
       await processQueueBatch(
-        batch,
+        { messages: reportMessages },
         createRecipientResolvingProcessor({
           processor: tracedProcessor,
           directory: createD1IngestAddressDirectory(env.DB),
@@ -610,6 +951,58 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       );
     },
   };
+}
+
+function createRdapKvCache(cache: KVNamespace): RdapCache {
+  return {
+    async match(request) {
+      const stored = await cache.get<RdapKvEntry>(rdapKvKey(request), "json");
+      if (stored === null || !isRdapKvEntry(stored)) return undefined;
+      return new Response(stored.body, {
+        status: stored.status,
+        headers: stored.headers,
+      });
+    },
+    async put(request, response) {
+      const copy = response.clone();
+      const headers = Object.fromEntries(copy.headers.entries());
+      const ttl = rdapCacheTtl(headers["cache-control"]);
+      await cache.put(
+        rdapKvKey(request),
+        JSON.stringify({ status: copy.status, headers, body: await copy.text() }),
+        { expirationTtl: ttl },
+      );
+    },
+  };
+}
+
+interface RdapKvEntry {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+}
+
+function rdapKvKey(request: RequestInfo | URL): string {
+  const url = request instanceof Request ? request.url : new URL(request.toString()).toString();
+  return `rdap/v1/${encodeURIComponent(url)}`;
+}
+
+function rdapCacheTtl(cacheControl: string | undefined): number {
+  const parsed = /(?:^|,)\s*s-maxage=(\d+)/iu.exec(cacheControl ?? "")?.[1];
+  const value = parsed === undefined ? 3_600 : Number(parsed);
+  return Number.isSafeInteger(value) ? Math.min(86_400, Math.max(60, value)) : 3_600;
+}
+
+function isRdapKvEntry(value: unknown): value is RdapKvEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof (value as Partial<RdapKvEntry>).status === "number" &&
+    typeof (value as Partial<RdapKvEntry>).body === "string" &&
+    typeof (value as Partial<RdapKvEntry>).headers === "object" &&
+    (value as Partial<RdapKvEntry>).headers !== null
+  );
 }
 
 function notificationSender(sender: string, reportingDomain: string): string {
@@ -845,4 +1238,56 @@ function requiredPositiveInteger(value: string, name: string): number {
   return parsed;
 }
 
-export default createProcessorHandler() satisfies ExportedHandler<Cloudflare.ProcessorEnv>;
+function sourceNetwork(address: string): string {
+  const ipv4 = address.split(".").map(Number);
+  if (
+    ipv4.length === 4 &&
+    ipv4.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)
+  ) {
+    return `${ipv4[0]}.${ipv4[1]}.${ipv4[2]}.0/24`;
+  }
+  const halves = address.toLowerCase().split("::");
+  if (halves.length > 2) return `${address}/128`;
+  const left = halves[0] === "" ? [] : (halves[0]?.split(":") ?? []);
+  const right = halves.length === 1 || halves[1] === "" ? [] : (halves[1]?.split(":") ?? []);
+  const missing = 8 - left.length - right.length;
+  const groups = [...left, ...Array.from({ length: Math.max(0, missing) }, () => "0"), ...right];
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/u.test(group))) {
+    return `${address}/128`;
+  }
+  return `${groups
+    .slice(0, 4)
+    .map((group) => Number.parseInt(group, 16).toString(16))
+    .join(":")}::/64`;
+}
+
+const processorHandler = createProcessorHandler();
+
+export default {
+  scheduled(controller, env, context): Promise<void> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "processor",
+        operation: "scheduled",
+        correlationId: operation.correlationId,
+        environment: env,
+        context,
+      },
+      () => processorHandler.scheduled(controller, env),
+    );
+  },
+  queue(batch, env, context): Promise<void> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "processor",
+        operation: "queue",
+        correlationId: operation.correlationId,
+        environment: env,
+        context,
+      },
+      () => processorHandler.queue(batch, env),
+    );
+  },
+} satisfies ExportedHandler<Cloudflare.ProcessorEnv>;

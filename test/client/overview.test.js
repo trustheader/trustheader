@@ -2,7 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { loadOverview, OverviewGuidance } from "../../src/client/overview.jsx";
+import {
+  collapseConsecutiveAssessmentActivity,
+  loadOverview,
+  OverviewGuidance,
+} from "../../src/client/overview.jsx";
 import Overview from "../../src/features/overview/overview.jsx";
 
 const overview = {
@@ -42,9 +46,43 @@ describe("overview client", () => {
     expect(html).toContain("How to read this overview");
     expect(html).toContain("aligned pass rate counts messages");
     expect(html).toContain("could not be checked is not treated as passing or failing");
+    expect(html).toContain("stored assessment grade does not independently qualify");
     expect(html).toContain("<details");
     expect(html).toContain("<summary");
     expect(html).toContain('aria-controls="overview-guidance-content"');
+  });
+
+  it("collapses consecutive identical assessment activity while retaining the newest link", () => {
+    const repeated = [
+      {
+        id: "assessment-3",
+        kind: "assessment",
+        title: "Assessment completed",
+        detail: "example.invalid · 75/100 · Grade C",
+        occurredAt: "2026-08-19T12:03:00.000Z",
+        href: "/assessments?policyDomain=example.invalid&runId=3",
+        tone: "neutral",
+      },
+      {
+        id: "assessment-2",
+        kind: "assessment",
+        title: "Assessment completed",
+        detail: "example.invalid · 75/100 · Grade C",
+        occurredAt: "2026-08-19T12:02:00.000Z",
+        href: "/assessments?policyDomain=example.invalid&runId=2",
+        tone: "neutral",
+      },
+      overview.recentActivity[0],
+    ];
+
+    expect(collapseConsecutiveAssessmentActivity(repeated)).toEqual([
+      expect.objectContaining({
+        id: "assessment-3",
+        href: "/assessments?policyDomain=example.invalid&runId=3",
+        detail: "example.invalid · 75/100 · Grade C · repeated 2 times",
+      }),
+      overview.recentActivity[0],
+    ]);
   });
 
   it("loads the authenticated overview envelope", async () => {
@@ -91,7 +129,8 @@ describe("overview client", () => {
     expect(html).toContain("Could not check");
     expect(html).toContain('href="/domains/example.com"');
     expect(html).toContain('href="/alerts"');
-    expect(html).toContain("19/08/2026, 12:00:00 UTC");
+    expect(html).toContain('data-presentation="timestamp"');
+    expect(html).toContain("19 Aug 2026, 12:00 UTC");
   });
 
   it("renders the populated TrustHeader overview structure and an honest trend preview", () => {

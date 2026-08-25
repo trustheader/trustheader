@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -59,6 +62,11 @@ const LEGACY_XML = `<?xml version="1.0"?>
   </record>
 </feedback>`;
 
+const EXTENSIONS_XML = readFileSync(
+  fileURLToPath(new URL("../../fixtures/ingest/rfc9990-extensions.xml", import.meta.url)),
+  "utf8",
+);
+
 describe("DMARC aggregate parser", () => {
   it("parses current-schema fields and keeps disposition pass distinct", () => {
     const result = parseAggregateReport(CURRENT_XML);
@@ -91,6 +99,90 @@ describe("DMARC aggregate parser", () => {
     expect(result.data?.records[0]?.authResults.dkim[0]?.selector).toBeNull();
     expect(result.data?.records[0]?.authResults.spf).toHaveLength(2);
     expect(result.warnings.some((warning) => warning.code === "missing-selector")).toBe(true);
+  });
+
+  it("retains a current-schema report with a missing required selector as a warned malformed shape", () => {
+    const result = parseAggregateReport(CURRENT_XML.replace("<selector>a</selector>", ""));
+
+    expect(result.ok).toBe(true);
+    expect(result.schemaGeneration).toBe("rfc9990");
+    expect(result.data?.records[0]?.authResults.dkim[0]?.selector).toBeNull();
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "missing-selector" })]),
+    );
+  });
+
+  it("preserves namespaced RFC 9990 file and record extension elements", () => {
+    const result = parseAggregateReport(EXTENSIONS_XML);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.extensions).toEqual([
+      {
+        local: "file-data",
+        namespace: "urn:example:aggregate-extension",
+        attributes: { source: "synthetic" },
+        text: null,
+        children: [
+          {
+            local: "detail",
+            namespace: "urn:example:aggregate-extension",
+            attributes: {},
+            text: "preserve file data",
+            children: [],
+          },
+        ],
+      },
+    ]);
+    expect(result.data?.records[0]?.extensions).toEqual([
+      {
+        local: "record-data",
+        namespace: "urn:example:aggregate-extension",
+        attributes: { source: "synthetic" },
+        text: null,
+        children: [
+          {
+            local: "detail",
+            namespace: "urn:example:aggregate-extension",
+            attributes: {},
+            text: "preserve record data",
+            children: [],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("does not let extension descendants overwrite normal DMARC record fields", () => {
+    const source = EXTENSIONS_XML.replace(
+      "<sample:detail>preserve record data</sample:detail>",
+      [
+        "<sample:detail>preserve record data</sample:detail>",
+        "<sample:row><sample:source_ip>203.0.113.99</sample:source_ip><sample:count>99</sample:count></sample:row>",
+        "<sample:identifiers><sample:header_from>extension.example.invalid</sample:header_from></sample:identifiers>",
+        "<sample:auth_results><sample:dkim><sample:domain>extension.example.invalid</sample:domain><sample:selector>extension</sample:selector><sample:result>fail</sample:result></sample:dkim></sample:auth_results>",
+      ].join(""),
+    );
+
+    const result = parseAggregateReport(source);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.records[0]?.row).toMatchObject({ sourceIp: "192.0.2.1", count: 1 });
+    expect(result.data?.records[0]?.identifiers.headerFrom).toBe("example.invalid");
+    expect(result.data?.records[0]?.authResults.dkim).toEqual([
+      expect.objectContaining({ domain: "example.invalid", selector: "synthetic", result: "pass" }),
+    ]);
+  });
+
+  it("rejects malformed extension XML without treating it as a preserved report", () => {
+    const result = parseAggregateReport(
+      EXTENSIONS_XML.replace("</sample:file-data>", "</sample:wrong-close>"),
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.data?.extensions).toEqual([expect.objectContaining({ local: "file-data" })]);
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "xml-parse-error" })]),
+    );
   });
 
   it("normalises IPv6, language attributes, empty elements, enums, and open reason types", () => {

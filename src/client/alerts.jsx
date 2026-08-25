@@ -1,10 +1,18 @@
-import { Activity, ChartColumn, GitCompare, Search, TriangleAlert } from "lucide-react";
+import {
+  Activity,
+  ChartColumn,
+  GitCompare,
+  Search,
+  ShieldAlert,
+  TriangleAlert,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
   Button,
   EmptyState,
+  ErrorState,
   LoadingState,
   Panel,
   StatusPill,
@@ -12,6 +20,7 @@ import {
   Tabs,
   Toggle,
 } from "./design-system.jsx";
+import { Timestamp } from "./presentation.jsx";
 
 const severities = ["critical", "warn", "info"];
 const deliveryModes = ["immediate", "digest"];
@@ -52,6 +61,26 @@ const rulePresentation = {
     description:
       "Fires when an active sending domain has no admitted DMARC aggregate report by its configured interval.",
   },
+  "registration-change": {
+    Icon: GitCompare,
+    description: "Tracks material registration changes for monitored domains.",
+  },
+  "dependency-failure": {
+    Icon: TriangleAlert,
+    description: "Tracks failures in discovered email-delivery dependencies.",
+  },
+  "lockdown-drift": {
+    Icon: ShieldAlert,
+    description: "Tracks drift from the generated non-sending lockdown posture.",
+  },
+};
+
+const ruleScopeKinds = {
+  "ingest-pipeline-health": "tenant",
+  "ingest-pipeline-quiet": "tenant",
+  "registration-change": "domain",
+  "dependency-failure": "domain",
+  "lockdown-drift": "domain",
 };
 
 export function buildRulePatch(draft) {
@@ -107,24 +136,28 @@ export default function AlertsPage() {
   const [notice, setNotice] = useState("");
 
   const refresh = useCallback(async () => {
-    try {
-      const [ruleData, channelData, historyData, digestData] = await Promise.all([
-        alertApiRequest("/api/v1/alerts/rules"),
-        alertApiRequest("/api/v1/alerts/channels"),
-        alertApiRequest("/api/v1/alerts/history?limit=50"),
-        alertApiRequest("/api/v1/alerts/digests?limit=50"),
-      ]);
-      setModel({
-        rules: ruleData.rules,
-        channels: channelData.channels,
-        events: historyData.events,
-        digests: digestData.digests,
-      });
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Alerts could not load.");
-      setModel({ rules: [], channels: [], events: [], digests: [] });
-    }
+    const [rules, channels, history, digests, channelDeliveries] = await Promise.allSettled([
+      alertApiRequest("/api/v1/alerts/rules"),
+      alertApiRequest("/api/v1/alerts/channels"),
+      alertApiRequest("/api/v1/alerts/history?limit=50"),
+      alertApiRequest("/api/v1/alerts/digests?limit=50"),
+      alertApiRequest("/api/v1/channel-deliveries?limit=50"),
+    ]);
+    setModel({
+      rules: alertSectionData(rules, "rules"),
+      channels: alertSectionData(channels, "channels"),
+      events: alertSectionData(history, "events"),
+      digests: alertSectionData(digests, "digests"),
+      channelDeliveries: alertObjectSectionData(channelDeliveries, "channels"),
+      sectionErrors: {
+        ...alertSectionError(rules, "rules"),
+        ...alertSectionError(channels, "channels"),
+        ...alertSectionError(history, "events"),
+        ...alertSectionError(digests, "digests"),
+        ...alertObjectSectionError(channelDeliveries, "channelDeliveries", "channels"),
+      },
+    });
+    setError("");
   }, []);
 
   useEffect(() => {
@@ -199,6 +232,19 @@ export default function AlertsPage() {
             "Alert channel removed and detached from rules.",
           )
         }
+        onReplaceHeaders={(channelId, headers) =>
+          run(
+            () =>
+              alertApiRequest(
+                `/api/v1/channel-deliveries/${encodeURIComponent(channelId)}/headers`,
+                {
+                  method: "PUT",
+                  body: JSON.stringify({ headers }),
+                },
+              ),
+            "Webhook custom headers replaced.",
+          )
+        }
       />
     </div>
   );
@@ -209,10 +255,13 @@ export function AlertsDashboard({
   channels,
   events,
   digests,
+  channelDeliveries = { channels: [], retryScheduleSeconds: [0, 5, 10] },
   onSaveRule,
   onAddChannel,
   onTestChannel,
   onRemoveChannel,
+  onReplaceHeaders = () => {},
+  sectionErrors = {},
 }) {
   const [activeTab, setActiveTab] = useState("rules");
   const tabs = [
@@ -229,11 +278,16 @@ export function AlertsDashboard({
         onChange={setActiveTab}
       />
       <TabPanel id="rules" activeId={activeTab}>
-        {rules.length === 0 ? (
+        {sectionErrors.rules === undefined && rules.length === 0 ? (
           <EmptyState title="No alert rules are available">
             <p>The shipped rule catalogue could not be loaded.</p>
           </EmptyState>
         ) : null}
+        {sectionErrors.rules === undefined ? null : (
+          <ErrorState title="Rule configuration could not load">
+            <p>{sectionErrors.rules}</p>
+          </ErrorState>
+        )}
         <div className="alert-rule-stack">
           {rules.map((rule) => (
             <RuleEditor key={rule.ruleId} rule={rule} channels={channels} onSave={onSaveRule} />
@@ -247,11 +301,16 @@ export function AlertsDashboard({
           <p>Channels are added, tested, or removed; they are never edited in place.</p>
         </div>
         <AddChannelForm onAdd={onAddChannel} />
-        {channels.length === 0 ? (
+        {sectionErrors.channels === undefined && channels.length === 0 ? (
           <EmptyState title="No delivery channels configured">
             <p>Add an allowlisted email address or an HTTPS webhook.</p>
           </EmptyState>
         ) : null}
+        {sectionErrors.channels === undefined ? null : (
+          <ErrorState title="Delivery channels could not load">
+            <p>{sectionErrors.channels}</p>
+          </ErrorState>
+        )}
         <div className="panel-stack alert-channel-list">
           {channels.map((channel) => (
             <Panel key={channel.channelId}>
@@ -279,15 +338,25 @@ export function AlertsDashboard({
             </Panel>
           ))}
         </div>
+        <WebhookDeliveryLog
+          snapshot={channelDeliveries}
+          error={sectionErrors.channelDeliveries}
+          onReplaceHeaders={onReplaceHeaders}
+        />
       </TabPanel>
 
       <TabPanel id="history" activeId={activeTab}>
         <h2 id="alert-history-heading">Alert history</h2>
-        {events.length === 0 ? (
+        {sectionErrors.events === undefined && events.length === 0 ? (
           <EmptyState title="Nothing has fired yet">
             <p>Alert events and their delivery attempts will appear here.</p>
           </EmptyState>
         ) : null}
+        {sectionErrors.events === undefined ? null : (
+          <ErrorState title="Alert history could not load">
+            <p>{sectionErrors.events}</p>
+          </ErrorState>
+        )}
         {events.length === 0 ? null : (
           <Panel variant="flush" className="state-section">
             <div className="table-scroll" tabIndex="0">
@@ -323,7 +392,9 @@ export function AlertsDashboard({
                       <td>
                         <AttemptList attempts={event.attempts} />
                       </td>
-                      <td>{event.createdAt}</td>
+                      <td>
+                        <Timestamp value={event.createdAt} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -333,7 +404,14 @@ export function AlertsDashboard({
         )}
 
         <h2 id="alert-digests-heading">Digests</h2>
-        {digests.length === 0 ? <p>No digests recorded.</p> : null}
+        {sectionErrors.digests === undefined && digests.length === 0 ? (
+          <p>No digests recorded.</p>
+        ) : null}
+        {sectionErrors.digests === undefined ? null : (
+          <ErrorState title="Digest history could not load">
+            <p>{sectionErrors.digests}</p>
+          </ErrorState>
+        )}
         {digests.length === 0 ? null : (
           <Panel variant="flush" className="state-section">
             <div className="table-scroll" tabIndex="0">
@@ -381,14 +459,223 @@ export function AlertsDashboard({
   );
 }
 
+function alertSectionData(result, key) {
+  if (result.status !== "fulfilled" || !Array.isArray(result.value[key])) return [];
+  return result.value[key];
+}
+
+function alertSectionError(result, key) {
+  if (result.status === "fulfilled" && Array.isArray(result.value[key])) return {};
+  return {
+    [key]:
+      result.status === "rejected" && result.reason instanceof Error
+        ? result.reason.message
+        : "The response was invalid.",
+  };
+}
+
+function alertObjectSectionData(result, arrayKey) {
+  if (
+    result.status !== "fulfilled" ||
+    result.value === null ||
+    typeof result.value !== "object" ||
+    !Array.isArray(result.value[arrayKey])
+  ) {
+    return { channels: [], retryScheduleSeconds: [0, 5, 10] };
+  }
+  return result.value;
+}
+
+function alertObjectSectionError(result, errorKey, arrayKey) {
+  if (
+    result.status === "fulfilled" &&
+    result.value !== null &&
+    typeof result.value === "object" &&
+    Array.isArray(result.value[arrayKey])
+  ) {
+    return {};
+  }
+  return {
+    [errorKey]:
+      result.status === "rejected" && result.reason instanceof Error
+        ? result.reason.message
+        : "The response was invalid.",
+  };
+}
+
+export function WebhookDeliveryLog({ snapshot, error, onReplaceHeaders }) {
+  const channels = Array.isArray(snapshot?.channels) ? snapshot.channels : [];
+  const schedule = Array.isArray(snapshot?.retryScheduleSeconds)
+    ? snapshot.retryScheduleSeconds
+    : [0, 5, 10];
+  return (
+    <section aria-labelledby="webhook-delivery-log-heading">
+      <div className="page-section-heading">
+        <h2 id="webhook-delivery-log-heading">Webhook delivery log</h2>
+        <p>
+          Immediate, then after {schedule[1] ?? 5}s and {schedule[2] ?? 10}s; three attempts
+          maximum. Each chain keeps one idempotency key. Terminal failures remain visible here.
+        </p>
+      </div>
+      {error === undefined ? null : (
+        <ErrorState title="Webhook delivery log could not load">
+          <p>{error}</p>
+        </ErrorState>
+      )}
+      {error === undefined && channels.length === 0 ? (
+        <EmptyState title="No webhook channels configured">
+          <p>Add a webhook channel to configure headers and review delivery attempts.</p>
+        </EmptyState>
+      ) : null}
+      <div className="panel-stack">
+        {channels.map((channel) => (
+          <Panel key={channel.channelId}>
+            <div className="panel-heading-row">
+              <div>
+                <h3>{channel.channelId}</h3>
+                <p>Custom header values are write-only and always masked.</p>
+              </div>
+            </div>
+            {channel.headers.length === 0 ? (
+              <p>No custom headers configured.</p>
+            ) : (
+              <ul aria-label={`${channel.channelId} masked custom headers`}>
+                {channel.headers.map((header) => (
+                  <li key={header.name}>
+                    <code>{header.name}</code>: <span>{header.maskedValue}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <WebhookHeadersEditor channel={channel} onReplace={onReplaceHeaders} />
+            {channel.deliveries.length === 0 ? (
+              <p>No webhook delivery attempts recorded.</p>
+            ) : (
+              <div className="table-scroll" tabIndex="0">
+                <table>
+                  <caption>{channel.channelId} webhook attempt chains</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Idempotency key</th>
+                      <th scope="col">State</th>
+                      <th scope="col">Attempts</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {channel.deliveries.map((delivery, index) => (
+                      <tr key={delivery.idempotencyKey ?? `legacy-${String(index)}`}>
+                        <td>
+                          <code>{delivery.idempotencyKey ?? "Unavailable for legacy attempt"}</code>
+                        </td>
+                        <td>
+                          <StatusPill tone={webhookDeliveryTone(delivery.state)}>
+                            {delivery.state}
+                          </StatusPill>
+                        </td>
+                        <td>
+                          <ol>
+                            {delivery.attempts.map((attempt) => (
+                              <li key={attempt.attemptId}>
+                                Attempt {attempt.attemptNumber}: {attempt.outcome}
+                                {attempt.statusCode === null ? "" : ` · HTTP ${attempt.statusCode}`}{" "}
+                                · {attempt.at}
+                                {attempt.detail === null ? "" : ` · ${attempt.detail}`}
+                              </li>
+                            ))}
+                          </ol>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function WebhookHeadersEditor({ channel, onReplace }) {
+  const [rows, setRows] = useState(
+    channel.headers.map((header) => ({ name: header.name, value: "" })),
+  );
+
+  function update(index, field, value) {
+    setRows(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, [field]: value } : row)));
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    void onReplace(channel.channelId, rows);
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <fieldset>
+        <legend>Replace custom headers</legend>
+        <p>
+          Re-enter every value. Saving replaces the complete set; leaving the set empty clears it.
+        </p>
+        {rows.map((row, index) => (
+          <div key={`${String(index)}-${row.name}`}>
+            <label>
+              Header name{" "}
+              <input
+                required
+                value={row.name}
+                onChange={(event) => update(index, "name", event.target.value)}
+              />
+            </label>{" "}
+            <label>
+              Secret value{" "}
+              <input
+                required
+                type="password"
+                autoComplete="new-password"
+                value={row.value}
+                onChange={(event) => update(index, "value", event.target.value)}
+              />
+            </label>{" "}
+            <Button
+              type="button"
+              intent="ghost"
+              onClick={() => setRows(rows.filter((_item, rowIndex) => rowIndex !== index))}
+            >
+              Remove header
+            </Button>
+          </div>
+        ))}
+        <Button
+          type="button"
+          intent="ghost"
+          disabled={rows.length >= 8}
+          onClick={() => setRows([...rows, { name: "", value: "" }])}
+        >
+          Add header
+        </Button>{" "}
+        <Button type="submit" intent="secondary">
+          Replace headers
+        </Button>
+      </fieldset>
+    </form>
+  );
+}
+
+function webhookDeliveryTone(state) {
+  if (state === "delivered") return "ok";
+  if (state === "retrying") return "warn";
+  return "ember";
+}
+
 function RuleEditor({ rule, channels, onSave }) {
   const presentation = rulePresentation[rule.ruleType] ?? {
     Icon: Activity,
     description: "Uses the stored rule configuration and its tenant-scoped evidence.",
   };
   const RuleIcon = presentation.Icon;
-  const tenantWide =
-    rule.ruleType === "ingest-pipeline-health" || rule.ruleType === "ingest-pipeline-quiet";
+  const tenantWide = ruleScopeKinds[rule.ruleType] === "tenant";
   const noReport = rule.ruleType === "no-report";
   const [enabled, setEnabled] = useState(rule.enabled);
   const [severity, setSeverity] = useState(rule.severity);
@@ -675,6 +962,9 @@ function ruleTitle(ruleType) {
     "ingest-pipeline-health": "Ingest pipeline health",
     "ingest-pipeline-quiet": "Ingest pipeline quiet",
     "no-report": "No DMARC aggregate report",
+    "registration-change": "Registration change",
+    "dependency-failure": "Dependency failure",
+    "lockdown-drift": "Non-sending lockdown drift",
   };
   return titles[ruleType] ?? ruleType;
 }

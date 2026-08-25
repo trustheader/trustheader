@@ -9,7 +9,7 @@ import {
 import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
 import type { TriageDatabase, TriageSqlCommand } from "../../src/storage/triage";
 
-it("triages a parsed report missing required storage fields as permanent", async () => {
+it("triages a successful parser result missing report_metadata.email as an internal processing failure", async () => {
   const triageCommands: TriageSqlCommand[] = [];
   const failed = vi.fn<
     (message: { readonly r2Key: string }, stage: "decode" | "parse" | "storage") => Promise<void>
@@ -48,11 +48,15 @@ it("triages a parsed report missing required storage fields as permanent", async
   }
 
   expect(failure).toBeInstanceOf(PermanentQueueFailure);
-  expect(failure).toMatchObject({ code: "invalid-payload" });
+  expect(failure).toMatchObject({ code: "broken-invariant" });
   expect(triageCommands).toHaveLength(1);
   expect(triageCommands[0]?.params[2]).toBe("example.invalid");
   expect(triageCommands[0]?.params).toEqual(
-    expect.arrayContaining(["malformed", "invalid-payload"]),
+    expect.arrayContaining([
+      "processing-failure",
+      "broken-invariant",
+      expect.stringContaining("report_metadata.email"),
+    ]),
   );
   expect(failed).toHaveBeenCalledOnce();
   expect(failed.mock.calls[0]?.[0].r2Key).toContain("missing-email");
@@ -128,6 +132,42 @@ it("stores a directly archived aggregate XML report", async () => {
     0,
     expect.any(String),
   ]);
+});
+
+it("hands only observed double-fail aggregate rows to spoof clustering", async () => {
+  const observeSpoof = vi.fn(() => Promise.resolve());
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(aggregateXml({ includeReporterEmail: true, failAuth: true })),
+    reports: storingReportDatabase(),
+    triage: capturingTriageDatabase([]),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+    observeSpoof,
+  });
+
+  await processor.process(
+    {
+      ...messageBody("spoof-observation"),
+      r2Key: "raw/dmarc-aggregate/2026-08-18/spoof-observation.xml",
+    },
+    1,
+  );
+
+  expect(observeSpoof).toHaveBeenCalledOnce();
+  expect(observeSpoof).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tenantId: "default",
+      observationKey: expect.stringMatching(/^\d+:0$/u),
+      sourceIp: "192.0.2.1",
+      volume: 1,
+      verdict: "dkim-fail-spf-fail",
+      policyDomain: "example.invalid",
+      reporterOrg: "Synthetic Reporter",
+      reportPeriodStart: "2026-08-17T00:00:00.000Z",
+      reportPeriodEnd: "2026-08-18T00:00:00.000Z",
+    }),
+  );
 });
 
 it("routes a mailed gzip TLS-RPT part to its parser without a queue hint", async () => {
@@ -956,7 +996,7 @@ function aggregateMessage(options: { includeReporterEmail: boolean }): string {
   ].join("\r\n");
 }
 
-function aggregateXml(options: { includeReporterEmail: boolean }): string {
+function aggregateXml(options: { includeReporterEmail: boolean; failAuth?: boolean }): string {
   const email = options.includeReporterEmail
     ? "<email>reports@reporter.example.invalid</email>"
     : "";
@@ -970,7 +1010,7 @@ function aggregateXml(options: { includeReporterEmail: boolean }): string {
     <policy_published><domain>example.invalid</domain><p>none</p></policy_published>
     <record>
       <row><source_ip>192.0.2.1</source_ip><count>1</count>
-        <policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated>
+        <policy_evaluated><disposition>none</disposition><dkim>${options.failAuth === true ? "fail" : "pass"}</dkim><spf>${options.failAuth === true ? "fail" : "pass"}</spf></policy_evaluated>
       </row>
       <identifiers><header_from>example.invalid</header_from></identifiers>
       <auth_results/>

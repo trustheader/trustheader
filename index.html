@@ -8,6 +8,18 @@
       content="TrustHeader email security reporting and posture dashboard"
     />
     <title>TrustHeader</title>
+    <script data-theme-bootstrap>
+      (() => {
+        let theme = "system";
+        try {
+          const storedTheme = localStorage.getItem("trustheader-theme");
+          if (storedTheme === "dark" || storedTheme === "light") theme = storedTheme;
+        } catch {
+          // System preference remains available when browser storage is disabled.
+        }
+        document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

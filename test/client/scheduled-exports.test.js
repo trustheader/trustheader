@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
+  artifactFormatLabel,
   buildScheduledExportInput,
   createScheduledExportsRequestCoordinator,
   loadScheduledExport,
@@ -13,6 +14,12 @@ import {
 } from "../../src/client/scheduled-exports.jsx";
 
 describe("scheduled export client contract", () => {
+  it("labels the stakeholder artifact as a formatted HTML report", () => {
+    expect(artifactFormatLabel("stakeholder")).toBe("Formatted HTML");
+    expect(artifactFormatLabel("technical")).toBe("Technical Markdown");
+    expect(artifactFormatLabel("csv")).toBe("CSV");
+  });
+
   it("explains schedule creation and management consequences", () => {
     const markup = renderToStaticMarkup(createElement(ScheduledExportsGuidance));
 

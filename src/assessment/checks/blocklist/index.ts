@@ -1,7 +1,10 @@
+export type { BlocklistDelistingGuidance } from "../../../reference-data/blocklist-delisting";
+export { BLOCKLIST_DELISTING_GUIDANCE } from "../../../reference-data/blocklist-delisting";
+export type { BlocklistAssessmentResult } from "./assessment";
 export {
+  assessBlocklist,
   BLOCKLIST_REPUTATION_CODES,
   BLOCKLIST_SOURCE_DECISIONS,
-  assessBlocklist,
   checkBlocklistIps,
   classifyBlocklistResponse,
   runBlocklistCheck,
@@ -23,4 +26,3 @@ export type {
   BlocklistReputation,
   BlocklistUnavailableReason,
 } from "./types";
-export type { BlocklistAssessmentResult } from "./assessment";

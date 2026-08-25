@@ -33,7 +33,7 @@ describe("assessment run controls", () => {
     expect(ownedPolicyDomain(policyDomain, { status: "loading" })).toBeNull();
   });
 
-  it("states the one-run bound and exposes keyboard-native run links", () => {
+  it("states the one-run bound without rendering a second run-history surface", () => {
     const markup = renderToStaticMarkup(
       createElement(AssessmentRunControls, {
         policyDomain,
@@ -56,11 +56,9 @@ describe("assessment run controls", () => {
 
     expect(markup).toContain(ASSESSMENT_TRIGGER_BOUND);
     expect(markup).toContain('aria-describedby="assessment-trigger-bound"');
-    expect(markup).toContain('aria-label="Assessment runs for example.invalid"');
-    expect(markup).toContain(
-      'aria-current="page" href="/assessments?policyDomain=example.invalid&amp;runId=42"',
-    );
-    expect(markup).toContain("Load older runs");
+    expect(markup).not.toContain("Run history");
+    expect(markup).not.toContain('aria-label="Assessment runs for example.invalid"');
+    expect(markup).not.toContain("Load older runs");
   });
 
   it("gives freshly fetched status precedence while preserving already loaded runs", () => {

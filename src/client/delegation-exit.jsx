@@ -2,6 +2,7 @@ import { Download } from "lucide-react";
 import { useState } from "react";
 
 import { Button, ErrorState, Explanation, Panel, StatusPill } from "./design-system.jsx";
+import { Timestamp } from "./presentation.jsx";
 
 const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 
@@ -334,7 +335,9 @@ export function DelegationExitPage({ bundle = null, onDownload = downloadDelegat
           </div>
           <div>
             <dt>Published at</dt>
-            <dd>{policy.publishedAt}</dd>
+            <dd>
+              <Timestamp value={policy.publishedAt} />
+            </dd>
           </div>
           <div>
             <dt>Policy URL</dt>

@@ -4,6 +4,7 @@ import {
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import { authorizationStatus, roleResolutionEnvironment } from "../security/roles";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const DIAGNOSTICS_PATH = "/api/v1/diagnostics";
@@ -53,11 +54,18 @@ export async function handleDiagnosticsRequest(
     return apiError(500, "configuration-error", "Internal configuration error");
   }
   try {
-    const diagnostics = await dependencies.diagnostics.load(tenantId, {
-      from: from.toISOString(),
-      to: to.toISOString(),
-      previousFrom: previousFrom.toISOString(),
-    });
+    const authorization = roleResolutionEnvironment(dependencies.accessEnvironment);
+    if (authorization === null) {
+      return apiError(500, "configuration-error", "Internal configuration error");
+    }
+    const [diagnostics, authorizationState] = await Promise.all([
+      dependencies.diagnostics.load(tenantId, {
+        from: from.toISOString(),
+        to: to.toISOString(),
+        previousFrom: previousFrom.toISOString(),
+      }),
+      authorizationStatus(authorization),
+    ]);
     return apiSuccess({
       diagnostics: Object.freeze({
         window: Object.freeze({
@@ -65,6 +73,7 @@ export async function handleDiagnosticsRequest(
           from: from.toISOString(),
           to: to.toISOString(),
         }),
+        ...authorizationState,
         ...diagnostics,
       }),
     });

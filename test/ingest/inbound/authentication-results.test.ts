@@ -1,0 +1,252 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  AUTHENTICATION_EVALUATED_BY_LABEL,
+  AUTHENTICATION_UNVERIFIED_PROVENANCE,
+  AuthenticationHeaderError,
+  parseAuthenticationEvidence,
+} from "../../../src/ingest/inbound/authentication-results";
+
+function provisionalFixture(name: string): string {
+  const lines = readFileSync(`test/fixtures/ingest/${name}`, "utf8").trim().split(/\r?\n/);
+  expect(lines[0]).toMatch(/^# provisional:/);
+  return lines
+    .slice(1)
+    .join(" ")
+    .replace(/^Authentication-Results:\s*/i, "");
+}
+
+describe("RFC 8601 Authentication-Results", () => {
+  it("parses a conformant authserv-id and registered results", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [
+          "receiver.invalid; spf=pass smtp.mailfrom=sender.invalid; dkim=fail header.d=sender.invalid",
+        ],
+      },
+      { dialect: "rfc8601" },
+    );
+
+    expect(
+      parsed.observations.map(({ method, result, resultClass }) => ({
+        method,
+        result,
+        resultClass,
+      })),
+    ).toEqual([
+      { method: "spf", result: "pass", resultClass: "registered" },
+      { method: "dkim", result: "fail", resultClass: "registered" },
+    ]);
+    expect(parsed.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          evaluatedBy: { label: AUTHENTICATION_EVALUATED_BY_LABEL, identifier: "receiver.invalid" },
+          provenance: AUTHENTICATION_UNVERIFIED_PROVENANCE,
+        }),
+      ]),
+    );
+  });
+
+  it("rejects a missing authserv-id in conformant and Google modes", () => {
+    for (const dialect of ["rfc8601", "google-provisional"] as const) {
+      expect(() =>
+        parseAuthenticationEvidence({ authenticationResults: ["spf=pass"] }, { dialect }),
+      ).toThrow(AuthenticationHeaderError);
+    }
+  });
+});
+
+describe("named provisional receiver dialects", () => {
+  it("handles each documented Microsoft deviation explicitly", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [
+          provisionalFixture("provisional-microsoft-authentication-results.txt"),
+        ],
+      },
+      { dialect: "microsoft-365-provisional" },
+    );
+
+    expect(parsed.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: "dmarc",
+          result: "bestguesspass",
+          resultClass: "receiver-extension",
+          action: "none",
+          deviations: expect.arrayContaining(["missing-authserv-id", "bare-action-property"]),
+        }),
+        expect.objectContaining({
+          method: "compauth",
+          result: "pass",
+          resultClass: "receiver-extension",
+          reasonCode: "109",
+        }),
+        expect.objectContaining({
+          method: "dmarc",
+          evaluatedBy: {
+            label: AUTHENTICATION_EVALUATED_BY_LABEL,
+            identifier: "protection.outlook.com",
+          },
+          deviations: expect.arrayContaining(["interleaved-authserv-id"]),
+        }),
+      ]),
+    );
+  });
+
+  it("does not silently accept the Microsoft deviations in RFC mode", () => {
+    expect(() =>
+      parseAuthenticationEvidence(
+        {
+          authenticationResults: [
+            provisionalFixture("provisional-microsoft-authentication-results.txt"),
+          ],
+        },
+        { dialect: "rfc8601" },
+      ),
+    ).toThrow(/missing-authserv-id/);
+  });
+
+  it("parses the provisional Google form as conformant without hardcoding its authserv-id", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [
+          provisionalFixture("provisional-google-authentication-results.txt"),
+        ],
+      },
+      { dialect: "google-provisional" },
+    );
+    expect(parsed.observations).toHaveLength(3);
+    expect(
+      parsed.observations.every((item) => item.evaluatedBy.identifier === "mx.google.com"),
+    ).toBe(true);
+    expect(parsed.observations.every((item) => item.dialect === "google-provisional")).toBe(true);
+    expect(
+      parseAuthenticationEvidence(
+        { authenticationResults: ["receiver.invalid; spf=pass"] },
+        { dialect: "google-provisional" },
+      ).observations[0]?.evaluatedBy.identifier,
+    ).toBe("receiver.invalid");
+  });
+});
+
+describe("RFC 7208 Received-SPF", () => {
+  it("extracts the registered result and receiver while discarding arbitrary detail", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [],
+        receivedSpf: [
+          "softfail (synthetic explanation); receiver=receiver.invalid; client-ip=192.0.2.10; envelope-from=sender.invalid",
+        ],
+      },
+      { dialect: "rfc8601" },
+    );
+    expect(parsed.observations).toEqual([
+      expect.objectContaining({
+        sourceHeader: "received-spf",
+        method: "spf",
+        result: "softfail",
+        resultClass: "registered",
+        evaluatedBy: { label: AUTHENTICATION_EVALUATED_BY_LABEL, identifier: "receiver.invalid" },
+      }),
+    ]);
+    expect(JSON.stringify(parsed)).not.toContain("192.0.2.10");
+  });
+});
+
+describe("RFC 8617 ARC advisory evidence", () => {
+  it("names the highest passing sealing domain as an explanation without upgrading trust", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [],
+        arcAuthenticationResults: ["i=1; relay.invalid; dkim=pass header.d=sender.invalid"],
+        arcSeals: [
+          "i=1; a=rsa-sha256; cv=none; d=first-relay.invalid; s=arc; b=synthetic",
+          "i=2; a=rsa-sha256; cv=pass; d=relay.invalid; s=arc; b=synthetic",
+        ],
+      },
+      { dialect: "rfc8601" },
+    );
+    expect(parsed.arcExplanation).toEqual({
+      kind: "advisory-failure-explanation",
+      sealingDomain: "relay.invalid",
+      instance: 2,
+      provenance: AUTHENTICATION_UNVERIFIED_PROVENANCE,
+      trustEffect: "none",
+    });
+    expect(parsed.observations[0]).toEqual(
+      expect.objectContaining({
+        sourceHeader: "arc-authentication-results",
+        provenance: AUTHENTICATION_UNVERIFIED_PROVENANCE,
+      }),
+    );
+  });
+
+  it("treats reported cv fail as no usable chain", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [],
+        arcSeals: ["i=1; a=rsa-sha256; cv=fail; d=relay.invalid; s=arc; b=synthetic"],
+      },
+      { dialect: "rfc8601" },
+    );
+    expect(parsed.arcExplanation).toBeNull();
+  });
+});
+
+describe("hostile header bounds and provenance", () => {
+  it("never upgrades a forged pass assertion", () => {
+    const parsed = parseAuthenticationEvidence(
+      { authenticationResults: ["forged.invalid; dkim=pass header.d=sender.invalid"] },
+      { dialect: "rfc8601" },
+    );
+    expect(parsed.observations[0]).toEqual(
+      expect.objectContaining({
+        result: "pass",
+        provenance: "unverified-channel",
+        evaluatedBy: {
+          label: "evaluated-by-the-receiving-infrastructure",
+          identifier: "forged.invalid",
+        },
+      }),
+    );
+  });
+
+  it("rejects header count, byte, result and comment-depth exhaustion", () => {
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: ["receiver.invalid; spf=pass", "receiver.invalid; dkim=pass"] },
+        { dialect: "rfc8601", limits: { headerCount: 1 } },
+      ),
+    ).toThrow(/header-count-exceeded/);
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: [`receiver.invalid; spf=pass reason=${"x".repeat(64)}`] },
+        { dialect: "rfc8601", limits: { headerBytes: 32 } },
+      ),
+    ).toThrow(/header-bytes-exceeded/);
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: ["receiver.invalid; spf=pass; dkim=pass"] },
+        { dialect: "rfc8601", limits: { resultCount: 1 } },
+      ),
+    ).toThrow(/result-count-exceeded/);
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: ["receiver.invalid; spf=pass (((nested)))"] },
+        { dialect: "rfc8601", limits: { commentDepth: 2 } },
+      ),
+    ).toThrow(/comment-depth-exceeded/);
+  });
+
+  it("rejects malformed quoted strings instead of accepting a partial verdict", () => {
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: ['receiver.invalid; spf=pass reason="unterminated'] },
+        { dialect: "rfc8601" },
+      ),
+    ).toThrow(/malformed-header/);
+  });
+});

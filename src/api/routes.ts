@@ -1,12 +1,27 @@
+import type { ChannelDeliveryLogStore } from "../alerting/channels/delivery-log";
+import type { AuditEventStore } from "../audit/recorder";
+import { createAuditRecorder } from "../audit/recorder";
+import type { DependencyStateStore } from "../dns/dependencies";
+import type { ManagedRecordService } from "../dns/managed-records";
+import type { LockdownStateStore, LockdownVerifier } from "./modules/lockdown";
+import type { ComplianceEvidenceRepository } from "../features/compliance/repository";
+import type { AbuseContactLookup, IncidentRepository } from "../features/incidents";
 import type { ReportsFeatureRepository } from "../features/reports/models";
+import type { SubdomainObservationRepository } from "../features/subdomains/repository";
+import type { TlsPolicyEffectivenessRepository } from "../features/tls/policy-effectiveness";
+import type { UsageRepository } from "../features/usage/repository";
 import {
   type AccessEnvironment,
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import type { Resolver } from "../shared/resolver";
 import type { EnqueueResult } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
+import type { DkimKeyObservationStore } from "../storage/dkim-selectors";
+import type { RawArchiveRetentionReader } from "../storage/raw-archive-retention";
 import { type AlertApiStore, handleAlertsRequest, isAlertsPath } from "./alerts";
+import { authorize } from "./authorization";
 import {
   DIAGNOSTICS_PATH,
   type DiagnosticsHandlerDependencies,
@@ -20,6 +35,7 @@ import {
   isFailureReportsPath,
 } from "./failure-reports";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import type { RegistrationStore } from "./modules/registration";
 import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
 import { handleOverviewRequest, OVERVIEW_PATH, type OverviewHandlerDependencies } from "./overview";
 import {
@@ -63,7 +79,35 @@ import {
   type TemplateTriggerDependencies,
 } from "./template-trigger";
 
+export interface ApiRouteDescriptor {
+  readonly method: string;
+  readonly path: string;
+}
+
 export const API_V1_ROUTES = [
+  ...wave24Roles.routes,
+  ...wave24Audit.routes,
+  ...wave24SourceEntities.routes,
+  ...wave24Usage.routes,
+  ...wave24Retention.routes,
+  ...wave24Registration.routes,
+  ...wave24Dependencies.routes,
+  ...wave24DkimKeys.routes,
+  ...wave24ReporterCoverage.routes,
+  ...wave24Subdomains.routes,
+  ...wave24SpfActivity.routes,
+  ...wave24SetupJourney.routes,
+  ...wave24Lockdown.routes,
+  ...wave24TlsPolicyEffectiveness.routes,
+  ...wave24HostedBimi.routes,
+  ...wave24ManagedRecords.routes,
+  ...wave24Incidents.routes,
+  ...wave24ComplianceEvidence.routes,
+  ...wave24ChannelDeliveries.routes,
+  ...wave24Search.routes,
+  ...wave24SpamCheck.routes,
+  ...wave24PendingChanges.routes,
+  ...wave24Instance.routes,
   { method: "GET", path: "/api/v1/overview" },
   { method: "GET", path: "/api/v1/reports" },
   { method: "GET", path: "/api/v1/reports/:reportId" },
@@ -148,8 +192,25 @@ export interface ApiHandlerDependencies
     "accessEnvironment" | "accessVerification" | "tenantId" | "reports"
   >;
   readonly alerts?: AlertApiStore;
+  readonly audit?: AuditEventStore;
   readonly archive?: ArchiveBucket;
   readonly reportSurfaces?: ReportsFeatureRepository & ReportAuthenticityOverrideStore;
+  readonly registration?: RegistrationStore;
+  readonly dependencyStates?: DependencyStateStore;
+  readonly dkimKeys?: DkimKeyObservationStore;
+  readonly subdomains?: SubdomainObservationRepository;
+  readonly subdomainResolver?: Resolver;
+  readonly usage?: UsageRepository;
+  readonly retention?: RawArchiveRetentionReader;
+  readonly complianceEvidence?: ComplianceEvidenceRepository;
+  readonly incidents?: IncidentRepository;
+  readonly incidentAbuseContacts?: AbuseContactLookup;
+  readonly demoMode?: string;
+  readonly channelDeliveries?: ChannelDeliveryLogStore;
+  readonly managedRecords?: ManagedRecordService;
+  readonly tlsPolicyEffectiveness?: TlsPolicyEffectivenessRepository;
+  readonly lockdown?: LockdownStateStore;
+  readonly lockdownVerifier?: LockdownVerifier;
   readonly templateTrigger?: Omit<
     TemplateTriggerDependencies,
     "accessEnvironment" | "accessVerification"
@@ -173,7 +234,103 @@ export async function routeApiV1Request(
   request: Request,
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
+  const url = new URL(request.url);
+  const route = matchApiRoute(request.method, url.pathname) ?? {
+    method: request.method.toUpperCase(),
+    path: url.pathname,
+  };
+  if (request.method !== "GET") {
+    let identity;
+    try {
+      identity = await authenticateAccessRequest(
+        request,
+        dependencies.accessEnvironment,
+        dependencies.accessVerification,
+      );
+    } catch (error) {
+      return apiAccessErrorResponse(error);
+    }
+    const decision = await authorize(identity, route, request);
+    if (!decision.allowed) return apiError(403, "access-denied", "Access denied");
+    const response = await dispatchApiV1Request(request, dependencies);
+    try {
+      await createAuditRecorder(dependencies).record({
+        actor: accessIdentityKey(identity),
+        method: request.method.toUpperCase(),
+        routePath: route.path,
+        pathParams: routePathParams(route.path, url.pathname),
+        outcome: response.status,
+        at: new Date().toISOString(),
+      });
+    } catch {
+      console.error(
+        JSON.stringify({
+          event: "audit-record-failed",
+          method: request.method.toUpperCase(),
+          routePath: route.path,
+          outcome: response.status,
+        }),
+      );
+    }
+    return response;
+  }
+  return dispatchApiV1Request(request, dependencies);
+}
+
+async function dispatchApiV1Request(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
   const pathname = new URL(request.url).pathname;
+  const rolesResponse = await wave24Roles.handle(request, dependencies);
+  if (rolesResponse !== null) return rolesResponse;
+  const auditResponse = await wave24Audit.handle(request, dependencies);
+  if (auditResponse !== null) return auditResponse;
+  const sourceEntitiesResponse = await wave24SourceEntities.handle(request, dependencies);
+  if (sourceEntitiesResponse !== null) return sourceEntitiesResponse;
+  const usageResponse = await wave24Usage.handle(request, dependencies);
+  if (usageResponse !== null) return usageResponse;
+  const retentionResponse = await wave24Retention.handle(request, dependencies);
+  if (retentionResponse !== null) return retentionResponse;
+  const registrationResponse = await wave24Registration.handle(request, dependencies);
+  if (registrationResponse !== null) return registrationResponse;
+  const dependenciesResponse = await wave24Dependencies.handle(request, dependencies);
+  if (dependenciesResponse !== null) return dependenciesResponse;
+  const dkimKeysResponse = await wave24DkimKeys.handle(request, dependencies);
+  if (dkimKeysResponse !== null) return dkimKeysResponse;
+  const reporterCoverageResponse = await wave24ReporterCoverage.handle(request, dependencies);
+  if (reporterCoverageResponse !== null) return reporterCoverageResponse;
+  const subdomainsResponse = await wave24Subdomains.handle(request, dependencies);
+  if (subdomainsResponse !== null) return subdomainsResponse;
+  const spfActivityResponse = await wave24SpfActivity.handle(request, dependencies);
+  if (spfActivityResponse !== null) return spfActivityResponse;
+  const setupJourneyResponse = await wave24SetupJourney.handle(request, dependencies);
+  if (setupJourneyResponse !== null) return setupJourneyResponse;
+  const lockdownResponse = await wave24Lockdown.handle(request, dependencies);
+  if (lockdownResponse !== null) return lockdownResponse;
+  const tlsPolicyEffectivenessResponse = await wave24TlsPolicyEffectiveness.handle(
+    request,
+    dependencies,
+  );
+  if (tlsPolicyEffectivenessResponse !== null) return tlsPolicyEffectivenessResponse;
+  const hostedBimiResponse = await wave24HostedBimi.handle(request, dependencies);
+  if (hostedBimiResponse !== null) return hostedBimiResponse;
+  const managedRecordsResponse = await wave24ManagedRecords.handle(request, dependencies);
+  if (managedRecordsResponse !== null) return managedRecordsResponse;
+  const incidentsResponse = await wave24Incidents.handle(request, dependencies);
+  if (incidentsResponse !== null) return incidentsResponse;
+  const complianceEvidenceResponse = await wave24ComplianceEvidence.handle(request, dependencies);
+  if (complianceEvidenceResponse !== null) return complianceEvidenceResponse;
+  const channelDeliveriesResponse = await wave24ChannelDeliveries.handle(request, dependencies);
+  if (channelDeliveriesResponse !== null) return channelDeliveriesResponse;
+  const searchResponse = await wave24Search.handle(request, dependencies);
+  if (searchResponse !== null) return searchResponse;
+  const spamCheckResponse = await wave24SpamCheck.handle(request, dependencies);
+  if (spamCheckResponse !== null) return spamCheckResponse;
+  const pendingChangesResponse = await wave24PendingChanges.handle(request, dependencies);
+  if (pendingChangesResponse !== null) return pendingChangesResponse;
+  const instanceResponse = await wave24Instance.handle(request, dependencies);
+  if (instanceResponse !== null) return instanceResponse;
   if (isDomainsPath(pathname)) {
     return handleDomainsRequest(request, dependencies);
   }
@@ -305,6 +462,41 @@ export async function routeApiV1Request(
     return handleGetAssessment(request, dependencies);
   }
   return apiError(404, "route-not-found", "API route not found");
+}
+
+function matchApiRoute(method: string, pathname: string): ApiRouteDescriptor | null {
+  const normalizedMethod = method.toUpperCase();
+  return (
+    API_V1_ROUTES.find((route) => {
+      if (route.method !== normalizedMethod) return false;
+      const expected = route.path.split("/").filter(Boolean);
+      const actual = pathname.split("/").filter(Boolean);
+      return (
+        expected.length === actual.length &&
+        expected.every((part, index) => part.startsWith(":") || part === actual[index])
+      );
+    }) ?? null
+  );
+}
+
+function accessIdentityKey(identity: Record<string, unknown>): string {
+  for (const claim of ["email", "common_name", "sub"]) {
+    const value = identity[claim];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return "unknown";
+}
+
+function routePathParams(template: string, pathname: string): Readonly<Record<string, string>> {
+  const expected = template.split("/").filter(Boolean);
+  const actual = pathname.split("/").filter(Boolean);
+  return Object.fromEntries(
+    expected.flatMap((part, index) =>
+      part.startsWith(":") && actual[index] !== undefined
+        ? [[part.slice(1), decodeURIComponent(actual[index])]]
+        : [],
+    ),
+  );
 }
 
 export async function handleAssessmentCollection(
@@ -690,3 +882,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isJsonContentType(value: string | null): boolean {
   return value?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
 }
+
+import * as wave24Audit from "./modules/audit";
+import * as wave24ChannelDeliveries from "./modules/channel-deliveries";
+import * as wave24ComplianceEvidence from "./modules/compliance-evidence";
+import * as wave24Dependencies from "./modules/dependencies";
+import * as wave24DkimKeys from "./modules/dkim-keys";
+import * as wave24HostedBimi from "./modules/hosted-bimi";
+import * as wave24Incidents from "./modules/incidents";
+import * as wave24Instance from "./modules/instance";
+import * as wave24Lockdown from "./modules/lockdown";
+import * as wave24ManagedRecords from "./modules/managed-records";
+import * as wave24PendingChanges from "./modules/pending-changes";
+import * as wave24Registration from "./modules/registration";
+import * as wave24ReporterCoverage from "./modules/reporter-coverage";
+import * as wave24Retention from "./modules/retention";
+import * as wave24Roles from "./modules/roles";
+import * as wave24Search from "./modules/search";
+import * as wave24SetupJourney from "./modules/setup-journey";
+import * as wave24SourceEntities from "./modules/source-entities";
+import * as wave24SpamCheck from "./modules/spam-check";
+import * as wave24SpfActivity from "./modules/spf-activity";
+import * as wave24Subdomains from "./modules/subdomains";
+import * as wave24TlsPolicyEffectiveness from "./modules/tls-policy-effectiveness";
+import * as wave24Usage from "./modules/usage";

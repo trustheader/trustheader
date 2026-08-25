@@ -1,0 +1,268 @@
+import type { PublicSuffixIndex } from "../../assessment/checks/dmarc/public-suffix";
+import { PLATFORM_SEEDS } from "../../enrichment/platform-seeds";
+import type { SourceDatabase } from "./repository";
+
+export type SourceEntityAttribution = "catalogue" | "ptr-base-domain" | "asn-weak" | "unresolved";
+export type SourceEntityDecision =
+  | "uncategorized"
+  | "authorized"
+  | "unauthorized"
+  | "forwarder"
+  | "suspicious";
+
+export interface SourceEntityIdentity {
+  readonly key: string;
+  readonly name: string;
+  readonly attribution: SourceEntityAttribution;
+  readonly weak: boolean;
+}
+
+export interface SourceEntityAddress {
+  readonly ip: string;
+  readonly ptr: string | null;
+  readonly asn: number | null;
+  readonly networkOperator: string | null;
+  readonly firstSeen: string;
+  readonly lastSeen: string | null;
+  readonly messageCount: number;
+  readonly passingMessages: number;
+}
+
+export interface SourceEntity {
+  readonly key: string;
+  readonly name: string;
+  readonly attribution: SourceEntityAttribution;
+  readonly weak: boolean;
+  readonly decision: SourceEntityDecision;
+  readonly proposedDecision: "forwarder" | null;
+  readonly decisionConflict: string | null;
+  readonly messageCount: number;
+  readonly compliancePercent: number | null;
+  readonly addresses: readonly SourceEntityAddress[];
+  readonly showAddressesByDefault: boolean;
+}
+
+interface SourceEntityRow {
+  readonly tenant_id: string;
+  readonly entity_key: string;
+  readonly name: string;
+  readonly attribution: SourceEntityAttribution;
+  readonly weak: 0 | 1;
+  readonly proposed_decision: "forwarder" | null;
+  readonly decision_conflict: string | null;
+  readonly decision: SourceEntityDecision | null;
+  readonly source_ip: string;
+  readonly ptr: string | null;
+  readonly asn: number | null;
+  readonly as_org: string | null;
+  readonly first_seen: string;
+  readonly last_seen: string;
+  readonly message_count: number;
+  readonly passing_messages: number;
+  readonly forwarding_messages: number;
+}
+
+export async function loadSourceEntities(
+  database: SourceDatabase,
+  tenantId: string,
+): Promise<readonly SourceEntity[]> {
+  const tenant = requiredTenant(tenantId);
+  const rows = await database.all<SourceEntityRow>({
+    sql: `
+      SELECT entity.tenant_id, entity.entity_key, entity.name,
+             entity.attribution, entity.weak, entity.proposed_decision,
+             entity.decision_conflict, decision.decision,
+             source.ip AS source_ip, source.ptr, source.asn, source.as_org,
+             source.first_seen, source.last_seen,
+             COALESCE(SUM(row.count), 0) AS message_count,
+             COALESCE(SUM(CASE
+               WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+               THEN row.count ELSE 0 END), 0) AS passing_messages
+             , COALESCE(SUM(CASE
+               WHEN row.dkim_evaluated = 'pass' AND row.spf_evaluated = 'fail'
+               THEN row.count ELSE 0 END), 0) AS forwarding_messages
+        FROM source_entity AS entity
+        INNER JOIN source_entity_address AS address
+          ON address.tenant_id = entity.tenant_id
+         AND address.entity_key = entity.entity_key
+        INNER JOIN source
+          ON source.tenant_id = address.tenant_id
+         AND source.ip = address.source_ip
+        LEFT JOIN source_entity_decision AS decision
+          ON decision.tenant_id = entity.tenant_id
+         AND decision.entity_key = entity.entity_key
+        LEFT JOIN dmarc_row AS row
+          ON row.tenant_id = source.tenant_id
+         AND row.source_ip = source.ip
+       WHERE entity.tenant_id = ?
+       GROUP BY entity.tenant_id, entity.entity_key, entity.name,
+                entity.attribution, entity.weak, entity.proposed_decision,
+                entity.decision_conflict, decision.decision,
+                source.ip, source.ptr, source.asn, source.as_org,
+                source.first_seen, source.last_seen
+       ORDER BY entity.name, source.ip
+       LIMIT 1001
+    `,
+    params: [tenant],
+  });
+  if (rows.some((row) => row.tenant_id !== tenant)) {
+    throw new Error("Source entity query crossed the tenant boundary.");
+  }
+  const grouped = new Map<string, SourceEntityRow[]>();
+  for (const row of rows)
+    grouped.set(row.entity_key, [...(grouped.get(row.entity_key) ?? []), row]);
+  return Object.freeze(
+    [...grouped.values()].slice(0, 100).map((entityRows) => {
+      const first = entityRows[0];
+      if (first === undefined) throw new Error("Source entity projection is empty.");
+      const addresses = Object.freeze(entityRows.map(addressFromRow));
+      const messageCount = addresses.reduce((sum, address) => sum + address.messageCount, 0);
+      const passingMessages = addresses.reduce((sum, address) => sum + address.passingMessages, 0);
+      const forwardingMessages = entityRows.reduce((sum, row) => sum + row.forwarding_messages, 0);
+      const compliancePercent = sourceEntityCompliance(passingMessages, messageCount);
+      return Object.freeze({
+        key: first.entity_key,
+        name: first.name,
+        attribution: first.attribution,
+        weak: first.weak === 1,
+        decision: first.decision ?? "uncategorized",
+        proposedDecision: first.proposed_decision ?? (forwardingMessages > 0 ? "forwarder" : null),
+        decisionConflict: first.decision_conflict,
+        messageCount,
+        compliancePercent,
+        addresses,
+        showAddressesByDefault: shouldShowAddressesByDefault({
+          attribution: first.attribution,
+          compliancePercent,
+        }),
+      });
+    }),
+  );
+}
+
+export async function saveSourceEntityDecision(
+  database: SourceDatabase,
+  input: {
+    readonly tenantId: string;
+    readonly entityKey: string;
+    readonly decision: SourceEntityDecision;
+    readonly decidedAt: string;
+    readonly decidedBy: string;
+  },
+): Promise<boolean> {
+  const tenant = requiredTenant(input.tenantId);
+  const entityKey = requiredText(input.entityKey, "source entity key");
+  const existing = await database.first<{ readonly tenant_id: string }>({
+    sql: "SELECT tenant_id FROM source_entity WHERE tenant_id = ? AND entity_key = ?",
+    params: [tenant, entityKey],
+  });
+  if (existing === null) return false;
+  if (existing.tenant_id !== tenant) throw new Error("Source entity crossed the tenant boundary.");
+  await database.run({
+    sql: `
+      INSERT INTO source_entity_decision (
+        tenant_id, entity_key, decision, operator_override, decided_at, decided_by
+      ) VALUES (?, ?, ?, 1, ?, ?)
+      ON CONFLICT (tenant_id, entity_key) DO UPDATE SET
+        decision = excluded.decision,
+        operator_override = 1,
+        decided_at = excluded.decided_at,
+        decided_by = excluded.decided_by
+    `,
+    params: [tenant, entityKey, input.decision, input.decidedAt, input.decidedBy],
+  });
+  return true;
+}
+
+export function resolveSourceEntityIdentity(input: {
+  readonly ip: string;
+  readonly providerKey: string | null;
+  readonly ptr: string | null;
+  readonly asn: number | null;
+  readonly networkOperator: string | null;
+  readonly publicSuffixIndex?: Pick<PublicSuffixIndex, "organisationalDomain">;
+}): SourceEntityIdentity {
+  const seed = PLATFORM_SEEDS.find(({ key }) => key === input.providerKey);
+  if (seed !== undefined) {
+    return Object.freeze({
+      key: `catalogue:${seed.key}`,
+      name: seed.name,
+      attribution: "catalogue",
+      weak: false,
+    });
+  }
+  if (input.ptr !== null && input.publicSuffixIndex !== undefined) {
+    try {
+      const baseDomain = input.publicSuffixIndex.organisationalDomain(input.ptr);
+      if (baseDomain !== null) {
+        return Object.freeze({
+          key: `domain:${baseDomain}`,
+          name: baseDomain,
+          attribution: "ptr-base-domain",
+          weak: false,
+        });
+      }
+    } catch {
+      // An invalid PTR remains unresolved by this stronger attribution method.
+    }
+  }
+  if (input.asn !== null) {
+    const label = input.networkOperator?.trim();
+    return Object.freeze({
+      key: `asn:${String(input.asn)}`,
+      name: label === undefined || label === "" ? `AS${String(input.asn)}` : label,
+      attribution: "asn-weak",
+      weak: true,
+    });
+  }
+  return Object.freeze({
+    key: `address:${input.ip}`,
+    name: input.ip,
+    attribution: "unresolved",
+    weak: false,
+  });
+}
+
+export function sourceEntityCompliance(passing: number, total: number): number | null {
+  if (!Number.isSafeInteger(total) || total <= 0) return null;
+  return Math.round((Math.max(0, passing) / total) * 10_000) / 100;
+}
+
+export function blockerCountBySource(entities: readonly SourceEntity[]): number {
+  return entities.filter(({ decision }) => decision !== "authorized" && decision !== "forwarder")
+    .length;
+}
+
+export function shouldShowAddressesByDefault(entity: {
+  readonly attribution: SourceEntityAttribution;
+  readonly compliancePercent: number | null;
+}): boolean {
+  return (
+    entity.attribution === "unresolved" ||
+    entity.compliancePercent === null ||
+    entity.compliancePercent < 100
+  );
+}
+
+function addressFromRow(row: SourceEntityRow): SourceEntityAddress {
+  return Object.freeze({
+    ip: row.source_ip,
+    ptr: row.ptr,
+    asn: row.asn,
+    networkOperator: row.as_org,
+    firstSeen: row.first_seen,
+    lastSeen: row.message_count === 0 ? null : row.last_seen,
+    messageCount: row.message_count,
+    passingMessages: row.passing_messages,
+  });
+}
+
+function requiredTenant(value: string): string {
+  return requiredText(value, "tenant id");
+}
+
+function requiredText(value: string, label: string): string {
+  const normalized = value.trim();
+  if (normalized === "") throw new Error(`${label} is required.`);
+  return normalized;
+}

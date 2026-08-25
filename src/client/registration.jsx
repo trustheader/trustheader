@@ -1,0 +1,83 @@
+import { useEffect, useState } from "react";
+import { defaultFetch } from "../shared/fetcher.ts";
+
+export async function loadRegistrations(request = defaultFetch) {
+  const response = await request("/api/v1/registration");
+  if (!response.ok) throw new Error("Registration data is unavailable.");
+  const body = await response.json();
+  if (body?.status !== "ok" || !Array.isArray(body.data?.registrations))
+    throw new Error("Registration data is invalid.");
+  return body.data.registrations;
+}
+
+export default function RegistrationPage({ request = defaultFetch }) {
+  const [state, setState] = useState({ registrations: [], error: "", loading: true });
+  useEffect(() => {
+    let active = true;
+    void loadRegistrations(request).then(
+      (registrations) => {
+        if (active) setState({ registrations, error: "", loading: false });
+      },
+      () => {
+        if (active)
+          setState({
+            registrations: [],
+            error: "Registration data is unavailable.",
+            loading: false,
+          });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [request]);
+  return (
+    <section aria-label="Registrations">
+      <h1>Registrations</h1>
+      <p>
+        Registration state is observed from authoritative RDAP services. Delivery and availability
+        are not guarantees.
+      </p>
+      {state.loading ? <p>Loading registration state…</p> : null}
+      {state.error ? <p role="alert">{state.error}</p> : null}
+      {!state.loading && !state.error ? (
+        <ul aria-label="Registration portfolio">
+          {state.registrations.map((item) => (
+            <li key={item.domain}>
+              <h2>{item.domain}</h2>
+              <p>
+                {item.noObservedMail === true
+                  ? "No observed mail volume."
+                  : "Observed mail volume is available."}
+              </p>
+              <dl>
+                <dt>Expiry</dt>
+                <dd>{item.expiresAt ?? "Not supplied by registry"}</dd>
+                <dt>Registrar locks</dt>
+                <dd>
+                  {item.lockCodes.length
+                    ? item.lockCodes.join(", ")
+                    : "No actionable lock codes observed"}
+                </dd>
+                <dt>Nameservers</dt>
+                <dd>
+                  {item.nameservers.length
+                    ? item.nameservers.join(", ")
+                    : "Not supplied by registry"}
+                </dd>
+                <dt>DNSSEC delegation</dt>
+                <dd>
+                  {item.delegationSigned === null
+                    ? "Not supplied by registry"
+                    : item.delegationSigned
+                      ? "DS present"
+                      : "No DS observed"}
+                </dd>
+              </dl>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}

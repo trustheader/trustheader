@@ -53,6 +53,125 @@ function input(overrides: Partial<RolloutProjectionInput> = {}): RolloutProjecti
 }
 
 describe("rollout readiness and policy impact", () => {
+  it("counts unresolved named source entities once and links each blocker to remediation", () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: "example.invalid",
+          observedSince,
+          observedUntil,
+          sources: [
+            establishedSource,
+            {
+              sourceIp: "192.0.2.11",
+              classification: "unknown",
+              authentication: "fail",
+              messageCount: 30,
+              periodsObserved: 2,
+            },
+            {
+              sourceIp: "192.0.2.12",
+              classification: "unknown",
+              authentication: "fail",
+              messageCount: 20,
+              periodsObserved: 2,
+            },
+          ],
+        },
+        sourceEntities: [
+          sourceEntity({
+            key: "catalogue:fictional-mail",
+            name: "Fictional Mail",
+            addresses: ["192.0.2.11", "192.0.2.12"],
+          }),
+        ],
+      }),
+    );
+
+    expect(result.readiness).toMatchObject({
+      state: "not-ready",
+      blockingSourceCount: 1,
+    });
+    expect(result.blockers.filter(({ kind }) => kind === "source-entity-decision")).toEqual([
+      expect.objectContaining({
+        sourceEntityKey: "catalogue:fictional-mail",
+        sourceEntityName: "Fictional Mail",
+        messageCount: 50,
+        remediationHref: "/sources",
+      }),
+    ]);
+    expect(result.blockers.some(({ sourceIp }) => sourceIp === "192.0.2.11")).toBe(false);
+    expect(result.blockers.some(({ sourceIp }) => sourceIp === "192.0.2.12")).toBe(false);
+  });
+
+  it("uses the named-entity decision instead of retaining an address-level review blocker", () => {
+    const entity = sourceEntity({
+      key: "catalogue:fictional-mail",
+      name: "Fictional Mail",
+      addresses: ["192.0.2.10"],
+    });
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: "example.invalid",
+          observedSince,
+          observedUntil,
+          sources: [{ ...establishedSource, classification: "unknown" }],
+        },
+        sourceEntities: [{ ...entity, decision: "authorized", compliancePercent: 100 }],
+      }),
+    );
+
+    expect(result.readiness).toMatchObject({ state: "ready", blockingSourceCount: 0 });
+    expect(result.blockers).toEqual([]);
+  });
+
+  it("uses an honest cannot-evaluate state when required evidence is missing", () => {
+    const result = buildRolloutAssessment(
+      input({
+        inventory: {
+          domain: "example.invalid",
+          observedSince,
+          observedUntil,
+          sources: [],
+        },
+        reportObservations: [],
+        sourceEntities: [],
+      }),
+    );
+
+    expect(result.readiness.state).toBe("cannot-evaluate");
+    expect(result.readiness.basis).toContain("cannot be evaluated");
+    expect(result.readiness).not.toHaveProperty("score");
+    expect(
+      result.blockers.every(
+        ({ remediationHref }) => remediationHref !== undefined && remediationHref.startsWith("/"),
+      ),
+    ).toBe(true);
+  });
+
+  it("frames a domain already at reject as maintain and verify even with blockers", () => {
+    const result = buildRolloutAssessment(
+      input({
+        currentPolicy: {
+          record: "v=DMARC1; p=reject; rua=mailto:reports@example.invalid",
+          observedAt: "2026-07-30T00:00:00.000Z",
+        },
+        sourceEntities: [
+          sourceEntity({
+            key: "domain:sender.example.invalid",
+            name: "sender.example.invalid",
+            addresses: ["192.0.2.10"],
+          }),
+        ],
+      }),
+    );
+
+    expect(result.readiness.state).toBe("maintain-and-verify");
+    expect(result.recommendationDetail).toContain("Maintain and verify");
+    expect(result.recommendationDetail).not.toContain("Hold at");
+  });
+
   it("allows an advance only with an adequate complete inventory and models each stricter step", () => {
     const result = buildRolloutAssessment(input());
 
@@ -135,11 +254,13 @@ describe("rollout readiness and policy impact", () => {
     );
     expect(empty.recommendation).toBe("hold");
     expect(empty.readiness.hasObservedSources).toBe(false);
+    expect(empty.observationWindow.evidenceAvailability).toBe("never-received");
     expect(empty.blockers.map(({ kind }) => kind)).toEqual([
       "empty-inventory",
       "report-evidence-unavailable",
     ]);
     expect(empty.impacts[1]?.affectedMessages).toBeNull();
+    expect(empty.impacts[1]?.evidenceAvailability).toBe("never-received");
   });
 
   it("names incomplete senders and gives concrete remediation instead of relying on pass rate", () => {
@@ -567,6 +688,35 @@ describe("rollout readiness and policy impact", () => {
     expect(result.recommendation).toBe("advance");
   });
 });
+
+function sourceEntity(input: {
+  readonly key: string;
+  readonly name: string;
+  readonly addresses: readonly string[];
+}) {
+  return {
+    key: input.key,
+    name: input.name,
+    attribution: "catalogue" as const,
+    weak: false,
+    decision: "uncategorized" as const,
+    proposedDecision: null,
+    decisionConflict: null,
+    messageCount: 50,
+    compliancePercent: 0,
+    addresses: input.addresses.map((ip) => ({
+      ip,
+      ptr: null,
+      asn: null,
+      networkOperator: null,
+      firstSeen: observedSince,
+      lastSeen: observedUntil,
+      messageCount: ip === "192.0.2.11" ? 30 : 20,
+      passingMessages: 0,
+    })),
+    showAddressesByDefault: true,
+  };
+}
 
 describe("rollout policy stages", () => {
   it("supports legacy pct as a compatibility stage and recommends binary t=n", () => {

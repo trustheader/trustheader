@@ -4,11 +4,20 @@ export {
   parseAggregateReport,
   parseAggregateReportStream,
 } from "./aggregate";
+export type {
+  ParsedBimiErrorCategory,
+  ParsedBimiErrorClass,
+  ParsedBimiReporting,
+  ParsedBimiReportingAssertion,
+  ParsedBimiReportingDomain,
+  ParsedBimiReportingError,
+  ParsedBimiReportingEvidenceDocument,
+  ParsedBimiReportingStatus,
+} from "./bimi-reporting";
 export {
-  parseFailureReport,
-  parseFailureReportMessage,
-  parseFailureReportPayload,
-} from "./failure";
+  BIMI_REPORTING_DRAFT_VERSION,
+  extractBimiReporting,
+} from "./bimi-reporting";
 export type {
   FailureParseResult,
   ParsedFailureFeedback,
@@ -16,8 +25,15 @@ export type {
   ParsedFailureReport,
   ParsedFailureSpfDns,
 } from "./failure";
+export {
+  parseFailureReport,
+  parseFailureReportMessage,
+  parseFailureReportPayload,
+} from "./failure";
+export * from "./tlsrpt";
 export type {
   AggregateParseResult,
+  ParsedAggregateExtension,
   ParsedAggregateRecord,
   ParsedAggregateReport,
   ParsedAggregateRow,
@@ -25,9 +41,8 @@ export type {
   ParsedDkimAuthResult,
   ParsedIdentifiers,
   ParsedPolicyEvaluated,
-  ParsedPolicyReason,
   ParsedPolicyPublished,
+  ParsedPolicyReason,
   ParsedReportMetadata,
   ParsedSpfAuthResult,
 } from "./types";
-export * from "./tlsrpt";

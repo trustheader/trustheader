@@ -24,7 +24,7 @@ import {
   resolveEmailRoutingActivityAuthentication,
 } from "../ingest/email-routing-activity";
 import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
-import { ExternalDependencyFailure, MalformedInput } from "../shared/errors";
+import { ExternalDependencyFailure, InternalFailure, MalformedInput } from "../shared/errors";
 import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
 import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
 import { recordDmarcAggregateArrival } from "./aggregate-arrivals";
@@ -64,6 +64,20 @@ export interface ArchivedReportProcessorOptions {
   readonly maxDecompressedBytes: number;
   readonly maxRawBytes?: number;
   readonly enrichSource?: (source: ObservedSource) => Promise<void>;
+  readonly observeSpoof?: (observation: {
+    readonly tenantId: string;
+    readonly observationKey: string;
+    readonly reportId: number;
+    readonly sourceIp: string;
+    readonly observedAt: string;
+    readonly volume: number;
+    readonly verdict: string;
+    readonly policyDomain: string;
+    readonly recipientDomain: string | null;
+    readonly reporterOrg: string;
+    readonly reportPeriodStart: string;
+    readonly reportPeriodEnd: string;
+  }) => Promise<void>;
   readonly authenticationActivitySource?: EmailRoutingActivitySource;
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
@@ -514,6 +528,14 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             { ingestBudget },
           );
         } catch (error: unknown) {
+          if (error instanceof InternalFailure) {
+            await triage("processing-failure", error.code, error.message, aggregatePolicyDomain);
+            if (permanentFailure === null) {
+              permanentFailure = new PermanentQueueFailure(error.code, error.message);
+              permanentFailureStage = "storage";
+            }
+            continue;
+          }
           if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
             throw error;
           await triage("malformed", error.code, error.message, aggregatePolicyDomain);
@@ -619,6 +641,47 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             if (row.sourceIp !== null) sourceIps.add(row.sourceIp);
           }
         }
+        if (result.status === "stored" && options.observeSpoof !== undefined) {
+          const periodStart = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.begin);
+          const periodEnd = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.end);
+          for (const [recordIndex, record] of parsed.data.records.entries()) {
+            const { sourceIp, count, policyEvaluated } = record.row;
+            if (
+              sourceIp === null ||
+              count === null ||
+              count < 1 ||
+              policyEvaluated.dkim !== "fail" ||
+              policyEvaluated.spf !== "fail" ||
+              aggregatePolicyDomain === null ||
+              periodStart === null ||
+              periodEnd === null
+            ) {
+              continue;
+            }
+            try {
+              await options.observeSpoof({
+                tenantId: message.tenantId,
+                observationKey: `${String(result.reportId)}:${String(recordIndex)}`,
+                reportId: result.reportId,
+                sourceIp,
+                observedAt: message.receivedAt,
+                volume: count,
+                verdict: "dkim-fail-spf-fail",
+                policyDomain: aggregatePolicyDomain,
+                recipientDomain: domainFromAddress(record.identifiers.envelopeTo),
+                reporterOrg: parsed.data.reportMetadata.orgName ?? "Unnamed reporter",
+                reportPeriodStart: periodStart,
+                reportPeriodEnd: periodEnd,
+              });
+            } catch (error: unknown) {
+              logger.error("operation-failed", correlation, error, {
+                reportType: "dmarc-aggregate",
+                outcome: "unavailable",
+                dependency: "d1",
+              });
+            }
+          }
+        }
       }
       if (options.enrichSource !== undefined) {
         const selectedSources = [...sourceIps].slice(0, MAX_ENRICHED_SOURCES_PER_MESSAGE);
@@ -651,6 +714,19 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
       }
     },
   };
+}
+
+function reportPeriodTimestamp(value: number | null): string | null {
+  if (value === null || !Number.isSafeInteger(value) || value < 0) return null;
+  const milliseconds = value * 1000;
+  return Number.isFinite(milliseconds) ? new Date(milliseconds).toISOString() : null;
+}
+
+function domainFromAddress(value: string | null): string | null {
+  if (value === null) return null;
+  const separator = value.lastIndexOf("@");
+  const domain = (separator < 0 ? value : value.slice(separator + 1)).trim().toLowerCase();
+  return domain === "" || domain.length > 253 ? null : domain;
 }
 
 function resolveMessageAuthenticationEvidence(

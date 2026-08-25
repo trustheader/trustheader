@@ -121,14 +121,19 @@ function propertyValue(object, name) {
   return undefined;
 }
 
-function canonicalRoutes(source, label) {
+function canonicalRoutes(
+  source,
+  label,
+  importedRoutes = new Map(),
+  declarationName = "API_V1_ROUTES",
+) {
   const sourceFile = ts.createSourceFile(label, source, ts.ScriptTarget.Latest, true);
   let declaration;
   const visit = (node) => {
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      node.name.text === "API_V1_ROUTES"
+      node.name.text === declarationName
     ) {
       declaration = node;
     }
@@ -142,11 +147,24 @@ function canonicalRoutes(source, label) {
       ? initializer.expression
       : initializer;
   if (array === undefined || !ts.isArrayLiteralExpression(array)) {
-    throw new Error(`${label} must export API_V1_ROUTES as an array literal.`);
+    throw new Error(`${label} must export ${declarationName} as an array literal.`);
   }
 
   const routes = [];
   for (const entry of array.elements) {
+    if (
+      ts.isSpreadElement(entry) &&
+      ts.isPropertyAccessExpression(entry.expression) &&
+      ts.isIdentifier(entry.expression.expression) &&
+      entry.expression.name.text === "routes"
+    ) {
+      const imported = importedRoutes.get(entry.expression.expression.text);
+      if (imported === undefined) {
+        throw new Error(`${label} has an unresolved route-module spread.`);
+      }
+      routes.push(...imported);
+      continue;
+    }
     if (!ts.isObjectLiteralExpression(entry)) {
       throw new Error(`${label} API_V1_ROUTES entries must be object literals.`);
     }
@@ -167,6 +185,30 @@ function canonicalRoutes(source, label) {
     throw new Error(`${label} API_V1_ROUTES contains duplicate route ${routeKey(duplicates[0])}.`);
   }
   return routes;
+}
+
+async function importedApiRouteModules(routePath, source) {
+  const sourceFile = ts.createSourceFile(routePath, source, ts.ScriptTarget.Latest, true);
+  const imported = new Map();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause === undefined) continue;
+    const namespace = statement.importClause.namedBindings;
+    if (!ts.isNamespaceImport(namespace)) continue;
+    const specifier = textOf(statement.moduleSpecifier);
+    if (specifier === null || !specifier.startsWith("./modules/")) continue;
+    const modulePath = await resolveModuleSpecifier(routePath, specifier);
+    if (modulePath === null) continue;
+    imported.set(
+      namespace.name.text,
+      canonicalRoutes(
+        await readFile(modulePath, "utf8"),
+        path.relative(path.dirname(routePath), modulePath),
+        new Map(),
+        "routes",
+      ),
+    );
+  }
+  return imported;
 }
 
 function functionDeclarations(sourceFile) {
@@ -218,9 +260,15 @@ function pathShapesForSource(sourceFile) {
       return normalisePathShapes([expression.text]);
     }
     if (ts.isTemplateExpression(expression)) {
-      let shape = expression.head.text;
-      for (const span of expression.templateSpans) shape += `:parameter${span.literal.text}`;
-      return normalisePathShapes([shape]);
+      let shapes = [expression.head.text];
+      for (const span of expression.templateSpans) {
+        const resolved = [...resolve(span.expression)];
+        const substitutions = resolved.length === 0 ? [":parameter"] : resolved;
+        shapes = shapes.flatMap((prefix) =>
+          substitutions.map((substitution) => prefix + substitution + span.literal.text),
+        );
+      }
+      return normalisePathShapes(shapes);
     }
     if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression)) {
       return resolve(expression.expression);
@@ -349,6 +397,44 @@ function requestMethods(node) {
   return methodsFromInit(node.arguments[1]);
 }
 
+function requestOptionArguments(sourceFile) {
+  const declarations = functionDeclarations(sourceFile);
+  const options = new Map();
+  for (const [name, declaration] of declarations) {
+    const parameters = new Map(
+      declaration.parameters.flatMap((parameter, index) =>
+        ts.isIdentifier(parameter.name) ? [[parameter.name.text, index]] : [],
+      ),
+    );
+    const visit = (node) => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        parameters.has(node.expression.text)
+      ) {
+        const init = node.arguments[1];
+        if (init !== undefined && ts.isIdentifier(init) && parameters.has(init.text)) {
+          options.set(name, parameters.get(init.text));
+        }
+        if (init !== undefined && ts.isObjectLiteralExpression(init)) {
+          for (const property of init.properties) {
+            if (
+              ts.isSpreadAssignment(property) &&
+              ts.isIdentifier(property.expression) &&
+              parameters.has(property.expression.text)
+            ) {
+              options.set(name, parameters.get(property.expression.text));
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(declaration.body);
+  }
+  return options;
+}
+
 function clientCallers(source, label) {
   const sourceFile = ts.createSourceFile(
     label,
@@ -359,6 +445,7 @@ function clientCallers(source, label) {
   );
   const resolve = pathShapesForSource(sourceFile);
   const knownRequestFunctions = requestFunctionArguments(sourceFile);
+  const knownRequestOptions = requestOptionArguments(sourceFile);
   const callers = [];
   const visit = (node) => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
@@ -369,7 +456,12 @@ function clientCallers(source, label) {
       }
       for (const argumentIndex of knownRequestFunctions.get(node.expression.text) ?? []) {
         for (const routePath of resolve(node.arguments[argumentIndex])) {
-          for (const method of requestMethods(node))
+          const optionIndex = knownRequestOptions.get(node.expression.text);
+          const methodNode =
+            optionIndex === undefined
+              ? node
+              : { arguments: [undefined, node.arguments[optionIndex]] };
+          for (const method of requestMethods(methodNode))
             callers.push({ method, path: routePath, label });
         }
       }
@@ -422,7 +514,12 @@ export async function validateApiRouteAccounting(
   programmaticOnly = PROGRAMMATIC_ONLY_ROUTES,
 ) {
   const routePath = path.join(root, "src/api/routes.ts");
-  const routes = canonicalRoutes(await readFile(routePath, "utf8"), "src/api/routes.ts");
+  const routeSource = await readFile(routePath, "utf8");
+  const routes = canonicalRoutes(
+    routeSource,
+    "src/api/routes.ts",
+    await importedApiRouteModules(routePath, routeSource),
+  );
   const mountedPaths = [...(await mountedClientSources(root))];
   const mountedSources = await Promise.all(
     mountedPaths.map(async (clientPath) => ({

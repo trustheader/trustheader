@@ -1,0 +1,83 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { writeInboundEvidence } from "../../../src/ingest/inbound/repository";
+import {
+  INBOUND_COPY_KIND,
+  INBOUND_VERDICT_PROVENANCE,
+  type InboundCopyMessage,
+} from "../../../src/ingest/inbound/types";
+
+describe("inbound evidence repository", () => {
+  it("writes only tenant-bound, domain-level evidence", async () => {
+    const captured: Array<{ sql: string; params: unknown[] }> = [];
+    const database = {
+      prepare(sql: string) {
+        return {
+          bind(...params: unknown[]) {
+            const statement = { sql, params };
+            captured.push(statement);
+            return statement;
+          },
+        };
+      },
+      batch: vi.fn(async () => []),
+    };
+    const message: InboundCopyMessage = {
+      kind: INBOUND_COPY_KIND,
+      receiptId: "receipt-synthetic",
+      tenantId: "tenant-a",
+      correspondent: { senderDomain: "source.invalid" },
+      receivedAt: "2026-08-24T12:00:00.000Z",
+      classification: "dual-delivery",
+      headers: {
+        senderDomain: "source.invalid",
+        recipientDomains: ["tenant.invalid"],
+        authenticationResults: ["forged.invalid; dkim=pass"],
+        receivedSpf: [],
+        arcAuthenticationResults: [],
+        arcSeals: [],
+      },
+      verdictProvenance: INBOUND_VERDICT_PROVENANCE,
+    };
+
+    await writeInboundEvidence(database as never, message, [
+      { method: "dkim", result: "pass", provenance: INBOUND_VERDICT_PROVENANCE },
+    ]);
+
+    const serialized = JSON.stringify(captured);
+    expect(serialized).toContain("source.invalid");
+    expect(serialized).toContain("unverified-channel");
+    expect(serialized).not.toContain("forged.invalid");
+    for (const forbidden of ["body", "subject", "r2_key", "raw_message"]) {
+      expect(serialized.toLowerCase()).not.toContain(forbidden);
+    }
+    expect(database.batch).toHaveBeenCalledOnce();
+  });
+
+  it("rejects any verdict that claims trusted provenance before writing", async () => {
+    const database = { prepare: vi.fn(), batch: vi.fn() };
+    const message: InboundCopyMessage = {
+      kind: INBOUND_COPY_KIND,
+      receiptId: "receipt-synthetic",
+      tenantId: "tenant-a",
+      correspondent: { senderDomain: "source.invalid" },
+      receivedAt: "2026-08-24T12:00:00.000Z",
+      classification: "dual-delivery",
+      headers: {
+        senderDomain: "source.invalid",
+        recipientDomains: ["tenant.invalid"],
+        authenticationResults: [],
+        receivedSpf: [],
+        arcAuthenticationResults: [],
+        arcSeals: [],
+      },
+      verdictProvenance: INBOUND_VERDICT_PROVENANCE,
+    };
+    await expect(
+      writeInboundEvidence(database as never, message, [
+        { method: "dkim", result: "pass", provenance: "provider-api" as never },
+      ]),
+    ).rejects.toThrow("inbound-verdicts-invalid");
+    expect(database.prepare).not.toHaveBeenCalled();
+  });
+});

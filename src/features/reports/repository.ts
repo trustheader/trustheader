@@ -9,6 +9,7 @@ import type {
 import { createD1ReportAuthenticityOverrideStore } from "../../storage/report-authenticity";
 import type {
   AlignmentObservation,
+  EvidenceAvailability,
   FailureReportInput,
   FailureReportProjection,
   FailureReportsRepository,
@@ -75,6 +76,22 @@ const sourceVolumeSql = `
   ORDER BY source_rank
 `;
 
+const evidenceAvailabilitySql = `
+  SELECT
+    r.tenant_id,
+    COUNT(r.id) AS report_count,
+    SUM(CASE WHEN r.record_count > 0 THEN 1 ELSE 0 END) AS positive_record_report_count,
+    COUNT(d.id) AS detail_row_count
+  FROM report AS r
+  LEFT JOIN dmarc_row AS d
+    ON d.tenant_id = r.tenant_id AND d.report_id = r.id
+  WHERE r.tenant_id = ? AND r.policy_domain = ?
+    AND r.report_type = 'dmarc-aggregate'
+    AND (r.authenticity_effective_disposition IS NULL
+      OR r.authenticity_effective_disposition = 'include')
+  GROUP BY r.tenant_id
+`;
+
 const alignmentRowsSql = `
   SELECT
     d.tenant_id, d.id, d.source_ip, d.count, d.header_from,
@@ -100,7 +117,7 @@ const triageBrowserSql = `
 `;
 
 const reportArchiveSql = `
-  SELECT tenant_id, id, report_type, r2_key
+  SELECT tenant_id, id, report_type, r2_key, raw_deleted_at
   FROM report
   WHERE tenant_id = ? AND id = ?
 `;
@@ -179,13 +196,21 @@ function failureReportSelect(options: {
 
 export function createD1ReportsFeatureRepository(
   database: TenantDatabase,
-): ReportsFeatureRepository &
-  ReportEvidenceRepository &
+): ReportsFeatureRepository & {
+  getEvidenceAvailability(tenantId: string, policyDomain: string): Promise<EvidenceAvailability>;
+} & ReportEvidenceRepository &
   FailureReportsRepository &
   ReportAuthenticityOverrideStore {
   const authenticityOverrides = createD1ReportAuthenticityOverrideStore(database);
   return {
     ...authenticityOverrides,
+    async getEvidenceAvailability(tenantId, policyDomain) {
+      const tenant = requiredTenantId(tenantId);
+      const domain = requiredPolicyDomain(policyDomain);
+      const result = await query(database, tenant, evidenceAvailabilitySql, domain);
+      return evidenceAvailabilityFromRows(result.results, tenant);
+    },
+
     async getSourceVolume(tenantId, policyDomain, maxRows) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
@@ -344,6 +369,21 @@ export function createD1ReportsFeatureRepository(
   };
 }
 
+function evidenceAvailabilityFromRows(
+  values: readonly unknown[],
+  tenantId: string,
+): "available" | "retention-expired" | "never-received" {
+  if (values.length === 0) return "never-received";
+  if (values.length !== 1) throw new Error("Report evidence query returned multiple tenant rows");
+  const row = tenantRow(values[0], tenantId, "Report evidence");
+  const reportCount = nonNegativeInteger(row, "report_count");
+  const positiveRecordReportCount = nonNegativeInteger(row, "positive_record_report_count");
+  const detailRowCount = nonNegativeInteger(row, "detail_row_count");
+  if (detailRowCount > 0) return "available";
+  if (positiveRecordReportCount > 0) return "retention-expired";
+  return reportCount > 0 ? "available" : "never-received";
+}
+
 function assertFailureReportOuterTenantScoped(sql: string): void {
   const outerFrom = sql.toLowerCase().lastIndexOf("from dmarc_failure_report f");
   if (outerFrom < 0) {
@@ -388,7 +428,7 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
     sql: `
       SELECT
         tenant_id, id, report_type, reporter_org, policy_domain,
-        period_start, period_end, received_at, record_count, r2_key,
+        period_start, period_end, received_at, record_count, r2_key, raw_deleted_at,
         schema_generation, raw_size, sha256, authenticity_envelope_from,
         authenticity_spf_aligned, authenticity_dkim_aligned,
         authenticity_assessed_at, authenticity_detail,
@@ -648,6 +688,8 @@ function reportBrowserBaseFromRow(
   const id = positiveInteger(row, "id");
   const rawSize = nullableNonNegativeInteger(row, "raw_size");
   const evidenceRecorded = rawSize !== null;
+  const rawDeletedAt =
+    row.raw_deleted_at === undefined ? null : nullableStringField(row, "raw_deleted_at");
   const authenticity = authenticityViewFromRow(row, evidenceRecorded);
   return {
     item: {
@@ -661,12 +703,20 @@ function reportBrowserBaseFromRow(
       recordCount: nonNegativeInteger(row, "record_count"),
       warnings: warningState([], evidenceRecorded),
       authenticity,
-      archive: {
-        state: "available",
-        objectKey: stringField(row, "r2_key"),
-        downloadHref: `/api/v1/reports/${String(id)}/raw`,
-        detail: "Archived bytes are available through the authenticated download.",
-      },
+      archive:
+        rawDeletedAt === null
+          ? {
+              state: "available",
+              objectKey: stringField(row, "r2_key"),
+              downloadHref: `/api/v1/reports/${String(id)}/raw`,
+              detail: "Archived bytes are available through the authenticated download.",
+            }
+          : {
+              state: "retention-expired",
+              objectKey: null,
+              downloadHref: null,
+              detail: "Retention expired for this window",
+            },
     },
     evidenceRecorded,
     sourceRow: row,
@@ -1023,6 +1073,8 @@ function archiveReferenceFromRow(value: unknown, tenantId: string): ReportArchiv
     reportId: positiveInteger(row, "id"),
     reportType: reportTypeField(row, "report_type"),
     r2Key: stringField(row, "r2_key"),
+    rawDeletedAt:
+      row.raw_deleted_at === undefined ? null : nullableStringField(row, "raw_deleted_at"),
   };
 }
 
@@ -1158,6 +1210,7 @@ function isTriageKind(value: string): value is TriageBrowserItem["kind"] {
   return (
     value === "unknown" ||
     value === "malformed" ||
+    value === "processing-failure" ||
     value === "unmonitored" ||
     value === "unsupported" ||
     value === "archive-missing" ||

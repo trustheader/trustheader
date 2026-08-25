@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button, Panel, StatusPill, TextField } from "../../client/design-system.jsx";
+import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
 
 export default function SourceDrilldown({
   data,
@@ -106,7 +107,7 @@ export default function SourceDrilldown({
           <div>
             <dt>Observed</dt>
             <dd>
-              {source.firstSeen} to {source.lastSeen}
+              <Timestamp value={source.firstSeen} /> to <Timestamp value={source.lastSeen} />
             </dd>
           </div>
         </dl>
@@ -166,7 +167,10 @@ export default function SourceDrilldown({
                 <strong>{label.label}</strong>
                 {label.isApproved ? " · approved" : ""}
                 {label.note ? ` — ${label.note}` : ""}
-                <small> Updated {label.updatedAt}</small>
+                <small>
+                  {" "}
+                  Updated <Timestamp value={label.updatedAt} />
+                </small>
               </li>
             ))}
           </ul>
@@ -249,9 +253,9 @@ export default function SourceDrilldown({
           </table>
         </div>
         {historyHasMore ? (
-          <button type="button" disabled={historyLoading} onClick={() => onLoadMoreHistory?.()}>
+          <Button disabled={historyLoading} onClick={() => onLoadMoreHistory?.()}>
             {historyLoading ? "Loading older observations…" : "Load older observations"}
-          </button>
+          </Button>
         ) : null}
         {historyError ? (
           <p className="notice" role="alert">
@@ -436,7 +440,7 @@ function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
         </StatusPill>
         {neverReviewed
           ? " Never reviewed."
-          : ` Decided ${decision.decidedAt} by ${decision.decidedBy}.`}
+          : ` Decided ${formatOperatorTimestamp(decision.decidedAt)} by ${decision.decidedBy}.`}
       </p>
       <p>
         Tags: {decision.tags.length === 0 ? "None" : decision.tags.join(", ")}
@@ -489,7 +493,7 @@ function formatBoolean(value) {
 }
 
 function formatEpoch(value) {
-  return new Date(value * 1000).toISOString().slice(0, 10);
+  return formatOperatorTimestamp(new Date(value * 1_000).toISOString());
 }
 
 function formatAuth(results, mechanism) {

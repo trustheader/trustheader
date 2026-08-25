@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import registry, { assessmentRegistry } from "../../src/assessment/index";
+import { CHECK_CATEGORIES } from "../../src/assessment/registry";
 
 const EXPECTED_PREREQUISITES = {
   "bimi-certificate": ["bimi-record-logo"],
@@ -37,5 +38,13 @@ describe("default assessment registry", () => {
 
   it("exports one registry instance for all consumers", () => {
     expect(registry).toBe(assessmentRegistry);
+  });
+
+  it("has at least one implementation for every declared check category", () => {
+    const implementedCategories = new Set(
+      assessmentRegistry.checks.map(({ category }) => category),
+    );
+
+    expect([...CHECK_CATEGORIES].sort()).toEqual([...implementedCategories].sort());
   });
 });

@@ -1,0 +1,6 @@
+# provisional: synthetic Microsoft 365 dialect derived from provider documentation; replace under MSS-0297
+Authentication-Results: spf=pass smtp.mailfrom=sender.invalid;
+ dkim=pass header.d=sender.invalid;
+ protection.outlook.com;
+ dmarc=bestguesspass action=none header.from=sender.invalid;
+ compauth=pass reason=109

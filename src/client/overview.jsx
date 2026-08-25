@@ -15,7 +15,10 @@ export function OverviewGuidance() {
       <p>
         “Needs attention” identifies a domain with a finding to review. A domain that could not be
         checked is not treated as passing or failing, and should be checked again before changing
-        mail settings.
+        mail settings. The panel qualifies current DNS publication and verification state; a stored
+        assessment grade does not independently qualify because it can include historical report
+        evidence, skipped checks, and transient inputs. Stored grades remain visible in assessment
+        history and recent activity.
       </p>
     </Explanation>
   );
@@ -29,7 +32,31 @@ export async function loadOverview(request = defaultFetch) {
   if (!response.ok || body?.status !== "ok" || !isOverview(body.data?.overview)) {
     throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
   }
-  return body.data.overview;
+  return {
+    ...body.data.overview,
+    recentActivity: collapseConsecutiveAssessmentActivity(body.data.overview.recentActivity),
+  };
+}
+
+export function collapseConsecutiveAssessmentActivity(items) {
+  const collapsed = [];
+  for (const item of items) {
+    const previous = collapsed.at(-1);
+    if (
+      item.kind === "assessment" &&
+      previous?.item.kind === "assessment" &&
+      item.title === previous.item.title &&
+      item.detail === previous.item.detail &&
+      item.tone === previous.item.tone
+    ) {
+      previous.count += 1;
+      continue;
+    }
+    collapsed.push({ item, count: 1 });
+  }
+  return collapsed.map(({ item, count }) =>
+    count === 1 ? item : { ...item, detail: `${item.detail} · repeated ${count} times` },
+  );
 }
 
 export default function OverviewPage() {

@@ -8,12 +8,12 @@ import type {
 } from "../../api/export";
 
 import type {
+  ExportRunState,
   ExportArtifactDescriptor as SharedExportArtifactDescriptor,
   ExportArtifactKind as SharedExportArtifactKind,
   ExportCadence as SharedExportCadence,
   ExportCadenceUnit as SharedExportCadenceUnit,
   ExportPeriod as SharedExportPeriod,
-  ExportRunState,
   ExportSchedule as SharedExportSchedule,
   ExportScope as SharedExportScope,
   StoredExportArtifact as SharedStoredExportArtifact,
@@ -79,11 +79,26 @@ export interface ExportChangeSummary {
   readonly description: string;
 }
 
+export interface ExportComplianceTrend {
+  readonly direction: "improved" | "declined" | "unchanged" | "unavailable";
+  readonly startScore: number | null;
+  readonly endScore: number | null;
+  readonly domainsCompared: number;
+}
+
+export interface ExportSourceSummary {
+  readonly name: string;
+  readonly messageCount: number;
+  readonly alignedMessageCount: number;
+}
+
 export interface ExportSnapshot {
   readonly scope: ExportScope;
   readonly period: ExportPeriod;
   readonly generatedAt: string;
   readonly totals: ExportTotals;
+  readonly complianceTrend: ExportComplianceTrend;
+  readonly topSources: readonly ExportSourceSummary[];
   readonly domains: readonly ExportDomainSnapshot[];
   readonly findings: readonly ExportFindingSummary[];
   readonly changes: readonly ExportChangeSummary[];

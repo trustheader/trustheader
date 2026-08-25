@@ -4,8 +4,16 @@ import {
   parseIngestRecipientIdentity,
 } from "../ingest/addressing";
 import { decideSmtpAdmission, type SmtpAdmissionLimiter } from "../ingest/smtp-admission";
-import { createIngestTelemetry, INGEST_SPANS, type WorkerTracing } from "../observability";
+import { handleInboundCopyAtEdge } from "../ingest/inbound/edge";
+import {
+  createIngestTelemetry,
+  INGEST_SPANS,
+  type OtlpExportEnvironment,
+  observeDirectOtlp,
+  type WorkerTracing,
+} from "../observability";
 import { correlationFromR2Key, createLogger, createOperationContext } from "../shared/logging";
+import type { InboundCopyMessage } from "../ingest/inbound/types";
 import type { IngestMessage } from "../shared/types";
 import {
   type ArchiveBucket,
@@ -27,13 +35,15 @@ interface IngestEmail {
   forward?: (recipient: string) => Promise<unknown>;
 }
 
-interface IngestEnvironment {
+interface IngestEnvironment extends OtlpExportEnvironment {
   ARCHIVE: ArchiveBucket;
+  DB?: D1Database;
   INGEST_QUEUE: {
-    send(message: IngestMessage): Promise<unknown>;
+    send(message: IngestMessage | InboundCopyMessage): Promise<unknown>;
   };
   INGEST_RATE_LIMITER?: SmtpAdmissionLimiter;
   INGEST_RECIPIENT_WINDOW_LIMIT?: string;
+  INBOUND_ANALYSIS_ENABLED?: string;
   REPORTING_DOMAIN?: string;
   OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
   OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
@@ -133,6 +143,16 @@ export function createIngestHandler({
           });
           throw error;
         }
+      }
+
+      if (
+        await handleInboundCopyAtEdge({
+          message,
+          env: { ...env, REPORTING_DOMAIN: reportingDomain },
+          receivedAt,
+        })
+      ) {
+        return;
       }
 
       const recipientIdentity = parseIngestRecipientIdentity(message.to, reportingDomain);
@@ -296,4 +316,20 @@ function resolveOutOfScopeDisposition(value: string | undefined): OutOfScopeMail
   throw new Error("OUT_OF_SCOPE_MAIL_DISPOSITION must be reject, drop, or forward");
 }
 
-export default createIngestHandler() satisfies ExportedHandler<Cloudflare.IngestEnv>;
+const ingestHandler = createIngestHandler();
+
+export default {
+  email(message, env, context): Promise<void> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "ingest",
+        operation: "email",
+        correlationId: operation.correlationId,
+        environment: env,
+        context,
+      },
+      () => ingestHandler.email(message, env),
+    );
+  },
+} satisfies ExportedHandler<Cloudflare.IngestEnv>;

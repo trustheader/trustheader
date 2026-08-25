@@ -1,0 +1,434 @@
+import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import type {
+  IncidentEvidenceObservation,
+  IncidentRepository,
+  IncidentStatus,
+  IncidentSummary,
+  IncidentTimelineEntry,
+  IncidentUpdate,
+  SpoofIncident,
+  SpoofObservationInput,
+  VerdictQuality,
+} from "./types";
+
+const clusterWindowMilliseconds = 24 * 60 * 60 * 1000;
+
+export function createD1IncidentRepository(
+  database: TenantDatabase,
+  createId: () => string = () => crypto.randomUUID(),
+): IncidentRepository {
+  return {
+    async list(tenantId) {
+      const result = await query(
+        database,
+        tenantId,
+        `
+        SELECT i.tenant_id, i.incident_id, i.source_ip, i.source_network, i.status,
+          i.opened_at, i.last_observed_at, i.resolution,
+          COALESCE(SUM(e.volume), 0) AS total_volume,
+          COUNT(e.observation_key) AS observation_count
+        FROM spoof_incident i
+        LEFT JOIN spoof_incident_evidence e
+          ON e.tenant_id = i.tenant_id AND e.incident_id = i.incident_id
+        WHERE i.tenant_id = ?
+        GROUP BY i.tenant_id, i.incident_id
+        ORDER BY i.last_observed_at DESC, i.incident_id
+      `,
+      );
+      return result.results.map((row) => summary(row, tenantId));
+    },
+    async get(tenantId, incidentId) {
+      const row = await first(
+        database,
+        tenantId,
+        `
+        SELECT i.tenant_id, i.incident_id, i.source_ip, i.source_network, i.status,
+          i.opened_at, i.last_observed_at, i.resolution,
+          COALESCE(SUM(e.volume), 0) AS total_volume,
+          COUNT(e.observation_key) AS observation_count
+        FROM spoof_incident i
+        LEFT JOIN spoof_incident_evidence e
+          ON e.tenant_id = i.tenant_id AND e.incident_id = i.incident_id
+        WHERE i.tenant_id = ? AND i.incident_id = ?
+        GROUP BY i.tenant_id, i.incident_id
+      `,
+        incidentId,
+      );
+      return row === null ? null : hydrate(database, tenantId, summary(row, tenantId));
+    },
+    async cluster(observation) {
+      validateObservation(observation);
+      const existing = await first(
+        database,
+        observation.tenantId,
+        `
+        SELECT tenant_id, incident_id FROM spoof_incident_evidence
+        WHERE tenant_id = ? AND observation_key = ?
+      `,
+        observation.observationKey,
+      );
+      if (existing !== null) {
+        const incident = await this.get(observation.tenantId, stringValue(existing.incident_id));
+        if (incident === null) throw new Error("Stored incident evidence has no incident.");
+        return incident;
+      }
+      const threshold = new Date(
+        Date.parse(observation.observedAt) - clusterWindowMilliseconds,
+      ).toISOString();
+      const candidate = await first(
+        database,
+        observation.tenantId,
+        `
+        SELECT tenant_id, incident_id FROM spoof_incident
+        WHERE tenant_id = ? AND source_ip = ? AND source_network = ?
+          AND last_observed_at >= ? AND status != 'resolved'
+        ORDER BY last_observed_at DESC, incident_id LIMIT 1
+      `,
+        observation.sourceIp,
+        observation.sourceNetwork,
+        threshold,
+      );
+      const incidentId = candidate === null ? createId() : stringValue(candidate.incident_id);
+      if (candidate === null) {
+        await run(
+          database,
+          observation.tenantId,
+          `
+          INSERT INTO spoof_incident (
+            tenant_id, incident_id, source_ip, source_network, status, opened_at,
+            last_observed_at, resolution, updated_at, updated_by
+          ) VALUES (?, ?, ?, ?, 'open', ?, ?, NULL, ?, 'processor')
+        `,
+          incidentId,
+          observation.sourceIp,
+          observation.sourceNetwork,
+          observation.observedAt,
+          observation.observedAt,
+          observation.observedAt,
+        );
+        await timeline(
+          database,
+          observation.tenantId,
+          incidentId,
+          createId(),
+          "opened",
+          observation.observedAt,
+          "processor",
+          "Incident opened from aggregate spoof evidence.",
+        );
+      }
+      await run(
+        database,
+        observation.tenantId,
+        `
+        INSERT INTO spoof_incident_evidence (
+          tenant_id, incident_id, observation_key, report_id, source_ip, source_network,
+          observed_at, volume, verdict, verdict_quality, policy_domain, recipient_domain,
+          reporter_org, report_period_start, report_period_end
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (tenant_id, observation_key) DO NOTHING
+      `,
+        incidentId,
+        observation.observationKey,
+        observation.reportId,
+        observation.sourceIp,
+        observation.sourceNetwork,
+        observation.observedAt,
+        observation.volume,
+        observation.verdict,
+        observation.verdictQuality,
+        observation.policyDomain,
+        observation.recipientDomain,
+        observation.reporterOrg,
+        observation.reportPeriodStart,
+        observation.reportPeriodEnd,
+      );
+      await run(
+        database,
+        observation.tenantId,
+        `
+        UPDATE spoof_incident SET last_observed_at = MAX(last_observed_at, ?2), updated_at = ?3
+        WHERE tenant_id = ?1 AND incident_id = ?4
+      `,
+        observation.observedAt,
+        observation.observedAt,
+        incidentId,
+      );
+      await timeline(
+        database,
+        observation.tenantId,
+        incidentId,
+        observation.observationKey,
+        "observation",
+        observation.observedAt,
+        "processor",
+        `Aggregate observation added (${observation.volume} messages, ${observation.verdict}/${observation.verdictQuality}).`,
+      );
+      const incident = await this.get(observation.tenantId, incidentId);
+      if (incident === null) throw new Error("Incident could not be loaded after clustering.");
+      return incident;
+    },
+    async update(tenantId, incidentId, update, actor, at) {
+      validateUpdate(update, actor, at);
+      const current = await this.get(tenantId, incidentId);
+      if (current === null) return null;
+      if (update.status !== undefined || update.resolution !== undefined) {
+        const status = update.status ?? current.status;
+        const resolution = update.resolution ?? current.resolution;
+        await run(
+          database,
+          tenantId,
+          `
+          UPDATE spoof_incident
+          SET status = ?2, resolution = ?3, updated_at = ?4, updated_by = ?5
+          WHERE tenant_id = ?1 AND incident_id = ?6
+        `,
+          status,
+          resolution,
+          at,
+          actor,
+          incidentId,
+        );
+        if (update.status !== undefined && update.status !== current.status) {
+          await timeline(
+            database,
+            tenantId,
+            incidentId,
+            createId(),
+            "status",
+            at,
+            actor,
+            `Status changed from ${current.status} to ${update.status}.`,
+          );
+        }
+        if (update.resolution !== undefined) {
+          await timeline(
+            database,
+            tenantId,
+            incidentId,
+            createId(),
+            "resolution",
+            at,
+            actor,
+            update.resolution,
+          );
+        }
+      }
+      if (update.note !== undefined) {
+        await timeline(database, tenantId, incidentId, createId(), "note", at, actor, update.note);
+      }
+      return this.get(tenantId, incidentId);
+    },
+  };
+}
+
+async function hydrate(
+  database: TenantDatabase,
+  tenantId: string,
+  item: IncidentSummary,
+): Promise<SpoofIncident> {
+  const evidence = await query(
+    database,
+    tenantId,
+    `
+    SELECT tenant_id, observation_key, report_id, source_ip, source_network, observed_at,
+      volume, verdict, verdict_quality, policy_domain, recipient_domain, reporter_org,
+      report_period_start, report_period_end
+    FROM spoof_incident_evidence
+    WHERE tenant_id = ? AND incident_id = ?
+    ORDER BY observed_at, observation_key
+  `,
+    item.incidentId,
+  );
+  const timelineRows = await query(
+    database,
+    tenantId,
+    `
+    SELECT tenant_id, event_id, event_kind, occurred_at, actor, detail
+    FROM spoof_incident_timeline
+    WHERE tenant_id = ? AND incident_id = ?
+    ORDER BY occurred_at, event_id
+  `,
+    item.incidentId,
+  );
+  return {
+    ...item,
+    evidence: evidence.results.map((row) => evidenceObservation(row, tenantId)),
+    timeline: timelineRows.results.map((row) => timelineEntry(row, tenantId)),
+  };
+}
+
+async function timeline(
+  database: TenantDatabase,
+  tenantId: string,
+  incidentId: string,
+  eventId: string,
+  kind: IncidentTimelineEntry["kind"],
+  at: string,
+  actor: string,
+  detail: string,
+) {
+  await run(
+    database,
+    tenantId,
+    `
+    INSERT INTO spoof_incident_timeline (
+      tenant_id, incident_id, event_id, event_kind, occurred_at, actor, detail
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (tenant_id, incident_id, event_id) DO NOTHING
+  `,
+    incidentId,
+    eventId,
+    kind,
+    at,
+    actor,
+    detail,
+  );
+}
+
+async function query(
+  database: TenantDatabase,
+  tenantId: string,
+  sql: string,
+  ...values: unknown[]
+) {
+  return prepareTenantScoped(database, tenantId, sql, values).all();
+}
+
+async function first(
+  database: TenantDatabase,
+  tenantId: string,
+  sql: string,
+  ...values: unknown[]
+): Promise<Record<string, unknown> | null> {
+  const row = await prepareTenantScoped(database, tenantId, sql, values).first();
+  if (row === null) return null;
+  if (typeof row !== "object" || row === null || Array.isArray(row))
+    throw new Error("Invalid incident row.");
+  assertTenant(row as Record<string, unknown>, tenantId);
+  return row as Record<string, unknown>;
+}
+
+async function run(database: TenantDatabase, tenantId: string, sql: string, ...values: unknown[]) {
+  return prepareTenantScoped(database, tenantId, sql, values).run();
+}
+
+function summary(row: unknown, tenantId: string): IncidentSummary {
+  const value = record(row);
+  assertTenant(value, tenantId);
+  const status = stringValue(value.status);
+  if (!isStatus(status)) throw new Error("Invalid incident status.");
+  return {
+    incidentId: stringValue(value.incident_id),
+    sourceIp: stringValue(value.source_ip),
+    sourceNetwork: stringValue(value.source_network),
+    status,
+    openedAt: stringValue(value.opened_at),
+    lastObservedAt: stringValue(value.last_observed_at),
+    resolution: nullableString(value.resolution),
+    totalVolume: numberValue(value.total_volume),
+    observationCount: numberValue(value.observation_count),
+  };
+}
+
+function evidenceObservation(row: unknown, tenantId: string): IncidentEvidenceObservation {
+  const value = record(row);
+  assertTenant(value, tenantId);
+  const quality = stringValue(value.verdict_quality);
+  if (!isQuality(quality)) throw new Error("Invalid verdict quality.");
+  return {
+    observationKey: stringValue(value.observation_key),
+    reportId: numberValue(value.report_id),
+    sourceIp: stringValue(value.source_ip),
+    sourceNetwork: stringValue(value.source_network),
+    observedAt: stringValue(value.observed_at),
+    volume: numberValue(value.volume),
+    verdict: stringValue(value.verdict),
+    verdictQuality: quality,
+    policyDomain: stringValue(value.policy_domain),
+    recipientDomain: nullableString(value.recipient_domain),
+    reporterOrg: stringValue(value.reporter_org),
+    reportPeriodStart: stringValue(value.report_period_start),
+    reportPeriodEnd: stringValue(value.report_period_end),
+  };
+}
+
+function timelineEntry(row: unknown, tenantId: string): IncidentTimelineEntry {
+  const value = record(row);
+  assertTenant(value, tenantId);
+  const kind = stringValue(value.event_kind);
+  if (!(["opened", "observation", "status", "note", "resolution"] as string[]).includes(kind))
+    throw new Error("Invalid timeline kind.");
+  return {
+    eventId: stringValue(value.event_id),
+    kind: kind as IncidentTimelineEntry["kind"],
+    occurredAt: stringValue(value.occurred_at),
+    actor: stringValue(value.actor),
+    detail: stringValue(value.detail),
+  };
+}
+
+function validateObservation(value: SpoofObservationInput) {
+  for (const field of [
+    value.tenantId,
+    value.observationKey,
+    value.sourceIp,
+    value.sourceNetwork,
+    value.observedAt,
+    value.verdict,
+    value.policyDomain,
+    value.reporterOrg,
+    value.reportPeriodStart,
+    value.reportPeriodEnd,
+  ])
+    if (field.trim() === "") throw new Error("Incident observation is incomplete.");
+  if (
+    !Number.isSafeInteger(value.reportId) ||
+    value.reportId < 1 ||
+    !Number.isSafeInteger(value.volume) ||
+    value.volume < 1
+  )
+    throw new Error("Incident observation numbers are invalid.");
+  if (!isQuality(value.verdictQuality) || Number.isNaN(Date.parse(value.observedAt)))
+    throw new Error("Incident observation is invalid.");
+}
+
+function validateUpdate(value: IncidentUpdate, actor: string, at: string) {
+  if (
+    actor.trim() === "" ||
+    Number.isNaN(Date.parse(at)) ||
+    Object.keys(value).length === 0 ||
+    (value.status !== undefined && !isStatus(value.status)) ||
+    (value.note !== undefined && (value.note.trim() === "" || value.note.length > 4000)) ||
+    (value.resolution !== undefined &&
+      (value.resolution.trim() === "" || value.resolution.length > 4000))
+  )
+    throw new Error("Incident update is invalid.");
+}
+
+function isStatus(value: string): value is IncidentStatus {
+  return ["open", "investigating", "mitigated", "resolved"].includes(value);
+}
+function isQuality(value: string): value is VerdictQuality {
+  return ["observed", "inferred", "unknown"].includes(value);
+}
+function record(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("Invalid incident row.");
+  return value as Record<string, unknown>;
+}
+function assertTenant(row: Record<string, unknown>, tenantId: string) {
+  if (row.tenant_id !== tenantId) throw new Error("Tenant mismatch in incident row.");
+}
+function stringValue(value: unknown): string {
+  if (typeof value !== "string" || value === "") throw new Error("Invalid incident string.");
+  return value;
+}
+function nullableString(value: unknown): string | null {
+  return value === null ? null : stringValue(value);
+}
+function numberValue(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error("Invalid incident number.");
+  return parsed;
+}

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { DiagnosticsView, loadDiagnostics } from "../../src/client/diagnostics.jsx";
 
 const diagnostics = {
+  authorizationBootstrapOpen: true,
   window: {
     days: 30,
     from: "2026-07-21T00:00:00.000Z",
@@ -36,7 +37,16 @@ const diagnostics = {
     attachmentFreeOrNonReport: 6,
     opaqueRetryOrUnavailable: 2,
   },
-  alerts: [],
+  pipelineAlertHistory: [
+    {
+      eventId: 77,
+      eventType: "unknown-payload-volume-spike",
+      severity: "critical",
+      detail: "Unknown payload volume exceeded its configured threshold.",
+      createdAt: "2026-08-18T12:00:00.000Z",
+      deliveryState: "delivered",
+    },
+  ],
   throughput: {
     byReporter: [],
     byDomain: [
@@ -53,9 +63,7 @@ const diagnostics = {
       },
     ],
   },
-  unavailable: {
-    alerts: "Active alert state is unavailable.",
-  },
+  unavailable: {},
 };
 
 describe("diagnostics client surface", () => {
@@ -85,11 +93,16 @@ describe("diagnostics client surface", () => {
   it("keeps measured zero, unknown and expected absence distinct", () => {
     const markup = renderToStaticMarkup(createElement(DiagnosticsView, { diagnostics }));
 
-    expect(markup).toContain("Tenant-attributed received payloads (30d)");
+    expect(markup).toContain("Received items matched to monitored domains (30d)");
+    expect(markup).toContain("Authorization bootstrap warning");
     expect(markup).toContain("Payloads with accepted report children");
     expect(markup).toContain(">0<");
     expect(markup).toContain("Unavailable");
-    expect(markup).toContain("Pipeline alert state is unavailable");
+    expect(markup).toContain("Recent pipeline alert deliveries");
+    expect(markup).toContain("Unknown Payload Volume Spike");
+    expect(markup).toContain("Delivered");
+    expect(markup).toContain("This is delivery history, not an active or resolved alert state.");
+    expect(markup).not.toContain("No pipeline alerts are active");
     expect(markup).toContain("example.invalid");
     expect(markup).toContain("Expected absence");
     expect(markup).toContain("no reports are expected yet");
@@ -139,7 +152,10 @@ describe("diagnostics client surface", () => {
           ...diagnostics,
           totals: {
             ...diagnostics.totals,
-            activeUnresolvedPayloads: { currentWindow: null, previousWindow: 4 },
+            activeUnresolvedPayloads: {
+              currentWindow: null,
+              previousWindow: 4,
+            },
           },
         },
       }),
@@ -149,19 +165,19 @@ describe("diagnostics client surface", () => {
     expect(markup).not.toContain("Down from 4");
   });
 
-  it("labels the severity column with severity rather than alert kind", () => {
+  it("renders the stored severity in recent delivery history", () => {
     const markup = renderToStaticMarkup(
       createElement(DiagnosticsView, {
         diagnostics: {
           ...diagnostics,
-          alerts: [
+          pipelineAlertHistory: [
             {
-              id: "pipeline-alert-1",
-              kind: "absence",
+              eventId: 78,
+              eventType: "pipeline-quiet",
               severity: "critical",
-              title: "No report activity",
               detail: "No reports were observed in the bounded window.",
-              occurredAt: "2026-08-20T00:00:00.000Z",
+              createdAt: "2026-08-20T00:00:00.000Z",
+              deliveryState: "delivered",
             },
           ],
         },
@@ -170,6 +186,6 @@ describe("diagnostics client surface", () => {
 
     expect(markup).toContain("status-pill-ember");
     expect(markup).toContain("<span>Critical</span>");
-    expect(markup).not.toContain("<span>Absence</span>");
+    expect(markup).toContain("Pipeline Quiet");
   });
 });

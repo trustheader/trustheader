@@ -1,0 +1,65 @@
+# Enforcement readiness methodology
+
+TrustHeader computes enforcement readiness per monitored policy domain. It is a conservative,
+evidence-based state, not a score and not a prediction of delivery safety. A wrong positive can
+reject legitimate mail, so missing evidence never counts as passing evidence.
+
+## Inputs
+
+The computation uses four tenant- and domain-scoped inputs:
+
+1. The current DMARC policy and the next stricter policy step.
+2. The retained aggregate-report observation window. The minimum is 30 whole days.
+3. Evaluated authentication results from retained aggregate-report rows. A message passes when
+   either evaluated DKIM or evaluated SPF passes. Unknown results are excluded from both the pass
+   and fail populations and remain a blocker.
+4. Named source entities and their operator decisions. Addresses attributed to the same platform,
+   reverse-DNS base domain, weak ASN-derived identity, or unresolved identity are assessed as one
+   source. `authorized` and `forwarder` are the only non-blocking decisions.
+
+The named-source blocker count is the number of domain-relevant entities whose decision is neither
+`authorized` nor `forwarder`. It is computed through the same `blockerCountBySource` contract used
+by the source-entity API. Ten addresses attributed to one undecided entity therefore produce one
+decision blocker, not ten.
+
+## Readiness states
+
+| State | Definition |
+| --- | --- |
+| `ready` | The policy is valid, at least 30 days and real report rows are available, observed authentication is evaluable, all named sources are approved, and no blocker remains. |
+| `not-ready` | The evidence is sufficient to evaluate the domain, but at least one concrete blocker remains. |
+| `cannot-evaluate` | A valid policy, observed source inventory, minimum window, or real report rows are missing. This state has no score and is not equivalent to low readiness. |
+| `maintain-and-verify` | The domain is already at active `p=reject`. Open blockers remain visible, but the framing is continued verification rather than a rollout step that has not happened. |
+
+`ready` does not mean all possible senders have been observed. Aggregate reports are evidence over
+a bounded period, not a census. Operators should continue monitoring after every policy change.
+
+## Blockers and remediation
+
+Every blocker is returned with a remediation path:
+
+- named-source decisions, authentication failures, low-frequency source evidence, and incomplete
+  attribution link to the Sources workflow;
+- insufficient or unavailable report evidence links to Reports;
+- an invalid policy links to Domains;
+- rollout-stage review links back to Rollout.
+
+For a named entity, the checks run in stopping order: decision, then observed authentication, then
+low-frequency evidence. This avoids reporting several address-level versions of the same upstream
+decision. An authorized entity with failing authentication remains blocked; approval cannot turn an
+observed failure into a pass.
+
+## Policy impact
+
+The quarantine and reject impact figures use only real retained aggregate rows. When no rows are
+available, affected messages is `null`, not zero. A stricter policy recommendation is blocked until
+the concrete affected senders and all blocker remediation are reviewed. TrustHeader does not publish
+DNS from this assessment.
+
+## Contract checks
+
+Focused projection tests pin all four readiness states, the 30-day boundary, unknown evidence,
+platform-level counting, per-blocker remediation links, and the maintain-and-verify treatment for
+active `p=reject`. Repository tests pin the tenant-wide entity load and its per-domain address
+intersection. The deployed workflow validates the same response fields before checking the rendered
+surface.

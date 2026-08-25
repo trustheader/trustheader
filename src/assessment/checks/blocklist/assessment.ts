@@ -1,7 +1,8 @@
+import { BLOCKLIST_DELISTING_GUIDANCE } from "../../../reference-data/blocklist-delisting";
+import { parseIpv4 } from "../../../shared/ip";
+import type { Finding } from "../../../shared/types";
 import { narrowAssessmentContext } from "../../context";
 import { defineCheck } from "../../registry";
-import type { Finding } from "../../../shared/types";
-import { parseIpv4 } from "../../../shared/ip";
 import {
   createDohBlocklistResolver,
   createSharedBlocklistResolver,
@@ -248,7 +249,7 @@ function blocklistFinding(result: BlocklistAssessmentResult): Finding {
         unavailable.length > 0
           ? ` ${String(unavailable.length)} address(es) could not be checked and remain unavailable.`
           : ""
-      }`,
+      } ${formatDelistingGuidance(classes)}`,
     };
   }
 
@@ -258,8 +259,7 @@ function blocklistFinding(result: BlocklistAssessmentResult): Finding {
       status: "info",
       observed: `${String(informational.length)} dynamic-range policy signal(s)`,
       expected: "No malicious reputation listing",
-      detail:
-        "The provider returned a dynamic-range policy signal. It is informational and is not treated as a malicious listing.",
+      detail: `The provider returned a dynamic-range policy signal. It is informational and is not treated as a malicious listing. ${formatDelistingGuidance(["dynamic-range"])}`,
     };
   }
 
@@ -274,7 +274,11 @@ function blocklistFinding(result: BlocklistAssessmentResult): Finding {
       status: "skipped",
       observed: `${String(unavailable.length)} observed sender address(es) unavailable`,
       expected: "A definitive blocklist result for each observed sender address",
-      detail: `Blocklist checking did not produce a complete result (${reasons.join(", ")}). Unavailable is not a clean result.`,
+      detail: `Blocklist checking did not produce a complete result (${reasons.join(", ")}). Unavailable is not a clean result.${formatDelistingGuidance(
+        uniqueReputations(
+          informational.flatMap(({ listings }) => listings.map(({ reputation }) => reputation)),
+        ),
+      )}`,
     };
   }
 
@@ -285,6 +289,16 @@ function blocklistFinding(result: BlocklistAssessmentResult): Finding {
     expected: "No observed sender address listed by the configured provider",
     detail: "Every observed sender address returned a definitive unlisted result.",
   };
+}
+
+function formatDelistingGuidance(classes: readonly BlocklistReputation[]): string {
+  if (classes.length === 0) return "";
+  return ` Delisting guidance: ${classes
+    .map((reputation) => {
+      const guidance = BLOCKLIST_DELISTING_GUIDANCE[reputation];
+      return `${guidance.listName} (${guidance.provider}) — ${guidance.processUrl}. ${guidance.evidence}`;
+    })
+    .join(" ")}`;
 }
 
 function uniqueReputations(values: readonly BlocklistReputation[]): readonly BlocklistReputation[] {

@@ -6,6 +6,17 @@ import {
 } from "../../../src/features/recommendations";
 
 describe("domain policy recommendations", () => {
+  it("carries the parsed-row availability without collapsing retention into no reports", () => {
+    expect(
+      buildDomainPolicyRecommendation(input({ evidenceAvailability: "retention-expired" })),
+    ).toMatchObject({ evidenceAvailability: "retention-expired" });
+    expect(
+      buildDomainPolicyRecommendation(
+        input({ observedMessageCount: null, evidenceAvailability: "never-received" }),
+      ),
+    ).toMatchObject({ evidenceAvailability: "never-received" });
+  });
+
   it("groups the complete non-sending hardening set as one recommendation", () => {
     const result = buildDomainPolicyRecommendation(
       input({ intentionallyNonSending: true, observedMessageCount: 0 }),

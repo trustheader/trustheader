@@ -53,6 +53,7 @@ export interface AlertDeliveryAttempt {
   readonly eventId: number | null;
   readonly digestId: string | null;
   readonly channelId: string;
+  readonly idempotencyKey?: string | null;
   readonly attemptNumber: number;
   readonly at: string;
   readonly outcome: AlertAttemptOutcome;
@@ -234,7 +235,7 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
         sql: `
           SELECT
             tenant_id, attempt_id, event_id, digest_id, channel_id,
-            attempt_number, at, outcome, status_code, detail
+            attempt_number, at, outcome, status_code, detail, idempotency_key
           FROM alert_delivery_attempt
           WHERE tenant_id = ? AND event_id IN (${placeholders})
           ORDER BY at, attempt_number, attempt_id
@@ -548,9 +549,9 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
           sql: `
             INSERT INTO alert_delivery_attempt (
               tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail
+              attempt_number, at, outcome, status_code, detail, idempotency_key
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             WHERE ? IS NOT NULL
                OR ? IS NOT NULL
                OR EXISTS (
@@ -560,7 +561,7 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
                )
             RETURNING
               tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail
+              attempt_number, at, outcome, status_code, detail, idempotency_key
           `,
           params: [
             tenant,
@@ -573,6 +574,7 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
             attempt.outcome,
             attempt.statusCode,
             attempt.detail,
+            attempt.idempotencyKey ?? null,
             attempt.eventId,
             attempt.digestId,
             tenant,
@@ -682,6 +684,7 @@ export function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
     !isNullablePositiveInteger(attempt.eventId) ||
     (attempt.digestId !== null && attempt.digestId.trim() === "") ||
     attempt.channelId.trim() === "" ||
+    attempt.idempotencyKey?.trim() === "" ||
     !Number.isSafeInteger(attempt.attemptNumber) ||
     attempt.attemptNumber < 1 ||
     attempt.attemptNumber > 3 ||
@@ -778,7 +781,8 @@ function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDe
     typeof row.at !== "string" ||
     !isAttemptOutcome(row.outcome) ||
     !isNullableStatusCode(row.status_code) ||
-    !isNullableString(row.detail)
+    !isNullableString(row.detail) ||
+    !isNullableString(row.idempotency_key)
   ) {
     throw new Error("alert attempt query returned an invalid row");
   }
@@ -790,6 +794,7 @@ function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDe
     eventId: row.event_id,
     digestId: row.digest_id,
     channelId: row.channel_id,
+    ...(row.idempotency_key === null ? {} : { idempotencyKey: row.idempotency_key }),
     attemptNumber: row.attempt_number,
     at: row.at,
     outcome: row.outcome,
@@ -929,9 +934,9 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     typeof row.rule_type !== "string" ||
     row.rule_type.trim() === "" ||
     !isNullableString(row.subject_domain) ||
-    (row.rule_type === "no-report" &&
+    (domainScopedRuleTypes.has(row.rule_type) &&
       (row.subject_domain === null || row.subject_domain.trim() === "")) ||
-    (row.rule_type !== "no-report" && row.subject_domain !== null) ||
+    (!domainScopedRuleTypes.has(row.rule_type) && row.subject_domain !== null) ||
     typeof row.config_json !== "string" ||
     (row.is_enabled !== 0 && row.is_enabled !== 1)
   ) {
@@ -947,6 +952,13 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     config: parseAlertRuleConfig(row.config_json, severity),
   };
 }
+
+const domainScopedRuleTypes = new Set([
+  "no-report",
+  "registration-change",
+  "dependency-failure",
+  "lockdown-drift",
+]);
 
 function severityFromConfig(source: string): AlertSeverity {
   const value: unknown = JSON.parse(source);

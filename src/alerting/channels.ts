@@ -8,6 +8,12 @@ import { createChannelRateLimiter, type ChannelRateLimit } from "./channels/rate
 import { signWebhookPayload, stableJson } from "./channels/signature";
 import { renderSlackAlert, renderSlackDigest, type SlackWebhookPayload } from "./channels/slack";
 import { renderTeamsAlert, renderTeamsDigest, type TeamsWorkflowPayload } from "./channels/teams";
+import {
+  deliveryIdempotencyKey,
+  parseStoredCustomHeaders,
+  type WebhookCustomHeader,
+  webhookRequestHeaders,
+} from "./channels/webhook-delivery";
 import { renderAlertDispatchEmail, renderDailyDigestEmail } from "./email-templates";
 import type { EmailLinks } from "./email-templates";
 import type { ChatChannelCeiling } from "./channels/channel-ceiling";
@@ -20,6 +26,7 @@ export interface AlertChannelTarget {
   readonly kind: AlertChannelKind;
   readonly enabled: boolean;
   readonly target: string;
+  readonly customHeaders?: readonly WebhookCustomHeader[];
 }
 
 export interface AlertChannelTargetStore {
@@ -57,7 +64,7 @@ export function createAlertChannelTargetStore(
       }
       const row = await database.first({
         sql: `
-          SELECT tenant_id, channel_id, kind, enabled, target
+          SELECT tenant_id, channel_id, kind, enabled, target, custom_headers_json
           FROM alert_channel
           WHERE tenant_id = ? AND channel_id = ?
         `,
@@ -72,7 +79,8 @@ export function createAlertChannelTargetStore(
         !isChannelKind(row.kind) ||
         (row.enabled !== 0 && row.enabled !== 1) ||
         typeof row.target !== "string" ||
-        row.target.trim() === ""
+        row.target.trim() === "" ||
+        typeof row.custom_headers_json !== "string"
       ) {
         throw new Error("alert channel lookup returned an invalid row");
       }
@@ -81,6 +89,7 @@ export function createAlertChannelTargetStore(
         kind: row.kind,
         enabled: row.enabled === 1,
         target: row.target,
+        customHeaders: parseStoredCustomHeaders(row.custom_headers_json),
       };
     },
   };
@@ -184,6 +193,10 @@ export function createAlertChannelTestDelivery(options: {
         eventId: null,
         digestId: null,
         channelId: channel.channelId,
+        idempotencyKey: deliveryIdempotencyKey({
+          testId: attemptId,
+          channelId: channel.channelId,
+        }),
         attemptNumber: 1,
         at: now().toISOString(),
         ...result,
@@ -306,6 +319,17 @@ export function createAlertChannelDelivery(options: {
         timeoutMs,
         signingSecret: webhookSigningSecret,
         sign: true,
+        customHeaders: channel.customHeaders ?? [],
+        idempotencyKey:
+          identity.eventId === null
+            ? deliveryIdempotencyKey({
+                testId: identity.notificationId.replace(/^channel-test:/u, ""),
+                channelId: channel.channelId,
+              })
+            : deliveryIdempotencyKey({
+                eventId: identity.eventId,
+                channelId: channel.channelId,
+              }),
       });
     },
   };
@@ -413,6 +437,11 @@ export function createAlertDigestDelivery(options: {
         timeoutMs,
         signingSecret: webhookSigningSecret,
         sign: true,
+        customHeaders: channel.customHeaders ?? [],
+        idempotencyKey: deliveryIdempotencyKey({
+          digestId: digest.digestId,
+          channelId: channel.channelId,
+        }),
       });
     },
   };
@@ -486,19 +515,24 @@ async function postJson(options: {
   readonly timeoutMs: number;
   readonly signingSecret: string | undefined;
   readonly sign: boolean;
+  readonly customHeaders?: readonly WebhookCustomHeader[];
+  readonly idempotencyKey?: string;
 }): Promise<AlertChannelDeliveryResult> {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-  };
+  let headers = new Headers({ "content-type": "application/json" });
   if (options.sign) {
     if (options.signingSecret === undefined) {
       return permanent("Webhook signing is not configured.");
     }
     try {
-      headers["x-trustheader-signature"] = await signWebhookPayload(
-        options.body,
-        options.signingSecret,
-      );
+      const signature = await signWebhookPayload(options.body, options.signingSecret);
+      if (options.idempotencyKey === undefined) {
+        return permanent("Webhook idempotency is not configured.");
+      }
+      headers = webhookRequestHeaders({
+        idempotencyKey: options.idempotencyKey,
+        signature,
+        customHeaders: options.customHeaders ?? [],
+      });
     } catch {
       return {
         outcome: "retryable-failure",

@@ -41,7 +41,16 @@ describe("D1 diagnostics repository", () => {
         attachmentFreeOrNonReport: 6,
         opaqueRetryOrUnavailable: 2,
       },
-      alerts: [],
+      pipelineAlertHistory: [
+        {
+          eventId: 77,
+          eventType: "unknown-payload-volume-spike",
+          severity: "critical",
+          detail: "Unknown payload volume exceeded its configured threshold.",
+          createdAt: "2026-08-18T12:00:00.000Z",
+          deliveryState: "delivered",
+        },
+      ],
       throughput: {
         byReporter: [
           {
@@ -73,8 +82,6 @@ describe("D1 diagnostics repository", () => {
         ],
       },
       unavailable: {
-        alerts:
-          "Stored alert history records delivery, not whether an alert remains active or resolved.",
         preTenantDependencyFailures:
           "Dependency failures before recipient resolution cannot be attributed to a tenant and are excluded.",
         throughputFailures:
@@ -89,7 +96,7 @@ describe("D1 diagnostics repository", () => {
       ["tenant-a", window.from, window.to],
       ["tenant-a", window.from, window.to, 501],
       ["tenant-a", window.from, window.to, 501],
-      ["tenant-a", window.from, window.to],
+      ["tenant-a", window.from, window.to, 101],
     ]);
     expect(queries[0]?.sql).toContain("tenant_id = (SELECT tenant_id FROM window)");
     expect(queries[0]?.sql).toContain("COUNT(DISTINCT receipt.r2_key)");
@@ -101,6 +108,7 @@ describe("D1 diagnostics repository", () => {
     expect(queries[2]?.sql).toContain("reconciliation_target_type = 'tlsrpt'");
     expect(queries[2]?.sql).not.toContain("raw/unknown/*.json");
     expect(queries[5]?.sql).toContain("rule.rule_type = 'ingest-pipeline-health'");
+    expect(queries[5]?.sql).toContain("event.delivery_state = 'digested'");
   });
 
   it("keeps measured zero receipt totals distinct from unavailable figures", async () => {
@@ -168,10 +176,36 @@ function database(
         all: () =>
           Promise.resolve({
             results: sql.includes("FROM ingest_receipt_event")
-              ? [{ tenant_id: "tenant-a", label: "Example Receiver", received: 12, parsed: 9 }]
+              ? [
+                  {
+                    tenant_id: "tenant-a",
+                    label: "Example Receiver",
+                    received: 12,
+                    parsed: 9,
+                  },
+                ]
               : sql.includes("FROM monitored_domain")
-                ? [{ tenant_id: "tenant-a", label: "example.invalid", is_active: 0, parsed: 0 }]
-                : [],
+                ? [
+                    {
+                      tenant_id: "tenant-a",
+                      label: "example.invalid",
+                      is_active: 0,
+                      parsed: 0,
+                    },
+                  ]
+                : sql.includes("rule.rule_type = 'ingest-pipeline-health'")
+                  ? [
+                      {
+                        tenant_id: "tenant-a",
+                        id: 77,
+                        event_type: "unknown-payload-volume-spike",
+                        severity: "critical",
+                        detail: "Unknown payload volume exceeded its configured threshold.",
+                        created_at: "2026-08-18T12:00:00.000Z",
+                        delivery_state: "delivered",
+                      },
+                    ]
+                  : [],
           }),
       };
     },

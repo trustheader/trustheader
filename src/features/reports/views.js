@@ -1,4 +1,5 @@
 import { Fragment, createElement as h } from "react";
+import { formatOperatorTimestamp } from "../../client/presentation.jsx";
 
 export function SourceVolumeView({ projection }) {
   return h(
@@ -415,7 +416,11 @@ function reportTable(
               "td",
               null,
               `${formatEpoch(report.periodStart)} to ${formatEpoch(report.periodEnd)}`,
-              h("small", { style: { display: "block" } }, `Received ${report.receivedAt}`),
+              h(
+                "small",
+                { style: { display: "block" } },
+                `Received ${formatOperatorTimestamp(report.receivedAt)}`,
+              ),
             ),
             h("td", null, warningView(report.warnings)),
             h(
@@ -618,6 +623,7 @@ function triageKindLabel(kind) {
   const labels = {
     unknown: "Unknown format",
     malformed: "Malformed payload",
+    "processing-failure": "Processing failure",
     unmonitored: "Unmonitored domain",
     unsupported: "Unsupported report",
     "archive-missing": "Archive missing",
@@ -638,7 +644,7 @@ function triageItemView(item, onReprocess, reprocessingReportId, reprocessResult
       { id: `triage-item-${item.id}` },
       `${triageKindLabel(item.kind)} · `,
       h("code", null, item.errorCode),
-      ` · ${item.receivedAt}`,
+      ` · ${formatOperatorTimestamp(item.receivedAt)}`,
     ),
     h("p", null, item.errorDetail),
     h("p", null, `Reprocessing: ${item.reprocessStatus}`),
@@ -736,7 +742,7 @@ export function FailureReportsView({ reports }) {
                     ? report.title
                     : `${report.title} · ${report.authFailure.join(", ")}`,
                 ),
-                h("p", null, `Received ${report.receivedAt}`),
+                h("p", null, `Received ${formatOperatorTimestamp(report.receivedAt)}`),
                 h(
                   "dl",
                   null,

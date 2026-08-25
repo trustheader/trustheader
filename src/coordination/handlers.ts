@@ -12,6 +12,7 @@ import {
   createComplianceRegressionEvaluator,
   createD1ComplianceRegressionProvider,
 } from "../alerting/evaluators/compliance-regression";
+import { createDependencyFailureEvaluator } from "../alerting/evaluators/dependency-failure";
 import {
   createD1DnsDriftProvider,
   createDnsDriftEvaluator,
@@ -24,6 +25,7 @@ import {
   createD1IngestHealthVolumeProvider,
   createIngestHealthEvaluator,
 } from "../alerting/evaluators/ingest-health";
+import { lockdownDriftEvaluator } from "../alerting/evaluators/lockdown-drift";
 import {
   createD1NewSenderProvider,
   createNewSenderEvaluator,
@@ -36,6 +38,10 @@ import {
   createD1PipelineQuietProvider,
   createPipelineQuietEvaluator,
 } from "../alerting/evaluators/pipeline-quiet";
+import {
+  createD1RegistrationChangeProvider,
+  createRegistrationChangeEvaluator,
+} from "../alerting/evaluators/registration-change";
 import { AlertMaintenanceProcessor, createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import { createCachedResolver } from "../assessment/cache";
@@ -47,6 +53,7 @@ import type { CheckRegistry } from "../assessment/registry";
 import { scoreFindings } from "../assessment/scoring";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
+import { createD1DependencyStateStore } from "../dns/dependencies";
 import { requiresExternalAuthorization } from "../domains/records";
 import { captureDomainDnsSnapshot } from "../domains/snapshot";
 import { createExternalAuthorizationRecord } from "../ingest/addressing";
@@ -56,6 +63,7 @@ import type { ChunkResult, LeaseKind, LeaseKindHandler } from "../shared/types";
 import {
   createD1DkimSelectorDatabase,
   listDkimSelectorObservations,
+  persistDkimKeyObservations,
 } from "../storage/dkim-selectors";
 import { createD1TriageDatabase } from "../storage/triage";
 import type { TenantCoordinator } from "./tenant-coordinator";
@@ -170,6 +178,9 @@ export function createAlertEvaluationHandler(
 
 function defaultAlertEvaluators(database: D1Database): readonly AlertRuleEvaluatorV1[] {
   return [
+    createRegistrationChangeEvaluator(createD1RegistrationChangeProvider(database)),
+    createDependencyFailureEvaluator(createD1DependencyStateStore(database)),
+    lockdownDriftEvaluator,
     createIngestHealthEvaluator(
       createD1IngestHealthVolumeProvider(createD1TriageDatabase(database)),
     ),
@@ -336,6 +347,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             throw new Error("Assessment execution was aborted.");
           }
           await createD1DomainSnapshotStore(env.DB).persist(snapshot);
+          await persistDkimKeyObservations(env.DB, snapshot);
         }
         const result = await createAssessmentOrchestrator(
           deadlineBoundRegistry(assessmentRegistry, deadline.signal),

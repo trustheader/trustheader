@@ -63,6 +63,9 @@ function store(
     observedMessageCount: vi.fn<NonNullable<MonitoredDomainStore["observedMessageCount"]>>(() =>
       Promise.resolve(0),
     ),
+    reportEvidence: vi.fn<NonNullable<MonitoredDomainStore["reportEvidence"]>>(() =>
+      Promise.resolve({ observedMessageCount: 0, evidenceAvailability: "available" }),
+    ),
   };
 }
 
@@ -190,6 +193,7 @@ interface DetailShape {
   verification: VerificationShape | null;
   intentionallyNonSending: boolean | null;
   recommendation: {
+    evidenceAvailability: string;
     complete: boolean;
     group: { kind: string; records: unknown[] };
   };
@@ -293,6 +297,23 @@ describe("domain management API", () => {
       complete: false,
       group: { kind: "evidence-unavailable" },
     });
+  });
+
+  it("distinguishes retained report summaries whose parsed detail has expired", async () => {
+    const domains = store([row()]);
+    domains.reportEvidence = vi.fn(() =>
+      Promise.resolve({
+        observedMessageCount: 0,
+        evidenceAvailability: "retention-expired" as const,
+      }),
+    );
+    const response = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid"),
+      dependencies({ domains }),
+    );
+    const data = (await dataOf(response)) as { domain: DetailShape };
+
+    expect(data.domain.recommendation.evidenceAvailability).toBe("retention-expired");
   });
 
   it("persists an explicit non-sending assertion and returns the grouped hardening set", async () => {
