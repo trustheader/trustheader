@@ -79,7 +79,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           for worker_env in ingest processor report_auth_dns app mcp public; do
-            upload_output="$(npx wrangler versions upload --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$GITHUB_SHA")"
+            set +e
+            upload_output="$(npx wrangler versions upload --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$GITHUB_SHA" 2>&1)"
+            upload_exit=$?
+            set -e
+            if [[ $upload_exit -ne 0 ]]; then
+              printf '%s\n' "$upload_output"
+              if [[ "$upload_output" != *"[code: 10211]"* ]]; then
+                exit "$upload_exit"
+              fi
+              # Cloudflare requires a one-time non-versioned deployment to
+              # fully apply a new Durable Object class migration. Restrict
+              # this path to the API's exact migration error, then return to
+              # the tagged version flow used by routine releases.
+              npx wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
+              upload_output="$(npx wrangler versions upload --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$GITHUB_SHA")"
+            fi
             printf '%s\n' "$upload_output"
             version_id="$(printf '%s\n' "$upload_output" | sed -n 's/^Worker Version ID: //p' | tail -n 1)"
             if [[ ! "$version_id" =~ ^[0-9a-f-]{36}$ ]]; then
