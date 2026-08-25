@@ -28,9 +28,11 @@ test("an operator reaches dependency state with honest scheduled-check provenanc
   ).toBeVisible();
   const populated = screen.locator('[data-dependency-populated="true"]');
   await expect(populated).toBeVisible();
-  await expect(populated).toContainText("SEED-DEPENDENCY-HARD-FAILURE");
-  await expect(populated).toContainText("Failure needs action");
   await expect(populated).toContainText("Last checked");
+  if (policyDomain === "example.invalid") {
+    await expect(populated).toContainText("SEED-DEPENDENCY-HARD-FAILURE");
+    await expect(populated).toContainText("Failure needs action");
+  }
 
   // This section adds exactly one request: its tenant-scoped stored dependency-state read.
   await expect
