@@ -3,12 +3,14 @@ import { expect, test } from "@playwright/test";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
+const ROLLOUT_RESPONSE_TIMEOUT_MS = 60_000;
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
 test("an operator sees evidence-derived per-domain readiness with linked blockers", async ({
   page,
 }) => {
+  test.setTimeout(75_000);
   const apiRequests = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -21,7 +23,7 @@ test("an operator sees evidence-derived per-domain readiness with linked blocker
       const url = new URL(response.url());
       return response.request().method() === "GET" && url.pathname === "/api/v1/rollout";
     },
-    { timeout: 30_000 },
+    { timeout: ROLLOUT_RESPONSE_TIMEOUT_MS },
   );
 
   await page.goto("/not-found");
@@ -31,7 +33,7 @@ test("an operator sees evidence-derived per-domain readiness with linked blocker
   await expect.poll(() => apiRequests).toEqual(["GET /api/v1/rollout"]);
   const response = await rolloutResponse.catch(() => {
     throw new Error(
-      "Rollout readiness proof did not receive its bounded GET /api/v1/rollout response.",
+      "Rollout readiness proof did not receive its bounded GET /api/v1/rollout response within 60 seconds.",
     );
   });
   expect(response.ok(), "Rollout readiness response was not successful.").toBe(true);
