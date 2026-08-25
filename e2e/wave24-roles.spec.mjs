@@ -6,7 +6,10 @@ const { accessHeaders } = readHarnessEnvironment();
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
-test("bootstrap-open is visible and the admin-only roles page is reachable", async ({ page }) => {
+test("authorization is closed: no bootstrap warning, configured admins, admin identity", async ({
+  page,
+}) => {
+  /** @type {string[]} */
   const apiRequests = [];
   page.on("request", (request) => {
     const pathname = new URL(request.url()).pathname;
@@ -18,12 +21,11 @@ test("bootstrap-open is visible and the admin-only roles page is reachable", asy
   await page.goto("/");
   await page.getByRole("link", { name: "Diagnostics", exact: true }).click();
   await expect(page).toHaveURL(/\/diagnostics$/u);
+  // The page must be really rendered before asserting an absence.
+  await expect(page.getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
   await expect(
     page.getByRole("alert", { name: "Authorization bootstrap warning", exact: true }),
-  ).toContainText("Every verified Access identity currently has administrator access");
-  await expect(
-    page.getByRole("alert", { name: "Authorization bootstrap warning", exact: true }),
-  ).toContainText("Configure the administrator identity list before relying on role restrictions");
+  ).toHaveCount(0);
 
   await page.getByRole("link", { name: "Access and roles", exact: true }).click();
   await expect(page).toHaveURL(/\/roles$/u);
@@ -33,7 +35,18 @@ test("bootstrap-open is visible and the admin-only roles page is reachable", asy
   ).toBeVisible();
   await expect(
     screen.getByRole("alert", { name: "Authorization bootstrap warning", exact: true }),
-  ).toContainText("every valid Access identity is temporarily an admin");
+  ).toHaveCount(0);
+
+  // The authenticated service-token identity resolves to admin through the
+  // configured list, and the configured list is non-empty. Identity values are
+  // deliberately not asserted or recorded.
+  const currentIdentity = screen.getByRole("region", { name: "Current access identity" });
+  await expect(currentIdentity).toContainText("admin");
+  await expect(
+    screen.getByRole("heading", { name: "Configured administrator identities", exact: true }),
+  ).toBeVisible();
+  await expect(screen.getByText("No identities are configured through the secret.")).toHaveCount(0);
+
   await expect(screen.locator("[data-wave24-stub]")).toHaveCount(0);
   await expect.poll(() => apiRequests).toEqual(["GET /api/v1/diagnostics", "GET /api/v1/roles"]);
 });
