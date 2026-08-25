@@ -15,6 +15,8 @@ const OTLP_SCOPE_NAME = "dmarc-reporties.direct-otlp";
 const OTLP_SCOPE_VERSION = "1.0.0";
 const OTLP_METRIC_OPERATION_COUNT = "dmarc.worker.operations";
 const OTLP_METRIC_OPERATION_DURATION = "dmarc.worker.operation.duration";
+const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export type OtlpWorker = "ingest" | "processor" | "app" | "public" | "report_auth_dns" | "mcp";
 export type OtlpOperation = "fetch" | "email" | "queue" | "scheduled" | "rpc";
@@ -140,6 +142,7 @@ function resource(worker: OtlpWorker): {
       { key: "service.name", value: { stringValue: serviceName(worker) } },
       { key: "service.namespace", value: { stringValue: "dmarc-reporties" } },
       { key: "cloud.provider", value: { stringValue: "cloudflare" } },
+      { key: "telemetry.export.mode", value: { stringValue: "direct" } },
     ],
   };
 }
@@ -186,7 +189,13 @@ function attributes(event: OtlpOperationEvent): readonly OtlpAttribute[] {
 }
 
 function selectedEvents(events: readonly OtlpOperationEvent[]): readonly OtlpOperationEvent[] {
-  return events.slice(0, OTLP_MAX_EVENTS_PER_BATCH);
+  return events.slice(0, OTLP_MAX_EVENTS_PER_BATCH).map((event) => ({
+    ...event,
+    correlationId:
+      ULID_PATTERN.test(event.correlationId) || UUID_PATTERN.test(event.correlationId)
+        ? event.correlationId
+        : crypto.randomUUID(),
+  }));
 }
 
 function boundedJson<T>(

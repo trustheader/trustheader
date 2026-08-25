@@ -84,7 +84,7 @@ describe("direct OTLP export", () => {
       "https://telemetry.example.invalid/otlp/v1/metrics",
     ]);
     for (const [, init] of calls) {
-      expect(init.headers).toMatchObject({
+      expect(init.headers).toEqual({
         authorization: AUTHORIZATION,
         "content-type": "application/json",
       });
@@ -94,10 +94,24 @@ describe("direct OTLP export", () => {
     const logs = JSON.parse(String(calls[0]?.[1].body));
     const traces = JSON.parse(String(calls[1]?.[1].body));
     const metrics = JSON.parse(String(calls[2]?.[1].body));
-    expect(logs.resourceLogs[0].resource.attributes).toContainEqual({
-      key: "service.name",
-      value: { stringValue: "dmarc-reporties-app" },
-    });
+    for (const attributes of [
+      logs.resourceLogs[0].resource.attributes,
+      traces.resourceSpans[0].resource.attributes,
+      metrics.resourceMetrics[0].resource.attributes,
+    ]) {
+      expect(attributes).toEqual(
+        expect.arrayContaining([
+          {
+            key: "service.name",
+            value: { stringValue: "dmarc-reporties-app" },
+          },
+          {
+            key: "telemetry.export.mode",
+            value: { stringValue: "direct" },
+          },
+        ]),
+      );
+    }
     expect(logs.resourceLogs[0].scopeLogs[0].logRecords[0]).toMatchObject({
       severityText: "INFO",
       body: { stringValue: "worker operation completed" },
@@ -172,6 +186,102 @@ describe("direct OTLP export", () => {
     expect(String(init.body).length).toBeLessThanOrEqual(64 * 1024);
   });
 
+  it("uses one head-sampling decision per event for both logs and traces", async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    const decisions = [true, false];
+    const sample = vi.fn(() => decisions.shift() ?? false);
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+      },
+      {
+        fetcher,
+        sample,
+        randomBytes: (length) => new Uint8Array(length).fill(7),
+      },
+    );
+
+    exporter.schedule(context, [event(), event({ correlationId: "01K2ABCDEF0123456789ABCDE0" })]);
+    await settle();
+
+    expect(sample).toHaveBeenCalledTimes(2);
+    const calls = fetcher.mock.calls.map(fetchCall);
+    const logs = JSON.parse(String(calls[0]?.[1].body));
+    const traces = JSON.parse(String(calls[1]?.[1].body));
+    const metrics = JSON.parse(String(calls[2]?.[1].body));
+    expect(logs.resourceLogs[0].scopeLogs[0].logRecords).toHaveLength(1);
+    expect(traces.resourceSpans[0].scopeSpans[0].spans).toHaveLength(1);
+    expect(metrics.resourceMetrics[0].scopeMetrics[0].metrics[0].sum.dataPoints).toHaveLength(2);
+  });
+
+  it("replaces a non-opaque correlation value and excludes configuration and PII from every payload", async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+      },
+      {
+        fetcher,
+        sample: () => true,
+        randomBytes: (length) => new Uint8Array(length).fill(7),
+      },
+    );
+
+    exporter.schedule(context, [event({ correlationId: "person@example.invalid" })]);
+    await settle();
+
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    for (const call of fetcher.mock.calls) {
+      const [, init] = fetchCall(call);
+      const body = String(init.body);
+      expect(new TextEncoder().encode(body).byteLength).toBeLessThanOrEqual(64 * 1024);
+      expect(body).not.toContain("person@example.invalid");
+      expect(body).not.toContain(ENDPOINT);
+      expect(body).not.toContain(AUTHORIZATION);
+    }
+  });
+
+  it("keeps every request owned by waitUntil until all three signals settle", async () => {
+    const releases: Array<() => void> = [];
+    const fetcher = vi.fn(
+      () =>
+        new Promise<Pick<Response, "ok">>((resolve) => {
+          releases.push(() => resolve({ ok: true }));
+        }),
+    );
+    const pending: Promise<unknown>[] = [];
+    const context = {
+      waitUntil(promise: Promise<unknown>): void {
+        pending.push(promise);
+      },
+    };
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+      },
+      { fetcher, sample: () => true },
+    );
+
+    exporter.schedule(context, [event()]);
+
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(pending).toHaveLength(1);
+    let settled = false;
+    void pending[0]?.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    for (const release of releases) release();
+    await expect(Promise.all(pending)).resolves.toEqual([undefined]);
+    expect(settled).toBe(true);
+  });
+
   it("contains exporter failures inside waitUntil without rejecting the caller path", async () => {
     const fetcher = vi.fn(async () => {
       throw new Error("collector unavailable");
@@ -215,5 +325,29 @@ describe("direct OTLP export", () => {
       ),
     ).resolves.toMatchObject({ status: 201 });
     await expect(settle()).resolves.toEqual(expect.any(Array));
+  });
+
+  it("returns the application response when every collector request is non-successful", async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
+    const { context, settle } = waitUntilCollector();
+
+    await expect(
+      observeDirectOtlp(
+        {
+          environment: {
+            OTLP_EXPORT_ENDPOINT: ENDPOINT,
+            OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+          },
+          context,
+          exporterOptions: { fetcher, sample: () => true },
+          worker: "app",
+          operation: "fetch",
+          correlationId: "01K2ABCDEF0123456789ABCDEF",
+        },
+        () => new Response("accepted", { status: 202 }),
+      ),
+    ).resolves.toMatchObject({ status: 202 });
+    await expect(settle()).resolves.toEqual(expect.any(Array));
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });

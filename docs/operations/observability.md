@@ -7,8 +7,8 @@ specific ingest failure rather than reading this reference, start at
 
 ## Destinations
 
-All five Worker environments (`ingest`, `processor`, `report_auth_dns`, `app`, `public`) declare an
-`observability` block in `wrangler.jsonc`, and every one of the five is configured identically:
+All six Worker environments (`ingest`, `processor`, `report_auth_dns`, `app`, `public`, `mcp`)
+declare an `observability` block in `wrangler.jsonc`, and every one is configured identically:
 
 | Signal | Destination slug | `head_sampling_rate` | `persist` |
 | ------ | ---------------- | -------------------- | --------- |
@@ -60,16 +60,28 @@ bodies, response bodies, or either configuration value.
 
 1. Set the endpoint variable and authorization secret by name on every Worker, then deploy the same
    revision to all Worker environments.
-2. Exercise one ordinary request or Worker operation. The response is the request-path proof only;
-   it does not prove telemetry arrived because export is intentionally asynchronous.
-3. Query the configured collector for resource attribute `service.name` equal to the expected Worker
-   script and the direct-export scope `dmarc-reporties.direct-otlp`. Confirm one OTLP log record, one
-   trace span, and both `dmarc.worker.operations` and `dmarc.worker.operation.duration` metrics.
+2. Exercise multiple independent ordinary requests or Worker operations. Their responses are
+   request-path proof only; they do not prove telemetry arrived because export is intentionally
+   asynchronous.
+3. Query the configured collector for resource attributes `service.name` equal to the expected
+   Worker script and `telemetry.export.mode` equal to `direct`, plus the direct-export scope
+   `dmarc-reporties.direct-otlp`. The mode attribute is present on logs, traces and metrics and
+   distinguishes this path from platform forwarding. Confirm both `dmarc.worker.operations` and
+   `dmarc.worker.operation.duration` metrics for each Worker that received known traffic. Logs and
+   traces are sampled evidence: query them after enough independent operations for the probability
+   below, and record the operation count and query window rather than requiring either from one
+   operation.
 4. Check the collector's rejected-data and authentication diagnostics if one signal is absent. Do not
    print the authorization value while doing so.
 
 The direct signal is operational telemetry, not delivery or request-success proof. A sampled-out log
-or trace is expected; a metric point for the operation remains the lower-volume availability signal.
+or trace is expected; a metric point for every operation remains the availability signal. Logs and
+traces share one 10 percent decision per operation, so the probability that both remain absent after
+`n` independent operations is `0.9^n` (about 0.97 percent after 44 operations). Do not change the
+sampling contract to force a proof. Instead, exercise enough ordinary operations for the relevant
+Worker, query each signal by the two resource attributes above, and record the operation count and
+query window. A missing metric after known traffic is not explained by sampling and requires wiring
+or collector diagnostics.
 
 ## Structured telemetry vocabulary
 
