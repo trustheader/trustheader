@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseInboundRecipient } from "../../../src/ingest/inbound/addressing";
-import { admitInboundCopy, INBOUND_MESSAGE_MAX_BYTES } from "../../../src/ingest/inbound/admission";
+import {
+  admitInboundCopy,
+  INBOUND_COPY_ADMISSION_CONFIG_KEYS,
+  INBOUND_COPY_ADMISSION_DEFAULTS,
+  INBOUND_COPY_ADMISSION_WINDOWS_SECONDS,
+  INBOUND_MESSAGE_MAX_BYTES,
+  type InboundAdmissionConfigEnvironment,
+  readInboundAdmissionConfig,
+} from "../../../src/ingest/inbound/admission";
 import { classifyInboundCopy } from "../../../src/ingest/inbound/classify";
 import {
   extractInboundHeaders,
@@ -17,6 +25,25 @@ import {
 } from "../../../src/ingest/inbound/types";
 
 const receivedAt = "2026-08-24T12:00:00.000Z";
+const admissionConfig = {
+  [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantQuotaBytesPerDay]: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantQuotaBytesPerDay,
+  ),
+  [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantRateMessagesPerMinute]: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantRateMessagesPerMinute,
+  ),
+  [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantCardinalityMessagesPerDay]: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantCardinalityMessagesPerDay,
+  ),
+};
+const missingQuotaConfig: InboundAdmissionConfigEnvironment = {
+  [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantRateMessagesPerMinute]: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantRateMessagesPerMinute,
+  ),
+  [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantCardinalityMessagesPerDay]: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantCardinalityMessagesPerDay,
+  ),
+};
 const emptyHeaders: BoundedInboundHeaders = {
   senderDomain: null,
   recipientDomains: [],
@@ -63,6 +90,53 @@ describe("inbound recipient identity", () => {
 });
 
 describe("edge admission", () => {
+  it("centrally declares conservative numeric limits and fixed windows", () => {
+    expect(INBOUND_COPY_ADMISSION_DEFAULTS).toEqual({
+      tenantQuotaBytesPerDay: 256 * 1024 * 1024,
+      tenantRateMessagesPerMinute: 60,
+      tenantCardinalityMessagesPerDay: 1_000,
+    });
+    expect(INBOUND_COPY_ADMISSION_WINDOWS_SECONDS).toEqual({
+      quota: 86_400,
+      rate: 60,
+      cardinality: 86_400,
+    });
+    expect(readInboundAdmissionConfig(admissionConfig)).toEqual({
+      valid: true,
+      limits: INBOUND_COPY_ADMISSION_DEFAULTS,
+    });
+  });
+
+  it.each([
+    ["missing quota", missingQuotaConfig, "configuration-unavailable"],
+    [
+      "invalid rate",
+      { ...admissionConfig, [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantRateMessagesPerMinute]: "0" },
+      "configuration-invalid",
+    ],
+    [
+      "invalid cardinality",
+      {
+        ...admissionConfig,
+        [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantCardinalityMessagesPerDay]: "1.5",
+      },
+      "configuration-invalid",
+    ],
+  ] as const)("rejects %s config before policy reservation", async (_case, config, reason) => {
+    const reserve = vi.fn(async () => "admit" as const);
+    await expect(
+      admitInboundCopy({
+        enabled: true,
+        tenantId: "tenant-a",
+        rawSize: 1,
+        receivedAt,
+        config,
+        policy: { reserve },
+      }),
+    ).resolves.toEqual({ admitted: false, reason });
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
   it("rejects disabled, oversized and policy-less receipts without reserving quota", async () => {
     const reserve = vi.fn(async () => "admit" as const);
     await expect(
@@ -71,6 +145,7 @@ describe("edge admission", () => {
         tenantId: "tenant-a",
         rawSize: 1,
         receivedAt,
+        config: admissionConfig,
         policy: { reserve },
       }),
     ).resolves.toEqual({ admitted: false, reason: "feature-disabled" });
@@ -80,25 +155,74 @@ describe("edge admission", () => {
         tenantId: "tenant-a",
         rawSize: INBOUND_MESSAGE_MAX_BYTES + 1,
         receivedAt,
+        config: admissionConfig,
         policy: { reserve },
       }),
     ).resolves.toEqual({ admitted: false, reason: "message-too-large" });
-    await expect(
-      admitInboundCopy({ enabled: true, tenantId: "tenant-a", rawSize: 1, receivedAt }),
-    ).resolves.toEqual({ admitted: false, reason: "policy-unavailable" });
-    expect(reserve).not.toHaveBeenCalled();
-  });
-
-  it.each(["quota-exhausted", "rate-limited"] as const)("fails closed on %s", async (decision) => {
     await expect(
       admitInboundCopy({
         enabled: true,
         tenantId: "tenant-a",
         rawSize: 1,
         receivedAt,
-        policy: { reserve: async () => decision },
+        config: admissionConfig,
       }),
-    ).resolves.toEqual({ admitted: false, reason: decision });
+    ).resolves.toEqual({ admitted: false, reason: "policy-unavailable" });
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it.each(["quota-exhausted", "rate-limited", "cardinality-exhausted"] as const)(
+    "fails closed on %s",
+    async (decision) => {
+      await expect(
+        admitInboundCopy({
+          enabled: true,
+          tenantId: "tenant-a",
+          rawSize: 1,
+          receivedAt,
+          config: admissionConfig,
+          policy: { reserve: async () => decision },
+        }),
+      ).resolves.toEqual({ admitted: false, reason: decision });
+    },
+  );
+
+  it("enforces a configured single-message quota before state reservation", async () => {
+    const reserve = vi.fn(async () => "admit" as const);
+    await expect(
+      admitInboundCopy({
+        enabled: true,
+        tenantId: "tenant-a",
+        rawSize: 11,
+        receivedAt,
+        config: {
+          ...admissionConfig,
+          [INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantQuotaBytesPerDay]: "10",
+        },
+        policy: { reserve },
+      }),
+    ).resolves.toEqual({ admitted: false, reason: "quota-exhausted" });
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it("passes all configured dimensions to the tenant reservation", async () => {
+    const reserve = vi.fn(async () => "admit" as const);
+    await expect(
+      admitInboundCopy({
+        enabled: true,
+        tenantId: "tenant-a",
+        rawSize: 1,
+        receivedAt,
+        config: admissionConfig,
+        policy: { reserve },
+      }),
+    ).resolves.toEqual({ admitted: true });
+    expect(reserve).toHaveBeenCalledWith({
+      tenantId: "tenant-a",
+      rawSize: 1,
+      receivedAt,
+      limits: INBOUND_COPY_ADMISSION_DEFAULTS,
+    });
   });
 
   it("fails closed when the admission backend throws", async () => {
@@ -108,6 +232,7 @@ describe("edge admission", () => {
         tenantId: "tenant-a",
         rawSize: 1,
         receivedAt,
+        config: admissionConfig,
         policy: { reserve: async () => Promise.reject(new Error("quota backend unavailable")) },
       }),
     ).resolves.toEqual({ admitted: false, reason: "policy-unavailable" });

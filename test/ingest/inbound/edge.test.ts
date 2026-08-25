@@ -1,9 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  INBOUND_COPY_ADMISSION_DEFAULTS,
+  type InboundAdmissionPolicy,
+} from "../../../src/ingest/inbound/admission";
 import { handleInboundCopyAtEdge } from "../../../src/ingest/inbound/edge";
 
 const token = "a".repeat(48);
 const receivedAt = "2026-08-24T12:00:00.000Z";
+const admissionConfig = {
+  INBOUND_COPY_TENANT_QUOTA_BYTES_PER_DAY: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantQuotaBytesPerDay,
+  ),
+  INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantRateMessagesPerMinute,
+  ),
+  INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY: String(
+    INBOUND_COPY_ADMISSION_DEFAULTS.tenantCardinalityMessagesPerDay,
+  ),
+};
 
 describe("inbound edge integration", () => {
   it.each([
@@ -47,7 +62,8 @@ describe("inbound edge integration", () => {
       env: {
         DB: directoryDatabase([activeAddress()]),
         INGEST_QUEUE: { send },
-        INGEST_RATE_LIMITER: { limit: async () => ({ success: false }) },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("rate-limited"),
         INBOUND_ANALYSIS_ENABLED: "true",
         REPORTING_DOMAIN: "reports.invalid",
       },
@@ -72,8 +88,9 @@ describe("inbound edge integration", () => {
       env: {
         DB: directoryDatabase([activeAddress()]),
         INGEST_QUEUE: { send },
-        INGEST_RATE_LIMITER: {
-          limit: async () => {
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: {
+          reserve: async () => {
             throw new Error("quota backend unavailable");
           },
         },
@@ -88,6 +105,36 @@ describe("inbound edge integration", () => {
     expect(rejected).toEqual(["inbound admission rejected: policy-unavailable"]);
     expect(send).not.toHaveBeenCalled();
   });
+
+  it.each(["quota-exhausted", "rate-limited", "cardinality-exhausted"] as const)(
+    "discards a policy-rejected %s copy before reading headers or queueing",
+    async (decision) => {
+      const input = stream("From: sender@source.invalid\r\n\r\nSECRET");
+      const send = vi.fn();
+      const rejected: string[] = [];
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: input.raw,
+          rawSize: 64,
+          setReject: (reason) => rejected.push(reason),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()]),
+          INGEST_QUEUE: { send },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy(decision),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+      });
+      expect(input.cancel).toHaveBeenCalledOnce();
+      expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(rejected).toEqual([`inbound admission rejected: ${decision}`]);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   it("cancels at the header boundary and queues metadata only", async () => {
     const input = stream([
@@ -110,7 +157,8 @@ describe("inbound edge integration", () => {
             return Promise.resolve();
           },
         },
-        INGEST_RATE_LIMITER: { limit: async () => ({ success: true }) },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
         INBOUND_ANALYSIS_ENABLED: "true",
         REPORTING_DOMAIN: "reports.invalid",
       },
@@ -126,6 +174,12 @@ describe("inbound edge integration", () => {
     }
   });
 });
+
+function decisionPolicy(
+  decision: "admit" | "quota-exhausted" | "rate-limited" | "cardinality-exhausted",
+): InboundAdmissionPolicy {
+  return { reserve: async () => decision };
+}
 
 function activeAddress() {
   return {

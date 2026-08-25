@@ -1,7 +1,10 @@
 import { createD1IngestAddressDirectory } from "../addressing";
-import { type SmtpAdmissionLimiter, smtpRecipientBudgetKey } from "../smtp-admission";
 import { type InboundRecipientIdentity, parseInboundRecipient } from "./addressing";
-import { admitInboundCopy } from "./admission";
+import {
+  admitInboundCopy,
+  type InboundAdmissionConfigEnvironment,
+  type InboundAdmissionPolicy,
+} from "./admission";
 import { classifyInboundCopy } from "./classify";
 import { extractInboundHeaders } from "./headers";
 import { INBOUND_COPY_KIND, type InboundCopyMessage } from "./types";
@@ -13,10 +16,11 @@ export interface InboundEdgeEmail {
   readonly setReject?: (reason: string) => void;
 }
 
-export interface InboundEdgeEnvironment {
+export interface InboundEdgeEnvironment extends InboundAdmissionConfigEnvironment {
   readonly DB?: D1Database;
   readonly INGEST_QUEUE: { send(message: InboundCopyMessage): Promise<unknown> };
-  readonly INGEST_RATE_LIMITER?: SmtpAdmissionLimiter;
+  /** Stateful tenant reservation; absent means inbound analysis remains closed. */
+  readonly INBOUND_ADMISSION_POLICY?: InboundAdmissionPolicy;
   readonly INBOUND_ANALYSIS_ENABLED?: string;
   readonly REPORTING_DOMAIN: string;
 }
@@ -59,18 +63,10 @@ export async function handleInboundCopyAtEdge(input: {
     tenantId: resolution.tenantId,
     rawSize: input.message.rawSize,
     receivedAt: input.receivedAt,
-    ...(input.env.INGEST_RATE_LIMITER === undefined
+    config: input.env,
+    ...(input.env.INBOUND_ADMISSION_POLICY === undefined
       ? {}
-      : {
-          policy: {
-            reserve: async () => {
-              const result = await input.env.INGEST_RATE_LIMITER?.limit({
-                key: await smtpRecipientBudgetKey(input.message.to),
-              });
-              return result?.success === true ? "admit" : "rate-limited";
-            },
-          },
-        }),
+      : { policy: input.env.INBOUND_ADMISSION_POLICY }),
   });
   if (!admission.admitted) {
     await rejectAndDiscard(input.message, `inbound admission rejected: ${admission.reason}`);
