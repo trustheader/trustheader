@@ -7,8 +7,8 @@ const { accessHeaders } = readHarnessEnvironment();
 test.use({ extraHTTPHeaders: accessHeaders });
 
 test("dark theme button and status text meets WCAG AA contrast", async ({ page }) => {
-  // Five API GETs: one direct domain selection; the domains page request used to measure its primary
-  // action; then the reports route's domains, report-surface, and report-index requests.
+  // Five API GETs: one direct domain selection; then the mounted domains and reports surfaces read
+  // domain scope, report data, report-index data, and named source entities.
   const domainsResponse = await page.request.get("/api/v1/domains", {
     headers: { accept: "application/json" },
   });
@@ -38,7 +38,7 @@ test("dark theme button and status text meets WCAG AA contrast", async ({ page }
   ).toBeGreaterThan(0);
 
   await page.goto(`/reports?policyDomain=${encodeURIComponent(domain)}`);
-  await expect(page.getByRole("region", { name: "Ingested reports", exact: true })).toBeVisible({
+  await expect(page.getByRole("region", { name: "Report browser", exact: true })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -53,9 +53,9 @@ test("dark theme button and status text meets WCAG AA contrast", async ({ page }
   expect(apiGets.sort()).toEqual(
     [
       "/api/v1/domains:200",
-      "/api/v1/domains:200",
       "/api/v1/report-surface:200",
       "/api/v1/reports:200",
+      "/api/v1/source-entities:200",
     ].sort(),
   );
 });

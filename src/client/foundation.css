@@ -376,7 +376,7 @@ body {
   padding-left: var(--space-2);
 }
 .theme-picker select {
-  width: auto;
+  width: 5rem;
   min-height: 1.75rem;
   margin: 0;
   padding: 0 var(--space-2) 0 0;

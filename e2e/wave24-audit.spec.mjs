@@ -23,7 +23,16 @@ test("an operator filters the append-only audit trail", async ({ page }) => {
   expect(actor).not.toBe("");
 
   await screen.getByLabel("Actor identity key", { exact: true }).fill(actor);
+  const filteredResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/api/v1/audit" &&
+      url.searchParams.get("actor") === actor
+    );
+  });
   await screen.getByRole("button", { name: "Apply filters", exact: true }).click();
+  expect((await filteredResponse).ok()).toBe(true);
   await expect.poll(() => requests).toHaveLength(2);
   await expect(rows.first()).toBeVisible();
   const actors = await rows.locator("td:nth-child(2)").allTextContents();

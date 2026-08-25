@@ -62,10 +62,9 @@ test("an operator searches populated monitored data then sees an explicit empty 
   await expect(empty).toContainText("reporters");
   await expect(empty).toContainText("report IDs");
 
-  await expect.poll(() => apiRequests.length).toBe(3);
+  await expect.poll(() => apiRequests.length).toBe(2);
   expect(apiRequests.every((entry) => entry.startsWith("GET "))).toBe(true);
   expect(apiRequests).toEqual([
-    "GET /api/v1/domains",
     `GET /api/v1/search?q=${encodeURIComponent(domain)}`,
     `GET /api/v1/search?q=${encodeURIComponent(absent)}`,
   ]);

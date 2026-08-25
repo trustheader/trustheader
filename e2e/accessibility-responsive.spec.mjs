@@ -29,7 +29,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       {
         path: "/sources",
         screen: "sources",
-        heading: "Sources by network",
+        heading: "Sending sources",
       },
       {
         path: `/tls?policyDomain=${encodeURIComponent(policyDomain)}`,
@@ -70,7 +70,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     }
   });
 
-  test("keeps source inventory scale visible for in-page and standalone drilldowns", async ({
+  test("keeps source inventory scale visible for named entities and standalone drilldowns", async ({
     page,
   }) => {
     await navigateToAppReadyState(page, "/sources");
@@ -78,14 +78,15 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     const sourceRows = inventory.locator('[role="listitem"]');
     const sourceLinks = inventory.locator('a[href^="/sources/"]');
 
-    await expect
-      .poll(async () => {
-        const rowCount = await sourceRows.count();
-        return rowCount > 0 && (await sourceLinks.count()) === rowCount;
-      })
-      .toBe(true);
-    const rowCount = await sourceRows.count();
-    expect(await sourceLinks.count()).toBe(rowCount);
+    await expect(sourceRows.first()).toBeVisible({ timeout: routeReadyTimeout });
+    expect(await sourceRows.count(), "named source population must be non-empty").toBeGreaterThan(
+      0,
+    );
+    await expect(sourceLinks.first()).toBeVisible();
+    expect(
+      await sourceLinks.count(),
+      "address drilldown population must be non-empty",
+    ).toBeGreaterThan(0);
 
     const firstSource = sourceLinks.first();
     const standaloneHref = await firstSource.getAttribute("href");
@@ -112,20 +113,13 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     expect(allowsModifiedClick).toBe(true);
 
     await firstSource.click();
-    await expect(page).toHaveURL(/\/sources$/u);
-    await expect(inventory).toBeVisible();
-    await expect(sourceRows).toHaveCount(rowCount);
-    await expect(page.locator('#source-drilldown [data-embedded-source="true"]')).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === standaloneHref);
+    await expect(page.locator('[data-embedded-source="false"]')).toBeVisible();
     await expectNoHorizontalPageOverflow(page);
 
     if (standaloneHref === null) {
       throw new Error("The source inventory did not provide a standalone link.");
     }
-    await navigateToAppReadyState(page, standaloneHref);
-    await expect(page).toHaveURL(
-      (url) => url.pathname === standaloneHref && url.search === "" && url.hash === "",
-    );
-    await expect(page.locator('[data-embedded-source="false"]')).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to sources by network" })).toBeVisible();
   });
 

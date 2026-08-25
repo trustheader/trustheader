@@ -32,9 +32,11 @@ test("affected operator surfaces remain measurable and contained at 390px after 
   const encodedDomain = encodeURIComponent(domain);
 
   await openAtNarrowWidth(page, "/domains", '[data-screen="domains"]');
-  const setupGrid = page.locator(".domain-setup-grid");
-  await expect(setupGrid).toBeVisible();
-  expect(await gridTrackCount(setupGrid), "domains grid columns at 390px").toBe(1);
+  const domainRows = page.locator(".domain-list .domain-list-row");
+  await expect(domainRows.first()).toBeVisible();
+  expect(await domainRows.count(), "domain population must be non-empty").toBeGreaterThan(0);
+  expect(await gridTrackCount(domainRows.first()), "domain row columns at 390px").toBe(1);
+  expect(await overflowingElements(domainRows), "domain rows overflowing their list").toEqual([]);
   await expectPageAndHeaderContained(page);
 
   await openAtNarrowWidth(page, "/sources", '[data-screen="sources"]');

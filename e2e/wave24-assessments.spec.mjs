@@ -51,7 +51,7 @@ test("assessment history is compact and current posture stays ahead of it", asyn
     )
     .toBe(true);
 
-  await page.goto("/overview");
+  await page.goto("/");
   const overview = page.locator('[data-screen="overview"]');
   await expect(overview).toBeVisible({ timeout: 30_000 });
   await overview.getByText("How to read this overview", { exact: true }).click();

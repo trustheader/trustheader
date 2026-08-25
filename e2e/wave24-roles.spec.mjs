@@ -20,7 +20,10 @@ test("bootstrap-open is visible and the admin-only roles page is reachable", asy
   await expect(page).toHaveURL(/\/diagnostics$/u);
   await expect(
     page.getByRole("alert", { name: "Authorization bootstrap warning", exact: true }),
-  ).toContainText("bootstrap-open");
+  ).toContainText("Every verified Access identity currently has administrator access");
+  await expect(
+    page.getByRole("alert", { name: "Authorization bootstrap warning", exact: true }),
+  ).toContainText("Configure the administrator identity list before relying on role restrictions");
 
   await page.getByRole("link", { name: "Access and roles", exact: true }).click();
   await expect(page).toHaveURL(/\/roles$/u);

@@ -38,11 +38,9 @@ test("an operator moves from a compact domain list to separate detail and add vi
 
   await page.goto("/domains");
   const screen = page.locator('[data-screen="domains"]');
-  await expect(screen.getByRole("heading", { name: "Monitored domains", exact: true })).toBeVisible(
-    {
-      timeout: 30_000,
-    },
-  );
+  await expect(
+    screen.getByRole("heading", { name: "Monitored domains", exact: true, level: 1 }),
+  ).toBeVisible({ timeout: 30_000 });
   await expect(screen.locator("form.domain-add-panel")).toHaveCount(0);
 
   // Population first: without a real row, neither compact health nor row-to-detail navigation has

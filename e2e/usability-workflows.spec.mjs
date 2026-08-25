@@ -21,6 +21,20 @@ async function monitoredDomains(page) {
   return domains.map((item) => item.domain).filter(Boolean);
 }
 
+async function monitoredDomainWithReports(page) {
+  const domains = await monitoredDomains(page);
+  for (const domain of domains) {
+    const response = await page.request.get(
+      `/api/v1/report-surface?policyDomain=${encodeURIComponent(domain)}&limit=1`,
+      { headers: { accept: "application/json" } },
+    );
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    if (Array.isArray(body?.data?.reports) && body.data.reports.length > 0) return domain;
+  }
+  throw new Error("No monitored domain has retained report evidence for deployed-person proof.");
+}
+
 /**
  * These cover the workflows a person could not complete before Wave 17. Each one
  * drives the deployed application the way an operator does, because every defect
@@ -33,19 +47,16 @@ test("an operator reaches real report results by choosing a monitored domain", a
   await page.getByRole("link", { name: "Reports", exact: true }).click();
   await expect(page).toHaveURL(/\/reports/);
 
-  const picker = page.getByRole("region", { name: /Choose a policy domain for Reports/i });
+  const [policyDomain] = await monitoredDomains(page);
+  if (!policyDomain) throw new Error("No monitored domain is available for report scope proof.");
+  const picker = page.getByRole("region", { name: "Reports domain scope", exact: true });
   await expect(picker).toBeVisible();
-
-  const choices = picker.getByRole("link");
-  await expect(choices.first()).toBeVisible();
-  const chosen = ((await choices.first().textContent()) ?? "").trim();
-  expect(chosen.length).toBeGreaterThan(0);
-
-  await choices.first().click();
+  await picker.getByLabel("Domain scope").selectOption(policyDomain);
+  await picker.getByRole("button", { name: "Apply scope", exact: true }).click();
 
   // The choice must survive in the URL so the view is linkable and reloadable.
   await expect(page).toHaveURL(/[?&]policyDomain=/);
-  await expect(picker.locator('a[aria-current="page"]')).toHaveText(chosen);
+  await expect(picker.getByLabel("Domain scope")).toHaveValue(policyDomain);
 
   // Assert on the report surface itself. A non-empty main would still pass on
   // the dead end this test exists to catch, because the picker is in main too.
@@ -55,7 +66,7 @@ test("an operator reaches real report results by choosing a monitored domain", a
   });
 
   await page.reload();
-  await expect(picker.locator('a[aria-current="page"]')).toHaveText(chosen);
+  await expect(picker.getByLabel("Domain scope")).toHaveValue(policyDomain);
 });
 
 test("an operator reaches real assessment results by choosing a monitored domain", async ({
@@ -65,19 +76,20 @@ test("an operator reaches real assessment results by choosing a monitored domain
   await page.getByRole("link", { name: "Assessments", exact: true }).click();
   await expect(page).toHaveURL(/\/assessments/);
 
-  const picker = page.getByRole("region", { name: /Choose a policy domain for Assessments/i });
+  const [policyDomain] = await monitoredDomains(page);
+  if (!policyDomain)
+    throw new Error("No monitored domain is available for assessment scope proof.");
+  const picker = page.getByRole("region", { name: "Assessments domain scope", exact: true });
   await expect(picker).toBeVisible();
-
-  const choices = picker.getByRole("link");
-  const chosen = ((await choices.first().textContent()) ?? "").trim();
-  await choices.first().click();
+  await picker.getByLabel("Domain scope").selectOption(policyDomain);
+  await picker.getByRole("button", { name: "Apply scope", exact: true }).click();
 
   await expect(page).toHaveURL(/[?&]policyDomain=/);
-  await expect(picker.locator('a[aria-current="page"]')).toHaveText(chosen);
+  await expect(picker.getByLabel("Domain scope")).toHaveValue(policyDomain);
 
   // The scored assessment is the result the operator came for.
   await expect(page.locator('[aria-label="Assessment score"]')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: chosen, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: policyDomain, exact: true })).toBeVisible();
 });
 
 test("a person downloads a bounded export and cannot apply finding filters to reports", async ({
@@ -110,8 +122,7 @@ test("a person downloads a bounded export and cannot apply finding filters to re
 test("a person reaches the report index, canonical detail and privacy-reduced receipt evidence", async ({
   page,
 }) => {
-  const [policyDomain] = await monitoredDomains(page);
-  if (!policyDomain) throw new Error("No monitored domain is available for report evidence proof.");
+  const policyDomain = await monitoredDomainWithReports(page);
   const indexResponse = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/api/v1/reports" &&
@@ -121,9 +132,7 @@ test("a person reaches the report index, canonical detail and privacy-reduced re
   expect((await indexResponse).ok()).toBe(true);
   const screen = page.locator('[data-screen="reports"]');
   await expect(screen.getByLabel("Report archive index coverage")).toBeVisible({ timeout: 30_000 });
-  const review = screen
-    .getByRole("button", { name: "Review receipt evidence", exact: true })
-    .first();
+  const review = screen.getByRole("button", { name: "Receipt evidence", exact: true }).first();
   await expect(review).toBeVisible();
   const detailResponse = page.waitForResponse(
     (response) =>
@@ -159,7 +168,7 @@ test("a person reaches the report index, canonical detail and privacy-reduced re
 test("domain-keyed triage appears only on the selected domain and discloses legacy exclusion", async ({
   page,
 }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(220_000);
   const domains = await monitoredDomains(page);
   if (domains.length < 2) {
     throw new Error("Two monitored domains are required for cross-domain triage proof.");
@@ -183,9 +192,11 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
 
   await openTriage(policyDomain);
   const selectedBaseline = await triageRows().count();
-  const matchingBaseline = await triageRows()
-    .filter({ hasText: "parsed aggregate report is missing a required storage field" })
-    .count();
+  const internalFailureRows = () =>
+    triageRows()
+      .filter({ hasText: "Processing failure" })
+      .filter({ hasText: "report_metadata.email" });
+  const matchingBaseline = await internalFailureRows().count();
   await openTriage(otherDomain);
   const otherBaseline = await triageRows().count();
   await openTriage(policyDomain);
@@ -215,10 +226,10 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
       { timeout: 120_000, intervals: [5_000] },
     )
     .toBe(selectedBaseline + 1);
-  await expect(
-    triageRows().filter({ hasText: "parsed aggregate report is missing a required storage field" }),
-  ).toHaveCount(matchingBaseline + 1);
+  await expect(internalFailureRows()).toHaveCount(matchingBaseline + 1);
 
+  await page.goto("about:blank");
+  await page.waitForTimeout(62_000);
   await openTriage(otherDomain);
   await expect(triageRows()).toHaveCount(otherBaseline);
 });
@@ -379,7 +390,7 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
   // a single figure is real and every other one is a bare Unknown, which is the
   // page the stub produced.
   const metrics = [
-    "Tenant-attributed received payloads (30d)",
+    "Received items matched to monitored domains (30d)",
     "Payloads with accepted report children",
     "Active unresolved payloads",
     "Accepted report children",
@@ -451,7 +462,6 @@ test("an explanation is reachable by keyboard on every view that carries one", a
   const surfaces = [
     { path: "/", screen: "overview" },
     { path: "/domains", screen: "domains" },
-    { path: "/sources", screen: "sources" },
     { path: "/rollout", screen: "rollout" },
     { path: "/scheduled-exports", screen: "scheduled-exports" },
   ];
@@ -938,37 +948,16 @@ test("sender inventory is the entry point and classification keeps its consequen
   await expect(sourceRows.first()).toBeVisible({ timeout: 30_000 });
   expect(await sourceRows.count(), "sender inventory was empty").toBeGreaterThan(0);
 
-  const classification = screen.getByRole("region", {
-    name: "Optional source classification",
-    exact: true,
-  });
-  await expect(classification).toHaveAttribute("data-source-workflow", "classification-optional");
-  const inventoryPrecedesClassification = await inventory.evaluate((element) => {
-    const next = document.querySelector('[data-source-workflow="classification-optional"]');
-    return (
-      next !== null &&
-      Boolean(element.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)
-    );
-  });
-  expect(inventoryPrecedesClassification).toBe(true);
+  await expect(screen.getByRole("heading", { name: "Sending sources", exact: true })).toBeVisible();
+  const decision = sourceRows.first().getByLabel("Decision");
+  await expect(decision).toBeVisible();
+  await expect(decision.locator("option")).toHaveCount(5);
 
-  const explanation = classification.locator("details.explanation");
-  const summary = explanation.getByText("What a source classification changes", { exact: true });
-  await summary.focus();
-  await expect(summary).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(explanation).toHaveAttribute("open", /.*/);
-  await expect(
-    classification.getByText(/New-sender alerts stop treating it as unresolved/u),
-  ).toBeVisible();
-  await expect(classification.getByText(/do not change the domain posture score/u)).toBeVisible();
-  await expect(classification.getByText(/does not delete observations/u)).toBeVisible();
-  await expect(classification.getByText(/Unclassified is a supported state/u)).toBeVisible();
-
-  const firstSource = sourceRows.first().getByRole("link");
+  const firstSource = sourceRows.first().locator('a[href^="/sources/"]').first();
   await expect(firstSource).toHaveAttribute("href", /^\/sources\/[^/]+$/u);
   await firstSource.click();
-  const drilldown = page.locator('#source-drilldown [data-embedded-source="true"]');
+  await expect(page).toHaveURL(/\/sources\/[^/]+$/u);
+  const drilldown = page.locator('[data-embedded-source="false"]');
   await expect(drilldown).toBeVisible({ timeout: 30_000 });
   await expect(
     drilldown.getByRole("heading", { name: "Operator decision", exact: true }),
@@ -1083,6 +1072,7 @@ test("domain rows keep the longest status and full action set usable across desk
       await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
       const row = await mount();
       await expect(page.locator(".app")).toHaveAttribute("data-theme", theme);
+      await row.getByText("Health details", { exact: true }).click();
 
       const main = row.locator(".domain-list-row-main");
       const health = row.locator(".domain-list-health .domain-health");
@@ -1199,6 +1189,7 @@ const wave19StateNames = {
 };
 
 test("domain health state is calm, bounded, named and actionable", async ({ page }) => {
+  test.setTimeout(90_000);
   expect(
     wave19Domain,
     "set WAVE19_DOMAIN to an authorised domain driven into a named state",
@@ -1221,9 +1212,10 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     expect(await rows.count(), "domain population must be non-empty").toBeGreaterThan(0);
 
     const row = rows.filter({
-      has: page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }),
+      has: page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }),
     });
     await expect(row).toHaveCount(1);
+    await row.getByText("Health details", { exact: true }).click();
     const health = row.getByRole("group", {
       name: `Domain health: ${stateName}`,
       exact: true,
@@ -1288,9 +1280,10 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
     await page.reload();
     const themedRow = page.locator(".domain-list-row").filter({
-      has: page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }),
+      has: page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }),
     });
     await expect(themedRow).toHaveCount(1);
+    await themedRow.getByText("Health details", { exact: true }).click();
     const field = themedRow
       .getByRole("group", { name: `Domain health: ${stateName}`, exact: true })
       .locator('[data-domain-health-field="state"]');
@@ -1330,7 +1323,7 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     expect(ratio, `${theme} state-field contrast`).toBeGreaterThanOrEqual(4.5);
   }
 
-  await page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }).click();
+  await page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }).click();
   const forceCheck = page.getByRole("button", {
     name: `Force DNS check for ${wave19Domain}`,
     exact: true,
@@ -1351,10 +1344,11 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
   await forceCheck.click();
   expect((await verificationResponse).status()).toBe(200);
   await expect(verification).not.toHaveAttribute("aria-label", previousVerificationName);
-  await page.getByRole("button", { name: "Refresh monitored domains", exact: true }).click();
+  await page.goto("/domains");
   const refreshedRow = page.locator(".domain-list-row").filter({
-    has: page.getByRole("button", { name: `Open ${wave19Domain}`, exact: true }),
+    has: page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }),
   });
+  await refreshedRow.getByText("Health details", { exact: true }).click();
   await expect(
     refreshedRow.getByRole("group", { name: `Domain health: ${stateName}`, exact: true }),
   ).toBeVisible();

@@ -26,9 +26,7 @@ test("an operator reaches dependency state with honest scheduled-check provenanc
   await expect(
     screen.getByRole("heading", { name: `Dependencies for ${policyDomain}` }),
   ).toBeVisible();
-  await expect(screen).toContainText(
-    /Last checked|No monitored SPF target, MTA-STS policy host, or external authorization record has been checked/u,
-  );
+  await expect(screen).toContainText(/Last checked|No dependencies observed/u);
 
   // This section adds exactly one request: its tenant-scoped stored dependency-state read.
   await expect

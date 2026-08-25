@@ -72,10 +72,11 @@ test("operator surfaces share explicit presentation contracts", async ({ context
   const scoreCount = await score.count();
   const scoreText = scoreCount === 0 ? null : (await score.innerText()).trim();
 
-  await page.goto("/overview");
+  await page.goto("/");
   const overview = page.locator('[data-screen="overview"]');
   await expect(overview).toBeVisible({ timeout: 30_000 });
   const timestamp = overview.locator('time[data-presentation="timestamp"]').first();
+  await expect(timestamp).toBeVisible({ timeout: 30_000 });
   const timestampCount = await timestamp.count();
   const timestampText = timestampCount === 0 ? null : (await timestamp.innerText()).trim();
 
@@ -84,9 +85,9 @@ test("operator surfaces share explicit presentation contracts", async ({ context
   expect(apiRequests.toSorted()).toEqual(
     [
       "GET /api/v1/domains",
-      "GET /api/v1/domains",
       `GET /api/v1/report-surface?policyDomain=${encodedDomain}`,
       `GET /api/v1/reports?policyDomain=${encodedDomain}&limit=100`,
+      "GET /api/v1/source-entities",
       "GET /api/v1/domains",
       `GET /api/v1/assessment-surface?policyDomain=${encodedDomain}&rangeDays=30`,
       `GET /api/v1/assessments?policyDomain=${encodedDomain}&limit=100`,

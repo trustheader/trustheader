@@ -42,7 +42,17 @@ test("an operator reviews changed DNS values and an explicit managed restore bou
   await expect(unmanaged).toBeVisible({ timeout: 30_000 });
   await expect(unmanaged.getByRole("heading", { name: "Previous verified value" })).toBeVisible();
   await expect(unmanaged.getByRole("heading", { name: "Current observed value" })).toBeVisible();
-  await expect(unmanaged.locator("[data-copy-value]")).toHaveCount(1);
+  const copyableValues = unmanaged.locator("[data-copy-value]");
+  expect(
+    await copyableValues.count(),
+    "the previous RRset must contain a copyable value",
+  ).toBeGreaterThan(0);
+  for (const value of await copyableValues.allTextContents()) expect(value.trim()).not.toBe("");
+  await expect(
+    unmanaged
+      .getByRole("region", { name: "Current observed value", exact: true })
+      .locator("[data-copy-value]"),
+  ).toHaveCount(0);
   await expect(unmanaged.getByRole("button", { name: "Restore known-good value" })).toHaveCount(0);
 
   const managed = screen.locator('[data-record-key][data-management="managed"]').first();
