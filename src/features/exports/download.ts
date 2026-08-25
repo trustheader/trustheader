@@ -3,6 +3,7 @@ import type { DownloadableExportArtifact } from "./types";
 const SAFE_FILENAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
 const CONTENT_TYPES = new Set([
   "text/markdown; charset=utf-8",
+  "text/html; charset=utf-8",
   "text/csv; charset=utf-8",
   "application/json; charset=utf-8",
 ]);
