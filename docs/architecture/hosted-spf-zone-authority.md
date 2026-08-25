@@ -1,135 +1,124 @@
-# Hosted SPF product-zone authority — owner decision brief
+# Hosted SPF zone authority — owner decision
 
-## Status
+## Status and authority
 
-**Decision required.** This is a public-safe decision brief, not an authority
-grant and not an implementation authorisation. Until an owner records the
-selected option, hosted SPF remains designed only. No zone, credential, DNSSEC
-or DNS-record change is authorised by this document.
+**Decided on 2026-08-25.** Hosted SPF records live inside the existing
+reporting-domain authoritative zone. They use that zone's existing DNSSEC
+posture; this decision neither changes DNSSEC nor claims a new DNSSEC state.
+The repository and product owner is the accountable operations and incident
+role.
 
-## Decision needed
+This public-safe record authorises the hosted-SPF control-plane contract in
+`MSS-0264.02` only. It does not authorise a DNS mutation, credential creation or
+rotation, resource creation, production record, or customer-zone access.
+Implementation and any live credential remain parked in `MSS-0264.03`.
 
-Choose who owns the product-controlled authoritative DNS zone for hosted SPF,
-its availability and DNSSEC posture, and the narrowly scoped control-plane
-authority. The chosen arrangement must serve records below the fixed
-`_spf.<product-zone>` suffix; it must not rely on an HTTP Worker to answer DNS.
+## Authoritative boundary
 
-The owner must also name the operational role accountable for:
-
-- registrar and DNSSEC-chain changes;
-- zone availability and authoritative plus independent-recursive monitoring;
-- creation, rotation, revocation and emergency disablement of the DNS API
-  credential; and
-- approval of the first mail-path rollout.
-
-## Options
-
-### 1. Dedicated product authoritative zone, single-provider operation
-
-Create or designate one product-only authoritative zone. It contains only the
-fixed hosted-SPF suffix and operational records strictly needed to run that
-zone; it does not host dashboard, inbound-mail, customer, or other product
-records. Use the authoritative provider's zone-scoped DNS-edit credential only
-inside the non-HTTP hosted-SPF DNS control capability. That capability derives
-the exact TXT name and type from durable state and rejects every other target.
-
-Enable DNSSEC for the zone, publish its DS record through the registrar, and
-verify the complete chain before a hosted include is offered. The named
-product-infrastructure owner is on call for authoritative and independent
-recursive freshness checks, the desired-versus-active revision alarm, and the
-emergency response. Rotation uses a replacement credential with the same
-single-zone scope, a read and controlled reconciliation proof, then revocation
-of the predecessor. Emergency disablement revokes the credential and freezes
-new reconciliations while retaining the last known-good TXT RR.
-
-**Blast radius:** the credential can alter DNS records in the dedicated zone,
-not in the reporting, dashboard, ingest, or customer zones. Because provider
-token scope is a zone rather than a record-prefix boundary, the fixed suffix
-and TXT-only restriction remain mandatory application controls.
-
-**Recommendation:** choose this option. It makes the provider permission's
-smallest usable boundary match a zone that has no unrelated records, preserves
-the existing non-HTTP control-plane design, and keeps a DNS-control incident
-out of the product's other mail paths.
-
-### 2. Reuse an existing product zone
-
-Use a zone that already serves another product surface, with a zone-scoped
-DNS-edit credential and the same in-service suffix/type checks.
-
-**Blast radius:** a credential or reconciliation defect can affect every DNS
-record in that existing zone, including unrelated mail, web, and operational
-records. It also couples hosted-SPF availability and DNSSEC/registrar work to
-an existing service's incident and change windows.
-
-**Recommendation:** do not select this unless the owner explicitly accepts
-that wider blast radius and records why a dedicated zone is infeasible. It
-does not meet the intended least-privilege posture merely because the
-application refuses non-SPF names.
-
-### 3. Dedicated product zone with multi-provider authoritative DNS
-
-Use the dedicated-zone boundary from option 1, but operate an explicit
-primary/secondary or multi-provider authoritative DNS arrangement. Assign a
-single operational owner for synchronization, DNSSEC signer/DS coordination,
-and recovery exercises.
-
-**Blast radius:** DNS-record mutations stay within the dedicated zone, while
-availability and correctness risk expands to transfer lag, provider divergence,
-and multi-signer DNSSEC coordination. This has a larger operational and
-procurement commitment than option 1.
-
-**Recommendation:** select only when the owner has a stated availability
-requirement that a single-provider zone cannot satisfy and accepts the added
-operational ownership. Do not infer that requirement from an SPF feature
-request.
-
-### 4. Decline hosted SPF for now
-
-Do not establish a product authoritative zone or DNS control capability.
-
-**Blast radius:** no new DNS-control or mail-path blast radius. The product
-cannot offer hosted SPF; the existing assessment and remediation guidance stay
-unchanged.
-
-**Recommendation:** use this option if no accountable operational owner can
-accept option 1's DNSSEC, monitoring, rotation, and incident duties.
-
-## Platform evidence
-
-- Cloudflare API-token policies can select a single zone as their resource
-  boundary; DNS permissions are zone permissions. This proves zone isolation,
-  not a record-name or suffix restriction. See [Create tokens via
-  API](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
-  and [API token
-  permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
-- Cloudflare DNSSEC activation signs the zone and produces DS data that must be
-  added at the registrar. A rollback removes the DS first and keeps signing
-  enabled until the parent DS TTL expires. See [DNSSEC
-  documentation](https://developers.cloudflare.com/dns/dnssec/).
-- Cloudflare documents primary and secondary zone-transfer arrangements for
-  multi-provider availability, with the associated synchronization burden. See
-  [DNS zone transfers](https://developers.cloudflare.com/dns/zone-setups/zone-transfers/).
-- The hosted-SPF serving design is already frozen as a DNS-only TXT RR in a
-  product-controlled authoritative zone, reconciled by an isolated non-HTTP
-  capability. See [hosted SPF design](../design/hosted-spf.md).
-
-## No-answer behaviour and unpark boundary
-
-If there is no recorded owner decision, do not create a zone, register or
-change DNSSEC, create or rotate a DNS credential, change DNS records, amend the
-domain contract, or begin `MSS-0264.02` or `MSS-0264.03`. `MSS-0264.02` remains
-parked as a dependency boundary despite any tracker label or parent status.
-
-The precise unpark boundary is a public-safe owner record that selects one
-option, names the accountable operational role, confirms the product-zone
-boundary and DNSSEC posture, and grants only the implementation authority
-needed to define the corresponding non-HTTP control capability. The follow-on
-contract task may then freeze data shapes and safety rules; it still does not
-authorise a live DNS mutation.
-
-## Copy-paste decision response
+Every hosted target has this shape:
 
 ```text
-Hosted SPF zone authority: Option <1|2|3|4>. Accountable operational role: <role>. Product-zone boundary: <dedicated zone|existing zone|none>. DNSSEC posture: <enabled and DS managed|not applicable>. I authorise: <decision record only|contract freeze only>; no live DNS mutation is authorised by this response.
+<opaque-id>._spf.<reporting-domain>
 ```
+
+The suffix is fixed. The opaque label is random, immutable, tenant-owned and
+generated by the service; no HTTP caller supplies it. The authoritative answer
+is one DNS-only TXT RR. The customer publishes only a tail `include` referring
+to that target. There is no child-zone delegation and no Worker HTTP route on
+the receiver's DNS path.
+
+Hosted SPF reuses the existing reporting-zone publisher boundary. The
+authenticated application may request a typed hosted-SPF reconciliation over
+the existing non-HTTP `REPORT_AUTH_DNS` service binding. Only that publisher
+holds the reporting-zone identifier and DNS-edit credential. The ingest,
+processor, public and application Workers hold neither.
+
+The provider's least usable permission boundary is the reporting zone. The
+publisher therefore applies the narrower product boundary in code as a second,
+mandatory control: hosted-SPF operations may address only TXT records whose
+service-derived names are beneath `_spf.<reporting-domain>`. The RPC accepts no
+caller-selected zone, record name, record identifier, TXT value, TTL or
+credential. The existing report-authorisation RPC remains a separate typed
+operation and cannot be used to publish hosted SPF.
+
+No customer-zone permission is required or permitted. The product renders the
+customer's exact before and after SPF strings; an operator publishes the
+customer-zone change outside this capability.
+
+## DNSSEC and availability posture
+
+Hosted targets inherit the reporting zone's existing DNSSEC posture. No new
+signing, DS, registrar or rollover claim follows from this decision. Before the
+first mail-path activation, the accountable owner must verify and record that:
+
+- the reporting zone's then-current DNSSEC state and chain are unchanged and
+  healthy for that zone's established posture;
+- authoritative and independent-recursive checks observe the exact candidate
+  TXT RR after at least one TTL;
+- desired-versus-active revision, read-back freshness, missing or duplicate RR,
+  and publisher-failure monitors are running and reach the accountable owner;
+- emergency write disablement and exact-value rollback have been rehearsed
+  without changing a customer zone; and
+- no unresolved availability, DNSSEC, record-integrity or lookup-budget alarm
+  is present.
+
+A reachable DNS endpoint is not availability evidence. Activation requires the
+expected answer and revision to be fresh and exact. Until those live gates are
+proved, the decision and contract are source evidence only.
+
+## Credential rotation
+
+Rotation is an owner-controlled operational procedure, not application input:
+
+1. Create a replacement credential with DNS read and edit permission on the
+   existing reporting zone only. Do not add customer-zone or account-wide
+   authority.
+2. Place it in the publisher's existing secret channel. Never expose it to the
+   application, public Worker, repository, tracker or telemetry.
+3. Prove a zone read and one controlled, idempotent reconciliation beneath the
+   fixed hosted-SPF suffix. Confirm exact authoritative and independent-recursive
+   read-back and unchanged records outside that target.
+4. Make the replacement credential active, then revoke the predecessor.
+5. Record the rotation actor, timestamps, credential version identifier and
+   proof outcome without recording the credential value.
+
+Any failed proof keeps the predecessor active and blocks activation or further
+publication. This procedure describes the required controls; it does not grant
+authority to perform a rotation now.
+
+## Emergency disable and incident ownership
+
+The repository and product owner is accountable for reporting-zone
+availability, DNSSEC coordination, credential lifecycle, publisher monitoring,
+first rollout approval and incident command. During a suspected credential,
+publisher or record-integrity incident, that role must:
+
+1. disable new hosted-SPF reconciliations and revoke or disable the write
+   credential;
+2. retain every last confirmed active TXT RR unchanged — never delete it or
+   replace it with an empty or deny-all policy as a safety response;
+3. preserve desired and active revisions, read-back evidence and audit history;
+4. compare the authoritative answer with the last known-good exact value and
+   use the normal serialised rollback path only after the incident owner
+   authorises it; and
+5. restore writes only after credential replacement, authoritative plus
+   recursive read-back, monitoring recovery and explicit incident-owner
+   approval.
+
+An emergency write freeze can leave requested additions or removals pending,
+but it does not turn desired state into active state and does not claim that
+cached authorisation has expired.
+
+## Evidence and follow-on boundary
+
+This decision proves the authority shape, fixed suffix, inherited DNSSEC
+posture, least-privilege controls and accountable role at the repository-source
+layer. It does not prove that a credential, hosted record, DNSSEC chain,
+monitor, rollback or mail-path activation exists in production.
+
+`MSS-0264.02` is authorised to freeze the data shapes, publisher RPC,
+serialisation, retry, read-back, rollback, audit, status and lookup-safety
+contracts. `MSS-0264.03` remains parked until the owner separately authorises a
+live reporting-zone credential and implementation. That later authority must
+name the credential boundary and live proof target without placing a real
+identifier or secret in the repository or tracker.
