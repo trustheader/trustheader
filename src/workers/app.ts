@@ -1,3 +1,4 @@
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
@@ -21,9 +22,9 @@ import {
   createD1AlertStoreDatabase,
 } from "../api/alert-store";
 import { apiError } from "../api/http";
+import { isDemoModeEnabled } from "../api/modules/instance";
 import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
 import { createD1RegistrationStore } from "../api/modules/registration";
-import { isDemoModeEnabled } from "../api/modules/instance";
 import {
   type AuthenticatedApiRateLimiterNamespace,
   enforceAuthenticatedApiRateLimit,
@@ -60,8 +61,8 @@ import {
   createD1ExportPersistenceDatabase,
   createD1ScheduledExportRepository,
 } from "../features/exports/persistence";
-import { createD1OverviewRepository } from "../features/overview";
 import { createD1IncidentRepository, createRdapAbuseContactLookup } from "../features/incidents";
+import { createD1OverviewRepository } from "../features/overview";
 import { createD1ReportsFeatureRepository } from "../features/reports";
 import { createD1RolloutRepository } from "../features/rollout";
 import { createD1SourceDatabase } from "../features/sources/repository";
@@ -111,6 +112,16 @@ import {
 
 export type { Finding, ReportType } from "../shared/types";
 export class AuthenticatedApiRateLimiter extends AuthenticatedApiRateLimiterBase {}
+
+/**
+ * Fail-closed composition seam for the Wave 25 implementation lane. No route
+ * invokes this binding until the approval-gated remediation workflow lands.
+ */
+export class PendingChangeWorkflow extends WorkflowEntrypoint<AppEnvironment, never> {
+  override run(_event: WorkflowEvent<never>, _step: WorkflowStep): Promise<never> {
+    return Promise.reject(new Error("Pending change workflow is not implemented."));
+  }
+}
 
 const logger = createLogger("app");
 
