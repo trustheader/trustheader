@@ -7,19 +7,19 @@ schema, and storage checks.
 
 ## Configured deployment ceilings
 
-The processor reads both values as required positive integers before processing an archived report
-([src/workers/processor.ts:492-502](../../src/workers/processor.ts)). The current Worker
-configuration sets both to 25 MiB (26,214,400 bytes):
+The processor passes both values as required positive integers before processing an archived report
+([src/workers/processor.ts:798-808](../../src/workers/processor.ts)). The tracked processor and
+public Worker configuration set the applicable byte ceilings to 25 MiB (26,214,400 bytes):
 
 | Limit | Configuration key | Current value | Where it applies |
 | --- | --- | --- | --- |
 | Raw report size | `MAX_RAW_REPORT_BYTES` | 25 MiB | The public TLS-report endpoint rejects a larger declared or streamed request; the processor also bounds archived input before decoding. [src/ingest/tlsrpt-http.ts:93-114](../../src/ingest/tlsrpt-http.ts), [src/storage/report-processor.ts:120-158](../../src/storage/report-processor.ts) |
 | Total decoded output | `MAX_DECOMPRESSED_BYTES` | 25 MiB | The decoder accounts for output across every container and attachment in one receipt, and rejects the receipt once it exceeds the configured total. [src/ingest/decode/unwrap.ts:32-45](../../src/ingest/decode/unwrap.ts), [src/ingest/decode/unwrap.ts:102-110](../../src/ingest/decode/unwrap.ts) |
 
-The configured values are in [wrangler.jsonc:196-200](../../wrangler.jsonc) for the processor and
-[wrangler.jsonc:463-469](../../wrangler.jsonc) for the public report endpoint. A self-hosted
-deployment can set different positive integer values; an invalid value leaves the relevant Worker
-unavailable rather than silently falling back.
+The processor values are in [wrangler.jsonc:203-214](../../wrangler.jsonc), and the public endpoint's
+raw-byte value is in [wrangler.jsonc:531-537](../../wrangler.jsonc). A self-hosted deployment can set
+different positive integer values; an invalid value leaves the relevant Worker unavailable rather than
+silently falling back.
 
 ## Decoder and receipt limits
 
@@ -73,8 +73,8 @@ causes a hostile-input rejection. [src/ingest/budget.ts:20-30](../../src/ingest/
 
 | Surface | Limit | Key | Rejection behaviour |
 | --- | --- | --- | --- |
-| SMTP report ingest | 120 messages per 60 seconds | One normalized recipient; the stored limiter key is a SHA-256 digest of that recipient | The SMTP message is rejected before archival or queueing. [wrangler.jsonc:38-46](../../wrangler.jsonc), [wrangler.jsonc:63-70](../../wrangler.jsonc), [src/ingest/smtp-admission.ts:15-46](../../src/ingest/smtp-admission.ts), [src/workers/ingest.ts:138-190](../../src/workers/ingest.ts) |
-| Public SMTP TLS report HTTP endpoint | 100 requests per 60 seconds | Tenant and client address | The endpoint returns `429` with `Retry-After: 60`; a missing client address is not admitted. [wrangler.jsonc:453-461](../../wrangler.jsonc), [src/workers/public.ts:38-49](../../src/workers/public.ts), [src/ingest/tlsrpt-http.ts:75-86](../../src/ingest/tlsrpt-http.ts) |
+| SMTP report ingest | 120 messages per 60 seconds (`INGEST_RECIPIENT_WINDOW_LIMIT`) | One normalized recipient; the stored limiter key is a SHA-256 digest of that recipient | The SMTP message is rejected before archival or queueing. [wrangler.jsonc:46-54](../../wrangler.jsonc), [wrangler.jsonc:71-79](../../wrangler.jsonc), [src/ingest/smtp-admission.ts:15-46](../../src/ingest/smtp-admission.ts), [src/workers/ingest.ts:158-184](../../src/workers/ingest.ts) |
+| Public SMTP TLS report HTTP endpoint | 100 requests per 60 seconds | Tenant and client address | The endpoint returns `429` with `Retry-After: 60`; a missing client address is not admitted. [wrangler.jsonc:518-525](../../wrangler.jsonc), [src/workers/public.ts:38-49](../../src/workers/public.ts), [src/ingest/tlsrpt-http.ts:75-86](../../src/ingest/tlsrpt-http.ts) |
 | Authenticated application API | 100 admitted requests in a rolling 60-second window | Verified Access subject, or verified service common name | The API returns `429` with a calculated `Retry-After` value. [src/coordination/authenticated-api-rate-limiter.ts:1-2](../../src/coordination/authenticated-api-rate-limiter.ts), [src/coordination/authenticated-api-rate-limiter.ts:32-64](../../src/coordination/authenticated-api-rate-limiter.ts), [src/api/rate-limit.ts:8-49](../../src/api/rate-limit.ts) |
 
 Rate limits are admission controls, not a substitute for the content and size ceilings above. When a

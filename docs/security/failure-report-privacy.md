@@ -74,8 +74,9 @@ derived report state (`src/storage/failure-retention.ts:160-190`,
 The same expiry path also covers privacy-scoped raw archive references retained
 only in failure-report triage, so a malformed or otherwise unaccepted
 failure-report payload does not escape the short failure-report window
-(`src/storage/failure-retention.ts:191-235`). Expiry is bounded: one page has
-at most 16 targets and the drain reports whether work remains
+(`src/storage/failure-retention.ts:191-235`). Expiry is bounded: each target
+class has at most 16 targets per page (up to 16 failure-report targets plus 16
+triage archive targets in one pass), and the drain reports whether work remains
 (`src/storage/failure-retention.ts:5-9`,
 `src/storage/failure-retention.ts:238-275`). A backlog can therefore require a
 later scheduled pass; expiry is not a claim of an instantaneous global purge.

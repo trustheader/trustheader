@@ -80,6 +80,7 @@ Alerting = [
     { "Audit log" = "operators/audit-log.md" },
     { "Sending sources" = "operators/sources.md" },
     { "Scheduled exports" = "operators/scheduled-exports.md" },
+    { "MCP access" = "operators/mcp.md" },
 ]
 
 [[site.nav]]

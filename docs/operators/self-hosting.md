@@ -154,7 +154,7 @@ service exposure.
 
 ## 2. Create the storage and delivery resources
 
-### Optional EU storage jurisdiction (manual until MSS-0287)
+### EU storage jurisdiction (storage layer only)
 
 Data residency is an operator deployment decision, not a product feature. A
 jurisdiction is a **storage-layer** boundary: it controls where the selected
@@ -162,8 +162,11 @@ storage primitive persists and runs its data. It does not on its own restrict
 where a Worker is invoked, where a user connects from, or every service used by
 this application.
 
-For a fresh EU-pinned installation, choose `eu` when creating the D1 database
-and both R2 buckets. This must happen before any production data is written:
+For a fresh EU-pinned installation, add `--jurisdiction eu` to the bootstrap
+command above. Bootstrap creates or reuses the D1 database and both R2 buckets
+with that jurisdiction, and refuses to reuse a resource outside it. The choice
+must be made before any production data is written. If resources are being
+created manually instead, use:
 
 ```sh
 npx wrangler d1 create <d1-database-name> --jurisdiction=eu
@@ -183,9 +186,9 @@ of access correctness, not merely a documentation annotation. Keep the
 resource names and IDs private as elsewhere in this guide.
 
 D1 and R2 jurisdictions are selected only at creation and cannot be added or
-changed later. The supported `eu` jurisdiction means the database, or R2
-objects, respectively run/store within the European Union. Existing resources
-are not retrofittable: create replacement EU resources, plan a migration and
+changed later. The supported `eu` jurisdiction keeps the D1 database and R2
+objects stored and processed within the European Union. Existing resources are
+not retrofittable: create replacement EU resources, plan a migration and
 cutover, and retain the old resources until recovery evidence permits their
 removal. A location hint is not an equivalent substitute; it is placement
 advice rather than a jurisdictional guarantee.
@@ -208,17 +211,11 @@ application uses `CACHE` as a cache only; do not put a durable system of record
 or a residency claim on it.
 
 Likewise, this guide makes no whole-application compute-placement promise.
-Workers can access jurisdictional D1 and Durable Objects globally, and this
-installation's normal bootstrap has no compute-jurisdiction setting. Regional
-Services is a separate Enterprise HTTPS-traffic configuration; evaluate it
-with the provider's current compatibility and coverage documentation before
-treating it as applicable to every application path.
-
-MSS-0287 is planned to add a bootstrap jurisdiction option. Until that task
-lands, run the D1/R2 commands above manually on a fresh installation and record
-the choice in the operator's private deployment record. Its implementation
-must preserve the create-time-only rule and must not represent a resource flag
-as a retrofit for an already-created Durable Object.
+Workers can access jurisdictional D1 and Durable Objects globally, and the
+bootstrap's EU option does not set compute placement. Regional Services is a
+separate HTTPS-traffic configuration; evaluate it with the provider's current
+compatibility and coverage documentation before treating it as applicable to
+every application path.
 
 Primary references: [D1 data location](https://developers.cloudflare.com/d1/configuration/data-location/),
 [R2 data location](https://developers.cloudflare.com/r2/reference/data-location/),

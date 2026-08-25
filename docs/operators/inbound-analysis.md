@@ -1,9 +1,9 @@
 # Inbound mail analysis
 
-Inbound analysis is opt-in, admin-facing visibility into the authentication results and sender-domain
-posture observed in mail received by your organisation. It builds a correspondent inventory from
-header-derived metadata and shows what your receiving infrastructure reported about SPF, DKIM, DMARC
-and related evidence.
+Inbound analysis is an opt-in ingest path for authentication results and sender-domain posture observed
+in mail received by your organisation. The current release extracts and persists a bounded,
+metadata-only correspondent record; it does not yet expose an admin-facing inbound inventory or score.
+Any future read or scoring surface must preserve the trust and not-assessable boundaries below.
 
 It is not a mail filter. It does not inspect message content, inject banners, move or delete mail,
 write to mailboxes, or take a pre-delivery or post-delivery action. It does not prove who controls an
@@ -15,7 +15,8 @@ The capability defaults off. Keep `INBOUND_ANALYSIS_ENABLED` false until the ins
 - exposes a tenant-specific address shaped like
   `inbound-<token>@<reporting-domain>`;
 - publishes and enforces its per-tenant message, rate and correspondent-cardinality budgets; and
-- can show a controlled test copy as either assessable or explicitly not assessable.
+- exposes a read or scoring surface that can classify a controlled test copy as assessable or explicitly
+  not assessable, without treating missing evidence as a pass.
 
 The address token is a routing capability, not sender authentication. Do not publish it. An unknown,
 inactive or ambiguous token is never attributed to a tenant by inference.
@@ -45,10 +46,11 @@ That provenance means:
 `provider-api` is reserved for a future authenticated provider API whose transport establishes the
 provenance of the evidence. It is not assigned to SMTP copies.
 
-### When the platform does not score
+### When an inbound result must remain not assessable
 
-The platform reports **not assessable**, rather than pass or fail, whenever it cannot establish that
-the displayed verdict describes the original receiving hop. This includes:
+The current release produces no inbound score. If a future read or scoring surface displays a verdict,
+it must report **not assessable**, rather than pass or fail, whenever it cannot establish that the
+displayed verdict describes the original receiving hop. This includes:
 
 - the expected authentication-result headers are absent;
 - a gateway or forwarding hop caused a downstream re-evaluation and the original receiver's result
@@ -58,7 +60,8 @@ the displayed verdict describes the original receiving hop. This includes:
 - the copy shape or provider dialect cannot be parsed within the supported header bounds; or
 - capture is incomplete, ambiguous, or has only an ARC assertion with no usable receiving verdict.
 
-A missing or unassessable result is excluded from scoring. It is never treated as a pass.
+A missing or unassessable result must be excluded from any scoring denominator. It must never be treated
+as a pass.
 
 ## Privacy boundary
 
