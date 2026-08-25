@@ -22,8 +22,10 @@ describe("local Worker configuration", () => {
     const configs = workerNames.map(readJsonc);
 
     for (const [index, config] of configs.entries()) {
-      if (index === 0) {
+      if (workerNames[index] === "app") {
         expect(config.main).toBe("../local-app.ts");
+      } else if (workerNames[index] === "processor") {
+        expect(config.main).toBe("../local-processor.ts");
       } else {
         expect(config.main).toMatch(/^\.\.\/\.\.\/\.\.\/src\/workers\//);
       }
