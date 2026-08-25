@@ -65,28 +65,18 @@ test("affected operator surfaces remain measurable and contained at 390px after 
   ).toEqual([]);
   await expectPageAndHeaderContained(page);
 
-  await expect.poll(() => apiRequests.length).toBe(19);
+  await expect.poll(() => apiRequests.length).toBe(9);
   expect(apiRequests.every((request) => request.startsWith("GET "))).toBe(true);
   expect(apiRequests.toSorted()).toEqual(
     [
       "GET /api/v1/domains",
-      "GET /api/v1/domains",
-      "GET /api/v1/domains",
-      "GET /api/v1/source-entities",
       "GET /api/v1/source-entities",
       "GET /api/v1/domains",
-      "GET /api/v1/domains",
-      "GET /api/v1/source-entities",
       "GET /api/v1/source-entities",
       `GET /api/v1/report-surface?policyDomain=${encodedDomain}`,
-      `GET /api/v1/report-surface?policyDomain=${encodedDomain}`,
-      `GET /api/v1/reports?policyDomain=${encodedDomain}&limit=100`,
       `GET /api/v1/reports?policyDomain=${encodedDomain}&limit=100`,
       "GET /api/v1/domains",
-      "GET /api/v1/domains",
       `GET /api/v1/assessment-surface?policyDomain=${encodedDomain}&rangeDays=30`,
-      `GET /api/v1/assessment-surface?policyDomain=${encodedDomain}&rangeDays=30`,
-      `GET /api/v1/assessments?policyDomain=${encodedDomain}&limit=100`,
       `GET /api/v1/assessments?policyDomain=${encodedDomain}&limit=100`,
     ].toSorted(),
   );
