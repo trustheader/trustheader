@@ -1,8 +1,9 @@
 # Self-hosting TrustHeader
 
 This guide deploys one TrustHeader instance to a Cloudflare account. It covers the repository's
-current five-Worker topology, every production binding, the initial bootstrap that CI deliberately
-does not perform, and a live report-ingest check.
+current six-Worker topology, every production binding, the initial bootstrap that CI deliberately
+does not perform, and a live report-ingest check. The bootstrap deploys five core Workers; the
+separately authenticated MCP Worker is the sixth deployable and is deployed manually.
 
 ## Prerequisites
 
@@ -34,8 +35,9 @@ secrets in a public fork. The examples below use reserved domains and placeholde
 
 ## Bootstrap in one command
 
-After `npm ci` and `npx wrangler login`, bootstrap the storage, Queues, migrations and all five
-Workers with one command. The instance prefix becomes the private resource-name prefix. The command
+After `npm ci` and `npx wrangler login`, bootstrap the storage, Queues, migrations and the five core
+Workers with one command. The sixth deployable, the MCP Worker, is not part of this bootstrap and is
+deployed separately. The instance prefix becomes the private resource-name prefix. The command
 records the intended reporting, app and public hostnames in its generated configuration and manual
 handoff, but deliberately creates no DNS records or custom-hostname routes.
 
@@ -56,8 +58,9 @@ path EU-pinned. The full storage-layer boundary is documented under **EU storage
 
 The bootstrap runs the repository gate before creating anything remote. It then discovers or
 creates one D1 database, two R2 buckets, one KV namespace and two Queues; writes their resolved IDs
-only to a mode-0600 temporary configuration outside the checkout; preflights every Worker; applies
-pending D1 migrations; and deploys in dependency order. It never edits `wrangler.jsonc`. Resource
+only to a mode-0600 temporary configuration outside the checkout; preflights each of the five core
+Workers; applies pending D1 migrations; and deploys them in dependency order. It never edits
+`wrangler.jsonc`. Resource
 creation, migrations and Worker deploys are all safe to repeat. If any command fails, fix the
 reported cause and run the same command again; already-created resources are discovered and reused,
 and no cleanup or state file repair is needed.
@@ -95,6 +98,7 @@ Cloudflare resources.
 | `app`       | Authenticated HTTP and static assets `ASSETS`; D1 `DB`; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; cross-Worker `TENANT_COORDINATOR`; service binding to `report_auth_dns`; daily cron; app secrets |
 | `report_auth_dns` | No HTTP surface (`fetch` is hard-coded to return 404); D1 `DB`; DNS-publication secrets; reachable only through `app`'s service binding                                                                                                        |
 | `public`    | Anonymous HTTP; D1 `DB`; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; rate limiter `TLSRPT_RATE_LIMITER`                                                                                                                                              |
+| `mcp`       | Read-only Streamable HTTP `/mcp`; D1 `DB`; fixed `DEFAULT_TENANT_ID`; `MCP_AUTH_TOKEN`; optional direct OTLP export                                                                                                                                    |
 
 `ARCHIVE` is the raw-report system of record. `REFERENCE_DATA` holds refreshable public-suffix and
 IP-to-ASN data. D1 holds tenant-scoped derived detail. KV is only a cache. Analytics Engine holds
@@ -105,7 +109,7 @@ The non-binding configuration is also part of the deployment contract:
 
 | Key                                              | Worker environments       | Purpose                                                                                 |
 | ------------------------------------------------ | ------------------------- | --------------------------------------------------------------------------------------- |
-| `REPORTING_DOMAIN`                               | all five                  | Envelope boundary, generated report addresses and public TLS-report tenant resolution   |
+| `REPORTING_DOMAIN`                               | ingest, processor, report_auth_dns, app, public | Envelope boundary, generated report addresses and public TLS-report tenant resolution   |
 | `DEFAULT_TENANT_ID`                              | ingest, processor, app, public | Single-tenant scope; keep `default` unless the application is changed for multi-tenancy |
 | `OUT_OF_SCOPE_MAIL_DISPOSITION`                  | ingest                    | `reject`, `drop` or `forward` for mail outside the reporting namespace                  |
 | `OUT_OF_SCOPE_MAIL_FORWARD_TO`                   | ingest secret             | Verified forwarding destination when disposition is `forward`                           |
@@ -133,7 +137,7 @@ npx wrangler login
 Review `wrangler.jsonc` before creating anything. Replace every deployment-specific value while
 keeping the binding names above. In particular:
 
-- give all five Workers names unique to your account;
+- give all six deployable Workers names unique to your account; the bootstrap derives names for the five core Workers, so choose the MCP Worker name separately before its manual deployment;
 - set the D1 database name, both R2 bucket names, both Queue names, the KV-backed `CACHE`, and the
   Analytics Engine dataset name;
 - make `env.app.durable_objects.bindings[0].script_name` exactly match the processor Worker name;
@@ -298,7 +302,7 @@ Confirm that Wrangler reports no unapplied migrations before enabling inbound ma
 applied migration. Repair a schema by adding a new forward migration; see `migrations/README.md` for
 the destructive-recovery boundary.
 
-## 5. Bootstrap all five Workers
+## 5. Bootstrap the five core Workers; deploy MCP separately
 
 The checked-in CI workflow uploads versions without reconciling routes or custom domains. It is for
 routine releases after bootstrap, not the first deployment. Deploy the processor first because it
@@ -311,6 +315,16 @@ npx wrangler deploy --config "$SELF_HOST_CONFIG" --env ingest
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env report_auth_dns
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env app
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env public
+```
+
+These five commands are the intentional core bootstrap order. MCP is the sixth deployable and is not
+included in `scripts/bootstrap/bootstrap.mjs`; after setting `MCP_AUTH_TOKEN` on the private `mcp`
+environment, deploy it separately and verify its dedicated endpoint as described in
+[Read-only MCP access](mcp.md):
+
+```sh
+npx wrangler secret put MCP_AUTH_TOKEN --config "$SELF_HOST_CONFIG" --env mcp
+npx wrangler deploy --config "$SELF_HOST_CONFIG" --env mcp
 ```
 
 Confirm in the Cloudflare dashboard that:
@@ -501,13 +515,13 @@ environment:
 - `D1_DATABASE_ID`
 - `KV_NAMESPACE_ID`
 
-Use a least-privilege deployment token capable of uploading the five Workers and managing their
+Use a least-privilege deployment token capable of uploading all six Workers and managing their
 declared bindings, Queues and D1 migrations. The application and ingest runtime secrets remain on
 their Workers; they do not belong in GitHub.
 
 On every push, `.github/workflows/ci.yml` runs the complete gate. On `main`, it then builds assets,
-resolves the D1 and KV IDs into an ephemeral configuration, preflights all five bundles, applies D1
-migrations, uploads all five versions, and deploys them at 100 percent. Its version-only release path
+resolves the D1 and KV IDs into an ephemeral configuration, preflights all six bundles, applies D1
+migrations, uploads all six versions, and deploys them at 100 percent. Its version-only release path
 does not create resources, custom domains, Email Routing rules or Access policies.
 
 For a public-Worker change, verify the existing anonymous policy and TLS-report endpoints before

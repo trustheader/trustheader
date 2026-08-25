@@ -126,7 +126,7 @@ outbound connections are not used for work that can be scheduled or polled.
 
 ## Architecture
 
-### Five Workers
+### Six Workers
 
 | Worker      | Trigger and responsibility                                                                                                                                                                                                                | Public access         |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
@@ -134,14 +134,15 @@ outbound connections are not used for work that can be scheduled or polled.
 | `processor` | Queue consumer. Reads archived bytes, applies hostile-input limits, detects and parses reports, writes detail and rollups, performs bounded enrichment, and records dead letters. A scheduled handler refreshes versioned reference data. | No public surface     |
 | `app`       | Authenticated dashboard shell and `/api/v1` report API. Reads tenant-scoped report detail and serves the source-availability notice.                                                                                                      | Protected             |
 | `public`    | Anonymous MTA-STS policy serving and `POST /v1/tls` TLS-report ingestion. It archives accepted HTTPS reports and enqueues the same pointer shape used by email ingest.                                                                    | Public by requirement |
+| `mcp`       | Read-only Streamable HTTP MCP endpoint for bounded tenant-scoped domains, reports, sources, assessments and alert history.                                                                                                                   | Dedicated `workers.dev`; bearer-token protected |
 | `report_auth_dns` | Publishes and reconciles the external report-authorisation DNS records in the reporting zone. `fetch` answers 404 unconditionally; it is reachable only through a service binding from `app`, with its tenant fixed at bind time. | No reachable surface |
 
 The public Worker has no dashboard route, and the app Worker has no public
 policy or report-ingest route. Keeping these as separate deployables makes the
 boundary structural rather than dependent on a route check.
 
-The local development harness starts four of these; `report_auth_dns` has no
-local surface to exercise and is not run there.
+The local development harness starts four of these (`app`, `ingest`, `processor` and
+`public`). `report_auth_dns` and `mcp` have no local surface to exercise and are not run there.
 
 ### Storage and delivery split
 
@@ -320,7 +321,7 @@ npm test
 npm run deploy:dry-run
 ```
 
-The dry-run command validates all five Worker entrypoints against the pinned
+The dry-run command validates all six Worker entrypoints against the pinned
 root configuration. A successful bundle does not prove that an external SMTP
 prober is configured or that live DNS, mail routing and access policy are
 correctly provisioned. It also does not make the unfinished assessment, browser

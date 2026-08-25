@@ -18,7 +18,7 @@ The deploy job (`.github/workflows/ci.yml`, job `deploy`) reads these named secr
 
 | Secret | What reads it | What it authorises |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | every `wrangler` step in the deploy job | deploying all five Workers, applying D1 migrations |
+| `CLOUDFLARE_API_TOKEN` | every `wrangler` step in the deploy job | deploying all six Workers, applying D1 migrations |
 | `CLOUDFLARE_ACCOUNT_ID` | same `wrangler` steps | which Cloudflare account those calls target |
 | `D1_DATABASE_ID` | `scripts/ci/resolve-config.mjs`, which substitutes it into the resolved `wrangler.jsonc` before deploy | which D1 database the `processor` environment binds to |
 | `KV_NAMESPACE_ID` | same resolve step | which KV namespace is bound |

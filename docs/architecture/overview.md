@@ -6,12 +6,11 @@ normalises the parsed detail, enriches observed sending sources, assesses a doma
 posture, and hosts MTA-STS policy files. This page is the map for a reader who has not seen the
 system before.
 
-## Five Workers, one deployable boundary each
+## Six Workers, one deployable boundary each
 
-TrustHeader is five Cloudflare Workers, deployed from a single `wrangler.jsonc` with five
-`env` blocks. The split exists because two of these Workers must be reachable by unrelated
-third-party infrastructure — mail servers and other reporters' HTTPS clients — while the rest must
-not be reachable by anyone outside the operator.
+TrustHeader is six Cloudflare Workers, deployed from a single `wrangler.jsonc` with six `env` blocks.
+The split keeps the anonymous mail/report surfaces separate from the authenticated dashboard and
+token-protected MCP surface; `processor` and `report_auth_dns` have no public HTTP surface.
 
 | Worker (`env`) | Responsibility | Reachability |
 |---|---|---|
@@ -19,6 +18,7 @@ not be reachable by anyone outside the operator.
 | `processor` | Queue consumer and daily cron. Decodes, parses, stores, rolls up and enriches report data, and runs expiry and maintenance. No HTTP surface. | Not reachable over HTTP |
 | `app` | Authenticated dashboard and `/api/v1` report API. | Cloudflare Access, plus mandatory in-code JWT verification |
 | `public` | Anonymous HTTPS surface: the SMTP TLS report endpoint (`POST /v1/tls`) and hosted MTA-STS policy responses. | Anonymous — third-party mail infrastructure |
+| `mcp` | Read-only Streamable HTTP MCP endpoint for bounded tenant-scoped report and posture data. | Dedicated `workers.dev`; bearer-token protected |
 | `report_auth_dns` | Publishes external report-authorisation DNS records. Its `fetch` handler is hard-coded to return 404; it is reachable only through a service binding from `app`. | Not reachable externally |
 
 The public/authenticated separation is a structural guarantee, not a policy preference. The `public`
@@ -88,11 +88,13 @@ flowchart LR
     app -->|enqueue operator import| queue
     app -->|service binding| reportAuthDns["report_auth_dns Worker<br/>(not externally reachable)"]
     reportAuthDns -->|read/write| db
+    mcpClient["MCP client"] -->|Bearer token| mcp["mcp Worker<br/>(read-only)"]
+    mcp -->|read-only tenant data| db
 
     classDef anon fill:#ffe9e9,stroke:#c0392b;
     classDef protected fill:#e9f3ff,stroke:#2166ac;
     class ingest,public anon;
-    class app,reportAuthDns protected;
+    class app,mcp,reportAuthDns protected;
 ```
 
 Note what this diagram does *not* show: there is no edge from `public` or `ingest` into `DB`, `CACHE`
