@@ -2,7 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { loadRollout, RolloutGuidance, RolloutView } from "../../src/client/rollout.jsx";
+import {
+  loadRollout,
+  RolloutGuidance,
+  RolloutView,
+  sourceRemediationHref,
+} from "../../src/client/rollout.jsx";
 
 const assessment = {
   policyDomain: "example.invalid",
@@ -290,6 +295,30 @@ describe("rollout client surface", () => {
     expect(markup).toContain("include:_spf.example.invalid");
     expect(markup).toContain("Authentication setup for Fictional Mail");
     expect(markup).toContain('href="https://docs.example.invalid/authentication"');
+    expect(markup).toContain('href="/sources/192.0.2.11#platform-remediation"');
+  });
+
+  it("encodes each blocking sender before linking to platform remediation", () => {
+    const sourceIp = "2001:db8::11";
+    expect(sourceRemediationHref(sourceIp)).toBe(
+      "/sources/2001%3Adb8%3A%3A11#platform-remediation",
+    );
+    const markup = renderToStaticMarkup(
+      createElement(RolloutView, {
+        assessments: [
+          {
+            ...assessment,
+            senderRemediations: [
+              {
+                ...assessment.senderRemediations[0],
+                sourceIp,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(markup).toContain('href="/sources/2001%3Adb8%3A%3A11#platform-remediation"');
   });
 
   it("renders unavailable guidance and an illegitimate dismissal as distinct progress", () => {

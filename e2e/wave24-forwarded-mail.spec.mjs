@@ -64,9 +64,9 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
     sourceExplanation.getByText("How the three cases differ", { exact: true }),
   ).toBeVisible();
 
-  // Seven authenticated GETs: domain selection; report surface, report index, entity evidence and
-  // its domain selector; then source detail and the drilldown's source-entity evidence.
-  await expect.poll(() => requests.length).toBe(7);
+  // Eight authenticated GETs: domain selection; report surface, report index, entity evidence and
+  // its domain selector; then source detail, retained observations and entity evidence in drilldown.
+  await expect.poll(() => requests.length).toBe(8);
   expect([...requests].sort()).toEqual(
     [
       "/api/v1/domains",
@@ -76,6 +76,7 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
       "/api/v1/source-entities",
       "/api/v1/source-entities",
       sourceHref.replace("/sources/", "/api/v1/sources/"),
+      `${sourceHref.replace("/sources/", "/api/v1/sources/")}/observations?limit=50`,
     ].sort(),
   );
 });

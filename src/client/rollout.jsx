@@ -357,9 +357,13 @@ function RolloutAssessmentSection({ assessment, id }) {
   );
 }
 
+export function sourceRemediationHref(sourceIp) {
+  return `/sources/${encodeURIComponent(sourceIp)}#platform-remediation`;
+}
+
 function SenderRemediation({ remediation }) {
   const progress = progressPresentation(remediation.progress);
-  const sourceHref = `/sources/${encodeURIComponent(remediation.sourceIp)}#platform-remediation`;
+  const sourceHref = sourceRemediationHref(remediation.sourceIp);
   return (
     <Panel>
       <div className="panel-heading-row">

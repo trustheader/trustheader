@@ -2,7 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ForwardedMailReportTriage } from "../../src/client/report-surface.jsx";
+import {
+  ForwardedMailReportTriage,
+  forwardedMailTriageItems,
+} from "../../src/client/report-surface.jsx";
 import {
   ForwardedMailExplanation,
   forwardedMailPresentation,
@@ -86,6 +89,62 @@ describe("forwarded-mail operator guidance", () => {
     );
 
     expect(presentation.kind).toBe("unresolved");
+  });
+
+  it("keeps the seeded source population non-empty across triage classifications", () => {
+    const items = forwardedMailTriageItems(
+      [
+        { sourceIp: "192.0.2.53", count: 84, bucket: "dkim-only" },
+        { sourceIp: "192.0.2.54", count: 41, bucket: "neither" },
+        { sourceIp: "192.0.2.56", count: 63, bucket: "neither" },
+      ],
+      [
+        entity({
+          key: "address:192.0.2.53",
+          decision: "forwarder",
+          proposedDecision: "forwarder",
+          addresses: [{ ip: "192.0.2.53" }],
+        }),
+        entity({
+          key: "catalogue:microsoft-365",
+          name: "Microsoft 365",
+          decision: "authorized",
+          addresses: [{ ip: "192.0.2.54" }],
+        }),
+        entity({
+          key: "address:192.0.2.56",
+          name: "Fictional spoofing cluster",
+          decision: "suspicious",
+          addresses: [{ ip: "192.0.2.56" }],
+        }),
+      ],
+    );
+
+    expect(items).toHaveLength(3);
+    expect(items.every(({ forwarding }) => forwarding.evaluatedFailureMessages > 0)).toBe(true);
+    expect(Object.fromEntries(items.map((item) => [item.sourceIp, item.forwarding.label]))).toEqual(
+      {
+        "192.0.2.53": "likely-forwarded",
+        "192.0.2.54": "likely-unauthorised",
+        "192.0.2.56": "likely-unauthorised",
+      },
+    );
+
+    const markup = renderToStaticMarkup(
+      createElement(ForwardedMailReportTriage, {
+        alignment: {
+          details: [
+            { sourceIp: "192.0.2.53", count: 84, bucket: "dkim-only" },
+            { sourceIp: "192.0.2.54", count: 41, bucket: "neither" },
+            { sourceIp: "192.0.2.56", count: 63, bucket: "neither" },
+          ],
+        },
+        entities: items.map((item) => item.entity),
+      }),
+    );
+    expect(markup).toContain('data-forwarded-mail-kind="benign-forwarding"');
+    expect(markup).toContain('data-forwarded-mail-kind="unresolved"');
+    expect(markup).toContain('data-forwarded-mail-kind="spoofing-evidence"');
   });
 
   it("renders the same evidence vocabulary in source drilldown and report triage", () => {

@@ -8,7 +8,7 @@ ON CONFLICT (tenant_id) DO UPDATE SET name = excluded.name;
 INSERT INTO monitored_domain (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
 VALUES (
   'demo', 'example.invalid', '2026-08-24T18:00:00Z', 'central',
-  'demo00000000000000000000000000000000000000000000', 1
+  'deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 1
 )
 ON CONFLICT (tenant_id, domain) DO UPDATE SET
   ingest_mode = excluded.ingest_mode,

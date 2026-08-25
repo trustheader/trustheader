@@ -58,6 +58,29 @@ describe("platform-specific source remediation", () => {
     expect(markup).toContain("Official sources, verified 25 Aug 2026");
   });
 
+  it("renders non-empty named remediation for every supported catalogue entry", () => {
+    for (const remediation of Object.values(PLATFORM_REMEDIATIONS)) {
+      const markup = renderToStaticMarkup(
+        createElement(PlatformRemediationPanel, {
+          entity: entity({
+            key: `catalogue:${remediation.key}`,
+            name: remediation.name,
+            compliancePercent: 0,
+          }),
+          entityEvidenceAvailable: true,
+          hasRetainedFailure: true,
+        }),
+      );
+
+      expect(markup).toContain(`data-platform-remediation-key="${remediation.key}"`);
+      expect(markup).toContain(`Authenticate ${remediation.name}`);
+      expect(markup).toContain(renderedText(remediation.spf.summary));
+      expect(markup).toContain(renderedText(remediation.dkim.summary));
+      expect(markup).toContain(renderedText(remediation.alignment));
+      expect(markup).toContain("Official sources, verified 25 Aug 2026");
+    }
+  });
+
   it("does not label a healthy source as needing remediation", () => {
     const markup = renderToStaticMarkup(
       createElement(PlatformRemediationPanel, {
@@ -96,6 +119,20 @@ describe("platform-specific source remediation", () => {
     expect(markup).toContain("No known sending platform is strongly attributed");
     expect(markup).toContain("Do not add an SPF include based on PTR or network ownership alone");
   });
+
+  it("keeps an unavailable attribution distinct from unknown platform guidance", () => {
+    const markup = renderToStaticMarkup(
+      createElement(PlatformRemediationPanel, {
+        entity: entity({ key: "catalogue:microsoft-365", compliancePercent: 0 }),
+        entityEvidenceAvailable: false,
+        hasRetainedFailure: true,
+      }),
+    );
+
+    expect(markup).toContain('data-platform-remediation-key="unavailable"');
+    expect(markup).toContain("Source attribution evidence is unavailable");
+    expect(markup).not.toContain("Authenticate Microsoft 365");
+  });
 });
 
 function entity(overrides = {}) {
@@ -113,4 +150,9 @@ function entity(overrides = {}) {
     addresses: [{ ip: "192.0.2.15", messageCount: 10, passingMessages: 8 }],
     ...overrides,
   };
+}
+
+function renderedText(value) {
+  const markup = renderToStaticMarkup(createElement("span", null, value));
+  return markup.slice("<span>".length, -"</span>".length);
 }
