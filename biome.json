@@ -14,6 +14,7 @@
       "!!src/generated",
       "!!vendor/postal-mime",
       "!!worker-configuration.d.ts",
+      "!!.release-please-manifest.json",
       "!!AGENTS.md",
       "!!CLAUDE.md"
     ]
