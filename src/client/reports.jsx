@@ -156,7 +156,10 @@ export default function ReportsPage({
       <section aria-label="Report count meanings" data-point-of-use-explanation="report-counts">
         <div className="reports-stat-grid" data-section="report-stats" style={statGrid}>
           <div data-stat="ingested">
-            <StatCard label="Reports shown" value={stats.ingested} />
+            <StatCard label="All report files shown" value={stats.ingested} />
+          </div>
+          <div data-stat="aggregates">
+            <StatCard label="DMARC aggregate reports shown" value={stats.aggregates} />
           </div>
           <div data-stat="records">
             <StatCard label="Records processed" value={stats.records} />
@@ -170,8 +173,11 @@ export default function ReportsPage({
         </div>
         <Explanation id="report-counts-explanation" summary="What these report counts mean">
           <p>
-            Reports shown counts report files for this domain; records processed counts the sending
-            observations inside them. Unresolved report items counts only triage rows attributed to
+            All report files shown includes every report type for this domain, including DMARC
+            aggregate, DMARC failure, and SMTP TLS reports. Records processed counts the sending
+            observations inside them across all shown files. DMARC aggregate reports shown
+            identifies the subset that can supply alignment, sending-source, rollout, and
+            recommendation evidence. Unresolved report items counts only triage rows attributed to
             this selected domain. Rows received before domain-scoped triage recording are excluded,
             so this is not total triage history. A failure report describes one delivery that failed
             authentication and is kept separate from aggregate reporting totals.
@@ -229,14 +235,17 @@ export default function ReportsPage({
             <p>
               A message is aligned when the domain authenticated by the sender matches the domain
               visible to the recipient. Aligned volume supports enforcement; unaligned volume
-              identifies sending sources to investigate before tightening policy.
+              identifies sending sources to investigate before tightening policy. Only DMARC
+              aggregate report rows contribute to alignment, sending-source, rollout, and
+              recommendation evidence; other report types can appear in the report-file total
+              without creating those rows.
             </p>
           </Explanation>
           <EvidenceAvailabilityNotice availability={evidenceAvailability} />
           {alignment.totalMessages === 0 && sourceVolume.rows.length === 0 ? (
-            <EmptyState title="No report volume yet">
-              Alignment and sending-source rankings appear after parsed report rows are available
-              for this domain.
+            <EmptyState title="No DMARC aggregate report volume yet">
+              Alignment and sending-source rankings appear after parsed DMARC aggregate report rows
+              are available for this domain. Other report types do not populate these views.
             </EmptyState>
           ) : (
             <>
@@ -1539,6 +1548,12 @@ function deriveReportStats(reports, triageItems, failureReports) {
 
   return {
     ingested: reportItems === null ? "Unavailable" : formatCount(reportItems.length),
+    aggregates:
+      reportItems === null
+        ? "Unavailable"
+        : formatCount(
+            reportItems.filter((report) => report?.reportType === "dmarc-aggregate").length,
+          ),
     records: records === null ? "Unavailable" : formatCount(records),
     unresolved: triage === null ? "Unavailable" : formatCount(triage.length),
     failures: failureItems === null ? "Unavailable" : formatCount(failureItems.length),

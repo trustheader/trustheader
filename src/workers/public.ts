@@ -1,15 +1,15 @@
-import { createLogger, createOperationContext } from "../shared/logging";
 import {
-  TLSRPT_HTTPS_PATH,
   createTlsrptHttpHandler,
+  TLSRPT_HTTPS_PATH,
   type TlsrptHttpEnvironment,
 } from "../ingest/tlsrpt-http";
 import {
   MTA_STS_POLICY_PATH,
-  serveMtaStsPolicy,
   type MtaStsPolicyReadDatabase,
+  serveMtaStsPolicy,
 } from "../mta-sts/serving";
 import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
+import { createLogger, createOperationContext } from "../shared/logging";
 
 export type { ReportType } from "../shared/types";
 
@@ -17,6 +17,7 @@ const logger = createLogger("public");
 
 interface PublicEnvironment extends TlsrptHttpEnvironment, OtlpExportEnvironment {
   readonly DB?: MtaStsPolicyReadDatabase;
+  readonly HOSTED_ASSETS?: R2Bucket;
   readonly MAX_RAW_REPORT_BYTES: string;
   readonly TLSRPT_RATE_LIMITER: RateLimit;
 }
@@ -25,6 +26,9 @@ export async function handlePublicRequest(
   request: Request,
   env?: PublicEnvironment,
 ): Promise<Response> {
+  // The bucket is provisioned before the hosted-asset route is integrated; it
+  // remains deliberately inert rather than serving an incomplete feature.
+  void env?.HOSTED_ASSETS;
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
 

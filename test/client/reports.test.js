@@ -172,6 +172,9 @@ describe("TrustHeader reports screen", () => {
     );
 
     expect(markup).toContain("What these report counts mean");
+    expect(markup).toContain("All report files shown");
+    expect(markup).toContain("DMARC aggregate reports shown");
+    expect(markup).toContain("Only DMARC aggregate report rows contribute to alignment");
     expect(markup).toContain("sending observations inside them");
     expect(markup).toContain("What alignment means for this domain");
     expect(markup).toContain("identifies sending sources to investigate");
@@ -337,7 +340,8 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain(
       "Ingested reports, count-weighted alignment, and anything still waiting on triage, for example.com.",
     );
-    expect(markup).toContain("Reports shown");
+    expect(markup).toContain("All report files shown");
+    expect(markup).toContain("DMARC aggregate reports shown");
     expect(markup).toContain("Records processed");
     expect(markup).toContain("Unresolved report items");
     expect(markup).toContain("Rows received before domain-scoped triage recording are excluded");
@@ -398,6 +402,7 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain('data-stat="records"');
     expect(markup).toContain('data-stat="unresolved"');
     expect(markup).toContain('data-stat="failures"');
+    expect(markup).toContain('data-stat="aggregates"');
     expect(markup.match(/class="stat-card-value">2<\/p>/gu)).toHaveLength(2);
     expect(markup).toContain('class="stat-card-value">15</p>');
     expect(markup).toContain('class="stat-card-value">1</p>');

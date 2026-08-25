@@ -77,6 +77,7 @@ export interface Resolver {
 export interface ResolverConfig {
   primaryEndpoint: string;
   secondaryEndpoint: string;
+  allowInsecureLoopback?: boolean;
   concurrency?: number;
   timeoutMs?: number;
   retries?: number;
@@ -209,8 +210,14 @@ export class DohResolver implements Resolver {
   private readonly inFlight = new Map<string, Promise<DnsResponse>>();
 
   constructor(config: ResolverConfig) {
-    this.primaryEndpoint = endpointFromConfig(config.primaryEndpoint);
-    this.secondaryEndpoint = endpointFromConfig(config.secondaryEndpoint);
+    this.primaryEndpoint = endpointFromConfig(
+      config.primaryEndpoint,
+      config.allowInsecureLoopback === true,
+    );
+    this.secondaryEndpoint = endpointFromConfig(
+      config.secondaryEndpoint,
+      config.allowInsecureLoopback === true,
+    );
     this.pool = new ConcurrencyPool(integerConfig(config.concurrency, DEFAULT_CONCURRENCY, 1, 6));
     this.timeoutMs = integerConfig(
       config.timeoutMs,
@@ -362,11 +369,15 @@ export function createResolver(config: ResolverConfig): Resolver {
   return new DohResolver(config);
 }
 
-function endpointFromConfig(value: string): URL {
+function endpointFromConfig(value: string, allowInsecureLoopback: boolean): URL {
   try {
     const endpoint = new URL(value);
+    const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
+    const permittedProtocol =
+      endpoint.protocol === "https:" ||
+      (allowInsecureLoopback && endpoint.protocol === "http:" && isLoopback);
     if (
-      endpoint.protocol !== "https:" ||
+      !permittedProtocol ||
       endpoint.hostname === "" ||
       endpoint.username !== "" ||
       endpoint.password !== "" ||

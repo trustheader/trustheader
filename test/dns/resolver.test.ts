@@ -13,6 +13,33 @@ const endpoints = {
 };
 
 describe("DoH resolver", () => {
+  it("permits insecure HTTP only for explicitly enabled loopback endpoints", () => {
+    expect(() =>
+      createResolver({
+        primaryEndpoint: "http://127.0.0.1:8791/dns-query",
+        secondaryEndpoint: "http://localhost:8791/dns-query",
+      }),
+    ).toThrow(ResolverConfigurationError);
+
+    expect(() =>
+      createResolver({
+        primaryEndpoint: "http://resolver.example.invalid/dns-query",
+        secondaryEndpoint: "http://127.0.0.1:8791/dns-query",
+        allowInsecureLoopback: true,
+      }),
+    ).toThrow(ResolverConfigurationError);
+
+    expect(() =>
+      createResolver({
+        primaryEndpoint: "http://127.0.0.1:8791/dns-query",
+        secondaryEndpoint: "http://[::1]:8791/dns-query",
+        allowInsecureLoopback: true,
+      }),
+    ).not.toThrow();
+
+    expect(() => createResolver(endpoints)).not.toThrow();
+  });
+
   it("sends a JSON request with normalized name, flags, and selected resolver", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({

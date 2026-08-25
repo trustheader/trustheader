@@ -133,9 +133,12 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   REPORTING_DOMAIN?: string;
   DNS_RESOLVER_PRIMARY?: string;
   DNS_RESOLVER_SECONDARY?: string;
+  DNS_RESOLVER_FETCH?: typeof fetch;
+  ALLOW_INSECURE_LOCAL_RESOLVER?: string;
   REPORT_AUTH_DNS?: ReportAuthorizationDnsService;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
   ARCHIVE?: ArchiveBucket;
+  HOSTED_ASSETS?: R2Bucket;
   CACHE?: UsageCache;
   REFERENCE_DATA?: VersionedR2Bucket;
   INGEST_QUEUE?: { send(message: IngestMessage): Promise<unknown> };
@@ -149,6 +152,7 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   APPLICATION_BASE_URL?: string;
   RAW_ARCHIVE_RETENTION_DAYS?: string;
   AUTHENTICATED_API_RATE_LIMITER?: AuthenticatedApiRateLimiterNamespace;
+  PENDING_CHANGES_WORKFLOW?: Workflow;
 }
 
 export interface AppScheduledDependencies {
@@ -183,6 +187,11 @@ export async function handleAppRequest(
   env: AppEnvironment,
   verification: AccessVerificationOptions = {},
 ): Promise<Response> {
+  // These prerequisite bindings stay inert until their feature composition is
+  // integrated. Reading them here keeps the tracked binding contract honest
+  // without exposing a partial route or workflow.
+  void env.HOSTED_ASSETS;
+  void env.PENDING_CHANGES_WORKFLOW;
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
 
@@ -243,7 +252,12 @@ export async function handleAppRequest(
     const resolverEndpoints =
       primaryEndpoint === undefined || secondaryEndpoint === undefined
         ? null
-        : { primaryEndpoint, secondaryEndpoint };
+        : {
+            primaryEndpoint,
+            secondaryEndpoint,
+            allowInsecureLoopback: env.ALLOW_INSECURE_LOCAL_RESOLVER === "true",
+            ...(env.DNS_RESOLVER_FETCH === undefined ? {} : { fetch: env.DNS_RESOLVER_FETCH }),
+          };
     const response = await routeApiV1Request(request, {
       accessEnvironment,
       accessVerification: verification,

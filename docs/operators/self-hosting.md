@@ -51,8 +51,8 @@ handoff, but deliberately creates no DNS records or custom-hostname routes.
 For a fresh installation whose D1 and R2 storage must use the EU jurisdiction, add
 `--jurisdiction eu`. The flag is create-time only. It does not retrofit existing resources, cover
 KV or Worker compute, or make this release's existing `TenantCoordinator.getByName` Durable Object
-path EU-pinned. The full storage-layer boundary is documented under **Optional EU storage
-jurisdiction** below.
+path EU-pinned. The full storage-layer boundary is documented under **EU storage jurisdiction
+(storage layer only)** below.
 
 The bootstrap runs the repository gate before creating anything remote. It then discovers or
 creates one D1 database, two R2 buckets, one KV namespace and two Queues; writes their resolved IDs
