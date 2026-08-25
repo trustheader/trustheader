@@ -379,6 +379,7 @@
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
         "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
+        "PUBLIC_HOSTED_ASSET_ORIGIN": "https://mta-sts.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
         "MAX_RAW_REPORT_BYTES": "26214400",
@@ -533,6 +534,20 @@
           }
         }
       ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "CHAT_THREAD_STATE",
+            "class_name": "ChatThreadState"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["ChatThreadState"]
+        }
+      ],
       "secrets": {
         "required": ["OTLP_EXPORT_AUTHORIZATION"]
       },
@@ -540,6 +555,7 @@
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
+        "PUBLIC_HOSTED_ASSET_ORIGIN": "https://mta-sts.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
         "MAX_RAW_REPORT_BYTES": "26214400"

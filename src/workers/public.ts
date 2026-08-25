@@ -1,3 +1,4 @@
+import { DurableObject } from "cloudflare:workers";
 import {
   createTlsrptHttpHandler,
   TLSRPT_HTTPS_PATH,
@@ -18,6 +19,11 @@ const logger = createLogger("public");
 interface PublicEnvironment extends TlsrptHttpEnvironment, OtlpExportEnvironment {
   readonly DB?: MtaStsPolicyReadDatabase;
   readonly HOSTED_ASSETS?: R2Bucket;
+  readonly CHAT_THREAD_STATE?: DurableObjectNamespace;
+  readonly PUBLIC_HOSTED_ASSET_ORIGIN?: string;
+  readonly SLACK_SIGNING_SECRET?: string;
+  readonly TEAMS_APP_ID?: string;
+  readonly TEAMS_JWT_AUDIENCE?: string;
   readonly MAX_RAW_REPORT_BYTES: string;
   readonly TLSRPT_RATE_LIMITER: RateLimit;
 }
@@ -29,6 +35,11 @@ export async function handlePublicRequest(
   // The bucket is provisioned before the hosted-asset route is integrated; it
   // remains deliberately inert rather than serving an incomplete feature.
   void env?.HOSTED_ASSETS;
+  void env?.CHAT_THREAD_STATE;
+  void env?.PUBLIC_HOSTED_ASSET_ORIGIN;
+  void env?.SLACK_SIGNING_SECRET;
+  void env?.TEAMS_APP_ID;
+  void env?.TEAMS_JWT_AUDIENCE;
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
 
@@ -77,6 +88,12 @@ export async function handlePublicRequest(
     headers: { "x-correlation-id": context.correlationId },
   });
 }
+
+/**
+ * Deploy-safe placeholder for the chat callback state binding. The callback
+ * integration replaces this inert export with the durable per-thread model.
+ */
+export class ChatThreadState extends DurableObject<Cloudflare.PublicEnv> {}
 
 export default {
   fetch(request, env, context): Promise<Response> {
