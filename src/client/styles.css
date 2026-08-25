@@ -434,11 +434,11 @@ legend {
     align-items: start;
     flex-direction: column;
   }
-  .header-actions,
-  .theme-picker {
+  .app-header .header-actions,
+  .app-header .theme-picker {
     width: 100%;
   }
-  .theme-picker select {
+  .app-header .theme-picker select {
     flex: 1;
   }
   .boundary-list div {
