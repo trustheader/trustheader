@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.1.1](https://github.com/m7kni/dmarc-reporties/compare/v0.1.0...v0.1.1) (2026-08-25)
+
+
+### Bug Fixes
+
+* allow stakeholder HTML downloads ([3732081](https://github.com/m7kni/dmarc-reporties/commit/3732081cd8ddf985b86790f5aa24ee5df20be525))
+* harden bounded processing paths ([fa06e65](https://github.com/m7kni/dmarc-reporties/commit/fa06e658cb033f1fc9fb24ace0a8bee87f99a702))
+* keep wave prerequisites fail closed ([abbba33](https://github.com/m7kni/dmarc-reporties/commit/abbba33c9d8da162903e8cc2d3b92f4d7118f1d8))
+
+
+### Documentation
+
+* **backlog:** finalize MSS-0268 and MSS-0283, record morning unblocks ([8eecce1](https://github.com/m7kni/dmarc-reporties/commit/8eecce1014a78f3bc4de4cb32818f8b8e61ff3df))
+* describe six Worker topology ([42b9be9](https://github.com/m7kni/dmarc-reporties/commit/42b9be9e557f26e90bf85e5d37f555c59f825449))
+* reconcile operator guidance and decision boundaries ([4dd6c38](https://github.com/m7kni/dmarc-reporties/commit/4dd6c3863bc0feb775fd200116ff1d1ab30e2edc))
+
+
+### Build & CI
+
+* exclude the release-please manifest from biome formatting ([93fdacc](https://github.com/m7kni/dmarc-reporties/commit/93fdacc32dc030b1be3f36eb1879e836d264b635))
+* **MSS-0283:** drop the gh CLI dependency from the release inventory step ([218bc91](https://github.com/m7kni/dmarc-reporties/commit/218bc910801b16162eadb7bb7c96ff33a3200002))
+
+
+### Miscellaneous
+
+* finalize proven wave 25 tasks ([3681769](https://github.com/m7kni/dmarc-reporties/commit/36817699942e844fdf4f270a43d87335278f118d))
+* finalize readiness gate repair ([10bb881](https://github.com/m7kni/dmarc-reporties/commit/10bb8812503f7205a06708c6a8448932749327d8))
+* finalize wave 25 evidence ledger ([95fe5dc](https://github.com/m7kni/dmarc-reporties/commit/95fe5dc49705b37904b23c60e6f1f7d59aacc567))
+* **MSS-0289:** bind hosted asset storage ([0241487](https://github.com/m7kni/dmarc-reporties/commit/02414877256bb03fe85b268652cc684d5cc9380a))
+* **MSS-0316:** bind pending change workflow ([5c0b06c](https://github.com/m7kni/dmarc-reporties/commit/5c0b06c3bbf03c39c94a5e62294a271568a3d613))
+
 ## 0.1.0 (2026-08-25)
 
 
