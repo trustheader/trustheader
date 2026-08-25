@@ -1,10 +1,123 @@
+import type { PendingChangeService } from "../../features/pending-changes";
+import { authenticateAccessRequest } from "../../security/access";
+import { identityKeyFromAccessPayload } from "../../security/roles";
+import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
-export const routes: readonly ApiRouteDescriptor[] = [];
+const collectionPath = "/api/v1/pending-changes";
+const actionPattern = /^\/api\/v1\/pending-changes\/([^/]+)\/(approve|decline)$/u;
+const allowedQueryKeys = new Set(["policyDomain"]);
+
+export const routes: readonly ApiRouteDescriptor[] = [
+  { method: "GET", path: collectionPath },
+  { method: "POST", path: `${collectionPath}/detect` },
+  { method: "POST", path: `${collectionPath}/:changeId/approve` },
+  { method: "POST", path: `${collectionPath}/:changeId/decline` },
+];
 
 export async function handle(
-  _request: Request,
-  _context: ApiHandlerDependencies,
+  request: Request,
+  context: ApiHandlerDependencies,
 ): Promise<Response | null> {
-  return null;
+  const url = new URL(request.url);
+  const action = actionPattern.exec(url.pathname);
+  const isDetect = url.pathname === `${collectionPath}/detect`;
+  if (url.pathname !== collectionPath && action === null && !isDetect) return null;
+  let identity;
+  try {
+    identity = await authenticateAccessRequest(
+      request,
+      context.accessEnvironment,
+      context.accessVerification,
+    );
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
+  const actor = identityKeyFromAccessPayload(identity);
+  if (actor === null) return apiError(403, "access-denied", "Access denied");
+  const service = (
+    context as ApiHandlerDependencies & { readonly pendingChanges?: PendingChangeService }
+  ).pendingChanges;
+  if (service === undefined)
+    return apiError(500, "configuration-error", "Internal configuration error");
+  try {
+    if (url.pathname === collectionPath) {
+      if (request.method !== "GET" || hasRequestBody(request) || unknownQuery(url))
+        return invalidRequest();
+      const policyDomain = optionalDomain(url.searchParams.getAll("policyDomain"));
+      if (policyDomain === undefined) return invalidRequest();
+      return apiSuccess({ changes: await service.list(context.tenantId, policyDomain) });
+    }
+    if (
+      request.method !== "POST" ||
+      unknownQuery(url) ||
+      !jsonContentType(request.headers.get("content-type"))
+    )
+      return invalidRequest();
+    if (isDetect) {
+      const input = await domainBody(request);
+      if (input === null) return invalidRequest();
+      return apiSuccess(
+        { changes: await service.detect(context.tenantId, input.policyDomain, actor) },
+        201,
+      );
+    }
+    if (hasRequestBody(request)) return invalidRequest();
+    const changeId = decodeChangeId(action?.[1]);
+    if (changeId === null) return invalidRequest();
+    const change =
+      action?.[2] === "approve"
+        ? await service.approve(context.tenantId, changeId, actor)
+        : await service.decline(context.tenantId, changeId, actor);
+    return change === null
+      ? apiError(404, "resource-not-found", "Pending change not found")
+      : apiSuccess({ change });
+  } catch {
+    return apiError(500, "internal-error", "Internal server error");
+  }
+}
+
+function unknownQuery(url: URL): boolean {
+  return [...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key));
+}
+function invalidRequest(): Response {
+  return apiError(400, "invalid-request", "Invalid request");
+}
+function jsonContentType(value: string | null): boolean {
+  return value?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
+}
+function optionalDomain(values: readonly string[]): string | null | undefined {
+  if (values.length === 0) return null;
+  return values.length === 1 ? domain(values[0] ?? "") : undefined;
+}
+function domain(value: string): string | null {
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
+  const labels = normalized.split(".");
+  return normalized.length <= 253 &&
+    labels.length > 1 &&
+    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+    ? normalized
+    : null;
+}
+async function domainBody(request: Request): Promise<{ readonly policyDomain: string } | null> {
+  try {
+    const value: unknown = await request.json();
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+    const item = value as Record<string, unknown>;
+    const policyDomain =
+      Object.keys(item).length === 1 && typeof item.policyDomain === "string"
+        ? domain(item.policyDomain)
+        : null;
+    return policyDomain === null ? null : { policyDomain };
+  } catch {
+    return null;
+  }
+}
+function decodeChangeId(value: string | undefined): string | null {
+  try {
+    const decoded = decodeURIComponent(value ?? "");
+    return /^[0-9A-HJKMNP-TV-Z]{26}$/u.test(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
 }

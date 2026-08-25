@@ -1,7 +1,7 @@
 import { createD1IngestAddressDirectory } from "../addressing";
-import { smtpRecipientBudgetKey, type SmtpAdmissionLimiter } from "../smtp-admission";
+import { type SmtpAdmissionLimiter, smtpRecipientBudgetKey } from "../smtp-admission";
+import { type InboundRecipientIdentity, parseInboundRecipient } from "./addressing";
 import { admitInboundCopy } from "./admission";
-import { parseInboundRecipient, type InboundRecipientIdentity } from "./addressing";
 import { classifyInboundCopy } from "./classify";
 import { extractInboundHeaders } from "./headers";
 import { INBOUND_COPY_KIND, type InboundCopyMessage } from "./types";

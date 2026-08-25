@@ -58,6 +58,37 @@ describe("inbound edge integration", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("cancels and rejects when the admission backend is unavailable", async () => {
+    const input = stream("From: sender@source.invalid\r\n\r\nSECRET");
+    const rejected: string[] = [];
+    const send = vi.fn();
+    await handleInboundCopyAtEdge({
+      message: {
+        to: `inbound-${token}@reports.invalid`,
+        raw: input.raw,
+        rawSize: 64,
+        setReject: (reason) => rejected.push(reason),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()]),
+        INGEST_QUEUE: { send },
+        INGEST_RATE_LIMITER: {
+          limit: async () => {
+            throw new Error("quota backend unavailable");
+          },
+        },
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+    });
+
+    expect(input.cancel).toHaveBeenCalledOnce();
+    expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(rejected).toEqual(["inbound admission rejected: policy-unavailable"]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("cancels at the header boundary and queues metadata only", async () => {
     const input = stream([
       "From: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nAuthentication-Results: receiver.invalid; spf=pass\r\n\r\n",
