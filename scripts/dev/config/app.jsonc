@@ -37,6 +37,20 @@
       }
     ]
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "AUTHENTICATED_API_RATE_LIMITER",
+        "class_name": "AuthenticatedApiRateLimiter"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["AuthenticatedApiRateLimiter"]
+    }
+  ],
   "vars": {
     "ACCESS_TEAM_DOMAIN": "https://local.cloudflareaccess.com",
     "ACCESS_POLICY_AUD": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -44,7 +58,8 @@
     "LOCAL_ACCESS_ASSERTION": "synthetic-local-assertion",
     "REPORTING_DOMAIN": "reports.example.invalid",
     "DETAIL_RETENTION_DAYS": "730",
-    "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
-    "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query"
+    "ALLOW_INSECURE_LOCAL_RESOLVER": "true",
+    "DNS_RESOLVER_PRIMARY": "http://localhost:8791/dns-query",
+    "DNS_RESOLVER_SECONDARY": "http://localhost:8791/dns-query"
   }
 }

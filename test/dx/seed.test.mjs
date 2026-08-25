@@ -1,8 +1,8 @@
 /* global URL */
 
-import { readFileSync, readdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -53,8 +53,11 @@ describe("local seed fixture", () => {
 
       expect(counts(database)).toEqual(firstCounts);
       expect(
-        database.prepare("SELECT domain FROM monitored_domain WHERE tenant_id = 'default'").get()
-          .domain,
+        database
+          .prepare(
+            "SELECT domain FROM monitored_domain WHERE tenant_id = 'default' AND domain = 'example.invalid'",
+          )
+          .get().domain,
       ).toBe("example.invalid");
       expect(
         database

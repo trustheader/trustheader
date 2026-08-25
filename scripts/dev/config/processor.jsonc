@@ -1,7 +1,7 @@
 {
   "$schema": "../../../node_modules/wrangler/config-schema.json",
   "name": "dmarc-reporties-processor-local",
-  "main": "../../../src/workers/processor.ts",
+  "main": "../local-processor.ts",
   "compatibility_date": "2026-08-17",
   "workers_dev": false,
   "d1_databases": [

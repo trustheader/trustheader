@@ -1,5 +1,15 @@
 import { AccessTokenInvalidError, type AccessTokenVerifier } from "../../src/security/access";
-import { handleAppRequest } from "../../src/workers/app";
+import { AuthenticatedApiRateLimiter, handleAppRequest } from "../../src/workers/app";
+import { localSeedResolverResponse } from "./local-seed-resolver";
+
+const platformFetch = globalThis.fetch.bind(globalThis);
+
+const localSeedResolverFetch: typeof fetch = (input, init) => {
+  const response = localSeedResolverResponse(input);
+  return response === null ? platformFetch(input, init) : Promise.resolve(response);
+};
+
+export { AuthenticatedApiRateLimiter };
 
 type LocalAppEnvironment = Parameters<typeof handleAppRequest>[1] & {
   LOCAL_ACCESS_ASSERTION: string;
@@ -17,6 +27,7 @@ export function createLocalAccessTokenVerifier(
     }
     return Promise.resolve({
       aud: config.audience,
+      common_name: "local-seeded-admin",
       iss: config.issuer,
       exp: Math.floor(Date.now() / 1_000) + 300,
       type: "service_token",
@@ -26,8 +37,12 @@ export function createLocalAccessTokenVerifier(
 
 export default {
   fetch(request, env) {
-    return handleAppRequest(request, env, {
-      verifyToken: createLocalAccessTokenVerifier(env.LOCAL_ACCESS_ASSERTION),
-    });
+    return handleAppRequest(
+      request,
+      { ...env, DNS_RESOLVER_FETCH: localSeedResolverFetch },
+      {
+        verifyToken: createLocalAccessTokenVerifier(env.LOCAL_ACCESS_ASSERTION),
+      },
+    );
   },
 } satisfies ExportedHandler<LocalAppEnvironment>;

@@ -1,13 +1,16 @@
 /* global URL, console, process */
 
-import { mkdir } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const configPath = path.join(repositoryRoot, "scripts", "dev", "config", "processor.jsonc");
-const stateDirectory = path.join(repositoryRoot, ".wrangler", "dx-state");
+const stateDirectory = path.resolve(
+  repositoryRoot,
+  process.env.DX_STATE_DIRECTORY ?? path.join(".wrangler", "dx-state"),
+);
 const seedPath = path.join(repositoryRoot, "test", "fixtures", "dx", "seed.sql");
 const wranglerExecutable = path.join(
   repositoryRoot,
