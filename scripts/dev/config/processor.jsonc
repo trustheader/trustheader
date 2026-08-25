@@ -21,6 +21,12 @@
       "bucket_name": "dmarc-reporties-reference-data-local"
     }
   ],
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_destination_addresses": ["alerts@example.invalid"]
+    }
+  ],
   "triggers": {
     "crons": ["17 3 * * *"]
   },
@@ -45,8 +51,27 @@
       }
     ]
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TENANT_COORDINATOR",
+        "class_name": "TenantCoordinator"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TenantCoordinator"]
+    }
+  ],
   "vars": {
     "DEFAULT_TENANT_ID": "default",
+    "REPORTING_DOMAIN": "reports.example.invalid",
+    "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
+    "APPLICATION_BASE_URL": "https://app.example.invalid",
+    "ASSESSMENT_SCHEDULE": "daily",
+    "ALERT_CHANNEL_APPROVED_HOSTS": "[]",
     "DETAIL_RETENTION_DAYS": "730",
     "MAX_RAW_REPORT_BYTES": "26214400",
     "MAX_DECOMPRESSED_BYTES": "26214400",
