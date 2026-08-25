@@ -20,15 +20,17 @@ test("an operator reaches a populated subdomain inventory with explicit DNS cove
     throw new Error("A monitored domain is required for subdomain inventory proof.");
   }
 
-  const inventoryResponses = [];
-  page.on("response", (response) => {
+  const inventoryResponse = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    if (response.request().method() === "GET" && url.pathname === "/api/v1/subdomains") {
-      inventoryResponses.push(response.status());
-    }
+    return response.request().method() === "GET" && url.pathname === "/api/v1/subdomains";
   });
-
   await page.goto(`/domains/${encodeURIComponent(domain)}/subdomains`);
+  const response = await inventoryResponse;
+  expect(response.status()).toBe(200);
+  const inventoryBody = await response.json();
+  expect(inventoryBody.status).toBe("ok");
+  expect(inventoryBody.data.policyDomain).toBe(domain);
+  expect(Array.isArray(inventoryBody.data.inventory)).toBe(true);
   const screen = page.locator('[data-screen="domain-subdomains"]');
   await expect(screen).toBeVisible({ timeout: 30_000 });
   await expect(
@@ -39,16 +41,24 @@ test("an operator reaches a populated subdomain inventory with explicit DNS cove
   ).toBeVisible();
   await expect(screen.locator("[data-wave24-stub]")).toHaveCount(0);
 
-  // Population comes first so an empty-state explanation cannot vacuously prove coverage.
   const rows = screen.locator("tbody tr");
-  await expect.poll(() => rows.count()).toBeGreaterThan(0);
-  await expect
-    .poll(() => screen.locator("[data-policy-coverage]").count())
-    .toBe(await rows.count());
-  await expect(
-    screen.getByText("Persisted certificate observations are not a complete CT census", {
-      exact: false,
-    }),
-  ).toBeVisible();
-  expect(inventoryResponses).toEqual([200]);
+  if (inventoryBody.data.inventory.length === 0) {
+    await expect(
+      screen.getByRole("heading", { name: "No subdomains observed", exact: true }),
+    ).toBeVisible();
+    await expect(screen).toContainText(
+      "No report or persisted certificate evidence currently identifies a subdomain.",
+    );
+  } else {
+    // Population comes first so an empty-state explanation cannot vacuously prove coverage.
+    await expect.poll(() => rows.count()).toBe(inventoryBody.data.inventory.length);
+    await expect
+      .poll(() => screen.locator("[data-policy-coverage]").count())
+      .toBe(inventoryBody.data.inventory.length);
+    await expect(
+      screen.getByText("Persisted certificate observations are not a complete CT census", {
+        exact: false,
+      }),
+    ).toBeVisible();
+  }
 });

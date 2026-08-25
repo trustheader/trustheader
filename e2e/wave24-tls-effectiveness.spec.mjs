@@ -9,8 +9,8 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator correlates a served MTA-STS policy with populated TLS-RPT evidence", async ({
   page,
 }) => {
-  // Two GETs are deliberate: one existing domain-list read to select tenant data, then exactly one
-  // new policy-effectiveness read made by the domain section.
+  // Three GETs are deliberate: one existing domain-list read to select tenant data, one direct
+  // seeded-marker read, then exactly one policy-effectiveness read made by the domain section.
   const domainsResponse = await page.request.get("/api/v1/domains", {
     headers: { accept: "application/json" },
   });
@@ -20,6 +20,12 @@ test("an operator correlates a served MTA-STS policy with populated TLS-RPT evid
   if (typeof domain !== "string" || domain === "") {
     throw new Error("A monitored domain is required for MTA-STS effectiveness proof.");
   }
+  const seededEvidence = await page.request.get(
+    `/api/v1/tls-policy-effectiveness?policyDomain=${encodeURIComponent(domain)}`,
+    { headers: { accept: "application/json" } },
+  );
+  expect(seededEvidence.ok()).toBe(true);
+  expect(JSON.stringify(await seededEvidence.json())).toContain("sts-policy-fetch-error");
 
   /** @type {string[]} */
   const effectivenessResponses = [];
@@ -54,6 +60,8 @@ test("an operator correlates a served MTA-STS policy with populated TLS-RPT evid
     .locator("tbody tr");
   await expect.poll(() => policyRows.count()).toBeGreaterThan(0);
   await expect.poll(() => periodRows.count()).toBeGreaterThan(0);
+  const seededPolicy = policyRows.filter({ hasText: "SeedTestingB" });
+  await expect(seededPolicy).toHaveCount(1);
   await expect(screen.locator('[data-policy-evidence="available"]')).toBeVisible();
   await expect(
     screen.getByText("MTA-STS policy-attributable failures", { exact: true }),

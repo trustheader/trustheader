@@ -26,7 +26,11 @@ test("an operator reaches dependency state with honest scheduled-check provenanc
   await expect(
     screen.getByRole("heading", { name: `Dependencies for ${policyDomain}` }),
   ).toBeVisible();
-  await expect(screen).toContainText(/Last checked|No dependencies observed/u);
+  const populated = screen.locator('[data-dependency-populated="true"]');
+  await expect(populated).toBeVisible();
+  await expect(populated).toContainText("SEED-DEPENDENCY-HARD-FAILURE");
+  await expect(populated).toContainText("Failure needs action");
+  await expect(populated).toContainText("Last checked");
 
   // This section adds exactly one request: its tenant-scoped stored dependency-state read.
   await expect

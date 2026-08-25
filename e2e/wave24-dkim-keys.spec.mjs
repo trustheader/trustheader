@@ -17,7 +17,14 @@ test("an operator reaches stored DKIM key history for a monitored domain", async
     }
   });
 
+  const historyResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === "GET" && url.pathname === "/api/v1/dkim-keys";
+  });
   await page.goto(`/domains/${encodeURIComponent(policyDomain)}/dkim-keys`);
+  const historyBody = await (await historyResponse).json();
+  expect(historyBody.status).toBe("ok");
+  expect(Array.isArray(historyBody.data.keys)).toBe(true);
 
   const screen = page.locator('[data-screen="domain-dkim-keys"]');
   await expect(screen).toBeVisible({ timeout: 30_000 });
@@ -27,6 +34,18 @@ test("an operator reaches stored DKIM key history for a monitored domain", async
   await expect(
     screen.getByRole("heading", { name: "Rotate without a delivery gap" }),
   ).toBeVisible();
+
+  if (historyBody.data.keys.length === 0) {
+    await expect(
+      screen.getByRole("heading", { name: "No DKIM key observations yet", exact: true }),
+    ).toBeVisible();
+  } else {
+    const cards = screen.locator(".domain-dkim-key-card");
+    await expect.poll(() => cards.count()).toBe(historyBody.data.keys.length);
+    for (const key of historyBody.data.keys) {
+      await expect(cards.getByText(key.selector, { exact: true })).toBeVisible();
+    }
+  }
 
   // This section adds exactly one request: its tenant-scoped snapshot-history read.
   await expect

@@ -10,25 +10,32 @@ test("an operator sees evidence-derived per-domain readiness with linked blocker
   page,
 }) => {
   const apiRequests = [];
-  let rolloutPayload = null;
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (url.pathname.startsWith("/api/")) {
       apiRequests.push(`${request.method()} ${url.pathname}${url.search}`);
     }
   });
-  page.on("response", async (response) => {
-    const url = new URL(response.url());
-    if (response.request().method() !== "GET" || url.pathname !== "/api/v1/rollout") return;
-    rolloutPayload = await response.json();
-  });
+  const rolloutResponse = page.waitForResponse(
+    (response) => {
+      const url = new URL(response.url());
+      return response.request().method() === "GET" && url.pathname === "/api/v1/rollout";
+    },
+    { timeout: 30_000 },
+  );
 
   await page.goto("/not-found");
   await page.getByRole("link", { name: "Rollout & enforcement", exact: true }).click();
   await expect(page).toHaveURL(/\/rollout$/u);
   await expect(page.locator('[data-screen="rollout"]')).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => apiRequests).toEqual(["GET /api/v1/rollout"]);
-  await expect.poll(() => rolloutPayload).not.toBeNull();
+  const response = await rolloutResponse.catch(() => {
+    throw new Error(
+      "Rollout readiness proof did not receive its bounded GET /api/v1/rollout response.",
+    );
+  });
+  expect(response.ok(), "Rollout readiness response was not successful.").toBe(true);
+  const rolloutPayload = await response.json();
 
   const assessments = rolloutPayload?.data?.assessments;
   expect(Array.isArray(assessments)).toBe(true);

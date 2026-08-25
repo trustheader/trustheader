@@ -34,9 +34,11 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
   await expect(reportTriage).toBeVisible({ timeout: 30_000 });
 
   // Population first: generic SPF guidance or an empty explanation cannot satisfy this workflow.
-  const reportExplanations = reportTriage.locator('[data-forwarded-mail-explanation=""]');
-  await expect.poll(() => reportExplanations.count()).toBeGreaterThan(0);
-  const selected = reportExplanations.first();
+  const forwardedArticle = reportTriage.locator(
+    'article[data-forwarded-mail-source]:has([data-forwarded-mail-kind="benign-forwarding"])',
+  );
+  await expect(forwardedArticle).toHaveCount(1);
+  const selected = forwardedArticle.locator('[data-forwarded-mail-explanation=""]');
   await expect(
     selected.getByRole("heading", { name: "Why SPF fails after forwarding" }),
   ).toBeVisible();
@@ -45,8 +47,7 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
   ).toBeVisible();
   await expect(selected.getByRole("heading", { name: "What to do" })).toBeVisible();
 
-  const sourceArticle = selected.locator("..");
-  const sourceLink = sourceArticle.getByRole("link", { name: /.+/u }).first();
+  const sourceLink = forwardedArticle.getByRole("link", { name: /.+/u }).first();
   const sourceHref = await sourceLink.getAttribute("href");
   expect(sourceHref).toMatch(/^\/sources\/[^/]+$/u);
   await sourceLink.click();
@@ -63,9 +64,9 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
     sourceExplanation.getByText("How the three cases differ", { exact: true }),
   ).toBeVisible();
 
-  // Eight authenticated GETs: domain selection; report surface, report index, entity evidence and
-  // its domain selector; then source detail, source observations and entity evidence in drilldown.
-  await expect.poll(() => requests.length).toBe(8);
+  // Seven authenticated GETs: domain selection; report surface, report index, entity evidence and
+  // its domain selector; then source detail and the drilldown's source-entity evidence.
+  await expect.poll(() => requests.length).toBe(7);
   expect([...requests].sort()).toEqual(
     [
       "/api/v1/domains",
@@ -75,7 +76,6 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
       "/api/v1/source-entities",
       "/api/v1/source-entities",
       sourceHref.replace("/sources/", "/api/v1/sources/"),
-      `${sourceHref.replace("/sources/", "/api/v1/sources/")}/observations?limit=50`,
     ].sort(),
   );
 });

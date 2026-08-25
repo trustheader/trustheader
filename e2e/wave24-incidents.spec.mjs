@@ -27,9 +27,17 @@ test("an operator reviews a populated spoof incident and its unsent evidence art
   await expect(rows.first(), "deployed tenant has no populated spoof incident").toBeVisible({
     timeout: 30_000,
   });
-  await rows.first().getByRole("button", { name: "Review incident", exact: true }).click();
+  const seededIncident = rows.filter({ hasText: "192.0.2.56" });
+  await expect(seededIncident).toHaveCount(1);
+  await expect(seededIncident).toContainText("investigating");
+  await seededIncident.getByRole("button", { name: "Review incident", exact: true }).click();
   const detail = screen.locator("[data-incident-detail]");
   await expect(detail).toBeVisible();
+  await expect(
+    detail.getByRole("heading", { name: "Incident seed-spoof-burst", exact: true }),
+  ).toBeVisible();
+  await expect(detail.getByRole("heading", { name: "Timeline", exact: true })).toBeVisible();
+  await expect(detail).toContainText("SEED-SPOOF-BURST clustered evidence.");
   await expect(detail.getByText(/Verdict quality:/u)).toBeVisible();
   await expect(detail.getByText(/Report provenance:/u)).toBeVisible();
   await expect(detail.getByText(/Review only\./u)).toBeVisible();

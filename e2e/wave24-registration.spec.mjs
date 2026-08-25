@@ -23,6 +23,16 @@ test("an operator sees the registration portfolio and its no-observed-mail signa
   await expect.poll(() => requests).toEqual(["/api/v1/registration"]);
   const portfolio = screen.getByRole("list", { name: "Registration portfolio", exact: true });
   await expect(portfolio.getByRole("listitem").first()).toBeVisible();
-  await expect(screen.getByText("No observed mail volume.", { exact: true })).toBeVisible();
+  const nonSendingDomain = portfolio
+    .getByRole("listitem")
+    .filter({ hasText: "archive.example.invalid" });
+  await expect(nonSendingDomain).toHaveCount(1);
+  await expect(
+    nonSendingDomain.getByText("No observed mail volume.", { exact: true }),
+  ).toBeVisible();
+  await expect(nonSendingDomain).toContainText("2031-01-01");
+  await expect(nonSendingDomain).toContainText("clientTransferProhibited");
+  await expect(nonSendingDomain).toContainText("ns1.example.invalid");
+  await expect(nonSendingDomain).toContainText("No DS observed");
   await expect(screen.locator("[data-wave24-stub]")).toHaveCount(0);
 });

@@ -77,15 +77,14 @@ test("a failing attributed source gives the operator platform-specific remediati
     remediation.getByText("Official sources, verified 25 Aug 2026", { exact: true }),
   ).toBeVisible();
 
-  // Four authenticated GETs: the population query, source detail, retained observations, and the
-  // drilldown's source-entity evidence. The workflow performs no mutation.
-  await expect.poll(() => requests.length).toBe(4);
+  // Three authenticated GETs: the population query, source detail, and the drilldown's second
+  // source-entity read. The workflow performs no mutation.
+  await expect.poll(() => requests.length).toBe(3);
   expect([...requests].sort()).toEqual(
     [
       "/api/v1/source-entities",
       "/api/v1/source-entities",
       sourceHref.replace("/sources/", "/api/v1/sources/"),
-      `${sourceHref.replace("/sources/", "/api/v1/sources/")}/observations?limit=50`,
     ].sort(),
   );
 });
