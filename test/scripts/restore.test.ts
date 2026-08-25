@@ -48,7 +48,14 @@ case "$*" in
   *"SELECT type, name, tbl_name, sql"*) printf '%s\\n' '[{"results":[{"type":"table","name":"restored","tbl_name":"restored","sql":"CREATE TABLE restored (value TEXT)"}]}]' ;;
   *"row_count FROM \\"restored\\""*) printf '[{"results":[{"row_count":%s}]}]\\n' "\${RESTORE_TEST_ROW_COUNT:-1}" ;;
   *"sqlite_schema"*) printf '[{"results":[{"object_count":%s}]}]\\n' "\${RESTORE_TEST_OBJECT_COUNT:-0}" ;;
-  *"integrity_check"*) printf '%s\\n' '[{"results":[{"integrity_check":"ok"}]}]' ;;
+  *"quick_check"*) printf '[{"results":[{"quick_check":"%s"}]}]\\n' "\${RESTORE_TEST_QUICK_CHECK:-ok}" ;;
+  *"foreign_key_check"*)
+    if [ -n "\${RESTORE_TEST_FOREIGN_KEY_RESULT:-}" ]; then
+      printf '%s\\n' "$RESTORE_TEST_FOREIGN_KEY_RESULT"
+    else
+      printf '%s\\n' '[{"results":[]}]'
+    fi
+    ;;
   *"kv key list"*) printf '%s' "\${RESTORE_TEST_KV_LISTING:-[]}" ;;
   *"kv bulk get"*)
     if [ "\${RESTORE_TEST_KV_STALE_ONCE:-false}" = true ] && [ ! -f "$RESTORE_TEST_LOG.stale" ]; then
@@ -177,6 +184,7 @@ describe("restore orchestrator", () => {
       "wrangler d1 execute",
       "wrangler d1 execute",
       "wrangler d1 execute",
+      "wrangler d1 execute",
     ]);
 
     const second = run(harness, ["--apply", "--confirm", confirmation]);
@@ -224,6 +232,54 @@ describe("restore orchestrator", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("D1 restored row count did not match");
     expect(() => readFileSync(join(harness.directory, "state", "d1-complete"), "utf8")).toThrow();
+  });
+
+  it("does not checkpoint D1 when restored rows violate a foreign key", () => {
+    const harness = makeHarness();
+    const confirmation =
+      "d1=scratch-db;r2=scratch:archive;kv=skip;do=rebuild;fence=isolated-target";
+
+    const result = run(
+      {
+        ...harness,
+        env: {
+          ...harness.env,
+          RESTORE_TEST_FOREIGN_KEY_RESULT:
+            '[{"results":[{"table":"child","rowid":1,"parent":"parent","fkid":0}]}]',
+        },
+      },
+      ["--apply", "--confirm", confirmation],
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("D1 foreign key check failed");
+    expect(() => readFileSync(join(harness.directory, "state", "d1-complete"), "utf8")).toThrow();
+  });
+
+  it("resumes verification without replaying a completed D1 import", () => {
+    const harness = makeHarness();
+    const confirmation =
+      "d1=scratch-db;r2=scratch:archive;kv=skip;do=rebuild;fence=isolated-target";
+
+    const first = run(
+      {
+        ...harness,
+        env: { ...harness.env, RESTORE_TEST_QUICK_CHECK: "not-ok" },
+      },
+      ["--apply", "--confirm", confirmation],
+    );
+
+    expect(first.status).toBe(1);
+    expect(first.stderr).toContain("D1 quick check failed");
+    expect(readFileSync(join(harness.directory, "state", "d1-import-complete"), "utf8")).toBe(
+      "complete\n",
+    );
+
+    const second = run(harness, ["--apply", "--confirm", confirmation]);
+
+    expect(second.status, second.stderr).toBe(0);
+    expect(second.stdout).toContain("D1: import already complete; resuming verification");
+    expect(readFileSync(harness.log, "utf8").match(/--file/g)).toHaveLength(1);
   });
 
   it("rejects a non-empty R2 target before copying any object", () => {

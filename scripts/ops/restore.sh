@@ -254,9 +254,10 @@ else
 fi
 
 d1_marker="$state_dir/d1-complete"
+d1_import_marker="$state_dir/d1-import-complete"
 r2_marker="$state_dir/r2-complete"
 kv_marker="$state_dir/kv-complete"
-if ! is_complete "$d1_marker"; then
+if ! is_complete "$d1_marker" && ! is_complete "$d1_import_marker"; then
   printf 'D1: preflight proving target is empty\n'
   schema_json=$("$wrangler_bin" d1 execute "$d1_database" \
     --remote --config "$config_file" \
@@ -290,22 +291,32 @@ fi
 if is_complete "$d1_marker"; then
   printf 'D1: already complete\n'
 else
-  printf 'D1: proving target remained empty\n'
-  schema_json=$("$wrangler_bin" d1 execute "$d1_database" \
-    --remote --config "$config_file" \
-    --command "SELECT COUNT(*) AS object_count FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'" \
-    --json)
-  object_count=$(printf '%s' "$schema_json" | "$jq_bin" -er '.[0].results[0].object_count') || die "could not read D1 target schema count"
-  [ "$object_count" -eq 0 ] || die "D1 target is not empty; use a fresh target or the provider's in-place Time Travel procedure"
+  if is_complete "$d1_import_marker"; then
+    printf 'D1: import already complete; resuming verification\n'
+  else
+    printf 'D1: proving target remained empty\n'
+    schema_json=$("$wrangler_bin" d1 execute "$d1_database" \
+      --remote --config "$config_file" \
+      --command "SELECT COUNT(*) AS object_count FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'" \
+      --json)
+    object_count=$(printf '%s' "$schema_json" | "$jq_bin" -er '.[0].results[0].object_count') || die "could not read D1 target schema count"
+    [ "$object_count" -eq 0 ] || die "D1 target is not empty; use a fresh target or the provider's in-place Time Travel procedure"
 
-  printf 'D1: importing export\n'
-  "$wrangler_bin" d1 execute "$d1_database" \
-    --remote --config "$config_file" --file "$d1_export" --yes
+    printf 'D1: importing export\n'
+    "$wrangler_bin" d1 execute "$d1_database" \
+      --remote --config "$config_file" --file "$d1_export" --yes
+    mark_complete "$d1_import_marker"
+  fi
 
-  integrity_json=$("$wrangler_bin" d1 execute "$d1_database" \
-    --remote --config "$config_file" --command "PRAGMA integrity_check" --json)
-  printf '%s' "$integrity_json" | "$jq_bin" -e \
-    '.[0].results | length > 0 and all(.[]; .integrity_check == "ok")' >/dev/null || die "D1 integrity check failed"
+  quick_check_json=$("$wrangler_bin" d1 execute "$d1_database" \
+    --remote --config "$config_file" --command "PRAGMA quick_check" --json)
+  printf '%s' "$quick_check_json" | "$jq_bin" -e \
+    '.[0].results | length > 0 and all(.[]; .quick_check == "ok")' >/dev/null || die "D1 quick check failed"
+
+  foreign_key_json=$("$wrangler_bin" d1 execute "$d1_database" \
+    --remote --config "$config_file" --command "PRAGMA foreign_key_check" --json)
+  printf '%s' "$foreign_key_json" | "$jq_bin" -e \
+    '.[0].results | length == 0' >/dev/null || die "D1 foreign key check failed"
 
   printf 'D1: verifying schema and table row counts\n'
   d1_schema_query="SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name"

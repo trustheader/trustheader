@@ -58,47 +58,87 @@ Use a maintenance window for a consistent checkpoint:
    deleting their resources.
 2. Let both ingest queues drain. Record queue depth and the checkpoint time in
    UTC. If they cannot drain, record the remaining count and accept it in the RPO.
-3. Export D1 while writers remain stopped:
+3. Export D1 while writers remain stopped. Use a lowercase-only UTC stamp in
+   scratch R2 bucket names; Wrangler rejects the uppercase `T` and `Z` emitted
+   by the usual basic ISO-8601 form.
+
+   Do not use one unmodified `wrangler d1 export` as the restore input for this
+   schema. The exporter currently writes tables lexically, so child rows can be
+   imported before their parents, and it writes triggers before data. D1 cannot
+   disable foreign-key enforcement, and its importer may end a deferred
+   transaction before the whole dump has arrived. A full lexical dump therefore
+   fails either on a missing parent table, a foreign key, or a trigger that is
+   valid only after the complete state exists.
+
+   Build `database.sql` in three phases: all table definitions; one data-only
+   export per populated table in parent-before-child foreign-key order; then all
+   indexes and triggers. The backup automation must derive that order from
+   `pragma_foreign_key_list`, reject cycles it cannot order, and retain each
+   per-table export as evidence. Never disable constraints to make the import
+   pass. The exercised Wave 26 procedure used Wrangler's `--no-data`,
+   `--no-schema` and repeatable `--table` options to produce that shape.
+
+   The following commands produce the schema and manifests. Run the
+   parent-before-child assembler after the per-table exports and before hashing
+   or verifying anything; it supplies the ordered `database.sql` described
+   above:
 
    ```sh
    backup_dir=/secure/path/to/backup-YYYYMMDDTHHMMSSZ
    mkdir -p "$backup_dir"
    npx wrangler d1 export <database-name> \
      --remote \
-     --output "$backup_dir/database.sql" \
+     --no-data \
+     --output "$backup_dir/database-schema.sql" \
      --config wrangler.jsonc \
      --env processor
+   # For each populated table, in the derived parent-before-child order:
+   npx wrangler d1 export <database-name> \
+     --remote --no-schema --table <validated-table-name> \
+     --output "$backup_dir/table-data/<ordinal>-<table>.sql" \
+     --config wrangler.jsonc --env processor
+   # Run the parent-before-child assembler here. It writes database.sql as:
+   # table definitions, ordered table-data/*.sql, then indexes and triggers.
+   test -s "$backup_dir/database.sql"
    shasum -a 256 "$backup_dir/database.sql" > "$backup_dir/database.sql.sha256"
 
+   backup_db="$backup_dir/backup-verification.sqlite"
+   test ! -e "$backup_db"
+   sqlite3 -bail "$backup_db" < "$backup_dir/database.sql"
+   test "$(sqlite3 "$backup_db" 'PRAGMA integrity_check')" = "ok"
+   test -z "$(sqlite3 "$backup_db" 'PRAGMA foreign_key_check')"
+
    d1_schema_query="SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name"
-   npx wrangler d1 execute <database-name> \
-     --remote --config wrangler.jsonc --env processor \
-     --command "$d1_schema_query" --json > "$backup_dir/d1-schema.json"
-   jq -r '.[0].results[] | select(.type == "table") | .name' \
+   sqlite3 -json "$backup_db" "$d1_schema_query" > "$backup_dir/d1-schema.json"
+   jq -r '.[] | select(.type == "table") | .name' \
      "$backup_dir/d1-schema.json" > "$backup_dir/d1-table-names"
    : > "$backup_dir/d1-table-counts.ndjson"
    while IFS= read -r table_name; do
      case "$table_name" in
        ""|*[!A-Za-z0-9_]*) exit 1 ;;
      esac
-     count_json=$(npx wrangler d1 execute <database-name> \
-       --remote --config wrangler.jsonc --env processor \
-       --command "SELECT COUNT(*) AS row_count FROM \"${table_name}\"" --json)
-     row_count=$(printf '%s' "$count_json" | jq -er '.[0].results[0].row_count')
+     row_count=$(sqlite3 "$backup_db" \
+       "SELECT COUNT(*) FROM \"${table_name}\"")
      jq -nc --arg name "$table_name" --argjson rowCount "$row_count" \
        '{name: $name, rowCount: $rowCount}' >> "$backup_dir/d1-table-counts.ndjson"
    done < "$backup_dir/d1-table-names"
    jq -n \
      --slurpfile schema "$backup_dir/d1-schema.json" \
      --slurpfile tables "$backup_dir/d1-table-counts.ndjson" \
-     '{schema: $schema[0][0].results, tables: $tables}' \
+     '{schema: $schema[0], tables: $tables}' \
      > "$backup_dir/d1-verification.json"
    ```
 
-   The verification manifest contains schema and counts, not row values. The
-   restore refuses to checkpoint D1 until both match. The current schema has no
-   FTS virtual table; if one is introduced, add its documented integrity/rebuild
-   check to this procedure in the same change.
+   The verification manifest contains schema and counts, not row values. Build
+   it from the assembled backup checkpoint, not from a later live read, so a
+   writer cannot make the dump and its counts disagree. Before accepting the
+   backup, load `database.sql` into an isolated local SQLite database with
+   `sqlite3 -bail`, require `PRAGMA integrity_check = ok` and an empty
+   `PRAGMA foreign_key_check`, and derive the manifest from that database. The
+   restore refuses to checkpoint D1 until integrity, foreign keys, schema and
+   every table count match. The current schema has no FTS virtual table; if one
+   is introduced, add its documented integrity/rebuild check to this procedure
+   in the same change.
 
 4. Copy each required R2 bucket with metadata. Cloudflare recommends an
    S3-compatible bulk tool such as rclone for bucket-scale operations; Wrangler
@@ -193,8 +233,13 @@ stage. Reusing it with different inputs fails closed.
 4. Restore `ARCHIVE` first. Restore `HOSTED_ASSETS` the same way when configured;
    either restore or regenerate `REFERENCE_DATA`. Nothing serves yet, and the
    subsequent D1 import will not expose references to absent objects.
-5. Import D1 into an empty database and require `PRAGMA integrity_check = ok`,
-   exact schema equality and every table count from `d1-verification.json`.
+5. Import D1 into an empty database and require remote
+   `PRAGMA quick_check = ok`, an empty `PRAGMA foreign_key_check`, exact schema
+   equality and every table count from `d1-verification.json`. D1 does not
+   authorize remote `PRAGMA integrity_check`; the full check belongs to the
+   offline backup validation in step 3. The orchestrator checkpoints a
+   successful import separately from completed verification, so a transient
+   verification failure resumes without replaying rows.
 6. Restore the durable KV dismissal prefix if it was backed up. Leave all other
    cache keys empty.
 7. Apply purge tombstones and retention before any Worker can read restored raw
@@ -269,8 +314,10 @@ database to make an interrupted run continue.
 
 Keep the restored instance isolated while checking:
 
-- D1 `PRAGMA integrity_check` is `ok`; exact schema and every table count match
-  `d1-verification.json`; the migration table reaches the expected version; and
+- D1 remote `PRAGMA quick_check` is `ok`; `PRAGMA foreign_key_check` returns no
+  rows; the backup's offline `PRAGMA integrity_check` was `ok`; exact schema and
+  every table count match `d1-verification.json`; the
+  migration table reaches the expected version; and
   tenant-scoped counts for monitored domains, reports, decisions, alert events
   and purge tombstones match the backup manifest.
 - `rclone check --metadata --download` passes. R2 object counts and bytes match,
