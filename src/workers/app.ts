@@ -21,6 +21,7 @@ import {
   createAlertChannelTestAttemptStore,
   createD1AlertStoreDatabase,
 } from "../api/alert-store";
+import type { DelegationExitRecordInput } from "../api/domains";
 import { apiError } from "../api/http";
 import { isDemoModeEnabled } from "../api/modules/instance";
 import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
@@ -61,6 +62,7 @@ import {
   createD1ExportPersistenceDatabase,
   createD1ScheduledExportRepository,
 } from "../features/exports/persistence";
+import { hostedBimiDnsRecord, publicHostedBimiPath } from "../features/hosted-bimi";
 import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
 import { createD1IncidentRepository, createRdapAbuseContactLookup } from "../features/incidents";
 import { createD1OverviewRepository } from "../features/overview";
@@ -84,7 +86,10 @@ import {
 import { isSourceAvailabilityPath, sourceAvailabilityResponse } from "../legal/source-availability";
 import { createD1MtaStsPolicyRepository } from "../mta-sts/repository";
 import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
-import { createDelegationExitBundle } from "../onboarding/delegation-exit";
+import {
+  createDelegationExitBundle,
+  type DelegationExitBundle,
+} from "../onboarding/delegation-exit";
 import type { VersionedR2Bucket } from "../reference-data/versioned-r2";
 import {
   AccessConfigurationError,
@@ -185,6 +190,65 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
 
 export interface AppScheduledDependencies {
   readonly authorizationDns?: Pick<ReportAuthorizationDnsService, "processDue">;
+}
+
+export async function loadDelegationExitBundle(
+  database: D1Database,
+  hostedOrigin: string | undefined,
+  tenantId: string,
+  domain: string,
+  records: DelegationExitRecordInput,
+): Promise<DelegationExitBundle | null> {
+  const [current, hosted] = await Promise.all([
+    createD1MtaStsPolicyRepository(database).findCurrent(tenantId, domain),
+    createD1HostedBimiRepository(database).find(tenantId, domain),
+  ]);
+  const publishedAt = current?.publishedAt;
+  if (
+    current === null ||
+    publishedAt === undefined ||
+    publishedAt === null ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(publishedAt)
+  ) {
+    return null;
+  }
+  const normalizedHostedOrigin = hostedOrigin?.trim();
+  const hostedBimi =
+    hosted?.logoKey === null ||
+    hosted?.logoKey === undefined ||
+    hosted.certificateKey === null ||
+    hosted.certificateKey === undefined ||
+    normalizedHostedOrigin === undefined ||
+    normalizedHostedOrigin === ""
+      ? null
+      : {
+          record: hostedBimiDnsRecord(normalizedHostedOrigin, domain),
+          logoUrl: new URL(publicHostedBimiPath(domain, "logo"), normalizedHostedOrigin).href,
+          certificateUrl: new URL(
+            publicHostedBimiPath(domain, "certificate"),
+            normalizedHostedOrigin,
+          ).href,
+        };
+  return createDelegationExitBundle({
+    domain,
+    ...records,
+    ...(hostedBimi === null ? {} : { hostedBimi }),
+    mtaStsPolicy: {
+      id: current.document.policyId,
+      mode: current.document.mode,
+      maxAgeSeconds: current.document.maxAge,
+      mxPatterns: current.document.mxPatterns,
+      publishedAt,
+    },
+    changeHistory: [
+      {
+        at: publishedAt,
+        kind: "mta-sts-policy",
+        action: "published",
+        summary: "Current published MTA-STS policy exported.",
+      },
+    ],
+  });
 }
 
 export async function handleAppScheduled(
@@ -416,40 +480,14 @@ export async function handleAppRequest(
       snapshots,
       cleanup: createD1DomainCleanupStore(env.DB as D1Database),
       ...(authorizationDns === null ? {} : { authorizationDns }),
-      loadDelegationExitBundle: async (scopeTenantId, policyDomain, records) => {
-        const current = await createD1MtaStsPolicyRepository(env.DB as D1Database).findCurrent(
+      loadDelegationExitBundle: (scopeTenantId, policyDomain, records) =>
+        loadDelegationExitBundle(
+          env.DB as D1Database,
+          env.PUBLIC_HOSTED_ASSET_ORIGIN,
           scopeTenantId,
           policyDomain,
-        );
-        const publishedAt = current?.publishedAt;
-        if (
-          current === null ||
-          publishedAt === undefined ||
-          publishedAt === null ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(publishedAt)
-        ) {
-          return null;
-        }
-        return createDelegationExitBundle({
-          domain: policyDomain,
-          ...records,
-          mtaStsPolicy: {
-            id: current.document.policyId,
-            mode: current.document.mode,
-            maxAgeSeconds: current.document.maxAge,
-            mxPatterns: current.document.mxPatterns,
-            publishedAt,
-          },
-          changeHistory: [
-            {
-              at: publishedAt,
-              kind: "mta-sts-policy",
-              action: "published",
-              summary: "Current published MTA-STS policy exported.",
-            },
-          ],
-        });
-      },
+          records,
+        ),
       ...(reportingDomain === undefined || reportingDomain === "" ? {} : { reportingDomain }),
       ...(resolverEndpoints === null
         ? {}

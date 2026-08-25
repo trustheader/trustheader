@@ -1,0 +1,107 @@
+import type { AccessRole } from "../../security/roles";
+
+export type ChatPlatform = "slack" | "teams";
+export type ChatOperationKind =
+  | "query-posture"
+  | "acknowledge-alert"
+  | "approve-change"
+  | "decline-change";
+export type ChatTerminalOutcome = "succeeded" | "denied" | "failed";
+
+export type ChatOperation =
+  | { readonly kind: "query-posture"; readonly policyDomain: string }
+  | { readonly kind: "acknowledge-alert"; readonly alertId: string }
+  | { readonly kind: "approve-change"; readonly changeId: string }
+  | { readonly kind: "decline-change"; readonly changeId: string };
+
+export interface ChatIdentityResolution {
+  readonly tenantId: string;
+  readonly accessEmail: string;
+  readonly role: AccessRole;
+}
+
+export interface ChatIdentityCapability {
+  resolve(input: {
+    readonly platform: ChatPlatform;
+    readonly installationId: string;
+    readonly userId: string;
+  }): Promise<ChatIdentityResolution | null>;
+}
+
+export interface ChatAuditEvent {
+  readonly actor: string;
+  readonly method: "POST";
+  readonly routePath: "/integrations/slack" | "/integrations/teams";
+  readonly pathParams: Readonly<Record<string, string>>;
+  readonly outcome: number;
+  readonly at: string;
+}
+
+export interface ChatAuditRecorder {
+  record(event: ChatAuditEvent): Promise<void>;
+}
+
+export interface ChatProductResult {
+  readonly status: "ok" | "not-found" | "unavailable";
+}
+
+export interface ChatProductCapabilities {
+  queryPosture(input: {
+    readonly tenantId: string;
+    readonly policyDomain: string;
+    readonly actor: string;
+  }): Promise<ChatProductResult>;
+  acknowledgeAlert(input: {
+    readonly tenantId: string;
+    readonly alertId: string;
+    readonly actor: string;
+  }): Promise<ChatProductResult>;
+  decidePendingChange(input: {
+    readonly tenantId: string;
+    readonly changeId: string;
+    readonly decision: "approve" | "decline";
+    readonly actor: string;
+  }): Promise<ChatProductResult>;
+}
+
+export interface ChatReplayReservation {
+  readonly reserved: boolean;
+  readonly priorOutcome: ChatTerminalOutcome | null;
+}
+
+export interface ChatThreadStateStub {
+  reserve(input: {
+    readonly replayKey: string;
+    readonly operation: ChatOperationKind;
+    readonly opaqueProductId: string | null;
+    readonly messageReference: string;
+  }): Promise<ChatReplayReservation>;
+  complete(replayKey: string, outcome: ChatTerminalOutcome): Promise<ChatTerminalOutcome>;
+}
+
+export interface ChatThreadStateNamespace {
+  getByName(name: string): ChatThreadStateStub;
+}
+
+export interface VerifiedTeamsToken {
+  readonly serviceUrl: string;
+  readonly endorsements: readonly string[];
+}
+
+export type TeamsTokenVerifier = (input: {
+  readonly token: string;
+  readonly audience: string;
+  readonly now: Date;
+}) => Promise<VerifiedTeamsToken>;
+
+export interface ChatCallbackDependencies {
+  readonly now?: () => Date;
+  readonly slackSigningSecret?: string;
+  readonly teamsAppId?: string;
+  readonly teamsJwtAudience?: string;
+  readonly verifyTeamsToken?: TeamsTokenVerifier;
+  readonly identities: ChatIdentityCapability;
+  readonly audit: ChatAuditRecorder;
+  readonly threads: ChatThreadStateNamespace;
+  readonly product: ChatProductCapabilities;
+}

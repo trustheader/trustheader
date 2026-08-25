@@ -1,4 +1,6 @@
-import { DurableObject } from "cloudflare:workers";
+import { ChatThreadState as ChatThreadStateBase } from "../coordination/chat-thread-state";
+import { serveHostedBimiAsset } from "../features/hosted-bimi";
+import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
 import {
   createTlsrptHttpHandler,
   TLSRPT_HTTPS_PATH,
@@ -32,9 +34,6 @@ export async function handlePublicRequest(
   request: Request,
   env?: PublicEnvironment,
 ): Promise<Response> {
-  // The bucket is provisioned before the hosted-asset route is integrated; it
-  // remains deliberately inert rather than serving an incomplete feature.
-  void env?.HOSTED_ASSETS;
   void env?.CHAT_THREAD_STATE;
   void env?.PUBLIC_HOSTED_ASSET_ORIGIN;
   void env?.SLACK_SIGNING_SECRET;
@@ -42,6 +41,28 @@ export async function handlePublicRequest(
   void env?.TEAMS_JWT_AUDIENCE;
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
+
+  if (url.pathname.startsWith("/bimi/")) {
+    if (env?.DB === undefined || env.HOSTED_ASSETS === undefined) {
+      return new Response(null, {
+        status: 503,
+        headers: { "x-correlation-id": context.correlationId },
+      });
+    }
+    const response = await serveHostedBimiAsset({
+      request,
+      assets: env.HOSTED_ASSETS,
+      repository: createD1HostedBimiRepository(env.DB as D1Database),
+    });
+    if (response !== null) {
+      logger.info("request-received", context, {
+        outcome: response.ok ? "accepted" : "rejected",
+        httpStatus: response.status,
+      });
+      response.headers.set("x-correlation-id", context.correlationId);
+      return response;
+    }
+  }
 
   if (url.pathname === TLSRPT_HTTPS_PATH) {
     if (env === undefined) {
@@ -89,11 +110,7 @@ export async function handlePublicRequest(
   });
 }
 
-/**
- * Deploy-safe placeholder for the chat callback state binding. The callback
- * integration replaces this inert export with the durable per-thread model.
- */
-export class ChatThreadState extends DurableObject<Cloudflare.PublicEnv> {}
+export class ChatThreadState extends ChatThreadStateBase {}
 
 export default {
   fetch(request, env, context): Promise<Response> {

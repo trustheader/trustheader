@@ -31,6 +31,16 @@ export const UNIMPORTED_MODULE_EXCEPTIONS = [
       "Independently tested scheduled-export barrel is retained as a public feature boundary; no shipping reachability is claimed.",
   },
   {
+    path: "src/features/hosted-spf/index.ts",
+    reason:
+      "Independently tested credential-free hosted-SPF core retained as an explicit contract boundary; no shipping reachability or DNS authority is claimed.",
+  },
+  {
+    path: "src/integrations/chat/index.ts",
+    reason:
+      "Independently tested callback boundary retained fail-closed pending audited-route, identity-mapping, and product-capability seams; no shipping callback reachability is claimed.",
+  },
+  {
     path: "src/features/tls/direct-payload.ts",
     reason:
       "Independently tested direct TLS payload boundary is retained; no shipping reachability is claimed.",
