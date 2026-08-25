@@ -24,6 +24,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "export_schedule",
   "failure_report_purge_authorization",
   "failure_report_purge_tombstone",
+  "hosted_bimi_asset",
   "identity_role",
   "inbound_evidence",
   "ingest_address",
@@ -58,6 +59,7 @@ const GLOBAL_INTEGER_PRIMARY_KEYS = [
   "ingest_receipt_event",
   "ingest_triage",
   "mta_sts_policy_version",
+  "pending_change_transition",
   "report",
   "source_decision_history",
   "tlsrpt_policy",
@@ -108,7 +110,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(60);
+      ).toBe(62);
     } finally {
       closeAndProveTeardown(database);
     }

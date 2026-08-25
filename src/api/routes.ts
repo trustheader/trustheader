@@ -3,9 +3,9 @@ import type { AuditEventStore } from "../audit/recorder";
 import { createAuditRecorder } from "../audit/recorder";
 import type { DependencyStateStore } from "../dns/dependencies";
 import type { ManagedRecordService } from "../dns/managed-records";
-import type { LockdownStateStore, LockdownVerifier } from "./modules/lockdown";
 import type { ComplianceEvidenceRepository } from "../features/compliance/repository";
 import type { AbuseContactLookup, IncidentRepository } from "../features/incidents";
+import type { PendingChangeService } from "../features/pending-changes";
 import type { ReportsFeatureRepository } from "../features/reports/models";
 import type { SubdomainObservationRepository } from "../features/subdomains/repository";
 import type { TlsPolicyEffectivenessRepository } from "../features/tls/policy-effectiveness";
@@ -35,6 +35,8 @@ import {
   isFailureReportsPath,
 } from "./failure-reports";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import type { HostedBimiApiDependencies } from "./modules/hosted-bimi";
+import type { LockdownStateStore, LockdownVerifier } from "./modules/lockdown";
 import type { RegistrationStore } from "./modules/registration";
 import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
 import { handleOverviewRequest, OVERVIEW_PATH, type OverviewHandlerDependencies } from "./overview";
@@ -171,6 +173,7 @@ export interface ApiAssessmentCoordinator {
 
 export interface ApiHandlerDependencies
   extends Omit<ProductSurfaceDependencies, "reportSurfaces">,
+    HostedBimiApiDependencies,
     Omit<OverviewHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
     Omit<DomainHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
     Omit<
@@ -208,6 +211,7 @@ export interface ApiHandlerDependencies
   readonly demoMode?: string;
   readonly channelDeliveries?: ChannelDeliveryLogStore;
   readonly managedRecords?: ManagedRecordService;
+  readonly pendingChanges?: PendingChangeService;
   readonly tlsPolicyEffectiveness?: TlsPolicyEffectivenessRepository;
   readonly lockdown?: LockdownStateStore;
   readonly lockdownVerifier?: LockdownVerifier;

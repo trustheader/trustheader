@@ -24,6 +24,8 @@ const FOREIGN_SCHEDULE = "foreign-schedule";
 const FOREIGN_ARTIFACT = "foreign-artifact";
 const FOREIGN_INCIDENT = "foreign-incident";
 const ABSENT_ID = 9_999_999;
+const FOREIGN_CHANGE = "01K3C000000000000000000001";
+const ABSENT_CHANGE = "01K3C000000000000000000002";
 const NOW = "2026-08-23T12:00:00.000Z";
 const ANCHOR = "2026-08-23T00:00:00.000Z";
 const FOREIGN_MARKER = "foreign-marker";
@@ -57,6 +59,10 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       INGEST_QUEUE: queue,
       MAX_RAW_REPORT_BYTES: "1048576",
       NOTIFICATION_FROM_ADDRESS: "alerts@reports.example.invalid",
+      PENDING_CHANGES_WORKFLOW: {
+        create: () => Promise.resolve(),
+        get: () => Promise.resolve({ sendEvent: () => Promise.resolve() }),
+      },
       REPORTING_DOMAIN: "reports.example.invalid",
       TENANT_COORDINATOR: coordinators,
       WEBHOOK_SIGNING_SECRET: "synthetic-signing-secret",
@@ -76,11 +82,17 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(77);
+      expect(foreignProbes).toHaveLength(84);
       expect(createProbes).toHaveLength(6);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
       );
+      const invalidPendingFilter = await executeRequest(
+        request("GET", "/api/v1/pending-changes?policyDomain="),
+        env,
+        verification,
+      );
+      expect(invalidPendingFilter.status).toBe(400);
 
       const safeBefore = sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators);
       const auditBefore = tenantTableCount(sqlite, "audit_event", TENANT_A);
@@ -211,6 +223,23 @@ function foreignAndCollectionProbes(ids) {
       200,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
+    foreignGet(
+      `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-bimi`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/hosted-bimi`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "PUT",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-bimi/logo`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/hosted-bimi/logo`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "PUT",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-bimi/certificate`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/hosted-bimi/certificate`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
     filteredRequest(
       "GET",
       `/api/v1/managed-records?policyDomain=${FOREIGN_DOMAIN}`,
@@ -261,6 +290,30 @@ function foreignAndCollectionProbes(ids) {
     ),
     get(`/api/v1/search?q=${SHARED_DOMAIN}`, 200),
     probe("POST", "/api/v1/spam-check", 400),
+    filteredRequest(
+      "GET",
+      `/api/v1/pending-changes?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/pending-changes?policyDomain=${ABSENT_DOMAIN}`,
+      200,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    filteredJson(
+      "/api/v1/pending-changes/detect",
+      { policyDomain: FOREIGN_DOMAIN },
+      { policyDomain: ABSENT_DOMAIN },
+      201,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    emptyJsonForeign(
+      `/api/v1/pending-changes/${FOREIGN_CHANGE}/approve`,
+      `/api/v1/pending-changes/${ABSENT_CHANGE}/approve`,
+      [FOREIGN_CHANGE, ABSENT_CHANGE],
+    ),
+    emptyJsonForeign(
+      `/api/v1/pending-changes/${FOREIGN_CHANGE}/decline`,
+      `/api/v1/pending-changes/${ABSENT_CHANGE}/decline`,
+      [FOREIGN_CHANGE, ABSENT_CHANGE],
+    ),
     get("/api/v1/instance", 200),
     get("/api/v1/overview", 200),
     get(`/api/v1/reports?policyDomain=${SHARED_DOMAIN}`, 200),
@@ -538,6 +591,16 @@ function filteredJson(path, body, absentBody, expectedStatus, identifiers) {
   };
 }
 
+function emptyJsonForeign(path, absentPath, identifiers = []) {
+  return {
+    key: `POST ${routePath(path)}`,
+    expectedStatus: 404,
+    make: () => emptyJsonRequest(path),
+    absent: () => emptyJsonRequest(absentPath),
+    normalizedIdentifiers: identifiers,
+  };
+}
+
 function rawProbe(keyPath, path, absentPath, expectedStatus, identifiers) {
   return {
     key: `POST ${keyPath}`,
@@ -584,6 +647,23 @@ function routePath(path) {
     .replace(/^\/api\/v1\/sources\/[^/]+$/u, "/api/v1/sources/:sourceIp")
     .replace(/^\/api\/v1\/domains\/[^/]+\/verify$/u, "/api/v1/domains/:domain/verify")
     .replace(/^\/api\/v1\/domains\/[^/]+\/exit$/u, "/api/v1/domains/:domain/exit")
+    .replace(
+      /^\/api\/v1\/domains\/[^/]+\/hosted-bimi\/logo$/u,
+      "/api/v1/domains/:domain/hosted-bimi/logo",
+    )
+    .replace(
+      /^\/api\/v1\/domains\/[^/]+\/hosted-bimi\/certificate$/u,
+      "/api/v1/domains/:domain/hosted-bimi/certificate",
+    )
+    .replace(/^\/api\/v1\/domains\/[^/]+\/hosted-bimi$/u, "/api/v1/domains/:domain/hosted-bimi")
+    .replace(
+      /^\/api\/v1\/pending-changes\/[^/]+\/approve$/u,
+      "/api/v1/pending-changes/:changeId/approve",
+    )
+    .replace(
+      /^\/api\/v1\/pending-changes\/[^/]+\/decline$/u,
+      "/api/v1/pending-changes/:changeId/decline",
+    )
     .replace(/^\/api\/v1\/domains\/[^/]+$/u, "/api/v1/domains/:domain")
     .replace(
       /^\/api\/v1\/managed-records\/[^/]+\/restore$/u,
@@ -630,6 +710,16 @@ function rawRequest(path) {
       "content-type": "application/xml",
     },
     body: "<feedback/>",
+  });
+}
+
+function emptyJsonRequest(path) {
+  return new Request(new URL(path, "https://dashboard.example.invalid"), {
+    method: "POST",
+    headers: {
+      "cf-access-jwt-assertion": "synthetic-access-token",
+      "content-length": "0",
+    },
   });
 }
 
@@ -838,6 +928,25 @@ function seedTwoTenants(sqlite) {
   seedDomain(sqlite, TENANT_B, SHARED_DOMAIN, FOREIGN_MARKER);
   seedDomain(sqlite, TENANT_B, FOREIGN_DOMAIN, FOREIGN_MARKER);
   seedDomain(sqlite, TENANT_B, CREATED_DOMAIN, FOREIGN_MARKER);
+  sqlite
+    .prepare(
+      `INSERT INTO hosted_bimi_asset (
+        tenant_id, domain, logo_key, certificate_key, logo_sha256,
+        certificate_sha256, created_at, updated_at
+      ) VALUES (?, ?, NULL, NULL, NULL, NULL, ?, ?)`,
+    )
+    .run(TENANT_B, FOREIGN_DOMAIN, NOW, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO pending_change (
+        id, tenant_id, policy_domain, record_key, record_kind, record_name,
+        record_type, current_values_json, proposed_values_json, evidence_json,
+        state, detected_at, expires_at, workflow_id
+      ) VALUES (?, ?, ?, 'synthetic-record', 'dmarc', ?, 'TXT', '["old"]',
+        '["new"]', '{"heuristic":"managed-record-drift","previousObservedAt":"2026-08-22T00:00:00.000Z","currentObservedAt":"2026-08-23T00:00:00.000Z"}',
+        'pending', ?, '2026-08-30T12:00:00.000Z', NULL)`,
+    )
+    .run(FOREIGN_CHANGE, TENANT_B, FOREIGN_DOMAIN, `_dmarc.${FOREIGN_DOMAIN}`, NOW);
   seedWave24CollectionEvidence(sqlite);
 
   const ownReportId = seedReport(sqlite, TENANT_A, "dmarc-aggregate", SHARED_DOMAIN, "own-marker");

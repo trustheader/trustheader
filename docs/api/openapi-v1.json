@@ -384,6 +384,91 @@
         }
       }
     },
+    "/api/v1/domains/{domain}/hosted-bimi": {
+      "get": {
+        "operationId": "getHostedBimi",
+        "description": "Returns structurally validated hosted BIMI asset state and a generated record without publishing DNS.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hosted BIMI asset state and generated record.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/domains/{domain}/hosted-bimi/logo": {
+      "put": {
+        "operationId": "putHostedBimiLogo",
+        "description": "Validates and stores an SVG Tiny P/S logo for a tenant-owned domain.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/svg+xml": { "schema": { "type": "string", "format": "binary" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The validated logo was stored.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ApiError" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/domains/{domain}/hosted-bimi/certificate": {
+      "put": {
+        "operationId": "putHostedBimiCertificate",
+        "description": "Structurally validates and stores a mark certificate chain for a tenant-owned domain without claiming trust-store validation.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/pem-certificate-chain": {
+              "schema": { "type": "string", "format": "binary" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The structurally validated certificate chain was stored.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ApiError" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/managed-records": {
       "get": {
         "operationId": "getManagedRecords",
@@ -711,6 +796,98 @@
           "400": { "$ref": "#/components/responses/ApiError" },
           "429": { "$ref": "#/components/responses/ApiError" },
           "502": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/pending-changes": {
+      "get": {
+        "operationId": "listPendingChanges",
+        "description": "Lists tenant-scoped managed-record changes awaiting or recording an explicit decision.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "responses": {
+          "200": {
+            "description": "Pending-change queue.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/pending-changes/detect": {
+      "post": {
+        "operationId": "detectPendingChanges",
+        "description": "Detects exact managed-record drift without applying it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["policyDomain"],
+                "properties": {
+                  "policyDomain": { "$ref": "#/components/schemas/Domain" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Detected pending changes; no record was applied.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/pending-changes/{changeId}/approve": {
+      "post": {
+        "operationId": "approvePendingChange",
+        "description": "Persists approval of one pending change and signals its durable workflow.",
+        "parameters": [
+          {
+            "name": "changeId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 26, "maxLength": 26 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approval was persisted and signalled.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/pending-changes/{changeId}/decline": {
+      "post": {
+        "operationId": "declinePendingChange",
+        "description": "Persists rejection of one pending change without applying it.",
+        "parameters": [
+          {
+            "name": "changeId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 26, "maxLength": 26 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Decline decision was persisted.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
         }
       }
     },

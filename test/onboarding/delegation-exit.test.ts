@@ -90,7 +90,7 @@ describe("delegation exit bundle", () => {
         {
           order: 3,
           action: "publish-direct-records",
-          detail: "Publish the three exported TXT records in the customer-controlled DNS zone.",
+          detail: "Publish every exported TXT record in the customer-controlled DNS zone.",
         },
         {
           order: 4,
@@ -157,6 +157,34 @@ describe("delegation exit bundle", () => {
         },
       },
     });
+  });
+
+  it("includes hosted BIMI's direct record and downloadable HTTPS locations in portability data", () => {
+    const bundle = createDelegationExitBundle({
+      domain: "customer.example.invalid",
+      dmarcRecord: "v=DMARC1; p=reject",
+      mtaStsPolicy: {
+        id: "Version2",
+        mode: "enforce",
+        maxAgeSeconds: 86400,
+        mxPatterns: ["mx.customer.example.invalid"],
+        publishedAt: "2026-08-25T00:00:00.000Z",
+      },
+      tlsRptRecord: "v=TLSRPTv1; rua=mailto:tls@example.invalid",
+      changeHistory: [],
+      hostedBimi: {
+        record:
+          "v=BIMI1; l=https://public.example.invalid/bimi/customer.example.invalid/logo.svg; a=https://public.example.invalid/bimi/customer.example.invalid/mark.pem",
+        logoUrl: "https://public.example.invalid/bimi/customer.example.invalid/logo.svg",
+        certificateUrl: "https://public.example.invalid/bimi/customer.example.invalid/mark.pem",
+      },
+    });
+
+    expect(bundle.directRecords).toContainEqual(
+      expect.objectContaining({ kind: "bimi", name: "default._bimi.customer.example.invalid" }),
+    );
+    expect(bundle.retainedData.hostedBimi?.certificateUrl).toContain("mark.pem");
+    expect(bundle.procedure[0]?.detail).toContain("both hosted BIMI assets");
   });
 
   it("rejects an MTA-STS policy identifier that cannot form a direct record", () => {

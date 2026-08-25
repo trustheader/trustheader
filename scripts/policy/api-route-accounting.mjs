@@ -6,6 +6,12 @@ import ts from "typescript";
 export const PROGRAMMATIC_ONLY_ROUTES = [
   {
     method: "POST",
+    path: "/api/v1/pending-changes/detect",
+    reason:
+      "Authenticated drift detector invoked by scheduled or operator automation without a dashboard control.",
+  },
+  {
+    method: "POST",
     path: "/api/v1/alerts/template-trigger",
     reason:
       "Authenticated test harness for exercising alert-template delivery without a dashboard control.",

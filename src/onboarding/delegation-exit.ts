@@ -11,6 +11,12 @@ export interface DelegationExitBundleInput {
     readonly publishedAt: string;
   };
   readonly tlsRptRecord: string;
+  /** Hosted BIMI is exported as direct HTTPS locations; DNS is never published by this service. */
+  readonly hostedBimi?: {
+    readonly record: string;
+    readonly logoUrl: string;
+    readonly certificateUrl: string;
+  };
   readonly changeHistory: readonly {
     readonly at: string;
     readonly kind: "dmarc" | "mta-sts-policy" | "tls-rpt";
@@ -20,7 +26,7 @@ export interface DelegationExitBundleInput {
 }
 
 export interface DirectDnsRecord {
-  readonly kind: "dmarc" | "mta-sts" | "tls-rpt";
+  readonly kind: "dmarc" | "mta-sts" | "tls-rpt" | "bimi";
   readonly name: string;
   readonly type: "TXT";
   readonly value: string;
@@ -50,6 +56,7 @@ export interface DelegationExitBundle {
   readonly directRecords: readonly DirectDnsRecord[];
   readonly retainedData: {
     readonly mtaStsPolicy: ExportedMtaStsPolicy;
+    readonly hostedBimi?: DelegationExitBundleInput["hostedBimi"];
     readonly changeHistory: DelegationExitBundleInput["changeHistory"];
   };
   readonly procedure: readonly DelegationExitProcedureStep[];
@@ -88,6 +95,16 @@ export function createDelegationExitBundle(input: DelegationExitBundleInput): De
         type: "TXT",
         value: input.tlsRptRecord,
       },
+      ...(input.hostedBimi === undefined
+        ? []
+        : [
+            {
+              kind: "bimi" as const,
+              name: `default._bimi.${domain}`,
+              type: "TXT" as const,
+              value: input.hostedBimi.record,
+            },
+          ]),
     ],
     retainedData: {
       mtaStsPolicy: {
@@ -104,13 +121,17 @@ export function createDelegationExitBundle(input: DelegationExitBundleInput): De
         certificateHostname,
         trustedCertificateRequired: true,
       },
+      ...(input.hostedBimi === undefined ? {} : { hostedBimi: input.hostedBimi }),
       changeHistory: input.changeHistory,
     },
     procedure: [
       {
         order: 1,
         action: "download-exit-bundle",
-        detail: "Save the records, MTA-STS policy, and change history outside the service.",
+        detail:
+          input.hostedBimi === undefined
+            ? "Save the records, MTA-STS policy, and change history outside the service."
+            : "Save the records, MTA-STS policy, change history, and both hosted BIMI assets outside the service before removing delegation.",
       },
       {
         order: 2,
@@ -120,7 +141,7 @@ export function createDelegationExitBundle(input: DelegationExitBundleInput): De
       {
         order: 3,
         action: "publish-direct-records",
-        detail: "Publish the three exported TXT records in the customer-controlled DNS zone.",
+        detail: "Publish every exported TXT record in the customer-controlled DNS zone.",
       },
       {
         order: 4,

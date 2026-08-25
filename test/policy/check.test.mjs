@@ -49,6 +49,7 @@ function createFixture(options = {}) {
       `export const API_V1_ROUTES = [
         { method: "GET", path: "/api/v1/example" },
         { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
       ] as const;\n`,
   );
   writeFileSync(
@@ -186,6 +187,7 @@ describe("Workers policy check", () => {
         { method: "GET", path: "/api/v1/example" },
         { method: "GET", path: "/api/v1/newly-uncalled" },
         { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
       ] as const;\n`,
     });
 
@@ -289,6 +291,7 @@ describe("Workers policy check", () => {
       routeSource: `export const API_V1_ROUTES = [
         { method: "GET", path: "/api/v1/reports/:reportId" },
         { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
         { method: "GET", path: "/api/v1/uncalled" },
       ] as const;\n`,
       clientSource: `
@@ -319,6 +322,7 @@ describe("Workers policy check", () => {
         { method: "GET", path: "/api/v1/example" },
         { method: "GET", path: "/api/v1/export" },
         { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
       ] as const;\n`,
     });
     writeFileSync(

@@ -40,7 +40,7 @@ import {
   apiAccessErrorResponse,
   routeApiV1Request,
 } from "../api/routes";
-import { createD1AuditStore } from "../audit/recorder";
+import { createAuditRecorder, createD1AuditStore } from "../audit/recorder";
 import { AuthenticatedApiRateLimiter as AuthenticatedApiRateLimiterBase } from "../coordination/authenticated-api-rate-limiter";
 import type { TenantCoordinator } from "../coordination/tenant-coordinator";
 import { createD1DomainCleanupStore } from "../data/domain-cleanup";
@@ -61,8 +61,15 @@ import {
   createD1ExportPersistenceDatabase,
   createD1ScheduledExportRepository,
 } from "../features/exports/persistence";
+import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
 import { createD1IncidentRepository, createRdapAbuseContactLookup } from "../features/incidents";
 import { createD1OverviewRepository } from "../features/overview";
+import {
+  createD1PendingChangeStore,
+  createPendingChangeService,
+  type PendingChangeWorkflowParams,
+} from "../features/pending-changes";
+import { runPendingChangeWorkflow } from "../features/pending-changes/workflow";
 import { createD1ReportsFeatureRepository } from "../features/reports";
 import { createD1RolloutRepository } from "../features/rollout";
 import { createD1SourceDatabase } from "../features/sources/repository";
@@ -117,9 +124,29 @@ export class AuthenticatedApiRateLimiter extends AuthenticatedApiRateLimiterBase
  * Fail-closed composition seam for the Wave 25 implementation lane. No route
  * invokes this binding until the approval-gated remediation workflow lands.
  */
-export class PendingChangeWorkflow extends WorkflowEntrypoint<AppEnvironment, never> {
-  override run(_event: WorkflowEvent<never>, _step: WorkflowStep): Promise<never> {
-    return Promise.reject(new Error("Pending change workflow is not implemented."));
+export class PendingChangeWorkflow extends WorkflowEntrypoint<
+  AppEnvironment,
+  PendingChangeWorkflowParams
+> {
+  override run(
+    event: WorkflowEvent<PendingChangeWorkflowParams>,
+    step: WorkflowStep,
+  ): Promise<"verified" | "declined" | "expired"> {
+    const database = this.env.DB;
+    if (database === undefined) {
+      return Promise.reject(new Error("pending change workflow database is not configured"));
+    }
+    const tenantId = event.payload.tenantId;
+    const managedRecords = createManagedRecordService(
+      createD1ManagedRecordRepository(database as D1Database),
+      [],
+    );
+    const service = createPendingChangeService({
+      store: createD1PendingChangeStore(database),
+      managedRecords,
+      audit: createAuditRecorder({ tenantId, audit: createD1AuditStore(database) }),
+    });
+    return runPendingChangeWorkflow(service, event, step);
   }
 }
 
@@ -153,6 +180,7 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   RAW_ARCHIVE_RETENTION_DAYS?: string;
   AUTHENTICATED_API_RATE_LIMITER?: AuthenticatedApiRateLimiterNamespace;
   PENDING_CHANGES_WORKFLOW?: Workflow;
+  PUBLIC_HOSTED_ASSET_ORIGIN?: string;
 }
 
 export interface AppScheduledDependencies {
@@ -187,11 +215,6 @@ export async function handleAppRequest(
   env: AppEnvironment,
   verification: AccessVerificationOptions = {},
 ): Promise<Response> {
-  // These prerequisite bindings stay inert until their feature composition is
-  // integrated. Reading them here keeps the tracked binding contract honest
-  // without exposing a partial route or workflow.
-  void env.HOSTED_ASSETS;
-  void env.PENDING_CHANGES_WORKFLOW;
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
 
@@ -249,6 +272,20 @@ export async function handleAppRequest(
             archive as R2Bucket,
           );
     const reportingDomain = env.REPORTING_DOMAIN?.trim();
+    const audit = createD1AuditStore(env.DB);
+    const auditRecorder = createAuditRecorder({ tenantId, audit });
+    const managedRecords = createManagedRecordService(
+      createD1ManagedRecordRepository(env.DB as D1Database),
+      [],
+    );
+    const pendingChanges = createPendingChangeService({
+      store: createD1PendingChangeStore(env.DB),
+      managedRecords,
+      audit: auditRecorder,
+      ...(env.PENDING_CHANGES_WORKFLOW === undefined
+        ? {}
+        : { workflow: env.PENDING_CHANGES_WORKFLOW }),
+    });
     const resolverEndpoints =
       primaryEndpoint === undefined || secondaryEndpoint === undefined
         ? null
@@ -263,7 +300,7 @@ export async function handleAppRequest(
       accessVerification: verification,
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
-      audit: createD1AuditStore(env.DB),
+      audit,
       registration: createD1RegistrationStore(env.DB),
       dependencyStates: createD1DependencyStateStore(env.DB),
       dkimKeys: createDkimKeyObservationStore(
@@ -292,10 +329,13 @@ export async function handleAppRequest(
       channelDeliveries: createChannelDeliveryLogStore(
         createD1ChannelDeliveryLogDatabase(env.DB as D1Database),
       ),
-      managedRecords: createManagedRecordService(
-        createD1ManagedRecordRepository(env.DB as D1Database),
-        [],
-      ),
+      managedRecords,
+      pendingChanges,
+      hostedBimiRepository: createD1HostedBimiRepository(env.DB as D1Database),
+      ...(env.HOSTED_ASSETS === undefined ? {} : { hostedBimiAssets: env.HOSTED_ASSETS }),
+      ...(env.PUBLIC_HOSTED_ASSET_ORIGIN === undefined
+        ? {}
+        : { hostedBimiPublicBaseUrl: env.PUBLIC_HOSTED_ASSET_ORIGIN }),
       ...(reportingDomain === undefined || reportingDomain === ""
         ? {}
         : {
