@@ -281,6 +281,10 @@
           "bucket_name": "dmarc-reporties-archive"
         },
         {
+          "binding": "HOSTED_ASSETS",
+          "bucket_name": "dmarc-reporties-hosted-assets"
+        },
+        {
           "binding": "REFERENCE_DATA",
           "bucket_name": "dmarc-reporties-reference-data"
         }
@@ -505,6 +509,10 @@
         {
           "binding": "ARCHIVE",
           "bucket_name": "dmarc-reporties-archive"
+        },
+        {
+          "binding": "HOSTED_ASSETS",
+          "bucket_name": "dmarc-reporties-hosted-assets"
         }
       ],
       "queues": {
