@@ -41,8 +41,10 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
       <p className="eyebrow">Hosted brand indicator</p>
       <h1>Hosted BIMI for {domain}</h1>
       <p>
-        Upload SVG Tiny P/S and a mark certificate. Both are validated before they are stored or
-        served.
+        Upload SVG Tiny P/S and a mark certificate. The logo profile and the certificate’s PEM
+        structure, validity window, chain linkage, and leaf DNS name are checked before storage.
+        Certificate authority trust is not established because this runtime has no receiver trust
+        store.
       </p>
       {state.status === "loading" ? <p aria-live="polite">Loading hosted BIMI…</p> : null}
       {state.status === "error" ? <p role="alert">{state.message}</p> : null}

@@ -14,6 +14,12 @@ export interface HostedBimiAssetValidation {
   readonly bytes: Uint8Array | null;
 }
 
+export interface HostedBimiValidationOptions {
+  /** Required for certificate admission so the leaf DNS SAN can be matched. */
+  readonly domain?: string;
+  readonly now?: number;
+}
+
 export interface HostedBimiObjectBucket {
   put(
     key: string,
@@ -96,13 +102,17 @@ export async function readBoundedUpload(
 export async function validateHostedBimiUpload(
   kind: HostedBimiAssetKind,
   request: Request,
+  options: HostedBimiValidationOptions = {},
 ): Promise<HostedBimiAssetValidation> {
   const maximum =
     kind === "logo" ? HOSTED_BIMI_LOGO_LIMIT_BYTES : HOSTED_BIMI_CERTIFICATE_LIMIT_BYTES;
   const bytes = await readBoundedUpload(request, maximum);
   if (bytes === null)
     return { ok: false, reason: `Asset exceeds the ${String(maximum)} byte limit.`, bytes: null };
-  const reason = kind === "logo" ? validateBimiSvg(bytes) : validateMarkCertificateChain(bytes);
+  const reason =
+    kind === "logo"
+      ? validateBimiSvg(bytes)
+      : validateMarkCertificateChain(bytes, options.domain, options.now ?? Date.now());
   return reason === null ? { ok: true, reason: null, bytes } : { ok: false, reason, bytes: null };
 }
 
@@ -121,7 +131,7 @@ export async function storeHostedBimiAsset(input: {
   if (domain === null) return { ok: false, reason: "Domain is invalid." };
   const previous = await input.repository.find(input.tenantId, domain);
   if (previous === null) return { ok: false, reason: "Domain was not found." };
-  const validation = await validateHostedBimiUpload(input.kind, input.request);
+  const validation = await validateHostedBimiUpload(input.kind, input.request, { domain });
   if (!validation.ok || validation.bytes === null)
     return { ok: false, reason: validation.reason ?? "Asset is invalid." };
   const key = hostedBimiObjectKey(input.tenantId, domain, input.kind);
@@ -145,13 +155,13 @@ export function hostedBimiObjectKey(
   domain: string,
   kind: HostedBimiAssetKind,
 ): string {
-  return `hosted-bimi/${encodeURIComponent(tenantId)}/${domain}/${kind === "logo" ? "logo.svg" : "mark.pem"}`;
+  return `hosted-bimi/${encodeURIComponent(tenantId)}/${domain}/${kind === "logo" ? "logo.svg" : "certificate.pem"}`;
 }
 
 export function publicHostedBimiPath(domain: string, kind: HostedBimiAssetKind): string {
   const normalized = normalizeDomain(domain);
   if (normalized === null) throw new Error("Domain is invalid.");
-  return `${HOSTED_BIMI_LOGO_PATH}${normalized}/${kind === "logo" ? "logo.svg" : "mark.pem"}`;
+  return `${HOSTED_BIMI_LOGO_PATH}${normalized}/${kind === "logo" ? "logo.svg" : "certificate.pem"}`;
 }
 
 export function hostedBimiDnsRecord(publicBaseUrl: string, domain: string): string {
@@ -195,7 +205,7 @@ export async function serveHostedBimiAsset(input: {
 function parsePublicAssetPath(
   pathname: string,
 ): { readonly domain: string; readonly kind: HostedBimiAssetKind } | null {
-  const match = /^\/bimi\/([^/]+)\/(logo\.svg|mark\.pem)$/u.exec(pathname);
+  const match = /^\/bimi\/([^/]+)\/(logo\.svg|certificate\.pem)$/u.exec(pathname);
   if (match === null) return null;
   const domain = normalizeDomain(match[1] ?? "");
   if (domain === null) return null;
@@ -282,7 +292,14 @@ function validateBimiSvg(bytes: Uint8Array): string | null {
   return issue;
 }
 
-function validateMarkCertificateChain(bytes: Uint8Array): string | null {
+function validateMarkCertificateChain(
+  bytes: Uint8Array,
+  domainValue: string | undefined,
+  now: number,
+): string | null {
+  const domain = domainValue === undefined ? null : normalizeDomain(domainValue);
+  if (domain === null) return "Certificate validation requires a valid domain.";
+  if (!Number.isFinite(now)) return "Certificate validation time is invalid.";
   if (bytes.length === 0 || !bytes.every((byte) => byte <= 0x7f))
     return "Certificate chain must be non-empty ASCII PEM.";
   const source = new TextDecoder("ascii", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -299,6 +316,12 @@ function validateMarkCertificateChain(bytes: Uint8Array): string | null {
   const certificates = blocks.map((block) => parseMarkCertificateChain(block));
   if (certificates.some((certificate) => certificate === null))
     return "Certificate chain contains an unparseable certificate.";
+  for (const certificate of certificates) {
+    if (certificate === null) return "Certificate chain contains an unparseable certificate.";
+    if (certificate.notBefore > now)
+      return "Certificate chain contains a not-yet-valid certificate.";
+    if (certificate.notAfter <= now) return "Certificate chain contains an expired certificate.";
+  }
   for (let index = 0; index + 1 < certificates.length; index += 1) {
     const child = certificates[index];
     const issuer = certificates[index + 1];
@@ -311,7 +334,105 @@ function validateMarkCertificateChain(bytes: Uint8Array): string | null {
     )
       return "Certificate chain issuer and subject linkage is broken.";
   }
+  const leafDnsNames = certificateDnsSubjectAltNames(blocks[0] ?? "");
+  if (leafDnsNames === null) return "Leaf certificate has a malformed DNS SAN extension.";
+  if (!leafDnsNames.includes(domain)) return `Leaf certificate DNS SAN does not match ${domain}.`;
   return null;
+}
+
+interface CertificateDerNode {
+  readonly tag: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+function certificateDnsSubjectAltNames(pem: string): readonly string[] | null {
+  try {
+    const encoded = pem
+      .replace(/-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s/gu, "")
+      .trim();
+    if (encoded === "" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) return null;
+    const binary = atob(encoded);
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const root = readCertificateDerNode(bytes, 0);
+    if (root.tag !== 0x30 || root.end !== bytes.length) return null;
+    const tbs = certificateDerChildren(bytes, root)[0];
+    if (tbs?.tag !== 0x30) return null;
+    const extensionWrappers = certificateDerChildren(bytes, tbs).filter(
+      (field) => field.tag === 0xa3,
+    );
+    if (extensionWrappers.length !== 1) return [];
+    const extensionSequence = certificateDerChildren(bytes, extensionWrappers[0] ?? root);
+    if (extensionSequence.length !== 1 || extensionSequence[0]?.tag !== 0x30) return null;
+    for (const extension of certificateDerChildren(bytes, extensionSequence[0])) {
+      if (extension.tag !== 0x30) return null;
+      const fields = certificateDerChildren(bytes, extension);
+      const oid = fields[0];
+      if (oid?.tag !== 0x06) return null;
+      if (!isSubjectAltNameOid(bytes.subarray(oid.start, oid.end))) continue;
+      const value = fields.at(-1);
+      if (value?.tag !== 0x04) return null;
+      const namesRoot = readCertificateDerNode(bytes, value.start);
+      if (namesRoot.tag !== 0x30 || namesRoot.end !== value.end) return null;
+      const names: string[] = [];
+      for (const name of certificateDerChildren(bytes, namesRoot)) {
+        if (name.tag !== 0x82) continue;
+        const encodedName = bytes.subarray(name.start, name.end);
+        if (!encodedName.every((byte) => byte <= 0x7f)) return null;
+        const normalized = normalizeDomain(
+          new TextDecoder("ascii", { fatal: true, ignoreBOM: true }).decode(encodedName),
+        );
+        if (normalized === null) return null;
+        names.push(normalized);
+      }
+      return names;
+    }
+    return [];
+  } catch {
+    return null;
+  }
+}
+
+function readCertificateDerNode(bytes: Uint8Array, offset: number): CertificateDerNode {
+  const tag = bytes[offset];
+  const firstLength = bytes[offset + 1];
+  if (tag === undefined || firstLength === undefined || tag === 0) throw new Error("Invalid DER");
+  let start = offset + 2;
+  let length = firstLength;
+  if ((firstLength & 0x80) !== 0) {
+    const lengthBytes = firstLength & 0x7f;
+    if (lengthBytes === 0 || lengthBytes > 4) throw new Error("Invalid DER length");
+    length = 0;
+    start += lengthBytes;
+    for (let index = 0; index < lengthBytes; index += 1) {
+      const byte = bytes[offset + 2 + index];
+      if (byte === undefined) throw new Error("Truncated DER length");
+      length = length * 256 + byte;
+    }
+  }
+  const end = start + length;
+  if (end > bytes.length || end < start) throw new Error("Truncated DER value");
+  return { tag, start, end };
+}
+
+function certificateDerChildren(
+  bytes: Uint8Array,
+  parent: CertificateDerNode,
+): CertificateDerNode[] {
+  const nodes: CertificateDerNode[] = [];
+  let offset = parent.start;
+  while (offset < parent.end) {
+    const node = readCertificateDerNode(bytes, offset);
+    if (node.end > parent.end) throw new Error("DER child exceeds parent");
+    nodes.push(node);
+    offset = node.end;
+  }
+  if (offset !== parent.end) throw new Error("Malformed DER children");
+  return nodes;
+}
+
+function isSubjectAltNameOid(bytes: Uint8Array): boolean {
+  return bytes.length === 3 && bytes[0] === 0x55 && bytes[1] === 0x1d && bytes[2] === 0x11;
 }
 
 function validateSvgAttribute(

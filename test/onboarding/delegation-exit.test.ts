@@ -174,16 +174,17 @@ describe("delegation exit bundle", () => {
       changeHistory: [],
       hostedBimi: {
         record:
-          "v=BIMI1; l=https://public.example.invalid/bimi/customer.example.invalid/logo.svg; a=https://public.example.invalid/bimi/customer.example.invalid/mark.pem",
+          "v=BIMI1; l=https://public.example.invalid/bimi/customer.example.invalid/logo.svg; a=https://public.example.invalid/bimi/customer.example.invalid/certificate.pem",
         logoUrl: "https://public.example.invalid/bimi/customer.example.invalid/logo.svg",
-        certificateUrl: "https://public.example.invalid/bimi/customer.example.invalid/mark.pem",
+        certificateUrl:
+          "https://public.example.invalid/bimi/customer.example.invalid/certificate.pem",
       },
     });
 
     expect(bundle.directRecords).toContainEqual(
       expect.objectContaining({ kind: "bimi", name: "default._bimi.customer.example.invalid" }),
     );
-    expect(bundle.retainedData.hostedBimi?.certificateUrl).toContain("mark.pem");
+    expect(bundle.retainedData.hostedBimi?.certificateUrl).toContain("certificate.pem");
     expect(bundle.procedure[0]?.detail).toContain("both hosted BIMI assets");
   });
 

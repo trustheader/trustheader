@@ -13,7 +13,8 @@ describe("hosted BIMI domain section", () => {
       createElement(DomainBimiPage, { domain: "brand.example.invalid" }),
     );
     expect(markup).toContain("Hosted BIMI for brand.example.invalid");
-    expect(markup).toContain("validated before they are stored or served");
+    expect(markup).toContain("validity window, chain linkage, and leaf DNS name");
+    expect(markup).toContain("Certificate authority trust is not established");
     expect(markup).not.toContain("Not yet available.");
   });
 });
