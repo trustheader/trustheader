@@ -36,10 +36,15 @@ export async function admitInboundCopy(input: {
     return { admitted: false, reason: "message-too-large" };
   }
   if (input.policy === undefined) return { admitted: false, reason: "policy-unavailable" };
-  const reservation = await input.policy.reserve({
-    tenantId: input.tenantId,
-    rawSize: input.rawSize,
-    receivedAt: input.receivedAt,
-  });
+  let reservation: Awaited<ReturnType<InboundAdmissionPolicy["reserve"]>>;
+  try {
+    reservation = await input.policy.reserve({
+      tenantId: input.tenantId,
+      rawSize: input.rawSize,
+      receivedAt: input.receivedAt,
+    });
+  } catch {
+    return { admitted: false, reason: "policy-unavailable" };
+  }
   return reservation === "admit" ? { admitted: true } : { admitted: false, reason: reservation };
 }

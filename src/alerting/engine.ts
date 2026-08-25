@@ -1,4 +1,5 @@
 import type { AlertSeverity } from "../shared/types";
+import { deliveryIdempotencyKey } from "./channels/webhook-delivery";
 
 export type AlertDeliveryMode = "immediate" | "digest";
 
@@ -103,6 +104,7 @@ interface DispatchStore {
       eventId: number;
       digestId: null;
       channelId: string;
+      idempotencyKey: string;
       attemptNumber: number;
       at: string;
       outcome: AttemptOutcome;
@@ -220,6 +222,10 @@ export class AlertEventDispatcher {
         eventId: event.eventId,
         digestId: null,
         channelId,
+        idempotencyKey: deliveryIdempotencyKey({
+          eventId: event.eventId,
+          channelId,
+        }),
         attemptNumber: 1,
         at: this.#now().toISOString(),
         ...result,

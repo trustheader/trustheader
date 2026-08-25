@@ -59,6 +59,60 @@ it("skips claiming for a null event key and confirms an immediate event on first
   ]);
 });
 
+it("persists the event idempotency key on the first immediate webhook attempt", async () => {
+  const attempts: unknown[] = [];
+  const dispatcher = new AlertEventDispatcher({
+    coordinator: {
+      claimEvent: () => Promise.reject(new Error("claim must be skipped")),
+      confirmEvent: () => Promise.reject(new Error("confirm must be skipped")),
+      releaseClaim: () => Promise.reject(new Error("release must be skipped")),
+      scheduleNextRun: () => Promise.resolve(),
+    },
+    store: {
+      ...dispatcherStore([]),
+      appendAttempt(_tenantId: string, attempt: unknown) {
+        attempts.push(attempt);
+        return Promise.resolve();
+      },
+    },
+    delivery: {
+      deliver: () =>
+        Promise.resolve({
+          outcome: "delivered" as const,
+          statusCode: 204,
+          detail: null,
+        }),
+    },
+    now: () => new Date("2026-08-19T07:00:00.000Z"),
+    id: () => "attempt-1",
+  });
+
+  await expect(
+    dispatcher.dispatch({
+      tenantId: "default",
+      ruleId: 1,
+      ruleType: "synthetic",
+      eventKey: null,
+      policyDomain: "example.invalid",
+      eventType: "synthetic",
+      severity: "critical",
+      detail: null,
+      delivery: "immediate",
+      channelIds: ["webhook-primary"],
+      dedupeWindowSeconds: 300,
+    }),
+  ).resolves.toMatchObject({ state: "delivered", delivered: 1 });
+
+  expect(attempts).toEqual([
+    expect.objectContaining({
+      eventId: 41,
+      channelId: "webhook-primary",
+      attemptNumber: 1,
+      idempotencyKey: "event:41:channel:webhook-primary",
+    }),
+  ]);
+});
+
 it("releases a claimed event when persistence fails before delivery", async () => {
   const operations: string[] = [];
   const dispatcher = new AlertEventDispatcher({

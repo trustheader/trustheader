@@ -1,10 +1,12 @@
 import { ReceiptIngestBudget } from "../budget";
 import type { BoundedInboundHeaders, ExtractedInboundCopy } from "./types";
 
-const MAX_HEADER_BYTES = 256 * 1024;
-const MAX_LINE_BYTES = 16 * 1024;
+export const MAX_HEADER_BYTES = 256 * 1024;
+export const MAX_LINE_BYTES = 16 * 1024;
+export const MAX_NON_MESSAGE_PART_BYTES = 64 * 1024;
 const MAX_VALUES_PER_HEADER = 16;
-const MAX_VALUE_BYTES = 2 * 1024;
+export const MAX_HEADER_VALUE_BYTES = 2 * 1024;
+const utf8Encoder = new TextEncoder();
 
 const retainedNames = new Set([
   "from",
@@ -60,26 +62,43 @@ function freezeHeaders(headers: MutableHeaders): BoundedInboundHeaders {
   };
 }
 
-function append(headers: MutableHeaders, name: string, value: string): void {
-  if (!retainedNames.has(name)) return;
-  const bounded = value.slice(0, MAX_VALUE_BYTES);
-  const target =
-    name === "authentication-results"
-      ? headers.authenticationResults
-      : name === "received-spf"
-        ? headers.receivedSpf
-        : name === "arc-authentication-results"
-          ? headers.arcAuthenticationResults
-          : name === "arc-seal"
-            ? headers.arcSeals
-            : name === "from"
-              ? headers.from
-              : name === "to"
-                ? headers.to
-                : headers.cc;
+function headerValues(headers: MutableHeaders, name: string): string[] | null {
+  if (!retainedNames.has(name)) return null;
+  return name === "authentication-results"
+    ? headers.authenticationResults
+    : name === "received-spf"
+      ? headers.receivedSpf
+      : name === "arc-authentication-results"
+        ? headers.arcAuthenticationResults
+        : name === "arc-seal"
+          ? headers.arcSeals
+          : name === "from"
+            ? headers.from
+            : name === "to"
+              ? headers.to
+              : headers.cc;
+}
+
+function append(headers: MutableHeaders, name: string, value: string, continuation = false): void {
+  const target = headerValues(headers, name);
+  if (target === null) return;
+  const normalized = value.trim();
+  if (continuation) {
+    const previous = target.at(-1);
+    if (previous === undefined) return;
+    const unfolded = `${previous} ${normalized}`;
+    if (utf8Encoder.encode(unfolded).byteLength > MAX_HEADER_VALUE_BYTES) {
+      throw new Error("inbound-header-value-too-large");
+    }
+    target[target.length - 1] = unfolded;
+    return;
+  }
   if (target.length >= MAX_VALUES_PER_HEADER)
     throw new Error("inbound-header-cardinality-exceeded");
-  target.push(bounded);
+  if (utf8Encoder.encode(normalized).byteLength > MAX_HEADER_VALUE_BYTES) {
+    throw new Error("inbound-header-value-too-large");
+  }
+  target.push(normalized);
 }
 
 /**
@@ -100,15 +119,48 @@ export async function extractInboundHeaders(
   let lastName: string | null = null;
   let partIsMessage = false;
   let multipartBoundary: string | null = null;
+  let outerContentType: string | null = null;
+  let nonMessagePartBytes = 0;
+
+  const updateOuterContentType = (value: string, continuation: boolean): void => {
+    const normalized = value.trim();
+    const candidate =
+      continuation && outerContentType !== null ? `${outerContentType} ${normalized}` : normalized;
+    if (utf8Encoder.encode(candidate).byteLength > MAX_HEADER_VALUE_BYTES) {
+      throw new Error("inbound-header-value-too-large");
+    }
+    outerContentType = candidate;
+    if (!/^multipart\//i.test(candidate)) return;
+    const boundary = /(?:^|;)\s*boundary\s*=\s*(?:"([^"]{1,70})"|([^;\s]{1,70}))/i.exec(candidate);
+    multipartBoundary = boundary?.[1] ?? boundary?.[2] ?? null;
+  };
+
+  const countNonMessageBytes = (rawLine: string): void => {
+    nonMessagePartBytes += utf8Encoder.encode(rawLine).byteLength + 2;
+    if (nonMessagePartBytes > MAX_NON_MESSAGE_PART_BYTES) {
+      throw new Error("inbound-non-message-part-too-large");
+    }
+  };
 
   const consumeLine = (rawLine: string): ExtractedInboundCopy | null => {
-    if (rawLine.length > MAX_LINE_BYTES) throw new Error("inbound-header-line-too-large");
+    if (utf8Encoder.encode(rawLine).byteLength > MAX_LINE_BYTES) {
+      throw new Error("inbound-header-line-too-large");
+    }
     if (state === "parts") {
-      if (multipartBoundary !== null && rawLine === `--${multipartBoundary}`) {
-        ingestBudget.charge("mimeParts");
-        state = "part-headers";
-        partIsMessage = false;
+      if (multipartBoundary !== null) {
+        const boundaryLine = `--${multipartBoundary}`;
+        if (rawLine === boundaryLine) {
+          ingestBudget.charge("mimeParts");
+          state = "part-headers";
+          partIsMessage = false;
+          nonMessagePartBytes = 0;
+          return null;
+        }
+        if (rawLine === `${boundaryLine}--`) {
+          return { outer: outer ?? freezeHeaders(emptyHeaders()), embedded: null };
+        }
       }
+      countNonMessageBytes(rawLine);
       return null;
     }
     if (state === "part-headers") {
@@ -119,10 +171,11 @@ export async function extractInboundHeaders(
           lastName = null;
         } else {
           state = "parts";
+          nonMessagePartBytes = 0;
         }
         return null;
       }
-      headerBytes += new TextEncoder().encode(rawLine).byteLength + 2;
+      headerBytes += utf8Encoder.encode(rawLine).byteLength + 2;
       if (headerBytes > MAX_HEADER_BYTES) throw new Error("inbound-header-bytes-exceeded");
       ingestBudget.charge("mimeHeaders");
       if (/^content-type\s*:\s*message\/rfc822(?:\s*;|\s*$)/i.test(rawLine)) partIsMessage = true;
@@ -137,10 +190,13 @@ export async function extractInboundHeaders(
       state = "parts";
       return null;
     }
-    headerBytes += new TextEncoder().encode(rawLine).byteLength + 2;
+    headerBytes += utf8Encoder.encode(rawLine).byteLength + 2;
     if (headerBytes > MAX_HEADER_BYTES) throw new Error("inbound-header-bytes-exceeded");
     if (/^[ \t]/.test(rawLine) && lastName !== null) {
-      append(current, lastName, rawLine.trim());
+      if (state === "outer" && lastName === "content-type") {
+        updateOuterContentType(rawLine, true);
+      }
+      append(current, lastName, rawLine, true);
       return null;
     }
     const separator = rawLine.indexOf(":");
@@ -150,14 +206,8 @@ export async function extractInboundHeaders(
     }
     ingestBudget.charge("mimeHeaders");
     lastName = rawLine.slice(0, separator).trim().toLowerCase();
-    if (
-      state === "outer" &&
-      lastName === "content-type" &&
-      /^\s*multipart\//i.test(rawLine.slice(separator + 1))
-    ) {
-      const value = rawLine.slice(separator + 1);
-      const boundary = /(?:^|;)\s*boundary\s*=\s*(?:"([^"]{1,70})"|([^;\s]{1,70}))/i.exec(value);
-      multipartBoundary = boundary?.[1] ?? boundary?.[2] ?? null;
+    if (state === "outer" && lastName === "content-type") {
+      updateOuterContentType(rawLine.slice(separator + 1), false);
     }
     append(current, lastName, rawLine.slice(separator + 1).trim());
     return null;
@@ -176,7 +226,9 @@ export async function extractInboundHeaders(
         }
         continue;
       }
-      if (buffer.length > MAX_LINE_BYTES) throw new Error("inbound-header-line-too-large");
+      if (utf8Encoder.encode(buffer).byteLength > MAX_LINE_BYTES) {
+        throw new Error("inbound-header-line-too-large");
+      }
       const next = await reader.read();
       if (next.done) break;
       buffer += decoder.decode(next.value, { stream: true });

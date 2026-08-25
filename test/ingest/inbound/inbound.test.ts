@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { parseInboundRecipient } from "../../../src/ingest/inbound/addressing";
 import { admitInboundCopy, INBOUND_MESSAGE_MAX_BYTES } from "../../../src/ingest/inbound/admission";
 import { classifyInboundCopy } from "../../../src/ingest/inbound/classify";
-import { extractInboundHeaders } from "../../../src/ingest/inbound/headers";
+import {
+  extractInboundHeaders,
+  MAX_HEADER_BYTES,
+  MAX_HEADER_VALUE_BYTES,
+  MAX_LINE_BYTES,
+  MAX_NON_MESSAGE_PART_BYTES,
+} from "../../../src/ingest/inbound/headers";
 import {
   type BoundedInboundHeaders,
   INBOUND_COPY_KIND,
@@ -94,6 +100,18 @@ describe("edge admission", () => {
       }),
     ).resolves.toEqual({ admitted: false, reason: decision });
   });
+
+  it("fails closed when the admission backend throws", async () => {
+    await expect(
+      admitInboundCopy({
+        enabled: true,
+        tenantId: "tenant-a",
+        rawSize: 1,
+        receivedAt,
+        policy: { reserve: async () => Promise.reject(new Error("quota backend unavailable")) },
+      }),
+    ).resolves.toEqual({ admitted: false, reason: "policy-unavailable" });
+  });
 });
 
 describe("header-only extraction", () => {
@@ -128,6 +146,102 @@ describe("header-only extraction", () => {
     expect(input.pulls).toHaveBeenCalledTimes(1);
   });
 
+  it("finds a multipart boundary continued onto a folded Content-Type line", async () => {
+    const input = chunkedStream([
+      "Content-Type: multipart/mixed;\r\n boundary=folded-journal\r\nFrom: wrapper@relay.invalid\r\n\r\n--folded-journal\r\nContent-Type: message/rfc822\r\n\r\nFrom: sender@source.invalid\r\nTo: target@tenant.invalid\r\n\r\n",
+      "SECRET EMBEDDED BODY",
+    ]);
+
+    const result = await extractInboundHeaders(input.stream);
+
+    expect(result.embedded?.senderDomain).toBe("source.invalid");
+    expect(result.embedded?.recipientDomains).toEqual(["tenant.invalid"]);
+    expect(input.cancel).toHaveBeenCalledOnce();
+    expect(input.pulls).toHaveBeenCalledTimes(1);
+  });
+
+  it("unfolds Authentication-Results family continuations equivalently", async () => {
+    const unfolded = [
+      "From: sender@source.invalid",
+      "To: person@tenant.invalid",
+      "Authentication-Results: receiver.invalid; spf=pass dkim=pass",
+      "Received-SPF: pass; receiver=receiver.invalid client-ip=192.0.2.10",
+      "ARC-Authentication-Results: i=1; relay.invalid; dkim=pass ignored-folding-is-still-one-space",
+      "ARC-Seal: i=1; a=rsa-sha256; cv=pass; d=relay.invalid",
+      "",
+    ].join("\r\n");
+    const folded = [
+      "From: sender@source.invalid",
+      "To: person@tenant.invalid",
+      "Authentication-Results: receiver.invalid; spf=pass",
+      "\tdkim=pass",
+      "Received-SPF: pass; receiver=receiver.invalid",
+      "\tclient-ip=192.0.2.10",
+      "ARC-Authentication-Results: i=1; relay.invalid; dkim=pass",
+      "\tignored-folding-is-still-one-space",
+      "ARC-Seal: i=1; a=rsa-sha256; cv=pass;",
+      "\td=relay.invalid",
+      "",
+    ].join("\r\n");
+
+    await expect(extractInboundHeaders(chunkedStream([folded]).stream)).resolves.toEqual(
+      await extractInboundHeaders(chunkedStream([unfolded]).stream),
+    );
+  });
+
+  it("keeps repeated physical authentication fields distinct while unfolding each one", async () => {
+    const result = await extractInboundHeaders(
+      chunkedStream([
+        "Authentication-Results: first.invalid; spf=pass\r\n\tdkim=pass\r\n",
+        "Authentication-Results: second.invalid; dmarc=pass\r\n\tarc=pass\r\n\r\n",
+      ]).stream,
+    );
+
+    expect(result.outer.authenticationResults).toEqual([
+      "first.invalid; spf=pass dkim=pass",
+      "second.invalid; dmarc=pass arc=pass",
+    ]);
+  });
+
+  it("fails closed when a folded value exceeds its byte ceiling", async () => {
+    await expect(
+      extractInboundHeaders(
+        chunkedStream([
+          "Authentication-Results: receiver.invalid; spf=pass\r\n",
+          `${"\t"}${"x".repeat(MAX_HEADER_VALUE_BYTES)}\r\n\r\n`,
+        ]).stream,
+      ),
+    ).rejects.toThrow("inbound-header-value-too-large");
+  });
+
+  it("keeps line, header-byte and cardinality ceilings fail closed with folds", async () => {
+    await expect(
+      extractInboundHeaders(
+        chunkedStream([
+          "Authentication-Results: receiver.invalid; spf=pass\r\n",
+          `\t${"x".repeat(MAX_LINE_BYTES)}\r\n\r\n`,
+        ]).stream,
+      ),
+    ).rejects.toThrow("inbound-header-line-too-large");
+
+    const padding = Array.from(
+      { length: Math.ceil(MAX_HEADER_BYTES / 12_000) },
+      () => `X-Padding: ${"x".repeat(11_980)}\r\n`,
+    ).join("");
+    await expect(extractInboundHeaders(chunkedStream([`${padding}\r\n`]).stream)).rejects.toThrow(
+      "inbound-header-bytes-exceeded",
+    );
+
+    const fields = Array.from(
+      { length: 17 },
+      (_, index) =>
+        `Authentication-Results: receiver-${String(index)}.invalid; spf=pass\r\n\tdkim=pass`,
+    ).join("\r\n");
+    await expect(
+      extractInboundHeaders(chunkedStream([`${fields}\r\n\r\n`]).stream),
+    ).rejects.toThrow("inbound-header-cardinality-exceeded");
+  });
+
   it("rejects hostile header cardinality", async () => {
     const headers = Array.from({ length: 17 }, (_, index) => `Received-SPF: pass ${index}`).join(
       "\r\n",
@@ -135,6 +249,25 @@ describe("header-only extraction", () => {
     await expect(
       extractInboundHeaders(chunkedStream([`${headers}\r\n\r\n`]).stream),
     ).rejects.toThrow("inbound-header-cardinality-exceeded");
+  });
+
+  it("cancels while skipping an oversized non-message multipart part", async () => {
+    const line = "x".repeat(8 * 1024);
+    const body = Array.from(
+      { length: Math.ceil((MAX_NON_MESSAGE_PART_BYTES + 1) / (line.length + 2)) },
+      () => `${line}\r\n`,
+    );
+    const input = chunkedStream([
+      "Content-Type: multipart/mixed; boundary=journal\r\n\r\n--journal\r\nContent-Type: text/plain\r\n\r\n",
+      ...body,
+      "tail-secret\r\n--journal--\r\n",
+    ]);
+
+    await expect(extractInboundHeaders(input.stream)).rejects.toThrow(
+      "inbound-non-message-part-too-large",
+    );
+    expect(input.cancel).toHaveBeenCalledOnce();
+    expect(input.pulls.mock.calls.length).toBe(body.length + 1);
   });
 });
 

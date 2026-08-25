@@ -10,6 +10,81 @@ const period = {
 } as const;
 
 describe("scheduled export D1 snapshot source", () => {
+  it("keeps concurrent D1 snapshot reads below the connection ceiling", async () => {
+    const reads = delayedDatabase(snapshotRows);
+    const source = createD1ScheduledExportDataSource(reads.database);
+
+    const snapshot = await source.loadSnapshot("tenant-a", { kind: "all-domains" }, period);
+
+    expect(reads.metrics.maxActive).toBe(5);
+    expect(reads.metrics.maxActive).toBeLessThan(6);
+    expect(reads.metrics.calls).toHaveLength(7);
+    expect(new Set(reads.metrics.calls)).toEqual(
+      new Set<SnapshotQueryKind>([
+        "domains",
+        "metrics",
+        "assessments",
+        "findings",
+        "changes",
+        "complianceTrend",
+        "topSources",
+      ]),
+    );
+    expect(snapshot.totals.domainsTotal).toBe(1);
+  });
+
+  it("keeps each result mapped to its loader when reads complete out of order", async () => {
+    const reads = delayedDatabase(snapshotRows, {
+      delays: {
+        domains: 20,
+        metrics: 1,
+        assessments: 3,
+        findings: 4,
+        changes: 5,
+        complianceTrend: 0,
+        topSources: 0,
+      },
+    });
+    const source = createD1ScheduledExportDataSource(reads.database);
+
+    const snapshot = await source.loadSnapshot("tenant-a", { kind: "all-domains" }, period);
+
+    expect(snapshot.complianceTrend).toEqual({
+      direction: "improved",
+      startScore: 40,
+      endScore: 80,
+      domainsCompared: 1,
+    });
+    expect(snapshot.topSources).toEqual([
+      {
+        name: "mapped-source",
+        messageCount: 6,
+        alignedMessageCount: 5,
+      },
+    ]);
+    expect(snapshot.domains).toMatchObject([
+      {
+        policyDomain: "mapped.example",
+        messageCount: 11,
+        alignedPassRate: 8 / 11,
+        reportCount: 2,
+      },
+    ]);
+  });
+
+  it("propagates a loader rejection unchanged without creating a snapshot", async () => {
+    const sentinel = new Error("sentinel D1 failure");
+    const reads = delayedDatabase(snapshotRows, {
+      rejectKind: "findings",
+      rejection: sentinel,
+    });
+    const source = createD1ScheduledExportDataSource(reads.database);
+
+    await expect(source.loadSnapshot("tenant-a", { kind: "all-domains" }, period)).rejects.toBe(
+      sentinel,
+    );
+  });
+
   it("keeps skipped checks out of the checked-domain total", async () => {
     const source = createD1ScheduledExportDataSource(
       fixtureDatabase((sql) => {
@@ -187,4 +262,130 @@ function fixtureDatabase(rows: (sql: string) => Record<string, unknown>[]): Tena
       return statement;
     },
   };
+}
+
+type SnapshotQueryKind =
+  | "domains"
+  | "metrics"
+  | "assessments"
+  | "findings"
+  | "changes"
+  | "complianceTrend"
+  | "topSources";
+
+interface DelayedDatabase {
+  readonly database: TenantDatabase;
+  readonly metrics: {
+    readonly calls: SnapshotQueryKind[];
+    readonly maxActive: number;
+  };
+}
+
+function delayedDatabase(
+  rows: (kind: SnapshotQueryKind) => Record<string, unknown>[],
+  options: {
+    readonly delays?: Partial<Record<SnapshotQueryKind, number>>;
+    readonly rejectKind?: SnapshotQueryKind;
+    readonly rejection?: unknown;
+  } = {},
+): DelayedDatabase {
+  let active = 0;
+  const metrics = {
+    calls: [] as SnapshotQueryKind[],
+    maxActive: 0,
+  };
+  const database: TenantDatabase = {
+    prepare(sql) {
+      const kind = snapshotQueryKind(sql);
+      const statement = {
+        bind() {
+          return statement;
+        },
+        all() {
+          metrics.calls.push(kind);
+          active += 1;
+          metrics.maxActive = Math.max(metrics.maxActive, active);
+          return new Promise<{ results: unknown[] }>((resolve, reject) => {
+            setTimeout(() => {
+              active -= 1;
+              if (kind === options.rejectKind) {
+                reject(options.rejection ?? new Error(`Unexpected ${kind} rejection`));
+              } else {
+                resolve({ results: rows(kind) });
+              }
+            }, options.delays?.[kind] ?? 0);
+          });
+        },
+        first() {
+          return Promise.resolve(rows(kind)[0] ?? null);
+        },
+        run() {
+          return Promise.resolve({});
+        },
+      };
+      return statement;
+    },
+  };
+  return { database, metrics };
+}
+
+function snapshotQueryKind(sql: string): SnapshotQueryKind {
+  if (sql.includes("source_name")) return "topSources";
+  if (sql.includes("domains_compared")) return "complianceTrend";
+  if (sql.includes("assessment_finding AS finding")) return "findings";
+  if (sql.includes("FROM alert_event")) return "changes";
+  if (sql.includes("LEFT JOIN dmarc_row")) return "metrics";
+  if (sql.includes("FROM assessment_run AS candidate")) return "assessments";
+  if (sql.includes("FROM monitored_domain")) return "domains";
+  throw new Error(`Unexpected query: ${sql}`);
+}
+
+function snapshotRows(kind: SnapshotQueryKind): Record<string, unknown>[] {
+  switch (kind) {
+    case "domains":
+      return [{ tenant_id: "tenant-a", domain: "mapped.example" }];
+    case "metrics":
+      return [
+        {
+          tenant_id: "tenant-a",
+          policy_domain: "mapped.example",
+          message_count: 11,
+          aligned_message_count: 8,
+          report_count: 2,
+        },
+      ];
+    case "assessments":
+      return [
+        {
+          tenant_id: "tenant-a",
+          id: 7,
+          domain: "mapped.example",
+          score: 80,
+          grade: "B",
+          outcome: "complete",
+          finished_at: "2026-08-01T12:00:00.000Z",
+        },
+      ];
+    case "findings":
+    case "changes":
+      return [];
+    case "complianceTrend":
+      return [
+        {
+          tenant_id: "tenant-a",
+          start_score: 40,
+          end_score: 80,
+          domains_compared: 1,
+        },
+      ];
+    case "topSources":
+      return [
+        {
+          tenant_id: "tenant-a",
+          source_name: "mapped-source",
+          message_count: 6,
+          aligned_message_count: 5,
+        },
+      ];
+  }
 }

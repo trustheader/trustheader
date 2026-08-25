@@ -20,6 +20,12 @@ const MAX_DOMAINS = 1_000;
 const MAX_FINDINGS = 5_000;
 const MAX_CHANGES = 5_000;
 const MAX_TOP_SOURCES = 5;
+const MAX_CONCURRENT_SNAPSHOT_LOADERS = 5;
+
+type SnapshotLoader = () => Promise<unknown>;
+type SnapshotLoaderResults<T extends readonly SnapshotLoader[]> = {
+  -readonly [K in keyof T]: T[K] extends SnapshotLoader ? Awaited<ReturnType<T[K]>> : never;
+};
 
 interface MetricRow {
   readonly policyDomain: string;
@@ -47,16 +53,17 @@ export function createD1ScheduledExportDataSource(
       const tenant = requiredTenant(tenantId);
       const scope = validateExportScope(requestedScope);
       const period = canonicalExportPeriod(requestedPeriod);
+      const loaders = [
+        () => loadDomains(database, tenant, scope),
+        () => loadMetrics(database, tenant, scope, period),
+        () => loadAssessments(database, tenant, scope, period),
+        () => loadFindings(database, tenant, scope, period),
+        () => loadChanges(database, tenant, scope, period),
+        () => loadComplianceTrend(database, tenant, scope, period),
+        () => loadTopSources(database, tenant, scope, period),
+      ] as const;
       const [domains, metrics, assessments, findings, changes, complianceTrend, topSources] =
-        await Promise.all([
-          loadDomains(database, tenant, scope),
-          loadMetrics(database, tenant, scope, period),
-          loadAssessments(database, tenant, scope, period),
-          loadFindings(database, tenant, scope, period),
-          loadChanges(database, tenant, scope, period),
-          loadComplianceTrend(database, tenant, scope, period),
-          loadTopSources(database, tenant, scope, period),
-        ]);
+        await runBounded(loaders, MAX_CONCURRENT_SNAPSHOT_LOADERS);
       const activeDomains = new Set(domains);
       const scopedMetrics = metrics.filter(({ policyDomain }) => activeDomains.has(policyDomain));
       const scopedAssessments = assessments.filter(({ domain }) => activeDomains.has(domain));
@@ -112,6 +119,40 @@ export function createD1ScheduledExportDataSource(
       } satisfies ExportSnapshot;
     },
   };
+}
+
+function runBounded<T extends readonly SnapshotLoader[]>(
+  loaders: T,
+  limit: number,
+): Promise<SnapshotLoaderResults<T>> {
+  const waiting: (() => void)[] = [];
+  let active = 0;
+
+  const drain = (): void => {
+    while (active < limit) {
+      const next = waiting.shift();
+      if (next === undefined) return;
+      next();
+    }
+  };
+
+  const results = loaders.map(
+    (loader) =>
+      new Promise<unknown>((resolve, reject) => {
+        waiting.push(() => {
+          active += 1;
+          void Promise.resolve()
+            .then(loader)
+            .then(resolve, reject)
+            .finally(() => {
+              active -= 1;
+              drain();
+            });
+        });
+      }),
+  );
+  drain();
+  return Promise.all(results) as Promise<SnapshotLoaderResults<T>>;
 }
 
 async function loadDomains(

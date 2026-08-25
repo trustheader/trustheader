@@ -1,9 +1,5 @@
-import {
-  AuthenticationHeaderError,
-  type AuthenticationDialect,
-  parseAuthenticationEvidence,
-} from "./authentication-results";
-import { writeInboundEvidence, type InboundEvidenceDatabase } from "./repository";
+import { AuthenticationHeaderError, parseAuthenticationEvidence } from "./authentication-results";
+import { type InboundEvidenceDatabase, writeInboundEvidence } from "./repository";
 import {
   INBOUND_COPY_KIND,
   INBOUND_VERDICT_PROVENANCE,
@@ -48,7 +44,9 @@ export function extractVerdicts(message: InboundCopyMessage): readonly ParsedInb
         arcAuthenticationResults: message.headers.arcAuthenticationResults,
         arcSeals: message.headers.arcSeals,
       },
-      { dialect: detectDialect(message.headers.authenticationResults) },
+      // Provider-specific tolerance is only safe once a trusted route/config seam supplies it.
+      // Header syntax is attacker-controlled and must never select Microsoft or Google mode.
+      { dialect: "rfc8601" },
     );
     return parsed.observations.slice(0, 32).map((observation) => ({
       method: observation.method,
@@ -65,15 +63,6 @@ export function extractVerdicts(message: InboundCopyMessage): readonly ParsedInb
       },
     ];
   }
-}
-
-function detectDialect(values: readonly string[]): AuthenticationDialect {
-  const first = values[0]?.trim().toLowerCase() ?? "";
-  if (/^[a-z][a-z0-9_-]*(?:\s*\/\s*[0-9]+)?\s*=/.test(first)) {
-    return "microsoft-365-provisional";
-  }
-  if (/^mx\.google\.com\s*;/.test(first)) return "google-provisional";
-  return "rfc8601";
 }
 
 function stringArray(value: unknown): value is readonly string[] {

@@ -37,6 +37,17 @@ describe("inbound metadata queue processing", () => {
     expect(batch).toHaveBeenCalledOnce();
   });
 
+  it("fails closed for a bare result instead of inferring the Microsoft dialect", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        headers: { ...message.headers, authenticationResults: ["spf=pass"] },
+      }),
+    ).toEqual([
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
   it("records a bounded malformed verdict instead of creating a poison queue item", () => {
     expect(
       extractVerdicts({
