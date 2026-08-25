@@ -468,12 +468,12 @@ test("an explanation is reachable by keyboard on every view that carries one", a
   let proven = 0;
 
   for (const [index, surface] of surfaces.entries()) {
-    // A full navigation mounts the application shell and its live-data requests again. Two route
-    // mounts can consume the shared production admission window even though this test began in a
-    // clean one — CI run 32839528275 saw the rollout screen mount with its data request rejected,
-    // so no explanation rendered. Reset the window every two routes rather than treating a
-    // rate-limited loading/error wrapper as evidence about a route's explanations.
-    if (index > 0 && index % 2 === 0) {
+    // A full navigation mounts the application shell and its live-data requests again. The shared
+    // production identity can also be used by another exact-head proof while this sweep is running,
+    // so a two-route budget is not a stable boundary: CI run 32905566141 still reached rollout with
+    // its data request rejected after that batching. Give every route a fresh admission window
+    // rather than treating a rate-limited loading/error wrapper as evidence about its explanations.
+    if (index > 0) {
       await page.goto("about:blank");
       await page.waitForTimeout(62_000);
     }
