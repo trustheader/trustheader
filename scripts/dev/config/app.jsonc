@@ -58,6 +58,7 @@
     "LOCAL_ACCESS_ASSERTION": "synthetic-local-assertion",
     "REPORTING_DOMAIN": "reports.example.invalid",
     "DETAIL_RETENTION_DAYS": "730",
+    "MAX_RAW_REPORT_BYTES": "26214400",
     "ALLOW_INSECURE_LOCAL_RESOLVER": "true",
     "DNS_RESOLVER_PRIMARY": "http://localhost:8791/dns-query",
     "DNS_RESOLVER_SECONDARY": "http://localhost:8791/dns-query"
