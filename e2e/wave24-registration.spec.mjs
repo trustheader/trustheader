@@ -36,7 +36,9 @@ test("an operator sees the registration portfolio and its no-observed-mail signa
     await expect(nonSendingDomain).toContainText("ns1.example.invalid");
     await expect(nonSendingDomain).toContainText("No DS observed");
   } else {
-    await expect(screen.getByText("No observed mail volume.", { exact: true })).toBeVisible();
+    await expect(
+      screen.getByText("No observed mail volume.", { exact: true }).first(),
+    ).toBeVisible();
   }
   await expect(screen.locator("[data-wave24-stub]")).toHaveCount(0);
 });

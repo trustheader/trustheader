@@ -9,17 +9,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator reviews changed DNS values and an explicit managed restore boundary", async ({
   page,
 }) => {
-  // Two product GETs: this direct domain selection and the managed-record comparison loaded by the
-  // section. The workflow deliberately does not submit a restore against deployed DNS.
-  const domainsResponse = await page.request.get("/api/v1/domains", {
-    headers: { accept: "application/json" },
-  });
-  expect(domainsResponse.ok()).toBe(true);
-  const domainsBody = await domainsResponse.json();
-  const domain = domainsBody?.data?.domains?.[0]?.domain;
-  if (typeof domain !== "string" || domain === "") {
-    throw new Error("A monitored domain is required for managed-record rollback proof.");
-  }
+  // Preflight the domain list and comparisons to select a populated drift row. The workflow then
+  // deliberately does not submit a restore against deployed DNS.
+  const domain = await monitoredDomainWithUnmanagedDrift(page);
 
   /** @type {number[]} */
   const comparisonResponses = [];
@@ -67,3 +59,43 @@ test("an operator reviews changed DNS values and an explicit managed restore bou
   }
   expect(comparisonResponses).toEqual([200]);
 });
+
+/** @param {import("@playwright/test").Page} page */
+async function monitoredDomainWithUnmanagedDrift(page) {
+  const domainsResponse = await page.request.get("/api/v1/domains", {
+    headers: { accept: "application/json", ...accessHeaders },
+  });
+  expect(domainsResponse.ok()).toBe(true);
+  const domainsBody = await domainsResponse.json();
+  const domains = domainsBody?.data?.domains;
+  if (!Array.isArray(domains)) {
+    throw new Error("The monitored-domain response was invalid for managed-record proof.");
+  }
+  for (const candidate of domains) {
+    const domain = candidate?.domain;
+    if (typeof domain !== "string" || domain === "") continue;
+    const recordsResponse = await page.request.get(
+      `/api/v1/managed-records?policyDomain=${encodeURIComponent(domain)}`,
+      { headers: { accept: "application/json", ...accessHeaders } },
+    );
+    expect(recordsResponse.ok()).toBe(true);
+    const recordsBody = await recordsResponse.json();
+    const records = recordsBody?.data?.records;
+    if (
+      recordsBody?.data?.policyDomain === domain &&
+      Array.isArray(records) &&
+      records.some(
+        (record) =>
+          record?.management === "unmanaged" &&
+          Array.isArray(record.previous?.values) &&
+          record.previous.values.some(
+            /** @param {unknown} value */
+            (value) => typeof value === "string" && value.trim() !== "",
+          ),
+      )
+    ) {
+      return domain;
+    }
+  }
+  throw new Error("No monitored domain has an unmanaged drift row for rollback proof.");
+}

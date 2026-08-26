@@ -9,7 +9,7 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator reaches dependency state with honest scheduled-check provenance", async ({
   page,
 }) => {
-  const policyDomain = await firstMonitoredDomain(page);
+  const policyDomain = await monitoredDomainWithDependencies(page);
   /** @type {string[]} */
   const requests = [];
   page.on("request", (request) => {
@@ -41,15 +41,32 @@ test("an operator reaches dependency state with honest scheduled-check provenanc
 });
 
 /** @param {import("@playwright/test").Page} page */
-async function firstMonitoredDomain(page) {
+async function monitoredDomainWithDependencies(page) {
   const response = await page.request.get("/api/v1/domains", {
     headers: { accept: "application/json", ...accessHeaders },
   });
   expect(response.ok()).toBe(true);
   const body = await response.json();
-  const domain = body?.data?.domains?.[0]?.domain;
-  if (typeof domain !== "string" || domain === "") {
-    throw new Error("The live tenant has no monitored domain for dependency-state proof.");
+  const domains = body?.data?.domains;
+  if (!Array.isArray(domains)) {
+    throw new Error("The monitored-domain response was invalid for dependency-state proof.");
   }
-  return domain;
+  for (const candidate of domains) {
+    const domain = candidate?.domain;
+    if (typeof domain !== "string" || domain === "") continue;
+    const dependencyResponse = await page.request.get(
+      `/api/v1/dependencies?policyDomain=${encodeURIComponent(domain)}`,
+      { headers: { accept: "application/json", ...accessHeaders } },
+    );
+    expect(dependencyResponse.ok()).toBe(true);
+    const dependencyBody = await dependencyResponse.json();
+    if (
+      dependencyBody?.data?.policyDomain === domain &&
+      Array.isArray(dependencyBody?.data?.dependencies) &&
+      dependencyBody.data.dependencies.length > 0
+    ) {
+      return domain;
+    }
+  }
+  throw new Error("No monitored domain has populated dependency state for deployed-person proof.");
 }

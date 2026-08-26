@@ -7,7 +7,7 @@ const { accessHeaders } = readHarnessEnvironment();
 test.use({ extraHTTPHeaders: accessHeaders });
 
 test("assessment history is compact and current posture stays ahead of it", async ({ page }) => {
-  const policyDomain = await firstMonitoredDomain(page);
+  const policyDomain = await monitoredDomainWithRepeatedAssessment(page);
   /** @type {string[]} */
   const apiRequests = [];
   page.on("request", (request) => {
@@ -72,15 +72,43 @@ test("assessment history is compact and current posture stays ahead of it", asyn
 });
 
 /** @param {import("@playwright/test").Page} page */
-async function firstMonitoredDomain(page) {
+async function monitoredDomainWithRepeatedAssessment(page) {
   const response = await page.request.get("/api/v1/domains", {
     headers: { accept: "application/json", ...accessHeaders },
   });
   expect(response.ok()).toBe(true);
   const body = await response.json();
-  const domain = body?.data?.domains?.[0]?.domain;
-  if (typeof domain !== "string" || domain === "") {
-    throw new Error("The live tenant has no monitored domain for assessment history proof.");
+  const domains = body?.data?.domains;
+  if (!Array.isArray(domains)) {
+    throw new Error("The monitored-domain response was invalid for assessment history proof.");
   }
-  return domain;
+  for (const candidate of domains) {
+    const domain = candidate?.domain;
+    if (typeof domain !== "string" || domain === "") continue;
+    const historyResponse = await page.request.get(
+      `/api/v1/assessments?policyDomain=${encodeURIComponent(domain)}&limit=100`,
+      { headers: { accept: "application/json", ...accessHeaders } },
+    );
+    expect(historyResponse.ok()).toBe(true);
+    const historyBody = await historyResponse.json();
+    const assessments = historyBody?.data?.assessments;
+    if (!Array.isArray(assessments)) continue;
+    for (let index = 1; index < assessments.length; index += 1) {
+      const current = assessments[index - 1];
+      const previous = assessments[index];
+      if (
+        current?.finishedAt !== null &&
+        previous?.finishedAt !== null &&
+        current?.score === previous?.score &&
+        current?.grade === previous?.grade &&
+        current?.outcome === previous?.outcome &&
+        current?.errorCode === previous?.errorCode
+      ) {
+        return domain;
+      }
+    }
+  }
+  throw new Error(
+    "No monitored domain has identical consecutive assessment runs for history proof.",
+  );
 }
