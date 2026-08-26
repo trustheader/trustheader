@@ -122,6 +122,7 @@ describe("direct OTLP export", () => {
       status: { code: "STATUS_CODE_OK" },
     });
     expect(traces.resourceSpans[0].scopeSpans[0].spans[0].traceId).toBe("BwcHBwcHBwcHBwcHBwcHBw==");
+    expect(traces.resourceSpans[0].scopeSpans[0].spans[0].spanId).toBe("BwcHBwcHBwc=");
     expect(metrics.resourceMetrics[0].scopeMetrics[0].metrics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -182,8 +183,61 @@ describe("direct OTLP export", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     const [, init] = fetchCall(fetcher.mock.calls[0] ?? []);
     const metrics = JSON.parse(String(init.body));
-    expect(metrics.resourceMetrics[0].scopeMetrics[0].metrics[0].sum.dataPoints).toHaveLength(32);
+    const count = metrics.resourceMetrics[0].scopeMetrics[0].metrics[0];
+    expect(count.sum.dataPoints).toHaveLength(1);
+    expect(count.sum.dataPoints[0].asInt).toBe("32");
     expect(String(init.body).length).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  it("keeps metric dimensions closed and excludes correlation IDs from every metric point", async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+      },
+      { fetcher, sample: () => false },
+    );
+
+    exporter.schedule(context, [
+      event({ correlationId: "01K2ABCDEF0123456789ABCDEF", httpMethod: "TRACE", httpStatus: 799 }),
+      event({ correlationId: "01K2ABCDEF0123456789ABCDE0", outcome: "error", httpStatus: 500 }),
+    ]);
+    await settle();
+
+    const [, init] = fetchCall(fetcher.mock.calls[0] ?? []);
+    const metrics = JSON.parse(String(init.body));
+    const [count, duration] = metrics.resourceMetrics[0].scopeMetrics[0].metrics;
+    expect(count.name).toBe("dmarc.worker.operations");
+    expect(count.sum.dataPoints).toHaveLength(2);
+    expect(count.sum.dataPoints.map((point: { asInt: string }) => point.asInt)).toEqual(["1", "1"]);
+    expect(duration.name).toBe("dmarc.worker.operation.duration");
+
+    for (const metric of [count, duration]) {
+      for (const point of metric.sum?.dataPoints ?? metric.gauge?.dataPoints ?? []) {
+        expect(point.attributes).toEqual(
+          expect.arrayContaining([
+            { key: "dmarc.worker", value: { stringValue: "app" } },
+            { key: "dmarc.operation", value: { stringValue: "fetch" } },
+          ]),
+        );
+        expect(point.attributes).not.toEqual(
+          expect.arrayContaining([{ key: "dmarc.correlation_id", value: expect.anything() }]),
+        );
+        const keys = point.attributes.map((attribute: { key: string }) => attribute.key).sort();
+        expect([
+          ["dmarc.operation", "dmarc.outcome", "dmarc.worker"],
+          [
+            "dmarc.operation",
+            "dmarc.outcome",
+            "dmarc.worker",
+            "http.request.method",
+            "http.response.status_code",
+          ],
+        ]).toContainEqual(keys);
+      }
+    }
   });
 
   it("uses one head-sampling decision per event for both logs and traces", async () => {
@@ -213,7 +267,9 @@ describe("direct OTLP export", () => {
     const metrics = JSON.parse(String(calls[2]?.[1].body));
     expect(logs.resourceLogs[0].scopeLogs[0].logRecords).toHaveLength(1);
     expect(traces.resourceSpans[0].scopeSpans[0].spans).toHaveLength(1);
-    expect(metrics.resourceMetrics[0].scopeMetrics[0].metrics[0].sum.dataPoints).toHaveLength(2);
+    expect(metrics.resourceMetrics[0].scopeMetrics[0].metrics[0].sum.dataPoints).toEqual([
+      expect.objectContaining({ asInt: "2" }),
+    ]);
   });
 
   it("replaces a non-opaque correlation value and excludes configuration and PII from every payload", async () => {
@@ -298,6 +354,22 @@ describe("direct OTLP export", () => {
     expect(() =>
       exporter.schedule(context, [event({ outcome: "error", httpStatus: 500 })]),
     ).not.toThrow();
+    await expect(settle()).resolves.toEqual(expect.any(Array));
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("contains non-success collector responses inside waitUntil", async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+      },
+      { fetcher, sample: () => true },
+    );
+
+    expect(() => exporter.schedule(context, [event()])).not.toThrow();
     await expect(settle()).resolves.toEqual(expect.any(Array));
     expect(fetcher).toHaveBeenCalledTimes(3);
   });

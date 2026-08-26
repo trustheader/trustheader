@@ -188,6 +188,53 @@ function attributes(event: OtlpOperationEvent): readonly OtlpAttribute[] {
   ];
 }
 
+/**
+ * Metric dimensions are deliberately narrower than log/span attributes. A
+ * correlation ID is useful for following one operation through logs and
+ * traces, but it must never define a metric series. The remaining dimensions
+ * are all closed unions or explicitly bounded values.
+ */
+function metricAttributes(event: OtlpOperationEvent): readonly OtlpAttribute[] {
+  return attributes(event).filter(({ key }) => key !== "dmarc.correlation_id");
+}
+
+interface OtlpMetricGroup {
+  readonly attributes: readonly OtlpAttribute[];
+  readonly events: readonly OtlpOperationEvent[];
+}
+
+function metricGroups(events: readonly OtlpOperationEvent[]): readonly OtlpMetricGroup[] {
+  const groups = new Map<
+    string,
+    { attributes: readonly OtlpAttribute[]; events: OtlpOperationEvent[] }
+  >();
+  for (const event of events) {
+    const attributesForMetric = metricAttributes(event);
+    const key = JSON.stringify(attributesForMetric);
+    const group = groups.get(key);
+    if (group === undefined) {
+      groups.set(key, { attributes: attributesForMetric, events: [event] });
+    } else {
+      group.events.push(event);
+    }
+  }
+  return [...groups.values()];
+}
+
+function earliestStart(events: readonly OtlpOperationEvent[]): Date {
+  return events.reduce(
+    (earliest, event) => (event.startedAt < earliest ? event.startedAt : earliest),
+    events[0]?.startedAt ?? new Date(0),
+  );
+}
+
+function latestEnd(events: readonly OtlpOperationEvent[]): Date {
+  return events.reduce(
+    (latest, event) => (event.endedAt > latest ? event.endedAt : latest),
+    events[0]?.endedAt ?? new Date(0),
+  );
+}
+
 function selectedEvents(events: readonly OtlpOperationEvent[]): readonly OtlpOperationEvent[] {
   return events.slice(0, OTLP_MAX_EVENTS_PER_BATCH).map((event) => ({
     ...event,
@@ -275,6 +322,7 @@ function tracesPayload(
 function metricsPayload(events: readonly OtlpOperationEvent[]): object {
   const worker = events[0]?.worker;
   if (worker === undefined) return { resourceMetrics: [] };
+  const groups = metricGroups(events);
   return {
     resourceMetrics: [
       {
@@ -287,11 +335,11 @@ function metricsPayload(events: readonly OtlpOperationEvent[]): object {
                 name: OTLP_METRIC_OPERATION_COUNT,
                 unit: "{operation}",
                 sum: {
-                  dataPoints: events.map((event) => ({
-                    attributes: attributes(event),
-                    startTimeUnixNano: timestampNanoseconds(event.startedAt),
-                    timeUnixNano: timestampNanoseconds(event.endedAt),
-                    asInt: "1",
+                  dataPoints: groups.map((group) => ({
+                    attributes: group.attributes,
+                    startTimeUnixNano: timestampNanoseconds(earliestStart(group.events)),
+                    timeUnixNano: timestampNanoseconds(latestEnd(group.events)),
+                    asInt: String(group.events.length),
                   })),
                   aggregationTemporality: 1,
                   isMonotonic: true,
@@ -302,7 +350,7 @@ function metricsPayload(events: readonly OtlpOperationEvent[]): object {
                 unit: "ms",
                 gauge: {
                   dataPoints: events.map((event) => ({
-                    attributes: attributes(event),
+                    attributes: metricAttributes(event),
                     timeUnixNano: timestampNanoseconds(event.endedAt),
                     asDouble: Math.max(0, event.endedAt.getTime() - event.startedAt.getTime()),
                   })),
