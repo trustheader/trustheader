@@ -37,6 +37,23 @@ async function monitoredDomainWithReports(page) {
   throw new Error("No monitored domain has retained report evidence for deployed-person proof.");
 }
 
+/** @param {import('@playwright/test').Page} page */
+async function monitoredDomainWithAssessments(page) {
+  const domains = await monitoredDomains(page);
+  for (const domain of domains) {
+    const response = await page.request.get(
+      `/api/v1/assessments?policyDomain=${encodeURIComponent(domain)}&limit=1`,
+      { headers: { accept: "application/json" } },
+    );
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    if (Array.isArray(body?.data?.assessments) && body.data.assessments.length > 0) return domain;
+  }
+  throw new Error(
+    "No monitored domain has retained assessment evidence for deployed-person proof.",
+  );
+}
+
 /**
  * These cover the workflows a person could not complete before Wave 17. Each one
  * drives the deployed application the way an operator does, because every defect
@@ -49,8 +66,7 @@ test("an operator reaches real report results by choosing a monitored domain", a
   await page.getByRole("link", { name: "Reports", exact: true }).click();
   await expect(page).toHaveURL(/\/reports/);
 
-  const [policyDomain] = await monitoredDomains(page);
-  if (!policyDomain) throw new Error("No monitored domain is available for report scope proof.");
+  const policyDomain = await monitoredDomainWithReports(page);
   const picker = page.getByRole("region", { name: "Reports domain scope", exact: true });
   await expect(picker).toBeVisible();
   await picker.getByLabel("Domain scope").selectOption(policyDomain);
@@ -78,9 +94,7 @@ test("an operator reaches real assessment results by choosing a monitored domain
   await page.getByRole("link", { name: "Assessments", exact: true }).click();
   await expect(page).toHaveURL(/\/assessments/);
 
-  const [policyDomain] = await monitoredDomains(page);
-  if (!policyDomain)
-    throw new Error("No monitored domain is available for assessment scope proof.");
+  const policyDomain = await monitoredDomainWithAssessments(page);
   const picker = page.getByRole("region", { name: "Assessments domain scope", exact: true });
   await expect(picker).toBeVisible();
   await picker.getByLabel("Domain scope").selectOption(policyDomain);
