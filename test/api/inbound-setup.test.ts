@@ -1,0 +1,134 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  handle,
+  setupResponse,
+  type InboundSetupHandlerDependencies,
+} from "../../src/api/modules/inbound-setup";
+import type { InboundChannel, InboundChannelStore } from "../../src/features/inbound/channel";
+import type { ApiHandlerDependencies } from "../../src/api/routes";
+
+const accessEnvironment = {
+  ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+  ACCESS_POLICY_AUD: "a".repeat(32),
+};
+
+const channel: InboundChannel = {
+  addressToken: "a".repeat(48),
+  optInState: "enabled",
+  providerPath: "microsoft-365",
+  receiptVerificationState: "unverified",
+  enabledAt: "2026-08-26T00:00:00.000Z",
+  receiptObservedAt: null,
+  updatedAt: "2026-08-26T00:00:00.000Z",
+};
+
+describe("inbound setup API", () => {
+  it("states the body-discard boundary before an address is issued", async () => {
+    const store = channelStore({ load: vi.fn(() => Promise.resolve(null)) });
+    const response = await handle(request("/api/v1/inbound/setup"), dependencies(store));
+
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      status: "ok",
+      data: {
+        enabled: false,
+        privacy: "metadata-only-bodies-discarded-before-any-write",
+        channel: null,
+      },
+    });
+    expect(store.enable).not.toHaveBeenCalled();
+  });
+
+  it("issues an address with an honest unverified receipt state", async () => {
+    const store = channelStore({ enable: vi.fn(() => Promise.resolve(channel)) });
+    const response = await handle(
+      request("/api/v1/inbound/setup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ providerPath: "microsoft-365" }),
+      }),
+      dependencies(store),
+    );
+
+    expect(response?.status).toBe(200);
+    expect(store.enable).toHaveBeenCalledWith("tenant-a", "microsoft-365");
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        enabled: true,
+        privacy: "metadata-only-bodies-discarded-before-any-write",
+        channel: {
+          address: `inbound-${"a".repeat(48)}@reports.example.invalid`,
+          providerPath: "microsoft-365",
+          receiptVerification: { state: "unverified", receiptObservedAt: null },
+        },
+      },
+    });
+  });
+
+  it("rejects malformed setup input before issuing or changing a channel", async () => {
+    const store = channelStore();
+    for (const body of [
+      "{}",
+      JSON.stringify({ providerPath: "unknown" }),
+      JSON.stringify({ providerPath: "google-workspace", extra: true }),
+    ]) {
+      const response = await handle(
+        request("/api/v1/inbound/setup", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        }),
+        dependencies(store),
+      );
+      expect(response?.status).toBe(400);
+    }
+    expect(store.enable).not.toHaveBeenCalled();
+  });
+
+  it("reports a recorded receipt without downgrading it to unverified", () => {
+    expect(
+      setupResponse(
+        {
+          ...channel,
+          receiptVerificationState: "receipt-observed",
+          receiptObservedAt: "2026-08-26T00:01:00.000Z",
+        },
+        "reports.example.invalid",
+      ),
+    ).toMatchObject({ channel: { receiptVerification: { state: "receipt-observed" } } });
+  });
+});
+
+function channelStore(overrides: Partial<InboundChannelStore> = {}) {
+  return {
+    load: vi.fn(() => Promise.resolve(channel)),
+    enable: vi.fn(() => Promise.resolve(channel)),
+    markReceiptObserved: vi.fn(() => Promise.resolve()),
+    ...overrides,
+  } as unknown as InboundChannelStore & {
+    readonly load: ReturnType<typeof vi.fn>;
+    readonly enable: ReturnType<typeof vi.fn>;
+  };
+}
+
+function dependencies(
+  inboundChannel: InboundChannelStore,
+): ApiHandlerDependencies & InboundSetupHandlerDependencies {
+  return {
+    accessEnvironment,
+    accessVerification: {
+      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
+    },
+    tenantId: "tenant-a",
+    reports: {} as ApiHandlerDependencies["reports"],
+    inboundChannel,
+    reportingDomain: "reports.example.invalid",
+  };
+}
+
+function request(path: string, init: RequestInit = {}): Request {
+  const headers = new Headers(init.headers);
+  headers.set("cf-access-jwt-assertion", "verified-by-test-double");
+  return new Request(`https://dashboard.example.invalid${path}`, { ...init, headers });
+}

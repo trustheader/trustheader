@@ -407,7 +407,9 @@ export default function AppShell({
               {route === "/search" ? <SearchPage search={domainScope.search} /> : null}
               {route === "/inbound" ? <InboundPage /> : null}
               {route === "/inbound/setup" ? <InboundSetupPage /> : null}
-              {route === "/inbound/correspondents/:domain" ? <InboundCorrespondentPage /> : null}
+              {route === "/inbound/correspondents/:domain" ? (
+                <InboundCorrespondentRoute pathname={pathname} />
+              ) : null}
               {route === "/inbound/signals" ? <InboundSignalsPage /> : null}
               {route === "/relay" ? <RelayPage /> : null}
               {route === "/not-found" ? <NotFoundPage /> : null}
@@ -417,6 +419,16 @@ export default function AppShell({
       </div>
     </div>
   );
+}
+
+function InboundCorrespondentRoute({ pathname }) {
+  const match = /^\/inbound\/correspondents\/([^/]+)$/u.exec(pathname);
+  if (match?.[1] === undefined) return null;
+  try {
+    return <InboundCorrespondentPage domain={decodeURIComponent(match[1])} />;
+  } catch {
+    return null;
+  }
 }
 
 function DomainSectionRoute({ pathname }) {
