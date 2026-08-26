@@ -127,6 +127,6 @@ which is what makes later re-derivation or manual triage of a misclassified repo
 
 ## The daily cron
 
-The `processor` Worker's scheduled handler (cron `17 3 * * *`, `src/workers/processor.ts`) is what
+The `processor` Worker's scheduled handler (cron `0 12 * * *`, `src/workers/processor.ts`) is what
 drives retention expiry and other maintenance work — it is not a side effect of ordinary queue
 processing. See [Storage and queues](storage.md) for what each retention window actually does.

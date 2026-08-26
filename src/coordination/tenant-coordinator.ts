@@ -12,7 +12,7 @@ import type {
 import { createLeaseKindHandlerRegistry, type LeaseKindHandlerRegistry } from "./handlers";
 
 export const CLAIM_GRACE_MS = 60_000;
-export const DAILY_ASSESSMENT_CRON = "17 3 * * *";
+export const DAILY_ASSESSMENT_CRON = "0 12 * * *";
 export const TWICE_DAILY_ASSESSMENT_CRON = "17 15 * * *";
 
 export function assessmentScheduleDue(value: string | undefined, cron: string): boolean {

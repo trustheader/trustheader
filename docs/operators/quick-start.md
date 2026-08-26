@@ -164,7 +164,7 @@ underlying Cloudflare resource name.
 | `TENANT_COORDINATOR`  | Processor, app         | Processor defines the SQLite Durable Object and `v1` migration; app uses a service binding whose `script_name` matches the processor Worker name                      |
 | `TLSRPT_RATE_LIMITER` | Public                 | `ratelimits[].name`; use a deployment-specific namespace ID and keep the tracked 100 requests per 60 seconds until measurements justify a change                      |
 | Email handler         | Ingest                 | Email Routing trigger; production must route the reporting-domain catch-all to this Worker                                                                            |
-| Daily cron            | Processor, app         | `triggers.crons`; the tracked `17 3 * * *` schedule avoids an hour boundary                                                                                           |
+| Daily cron            | Processor, app         | `triggers.crons`; the tracked daily schedule is `0 12 * * *`                                                                                                         |
 | Custom route          | App, public            | `routes[].pattern` with `custom_domain: true`; use separate fictional shapes such as `dashboard.example.invalid` and `mta-sts.example.invalid` while reviewing config |
 | Observability         | All four               | `observability.logs` and `.traces`; keep `persist: true`; remove `destinations` unless matching destinations exist in the target account                              |
 

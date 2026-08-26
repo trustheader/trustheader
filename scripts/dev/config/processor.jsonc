@@ -28,7 +28,7 @@
     }
   ],
   "triggers": {
-    "crons": ["17 3 * * *"]
+    "crons": ["0 12 * * *"]
   },
   "kv_namespaces": [
     {

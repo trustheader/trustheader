@@ -79,7 +79,7 @@ describe("local Worker configuration", () => {
         }),
       ]),
     );
-    expect(configs[2].triggers.crons).toEqual(["17 3 * * *"]);
+    expect(configs[2].triggers.crons).toEqual(["0 12 * * *"]);
     for (const config of [configs[0], configs[1], configs[3]]) {
       expect(config.r2_buckets).toHaveLength(1);
     }

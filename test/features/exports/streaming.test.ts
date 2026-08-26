@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  EXPORT_CSV_HEADERS,
   createCsvBundleStream,
   createJsonBundleStream,
+  EXPORT_CSV_HEADERS,
 } from "../../../src/features/exports/streaming";
 import type { ExportDataStreams } from "../../../src/features/exports/types";
 
@@ -145,5 +145,25 @@ describe("scheduled export streams", () => {
     expect(parsed.slice(1).every((row) => row.length === expectedHeaders.length)).toBe(true);
     expect(parsed[3]?.[26]).toBe("'=formula");
     expect(parsed[3]?.[28]).toBe('Needs review, "quoted"');
+  });
+
+  it("preserves a CSV source failure for the scheduled-run failure record", async () => {
+    const unavailable = new Error("D1 export read temporarily unavailable");
+    const failingRows: ExportDataStreams = {
+      reports: {
+        [Symbol.asyncIterator]() {
+          return (async function* () {
+            await Promise.reject(unavailable);
+            yield report;
+          })();
+        },
+      },
+      sources: streams([]).sources,
+      findings: streams([]).findings,
+    };
+
+    await expect(text(createCsvBundleStream(failingRows))).rejects.toThrow(
+      "D1 export read temporarily unavailable",
+    );
   });
 });

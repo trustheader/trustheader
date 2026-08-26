@@ -30,10 +30,10 @@ beforeEach(async () => {
 });
 
 describe("assessment schedule cadence", () => {
-  it("runs daily at 03:17 and adds 15:17 only when twice-daily is configured", () => {
-    expect(assessmentScheduleDue(undefined, "17 3 * * *")).toBe(true);
+  it("runs daily at 12:00 and adds 15:17 only when twice-daily is configured", () => {
+    expect(assessmentScheduleDue(undefined, "0 12 * * *")).toBe(true);
     expect(assessmentScheduleDue("daily", "17 15 * * *")).toBe(false);
-    expect(assessmentScheduleDue("twice-daily", "17 3 * * *")).toBe(true);
+    expect(assessmentScheduleDue("twice-daily", "0 12 * * *")).toBe(true);
     expect(assessmentScheduleDue("twice-daily", "17 15 * * *")).toBe(true);
     expect(assessmentScheduleDue("unexpected", "17 15 * * *")).toBe(false);
   });

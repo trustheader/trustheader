@@ -58,11 +58,11 @@ export function createJsonBundleStream(streams: ExportDataStreams): ReadableStre
           controller.enqueue(textEncoder.encode("}"));
           controller.close();
         }
-      } catch {
+      } catch (error) {
         await closeIterator(iterator);
         iterator = null;
         finished = true;
-        controller.error(new Error("Scheduled JSON export stream failed"));
+        controller.error(streamFailure("Scheduled JSON export stream failed", error));
       }
     },
     async cancel() {
@@ -104,11 +104,11 @@ export function createCsvBundleStream(streams: ExportDataStreams): ReadableStrea
           finished = true;
           controller.close();
         }
-      } catch {
+      } catch (error) {
         await closeIterator(iterator);
         iterator = null;
         finished = true;
-        controller.error(new Error("Scheduled CSV export stream failed"));
+        controller.error(streamFailure("Scheduled CSV export stream failed", error));
       }
     },
     async cancel() {
@@ -271,6 +271,10 @@ function csvCell(value: string | number | null): string {
   const stringValue = String(value);
   const safeValue = /^[=+\-@\t\r\n]/u.test(stringValue) ? `'${stringValue}` : stringValue;
   return /[",\n\r]/u.test(safeValue) ? `"${safeValue.replaceAll('"', '""')}"` : safeValue;
+}
+
+function streamFailure(fallback: string, error: unknown): Error {
+  return error instanceof Error ? error : new Error(fallback);
 }
 
 async function closeIterator(iterator: AsyncIterator<ExportRow> | null): Promise<void> {
