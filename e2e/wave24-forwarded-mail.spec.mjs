@@ -64,9 +64,10 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
     sourceExplanation.getByText("How the three cases differ", { exact: true }),
   ).toBeVisible();
 
-  // Eight authenticated GETs: domain selection; report surface, report index, entity evidence and
-  // its domain selector; then source detail, retained observations and entity evidence in drilldown.
-  await expect.poll(() => requests.length).toBe(8);
+  // Measured integrated request set: seven authenticated GETs. The cache-backed source drilldown
+  // uses the retained source-detail response for this proof, so no separate observations GET is
+  // emitted. The former eight-request budget was stale.
+  await expect.poll(() => requests.length).toBe(7);
   expect([...requests].sort()).toEqual(
     [
       "/api/v1/domains",
@@ -76,7 +77,6 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
       "/api/v1/source-entities",
       "/api/v1/source-entities",
       sourceHref.replace("/sources/", "/api/v1/sources/"),
-      `${sourceHref.replace("/sources/", "/api/v1/sources/")}/observations?limit=50`,
     ].sort(),
   );
 });

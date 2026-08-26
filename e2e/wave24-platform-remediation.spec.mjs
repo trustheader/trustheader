@@ -77,15 +77,15 @@ test("a failing attributed source gives the operator platform-specific remediati
     remediation.getByText("Official sources, verified 25 Aug 2026", { exact: true }),
   ).toBeVisible();
 
-  // Four authenticated GETs: the population query, source detail, retained observations, and the
-  // drilldown's source-entity evidence. The workflow performs no mutation.
-  await expect.poll(() => requests.length).toBe(4);
+  // Measured integrated request set: three authenticated GETs. The cache-backed source drilldown
+  // uses the retained source-detail response for this proof, so no separate observations GET is
+  // emitted. The former four-request budget was stale; this remains read-only.
+  await expect.poll(() => requests.length).toBe(3);
   expect([...requests].sort()).toEqual(
     [
       "/api/v1/source-entities",
       "/api/v1/source-entities",
       sourceHref.replace("/sources/", "/api/v1/sources/"),
-      `${sourceHref.replace("/sources/", "/api/v1/sources/")}/observations?limit=50`,
     ].sort(),
   );
 });

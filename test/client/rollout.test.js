@@ -298,6 +298,50 @@ describe("rollout client surface", () => {
     expect(markup).toContain('href="/sources/192.0.2.11#platform-remediation"');
   });
 
+  it("keeps seeded blocking-sender links and unavailable remediation explicit", () => {
+    const seededBlockingSender = {
+      ...assessment.senderRemediations[0],
+      sourceIp: "192.0.2.54",
+      messageCount: 60,
+      blockerKinds: ["source-entity-authentication"],
+    };
+    const seededUnavailableSender = {
+      ...assessment.senderRemediations[0],
+      rank: 2,
+      sourceIp: "192.0.2.56",
+      messageCount: 37,
+      blockerKinds: ["source-entity-decision"],
+      decision: "unreviewed",
+      progress: "needs-review",
+      availability: "unavailable",
+      platform: null,
+      exactRecords: [],
+      detail:
+        "The exact record is unavailable from stored evidence; obtain it from the sender owner rather than guessing.",
+    };
+    const markup = renderToStaticMarkup(
+      createElement(RolloutView, {
+        assessments: [
+          {
+            ...assessment,
+            readiness: {
+              ...assessment.readiness,
+              state: "not-ready",
+              blockingSourceCount: 2,
+            },
+            senderRemediations: [seededBlockingSender, seededUnavailableSender],
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain('href="/sources/192.0.2.54#platform-remediation"');
+    expect(markup).toContain("include:_spf.example.invalid");
+    expect(markup).toContain('href="/sources/192.0.2.56#platform-remediation"');
+    expect(markup).toContain("Exact SPF or DKIM record unavailable");
+    expect(markup).not.toContain("Authenticate Microsoft 365");
+  });
+
   it("encodes each blocking sender before linking to platform remediation", () => {
     const sourceIp = "2001:db8::11";
     expect(sourceRemediationHref(sourceIp)).toBe(
