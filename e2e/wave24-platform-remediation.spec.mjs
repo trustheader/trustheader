@@ -30,12 +30,14 @@ test("a failing attributed source gives the operator platform-specific remediati
   });
   expect(entitiesResponse.ok()).toBe(true);
   requests.push("/api/v1/source-entities");
+  /** @type {{ data?: { entities?: Array<{ key?: string, name?: string, compliancePercent?: number, addresses?: Array<{ ip: string, messageCount: number, passingMessages: number }> }> } }} */
   const entitiesBody = await entitiesResponse.json();
   const candidate = entitiesBody?.data?.entities?.find((entity) => {
     const platformKey = entity.key?.startsWith("catalogue:")
       ? entity.key.slice("catalogue:".length)
       : null;
     return (
+      typeof platformKey === "string" &&
       platformProof.has(platformKey) &&
       typeof entity.compliancePercent === "number" &&
       entity.compliancePercent < 100 &&
@@ -52,8 +54,16 @@ test("a failing attributed source gives the operator platform-specific remediati
       "A failing source strongly attributed to a supported platform is required for remediation proof.",
     );
   }
-  const address = candidate.addresses.find((item) => item.messageCount > item.passingMessages);
+  if (candidate.key === undefined || !candidate.key.startsWith("catalogue:")) {
+    throw new Error("The attributed source key is malformed.");
+  }
+  const address = candidate.addresses?.find((item) => item.messageCount > item.passingMessages);
+  if (address === undefined) throw new Error("The failing source address is missing.");
   const platformKey = candidate.key.slice("catalogue:".length);
+  const proof = platformProof.get(platformKey);
+  if (proof === undefined || candidate.name === undefined) {
+    throw new Error("The attributed platform evidence is incomplete.");
+  }
   const sourceHref = `/sources/${encodeURIComponent(address.ip)}`;
 
   await page.goto(sourceHref);
@@ -72,7 +82,7 @@ test("a failing attributed source gives the operator platform-specific remediati
   await expect(
     remediation.getByRole("heading", { name: "What alignment this can achieve" }),
   ).toBeVisible();
-  await expect(remediation).toContainText(platformProof.get(platformKey));
+  await expect(remediation).toContainText(proof);
   await expect(
     remediation.getByText("Official sources, verified 25 Aug 2026", { exact: true }),
   ).toBeVisible();

@@ -50,6 +50,7 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
   const sourceLink = forwardedArticle.getByRole("link", { name: /.+/u }).first();
   const sourceHref = await sourceLink.getAttribute("href");
   expect(sourceHref).toMatch(/^\/sources\/[^/]+$/u);
+  if (sourceHref === null) throw new Error("The forwarded source link is missing its target.");
   await sourceLink.click();
   await expect(page).toHaveURL(/\/sources\/[^/]+$/u);
 
