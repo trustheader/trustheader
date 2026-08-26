@@ -114,6 +114,15 @@ describe("inbound structure capture", () => {
         structure: { ...valid?.structure, unapprovedValue: "must-not-persist" },
       }),
     ).toThrow("inbound-capture-invalid");
+    expect(() =>
+      assertInboundCaptureRequest({
+        ...valid,
+        structure: {
+          ...valid?.structure,
+          embeddedHeaderNames: ["other-header"],
+        },
+      }),
+    ).toThrow("inbound-capture-boundary-invalid");
   });
 
   it("uses bounded expiry deletion and silently skips delayed expired capture", async () => {
@@ -123,8 +132,8 @@ describe("inbound structure capture", () => {
     const store = createD1InboundCaptureStore({ prepare } as never);
     await expect(store.deleteExpired(now)).resolves.toBe(3);
     expect(prepare.mock.calls[0]?.[0]).toContain("LIMIT ?");
-    expect(bind).toHaveBeenCalledWith(now.toISOString(), 32);
-    await expect(store.deleteExpired(now, 33)).rejects.toThrow(
+    expect(bind).toHaveBeenCalledWith(now.toISOString(), 2048);
+    await expect(store.deleteExpired(now, 2049)).rejects.toThrow(
       "inbound-capture-cleanup-limit-invalid",
     );
 
@@ -142,6 +151,25 @@ describe("inbound structure capture", () => {
     expect(prepare).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects a future capture timestamp before persistence", async () => {
+    const prepare = vi.fn();
+    const store = createD1InboundCaptureStore({ prepare } as never);
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-08-24T12:00:00.000Z");
+    await expect(
+      store.save("tenant-a", "2026-08-24T12:01:00.000Z", {
+        expiresAt: "2026-08-24T12:30:00.000Z",
+        structure: {
+          ...structure,
+          selectedHeaderBoundary: "outer",
+          approvedHeaderOrder: ["authentication-results", "arc-seal"],
+        },
+      }),
+    ).rejects.toThrow("inbound-capture-timestamp-future");
+    vi.useRealTimers();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
   it("offers root a tenant-scoped, bounded immediate teardown cleanup", async () => {
     const run = vi.fn(async () => ({ meta: { changes: 2 } }));
     const bind = vi.fn(() => ({ run }));
@@ -151,8 +179,8 @@ describe("inbound structure capture", () => {
     await expect(store.deleteForTeardown("tenant-a")).resolves.toBe(2);
     expect(prepare.mock.calls[0]?.[0]).toContain("WHERE tenant_id = ?");
     expect(prepare.mock.calls[0]?.[0]).toContain("LIMIT ?");
-    expect(bind).toHaveBeenCalledWith("tenant-a", 32);
-    await expect(store.deleteForTeardown("tenant-a", 33)).rejects.toThrow(
+    expect(bind).toHaveBeenCalledWith("tenant-a", 2048);
+    await expect(store.deleteForTeardown("tenant-a", 2049)).rejects.toThrow(
       "inbound-capture-cleanup-limit-invalid",
     );
     await expect(store.deleteForTeardown(" ")).rejects.toThrow("inbound-capture-tenant-invalid");

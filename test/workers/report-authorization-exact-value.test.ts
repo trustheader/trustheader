@@ -23,6 +23,25 @@ const operation = {
 } satisfies ExactValueDnsOperation;
 
 describe("report-authorization exact-value state machine", () => {
+  it("continues read-back when a concurrent caller has already marked the operation published", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite, { advancePublishedOnce: true });
+    const readBack = vi.fn(async () => ({ status: "verified" as const, values: ["new"] }));
+
+    await expect(
+      applyExactValue(environment(database) as never, { tenantId }, operation, {
+        createPublisher: vi.fn(() => ({
+          read: async () => ["old"],
+          replace: async () => "applied" as const,
+        })),
+        readBack,
+      }),
+    ).resolves.toEqual({ status: "verified" });
+    expect(readBack).toHaveBeenCalledOnce();
+    expect(state(sqlite)).toMatchObject({ state: "read-back-ok" });
+    sqlite.close();
+  });
+
   it("resumes a crash after provider publication, avoids I/O after verification, and denies conflicting reuse", async () => {
     const sqlite = schema();
     const database = d1(sqlite, { failPublishedOnce: true });
@@ -146,6 +165,67 @@ describe("report-authorization exact-value state machine", () => {
     expect(sqlite.prepare("SELECT operation_id FROM dns_operation_ledger").get()).toMatchObject({
       operation_id: expect.stringMatching(/^proof:[0-9A-HJKMNP-TV-Z]{26}$/u),
     });
+    sqlite.close();
+  });
+
+  it("refuses a proof while an ordinary operation is active on the same target", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const createPublisher = vi.fn(() => {
+      throw new Error("synthetic unavailable provider");
+    });
+    await expect(
+      applyExactValue(environment(database) as never, { tenantId }, operation, {
+        createPublisher,
+      }),
+    ).resolves.toEqual({ status: "unavailable" });
+    expect(state(sqlite)).toMatchObject({ state: "reserved" });
+
+    const proofPublisher = vi.fn(() => {
+      throw new Error("proof provider must remain unreachable");
+    });
+    await expect(
+      proofScratchWrite(
+        { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name } as never,
+        { tenantId },
+        { name: operation.name, type: "TXT", value: "scratch" },
+        { createPublisher: proofPublisher },
+      ),
+    ).resolves.toEqual({ status: "unavailable" });
+    expect(proofPublisher).not.toHaveBeenCalled();
+    sqlite.close();
+  });
+
+  it("refuses an ordinary operation while a proof operation is active on the same target", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const proofRuntime = {
+      createPublisher: vi.fn(() => ({
+        read: async () => ["old"],
+        replace: async () => {
+          throw new Error("synthetic unavailable provider");
+        },
+      })),
+    };
+    await expect(
+      proofScratchWrite(
+        { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name } as never,
+        { tenantId },
+        { name: operation.name, type: "TXT", value: "scratch" },
+        proofRuntime,
+      ),
+    ).resolves.toEqual({ status: "unavailable" });
+    expect(state(sqlite)).toMatchObject({ state: "reserved" });
+
+    const ordinaryPublisher = vi.fn(() => {
+      throw new Error("ordinary provider must remain unreachable");
+    });
+    await expect(
+      applyExactValue(environment(database) as never, { tenantId }, operation, {
+        createPublisher: ordinaryPublisher,
+      }),
+    ).resolves.toEqual({ status: "conflict" });
+    expect(ordinaryPublisher).not.toHaveBeenCalled();
     sqlite.close();
   });
 
@@ -365,6 +445,11 @@ describe("report-authorization exact-value state machine", () => {
       status: "unavailable",
     });
     expect(state(sqlite)).toMatchObject({ state: "reserved", attempts: 1 });
+    sqlite
+      .prepare(
+        "UPDATE dns_operation SET proof_lease_expires_at = ? WHERE operation_id LIKE 'proof:%'",
+      )
+      .run(new Date(Date.now() - 60_000).toISOString());
 
     await expect(proofScratchWrite(env as never, { tenantId }, input, runtime)).resolves.toEqual({
       status: "verified",
@@ -382,6 +467,45 @@ describe("report-authorization exact-value state machine", () => {
       count: 1,
     });
     expect(read).toHaveBeenCalledTimes(1);
+    sqlite.close();
+  });
+
+  it("leases a reserved proof so concurrent retries call the provider at most once", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current = ["old"];
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (!same(current, expected)) return "stale-current";
+        current = [...proposed];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read: async () => current, replace })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+    const input = { name: operation.name, type: "TXT", value: "scratch" } as const;
+
+    const results = await Promise.all([
+      proofScratchWrite(env as never, { tenantId }, input, runtime),
+      proofScratchWrite(env as never, { tenantId }, input, runtime),
+    ]);
+
+    expect(results).toContainEqual({ status: "verified" });
+    expect(results).toSatisfy((items: Array<{ status: string }>) =>
+      items.some(({ status }) => status === "unavailable" || status === "already-verified"),
+    );
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(
+      sqlite
+        .prepare("SELECT COUNT(*) AS count FROM dns_operation WHERE operation_id LIKE 'proof:%'")
+        .get(),
+    ).toMatchObject({ count: 1 });
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_ledger").get(),
+    ).toMatchObject({ count: 1 });
     sqlite.close();
   });
 
@@ -441,6 +565,8 @@ function schema(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
   sqlite.exec(readFileSync("migrations/0048_dns_operation_reservation.sql", "utf8"));
+  sqlite.exec(readFileSync("migrations/0054_inbound_capture.sql", "utf8"));
+  sqlite.exec(readFileSync("migrations/0055_inbound_capture_shape.sql", "utf8"));
   sqlite
     .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
     .run(tenantId, "Synthetic tenant", "2026-08-26T00:00:00.000Z");
@@ -469,8 +595,12 @@ function same(left: readonly string[], right: readonly string[]): boolean {
   );
 }
 
-function d1(sqlite: DatabaseSync, options: { failPublishedOnce?: boolean } = {}): D1Database {
+function d1(
+  sqlite: DatabaseSync,
+  options: { failPublishedOnce?: boolean; advancePublishedOnce?: boolean } = {},
+): D1Database {
   let failPublishedOnce = options.failPublishedOnce === true;
+  let advancePublishedOnce = options.advancePublishedOnce === true;
   return {
     prepare(sql: string) {
       const statement = sqlite.prepare(sql);
@@ -490,6 +620,15 @@ function d1(sqlite: DatabaseSync, options: { failPublishedOnce?: boolean } = {})
           if (failPublishedOnce && sql.includes("SET state = 'published'")) {
             failPublishedOnce = false;
             return Promise.reject(new Error("synthetic crash after provider publication"));
+          }
+          if (advancePublishedOnce && sql.includes("SET state = 'published'")) {
+            advancePublishedOnce = false;
+            sqlite
+              .prepare(
+                "UPDATE dns_operation SET state = 'published' WHERE operation_id = ? AND tenant_id = ?",
+              )
+              .run(bindings[0] as SQLInputValue, bindings[1] as SQLInputValue);
+            return Promise.resolve({ success: true, meta: { changes: 0 }, results: [] });
           }
           const result = statement.run(...bindings);
           return Promise.resolve({

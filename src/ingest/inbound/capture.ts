@@ -10,6 +10,7 @@ export const MAX_CAPTURE_WINDOW_MS = 60 * 60 * 1000;
 export const MAX_CAPTURE_STRUCTURE_BYTES = 4 * 1024;
 export const MAX_CAPTURE_HEADER_NAMES = 96;
 export const MAX_CAPTURE_APPROVED_HEADERS = 32;
+export const MAX_CAPTURE_CLEANUP_BATCH = 2048;
 
 const approvedHeaders = new Set<InboundApprovedCaptureHeader>([
   "authentication-results",
@@ -110,6 +111,9 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
       assertInboundCaptureRequest(capture);
       const captured = requiredTimestamp(capturedAt);
       const expires = requiredTimestamp(capture.expiresAt);
+      if (Date.parse(captured) > Date.now()) {
+        throw new Error("inbound-capture-timestamp-future");
+      }
       const duration = Date.parse(expires) - Date.parse(captured);
       if (duration <= 0 || duration > MAX_CAPTURE_WINDOW_MS) {
         throw new Error("inbound-capture-expiry-invalid");
@@ -126,7 +130,7 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
         .bind(tenantId, captured, expires, structureJson)
         .run();
     },
-    async deleteExpired(now: Date, limit = 32): Promise<number> {
+    async deleteExpired(now: Date, limit = MAX_CAPTURE_CLEANUP_BATCH): Promise<number> {
       assertCleanupLimit(limit);
       const result = await database
         .prepare(`DELETE FROM inbound_capture
@@ -140,7 +144,7 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
         .run();
       return result.meta.changes ?? 0;
     },
-    async deleteForTeardown(tenantId: string, limit = 32): Promise<number> {
+    async deleteForTeardown(tenantId: string, limit = MAX_CAPTURE_CLEANUP_BATCH): Promise<number> {
       assertCleanupLimit(limit);
       const scopedTenantId = requiredTenantId(tenantId);
       const result = await database
@@ -169,7 +173,7 @@ export async function expireInboundCaptureRecords(
 export async function teardownInboundCaptureRecords(
   database: InboundCaptureDatabase,
   tenantId: string,
-  limit = 32,
+  limit = MAX_CAPTURE_CLEANUP_BATCH,
 ): Promise<number> {
   return createD1InboundCaptureStore(database).deleteForTeardown(tenantId, limit);
 }
@@ -212,7 +216,8 @@ export function assertInboundCaptureRequest(
     throw new Error("inbound-capture-byte-limit-exceeded");
   }
   if (
-    (structure.wrapper === "direct" && structure.selectedHeaderBoundary !== "outer") ||
+    (structure.wrapper === "direct" &&
+      (structure.selectedHeaderBoundary !== "outer" || structure.embeddedHeaderNames !== null)) ||
     (structure.wrapper === "multipart-message-rfc822" &&
       (structure.selectedHeaderBoundary !== "embedded" || structure.embeddedHeaderNames === null))
   ) {
@@ -258,7 +263,7 @@ function requiredTenantId(value: unknown): string {
 }
 
 function assertCleanupLimit(limit: number): void {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_CAPTURE_CLEANUP_BATCH) {
     throw new Error("inbound-capture-cleanup-limit-invalid");
   }
 }

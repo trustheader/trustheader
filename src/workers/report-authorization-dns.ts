@@ -197,6 +197,8 @@ export interface ExactValueDnsRuntime {
   readonly readBack?: typeof readBack;
 }
 
+const PROOF_MUTATION_LEASE_MS = 60_000;
+
 export async function applyExactValue(
   env: ReportAuthorizationDnsEnvironment,
   props: ReportAuthorizationDnsProps,
@@ -304,7 +306,7 @@ async function activeProofOperation(
 ): Promise<ExactValueDnsOperation | "ambiguous" | null> {
   const rows = (await database
     .prepare(
-      "SELECT operation_id, canonical_fingerprint, expected_current_json, proposed_json FROM dns_operation WHERE tenant_id = ? AND name = ? AND record_type = ? AND state IN ('reserved', 'published') AND operation_id LIKE 'proof:%' ORDER BY first_attempt_at ASC LIMIT 2",
+      "SELECT operation_id, canonical_fingerprint, expected_current_json, proposed_json FROM dns_operation WHERE tenant_id = ? AND name = ? AND record_type = ? AND state IN ('reserved', 'published') ORDER BY first_attempt_at ASC LIMIT 2",
     )
     .bind(tenantId, name, type)
     .all()) as { readonly results: readonly unknown[] };
@@ -319,6 +321,7 @@ async function activeProofOperation(
   const savedProposed = parseDnsValues(values.proposed_json);
   if (
     typeof operationId !== "string" ||
+    !operationId.startsWith("proof:") ||
     typeof fingerprint !== "string" ||
     expectedCurrent === null ||
     savedProposed === null
@@ -355,7 +358,7 @@ async function reserveProofOperation(
        WHERE NOT EXISTS (
          SELECT 1 FROM dns_operation
           WHERE tenant_id = ? AND name = ? AND record_type = ?
-            AND state IN ('reserved', 'published') AND operation_id LIKE 'proof:%'
+            AND state IN ('reserved', 'published')
        )`,
     )
     .bind(
@@ -459,6 +462,10 @@ async function applyExactValueInternal(
     if (token === "" || zoneId === "" || validatedResolverEndpoints(env) === null)
       return { status: "unavailable" };
     if (saved.state === "reserved") {
+      const proofLeaseToken = proofOperation
+        ? await claimProofMutation(env.DB, normalized)
+        : undefined;
+      if (proofOperation && proofLeaseToken === null) return { status: "unavailable" };
       const publisher =
         runtime.createPublisher?.(token, zoneId) ??
         createExactValueDnsPublisher({ apiToken: token, zoneId });
@@ -469,10 +476,28 @@ async function applyExactValueInternal(
         normalized.proposed,
       );
       if (provider === "stale-current") {
-        await markFailed(env.DB, normalized, "stale-current");
-        return { status: "stale-current" };
+        const failed = await markFailed(
+          env.DB,
+          normalized,
+          "stale-current",
+          proofLeaseToken ?? undefined,
+        );
+        if (failed) return { status: "stale-current" };
+        if (proofLeaseToken !== undefined) return { status: "unavailable" };
+        const concurrentState = await operationState(env.DB, normalized);
+        if (concurrentState !== "published" && concurrentState !== "read-back-ok") {
+          return { status: "unavailable" };
+        }
+      } else {
+        const published = await markPublished(env.DB, normalized, proofLeaseToken ?? undefined);
+        if (!published) {
+          if (proofLeaseToken !== undefined) return { status: "unavailable" };
+          const concurrentState = await operationState(env.DB, normalized);
+          if (concurrentState !== "published" && concurrentState !== "read-back-ok") {
+            return { status: "unavailable" };
+          }
+        }
       }
-      await markPublished(env.DB, normalized);
     }
     const read = await (runtime.readBack ?? readBack)(env, props, normalized);
     const observed = read.status === "verified" ? read.values : [];
@@ -599,7 +624,17 @@ async function reserve(
   const now = new Date().toISOString();
   const inserted = await database
     .prepare(
-      "INSERT INTO dns_operation (operation_id, tenant_id, canonical_fingerprint, name, record_type, expected_current_json, proposed_json, first_attempt_at, state, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1) ON CONFLICT (tenant_id, operation_id) DO NOTHING",
+      `INSERT INTO dns_operation (
+        operation_id, tenant_id, canonical_fingerprint, name, record_type,
+        expected_current_json, proposed_json, first_attempt_at, state, attempts
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1
+       WHERE NOT EXISTS (
+         SELECT 1 FROM dns_operation
+          WHERE tenant_id = ? AND name = ? AND record_type = ?
+            AND state IN ('reserved', 'published')
+       )
+      ON CONFLICT (tenant_id, operation_id) DO NOTHING`,
     )
     .bind(
       input.operationId,
@@ -610,6 +645,9 @@ async function reserve(
       JSON.stringify(input.expectedCurrent),
       JSON.stringify(input.proposed),
       now,
+      input.tenantId,
+      input.name,
+      input.type,
     )
     .run();
   const row = (await database
@@ -632,25 +670,78 @@ async function reserve(
       .run();
   return { state: row.state as "reserved" | "published" | "read-back-ok" };
 }
-async function markPublished(database: D1Database, input: ExactValueDnsOperation): Promise<void> {
-  await database
+async function claimProofMutation(
+  database: D1Database,
+  input: ExactValueDnsOperation,
+): Promise<string | null> {
+  const now = new Date();
+  const leaseToken = crypto.randomUUID();
+  const claimed = await database
     .prepare(
-      "UPDATE dns_operation SET state = 'published', last_error = NULL WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved'",
+      "UPDATE dns_operation SET proof_lease_token = ?, proof_lease_expires_at = ? WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved' AND operation_id LIKE 'proof:%' AND (proof_lease_token IS NULL OR proof_lease_expires_at <= ?)",
     )
-    .bind(input.operationId, input.tenantId)
+    .bind(
+      leaseToken,
+      new Date(now.getTime() + PROOF_MUTATION_LEASE_MS).toISOString(),
+      input.operationId,
+      input.tenantId,
+      now.toISOString(),
+    )
     .run();
+  return claimed.meta.changes === 1 ? leaseToken : null;
+}
+
+async function operationState(
+  database: D1Database,
+  input: ExactValueDnsOperation,
+): Promise<string | null> {
+  const row = (await database
+    .prepare("SELECT state FROM dns_operation WHERE operation_id = ? AND tenant_id = ?")
+    .bind(input.operationId, input.tenantId)
+    .first()) as { state?: unknown } | null;
+  return typeof row?.state === "string" ? row.state : null;
+}
+
+async function markPublished(
+  database: D1Database,
+  input: ExactValueDnsOperation,
+  proofLeaseToken?: string,
+): Promise<boolean> {
+  const statement =
+    proofLeaseToken === undefined
+      ? database
+          .prepare(
+            "UPDATE dns_operation SET state = 'published', last_error = NULL WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved'",
+          )
+          .bind(input.operationId, input.tenantId)
+      : database
+          .prepare(
+            "UPDATE dns_operation SET state = 'published', last_error = NULL, proof_lease_token = NULL, proof_lease_expires_at = NULL WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved' AND proof_lease_token = ?",
+          )
+          .bind(input.operationId, input.tenantId, proofLeaseToken);
+  const result = await statement.run();
+  return result.meta.changes === 1;
 }
 async function markFailed(
   database: D1Database,
   input: ExactValueDnsOperation,
   error: string,
-): Promise<void> {
-  await database
-    .prepare(
-      "UPDATE dns_operation SET state = 'failed', last_error = ? WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved'",
-    )
-    .bind(error, input.operationId, input.tenantId)
-    .run();
+  proofLeaseToken?: string,
+): Promise<boolean> {
+  const statement =
+    proofLeaseToken === undefined
+      ? database
+          .prepare(
+            "UPDATE dns_operation SET state = 'failed', last_error = ? WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved'",
+          )
+          .bind(error, input.operationId, input.tenantId)
+      : database
+          .prepare(
+            "UPDATE dns_operation SET state = 'failed', last_error = ?, proof_lease_token = NULL, proof_lease_expires_at = NULL WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved' AND proof_lease_token = ?",
+          )
+          .bind(error, input.operationId, input.tenantId, proofLeaseToken);
+  const result = await statement.run();
+  return result.meta.changes === 1;
 }
 async function markReadBackOkAndLedger(
   database: D1Database,
