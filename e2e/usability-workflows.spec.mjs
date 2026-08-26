@@ -799,9 +799,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
       .getByRole("heading", { name: "Create schedule", exact: true })
       .locator("..");
     await form.getByLabel("Domain scope").selectOption("policy-domain");
-    await form
-      .getByRole("textbox", { name: "Monitored domain", exact: true })
-      .fill("not a domain");
+    await form.getByRole("textbox", { name: "Monitored domain", exact: true }).fill("not a domain");
     let createRequests = 0;
     /** @param {import('@playwright/test').Request} request */
     const countCreate = (request) => {
