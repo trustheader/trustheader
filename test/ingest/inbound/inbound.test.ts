@@ -509,6 +509,7 @@ describe("metadata-only queue contract", () => {
         senderDomain: "source.invalid",
         recipientDomains: ["tenant.invalid"],
       },
+      authenticationEvidencePolicy: "rfc8617-arc",
       verdictProvenance: INBOUND_VERDICT_PROVENANCE,
     };
     const serialized = JSON.stringify(message);

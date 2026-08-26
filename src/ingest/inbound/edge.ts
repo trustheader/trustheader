@@ -6,7 +6,11 @@ import {
 } from "./admission";
 import { classifyInboundCopy } from "./classify";
 import { extractInboundHeaders } from "./headers";
-import { INBOUND_COPY_KIND, type InboundCopyMessage } from "./types";
+import {
+  INBOUND_COPY_KIND,
+  type InboundAuthenticationEvidencePolicy,
+  type InboundCopyMessage,
+} from "./types";
 
 export interface InboundEdgeEmail {
   readonly to: string;
@@ -93,6 +97,7 @@ export async function handleInboundCopyAtEdge(input: {
     receivedAt: input.receivedAt,
     classification: classified.classification,
     headers: classified.evidence,
+    authenticationEvidencePolicy: authenticationEvidencePolicyFor(resolution.providerPath),
     verdictProvenance: classified.verdictProvenance,
   });
   return true;
@@ -117,7 +122,11 @@ async function loadTenantDomains(database: D1Database, tenantId: string): Promis
 }
 
 type InboundChannelResolution =
-  | { readonly status: "resolved"; readonly tenantId: string }
+  | {
+      readonly status: "resolved";
+      readonly tenantId: string;
+      readonly providerPath: "microsoft-365" | "google-workspace";
+    }
   | { readonly status: "unknown" | "inactive" | "ambiguous" | "unavailable" };
 
 async function resolveInboundChannel(
@@ -126,21 +135,35 @@ async function resolveInboundChannel(
 ): Promise<InboundChannelResolution> {
   const result = await database
     .prepare(
-      `SELECT tenant_id, opt_in_state
+      `SELECT tenant_id, opt_in_state, provider_path
        FROM inbound_channel
        WHERE address_token = ?
        LIMIT 2`,
     )
     .bind(addressToken)
-    .all<{ tenant_id: string; opt_in_state: string }>();
+    .all<{ tenant_id: string; opt_in_state: string; provider_path: string }>();
   const rows = result.results;
   if (rows.length === 0) return { status: "unknown" };
   if (rows.length !== 1) return { status: "ambiguous" };
   const row = rows[0];
-  if (row === undefined || row.opt_in_state !== "enabled" || row.tenant_id.trim() === "") {
+  if (
+    row === undefined ||
+    row.opt_in_state !== "enabled" ||
+    row.tenant_id.trim() === "" ||
+    (row.provider_path !== "microsoft-365" && row.provider_path !== "google-workspace")
+  ) {
     return { status: "inactive" };
   }
-  return { status: "resolved", tenantId: row.tenant_id };
+  return { status: "resolved", tenantId: row.tenant_id, providerPath: row.provider_path };
+}
+
+function authenticationEvidencePolicyFor(
+  _providerPath: "microsoft-365" | "google-workspace",
+): InboundAuthenticationEvidencePolicy {
+  // RFC 8617 is a standard syntax profile, not provider-specific tolerance.
+  // The persisted channel configuration chooses this profile; a message header
+  // never does. ARC content remains unverified-channel evidence either way.
+  return "rfc8617-arc";
 }
 
 function sameReportingDomain(identity: InboundRecipientIdentity, reportingDomain: string): boolean {

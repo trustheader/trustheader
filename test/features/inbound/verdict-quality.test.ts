@@ -142,4 +142,34 @@ describe("inbound verdict quality", () => {
     expect(serialized).not.toContain(secret);
     expect(assessment.status).toBe("not-assessable");
   });
+
+  it("excludes forwarding-hop verdicts even when the retained ARC evidence says pass", () => {
+    const assessment = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: {
+        ...directHeaders,
+        arcAuthenticationResults: ["i=1; mx.mailbox.invalid; dmarc=pass"],
+        arcSeals: ["i=1; a=rsa-sha256; d=forwarder.invalid"],
+      },
+    });
+
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      qualityState: "not-assessable",
+      reason: "forwarded-re-evaluation",
+      scoreable: false,
+      exclusion: { fromScores: true, fromRates: true, visible: true },
+    });
+    expect(summariseInboundVerdicts(assessment, ["pass", "fail", "none"])).toMatchObject({
+      observed: { pass: 1, fail: 1, none: 1, "not-assessable": 0 },
+      included: { pass: 0, fail: 0 },
+      eligibleCount: 0,
+      excludedCount: 3,
+      passRate: null,
+      score: null,
+      excludedFromScores: true,
+      excludedFromRates: true,
+      exclusionVisible: true,
+    });
+  });
 });

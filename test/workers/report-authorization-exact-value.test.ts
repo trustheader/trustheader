@@ -7,6 +7,8 @@ import type { ExactValueDnsPublisher } from "../../src/dns/exact-value-publisher
 import {
   applyExactValue,
   type ExactValueDnsOperation,
+  proofScratchWrite,
+  proofTeardown,
 } from "../../src/workers/report-authorization-dns";
 
 const tenantId = "tenant-a";
@@ -71,6 +73,17 @@ describe("report-authorization exact-value state machine", () => {
     ).resolves.toEqual({ status: "conflict" });
     expect(replace).toHaveBeenCalledTimes(2);
     expect(readBack).toHaveBeenCalledTimes(1);
+
+    await expect(
+      applyExactValue(
+        env as never,
+        { tenantId },
+        { ...operation, operationId: `proof:${operation.operationId}` },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "denied" });
+    expect(replace).toHaveBeenCalledTimes(2);
+    expect(readBack).toHaveBeenCalledTimes(1);
     sqlite.close();
   });
 
@@ -96,6 +109,121 @@ describe("report-authorization exact-value state machine", () => {
     expect(readBack).not.toHaveBeenCalled();
     expect(sqlite.prepare("SELECT reason FROM dns_operation_denial").get()).toMatchObject({
       reason: "tenant-or-zone-denied",
+    });
+    sqlite.close();
+  });
+
+  it("writes only an allowlisted in-zone scratch record through a proof-marked reservation", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current = ["old"];
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (same(current, proposed)) return "already-applied";
+        if (!same(current, expected)) return "stale-current";
+        current = [...proposed];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read: async () => current, replace })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+
+    await expect(
+      proofScratchWrite(
+        env as never,
+        { tenantId },
+        { name: operation.name, type: "TXT", value: "scratch" },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "verified" });
+    expect(current).toEqual(["scratch"]);
+    expect(sqlite.prepare("SELECT operation_id FROM dns_operation").get()).toMatchObject({
+      operation_id: expect.stringMatching(/^proof:[0-9A-HJKMNP-TV-Z]{26}$/u),
+    });
+    expect(sqlite.prepare("SELECT operation_id FROM dns_operation_ledger").get()).toMatchObject({
+      operation_id: expect.stringMatching(/^proof:[0-9A-HJKMNP-TV-Z]{26}$/u),
+    });
+    sqlite.close();
+  });
+
+  it("rejects empty, outside-zone, and non-allowlisted proof targets before provider I/O", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const createPublisher = vi.fn(() => {
+      throw new Error("provider must remain unreachable");
+    });
+    const env = environment(database);
+
+    for (const input of [
+      { name: operation.name, type: "TXT" as const, value: "scratch" },
+      { name: "outside.invalid", type: "TXT" as const, value: "scratch" },
+    ]) {
+      await expect(
+        proofScratchWrite(env as never, { tenantId }, input, { createPublisher }),
+      ).resolves.toEqual({
+        status: "denied",
+      });
+    }
+    expect(createPublisher).not.toHaveBeenCalled();
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_denial").get(),
+    ).toMatchObject({
+      count: 2,
+    });
+
+    await expect(
+      proofScratchWrite(
+        { ...env, DNS_PROOF_ALLOWLIST: "other.example.invalid" } as never,
+        { tenantId },
+        { name: operation.name, type: "TXT", value: "scratch" },
+        { createPublisher },
+      ),
+    ).resolves.toEqual({ status: "denied" });
+    await expect(
+      proofTeardown(
+        { ...env, DNS_PROOF_ALLOWLIST: "other.example.invalid" } as never,
+        { tenantId },
+        { name: operation.name, type: "TXT" },
+        { createPublisher },
+      ),
+    ).resolves.toEqual({ status: "denied" });
+    expect(createPublisher).not.toHaveBeenCalled();
+    sqlite.close();
+  });
+
+  it("tears down an allowlisted record through a separate proof-marked reservation", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current = ["scratch"];
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (same(current, proposed)) return "already-applied";
+        if (!same(current, expected)) return "stale-current";
+        current = [...proposed];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read: async () => current, replace })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+
+    await expect(
+      proofTeardown(env as never, { tenantId }, { name: operation.name, type: "TXT" }, runtime),
+    ).resolves.toEqual({
+      status: "verified",
+    });
+    expect(current).toEqual([]);
+    expect(
+      sqlite
+        .prepare("SELECT COUNT(*) AS count FROM dns_operation WHERE operation_id LIKE 'proof:%'")
+        .get(),
+    ).toMatchObject({
+      count: 1,
     });
     sqlite.close();
   });

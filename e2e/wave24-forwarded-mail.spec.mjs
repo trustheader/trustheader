@@ -1,8 +1,11 @@
+import process from "node:process";
 import { expect, test } from "@playwright/test";
 
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
+const policyDomain = requiredFixtureDomain();
+const forwardSourceIp = requiredSourceIp("WAVE28_FORWARD_SOURCE_IP");
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
@@ -23,19 +26,22 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
   });
   expect(domainsResponse.ok()).toBe(true);
   requests.push("/api/v1/domains");
+  /** @type {{ data?: { domains?: Array<{ domain?: string }> } }} */
   const domainsBody = await domainsResponse.json();
-  const policyDomain = domainsBody?.data?.domains?.[0]?.domain;
-  if (typeof policyDomain !== "string" || policyDomain === "") {
-    throw new Error("A monitored domain is required for forwarded-mail proof.");
+  const configuredDomain = domainsBody?.data?.domains?.find(
+    (domain) => typeof domain?.domain === "string" && domain.domain.toLowerCase() === policyDomain,
+  )?.domain;
+  if (typeof configuredDomain !== "string" || configuredDomain === "") {
+    throw new Error("The configured Wave 28 fixture domain is required for forwarded-mail proof.");
   }
 
-  await page.goto(`/reports?policyDomain=${encodeURIComponent(policyDomain)}`);
+  await page.goto(`/reports?policyDomain=${encodeURIComponent(configuredDomain)}`);
   const reportTriage = page.locator('[data-forwarded-mail-triage=""]');
   await expect(reportTriage).toBeVisible({ timeout: 30_000 });
 
   // Population first: generic SPF guidance or an empty explanation cannot satisfy this workflow.
   const forwardedArticle = reportTriage.locator(
-    'article[data-forwarded-mail-source]:has([data-forwarded-mail-kind="benign-forwarding"])',
+    `article[data-forwarded-mail-source="${forwardSourceIp}"]:has([data-forwarded-mail-kind="benign-forwarding"])`,
   );
   await expect(forwardedArticle).toHaveCount(1);
   const selected = forwardedArticle.locator('[data-forwarded-mail-explanation=""]');
@@ -49,7 +55,7 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
 
   const sourceLink = forwardedArticle.getByRole("link", { name: /.+/u }).first();
   const sourceHref = await sourceLink.getAttribute("href");
-  expect(sourceHref).toMatch(/^\/sources\/[^/]+$/u);
+  expect(sourceHref).toBe(`/sources/${encodeURIComponent(forwardSourceIp)}`);
   if (sourceHref === null) throw new Error("The forwarded source link is missing its target.");
   await sourceLink.click();
   await expect(page).toHaveURL(/\/sources\/[^/]+$/u);
@@ -73,11 +79,28 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
     [
       "/api/v1/domains",
       "/api/v1/domains",
-      `/api/v1/report-surface?policyDomain=${encodeURIComponent(policyDomain)}`,
-      `/api/v1/reports?policyDomain=${encodeURIComponent(policyDomain)}&limit=100`,
+      `/api/v1/report-surface?policyDomain=${encodeURIComponent(configuredDomain)}`,
+      `/api/v1/reports?policyDomain=${encodeURIComponent(configuredDomain)}&limit=100`,
       "/api/v1/source-entities",
       "/api/v1/source-entities",
       sourceHref.replace("/sources/", "/api/v1/sources/"),
     ].sort(),
   );
 });
+
+function requiredFixtureDomain() {
+  const value = process.env.WAVE28_FIXTURE_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "");
+  if (value === undefined || !value.startsWith("wave28-fixture.")) {
+    throw new Error("WAVE28_FIXTURE_DOMAIN must select the authorized Wave 28 fixture domain.");
+  }
+  return value;
+}
+
+/** @param {string} name */
+function requiredSourceIp(name) {
+  const value = process.env[name]?.trim();
+  if (value === undefined || value === "" || !/^[0-9a-f:.]+$/iu.test(value)) {
+    throw new Error(`${name} must select a Wave 28 source IP at runtime.`);
+  }
+  return value;
+}

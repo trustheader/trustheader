@@ -39,6 +39,7 @@ import {
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
+import { createD1InboundChannelStore } from "../features/inbound/channel";
 import {
   createCorrespondentPostureScheduledHandler,
   createD1CorrespondentPostureRepository,
@@ -1374,7 +1375,7 @@ async function persistInboundMessageAnalysis(
   database: D1Database,
   message: InboundCopyMessage,
 ): Promise<void> {
-  await persistInboundCopyMessage(database, message);
+  await persistInboundCopyMessage(database, message, createD1InboundChannelStore(database));
   let authentication: ReturnType<typeof parseAuthenticationEvidence> | null = null;
   try {
     authentication = parseAuthenticationEvidence(
@@ -1384,7 +1385,11 @@ async function persistInboundMessageAnalysis(
         arcAuthenticationResults: message.headers.arcAuthenticationResults,
         arcSeals: message.headers.arcSeals,
       },
-      { dialect: "rfc8601" },
+      {
+        dialect: "rfc8601",
+        arcAuthenticationResults:
+          message.authenticationEvidencePolicy === "rfc8617-arc" ? "rfc8617" : "disabled",
+      },
     );
   } catch (error) {
     if (!(error instanceof AuthenticationHeaderError)) throw error;

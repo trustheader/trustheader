@@ -24,45 +24,87 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
     stringArray(value.headers.authenticationResults) &&
     stringArray(value.headers.receivedSpf) &&
     stringArray(value.headers.arcAuthenticationResults) &&
-    stringArray(value.headers.arcSeals)
+    stringArray(value.headers.arcSeals) &&
+    (value.authenticationEvidencePolicy === undefined ||
+      value.authenticationEvidencePolicy === "rfc8601-only" ||
+      value.authenticationEvidencePolicy === "rfc8617-arc")
   );
 }
 
 export async function persistInboundCopyMessage(
   database: InboundEvidenceDatabase,
   message: InboundCopyMessage,
+  receiptObserver?: InboundReceiptObserver,
 ): Promise<void> {
   await writeInboundEvidence(database, message, extractVerdicts(message));
+  // Receipt verification means that a qualifying copy made it through the
+  // durable evidence write. Admission alone would also count rejected,
+  // ordinary-mail, or outbound-copy traffic as a configured route.
+  await receiptObserver?.markReceiptObserved(message.tenantId, message.receivedAt);
+}
+
+/**
+ * The processor supplies this from the tenant-bound inbound-channel store.
+ * It is deliberately called only after a qualifying inbound copy persists.
+ */
+export interface InboundReceiptObserver {
+  markReceiptObserved(tenantId: string, observedAt: string): Promise<void>;
 }
 
 export function extractVerdicts(message: InboundCopyMessage): readonly ParsedInboundVerdict[] {
+  const observations: ParsedInboundVerdict[] = [];
   try {
     const parsed = parseAuthenticationEvidence(
       {
         authenticationResults: message.headers.authenticationResults,
         receivedSpf: message.headers.receivedSpf,
-        arcAuthenticationResults: message.headers.arcAuthenticationResults,
-        arcSeals: message.headers.arcSeals,
       },
       // Provider-specific tolerance is only safe once a trusted route/config seam supplies it.
       // Header syntax is attacker-controlled and must never select Microsoft or Google mode.
       { dialect: "rfc8601" },
     );
-    return parsed.observations.slice(0, 32).map((observation) => ({
-      method: observation.method,
-      result: observation.result,
-      provenance: INBOUND_VERDICT_PROVENANCE,
-    }));
+    observations.push(
+      ...parsed.observations.map((observation) => ({
+        method: observation.method,
+        result: observation.result,
+        provenance: INBOUND_VERDICT_PROVENANCE,
+      })),
+    );
   } catch (error: unknown) {
     if (!(error instanceof AuthenticationHeaderError)) throw error;
-    return [
-      {
-        method: "authentication",
-        result: "malformed",
-        provenance: INBOUND_VERDICT_PROVENANCE,
-      },
-    ];
+    observations.push(malformedVerdict());
   }
+  for (const value of message.headers.arcAuthenticationResults) {
+    try {
+      const parsed = parseAuthenticationEvidence(
+        { authenticationResults: [], arcAuthenticationResults: [value] },
+        {
+          dialect: "rfc8601",
+          arcAuthenticationResults:
+            message.authenticationEvidencePolicy === "rfc8617-arc" ? "rfc8617" : "disabled",
+        },
+      );
+      observations.push(
+        ...parsed.observations.map((observation) => ({
+          method: observation.method,
+          result: observation.result,
+          provenance: INBOUND_VERDICT_PROVENANCE,
+        })),
+      );
+    } catch (error: unknown) {
+      if (!(error instanceof AuthenticationHeaderError)) throw error;
+      observations.push(malformedVerdict());
+    }
+  }
+  return observations.slice(0, 32);
+}
+
+function malformedVerdict(): ParsedInboundVerdict {
+  return {
+    method: "authentication",
+    result: "malformed",
+    provenance: INBOUND_VERDICT_PROVENANCE,
+  };
 }
 
 function stringArray(value: unknown): value is readonly string[] {

@@ -99,6 +99,8 @@ export function parseAuthenticationEvidence(
   input: AuthenticationEvidenceInput,
   options: {
     readonly dialect: AuthenticationDialect;
+    /** The caller's trusted route/config policy; message headers never select it. */
+    readonly arcAuthenticationResults?: "disabled" | "rfc8617";
     readonly limits?: Partial<AuthenticationHeaderLimits>;
   },
 ): ParsedAuthenticationEvidence {
@@ -132,15 +134,17 @@ export function parseAuthenticationEvidence(
     observations.push(parseReceivedSpfValue(value, limits, budget));
   }
   for (const value of arcAuthenticationResults) {
-    const segments = splitStructured(value, limits.commentDepth);
-    const instance = /^i\s*=\s*([1-9][0-9]?)$/i.exec(segments[0] ?? "");
-    if (instance === null || Number(instance[1]) > 50) {
-      throw new AuthenticationHeaderError("malformed-arc-authentication-results");
+    if (options.arcAuthenticationResults !== "rfc8617") {
+      throw new AuthenticationHeaderError("arc-authentication-results-disabled");
     }
+    const payload = parseArcAuthenticationResultsPayload(value, limits);
     observations.push(
       ...parseAuthenticationResultsValue(
-        segments.slice(1).join(";"),
-        options.dialect,
+        payload,
+        // RFC 8617 defines AAR as an instance tag followed by an RFC 8601
+        // authres-payload. It is not a provider dialect, so an attacker
+        // cannot select relaxed provider parsing by choosing ARC syntax.
+        "rfc8601",
         "arc-authentication-results",
         limits,
         budget,
@@ -152,6 +156,24 @@ export function parseAuthenticationEvidence(
     observations,
     arcExplanation: parseArcExplanation(arcSeals, limits),
   };
+}
+
+/** RFC 8617 section 4.1.1: `instance [CFWS] ";" authres-payload`. */
+function parseArcAuthenticationResultsPayload(
+  value: string,
+  limits: AuthenticationHeaderLimits,
+): string {
+  const segments = splitStructured(value, limits.commentDepth);
+  const instance = /^i\s*=\s*([1-9][0-9]?)$/i.exec(segments[0] ?? "");
+  if (
+    instance === null ||
+    Number(instance[1]) > 50 ||
+    segments.length < 2 ||
+    segments.some((segment) => segment === "")
+  ) {
+    throw new AuthenticationHeaderError("malformed-arc-authentication-results");
+  }
+  return segments.slice(1).join(";");
 }
 
 function parseAuthenticationResultsValue(
@@ -385,9 +407,14 @@ function splitStructured(value: string, maximumCommentDepth: number): string[] {
 }
 
 function parseAuthservId(value: string): string {
-  const identifier = value.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  const tokens = value.trim().split(/\s+/);
+  const identifier = tokens[0]?.toLowerCase() ?? "";
   if (!/^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$/.test(identifier)) {
     throw new AuthenticationHeaderError("malformed-authserv-id");
+  }
+  const version = tokens[1];
+  if (tokens.length > 2 || (version !== undefined && version !== "1")) {
+    throw new AuthenticationHeaderError("unsupported-authres-version");
   }
   return identifier;
 }

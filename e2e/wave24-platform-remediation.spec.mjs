@@ -1,8 +1,10 @@
+import process from "node:process";
 import { expect, test } from "@playwright/test";
 
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
+const platformSourceIp = requiredSourceIp("WAVE28_PLATFORM_SOURCE_IP");
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
@@ -43,6 +45,7 @@ test("a failing attributed source gives the operator platform-specific remediati
       entity.compliancePercent < 100 &&
       entity.addresses?.some(
         (address) =>
+          address.ip === platformSourceIp &&
           Number.isSafeInteger(address.messageCount) &&
           Number.isSafeInteger(address.passingMessages) &&
           address.messageCount > address.passingMessages,
@@ -57,7 +60,9 @@ test("a failing attributed source gives the operator platform-specific remediati
   if (candidate.key === undefined || !candidate.key.startsWith("catalogue:")) {
     throw new Error("The attributed source key is malformed.");
   }
-  const address = candidate.addresses?.find((item) => item.messageCount > item.passingMessages);
+  const address = candidate.addresses?.find(
+    (item) => item.ip === platformSourceIp && item.messageCount > item.passingMessages,
+  );
   if (address === undefined) throw new Error("The failing source address is missing.");
   const platformKey = candidate.key.slice("catalogue:".length);
   const proof = platformProof.get(platformKey);
@@ -99,3 +104,12 @@ test("a failing attributed source gives the operator platform-specific remediati
     ].sort(),
   );
 });
+
+/** @param {string} name */
+function requiredSourceIp(name) {
+  const value = process.env[name]?.trim();
+  if (value === undefined || value === "" || !/^[0-9a-f:.]+$/iu.test(value)) {
+    throw new Error(`${name} must select a Wave 28 source IP at runtime.`);
+  }
+  return value;
+}

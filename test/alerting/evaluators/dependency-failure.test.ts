@@ -1,8 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createDependencyFailureEvaluator } from "../../../src/alerting/evaluators/dependency-failure";
 
 describe("dependency failure evaluator", () => {
+  it("does not emit an alert when the scheduled observation has no transition", async () => {
+    const listTransitionFailures = vi.fn(async () => []);
+    const evaluator = createDependencyFailureEvaluator({
+      replace: async () => undefined,
+      list: async () => [],
+      listTransitionFailures,
+    });
+
+    await expect(evaluator.evaluate(context())).resolves.toBeNull();
+    expect(listTransitionFailures).toHaveBeenCalledWith("tenant-test", "example.invalid");
+  });
+
   it("emits one durable alert key for a hard-failure transition, not a transient outage", async () => {
     const evaluator = createDependencyFailureEvaluator({
       replace: async () => undefined,

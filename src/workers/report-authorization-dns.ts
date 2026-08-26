@@ -29,6 +29,7 @@ interface ReportAuthorizationDnsEnvironment extends OtlpExportEnvironment {
   REPORT_AUTH_ZONE_ID?: string;
   REPORT_AUTH_DNS_TOKEN_STORE?: SecretStoreBinding;
   REPORT_AUTH_ZONE_ID_STORE?: SecretStoreBinding;
+  DNS_PROOF_ALLOWLIST?: string;
   DNS_RESOLVER_PRIMARY?: string;
   DNS_RESOLVER_SECONDARY?: string;
   ALLOW_INSECURE_LOCAL_RESOLVER?: string;
@@ -53,6 +54,15 @@ export type ExactValueDnsResult =
 export type ExactValueDnsReadBack =
   | { readonly status: "verified"; readonly values: readonly string[] }
   | { readonly status: "denied" | "unavailable" };
+export interface ProofScratchWriteInput {
+  readonly name: string;
+  readonly type: string;
+  readonly value: string;
+}
+export interface ProofTeardownInput {
+  readonly name: string;
+  readonly type: string;
+}
 
 /**
  * Credential-bearing RPC entrypoint. Cloudflare requires a handler to
@@ -147,6 +157,39 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
   }): Promise<ExactValueDnsReadBack> {
     return readBack(this.env, this.ctx.props, input);
   }
+
+  /**
+   * Proof-only DNS mutation. Its caller never supplies an operation ID, zone,
+   * tenant, or provider configuration; the generated proof namespace is the
+   * durable audit marker for the fixture-only operation.
+   */
+  async proofScratchWrite(input: ProofScratchWriteInput): Promise<ExactValueDnsResult> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "rpc",
+        correlationId: operation.correlationId,
+        environment: this.env,
+        context: this.ctx,
+      },
+      () => proofScratchWrite(this.env, this.ctx.props, input),
+    );
+  }
+
+  async proofTeardown(input: ProofTeardownInput): Promise<ExactValueDnsResult> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "rpc",
+        correlationId: operation.correlationId,
+        environment: this.env,
+        context: this.ctx,
+      },
+      () => proofTeardown(this.env, this.ctx.props, input),
+    );
+  }
 }
 
 export interface ExactValueDnsRuntime {
@@ -160,13 +203,109 @@ export async function applyExactValue(
   input: ExactValueDnsOperation,
   runtime: ExactValueDnsRuntime = {},
 ): Promise<ExactValueDnsResult> {
+  return applyExactValueInternal(env, props, input, runtime, false);
+}
+
+export async function proofScratchWrite(
+  env: ReportAuthorizationDnsEnvironment,
+  props: ReportAuthorizationDnsProps,
+  input: ProofScratchWriteInput,
+  runtime: ExactValueDnsRuntime = {},
+): Promise<ExactValueDnsResult> {
+  if (!validProofValue(input.value)) return denyProofTarget(env, props);
+  return applyProofOperation(env, props, input.name, input.type, [input.value.trim()], runtime);
+}
+
+export async function proofTeardown(
+  env: ReportAuthorizationDnsEnvironment,
+  props: ReportAuthorizationDnsProps,
+  input: ProofTeardownInput,
+  runtime: ExactValueDnsRuntime = {},
+): Promise<ExactValueDnsResult> {
+  return applyProofOperation(env, props, input.name, input.type, [], runtime);
+}
+
+async function applyProofOperation(
+  env: ReportAuthorizationDnsEnvironment,
+  props: ReportAuthorizationDnsProps,
+  rawName: string,
+  type: string,
+  proposed: readonly string[],
+  runtime: ExactValueDnsRuntime,
+): Promise<ExactValueDnsResult> {
+  const tenantId = props.tenantId?.trim() ?? "";
+  const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
+  if (env.DB === undefined || tenantId === "" || reportingDomain === null)
+    return { status: "unavailable" };
+  const name = normalizeDnsName(rawName);
+  if (
+    name === null ||
+    type !== "TXT" ||
+    !proofTargetAllowed(env.DNS_PROOF_ALLOWLIST, name) ||
+    !insideZone(name, reportingDomain)
+  ) {
+    return denyProofTarget(env, props);
+  }
+  try {
+    const [tokenValue, zoneValue] = await Promise.all([
+      resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
+        secretName: "REPORT_AUTH_DNS_TOKEN",
+        validate: nonBlankStoreValue,
+      }),
+      resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID, {
+        secretName: "REPORT_AUTH_ZONE_ID",
+        validate: nonBlankStoreValue,
+      }),
+    ]);
+    const token = tokenValue?.trim() ?? "";
+    const zoneId = zoneValue?.trim() ?? "";
+    if (token === "" || zoneId === "") return { status: "unavailable" };
+    const publisher =
+      runtime.createPublisher?.(token, zoneId) ??
+      createExactValueDnsPublisher({ apiToken: token, zoneId });
+    const expectedCurrent = canonicalValues(await publisher.read(name, "TXT"));
+    return applyExactValueInternal(
+      env,
+      props,
+      {
+        operationId: proofOperationId(),
+        tenantId,
+        name,
+        type: "TXT",
+        expectedCurrent,
+        proposed: canonicalValues(proposed),
+      },
+      runtime,
+      true,
+    );
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+async function denyProofTarget(
+  env: ReportAuthorizationDnsEnvironment,
+  props: ReportAuthorizationDnsProps,
+): Promise<ExactValueDnsResult> {
+  if (env.DB !== undefined)
+    await appendDenial(env.DB, props.tenantId?.trim() ?? "", null, "proof-target-denied");
+  return { status: "denied" };
+}
+
+async function applyExactValueInternal(
+  env: ReportAuthorizationDnsEnvironment,
+  props: ReportAuthorizationDnsProps,
+  input: ExactValueDnsOperation,
+  runtime: ExactValueDnsRuntime,
+  proofOperation: boolean,
+): Promise<ExactValueDnsResult> {
   const tenantId = props.tenantId?.trim() ?? "";
   const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
   if (env.DB === undefined || tenantId === "" || reportingDomain === null)
     return { status: "unavailable" };
   const name = normalizeDnsName(input.name);
   if (
-    !validInput(input) ||
+    !validInput(input, proofOperation) ||
     input.tenantId !== tenantId ||
     name === null ||
     !insideZone(name, reportingDomain)
@@ -239,20 +378,48 @@ export async function applyExactValue(
   }
 }
 
-function validInput(input: ExactValueDnsOperation): boolean {
+function validInput(input: ExactValueDnsOperation, proofOperation = false): boolean {
   return (
-    /^[0-9A-HJKMNP-TV-Z]{26}$/u.test(input.operationId) &&
+    (proofOperation
+      ? validProofOperationId(input.operationId)
+      : validOperationId(input.operationId)) &&
     input.type === "TXT" &&
     Array.isArray(input.expectedCurrent) &&
     Array.isArray(input.proposed) &&
     input.expectedCurrent.every((value) => typeof value === "string") &&
-    input.proposed.length > 0 &&
+    (proofOperation || input.proposed.length > 0) &&
     input.expectedCurrent.length <= 16 &&
     input.proposed.length <= 16 &&
     [...input.expectedCurrent, ...input.proposed].every(
       (value) => typeof value === "string" && value.length > 0 && value.length <= 4096,
     )
   );
+}
+function validOperationId(value: string): boolean {
+  return /^[0-9A-HJKMNP-TV-Z]{26}$/u.test(value);
+}
+function validProofOperationId(value: string): boolean {
+  return /^proof:[0-9A-HJKMNP-TV-Z]{26}$/u.test(value);
+}
+function validProofValue(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 4096;
+}
+function proofTargetAllowed(rawAllowlist: string | undefined, name: string): boolean {
+  if (typeof rawAllowlist !== "string" || rawAllowlist.trim() === "") return false;
+  const names = rawAllowlist.split(",").map((entry) => normalizeDnsName(entry));
+  return names.every((entry) => entry !== null) && names.includes(name);
+}
+function proofOperationId(): string {
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  let timestamp = Date.now();
+  let identifier = "";
+  for (let index = 0; index < 10; index += 1) {
+    identifier = alphabet[timestamp % 32] + identifier;
+    timestamp = Math.floor(timestamp / 32);
+  }
+  const entropy = crypto.getRandomValues(new Uint8Array(16));
+  for (const value of entropy) identifier += alphabet[value & 31];
+  return `proof:${identifier}`;
 }
 function normalizeDnsName(value: string): string | null {
   const name = value.trim().toLowerCase().replace(/\.$/u, "");

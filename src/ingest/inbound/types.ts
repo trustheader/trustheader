@@ -1,6 +1,9 @@
 export const INBOUND_COPY_KIND = "inbound-copy" as const;
 export const INBOUND_VERDICT_PROVENANCE = "unverified-channel" as const;
 
+/** Chosen from the persisted, operator-selected inbound channel configuration. */
+export type InboundAuthenticationEvidencePolicy = "rfc8601-only" | "rfc8617-arc";
+
 export type InboundCopyClassification =
   | "journal-wrapper"
   | "dual-delivery"
@@ -26,6 +29,11 @@ export interface InboundCopyMessage {
   readonly receivedAt: string;
   readonly classification: "journal-wrapper" | "dual-delivery";
   readonly headers: BoundedInboundHeaders;
+  /**
+   * Syntax policy only; ARC remains unverified-channel evidence. Absent on
+   * queued pre-policy messages and therefore treated as RFC 8601 only.
+   */
+  readonly authenticationEvidencePolicy?: InboundAuthenticationEvidencePolicy;
   readonly verdictProvenance: typeof INBOUND_VERDICT_PROVENANCE;
 }
 

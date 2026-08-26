@@ -126,7 +126,23 @@ import "./observability/telemetry";
   mkdirSync(path.join(root, ".github/workflows"), { recursive: true });
   writeFileSync(
     path.join(root, ".github/workflows/ci.yml"),
-    `jobs:\n  gate:\n    runs-on: ${options.runnerLabel ?? "arc-arm64"}\n`,
+    `jobs:
+  gate:
+    runs-on: ${options.runnerLabel ?? "arc-arm64"}
+  deploy:
+    environment: production
+    steps:
+      - run: npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env app
+`,
+  );
+  writeFileSync(
+    path.join(root, "package.json"),
+    JSON.stringify({
+      scripts: {
+        "deploy:dry-run":
+          'wrangler deploy --dry-run --cwd /tmp --config "$repo_root/wrangler.jsonc" --env app',
+      },
+    }),
   );
   writeFileSync(
     path.join(root, "migrations/0001_initial.sql"),

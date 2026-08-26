@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   artifactFormatLabel,
   buildScheduledExportInput,
+  buildScheduledExportTimePatch,
   createScheduledExportsRequestCoordinator,
   loadScheduledExport,
   loadScheduledExports,
@@ -35,6 +36,7 @@ describe("scheduled export client contract", () => {
     const markup = renderToStaticMarkup(
       createElement(SelectedScheduleActions, {
         schedule: { ...schedule(), enabled: false },
+        onUpdateTime: () => {},
         onToggle: () => {},
         onRemove: () => {},
       }),
@@ -44,6 +46,7 @@ describe("scheduled export client contract", () => {
     expect(markup).toContain('aria-labelledby="selected-schedule-title"');
     expect(markup).toContain('<h2 id="selected-schedule-title">Selected schedule</h2>');
     expect(markup).toContain("Resume schedule");
+    expect(markup).toContain("Update UTC time");
     expect(markup).toContain("Remove schedule");
     expect(markup).toContain("Removing this schedule stops its future reports");
     expect(markup).toContain("Already-generated download files will no longer be available");
@@ -70,6 +73,14 @@ describe("scheduled export client contract", () => {
       enabled: true,
       emailChannelId: null,
     });
+  });
+
+  it("moves a schedule time without changing its reporting date or cadence shape", () => {
+    expect(buildScheduledExportTimePatch(schedule(), "12:00")).toEqual({
+      cadence: { unit: "day", interval: 1, atUtc: "12:00" },
+      anchorAt: "2026-08-20T12:00:00.000Z",
+    });
+    expect(() => buildScheduledExportTimePatch(schedule(), "24:00")).toThrow("valid UTC time");
   });
 
   it.each([

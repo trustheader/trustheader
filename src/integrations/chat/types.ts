@@ -41,6 +41,25 @@ export interface ChatAuditRecorder {
   record(event: ChatAuditEvent): Promise<void>;
 }
 
+export type ChatSecurityEventKind = "rejection" | "replay";
+
+export interface ChatSecurityEvent {
+  readonly kind: ChatSecurityEventKind;
+  readonly tenantId: string;
+  readonly platform: ChatPlatform;
+  readonly routePath: "/integrations/slack" | "/integrations/teams";
+  readonly actor: string;
+  readonly operation: ChatOperationKind | null;
+  readonly reason: string;
+  readonly outcome: number;
+  readonly replayKey: string | null;
+  readonly occurredAt: string;
+}
+
+export interface ChatSecurityEventRecorder {
+  record(event: ChatSecurityEvent): Promise<void>;
+}
+
 export interface ChatProductResult {
   readonly status: "ok" | "not-found" | "unavailable";
 }
@@ -102,6 +121,7 @@ export interface ChatCallbackDependencies {
   readonly verifyTeamsToken?: TeamsTokenVerifier;
   readonly identities: ChatIdentityCapability;
   readonly audit: ChatAuditRecorder;
+  readonly securityEvents: ChatSecurityEventRecorder;
   readonly threads: ChatThreadStateNamespace;
   readonly product: ChatProductCapabilities;
 }

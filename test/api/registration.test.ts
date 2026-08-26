@@ -76,6 +76,57 @@ describe("registration persistence", () => {
     ]);
     expect(statements[1]?.sql).toContain("ON CONFLICT (tenant_id, domain)");
   });
+
+  it("records each registration field that changed since the prior observation", async () => {
+    const statements: { sql: string; values: unknown[] }[] = [];
+    const previous = {
+      expires_at: "2030-01-01T00:00:00.000Z",
+      lock_codes_json: '["client transfer prohibited"]',
+      nameservers_json: '["ns1.example.invalid"]',
+      registrant_handle: "opaque-handle",
+      delegation_signed: 1,
+    };
+    const prepare = vi.fn((sql: string) => {
+      const statement = {
+        sql,
+        values: [] as unknown[],
+        bind(...values: unknown[]) {
+          statement.values = values;
+          statements.push(statement);
+          return statement;
+        },
+        first: vi.fn(() => Promise.resolve(previous)),
+        all: vi.fn(() => Promise.resolve({ results: [] })),
+        run: vi.fn(() => Promise.resolve({})),
+      };
+      return statement;
+    });
+
+    const changed = await createD1RegistrationPersistence({ prepare }).save(
+      "tenant-a",
+      "example.invalid",
+      {
+        ...state(),
+        expiryAt: "2031-01-01T00:00:00.000Z",
+        lockCodes: ["server transfer prohibited"],
+        nameservers: ["ns2.example.invalid"],
+        registrantHandle: "new-opaque-handle",
+        delegationSigned: false,
+      },
+      "2026-08-26T12:00:00.000Z",
+    );
+
+    expect(changed).toEqual([
+      "expires-at",
+      "lock-codes",
+      "nameservers",
+      "registrant-handle",
+      "delegation-signed",
+    ]);
+    expect(statements[1]?.values.at(-1)).toBe(
+      '["expires-at","lock-codes","nameservers","registrant-handle","delegation-signed"]',
+    );
+  });
 });
 
 function state(): RegistrationState {

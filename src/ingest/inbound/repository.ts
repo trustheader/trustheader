@@ -29,16 +29,28 @@ export async function writeInboundEvidence(
     database
       .prepare(`INSERT INTO correspondent (
         tenant_id, sender_domain, first_seen_at, last_seen_at, observed_count
-      ) VALUES (?, ?, ?, ?, 1)
+      ) SELECT ?, ?, ?, ?, 1
+        WHERE NOT EXISTS (
+          SELECT 1 FROM inbound_evidence
+           WHERE tenant_id = ? AND evidence_id = ?
+        )
       ON CONFLICT (tenant_id, sender_domain) DO UPDATE SET
         last_seen_at = excluded.last_seen_at,
         observed_count = correspondent.observed_count + 1`)
-      .bind(message.tenantId, senderDomain, message.receivedAt, message.receivedAt),
+      .bind(
+        message.tenantId,
+        senderDomain,
+        message.receivedAt,
+        message.receivedAt,
+        message.tenantId,
+        message.receiptId,
+      ),
     database
       .prepare(`INSERT INTO inbound_evidence (
         tenant_id, evidence_id, correspondent_sender_domain, received_at,
         classification, dimensions_json, verdicts_json, verdict_provenance
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (tenant_id, evidence_id) DO NOTHING`)
       .bind(
         message.tenantId,
         message.receiptId,

@@ -15,6 +15,39 @@ describe("registration change evaluator", () => {
       eventKey: "registration-expiry:example.invalid:2026-08-25T00:00:00Z",
     });
   });
+
+  it("does not alert for an initial observation without a registration transition", async () => {
+    const evaluator = createRegistrationChangeEvaluator({
+      load: async () => ({
+        observedAt: "2026-08-26T12:00:00Z",
+        expiresAt: "2035-01-01T00:00:00Z",
+        changedFields: ["initial-observation"],
+      }),
+    });
+
+    await expect(evaluator.evaluate(context())).resolves.toBeNull();
+  });
+
+  it("emits a registration-change event for a non-expiry field transition", async () => {
+    const evaluator = createRegistrationChangeEvaluator({
+      load: async () => ({
+        observedAt: "2026-08-26T12:00:00Z",
+        expiresAt: "2035-01-01T00:00:00Z",
+        changedFields: ["lock-codes", "nameservers", "registrant-handle"],
+      }),
+    });
+
+    await expect(evaluator.evaluate(context())).resolves.toMatchObject({
+      eventType: "registration-change",
+      eventKey: "registration-change:example.invalid:2026-08-26T12:00:00Z",
+      detail: JSON.stringify({
+        observedAt: "2026-08-26T12:00:00Z",
+        expiresAt: "2035-01-01T00:00:00Z",
+        changedFields: ["lock-codes", "nameservers", "registrant-handle"],
+        expiryWarningDays: 30,
+      }),
+    });
+  });
 });
 function context() {
   const config = {

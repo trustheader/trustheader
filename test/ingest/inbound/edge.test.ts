@@ -230,6 +230,7 @@ describe("inbound edge integration", () => {
     });
     expect(input.cancel).toHaveBeenCalledOnce();
     expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ authenticationEvidencePolicy: "rfc8617-arc" });
     const serialized = JSON.stringify(queued);
     expect(serialized).toContain("receipt-synthetic");
     for (const forbidden of ["SECRET", "BODY", "user@", "r2Key", "raw"]) {
@@ -249,6 +250,7 @@ function activeAddress() {
     tenant_id: "tenant-a",
     opt_in_state: "enabled",
     address_token: token,
+    provider_path: "microsoft-365",
   };
 }
 

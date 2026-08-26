@@ -23,6 +23,7 @@ const message: InboundCopyMessage = {
     arcSeals: [],
     listIdDomains: [],
   },
+  authenticationEvidencePolicy: "rfc8617-arc",
   verdictProvenance: "unverified-channel",
 };
 
@@ -36,6 +37,34 @@ describe("inbound metadata queue processing", () => {
     ]);
     await persistInboundCopyMessage({ batch, prepare } as never, message);
     expect(batch).toHaveBeenCalledOnce();
+  });
+
+  it("marks receipt only after a qualifying inbound copy has persisted", async () => {
+    const batch = vi.fn(async () => undefined);
+    const prepare = vi.fn(() => ({ bind: vi.fn(() => ({})) }));
+    const markReceiptObserved = vi.fn(async () => undefined);
+
+    await persistInboundCopyMessage({ batch, prepare } as never, message, {
+      markReceiptObserved,
+    });
+
+    expect(batch).toHaveBeenCalledOnce();
+    expect(markReceiptObserved).toHaveBeenCalledExactlyOnceWith("tenant-a", message.receivedAt);
+  });
+
+  it("does not mark receipt when the evidence write fails", async () => {
+    const markReceiptObserved = vi.fn(async () => undefined);
+    await expect(
+      persistInboundCopyMessage(
+        {
+          batch: vi.fn(async () => Promise.reject(new Error("D1 unavailable"))),
+          prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
+        } as never,
+        message,
+        { markReceiptObserved },
+      ),
+    ).rejects.toThrow("D1 unavailable");
+    expect(markReceiptObserved).not.toHaveBeenCalled();
   });
 
   it("fails closed for a bare result instead of inferring the Microsoft dialect", () => {
@@ -54,6 +83,89 @@ describe("inbound metadata queue processing", () => {
       extractVerdicts({
         ...message,
         headers: { ...message.headers, authenticationResults: ["receiver.invalid; spf="] },
+      }),
+    ).toEqual([
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
+  it("parses RFC 8617 AAR through RFC 8601 without enabling a provider dialect", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        headers: {
+          ...message.headers,
+          authenticationResults: [],
+          arcAuthenticationResults: [
+            "i=1; receiver.invalid 1; spf=pass smtp.mailfrom=source.invalid; dkim=pass header.d=source.invalid; arc=pass",
+          ],
+        },
+      }),
+    ).toEqual([
+      { method: "spf", result: "pass", provenance: "unverified-channel" },
+      { method: "dkim", result: "pass", provenance: "unverified-channel" },
+      { method: "arc", result: "pass", provenance: "unverified-channel" },
+    ]);
+  });
+
+  it("keeps malformed ARC payloads explicit rather than selecting a relaxed dialect", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        headers: {
+          ...message.headers,
+          authenticationResults: [],
+          arcAuthenticationResults: ["i=1; spf=pass smtp.mailfrom=source.invalid"],
+        },
+      }),
+    ).toEqual([
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
+  it("records an unsupported RFC 8601 authserv version as malformed", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        headers: {
+          ...message.headers,
+          authenticationResults: [],
+          arcAuthenticationResults: ["i=1; receiver.invalid 2; spf=pass"],
+        },
+      }),
+    ).toEqual([
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
+  it("requires the channel-supplied ARC policy and retains valid RFC 8601 observations", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        authenticationEvidencePolicy: "rfc8601-only",
+        headers: {
+          ...message.headers,
+          authenticationResults: ["receiver.invalid; spf=pass"],
+          arcAuthenticationResults: ["i=1; receiver.invalid; dkim=pass header.d=source.invalid"],
+        },
+      }),
+    ).toEqual([
+      { method: "spf", result: "pass", provenance: "unverified-channel" },
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
+  it("keeps pre-policy queued messages compatible but does not enable ARC from their headers", () => {
+    const { authenticationEvidencePolicy: _ignoredPolicy, ...prePolicyMessage } = message;
+    expect(isInboundCopyMessage(prePolicyMessage)).toBe(true);
+    expect(
+      extractVerdicts({
+        ...prePolicyMessage,
+        headers: {
+          ...message.headers,
+          authenticationResults: [],
+          arcAuthenticationResults: ["i=1; receiver.invalid; dkim=pass header.d=source.invalid"],
+        },
       }),
     ).toEqual([
       { method: "authentication", result: "malformed", provenance: "unverified-channel" },

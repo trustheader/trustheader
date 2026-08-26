@@ -167,7 +167,7 @@ describe("RFC 8617 ARC advisory evidence", () => {
           "i=2; a=rsa-sha256; cv=pass; d=relay.invalid; s=arc; b=synthetic",
         ],
       },
-      { dialect: "rfc8601" },
+      { dialect: "rfc8601", arcAuthenticationResults: "rfc8617" },
     );
     expect(parsed.arcExplanation).toEqual({
       kind: "advisory-failure-explanation",
@@ -193,6 +193,18 @@ describe("RFC 8617 ARC advisory evidence", () => {
       { dialect: "rfc8601" },
     );
     expect(parsed.arcExplanation).toBeNull();
+  });
+
+  it("rejects an empty RFC 8617 payload segment", () => {
+    expect(() =>
+      parseAuthenticationEvidence(
+        {
+          authenticationResults: [],
+          arcAuthenticationResults: ["i=1; relay.invalid; dkim=pass;"],
+        },
+        { dialect: "rfc8601", arcAuthenticationResults: "rfc8617" },
+      ),
+    ).toThrow(/malformed-arc-authentication-results/);
   });
 });
 

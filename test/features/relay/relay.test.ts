@@ -20,7 +20,10 @@ describe("relay credentials", () => {
     const sent: unknown[] = [];
     const result = await submitRelayMessage({
       store,
-      mailer: { send: async (message) => void sent.push(message) },
+      mailer: {
+        fromAddress: `alerts@${fromDomain}`,
+        send: async (message) => void sent.push(message),
+      },
       presentedCredential: issued.presentedCredential,
       from: `relay@${fromDomain}`,
       to: "attacker@example.invalid",
@@ -39,6 +42,7 @@ describe("relay credentials", () => {
     const result = await submitRelayMessage({
       store,
       mailer: {
+        fromAddress: `alerts@${fromDomain}`,
         send: async () => expect.unreachable("oversized mail must not be sent"),
       },
       presentedCredential: issued.presentedCredential,
@@ -57,7 +61,10 @@ describe("relay credentials", () => {
     const sent: string[] = [];
     const input = () => ({
       store,
-      mailer: { send: async () => void sent.push("sent") },
+      mailer: {
+        fromAddress: `alerts@${fromDomain}`,
+        send: async () => void sent.push("sent"),
+      },
       presentedCredential: issued.presentedCredential,
       from: `relay@${fromDomain}`,
       to: recipient,
@@ -82,6 +89,7 @@ describe("relay credentials", () => {
     const result = await submitRelayMessage({
       store,
       mailer: {
+        fromAddress: `alerts@${fromDomain}`,
         send: async () => expect.unreachable("revoked mail must not be sent"),
       },
       presentedCredential: issued.presentedCredential,
@@ -93,6 +101,57 @@ describe("relay credentials", () => {
 
     expect(result.outcome).toBe("rejected-policy");
     expect(store.attempts.at(-1)?.reason).toBe("credential-revoked");
+  });
+
+  it("uses the configured sender identity instead of handing a caller-selected local part to the adapter", async () => {
+    const store = memoryStore();
+    const issued = await issue(store);
+    const sent: Array<{ from: string }> = [];
+    const configuredSender = `alerts@${fromDomain}`;
+    const result = await submitRelayMessage({
+      store,
+      mailer: {
+        fromAddress: configuredSender,
+        send: async (message) => {
+          if (message.from !== configuredSender) {
+            throw new Error("Relay sender is outside the configured sending identity.");
+          }
+          sent.push({ from: message.from });
+        },
+      },
+      presentedCredential: issued.presentedCredential,
+      from: `application@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "message",
+    });
+
+    expect(result.outcome).toBe("delivered");
+    expect(sent).toEqual([{ from: configuredSender }]);
+  });
+
+  it("rejects a configured sender outside the credential domain before reservation", async () => {
+    const store = memoryStore();
+    const issued = await issue(store);
+    const result = await submitRelayMessage({
+      store,
+      mailer: {
+        fromAddress: "alerts@other.example.invalid",
+        send: async () => expect.unreachable("a mismatched sender must not be sent"),
+      },
+      presentedCredential: issued.presentedCredential,
+      from: `application@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "message",
+    });
+
+    expect(result).toEqual({ outcome: "rejected-policy", sendId: null });
+    expect(store.attempts).toHaveLength(1);
+    expect(store.attempts[0]).toMatchObject({
+      outcome: "rejected-policy",
+      reason: "configured-sender-not-authorized",
+    });
   });
 });
 

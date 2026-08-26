@@ -266,6 +266,20 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
               <SelectedScheduleActions
                 schedule={selected}
                 busy={actionState.busy}
+                onUpdateTime={(atUtc) =>
+                  runAction(
+                    () =>
+                      scheduledExportApiRequest(
+                        `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
+                        {
+                          method: "PATCH",
+                          body: buildScheduledExportTimePatch(selected, atUtc),
+                        },
+                        request,
+                      ),
+                    "Schedule time updated.",
+                  )
+                }
                 onToggle={() =>
                   runAction(
                     () =>
@@ -322,7 +336,13 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   );
 }
 
-export function SelectedScheduleActions({ schedule, busy = false, onToggle, onRemove }) {
+export function SelectedScheduleActions({
+  schedule,
+  busy = false,
+  onUpdateTime,
+  onToggle,
+  onRemove,
+}) {
   const removalConsequenceId = "remove-schedule-consequence";
 
   return (
@@ -335,6 +355,28 @@ export function SelectedScheduleActions({ schedule, busy = false, onToggle, onRe
         Removing this schedule stops its future reports. Already-generated download files will no
         longer be available from this schedule.
       </p>
+      <form
+        aria-label="Schedule UTC time"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const values = new globalThis.FormData(event.currentTarget);
+          void onUpdateTime(String(values.get("atUtc") ?? ""));
+        }}
+      >
+        <label>
+          UTC time
+          <input
+            key={schedule.scheduleId}
+            name="atUtc"
+            type="time"
+            defaultValue={schedule.cadence.atUtc}
+            required
+          />
+        </label>
+        <Button type="submit" intent="secondary" disabled={busy}>
+          Update UTC time
+        </Button>
+      </form>
       <div style={managementActions} role="group" aria-label="Schedule management">
         <Button intent="secondary" disabled={busy} onClick={() => void onToggle()}>
           {schedule.enabled ? (
@@ -405,6 +447,20 @@ export function buildScheduledExportInput(draft) {
   if (draft.unit === "month") cadence.dayOfMonth = Number(draft.dayOfMonth);
   if (!isCadence(cadence)) throw new Error("Choose a valid reporting cadence.");
   return { scope, cadence, anchorAt, enabled: true, emailChannelId: null };
+}
+
+export function buildScheduledExportTimePatch(schedule, atUtc) {
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(atUtc)) {
+    throw new Error("Choose a valid UTC time.");
+  }
+  const anchor = new Date(schedule.anchorAt);
+  if (!Number.isFinite(anchor.getTime())) throw new Error("The schedule anchor is invalid.");
+  const [hour, minute] = atUtc.split(":").map(Number);
+  anchor.setUTCHours(hour, minute, 0, 0);
+  return {
+    cadence: { ...schedule.cadence, atUtc },
+    anchorAt: anchor.toISOString(),
+  };
 }
 
 export async function scheduledExportApiRequest(path, options = {}, request = defaultFetch) {

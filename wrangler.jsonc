@@ -460,6 +460,9 @@
         "required": ["OTLP_EXPORT_AUTHORIZATION"]
       },
       "vars": {
+        // Proof RPCs fail closed unless root temporarily narrows this to the
+        // fixture name during an authorized live-proof window.
+        "DNS_PROOF_ALLOWLIST": "",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid"
       }

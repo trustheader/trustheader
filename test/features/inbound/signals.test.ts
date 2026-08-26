@@ -195,4 +195,88 @@ describe("inbound header-only signals", () => {
     expect(serialized.length).toBeLessThan(16_384);
     expect(serialized).not.toContain(secret);
   });
+
+  it("treats forwarding-hop ARC evidence as not assessable even when it contains a pass", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: {
+        senderDomain: "sender.invalid",
+        authenticationResults: ["mx.mailbox.invalid; dmarc=pass"],
+        arcAuthenticationResults: ["i=1; mx.mailbox.invalid; dmarc=pass"],
+        arcSeals: ["i=1; a=rsa-sha256; d=forwarder.invalid"],
+      },
+      authentication: authentication([observation({ sourceHeader: "arc-authentication-results" })]),
+    });
+
+    expect(quality).toMatchObject({
+      status: "not-assessable",
+      reason: "forwarded-re-evaluation",
+      exclusion: { fromScores: true, fromRates: true, visible: true },
+    });
+
+    const result = detectInboundSignalSet({
+      subjectCorrespondentDomain: "sender.invalid",
+      monitoredDomains: ["sender.invalid"],
+      headers: { senderDomain: "sender.invalid" },
+      authentication: authentication([observation()]),
+      quality,
+    });
+    expect(result.signals).toHaveLength(1);
+    expect(result.signals[0]).toMatchObject({
+      kind: "not-assessable",
+      evidence: {
+        qualityState: "not-assessable",
+        reason: "forwarded-re-evaluation",
+        excludedFromScores: true,
+        excludedFromRates: true,
+      },
+    });
+  });
+
+  it("emits one visible not-assessable signal when quality is unavailable instead of scoring headers", () => {
+    const result = detectInboundSignalSet({
+      subjectCorrespondentDomain: "tenant.invalid",
+      monitoredDomains: ["tenant.invalid"],
+      headers: { senderDomain: "tenant.invalid" },
+      authentication: authentication([observation({ result: "fail" })]),
+      quality: null,
+    });
+
+    expect(result.signals).toHaveLength(1);
+    expect(result.signals[0]).toMatchObject({
+      kind: "not-assessable",
+      evidence: { qualityState: "unavailable", excludedFromScores: true, excludedFromRates: true },
+    });
+    expect(result.deferred).toEqual([]);
+  });
+
+  it("defers Reply-To evaluation when the bounded header seam has not retained it", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: directHeaders(),
+    });
+    const result = detectInboundSignalSet({
+      subjectCorrespondentDomain: "sender.invalid",
+      monitoredDomains: ["example.invalid"],
+      headers: { senderDomain: "sender.invalid" },
+      quality,
+      authentication: null,
+    });
+
+    expect(result.signals).toEqual([]);
+    expect(result.deferred).toEqual([
+      expect.objectContaining({
+        kind: "reply-to-mismatch",
+        status: "not-assessable",
+        reason: "reply-to-header-not-retained",
+      }),
+    ]);
+  });
 });
+
+function directHeaders() {
+  return {
+    senderDomain: "sender.invalid",
+    authenticationResults: ["mx.mailbox.invalid; dmarc=pass"],
+  };
+}

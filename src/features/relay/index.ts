@@ -53,6 +53,8 @@ export interface RelaySendAttempt {
 }
 
 export interface RelayMailer {
+  /** The fixed platform sender identity; submissions cannot choose its local part. */
+  readonly fromAddress: string;
   send(input: {
     readonly from: string;
     readonly to: string;
@@ -170,6 +172,9 @@ export async function submitRelayMessage(input: {
   if (credential.state !== "active") return rejected("rejected-policy", "credential-revoked");
   if (!validSubmission(input, credential))
     return rejected("rejected-policy", "from-or-envelope-not-allowed");
+  const configuredSender = parseRecipientEnvelopeAddress(input.mailer.fromAddress);
+  if (configuredSender === null || configuredSender.domain !== credential.fromDomain)
+    return rejected("rejected-policy", "configured-sender-not-authorized");
   if (encodedSize(input.subject, input.text) > RELAY_MESSAGE_LIMIT_BYTES)
     return rejected("rejected-size", "message-too-large");
   const sendId = crypto.randomUUID();
@@ -188,7 +193,7 @@ export async function submitRelayMessage(input: {
   if (!reserved) return rejected("rejected-rate-limit", "credential-rate-limit-exhausted");
   try {
     await input.mailer.send({
-      from: input.from.trim().toLowerCase(),
+      from: `${configuredSender.localPart}@${configuredSender.domain}`,
       to: input.to.trim().toLowerCase(),
       subject: input.subject,
       text: input.text,

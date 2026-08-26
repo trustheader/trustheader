@@ -17,10 +17,23 @@ import type {
   ChatOperation,
   ChatPlatform,
   ChatProductResult,
+  ChatSecurityEvent,
   ChatTerminalOutcome,
 } from "./types";
 
 export { pendingChangeDecisionCapability } from "./pending-changes";
+export {
+  createD1ChatIdentityCapability,
+  createD1ChatIdentityStore,
+  createMappedChatIdentityCapability,
+} from "./identity";
+export {
+  CHAT_REJECTION_RETENTION_DAYS,
+  CHAT_REJECTION_RETENTION_MS,
+  MAX_CHAT_SECURITY_EVENT_DELETES_PER_RUN,
+  chatSecurityEventExpiry,
+  createD1ChatSecurityEventStore,
+} from "./security-events";
 
 export type {
   ChatAuditEvent,
@@ -32,6 +45,9 @@ export type {
   ChatProductCapabilities,
   ChatProductResult,
   ChatReplayReservation,
+  ChatSecurityEvent,
+  ChatSecurityEventKind,
+  ChatSecurityEventRecorder,
   ChatTerminalOutcome,
   ChatThreadStateNamespace,
   ChatThreadStateStub,
@@ -324,7 +340,17 @@ async function dispatchVerified(
   }
   const actor = await chatActor(envelope);
   if (!authorized(identity.role, envelope.operation)) {
-    return reject(dependencies, envelope.platform, routePath, now, 403, "role-denied", actor);
+    return reject(
+      dependencies,
+      envelope.platform,
+      routePath,
+      now,
+      403,
+      "role-denied",
+      actor,
+      identity.tenantId,
+      envelope.operation.kind,
+    );
   }
   const threadName = `chat-thread-v1:${await versionedDigest([
     identity.tenantId,
@@ -353,15 +379,31 @@ async function dispatchVerified(
       reservation.priorOutcome === "failed" || reservation.priorOutcome === "denied"
         ? "failed"
         : "replayed";
-    await audit(dependencies, {
-      actor,
-      routePath,
-      outcome: replayStatus,
-      at: now,
-      reason: "replay",
-      operation: envelope.operation.kind,
-      result: replayResult,
-    });
+    try {
+      await securityEvent(dependencies, {
+        kind: "replay",
+        tenantId: identity.tenantId,
+        platform: envelope.platform,
+        routePath,
+        actor,
+        operation: envelope.operation.kind,
+        reason: "replay",
+        outcome: replayStatus,
+        replayKey: envelope.replayKey,
+        occurredAt: now.toISOString(),
+      });
+      await audit(dependencies, {
+        actor,
+        routePath,
+        outcome: replayStatus,
+        at: now,
+        reason: "replay",
+        operation: envelope.operation.kind,
+        result: replayResult,
+      });
+    } catch {
+      return acknowledgement(envelope.platform, 503, "failed");
+    }
     return acknowledgement(
       envelope.platform,
       replayStatus,
@@ -456,13 +498,36 @@ async function reject(
   status: number,
   reason: string,
   actor = "chat-security:unauthenticated",
+  tenantId: string | null = null,
+  operation: ChatOperation["kind"] | null = null,
 ): Promise<Response> {
   try {
+    if (tenantId !== null) {
+      await securityEvent(dependencies, {
+        kind: "rejection",
+        tenantId,
+        platform,
+        routePath,
+        actor,
+        operation,
+        reason,
+        outcome: status,
+        replayKey: null,
+        occurredAt: now.toISOString(),
+      });
+    }
     await audit(dependencies, { actor, routePath, outcome: status, at: now, reason });
   } catch {
     return acknowledgement(platform, 503, "failed");
   }
   return acknowledgement(platform, status, "failed");
+}
+
+async function securityEvent(
+  dependencies: ChatCallbackDependencies,
+  event: ChatSecurityEvent,
+): Promise<void> {
+  await dependencies.securityEvents.record(event);
 }
 
 async function audit(

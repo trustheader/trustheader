@@ -10,6 +10,7 @@ import ts from "typescript";
 import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
+import { validateProductionDeployInvocations } from "./production-deploy.mjs";
 import { validateUnusedDeclarations } from "./unused-declarations.mjs";
 
 const root = path.resolve(process.argv[2] ?? process.cwd());
@@ -380,6 +381,11 @@ async function main() {
   const failures = [];
 
   failures.push(...(await validateDatasetLicences(root)));
+  try {
+    failures.push(...(await validateProductionDeployInvocations(root)));
+  } catch (error) {
+    failures.push(`Production deploy policy: ${error.message}`);
+  }
   try {
     failures.push(...(await validateAlertUids(root)));
   } catch (error) {

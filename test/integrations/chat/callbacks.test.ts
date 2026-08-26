@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type ChatAuditEvent,
   type ChatCallbackDependencies,
+  type ChatIdentityCapability,
   type ChatReplayReservation,
   handleSlackCallback,
   handleTeamsCallback,
@@ -126,6 +127,34 @@ describe("chat callback authentication and authorization", () => {
     expect(response.status).toBe(403);
     expect(harness.decidePendingChange).not.toHaveBeenCalled();
     expect(harness.auditEvents).toContainEqual(expect.objectContaining({ outcome: 403 }));
+  });
+
+  it("rejects a signed callback for an unmapped identity and records the rejection", async () => {
+    const harness = callbackHarness("viewer");
+    harness.resolveIdentity.mockResolvedValueOnce(null);
+    const body = new URLSearchParams({
+      team_id: "T_UNMAPPED",
+      user_id: "U_UNMAPPED",
+      channel_id: "C_TEST",
+      command: "/posture",
+      text: "example.invalid",
+      trigger_id: "trigger-test",
+    }).toString();
+
+    const response = await handleSlackCallback(
+      await signedSlackRequest(body),
+      harness.dependencies,
+    );
+
+    expect(response.status).toBe(403);
+    expect(harness.queryPosture).not.toHaveBeenCalled();
+    expect(harness.securityEvents).not.toHaveBeenCalled();
+    expect(harness.auditEvents).toContainEqual(
+      expect.objectContaining({
+        actor: "chat-security:unauthenticated",
+        pathParams: { reason: "identity-unmapped" },
+      }),
+    );
   });
 
   it("returns a retryable dependency failure when identity resolution fails", async () => {
@@ -461,7 +490,7 @@ function teamsActivity(overrides: Record<string, unknown> = {}): Record<string, 
 
 function callbackHarness(role: "admin" | "operator" | "viewer") {
   const auditEvents: ChatAuditEvent[] = [];
-  const resolveIdentity = vi.fn(async () => ({
+  const resolveIdentity = vi.fn<ChatIdentityCapability["resolve"]>(async () => ({
     tenantId: "default",
     accessEmail: "operator@example.invalid",
     role,
@@ -480,6 +509,7 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     serviceUrl: "https://smba.example.invalid/",
     endorsements: ["msteams"],
   }));
+  const securityEvents = vi.fn(async () => undefined);
   const dependencies: ChatCallbackDependencies = {
     now: () => now,
     slackSigningSecret: signingSecret,
@@ -488,6 +518,7 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     verifyTeamsToken,
     identities: { resolve: resolveIdentity },
     audit: { record: async (event) => void auditEvents.push(event) },
+    securityEvents: { record: securityEvents },
     threads: { getByName: () => ({ reserve, complete }) },
     product: { queryPosture, acknowledgeAlert, decidePendingChange },
   };
@@ -501,5 +532,6 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     reserve,
     complete,
     verifyTeamsToken,
+    securityEvents,
   };
 }

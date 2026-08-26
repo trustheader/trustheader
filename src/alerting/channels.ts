@@ -220,6 +220,7 @@ export function createAlertChannelRelayMailer(options: {
     throw new Error("Relay sender is not configured safely.");
   }
   return {
+    fromAddress: emailFrom,
     async send(input: {
       readonly from: string;
       readonly to: string;
