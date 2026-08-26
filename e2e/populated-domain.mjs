@@ -43,8 +43,7 @@ export async function monitoredDomainWithEvidence(page, requirements = {}) {
     if (reportsResponse !== null) expect(reportsResponse.ok()).toBe(true);
     if (assessmentsResponse !== null) expect(assessmentsResponse.ok()).toBe(true);
     const reportsBody = reportsResponse === null ? null : await reportsResponse.json();
-    const assessmentsBody =
-      assessmentsResponse === null ? null : await assessmentsResponse.json();
+    const assessmentsBody = assessmentsResponse === null ? null : await assessmentsResponse.json();
     const reportCount = Array.isArray(reportsBody?.data?.reports)
       ? reportsBody.data.reports.length
       : 0;
