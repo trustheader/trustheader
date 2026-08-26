@@ -16,6 +16,136 @@
     }
   ],
   "paths": {
+    "/api/v1/inbound/correspondents": {
+      "get": {
+        "operationId": "listInboundCorrespondents",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/inbound/correspondents/{domain}": {
+      "get": {
+        "operationId": "getInboundCorrespondent",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/inbound/signals": {
+      "get": {
+        "operationId": "listInboundSignals",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/inbound/posture": {
+      "get": {
+        "operationId": "listInboundPosture",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/inbound/setup": {
+      "get": {
+        "operationId": "getInboundSetup",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      },
+      "post": {
+        "operationId": "updateInboundSetup",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/domains/{domain}/bimi-reporting": {
+      "get": {
+        "operationId": "getBimiReportingEvidence",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/domains/{domain}/hosted-spf": {
+      "get": {
+        "operationId": "getHostedSpf",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      },
+      "put": {
+        "operationId": "putHostedSpf",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      },
+      "delete": {
+        "operationId": "deleteHostedSpf",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/relay": {
+      "get": {
+        "operationId": "getRelay",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      },
+      "post": {
+        "operationId": "submitRelay",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
+    "/api/v1/domains/{domain}/probe": {
+      "get": {
+        "operationId": "getDomainProbe",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      },
+      "post": {
+        "operationId": "issueDomainProbe",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
     "/api/v1/overview": {
       "get": {
         "operationId": "getOverview",

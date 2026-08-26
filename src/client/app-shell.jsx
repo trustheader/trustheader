@@ -47,6 +47,11 @@ const CompliancePage = lazy(() => import("./compliance.jsx"));
 const PendingChangesPage = lazy(() => import("./pending-changes.jsx"));
 const SpamCheckPage = lazy(() => import("./spam-check.jsx"));
 const SearchPage = lazy(() => import("./search.jsx"));
+const InboundPage = lazy(() => import("./inbound.jsx"));
+const InboundSetupPage = lazy(() => import("./inbound-setup.jsx"));
+const InboundCorrespondentPage = lazy(() => import("./inbound-correspondent.jsx"));
+const InboundSignalsPage = lazy(() => import("./inbound-signals.jsx"));
+const RelayPage = lazy(() => import("./relay.jsx"));
 const NotFoundPage = lazy(() => import("./not-found.jsx"));
 const domainSectionPages = new Map(
   DOMAIN_SECTIONS.map((section) => [section.path, lazy(section.load)]),
@@ -104,6 +109,13 @@ const navigation = [
       { href: "/tls", label: "TLS delivery", icon: ShieldAlert },
       { href: "/incidents", label: "Spoof incidents", icon: ShieldAlert },
       { href: "/registration", label: "Registrations", icon: Network },
+      {
+        href: "/inbound",
+        label: "Inbound analysis",
+        icon: ShieldAlert,
+        inboundOnly: true,
+        match: (route) => route.startsWith("/inbound"),
+      },
     ],
   },
   {
@@ -120,6 +132,7 @@ const navigation = [
         icon: CalendarClock,
       },
       { href: "/data-export", label: "Data export", icon: Download },
+      { href: "/relay", label: "Relay", icon: Server },
     ],
   },
   {
@@ -152,7 +165,12 @@ const domainScopeRoutes = new Set(["/reports", "/assessments", "/tls"]);
 
 export const POLICY_DOMAIN_SCOPE_STORAGE_KEY = "trustheader-policy-domain-scope";
 
-export default function AppShell({ pathname = "/", search = "", instanceRequest = defaultFetch }) {
+export default function AppShell({
+  pathname = "/",
+  search = "",
+  instanceRequest = defaultFetch,
+  inboundNavigationVisible = false,
+}) {
   const [theme, setTheme] = useState(readThemePreference);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
@@ -255,17 +273,19 @@ export default function AppShell({ pathname = "/", search = "", instanceRequest 
           {navigation.map((group) => (
             <div className="nav-group" key={group.label}>
               <p>{group.label}</p>
-              {group.items.map((item) => {
-                const active = item.match?.(route) ?? route === item.href;
-                const href = domainSurfaceHref(item.href, policyDomain);
-                const Icon = item.icon;
-                return (
-                  <a aria-current={active ? "page" : undefined} href={href} key={item.href}>
-                    <Icon aria-hidden="true" size={18} />
-                    <span>{item.label}</span>
-                  </a>
-                );
-              })}
+              {group.items
+                .filter((item) => !item.inboundOnly || inboundNavigationVisible)
+                .map((item) => {
+                  const active = item.match?.(route) ?? route === item.href;
+                  const href = domainSurfaceHref(item.href, policyDomain);
+                  const Icon = item.icon;
+                  return (
+                    <a aria-current={active ? "page" : undefined} href={href} key={item.href}>
+                      <Icon aria-hidden="true" size={18} />
+                      <span>{item.label}</span>
+                    </a>
+                  );
+                })}
             </div>
           ))}
         </nav>
@@ -385,6 +405,11 @@ export default function AppShell({ pathname = "/", search = "", instanceRequest 
               {route === "/pending-changes" ? <PendingChangesPage /> : null}
               {route === "/spam-check" ? <SpamCheckPage /> : null}
               {route === "/search" ? <SearchPage search={domainScope.search} /> : null}
+              {route === "/inbound" ? <InboundPage /> : null}
+              {route === "/inbound/setup" ? <InboundSetupPage /> : null}
+              {route === "/inbound/correspondents/:domain" ? <InboundCorrespondentPage /> : null}
+              {route === "/inbound/signals" ? <InboundSignalsPage /> : null}
+              {route === "/relay" ? <RelayPage /> : null}
               {route === "/not-found" ? <NotFoundPage /> : null}
             </Suspense>
           </RouteErrorBoundary>

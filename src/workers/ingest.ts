@@ -5,6 +5,8 @@ import {
 } from "../ingest/addressing";
 import { decideSmtpAdmission, type SmtpAdmissionLimiter } from "../ingest/smtp-admission";
 import { handleInboundCopyAtEdge } from "../ingest/inbound/edge";
+import { InboundAdmissionState as InboundAdmissionStateBase } from "../ingest/inbound/admission-state";
+import type { InboundAdmissionPolicy } from "../ingest/inbound/admission";
 import {
   createIngestTelemetry,
   INGEST_SPANS,
@@ -24,6 +26,7 @@ import {
 } from "../storage/archive";
 
 export type { IngestMessage, ReportType } from "../shared/types";
+export class InboundAdmissionState extends InboundAdmissionStateBase {}
 
 interface IngestEmail {
   from: string;
@@ -42,6 +45,7 @@ interface IngestEnvironment extends OtlpExportEnvironment {
     send(message: IngestMessage | InboundCopyMessage): Promise<unknown>;
   };
   INGEST_RATE_LIMITER?: SmtpAdmissionLimiter;
+  INBOUND_ADMISSION_STATE?: DurableObjectNamespace;
   INGEST_RECIPIENT_WINDOW_LIMIT?: string;
   INBOUND_ANALYSIS_ENABLED?: string;
   REPORTING_DOMAIN?: string;
@@ -145,10 +149,15 @@ export function createIngestHandler({
         }
       }
 
+      const admissionPolicy = inboundAdmissionPolicy(env);
       if (
         await handleInboundCopyAtEdge({
           message,
-          env: { ...env, REPORTING_DOMAIN: reportingDomain },
+          env: {
+            ...env,
+            ...(admissionPolicy === undefined ? {} : { INBOUND_ADMISSION_POLICY: admissionPolicy }),
+            REPORTING_DOMAIN: reportingDomain,
+          },
           receivedAt,
         })
       ) {
@@ -302,6 +311,17 @@ export function createIngestHandler({
         });
         throw error;
       }
+    },
+  };
+}
+
+function inboundAdmissionPolicy(env: IngestEnvironment): InboundAdmissionPolicy | undefined {
+  const namespace = env.INBOUND_ADMISSION_STATE;
+  if (namespace === undefined) return undefined;
+  return {
+    reserve(input) {
+      const stub = namespace.getByName(input.tenantId) as DurableObjectStub<InboundAdmissionState>;
+      return stub.reserve(input);
     },
   };
 }

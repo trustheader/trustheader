@@ -82,7 +82,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(84);
+      expect(foreignProbes).toHaveLength(98);
       expect(createProbes).toHaveLength(6);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -175,6 +175,51 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
 function foreignAndCollectionProbes(ids) {
   const probes = [
+    get("/api/v1/inbound/correspondents", 404),
+    foreignGet(
+      `/api/v1/inbound/correspondents/${FOREIGN_DOMAIN}`,
+      `/api/v1/inbound/correspondents/${ABSENT_DOMAIN}`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    get("/api/v1/inbound/signals", 404),
+    get("/api/v1/inbound/posture", 404),
+    get("/api/v1/inbound/setup", 404),
+    probe("POST", "/api/v1/inbound/setup", 404),
+    foreignGet(
+      `/api/v1/domains/${FOREIGN_DOMAIN}/bimi-reporting`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/bimi-reporting`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignGet(
+      `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-spf`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/hosted-spf`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "PUT",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-spf`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/hosted-spf`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "DELETE",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-spf`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/hosted-spf`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    get("/api/v1/relay", 404),
+    probe("POST", "/api/v1/relay", 404),
+    foreignGet(
+      `/api/v1/domains/${FOREIGN_DOMAIN}/probe`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/probe`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "POST",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/probe`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/probe`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
     get("/api/v1/roles", 200),
     foreignRequest(
       "DELETE",
@@ -645,8 +690,18 @@ function routePath(path) {
     .replace(/^\/api\/v1\/sources\/[^/]+\/history$/u, "/api/v1/sources/:sourceIp/history")
     .replace(/^\/api\/v1\/sources\/[^/]+\/observations$/u, "/api/v1/sources/:sourceIp/observations")
     .replace(/^\/api\/v1\/sources\/[^/]+$/u, "/api/v1/sources/:sourceIp")
+    .replace(
+      /^\/api\/v1\/inbound\/correspondents\/[^/]+$/u,
+      "/api/v1/inbound/correspondents/:domain",
+    )
     .replace(/^\/api\/v1\/domains\/[^/]+\/verify$/u, "/api/v1/domains/:domain/verify")
     .replace(/^\/api\/v1\/domains\/[^/]+\/exit$/u, "/api/v1/domains/:domain/exit")
+    .replace(
+      /^\/api\/v1\/domains\/[^/]+\/bimi-reporting$/u,
+      "/api/v1/domains/:domain/bimi-reporting",
+    )
+    .replace(/^\/api\/v1\/domains\/[^/]+\/hosted-spf$/u, "/api/v1/domains/:domain/hosted-spf")
+    .replace(/^\/api\/v1\/domains\/[^/]+\/probe$/u, "/api/v1/domains/:domain/probe")
     .replace(
       /^\/api\/v1\/domains\/[^/]+\/hosted-bimi\/logo$/u,
       "/api/v1/domains/:domain/hosted-bimi/logo",

@@ -64,6 +64,20 @@ async function body(response: Response): Promise<unknown> {
 describe("API v1 routing and authentication", () => {
   it("defines the frozen versioned routes", () => {
     expect(API_V1_ROUTES).toEqual([
+      { method: "GET", path: "/api/v1/inbound/correspondents" },
+      { method: "GET", path: "/api/v1/inbound/correspondents/:domain" },
+      { method: "GET", path: "/api/v1/inbound/signals" },
+      { method: "GET", path: "/api/v1/inbound/posture" },
+      { method: "GET", path: "/api/v1/inbound/setup" },
+      { method: "POST", path: "/api/v1/inbound/setup" },
+      { method: "GET", path: "/api/v1/domains/:domain/bimi-reporting" },
+      { method: "GET", path: "/api/v1/domains/:domain/hosted-spf" },
+      { method: "PUT", path: "/api/v1/domains/:domain/hosted-spf" },
+      { method: "DELETE", path: "/api/v1/domains/:domain/hosted-spf" },
+      { method: "GET", path: "/api/v1/relay" },
+      { method: "POST", path: "/api/v1/relay" },
+      { method: "GET", path: "/api/v1/domains/:domain/probe" },
+      { method: "POST", path: "/api/v1/domains/:domain/probe" },
       { method: "GET", path: "/api/v1/roles" },
       { method: "PUT", path: "/api/v1/roles/:identityKey" },
       { method: "DELETE", path: "/api/v1/roles/:identityKey" },

@@ -86,7 +86,26 @@ export interface ApiRouteDescriptor {
   readonly path: string;
 }
 
+const WAVE_27_STUB_MODULES = [
+  wave27InboundCorrespondents,
+  wave27InboundSignals,
+  wave27InboundPosture,
+  wave27InboundSetup,
+  wave27BimiReporting,
+  wave27HostedSpf,
+  wave27Relay,
+  wave27Probe,
+] as const;
+
 export const API_V1_ROUTES = [
+  ...wave27InboundCorrespondents.routes,
+  ...wave27InboundSignals.routes,
+  ...wave27InboundPosture.routes,
+  ...wave27InboundSetup.routes,
+  ...wave27BimiReporting.routes,
+  ...wave27HostedSpf.routes,
+  ...wave27Relay.routes,
+  ...wave27Probe.routes,
   ...wave24Roles.routes,
   ...wave24Audit.routes,
   ...wave24SourceEntities.routes,
@@ -286,6 +305,13 @@ async function dispatchApiV1Request(
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
   const pathname = new URL(request.url).pathname;
+  if (
+    WAVE_27_STUB_MODULES.some((module) =>
+      module.routes.some((route) => matchesApiRoute(route, request.method, pathname)),
+    )
+  ) {
+    return apiError(404, "route-not-found", "API route not found");
+  }
   const rolesResponse = await wave24Roles.handle(request, dependencies);
   if (rolesResponse !== null) return rolesResponse;
   const auditResponse = await wave24Audit.handle(request, dependencies);
@@ -469,17 +495,16 @@ async function dispatchApiV1Request(
 }
 
 function matchApiRoute(method: string, pathname: string): ApiRouteDescriptor | null {
-  const normalizedMethod = method.toUpperCase();
+  return API_V1_ROUTES.find((route) => matchesApiRoute(route, method, pathname)) ?? null;
+}
+
+function matchesApiRoute(route: ApiRouteDescriptor, method: string, pathname: string): boolean {
+  if (route.method !== method.toUpperCase()) return false;
+  const expected = route.path.split("/").filter(Boolean);
+  const actual = pathname.split("/").filter(Boolean);
   return (
-    API_V1_ROUTES.find((route) => {
-      if (route.method !== normalizedMethod) return false;
-      const expected = route.path.split("/").filter(Boolean);
-      const actual = pathname.split("/").filter(Boolean);
-      return (
-        expected.length === actual.length &&
-        expected.every((part, index) => part.startsWith(":") || part === actual[index])
-      );
-    }) ?? null
+    expected.length === actual.length &&
+    expected.every((part, index) => part.startsWith(":") || part === actual[index])
   );
 }
 
@@ -910,3 +935,11 @@ import * as wave24SpfActivity from "./modules/spf-activity";
 import * as wave24Subdomains from "./modules/subdomains";
 import * as wave24TlsPolicyEffectiveness from "./modules/tls-policy-effectiveness";
 import * as wave24Usage from "./modules/usage";
+import * as wave27BimiReporting from "./modules/bimi-reporting";
+import * as wave27HostedSpf from "./modules/hosted-spf";
+import * as wave27InboundCorrespondents from "./modules/inbound-correspondents";
+import * as wave27InboundPosture from "./modules/inbound-posture";
+import * as wave27InboundSetup from "./modules/inbound-setup";
+import * as wave27InboundSignals from "./modules/inbound-signals";
+import * as wave27Probe from "./modules/probe";
+import * as wave27Relay from "./modules/relay";

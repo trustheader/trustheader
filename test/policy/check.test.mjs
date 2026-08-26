@@ -43,14 +43,27 @@ function createFixture(options = {}) {
     path.join(root, "src/observability/telemetry.ts"),
     "const SUBJECT_KEY_PATTERN = /^[0-9a-f]{16}$/u;\n",
   );
-  writeFileSync(
-    path.join(root, "src/api/routes.ts"),
+  const routeSource =
     options.routeSource ??
-      `export const API_V1_ROUTES = [
+    `export const API_V1_ROUTES = [
         { method: "GET", path: "/api/v1/example" },
         { method: "POST", path: "/api/v1/alerts/template-trigger" },
         { method: "POST", path: "/api/v1/pending-changes/detect" },
-      ] as const;\n`,
+      ] as const;\n`;
+  const registrySeams = PROGRAMMATIC_ONLY_ROUTES.filter(({ reason }) =>
+    reason.startsWith("Fail-closed registry seam"),
+  )
+    .map(
+      ({ method, path: routePath }) =>
+        `        { method: ${JSON.stringify(method)}, path: ${JSON.stringify(routePath)} },`,
+    )
+    .join("\n");
+  writeFileSync(
+    path.join(root, "src/api/routes.ts"),
+    routeSource.replace(
+      "export const API_V1_ROUTES = [",
+      `export const API_V1_ROUTES = [\n${registrySeams}`,
+    ),
   );
   writeFileSync(
     path.join(root, "src/client/example.jsx"),

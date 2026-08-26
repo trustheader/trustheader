@@ -17,6 +17,8 @@ export const DOMAIN_SECTIONS = [
     label: "Managed records and rollback",
     load: () => import("./domain-managed-records.jsx"),
   },
+  { path: "hosted-spf", label: "Hosted SPF", load: () => import("./domain-hosted-spf.jsx") },
+  { path: "probe", label: "Authentication probe", load: () => import("./domain-probe.jsx") },
 ];
 
 export const DOMAIN_SECTION_PATHS = new Set(DOMAIN_SECTIONS.map(({ path }) => path));

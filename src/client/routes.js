@@ -21,6 +21,10 @@ const knownRoutes = new Set([
   "/registration",
   "/compliance",
   "/pending-changes",
+  "/inbound",
+  "/inbound/setup",
+  "/inbound/signals",
+  "/relay",
   "/spam-check",
   "/search",
   "/not-found",
@@ -39,6 +43,9 @@ export function resolveAppRoute(pathname) {
   }
   if (/^\/domains\/[^/]+$/u.test(path)) return "/domains/:domain";
   if (/^\/sources\/[^/]+$/u.test(path)) return "/sources/:source";
+  if (/^\/inbound\/correspondents\/[^/]+$/u.test(path)) {
+    return "/inbound/correspondents/:domain";
+  }
   return "/not-found";
 }
 

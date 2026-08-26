@@ -4,6 +4,26 @@ import path from "node:path";
 import ts from "typescript";
 
 export const PROGRAMMATIC_ONLY_ROUTES = [
+  ...[
+    ["GET", "/api/v1/inbound/correspondents"],
+    ["GET", "/api/v1/inbound/correspondents/:domain"],
+    ["GET", "/api/v1/inbound/signals"],
+    ["GET", "/api/v1/inbound/posture"],
+    ["GET", "/api/v1/inbound/setup"],
+    ["POST", "/api/v1/inbound/setup"],
+    ["GET", "/api/v1/domains/:domain/bimi-reporting"],
+    ["GET", "/api/v1/domains/:domain/hosted-spf"],
+    ["PUT", "/api/v1/domains/:domain/hosted-spf"],
+    ["DELETE", "/api/v1/domains/:domain/hosted-spf"],
+    ["GET", "/api/v1/relay"],
+    ["POST", "/api/v1/relay"],
+    ["GET", "/api/v1/domains/:domain/probe"],
+    ["POST", "/api/v1/domains/:domain/probe"],
+  ].map(([method, routePath]) => ({
+    method,
+    path: routePath,
+    reason: "Fail-closed registry seam reserved for its commissioned Wave 27 implementation lane.",
+  })),
   {
     method: "POST",
     path: "/api/v1/pending-changes/detect",

@@ -45,6 +45,16 @@ export interface AlertRuleRecord {
   readonly config: AlertRuleConfigV1;
 }
 
+/** Registered for Wave 27; evaluators remain absent until the gated alerting lane lands. */
+export const WAVE_27_ALERT_RULE_TYPES = [
+  "inbound-spoof-observed",
+  "correspondent-posture-regression",
+  "lookalike-correspondent-observed",
+  "first-contact-surge",
+] as const;
+
+export type Wave27AlertRuleType = (typeof WAVE_27_ALERT_RULE_TYPES)[number];
+
 export type AlertAttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
 export type AlertEventDeliveryState = "pending" | "delivered" | "digested" | "failed";
 
