@@ -129,6 +129,50 @@ describe("scheduled export API pagination", () => {
   });
 });
 
+describe("scheduled export API updates", () => {
+  it("rebases the completed boundary when moving an existing schedule time", async () => {
+    const current: ExportSchedule = {
+      ...schedule("schedule-1"),
+      cadence: { unit: "day", interval: 1, atUtc: "03:17" },
+      anchorAt: "2026-08-22T03:17:00.000Z",
+      lastCompletedPeriodEnd: "2026-08-26T03:17:00.000Z",
+    };
+    const replaceSchedule = vi.fn((_tenantId: string, replacement: ExportSchedule) =>
+      Promise.resolve(replacement),
+    );
+    const store = apiStore({
+      listSchedules: () => Promise.resolve([current]),
+      getSchedule: () => Promise.resolve(current),
+      replaceSchedule,
+    });
+
+    const body = JSON.stringify({
+      cadence: { unit: "day", interval: 1, atUtc: "12:00" },
+      anchorAt: "2026-08-22T12:00:00.000Z",
+    });
+    const response = await handleScheduledExportsRequest(
+      new Request("https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1", {
+        method: "PATCH",
+        headers: {
+          "cf-access-jwt-assertion": "synthetic-access-token",
+          "content-type": "application/json",
+          "content-length": String(body.length),
+        },
+        body,
+      }),
+      dependencies(store),
+    );
+
+    expect(response.status).toBe(200);
+    expect(replaceSchedule).toHaveBeenCalledWith("tenant-a", {
+      ...current,
+      cadence: { unit: "day", interval: 1, atUtc: "12:00" },
+      anchorAt: "2026-08-22T12:00:00.000Z",
+      lastCompletedPeriodEnd: "2026-08-26T12:00:00.000Z",
+    });
+  });
+});
+
 function dependencies(exports: ScheduledExportsApiStore) {
   return {
     accessEnvironment: {

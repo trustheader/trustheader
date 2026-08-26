@@ -4,6 +4,7 @@ import {
   validateExportScope,
 } from "../features/exports/cadence";
 import { createExportDownloadResponse } from "../features/exports/download";
+import type { ScheduledExportRepository } from "../features/exports/persistence";
 import type {
   ExportArtifactCursor,
   ExportCadence,
@@ -13,11 +14,10 @@ import type {
   ExportScope,
   StoredExportArtifact,
 } from "../features/exports/types";
-import type { ScheduledExportRepository } from "../features/exports/persistence";
 import {
-  authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
@@ -321,11 +321,51 @@ function normalizedScheduleInput(
 }
 
 function mergeSchedule(current: ExportSchedule, patch: SchedulePatch): ExportSchedule {
-  const candidate = {
+  let candidate = {
     ...current,
     ...patch,
   };
+  if (isTimeOnlyScheduleMove(current, patch) && current.lastCompletedPeriodEnd !== null) {
+    candidate = {
+      ...candidate,
+      lastCompletedPeriodEnd: moveUtcTime(current.lastCompletedPeriodEnd, patch.cadence.atUtc),
+    };
+  }
   return validateExportSchedule(candidate);
+}
+
+function isTimeOnlyScheduleMove(
+  current: ExportSchedule,
+  patch: SchedulePatch,
+): patch is SchedulePatch & Pick<ScheduleInput, "cadence" | "anchorAt"> {
+  if (
+    patch.cadence === undefined ||
+    patch.anchorAt === undefined ||
+    Object.keys(patch).some((key) => key !== "cadence" && key !== "anchorAt") ||
+    patch.cadence.unit !== current.cadence.unit ||
+    patch.cadence.interval !== current.cadence.interval ||
+    patch.cadence.atUtc === current.cadence.atUtc ||
+    patch.anchorAt.slice(0, 10) !== current.anchorAt.slice(0, 10)
+  ) {
+    return false;
+  }
+  if (patch.cadence.unit === "week") {
+    return current.cadence.unit === "week" && patch.cadence.weekday === current.cadence.weekday;
+  }
+  if (patch.cadence.unit === "month") {
+    return (
+      current.cadence.unit === "month" && patch.cadence.dayOfMonth === current.cadence.dayOfMonth
+    );
+  }
+  return current.cadence.unit === "day";
+}
+
+function moveUtcTime(instant: string, atUtc: string): string {
+  const date = new Date(instant);
+  const hour = Number(atUtc.slice(0, 2));
+  const minute = Number(atUtc.slice(3, 5));
+  date.setUTCHours(hour, minute, 0, 0);
+  return date.toISOString();
 }
 
 async function parseJsonRecord(request: Request): Promise<Record<string, unknown> | null> {
