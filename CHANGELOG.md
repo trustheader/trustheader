@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.3.0](https://github.com/m7kni/dmarc-reporties/compare/v0.2.0...v0.3.0) (2026-08-26)
+
+
+### Features
+
+* add scoped relay and authentication probes ([796d7fa](https://github.com/m7kni/dmarc-reporties/commit/796d7fa3074a9ac816f71540a2d39a464c3cac7d))
+* complete hosted SPF integration ([06a5f71](https://github.com/m7kni/dmarc-reporties/commit/06a5f71a6e994e1de939eee2c044f65eb2dad104))
+* evaluate inbound alert rules ([ee20d5f](https://github.com/m7kni/dmarc-reporties/commit/ee20d5fadb0c9815a7e9237cf2747cc39746bc03))
+* freeze inbound read model and schema seams ([a85edb9](https://github.com/m7kni/dmarc-reporties/commit/a85edb9807199b836744c4b225f0c44c034bfb02))
+* persist BIMI reporting evidence ([a3d38ad](https://github.com/m7kni/dmarc-reporties/commit/a3d38adb29edebe9cd3f1d35cf0c9e7713407ee4))
+* reserve wave 27 capability seams ([45219e1](https://github.com/m7kni/dmarc-reporties/commit/45219e161b6187d4c45c1698ae3544668d89853c))
+* schedule correspondent posture checks ([d6c114d](https://github.com/m7kni/dmarc-reporties/commit/d6c114dbafe1660a954891e6a19635d08b75861c))
+
+
+### Bug Fixes
+
+* bound OTLP metric cardinality ([0368b4b](https://github.com/m7kni/dmarc-reporties/commit/0368b4b5d1b902489de1999ff260d4e3c5033bac))
+* emit gateway-compatible OTLP telemetry ([da5fda4](https://github.com/m7kni/dmarc-reporties/commit/da5fda4b37f1a10b142a33c31e2ef55d96a71708))
+
+
+### Documentation
+
+* record wave 27 product decisions ([796f6e0](https://github.com/m7kni/dmarc-reporties/commit/796f6e0ebf1cfab12cc078172bccd0c831fb1fc8))
+
+
+### Miscellaneous
+
+* assign wave 27 phase-one lanes ([da1ef37](https://github.com/m7kni/dmarc-reporties/commit/da1ef3797e29e99e8ba4f3ca8988215b85ef8a71))
+* reconcile wave 27 evidence ledger ([7967a39](https://github.com/m7kni/dmarc-reporties/commit/7967a3952c41f7a60f006ccd1236b6b909cf26cf))
+* track E2E type debt ([0a99f7e](https://github.com/m7kni/dmarc-reporties/commit/0a99f7e5e2d464c1b18b7a20d91a148b755968d8))
+
 ## [0.2.0](https://github.com/m7kni/dmarc-reporties/compare/v0.1.1...v0.2.0) (2026-08-25)
 
 
