@@ -53,12 +53,12 @@ import {
 import { createD1IncidentRepository } from "../features/incidents";
 import { resolveSourceEntityIdentity } from "../features/sources/entities";
 import { createD1IngestAddressDirectory } from "../ingest/addressing";
-import {
-  AuthenticationHeaderError,
-  parseAuthenticationEvidence,
-} from "../ingest/inbound/authentication-results";
 import { createD1InboundCaptureStore } from "../ingest/inbound/capture";
-import { isInboundCopyMessage, persistInboundCopyMessage } from "../ingest/inbound/queue";
+import {
+  isInboundCopyMessage,
+  parseInboundAuthenticationEvidence,
+  persistInboundCopyMessage,
+} from "../ingest/inbound/queue";
 import type { InboundCopyMessage } from "../ingest/inbound/types";
 import {
   createD1AuditRetentionDatabase,
@@ -1398,30 +1398,13 @@ async function persistInboundMessageAnalysis(
   database: D1Database,
   message: InboundCopyMessage,
 ): Promise<void> {
+  const parsedAuthentication = parseInboundAuthenticationEvidence(message);
   await persistInboundCopyMessage(
     database,
     message,
     createD1InboundChannelStore(database),
     createD1InboundCaptureStore(database),
   );
-  let authentication: ReturnType<typeof parseAuthenticationEvidence> | null = null;
-  try {
-    authentication = parseAuthenticationEvidence(
-      {
-        authenticationResults: message.headers.authenticationResults,
-        receivedSpf: message.headers.receivedSpf,
-        arcAuthenticationResults: message.headers.arcAuthenticationResults,
-        arcSeals: message.headers.arcSeals,
-      },
-      {
-        dialect: "rfc8601",
-        arcAuthenticationResults:
-          message.authenticationEvidencePolicy === "rfc8617-arc" ? "rfc8617" : "disabled",
-      },
-    );
-  } catch (error) {
-    if (!(error instanceof AuthenticationHeaderError)) throw error;
-  }
 
   // The provider/MX observation is deliberately unavailable until a trusted
   // setup-derived observation is wired. Persisting that state keeps captured
@@ -1432,9 +1415,17 @@ async function persistInboundMessageAnalysis(
     assessedAt: message.receivedAt,
     mxObservation: { status: "unavailable", hosts: [] },
     headers: message.headers,
-    authentication,
+    authentication: parsedAuthentication.evidence,
     classification: message.classification,
-    wrapperOnly: message.classification === "journal-wrapper" && authentication === null,
+    forwardedReevaluation:
+      message.classification === "dual-delivery" &&
+      (message.headers.arcAuthenticationResults.length > 0 || message.headers.arcSeals.length > 0),
+    wrapperOnly:
+      message.classification === "journal-wrapper" &&
+      message.headers.authenticationResults.length === 0 &&
+      message.headers.receivedSpf.length === 0 &&
+      message.headers.arcAuthenticationResults.length === 0 &&
+      message.headers.arcSeals.length === 0,
   });
   const store = createD1InboundSignalStore(database);
   const signals = detectInboundSignals({
@@ -1443,7 +1434,7 @@ async function persistInboundMessageAnalysis(
     observedAt: message.receivedAt,
     monitoredDomains: [],
     headers: message.headers,
-    authentication,
+    authentication: parsedAuthentication.evidence,
     quality,
     replyToState: "not-retained",
   });

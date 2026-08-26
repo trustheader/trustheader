@@ -100,7 +100,7 @@ export function parseAuthenticationEvidence(
   options: {
     readonly dialect: AuthenticationDialect;
     /** The caller's trusted route/config policy; message headers never select it. */
-    readonly arcAuthenticationResults?: "disabled" | "rfc8617";
+    readonly arcAuthenticationResults?: "disabled" | "rfc8617" | "rfc8617-microsoft-365";
     readonly limits?: Partial<AuthenticationHeaderLimits>;
   },
 ): ParsedAuthenticationEvidence {
@@ -134,7 +134,10 @@ export function parseAuthenticationEvidence(
     observations.push(parseReceivedSpfValue(value, limits, budget));
   }
   for (const value of arcAuthenticationResults) {
-    if (options.arcAuthenticationResults !== "rfc8617") {
+    if (
+      options.arcAuthenticationResults !== "rfc8617" &&
+      options.arcAuthenticationResults !== "rfc8617-microsoft-365"
+    ) {
       throw new AuthenticationHeaderError("arc-authentication-results-disabled");
     }
     const payload = parseArcAuthenticationResultsPayload(value, limits);
@@ -148,6 +151,10 @@ export function parseAuthenticationEvidence(
         "arc-authentication-results",
         limits,
         budget,
+        // This provider can carry a bare action property inside an otherwise
+        // RFC 8601-shaped AAR. The trusted route policy enables only this
+        // bounded deviation; the dialect remains fixed to RFC 8601.
+        options.arcAuthenticationResults === "rfc8617-microsoft-365",
       ),
     );
   }
@@ -164,9 +171,10 @@ function parseArcAuthenticationResultsPayload(
   limits: AuthenticationHeaderLimits,
 ): string {
   const segments = splitStructured(value, limits.commentDepth);
-  const instance = /^i\s*=\s*([1-9][0-9]?)$/i.exec(segments[0] ?? "");
+  const instance = /^i\s*=\s*([0-9]{1,2})$/i.exec(segments[0] ?? "");
   if (
     instance === null ||
+    Number(instance[1]) < 1 ||
     Number(instance[1]) > 50 ||
     segments.length < 2 ||
     segments.some((segment) => segment === "")
@@ -182,9 +190,13 @@ function parseAuthenticationResultsValue(
   sourceHeader: "authentication-results" | "arc-authentication-results",
   limits: AuthenticationHeaderLimits,
   budget: MutableBudget,
+  allowArcBareAction = false,
 ): AuthenticationObservation[] {
-  const segments = splitStructured(value, limits.commentDepth).filter((segment) => segment !== "");
+  const segments = splitStructured(value, limits.commentDepth);
   if (segments.length === 0) throw new AuthenticationHeaderError("malformed-header");
+  if (segments.some((segment) => segment === "")) {
+    throw new AuthenticationHeaderError("malformed-header");
+  }
   const microsoft = dialect === "microsoft-365-provisional";
   let index = 0;
   let evaluatedBy = "not-supplied";
@@ -215,7 +227,12 @@ function parseAuthenticationResultsValue(
     chargeResult(budget, limits);
     const method = boundedToken(resultMatch[1]?.toLowerCase() ?? "", "malformed-method");
     const result = boundedToken(resultMatch[2]?.toLowerCase() ?? "", "malformed-result");
-    const properties = parseProperties(resultMatch[3] ?? "", method, microsoft);
+    const properties = parseProperties(
+      resultMatch[3] ?? "",
+      method,
+      microsoft,
+      allowArcBareAction && sourceHeader === "arc-authentication-results",
+    );
     const deviations = [...activeDeviations];
     const resultClass = classifyResult(method, result, dialect, deviations);
     if (properties.bareAction) deviations.push("bare-action-property");
@@ -271,7 +288,12 @@ function parseReceivedSpfValue(
   };
 }
 
-function parseProperties(rest: string, method: string, microsoft: boolean): ParsedProperties {
+function parseProperties(
+  rest: string,
+  method: string,
+  microsoft: boolean,
+  allowArcBareAction: boolean,
+): ParsedProperties {
   let identityDomain: string | null = null;
   let action: string | null = null;
   let reasonCode: string | null = null;
@@ -282,7 +304,9 @@ function parseProperties(rest: string, method: string, microsoft: boolean): Pars
     const name = (match[1] ?? "").replace(/\s+/g, "").toLowerCase();
     const value = unquote(match[2] ?? "");
     if (name === "action") {
-      if (!microsoft) throw new AuthenticationHeaderError("malformed-property");
+      if (!microsoft && (!allowArcBareAction || value.toLowerCase() !== "none")) {
+        throw new AuthenticationHeaderError("malformed-property");
+      }
       action = boundedToken(value, "malformed-property");
       bareAction = true;
     } else if (name === "reason" && method === "compauth") {

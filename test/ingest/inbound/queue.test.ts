@@ -146,6 +146,47 @@ describe("inbound metadata queue processing", () => {
     ]);
   });
 
+  it("parses the captured ARC shape with a documented bare action deviation", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        classification: "journal-wrapper",
+        authenticationEvidencePolicy: "rfc8617-arc-microsoft-365",
+        headers: {
+          ...message.headers,
+          authenticationResults: [],
+          arcAuthenticationResults: [
+            "i=1; receiver.invalid 1; spf=pass (sender ip is 192.0.2.10) smtp.rcpttodomain=tenant.invalid smtp.mailfrom=source.invalid; dmarc=pass (p=quarantine sp=none pct=10) action=none header.from=source.invalid; dkim=pass (signature was verified) header.d=source.invalid; arc=pass (0 oda=0 ltdi=1)",
+          ],
+        },
+      }),
+    ).toEqual([
+      { method: "spf", result: "pass", provenance: "unverified-channel" },
+      { method: "dmarc", result: "pass", provenance: "unverified-channel" },
+      { method: "dkim", result: "pass", provenance: "unverified-channel" },
+      { method: "arc", result: "pass", provenance: "unverified-channel" },
+    ]);
+  });
+
+  it("does not enable the provider deviation from ARC header syntax", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        classification: "journal-wrapper",
+        authenticationEvidencePolicy: "rfc8617-arc",
+        headers: {
+          ...message.headers,
+          authenticationResults: [],
+          arcAuthenticationResults: [
+            "i=1; receiver.invalid 1; dmarc=pass action=none header.from=source.invalid",
+          ],
+        },
+      }),
+    ).toEqual([
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
   it("keeps malformed ARC payloads explicit rather than selecting a relaxed dialect", () => {
     expect(
       extractVerdicts({
@@ -161,6 +202,26 @@ describe("inbound metadata queue processing", () => {
     ]);
   });
 
+  it("reserves bounded verdict capacity for malformed header groups", () => {
+    const verdicts = extractVerdicts({
+      ...message,
+      headers: {
+        ...message.headers,
+        authenticationResults: [
+          `receiver.invalid; ${Array.from({ length: 32 }, () => "spf=pass").join("; ")}`,
+        ],
+        arcAuthenticationResults: ["i=1; spf=pass"],
+      },
+    });
+
+    expect(verdicts).toHaveLength(32);
+    expect(verdicts.at(-1)).toEqual({
+      method: "authentication",
+      result: "malformed",
+      provenance: "unverified-channel",
+    });
+  });
+
   it("records an unsupported RFC 8601 authserv version as malformed", () => {
     expect(
       extractVerdicts({
@@ -169,6 +230,20 @@ describe("inbound metadata queue processing", () => {
           ...message.headers,
           authenticationResults: [],
           arcAuthenticationResults: ["i=1; receiver.invalid 2; spf=pass"],
+        },
+      }),
+    ).toEqual([
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
+  it("keeps an empty strict RFC 8601 result segment malformed", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        headers: {
+          ...message.headers,
+          authenticationResults: ["receiver.invalid; spf=pass;"],
         },
       }),
     ).toEqual([

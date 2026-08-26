@@ -199,44 +199,50 @@ describe("inbound edge integration", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("cancels at the header boundary and queues metadata only", async () => {
-    const input = stream([
-      "From: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nAuthentication-Results: receiver.invalid; spf=pass\r\n\r\n",
-      "SECRET BODY",
-    ]);
-    const queued: unknown[] = [];
-    await handleInboundCopyAtEdge({
-      message: {
-        to: `inbound-${token}@reports.invalid`,
-        raw: input.raw,
-        rawSize: 180,
-        setReject: vi.fn(),
-      },
-      env: {
-        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
-        INGEST_QUEUE: {
-          send(message) {
-            queued.push(message);
-            return Promise.resolve();
-          },
+  it.each([
+    ["microsoft-365", "rfc8617-arc-microsoft-365"],
+    ["google-workspace", "rfc8617-arc"],
+  ] as const)(
+    "cancels at the header boundary and queues metadata with the %s route policy",
+    async (providerPath, expectedPolicy) => {
+      const input = stream([
+        "From: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nAuthentication-Results: receiver.invalid; spf=pass\r\n\r\n",
+        "SECRET BODY",
+      ]);
+      const queued: unknown[] = [];
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: input.raw,
+          rawSize: 180,
+          setReject: vi.fn(),
         },
-        ...admissionConfig,
-        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
-        INBOUND_ANALYSIS_ENABLED: "true",
-        REPORTING_DOMAIN: "reports.invalid",
-      },
-      receivedAt,
-      receiptId: () => "receipt-synthetic",
-    });
-    expect(input.cancel).toHaveBeenCalledOnce();
-    expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({ authenticationEvidencePolicy: "rfc8617-arc" });
-    const serialized = JSON.stringify(queued);
-    expect(serialized).toContain("receipt-synthetic");
-    for (const forbidden of ["SECRET", "BODY", "user@", "r2Key", "raw"]) {
-      expect(serialized).not.toContain(forbidden);
-    }
-  });
+        env: {
+          DB: directoryDatabase([activeAddress(providerPath)], ["tenant.invalid"]),
+          INGEST_QUEUE: {
+            send(message) {
+              queued.push(message);
+              return Promise.resolve();
+            },
+          },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+        receiptId: () => "receipt-synthetic",
+      });
+      expect(input.cancel).toHaveBeenCalledOnce();
+      expect(queued).toHaveLength(1);
+      expect(queued[0]).toMatchObject({ authenticationEvidencePolicy: expectedPolicy });
+      const serialized = JSON.stringify(queued);
+      expect(serialized).toContain("receipt-synthetic");
+      for (const forbidden of ["SECRET", "BODY", "user@", "r2Key", "raw"]) {
+        expect(serialized).not.toContain(forbidden);
+      }
+    },
+  );
 
   it.each([
     [
@@ -350,12 +356,12 @@ function decisionPolicy(
   return { reserve: async () => decision };
 }
 
-function activeAddress() {
+function activeAddress(providerPath: "microsoft-365" | "google-workspace" = "microsoft-365") {
   return {
     tenant_id: "tenant-a",
     opt_in_state: "enabled",
     address_token: token,
-    provider_path: "microsoft-365",
+    provider_path: providerPath,
   };
 }
 

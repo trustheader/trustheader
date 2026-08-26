@@ -2,7 +2,10 @@ export const INBOUND_COPY_KIND = "inbound-copy" as const;
 export const INBOUND_VERDICT_PROVENANCE = "unverified-channel" as const;
 
 /** Chosen from the persisted, operator-selected inbound channel configuration. */
-export type InboundAuthenticationEvidencePolicy = "rfc8601-only" | "rfc8617-arc";
+export type InboundAuthenticationEvidencePolicy =
+  | "rfc8601-only"
+  | "rfc8617-arc"
+  | "rfc8617-arc-microsoft-365";
 
 export type InboundCopyClassification =
   | "journal-wrapper"

@@ -1,4 +1,8 @@
-import { AuthenticationHeaderError, parseAuthenticationEvidence } from "./authentication-results";
+import {
+  AuthenticationHeaderError,
+  type ParsedAuthenticationEvidence,
+  parseAuthenticationEvidence,
+} from "./authentication-results";
 import { assertInboundCaptureRequest } from "./capture";
 import { type InboundEvidenceDatabase, writeInboundEvidence } from "./repository";
 import {
@@ -28,7 +32,8 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
     stringArray(value.headers.arcSeals) &&
     (value.authenticationEvidencePolicy === undefined ||
       value.authenticationEvidencePolicy === "rfc8601-only" ||
-      value.authenticationEvidencePolicy === "rfc8617-arc") &&
+      value.authenticationEvidencePolicy === "rfc8617-arc" ||
+      value.authenticationEvidencePolicy === "rfc8617-arc-microsoft-365") &&
     (value.capture === undefined || captureRequest(value.capture))
   );
 }
@@ -57,6 +62,12 @@ export interface InboundReceiptObserver {
   markReceiptObserved(tenantId: string, observedAt: string): Promise<void>;
 }
 
+export interface InboundAuthenticationParse {
+  readonly evidence: ParsedAuthenticationEvidence;
+  /** Number of header groups that were explicitly retained as malformed. */
+  readonly malformedCount: number;
+}
+
 export interface InboundCaptureStore {
   save(
     tenantId: string,
@@ -65,52 +76,91 @@ export interface InboundCaptureStore {
   ): Promise<void>;
 }
 
-export function extractVerdicts(message: InboundCopyMessage): readonly ParsedInboundVerdict[] {
-  const observations: ParsedInboundVerdict[] = [];
-  try {
-    const parsed = parseAuthenticationEvidence(
-      {
-        authenticationResults: message.headers.authenticationResults,
-        receivedSpf: message.headers.receivedSpf,
-      },
-      // Provider-specific tolerance is only safe once a trusted route/config seam supplies it.
-      // Header syntax is attacker-controlled and must never select Microsoft or Google mode.
-      { dialect: "rfc8601" },
-    );
-    observations.push(
-      ...parsed.observations.map((observation) => ({
-        method: observation.method,
-        result: observation.result,
-        provenance: INBOUND_VERDICT_PROVENANCE,
-      })),
-    );
-  } catch (error: unknown) {
-    if (!(error instanceof AuthenticationHeaderError)) throw error;
-    observations.push(malformedVerdict());
-  }
-  for (const value of message.headers.arcAuthenticationResults) {
+/**
+ * Parse each retained header source independently. A malformed plain header
+ * must not discard a valid ARC set (or vice versa), while every rejected
+ * source remains visible to the persisted verdict projection as malformed.
+ */
+export function parseInboundAuthenticationEvidence(
+  message: InboundCopyMessage,
+): InboundAuthenticationParse {
+  const observations: ParsedAuthenticationEvidence["observations"][number][] = [];
+  let arcExplanation: ParsedAuthenticationEvidence["arcExplanation"] = null;
+  let malformedCount = 0;
+
+  const parse = (
+    input: Parameters<typeof parseAuthenticationEvidence>[0],
+    options: Parameters<typeof parseAuthenticationEvidence>[1],
+  ): ParsedAuthenticationEvidence | null => {
     try {
-      const parsed = parseAuthenticationEvidence(
-        { authenticationResults: [], arcAuthenticationResults: [value] },
-        {
-          dialect: "rfc8601",
-          arcAuthenticationResults:
-            message.authenticationEvidencePolicy === "rfc8617-arc" ? "rfc8617" : "disabled",
-        },
-      );
-      observations.push(
-        ...parsed.observations.map((observation) => ({
-          method: observation.method,
-          result: observation.result,
-          provenance: INBOUND_VERDICT_PROVENANCE,
-        })),
-      );
+      return parseAuthenticationEvidence(input, options);
     } catch (error: unknown) {
       if (!(error instanceof AuthenticationHeaderError)) throw error;
-      observations.push(malformedVerdict());
+      malformedCount += 1;
+      return null;
+    }
+  };
+
+  const standard =
+    message.headers.authenticationResults.length > 0 || message.headers.receivedSpf.length > 0
+      ? parse(
+          {
+            authenticationResults: message.headers.authenticationResults,
+            receivedSpf: message.headers.receivedSpf,
+          },
+          { dialect: "rfc8601" },
+        )
+      : null;
+  if (standard !== null) observations.push(...standard.observations);
+
+  for (const value of message.headers.arcAuthenticationResults) {
+    const arc = parse(
+      { authenticationResults: [], arcAuthenticationResults: [value] },
+      {
+        dialect: "rfc8601",
+        arcAuthenticationResults:
+          message.authenticationEvidencePolicy === "rfc8617-arc-microsoft-365"
+            ? "rfc8617-microsoft-365"
+            : message.authenticationEvidencePolicy === "rfc8617-arc"
+              ? "rfc8617"
+              : "disabled",
+      },
+    );
+    if (arc !== null) {
+      observations.push(...arc.observations);
+      arcExplanation ??= arc.arcExplanation;
     }
   }
-  return observations.slice(0, 32);
+
+  if (message.headers.arcSeals.length > 0) {
+    const seals = parse(
+      {
+        authenticationResults: [],
+        arcAuthenticationResults: [],
+        arcSeals: message.headers.arcSeals,
+      },
+      { dialect: "rfc8601" },
+    );
+    if (seals !== null) arcExplanation ??= seals.arcExplanation;
+  }
+
+  return {
+    evidence: { observations, arcExplanation },
+    malformedCount,
+  };
+}
+
+export function extractVerdicts(message: InboundCopyMessage): readonly ParsedInboundVerdict[] {
+  const parsed = parseInboundAuthenticationEvidence(message);
+  const malformed = Array.from({ length: Math.min(parsed.malformedCount, 32) }, malformedVerdict);
+  return [
+    ...parsed.evidence.observations.slice(0, 32 - malformed.length).map((observation) => ({
+      method: observation.method,
+      result: observation.result,
+      provenance: INBOUND_VERDICT_PROVENANCE,
+    })),
+    ...malformed,
+  ];
 }
 
 function malformedVerdict(): ParsedInboundVerdict {

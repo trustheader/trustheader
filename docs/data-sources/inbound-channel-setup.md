@@ -16,6 +16,14 @@ headers survived the copy. The state changes only when the product observes a re
 remains a separate, explicit quality decision. The capture-dependent evidence boundary remains
 `MSS-0297`.
 
+The observation point is the processor, immediately after a qualifying inbound copy has been
+persisted as durable evidence. This proves the configured route survived admission, classification,
+queue delivery, and storage. Rejected or unresolved recipients never reach that point. Copies
+classified as ordinary mail or outbound copies are deliberately dropped before queueing and do not
+mark receipt observed; they show that SMTP reached the address, but not that the configured inbound
+analysis route delivered usable evidence. Retries are idempotent and retain the first observation
+timestamp.
+
 ## Bounded capture for fixture derivation
 
 The separately reviewed, root-only [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md)

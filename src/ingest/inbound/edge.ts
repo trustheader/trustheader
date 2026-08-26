@@ -173,12 +173,12 @@ async function resolveInboundChannel(
 }
 
 function authenticationEvidencePolicyFor(
-  _providerPath: "microsoft-365" | "google-workspace",
+  providerPath: "microsoft-365" | "google-workspace",
 ): InboundAuthenticationEvidencePolicy {
-  // RFC 8617 is a standard syntax profile, not provider-specific tolerance.
-  // The persisted channel configuration chooses this profile; a message header
-  // never does. ARC content remains unverified-channel evidence either way.
-  return "rfc8617-arc";
+  // The persisted channel configuration chooses this policy; attacker-controlled
+  // message syntax never selects provider tolerance. ARC content remains
+  // unverified-channel evidence under either profile.
+  return providerPath === "microsoft-365" ? "rfc8617-arc-microsoft-365" : "rfc8617-arc";
 }
 
 function sameReportingDomain(identity: InboundRecipientIdentity, reportingDomain: string): boolean {

@@ -19,8 +19,9 @@ describe("inbound receipt observation", () => {
     await store.markReceiptObserved("tenant-a", "2026-08-26T18:29:00.000Z");
 
     const sql = statements[0] ?? "";
-    expect(sql).toContain("receipt_observed_at = COALESCE(receipt_observed_at, ?)");
-    expect(sql).toContain("WHERE tenant_id = ? AND opt_in_state = 'enabled'");
+    expect(sql).toContain("receipt_observed_at = ?");
+    expect(sql).toContain("receipt_verification_state = 'unverified'");
+    expect(sql).toContain("receipt_observed_at IS NULL");
     expect(bind).toHaveBeenNthCalledWith(
       1,
       "tenant-a",

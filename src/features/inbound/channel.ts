@@ -74,9 +74,12 @@ export function createD1InboundChannelStore(
         tenantId,
         `UPDATE inbound_channel
             SET receipt_verification_state = 'receipt-observed',
-                receipt_observed_at = COALESCE(receipt_observed_at, ?),
+                receipt_observed_at = ?,
                 updated_at = ?
-          WHERE tenant_id = ? AND opt_in_state = 'enabled'`,
+          WHERE tenant_id = ?
+            AND opt_in_state = 'enabled'
+            AND receipt_verification_state = 'unverified'
+            AND receipt_observed_at IS NULL`,
         [timestamp, timestamp],
       ).run();
     },
