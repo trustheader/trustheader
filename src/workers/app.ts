@@ -57,6 +57,7 @@ import {
 } from "../dns/managed-records";
 import type { ReportAuthorizationDnsService } from "../dns/report-authorization-service";
 import { createAssessmentFeatureRepository } from "../features/assessments";
+import { createD1BimiReportingRepository } from "../features/bimi-reporting";
 import { createD1ComplianceEvidenceRepository } from "../features/compliance/repository";
 import { createD1DiagnosticsRepository } from "../features/diagnostics";
 import { createD1ExportRepository } from "../features/export/d1-repository";
@@ -476,6 +477,7 @@ export async function handleAppRequest(
       ),
       managedRecords,
       pendingChanges,
+      bimiReporting: createD1BimiReportingRepository(env.DB),
       inboundSignals: createD1InboundSignalsRepository(env.DB),
       inboundPosture: createD1CorrespondentPostureRepository(env.DB as D1Database),
       inboundChannel: createD1InboundChannelStore(env.DB),

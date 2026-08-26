@@ -1,3 +1,4 @@
+import { bimiReportingEvidenceInsertCommand } from "../features/bimi-reporting";
 import {
   assessReportAuthenticityFromHistory,
   type CurrentAuthenticityReport,
@@ -317,6 +318,7 @@ export async function writeAggregateReport(
   const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
   const statementCount =
     1 +
+    (input.report.bimiReporting === undefined ? 0 : 1) +
     assessment.reasons.length +
     input.warnings.length +
     input.report.records.reduce(
@@ -364,6 +366,18 @@ export async function writeAggregateReport(
       ],
     },
   ];
+
+  if (input.report.bimiReporting !== undefined) {
+    statements.push(
+      bimiReportingEvidenceInsertCommand({
+        tenantId: input.tenantId,
+        reportId,
+        policyDomain: fields.policyDomain,
+        projection: input.report.bimiReporting,
+        observedAt: input.receivedAt,
+      }),
+    );
+  }
 
   for (const [reasonIndex, authenticityReason] of assessment.reasons.entries()) {
     statements.push({

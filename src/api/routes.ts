@@ -86,12 +86,7 @@ export interface ApiRouteDescriptor {
   readonly path: string;
 }
 
-const WAVE_27_STUB_MODULES = [
-  wave27BimiReporting,
-  wave27HostedSpf,
-  wave27Relay,
-  wave27Probe,
-] as const;
+const WAVE_27_STUB_MODULES = [wave27HostedSpf, wave27Relay, wave27Probe] as const;
 
 export const API_V1_ROUTES = [
   ...wave27InboundCorrespondents.routes,
@@ -189,6 +184,7 @@ export interface ApiAssessmentCoordinator {
 export interface ApiHandlerDependencies
   extends Omit<ProductSurfaceDependencies, "reportSurfaces">,
     HostedBimiApiDependencies,
+    wave27BimiReporting.BimiReportingApiDependencies,
     Omit<OverviewHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
     Omit<DomainHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
     Omit<
@@ -329,6 +325,8 @@ async function dispatchApiV1Request(
   if (inboundPostureResponse !== null) return inboundPostureResponse;
   const inboundSetupResponse = await wave27InboundSetup.handle(request, dependencies);
   if (inboundSetupResponse !== null) return inboundSetupResponse;
+  const bimiReportingResponse = await wave27BimiReporting.handle(request, dependencies);
+  if (bimiReportingResponse !== null) return bimiReportingResponse;
   const rolesResponse = await wave24Roles.handle(request, dependencies);
   if (rolesResponse !== null) return rolesResponse;
   const auditResponse = await wave24Audit.handle(request, dependencies);
