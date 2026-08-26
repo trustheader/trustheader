@@ -56,7 +56,10 @@ export default function PendingChangesPage() {
           <code>{change.currentValues.join("\n") || "(absent)"}</code>
           <h4>Proposed managed value</h4>
           <code>{change.proposedValues.join("\n")}</code>
-          <p>Evidence: managed-record drift observed at {change.evidence.currentObservedAt}.</p>
+          <p>
+            Evidence: managed-record drift changed between {change.evidence.previousObservedAt} and{" "}
+            {change.evidence.currentObservedAt}.
+          </p>
           {change.state === "pending" ? (
             <p>
               <button
@@ -116,6 +119,8 @@ function pendingChanges(value) {
       typeof change.state === "string" &&
       change.evidence !== null &&
       typeof change.evidence === "object" &&
+      change.evidence.heuristic === "managed-record-drift" &&
+      typeof change.evidence.previousObservedAt === "string" &&
       typeof change.evidence.currentObservedAt === "string",
   );
 }

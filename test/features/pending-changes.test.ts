@@ -36,8 +36,8 @@ describe("pending changes", () => {
 
   it("detects exact managed drift without applying it, then applies only after approval and verifies", async () => {
     const store = memoryStore();
-    const restore = vi.fn(() =>
-      Promise.resolve({ status: "restored" as const, restoredValue: "good" }),
+    const apply = vi.fn(() =>
+      Promise.resolve({ status: "verified" as const, observedValues: ["good"] }),
     );
     const list = vi
       .fn()
@@ -50,7 +50,7 @@ describe("pending changes", () => {
     const audit = { record: vi.fn(() => Promise.resolve()) };
     const service = createPendingChangeService({
       store,
-      managedRecords: { list, restore },
+      managedRecords: { list, restore: vi.fn(), apply },
       audit,
       workflow,
       now: () => new Date("2026-08-25T00:00:00.000Z"),
@@ -63,11 +63,11 @@ describe("pending changes", () => {
       state: "pending",
       evidence: { heuristic: "managed-record-drift" },
     });
-    expect(restore).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
     await service.approve("tenant-a", change?.id ?? changeId, "operator");
     await service.applyApproved("tenant-a", change?.id ?? changeId);
-    expect(restore).toHaveBeenCalledWith(
-      expect.objectContaining({ expectedCurrentValues: ["bad"] }),
+    expect(apply).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedCurrentValues: ["bad"], proposedValues: ["good"] }),
     );
     expect((await service.list("tenant-a", null))[0]).toMatchObject({ state: "verified" });
     expect(audit.record).toHaveBeenCalledTimes(4);
@@ -78,7 +78,11 @@ describe("pending changes", () => {
     const restore = vi.fn();
     const service = createPendingChangeService({
       store,
-      managedRecords: { list: vi.fn(() => Promise.resolve([record("bad")])), restore },
+      managedRecords: {
+        list: vi.fn(() => Promise.resolve([record("bad")])),
+        restore,
+        apply: vi.fn(),
+      },
       audit: { record: vi.fn(() => Promise.resolve()) },
       workflow: {
         create: vi.fn(() => Promise.resolve()),

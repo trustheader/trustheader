@@ -81,6 +81,7 @@ export async function handle(
         expectedCurrentValues: input.expectedCurrentValues,
         actor,
         at: new Date().toISOString(),
+        operationId: input.operationId,
       }),
     );
   } catch (error) {
@@ -114,9 +115,10 @@ function jsonContentType(value: string | null): boolean {
   return value?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
 }
 
-async function restoreInput(
-  request: Request,
-): Promise<{ readonly expectedCurrentValues: readonly string[] } | null> {
+async function restoreInput(request: Request): Promise<{
+  readonly expectedCurrentValues: readonly string[];
+  readonly operationId: string;
+} | null> {
   let value: unknown;
   try {
     value = await request.json();
@@ -126,12 +128,23 @@ async function restoreInput(
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const object = value as Record<string, unknown>;
   if (
-    Object.keys(object).some((key) => !["confirm", "expectedCurrentValues"].includes(key)) ||
+    Object.keys(object).some(
+      (key) => !["confirm", "expectedCurrentValues", "operationId"].includes(key),
+    ) ||
     object.confirm !== true ||
     !Array.isArray(object.expectedCurrentValues) ||
-    !object.expectedCurrentValues.every((item) => typeof item === "string")
+    !object.expectedCurrentValues.every((item) => typeof item === "string") ||
+    typeof object.operationId !== "string" ||
+    !validOperationId(object.operationId)
   ) {
     return null;
   }
-  return { expectedCurrentValues: object.expectedCurrentValues };
+  return { expectedCurrentValues: object.expectedCurrentValues, operationId: object.operationId };
+}
+
+function validOperationId(value: string): boolean {
+  return (
+    /^[0-9A-HJKMNP-TV-Z]{26}$/u.test(value) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)
+  );
 }

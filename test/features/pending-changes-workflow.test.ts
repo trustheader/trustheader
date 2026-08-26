@@ -20,8 +20,8 @@ describe("pending-change workflow", () => {
     const step = workflowStep({ approval: true });
 
     await expect(runPendingChangeWorkflow(service, event, step)).resolves.toBe("verified");
-    expect(step.waitForEvent).toHaveBeenCalledWith("wait for explicit approval", {
-      type: "approval",
+    expect(step.waitForEvent).toHaveBeenCalledWith("wait for explicit decision", {
+      type: "decision",
       timeout: 60_000,
     });
   });
@@ -115,6 +115,7 @@ function workflowService(
     decline: vi.fn(() => Promise.resolve(null)),
     expire: vi.fn(() => Promise.resolve(change({ state: "expired" }))),
     applyApproved: vi.fn(() => Promise.resolve(change({ state: "verified" }))),
+    failApplying: vi.fn(() => Promise.resolve(change({ state: "failed" }))),
     transitions: vi.fn(() => Promise.resolve([])),
     ...overrides,
   };
@@ -124,7 +125,12 @@ function workflowStep(
   options: { approval?: boolean; waitError?: Error } = {},
 ): PendingChangeWorkflowStep {
   return {
-    do: async <T>(_name: string, callback: () => Promise<T>) => callback(),
+    do: async <T>(
+      _name: string,
+      optionsOrCallback: object | (() => Promise<T>),
+      callback?: () => Promise<T>,
+    ) =>
+      (typeof optionsOrCallback === "function" ? optionsOrCallback() : callback?.()) as Promise<T>,
     waitForEvent: vi.fn(async () => {
       if (options.waitError !== undefined) throw options.waitError;
       if (options.approval !== true) throw new Error("unexpected wait");

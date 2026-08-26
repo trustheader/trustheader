@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, EmptyState, ErrorState, Panel, StatusPill } from "./design-system.jsx";
@@ -13,6 +13,7 @@ export default function DomainManagedRecordsPage({ domain }) {
   const [reload, setReload] = useState(0);
   const [restoringKey, setRestoringKey] = useState(null);
   const [restoreError, setRestoreError] = useState(null);
+  const restoreOperations = useRef(new Map());
   const state = useSurface(
     typeof domain === "string" ? `${managedRecordsPath(domain)}#request-${reload}` : null,
   );
@@ -28,19 +29,26 @@ export default function DomainManagedRecordsPage({ domain }) {
     }
     setRestoringKey(record.recordKey);
     setRestoreError(null);
+    const operationId = restoreOperations.current.get(record.recordKey) ?? crypto.randomUUID();
+    restoreOperations.current.set(record.recordKey, operationId);
     try {
       const response = await defaultFetch(
         `/api/v1/managed-records/${encodeURIComponent(record.recordKey)}/restore?policyDomain=${encodeURIComponent(domain)}`,
         {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json" },
-          body: JSON.stringify({ confirm: true, expectedCurrentValues: record.current.values }),
+          body: JSON.stringify({
+            confirm: true,
+            expectedCurrentValues: record.current.values,
+            operationId,
+          }),
         },
       );
       const body = await response.json();
       if (!response.ok || body?.status !== "ok") {
         throw new Error(body?.error?.message ?? `The restore failed with ${response.status}.`);
       }
+      restoreOperations.current.delete(record.recordKey);
       setReload((value) => value + 1);
     } catch (error) {
       setRestoreError(error instanceof Error ? error.message : "The record could not be restored.");

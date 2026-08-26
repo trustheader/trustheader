@@ -59,7 +59,11 @@ function request(): Request {
         "cf-access-jwt-assertion": "verified-by-test-double",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ confirm: true, expectedCurrentValues: ["current"] }),
+      body: JSON.stringify({
+        confirm: true,
+        expectedCurrentValues: ["current"],
+        operationId: "01K3C000000000000000000001",
+      }),
     },
   );
 }

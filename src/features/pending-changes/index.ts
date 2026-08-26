@@ -86,6 +86,7 @@ export interface PendingChangeService {
   decline(tenantId: string, id: string, actor: string): Promise<PendingChange | null>;
   expire(tenantId: string, id: string, now?: Date): Promise<PendingChange | null>;
   applyApproved(tenantId: string, id: string, actor?: string): Promise<PendingChange | null>;
+  failApplying(tenantId: string, id: string, detail: string): Promise<PendingChange | null>;
   transitions(tenantId: string, id: string): Promise<readonly PendingChangeTransition[]>;
 }
 
@@ -101,6 +102,7 @@ export function createPendingChangeService(options: {
   const expiresInMs = options.expiresInMs ?? 7 * 24 * 60 * 60 * 1000;
   return {
     async detect(tenantId, policyDomain, actor) {
+      if (options.workflow === undefined) throw new Error("pending change workflow is unavailable");
       const detectedAt = timestamp(now());
       const expiresAt = timestamp(new Date(now().valueOf() + expiresInMs));
       const records = await options.managedRecords.list(tenantId, policyDomain);
@@ -135,7 +137,7 @@ export function createPendingChangeService(options: {
         };
         if (!(await options.store.create(change))) continue;
         await auditTransition(options.audit, change, null, "pending", actor, detectedAt);
-        if (options.workflow !== undefined && change.workflowId !== null) {
+        if (change.workflowId !== null) {
           try {
             await options.workflow.create({
               id: change.workflowId,
@@ -170,49 +172,45 @@ export function createPendingChangeService(options: {
     list: (tenantId, policyDomain) => options.store.list(tenantId, policyDomain),
     async approve(tenantId, id, actor) {
       if (options.workflow === undefined) throw new Error("pending change workflow is unavailable");
-      const transition = await options.store.transition({
-        tenantId,
-        id,
-        from: ["pending"],
-        to: "approved",
-        actor,
-        at: timestamp(now()),
-      });
-      if (transition === null) return null;
-      await auditTransition(
-        options.audit,
-        transition,
-        "pending",
-        "approved",
-        actor,
-        transition.decidedAt ?? transition.detectedAt,
-      );
+      const current = await options.store.get(tenantId, id);
+      const transition =
+        current?.state === "approved"
+          ? current
+          : await options.store.transition({
+              tenantId,
+              id,
+              from: ["pending"],
+              to: "approved",
+              actor,
+              at: timestamp(now()),
+            });
+      if (transition === null || transition.state !== "approved") return null;
+      if (current?.state !== "approved")
+        await auditTransition(
+          options.audit,
+          transition,
+          "pending",
+          "approved",
+          actor,
+          transition.decidedAt ?? transition.detectedAt,
+        );
       if (transition.workflowId === null) throw new Error("pending change workflow is unavailable");
       try {
         await options.workflow.get(transition.workflowId).then((instance) =>
           instance.sendEvent({
-            type: "approval",
+            type: "decision",
             payload: { changeId: id, decision: "approved" },
           }),
         );
       } catch (error) {
         const at = timestamp(now());
-        const failed = await options.store.transition({
-          tenantId,
-          id,
-          from: ["approved"],
-          to: "failed",
-          actor: "system",
-          at,
-          failureDetail: "approval-event-delivery-failed",
-        });
-        if (failed !== null)
-          await auditTransition(options.audit, failed, "approved", "failed", "system", at);
+        await auditFailure(options.audit, transition, actor, at, "decision-event-delivery-failed");
         throw error;
       }
       return transition;
     },
     async decline(tenantId, id, actor) {
+      if (options.workflow === undefined) throw new Error("pending change workflow is unavailable");
       const at = timestamp(now());
       const transition = await options.store.transition({
         tenantId,
@@ -251,29 +249,33 @@ export function createPendingChangeService(options: {
     },
     async applyApproved(tenantId, id, actor = "workflow") {
       const applyingAt = timestamp(now());
-      const applying = await options.store.transition({
-        tenantId,
-        id,
-        from: ["approved"],
-        to: "applying",
-        actor,
-        at: applyingAt,
-      });
-      if (applying === null) return null;
-      await auditTransition(options.audit, applying, "approved", "applying", actor, applyingAt);
+      const current = await options.store.get(tenantId, id);
+      const applying =
+        current?.state === "applying"
+          ? current
+          : await options.store.transition({
+              tenantId,
+              id,
+              from: ["approved"],
+              to: "applying",
+              actor,
+              at: applyingAt,
+            });
+      if (applying === null || applying.state !== "applying") return null;
+      if (current?.state !== "applying")
+        await auditTransition(options.audit, applying, "approved", "applying", actor, applyingAt);
       try {
-        await options.managedRecords.restore({
+        const result = await options.managedRecords.apply({
           tenantId,
           domain: applying.policyDomain,
           recordKey: applying.recordKey,
           expectedCurrentValues: applying.currentValues,
+          proposedValues: applying.proposedValues,
           actor,
           at: applyingAt,
+          operationId: applying.id,
         });
-        const verified = (await options.managedRecords.list(tenantId, applying.policyDomain)).find(
-          (record) => record.recordKey === applying.recordKey,
-        );
-        if (verified === undefined || !sameValues(verified.current.values, applying.proposedValues))
+        if (!sameValues(result.observedValues, applying.proposedValues))
           throw new Error("managed record verification did not match the approved proposal");
         const at = timestamp(now());
         const complete = await options.store.transition({
@@ -289,19 +291,30 @@ export function createPendingChangeService(options: {
         return complete;
       } catch (error) {
         const at = timestamp(now());
-        const failed = await options.store.transition({
-          tenantId,
-          id,
-          from: ["applying"],
-          to: "failed",
+        await auditFailure(
+          options.audit,
+          applying,
           actor,
           at,
-          failureDetail: "managed-record-apply-or-verification-failed",
-        });
-        if (failed !== null)
-          await auditTransition(options.audit, failed, "applying", "failed", actor, at);
+          error instanceof Error ? error.message : "managed-record-apply-failed",
+        );
         throw error;
       }
+    },
+    async failApplying(tenantId, id, detail) {
+      const at = timestamp(now());
+      const failed = await options.store.transition({
+        tenantId,
+        id,
+        from: ["applying"],
+        to: "failed",
+        actor: "system",
+        at,
+        failureDetail: detail,
+      });
+      if (failed !== null)
+        await auditTransition(options.audit, failed, "applying", "failed", "system", at);
+      return failed;
     },
     transitions: (tenantId, id) => options.store.transitions(tenantId, id),
   };
@@ -485,6 +498,22 @@ async function auditTransition(
     routePath: "/api/v1/pending-changes/:changeId",
     pathParams: { changeId: change.id, from: from ?? "none", to },
     outcome: 200,
+    at,
+  });
+}
+async function auditFailure(
+  audit: AuditRecorder,
+  change: PendingChange,
+  actor: string,
+  at: string,
+  failure: string,
+): Promise<void> {
+  await audit.record({
+    actor,
+    method: "WORKFLOW",
+    routePath: "/api/v1/pending-changes/:changeId",
+    pathParams: { changeId: change.id, failure },
+    outcome: 500,
     at,
   });
 }

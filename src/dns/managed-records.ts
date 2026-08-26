@@ -1,5 +1,3 @@
-import { ulid } from "ulid";
-
 import { prepareTenantScoped } from "../data/tenant";
 
 export type ManagedRecordState = "present" | "absent" | "unresolved";
@@ -23,6 +21,7 @@ export interface ManagedRecordComparison {
 }
 
 export interface ManagedRecordRestoreLedgerEntry {
+  readonly operationId: string;
   readonly tenantId: string;
   readonly domain: string;
   readonly recordName: string;
@@ -35,20 +34,33 @@ export interface ManagedRecordRestoreLedgerEntry {
 
 export interface ManagedRecordRepository {
   loadComparison(tenantId: string, domain: string): Promise<ManagedRecordComparison | null>;
-  appendRestore(entry: ManagedRecordRestoreLedgerEntry): Promise<void>;
+  reserveOperation(input: {
+    readonly operationId: string;
+    readonly tenantId: string;
+    readonly name: string;
+    readonly type: string;
+    readonly expectedCurrent: readonly string[];
+    readonly proposed: readonly string[];
+  }): Promise<"reserved" | "already-verified" | "conflict">;
+  appendRestore(entry: ManagedRecordRestoreLedgerEntry): Promise<"appended" | "already-appended">;
 }
 
 export interface ManagedRecordPublisher {
+  /** The app composition root pins each publisher to exactly one tenant. */
+  readonly tenantId: string;
   readonly recordKind: string;
   readonly owns?: (record: ManagedRecordComparisonRecord) => boolean;
-  restore(input: {
-    readonly tenantId: string;
+  apply(input: {
+    readonly operationId: string;
     readonly domain: string;
     readonly recordName: string;
     readonly recordType: string;
-    readonly previousValue: string;
-    readonly currentValue: string | null;
-  }): Promise<{ readonly status: "restored" }>;
+    readonly expectedCurrentValues: readonly string[];
+    readonly proposedValues: readonly string[];
+  }): Promise<{
+    readonly status: "verified" | "already-verified";
+    readonly observedValues: readonly string[];
+  }>;
 }
 
 export interface ManagedRecordDriftRow {
@@ -79,7 +91,18 @@ export interface ManagedRecordService {
     readonly expectedCurrentValues: readonly string[];
     readonly actor: string;
     readonly at: string;
+    readonly operationId: string;
   }): Promise<{ readonly status: "restored"; readonly restoredValue: string }>;
+  apply(input: {
+    readonly tenantId: string;
+    readonly domain: string;
+    readonly recordKey: string;
+    readonly expectedCurrentValues: readonly string[];
+    readonly proposedValues: readonly string[];
+    readonly actor: string;
+    readonly at: string;
+    readonly operationId: string;
+  }): Promise<{ readonly status: "verified"; readonly observedValues: readonly string[] }>;
 }
 
 export function createManagedRecordService(
@@ -95,61 +118,111 @@ export function createManagedRecordService(
     },
 
     async restore(input) {
-      const comparison = await repository.loadComparison(input.tenantId, input.domain);
-      if (comparison === null) throw new ManagedRecordNotFoundError();
-      assertComparisonScope(comparison, input.tenantId, input.domain);
-      const record = comparison.records.find(
-        (candidate) => managedRecordKey(candidate) === input.recordKey,
-      );
-      if (record === undefined) throw new ManagedRecordNotFoundError();
-      const publisher = publisherFor(record, publishers);
-      if (publisher === undefined) throw new ManagedRecordValidationError("Record is not managed");
-      if (!sameValues(record.currentValues, input.expectedCurrentValues)) {
-        throw new ManagedRecordValidationError("Record changed since confirmation");
-      }
-      if (!isRestoreEligible(record)) {
+      const comparison = await requiredComparison(repository, input.tenantId, input.domain);
+      const record = requiredRecord(comparison, input.recordKey);
+      if (!isRestoreEligible(record) || record.previousValues[0] === undefined) {
         throw new ManagedRecordValidationError("Record has no unambiguous known-good value");
       }
-      const previousValue = record.previousValues[0];
-      if (previousValue === undefined) {
-        throw new ManagedRecordValidationError("Record has no known-good value");
-      }
-      const currentValue = record.currentValues[0] ?? null;
-      const result = await publisher.restore({
-        tenantId: input.tenantId,
-        domain: input.domain,
-        recordName: record.recordName,
-        recordType: record.recordType,
-        previousValue,
-        currentValue,
+      const result = await applyExact(repository, publishers, {
+        ...input,
+        proposedValues: record.previousValues,
       });
-      if (result.status !== "restored") {
-        throw new Error("Managed record publisher did not confirm restoration");
-      }
-      await repository.appendRestore({
-        tenantId: input.tenantId,
-        domain: input.domain,
-        recordName: record.recordName,
-        recordType: record.recordType,
-        previousValue: currentValue,
-        newValue: previousValue,
-        actor: input.actor,
-        at: input.at,
-      });
-      return { status: "restored", restoredValue: previousValue };
+      return { status: "restored", restoredValue: result.observedValues[0] ?? "" };
+    },
+    async apply(input) {
+      return applyExact(repository, publishers, input);
     },
   };
 }
 
 export class ManagedRecordNotFoundError extends Error {}
 export class ManagedRecordValidationError extends Error {}
+export class ManagedRecordLedgerError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("managed-record-ledger-failed", options);
+  }
+}
+
+async function applyExact(
+  repository: ManagedRecordRepository,
+  publishers: readonly ManagedRecordPublisher[],
+  input: {
+    readonly tenantId: string;
+    readonly domain: string;
+    readonly recordKey: string;
+    readonly expectedCurrentValues: readonly string[];
+    readonly proposedValues: readonly string[];
+    readonly actor: string;
+    readonly at: string;
+    readonly operationId: string;
+  },
+): Promise<{ readonly status: "verified"; readonly observedValues: readonly string[] }> {
+  if (!validOperationId(input.operationId))
+    throw new ManagedRecordValidationError("Managed record operation id is invalid");
+  const comparison = await requiredComparison(repository, input.tenantId, input.domain);
+  const record = requiredRecord(comparison, input.recordKey);
+  const publisher = publisherFor(record, publishers, input.tenantId);
+  if (publisher === undefined) throw new ManagedRecordValidationError("Record is not managed");
+  if (!sameValues(record.currentValues, input.expectedCurrentValues))
+    throw new ManagedRecordValidationError("Record changed since confirmation");
+  if (!isRestoreEligible(record) || !sameValues(record.previousValues, input.proposedValues))
+    throw new ManagedRecordValidationError("Proposed value is not the exact known-good value");
+  const newValue = input.proposedValues[0];
+  if (newValue === undefined) throw new ManagedRecordValidationError("Proposed value is empty");
+  const reservation = await repository.reserveOperation({
+    operationId: input.operationId,
+    tenantId: input.tenantId,
+    name: record.recordName,
+    type: record.recordType,
+    expectedCurrent: input.expectedCurrentValues,
+    proposed: input.proposedValues,
+  });
+  if (reservation === "conflict")
+    throw new ManagedRecordValidationError(
+      "Managed record operation id conflicts with another request",
+    );
+  if (reservation === "already-verified") {
+    return { status: "verified", observedValues: [...input.proposedValues] };
+  }
+  const result = await publisher.apply({
+    operationId: input.operationId,
+    domain: input.domain,
+    recordName: record.recordName,
+    recordType: record.recordType,
+    expectedCurrentValues: [...input.expectedCurrentValues],
+    proposedValues: [...input.proposedValues],
+  });
+  if (
+    !(["verified", "already-verified"] as string[]).includes(result.status) ||
+    !sameValues(result.observedValues, input.proposedValues)
+  )
+    throw new Error(
+      "Managed record publisher did not independently verify the exact proposed value",
+    );
+  try {
+    await repository.appendRestore({
+      operationId: input.operationId,
+      tenantId: input.tenantId,
+      domain: input.domain,
+      recordName: record.recordName,
+      recordType: record.recordType,
+      previousValue: record.currentValues[0] ?? null,
+      newValue,
+      actor: input.actor,
+      at: input.at,
+    });
+  } catch (error) {
+    throw new ManagedRecordLedgerError({ cause: error });
+  }
+  return { status: "verified", observedValues: [...result.observedValues] };
+}
 
 function projectRecord(
   record: ManagedRecordComparisonRecord,
   comparison: ManagedRecordComparison,
   publishers: readonly ManagedRecordPublisher[],
 ): ManagedRecordDriftRow {
-  const publisher = publisherFor(record, publishers);
+  const publisher = publisherFor(record, publishers, comparison.tenantId);
   return {
     recordKey: managedRecordKey(record),
     recordKind: record.recordKind,
@@ -176,9 +249,38 @@ function projectRecord(
 function publisherFor(
   record: ManagedRecordComparisonRecord,
   publishers: readonly ManagedRecordPublisher[],
+  tenantId: string,
 ): ManagedRecordPublisher | undefined {
   return publishers.find(
-    (publisher) => publisher.recordKind === record.recordKind && (publisher.owns?.(record) ?? true),
+    (publisher) =>
+      publisher.tenantId === tenantId &&
+      publisher.recordKind === record.recordKind &&
+      (publisher.owns?.(record) ?? true),
+  );
+}
+
+function requiredRecord(
+  comparison: ManagedRecordComparison,
+  recordKey: string,
+): ManagedRecordComparisonRecord {
+  const record = comparison.records.find((candidate) => managedRecordKey(candidate) === recordKey);
+  if (record === undefined) throw new ManagedRecordNotFoundError();
+  return record;
+}
+async function requiredComparison(
+  repository: ManagedRecordRepository,
+  tenantId: string,
+  domain: string,
+): Promise<ManagedRecordComparison> {
+  const comparison = await repository.loadComparison(tenantId, domain);
+  if (comparison === null) throw new ManagedRecordNotFoundError();
+  assertComparisonScope(comparison, tenantId, domain);
+  return comparison;
+}
+function validOperationId(value: string): boolean {
+  return (
+    /^[0-9A-HJKMNP-TV-Z]{26}$/u.test(value) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)
   );
 }
 
@@ -263,17 +365,58 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
       };
     },
 
+    async reserveOperation(input) {
+      const expectedCurrent = [...input.expectedCurrent].map((value) => value.trim()).sort();
+      const proposed = [...input.proposed].map((value) => value.trim()).sort();
+      const fingerprint = await operationFingerprint(
+        input.tenantId,
+        input.name,
+        input.type,
+        expectedCurrent,
+        proposed,
+      );
+      const firstAttemptAt = new Date().toISOString();
+      await prepareTenantScoped(
+        database,
+        input.tenantId,
+        `INSERT INTO dns_operation
+         (operation_id, tenant_id, canonical_fingerprint, name, record_type,
+          expected_current_json, proposed_json, first_attempt_at, state, attempts)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1)
+         ON CONFLICT (operation_id) DO NOTHING`,
+        [
+          input.operationId,
+          input.tenantId,
+          fingerprint,
+          input.name,
+          input.type,
+          JSON.stringify(expectedCurrent),
+          JSON.stringify(proposed),
+          firstAttemptAt,
+        ],
+      ).run();
+      const row = (await prepareTenantScoped(
+        database,
+        input.tenantId,
+        "SELECT canonical_fingerprint, state FROM dns_operation WHERE tenant_id = ? AND operation_id = ?",
+        [input.operationId],
+      ).first()) as { canonical_fingerprint?: unknown; state?: unknown } | null;
+      if (row?.canonical_fingerprint !== fingerprint) return "conflict";
+      return row.state === "read-back-ok" ? "already-verified" : "reserved";
+    },
+
     async appendRestore(entry) {
       const action = entry.previousValue === null ? "publish" : "update";
-      await prepareTenantScoped(
+      const result = await prepareTenantScoped(
         database,
         entry.tenantId,
         `INSERT INTO domain_change
            (tenant_id, change_id, domain, at, source, action, record_name, record_type,
             previous_value, new_value, actor)
-         VALUES (?, ?, ?, ?, 'operator', ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, 'operator', ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (tenant_id, change_id) DO NOTHING`,
         [
-          ulid(),
+          entry.operationId,
           entry.domain,
           entry.at,
           action,
@@ -284,8 +427,53 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
           entry.actor,
         ],
       ).run();
+      if (changedRowCount(result) === 1) return "appended";
+      const existing = await prepareTenantScoped(
+        database,
+        entry.tenantId,
+        "SELECT domain, at, record_name, record_type, previous_value, new_value, actor FROM domain_change WHERE tenant_id = ? AND change_id = ?",
+        [entry.operationId],
+      ).first();
+      if (!sameLedgerEntry(existing, entry))
+        throw new Error("Managed record operation id conflicts with another ledger entry");
+      return "already-appended";
     },
   };
+}
+
+async function operationFingerprint(
+  tenantId: string,
+  name: string,
+  type: string,
+  expectedCurrent: readonly string[],
+  proposed: readonly string[],
+): Promise<string> {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify([tenantId, name, type, expectedCurrent, proposed])),
+  );
+  return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function changedRowCount(result: unknown): number {
+  const changes =
+    typeof result === "object" && result !== null
+      ? (result as { meta?: { changes?: unknown } }).meta?.changes
+      : undefined;
+  return typeof changes === "number" && Number.isSafeInteger(changes) ? changes : 0;
+}
+function sameLedgerEntry(value: unknown, entry: ManagedRecordRestoreLedgerEntry): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    row.domain === entry.domain &&
+    row.at === entry.at &&
+    row.record_name === entry.recordName &&
+    row.record_type === entry.recordType &&
+    row.previous_value === entry.previousValue &&
+    row.new_value === entry.newValue &&
+    row.actor === entry.actor
+  );
 }
 
 function changedRecords(

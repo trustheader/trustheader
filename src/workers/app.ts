@@ -53,6 +53,7 @@ import { createD1DependencyStateStore } from "../dns/dependencies";
 import {
   createD1ManagedRecordRepository,
   createManagedRecordService,
+  type ManagedRecordPublisher,
 } from "../dns/managed-records";
 import type { ReportAuthorizationDnsService } from "../dns/report-authorization-service";
 import { createAssessmentFeatureRepository } from "../features/assessments";
@@ -147,7 +148,7 @@ export class PendingChangeWorkflow extends WorkflowEntrypoint<
     const tenantId = event.payload.tenantId;
     const managedRecords = createManagedRecordService(
       createD1ManagedRecordRepository(database as D1Database),
-      [],
+      managedRecordPublishers(this.env, tenantId),
     );
     const service = createPendingChangeService({
       store: createD1PendingChangeStore(database),
@@ -156,6 +157,83 @@ export class PendingChangeWorkflow extends WorkflowEntrypoint<
     });
     return runPendingChangeWorkflow(service, event, step);
   }
+}
+
+interface ExactValueDnsRpc {
+  applyExactValue(input: {
+    readonly operationId: string;
+    readonly tenantId: string;
+    readonly name: string;
+    readonly type: string;
+    readonly expectedCurrent: readonly string[];
+    readonly proposed: readonly string[];
+  }): Promise<{
+    readonly status:
+      | "verified"
+      | "already-verified"
+      | "denied"
+      | "conflict"
+      | "stale-current"
+      | "unavailable";
+  }>;
+  readBack(input: {
+    readonly name: string;
+    readonly type: string;
+  }): Promise<
+    | { readonly status: "verified"; readonly values: readonly string[] }
+    | { readonly status: "denied" | "unavailable" }
+  >;
+}
+
+function managedRecordPublishers(
+  env: AppEnvironment,
+  tenantId: string,
+): readonly ManagedRecordPublisher[] {
+  const candidate = env.REPORT_AUTH_DNS;
+  const reportingDomain = env.REPORTING_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "") ?? "";
+  if (
+    candidate === undefined ||
+    typeof candidate.applyExactValue !== "function" ||
+    typeof candidate.readBack !== "function" ||
+    reportingDomain === ""
+  )
+    return [];
+  const rpc = candidate as ReportAuthorizationDnsService & ExactValueDnsRpc;
+  return [
+    {
+      tenantId,
+      recordKind: "external-authorization",
+      owns: (record) =>
+        record.recordType === "TXT" &&
+        (record.recordName === reportingDomain ||
+          record.recordName.toLowerCase().endsWith(`.${reportingDomain}`)),
+      async apply(input) {
+        const result = await rpc.applyExactValue({
+          operationId: input.operationId,
+          tenantId,
+          name: input.recordName,
+          type: input.recordType,
+          expectedCurrent: input.expectedCurrentValues,
+          proposed: input.proposedValues,
+        });
+        if (result.status !== "verified" && result.status !== "already-verified") {
+          throw new Error(`exact-value DNS publication ${result.status}`);
+        }
+        const read = await rpc.readBack({ name: input.recordName, type: input.recordType });
+        if (read.status !== "verified" || !sameDnsValues(read.values, input.proposedValues)) {
+          throw new Error("exact-value DNS publication read-back did not match");
+        }
+        return { status: result.status, observedValues: read.values };
+      },
+    },
+  ];
+}
+
+function sameDnsValues(left: readonly string[], right: readonly string[]): boolean {
+  return (
+    left.length === right.length &&
+    [...left].sort().every((value, index) => value === [...right].sort()[index])
+  );
 }
 
 const logger = createLogger("app");
@@ -170,7 +248,7 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   DNS_RESOLVER_SECONDARY?: string;
   DNS_RESOLVER_FETCH?: typeof fetch;
   ALLOW_INSECURE_LOCAL_RESOLVER?: string;
-  REPORT_AUTH_DNS?: ReportAuthorizationDnsService;
+  REPORT_AUTH_DNS?: ReportAuthorizationDnsService & Partial<ExactValueDnsRpc>;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
   ARCHIVE?: ArchiveBucket;
   HOSTED_ASSETS?: R2Bucket;
@@ -343,7 +421,7 @@ export async function handleAppRequest(
     const auditRecorder = createAuditRecorder({ tenantId, audit });
     const managedRecords = createManagedRecordService(
       createD1ManagedRecordRepository(env.DB as D1Database),
-      [],
+      managedRecordPublishers(env, tenantId),
     );
     const pendingChanges = createPendingChangeService({
       store: createD1PendingChangeStore(env.DB),

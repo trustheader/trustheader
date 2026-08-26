@@ -41,6 +41,7 @@ describe("D1 managed-record history", () => {
       });
       await repository.appendRestore({
         tenantId: "tenant-a",
+        operationId: "01K3C000000000000000000001",
         domain: "example.invalid",
         recordName: "example.invalid",
         recordType: "TXT",

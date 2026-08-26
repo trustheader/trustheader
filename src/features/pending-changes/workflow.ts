@@ -9,12 +9,13 @@ export interface PendingChangeWorkflowEnvironment {
 interface ApprovalEvent {
   readonly payload: {
     readonly changeId: string;
-    readonly decision: "approved";
+    readonly decision: "approved" | "declined";
   };
 }
 
 export interface PendingChangeWorkflowStep {
   do<T>(name: string, callback: () => Promise<T>): Promise<T>;
+  do<T>(name: string, options: object, callback: () => Promise<T>): Promise<T>;
   waitForEvent(
     name: string,
     options: { readonly type: string; readonly timeout?: string | number },
@@ -55,7 +56,7 @@ export async function runPendingChangeWorkflow(
   if (change === null) throw new Error("pending change was not found");
   if (change.state === "declined") return "declined";
   if (change.state === "verified") return "verified";
-  if (change.state !== "pending" && change.state !== "approved")
+  if (change.state !== "pending" && change.state !== "approved" && change.state !== "applying")
     throw new Error("pending change is not actionable");
   if (change.state === "pending") {
     const expiresAt = new Date(change.expiresAt).valueOf();
@@ -64,28 +65,55 @@ export async function runPendingChangeWorkflow(
       await expirePendingChange(service, event, step);
       return "expired";
     }
-    let approval: {
-      readonly payload: { readonly changeId: string; readonly decision: "approved" };
-    };
+    let approval: ApprovalEvent;
     try {
-      approval = await step.waitForEvent("wait for explicit approval", {
-        type: "approval",
+      approval = await step.waitForEvent("wait for explicit decision", {
+        type: "decision",
         timeout: remainingLifetime,
       });
     } catch (error) {
-      if (Date.now() < expiresAt) throw error;
-      await expirePendingChange(service, event, step);
-      return "expired";
+      const persisted = await step.do("reload pending change after decision wait failure", () =>
+        service
+          .list(event.payload.tenantId, null)
+          .then(
+            (changes) =>
+              changes.find((candidate) => candidate.id === event.payload.changeId) ?? null,
+          ),
+      );
+      if (persisted?.state === "declined") return "declined";
+      if (persisted?.state === "approved" || persisted?.state === "applying")
+        approval = { payload: { changeId: persisted.id, decision: "approved" } };
+      else if (Date.now() < expiresAt) throw error;
+      else {
+        await expirePendingChange(service, event, step);
+        return "expired";
+      }
     }
-    if (approval.payload.changeId !== change.id || approval.payload.decision !== "approved") {
+    if (approval.payload.changeId !== change.id) {
       throw new Error("pending change approval event was invalid");
     }
+    if (approval.payload.decision === "declined") return "declined";
   }
-  const applied = await step.do("apply approved managed record", () =>
-    service.applyApproved(event.payload.tenantId, event.payload.changeId),
-  );
-  if (applied === null) throw new Error("approved pending change was not applied");
-  return "verified";
+  try {
+    const applied = await step.do(
+      "apply approved managed record",
+      { retries: { limit: 5, delay: "10 seconds", backoff: "exponential" }, timeout: "2 minutes" },
+      () => service.applyApproved(event.payload.tenantId, event.payload.changeId),
+    );
+    if (applied === null) throw new Error("approved pending change was not applied");
+    return "verified";
+  } catch (error) {
+    await step.do("record exhausted apply failure", () =>
+      service
+        .failApplying(
+          event.payload.tenantId,
+          event.payload.changeId,
+          "managed-record-apply-retries-exhausted",
+        )
+        .then(() => undefined),
+    );
+    throw error;
+  }
 }
 
 async function expirePendingChange(
