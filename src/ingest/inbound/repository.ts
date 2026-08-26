@@ -20,6 +20,9 @@ export async function writeInboundEvidence(
   const dimensions = JSON.stringify({
     recipientDomains: message.headers.recipientDomains,
     classification: message.classification,
+    arcAuthenticationResults: message.headers.arcAuthenticationResults,
+    arcSeals: message.headers.arcSeals,
+    listIdDomains: message.headers.listIdDomains,
   });
   const persistedVerdicts = JSON.stringify(verdicts);
   await database.batch([

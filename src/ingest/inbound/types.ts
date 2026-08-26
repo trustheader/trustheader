@@ -14,6 +14,7 @@ export interface BoundedInboundHeaders {
   readonly receivedSpf: readonly string[];
   readonly arcAuthenticationResults: readonly string[];
   readonly arcSeals: readonly string[];
+  readonly listIdDomains: readonly string[];
 }
 
 /** Metadata-only queue payload. Raw messages, bodies, subjects and address local parts are excluded. */

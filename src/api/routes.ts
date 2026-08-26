@@ -87,7 +87,6 @@ export interface ApiRouteDescriptor {
 }
 
 const WAVE_27_STUB_MODULES = [
-  wave27InboundCorrespondents,
   wave27InboundSignals,
   wave27InboundPosture,
   wave27InboundSetup,
@@ -312,6 +311,11 @@ async function dispatchApiV1Request(
   ) {
     return apiError(404, "route-not-found", "API route not found");
   }
+  const inboundCorrespondentsResponse = await wave27InboundCorrespondents.handle(
+    request,
+    dependencies,
+  );
+  if (inboundCorrespondentsResponse !== null) return inboundCorrespondentsResponse;
   const rolesResponse = await wave24Roles.handle(request, dependencies);
   if (rolesResponse !== null) return rolesResponse;
   const auditResponse = await wave24Audit.handle(request, dependencies);
@@ -913,17 +917,25 @@ function isJsonContentType(value: string | null): boolean {
 }
 
 import * as wave24Audit from "./modules/audit";
+import * as wave27BimiReporting from "./modules/bimi-reporting";
 import * as wave24ChannelDeliveries from "./modules/channel-deliveries";
 import * as wave24ComplianceEvidence from "./modules/compliance-evidence";
 import * as wave24Dependencies from "./modules/dependencies";
 import * as wave24DkimKeys from "./modules/dkim-keys";
 import * as wave24HostedBimi from "./modules/hosted-bimi";
+import * as wave27HostedSpf from "./modules/hosted-spf";
+import * as wave27InboundCorrespondents from "./modules/inbound-correspondents";
+import * as wave27InboundPosture from "./modules/inbound-posture";
+import * as wave27InboundSetup from "./modules/inbound-setup";
+import * as wave27InboundSignals from "./modules/inbound-signals";
 import * as wave24Incidents from "./modules/incidents";
 import * as wave24Instance from "./modules/instance";
 import * as wave24Lockdown from "./modules/lockdown";
 import * as wave24ManagedRecords from "./modules/managed-records";
 import * as wave24PendingChanges from "./modules/pending-changes";
+import * as wave27Probe from "./modules/probe";
 import * as wave24Registration from "./modules/registration";
+import * as wave27Relay from "./modules/relay";
 import * as wave24ReporterCoverage from "./modules/reporter-coverage";
 import * as wave24Retention from "./modules/retention";
 import * as wave24Roles from "./modules/roles";
@@ -935,11 +947,3 @@ import * as wave24SpfActivity from "./modules/spf-activity";
 import * as wave24Subdomains from "./modules/subdomains";
 import * as wave24TlsPolicyEffectiveness from "./modules/tls-policy-effectiveness";
 import * as wave24Usage from "./modules/usage";
-import * as wave27BimiReporting from "./modules/bimi-reporting";
-import * as wave27HostedSpf from "./modules/hosted-spf";
-import * as wave27InboundCorrespondents from "./modules/inbound-correspondents";
-import * as wave27InboundPosture from "./modules/inbound-posture";
-import * as wave27InboundSetup from "./modules/inbound-setup";
-import * as wave27InboundSignals from "./modules/inbound-signals";
-import * as wave27Probe from "./modules/probe";
-import * as wave27Relay from "./modules/relay";

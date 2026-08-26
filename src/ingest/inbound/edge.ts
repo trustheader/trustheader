@@ -1,4 +1,3 @@
-import { createD1IngestAddressDirectory } from "../addressing";
 import { type InboundRecipientIdentity, parseInboundRecipient } from "./addressing";
 import {
   admitInboundCopy,
@@ -48,11 +47,7 @@ export async function handleInboundCopyAtEdge(input: {
   }
 
   const database = input.env.DB;
-  const resolution = await createD1IngestAddressDirectory(database).resolve({
-    kind: "central-token",
-    reportToken: identity.token,
-    recipientDomain: identity.reportingDomain,
-  });
+  const resolution = await resolveInboundChannel(database, identity.token);
   if (resolution.status !== "resolved") {
     await rejectAndDiscard(input.message, `inbound recipient is ${resolution.status}`);
     return true;
@@ -119,6 +114,33 @@ async function loadTenantDomains(database: D1Database, tenantId: string): Promis
       .map((row) => row.domain.trim().toLowerCase().replace(/\.$/, ""))
       .filter((domain) => domain !== ""),
   );
+}
+
+type InboundChannelResolution =
+  | { readonly status: "resolved"; readonly tenantId: string }
+  | { readonly status: "unknown" | "inactive" | "ambiguous" | "unavailable" };
+
+async function resolveInboundChannel(
+  database: D1Database,
+  addressToken: string,
+): Promise<InboundChannelResolution> {
+  const result = await database
+    .prepare(
+      `SELECT tenant_id, opt_in_state
+       FROM inbound_channel
+       WHERE address_token = ?
+       LIMIT 2`,
+    )
+    .bind(addressToken)
+    .all<{ tenant_id: string; opt_in_state: string }>();
+  const rows = result.results;
+  if (rows.length === 0) return { status: "unknown" };
+  if (rows.length !== 1) return { status: "ambiguous" };
+  const row = rows[0];
+  if (row === undefined || row.opt_in_state !== "enabled" || row.tenant_id.trim() === "") {
+    return { status: "inactive" };
+  }
+  return { status: "resolved", tenantId: row.tenant_id };
 }
 
 function sameReportingDomain(identity: InboundRecipientIdentity, reportingDomain: string): boolean {

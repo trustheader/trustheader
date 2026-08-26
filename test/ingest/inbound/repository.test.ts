@@ -36,6 +36,7 @@ describe("inbound evidence repository", () => {
         receivedSpf: [],
         arcAuthenticationResults: [],
         arcSeals: [],
+        listIdDomains: ["newsletter.example.invalid"],
       },
       verdictProvenance: INBOUND_VERDICT_PROVENANCE,
     };
@@ -46,6 +47,7 @@ describe("inbound evidence repository", () => {
 
     const serialized = JSON.stringify(captured);
     expect(serialized).toContain("source.invalid");
+    expect(serialized).toContain("newsletter.example.invalid");
     expect(serialized).toContain("unverified-channel");
     expect(serialized).not.toContain("forged.invalid");
     for (const forbidden of ["body", "subject", "r2_key", "raw_message"]) {
@@ -70,6 +72,7 @@ describe("inbound evidence repository", () => {
         receivedSpf: [],
         arcAuthenticationResults: [],
         arcSeals: [],
+        listIdDomains: [],
       },
       verdictProvenance: INBOUND_VERDICT_PROVENANCE,
     };

@@ -21,6 +21,7 @@ const message: InboundCopyMessage = {
     receivedSpf: [],
     arcAuthenticationResults: [],
     arcSeals: [],
+    listIdDomains: [],
   },
   verdictProvenance: "unverified-channel",
 };

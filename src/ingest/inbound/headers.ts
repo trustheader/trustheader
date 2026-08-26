@@ -16,6 +16,7 @@ const retainedNames = new Set([
   "received-spf",
   "arc-authentication-results",
   "arc-seal",
+  "list-id",
 ]);
 
 interface MutableHeaders {
@@ -26,6 +27,7 @@ interface MutableHeaders {
   receivedSpf: string[];
   arcAuthenticationResults: string[];
   arcSeals: string[];
+  listIds: string[];
 }
 
 function emptyHeaders(): MutableHeaders {
@@ -37,6 +39,7 @@ function emptyHeaders(): MutableHeaders {
     receivedSpf: [],
     arcAuthenticationResults: [],
     arcSeals: [],
+    listIds: [],
   };
 }
 
@@ -59,7 +62,25 @@ function freezeHeaders(headers: MutableHeaders): BoundedInboundHeaders {
     receivedSpf: headers.receivedSpf,
     arcAuthenticationResults: headers.arcAuthenticationResults,
     arcSeals: headers.arcSeals,
+    listIdDomains: listIdDomains(headers.listIds),
   };
+}
+
+function listIdDomains(values: readonly string[]): string[] {
+  const result = new Set<string>();
+  for (const value of values) {
+    const bracketed = /<\s*([^<>\s]+)\s*>/u.exec(value)?.[1] ?? value.trim();
+    const domain = bracketed.toLowerCase().replace(/\.$/u, "");
+    if (isDomain(domain)) result.add(domain);
+  }
+  return [...result].slice(0, MAX_VALUES_PER_HEADER);
+}
+
+function isDomain(value: string): boolean {
+  return (
+    value.length <= 253 &&
+    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+  );
 }
 
 function headerValues(headers: MutableHeaders, name: string): string[] | null {
@@ -72,11 +93,13 @@ function headerValues(headers: MutableHeaders, name: string): string[] | null {
         ? headers.arcAuthenticationResults
         : name === "arc-seal"
           ? headers.arcSeals
-          : name === "from"
-            ? headers.from
-            : name === "to"
-              ? headers.to
-              : headers.cc;
+          : name === "list-id"
+            ? headers.listIds
+            : name === "from"
+              ? headers.from
+              : name === "to"
+                ? headers.to
+                : headers.cc;
 }
 
 function append(headers: MutableHeaders, name: string, value: string, continuation = false): void {

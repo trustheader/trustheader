@@ -136,6 +136,69 @@ describe("inbound edge integration", () => {
     },
   );
 
+  it.each([
+    ["unknown", [], "unknown"],
+    ["inactive", [{ ...activeAddress(), opt_in_state: "disabled" }], "inactive"],
+    ["ambiguous", [activeAddress(), activeAddress()], "ambiguous"],
+  ] as const)(
+    "discards an %s channel token before reading headers or queueing",
+    async (_case, addresses, status) => {
+      const input = stream("From: sender@source.invalid\r\n\r\nSECRET");
+      const rejected: string[] = [];
+      const send = vi.fn();
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: input.raw,
+          rawSize: 64,
+          setReject: (reason) => rejected.push(reason),
+        },
+        env: {
+          DB: directoryDatabase(addresses),
+          INGEST_QUEUE: { send },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+      });
+      expect(input.cancel).toHaveBeenCalledOnce();
+      expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(rejected).toEqual([`inbound recipient is ${status}`]);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("propagates an unavailable channel lookup for delivery retry before reading headers", async () => {
+    const input = stream("From: sender@source.invalid\r\n\r\nSECRET");
+    const rejected: string[] = [];
+    const send = vi.fn();
+    await expect(
+      handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: input.raw,
+          rawSize: 64,
+          setReject: (reason) => rejected.push(reason),
+        },
+        env: {
+          DB: unavailableDirectoryDatabase(),
+          INGEST_QUEUE: { send },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+      }),
+    ).rejects.toThrow("database unavailable");
+    expect(input.cancel).not.toHaveBeenCalled();
+    expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(rejected).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("cancels at the header boundary and queues metadata only", async () => {
     const input = stream([
       "From: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nAuthentication-Results: receiver.invalid; spf=pass\r\n\r\n",
@@ -184,11 +247,8 @@ function decisionPolicy(
 function activeAddress() {
   return {
     tenant_id: "tenant-a",
-    policy_domain: "tenant.invalid",
-    ingest_mode: "central",
-    address_kind: "central-token",
-    address_key: token,
-    state: "active",
+    opt_in_state: "enabled",
+    address_token: token,
   };
 }
 
@@ -199,11 +259,23 @@ function directoryDatabase(addresses: readonly unknown[], domains: readonly stri
         bind() {
           return {
             all: async () => ({
-              results: sql.includes("FROM ingest_address")
+              results: sql.includes("FROM inbound_channel")
                 ? addresses
                 : domains.map((domain) => ({ domain })),
             }),
           };
+        },
+      };
+    },
+  } as unknown as D1Database;
+}
+
+function unavailableDirectoryDatabase() {
+  return {
+    prepare() {
+      return {
+        bind() {
+          return { all: async () => Promise.reject(new Error("database unavailable")) };
         },
       };
     },

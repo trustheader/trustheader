@@ -51,6 +51,7 @@ const emptyHeaders: BoundedInboundHeaders = {
   receivedSpf: [],
   arcAuthenticationResults: [],
   arcSeals: [],
+  listIdDomains: [],
 };
 
 function chunkedStream(chunks: readonly string[]): {
@@ -257,6 +258,19 @@ describe("header-only extraction", () => {
     expect(input.cancel).toHaveBeenCalledOnce();
     expect(input.pulls).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(result)).not.toContain("private");
+  });
+
+  it("retains a List-Id domain without retaining its display text or any local-part", async () => {
+    const result = await extractInboundHeaders(
+      chunkedStream([
+        "From: Sender <sender@source.invalid>\r\nList-Id: Customer Reports <newsletter.example.invalid>\r\n\r\n",
+      ]).stream,
+    );
+
+    expect(result.outer.listIdDomains).toEqual(["newsletter.example.invalid"]);
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("Customer Reports");
+    expect(serialized).not.toContain("sender@");
   });
 
   it("extracts embedded journal headers, ignores forged trust and cancels before its body", async () => {

@@ -45,7 +45,7 @@
     "test": "npm run test:unit && npm run test:vendor && npm run test:workers",
     "test:unit": "vitest run --exclude 'test/coordination/**' --exclude 'e2e/**' --exclude 'vendor/**'",
     "test:vendor": "node --test vendor/postal-mime/test/*.test.mjs",
-    "test:workers": "vitest run --config vitest.workers.config.mjs && vitest run --config vitest.authenticated-api-rate-limit.config.mjs"
+    "test:workers": "vitest run --config vitest.workers.config.mjs && vitest run --config vitest.authenticated-api-rate-limit.config.mjs && vitest run --config vitest.inbound-admission.config.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.9",

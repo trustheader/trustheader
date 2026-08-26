@@ -2,6 +2,7 @@ export interface ArcEvidence {
   readonly receivedAt: string;
   readonly authenticationResults: readonly string[];
   readonly seals: readonly string[];
+  readonly listIdDomains: readonly string[];
 }
 
 export interface Correspondent {
