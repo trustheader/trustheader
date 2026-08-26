@@ -1021,6 +1021,59 @@
         }
       }
     },
+    "/api/v1/proof-dns/scratch": {
+      "post": {
+        "operationId": "writeProofDnsScratchValue",
+        "description": "Admin-only fixture proof. The isolated DNS Worker independently enforces the reporting zone and temporary allowlist.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "type", "value"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "maxLength": 253 },
+                  "type": { "const": "TXT" },
+                  "value": { "type": "string", "minLength": 1, "maxLength": 4096 }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The proof mutation was independently read back." },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/proof-dns/teardown": {
+      "post": {
+        "operationId": "teardownProofDnsValue",
+        "description": "Admin-only fixture teardown. The isolated DNS Worker independently enforces the reporting zone and temporary allowlist.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "type"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "maxLength": 253 },
+                  "type": { "const": "TXT" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The proof value is absent and independently read back." },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/rollout": {
       "get": {
         "operationId": "getRolloutAssessments",

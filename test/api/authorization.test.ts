@@ -18,7 +18,7 @@ describe("API role authorization", () => {
     }
   });
 
-  it("denies an operator on admin-only roles and relay routes", async () => {
+  it("denies an operator on admin-only roles, relay, and proof DNS routes", async () => {
     const operator = identity("operator");
     const rolesRoutes = API_V1_ROUTES.filter(({ path }) => path.startsWith("/api/v1/roles"));
     expect(rolesRoutes.length).toBeGreaterThan(0);
@@ -35,6 +35,15 @@ describe("API role authorization", () => {
         new Request("https://dashboard.example.invalid/api/v1/relay", { method: "POST" }),
       ),
     ).resolves.toMatchObject({ allowed: false });
+    for (const path of ["/api/v1/proof-dns/scratch", "/api/v1/proof-dns/teardown"]) {
+      await expect(
+        authorize(
+          operator,
+          { method: "POST", path },
+          new Request(`https://dashboard.example.invalid${path}`, { method: "POST" }),
+        ),
+      ).resolves.toMatchObject({ allowed: false });
+    }
     await expect(
       authorize(
         operator,

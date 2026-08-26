@@ -121,6 +121,18 @@ export const routeInventory = [
     "foreign-mutation",
     [404],
   ),
+  blocked(
+    "POST",
+    "/api/v1/proof-dns/scratch",
+    "proof-dns",
+    "This admin-only proof route mutates only an independently allowlisted reporting-zone fixture through the isolated DNS RPC. It is not a tenant-resource lookup and requires a non-mutating RPC double.",
+  ),
+  blocked(
+    "POST",
+    "/api/v1/proof-dns/teardown",
+    "proof-dns",
+    "This admin-only proof route tears down only an independently allowlisted reporting-zone fixture through the isolated DNS RPC. It is not a tenant-resource lookup and requires a non-mutating RPC double.",
+  ),
   route("GET", "/api/v1/instance", "instance", "tenant-collection"),
   route("GET", "/api/v1/overview", "overview", "tenant-collection"),
   route("GET", "/api/v1/reports", "reports", "tenant-collection"),

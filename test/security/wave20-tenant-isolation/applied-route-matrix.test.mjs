@@ -45,6 +45,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     const reportAuthDns = {
       applyExactValue: vi.fn(() => Promise.resolve({ status: "verified" })),
       readBack: vi.fn(() => Promise.resolve({ status: "verified", values: [] })),
+      proofScratchWrite: vi.fn(() => Promise.resolve({ status: "verified" })),
+      proofTeardown: vi.fn(() => Promise.resolve({ status: "verified" })),
     };
     const identifiers = seedTwoTenants(sqlite);
     await archive.put("foreign-object", "foreign archive object");
@@ -91,7 +93,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
       expect(foreignProbes).toHaveLength(98);
-      expect(createProbes).toHaveLength(6);
+      expect(createProbes).toHaveLength(8);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
       );
@@ -158,7 +160,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
         alert_rule: 9,
-        audit_event: 6,
+        audit_event: 8,
         dkim_key_observation: 6,
         domain_dns_snapshot: 1,
         domain_dns_snapshot_record: 18,
@@ -173,6 +175,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       });
       expect(email.send).not.toHaveBeenCalled();
       expect(reportAuthDns.applyExactValue).not.toHaveBeenCalled();
+      expect(reportAuthDns.proofScratchWrite).toHaveBeenCalledOnce();
+      expect(reportAuthDns.proofTeardown).toHaveBeenCalledOnce();
       expect(createdScheduleIds).toHaveLength(1);
 
       teardownSyntheticState(sqlite, archive, referenceData, queue, coordinators);
@@ -629,6 +633,18 @@ function createOnlyProbes() {
         201,
       ),
       jsonProbe("POST", "/api/v1/alerts/template-trigger", { template: "new-sender" }, 404),
+      jsonProbe(
+        "POST",
+        "/api/v1/proof-dns/scratch",
+        { name: "fixture.reports.example.invalid", type: "TXT", value: "proof" },
+        200,
+      ),
+      jsonProbe(
+        "POST",
+        "/api/v1/proof-dns/teardown",
+        { name: "fixture.reports.example.invalid", type: "TXT" },
+        200,
+      ),
     ],
     true,
   );

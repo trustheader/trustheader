@@ -38,6 +38,7 @@ import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 import type { HostedBimiApiDependencies } from "./modules/hosted-bimi";
 import type { HostedSpfApiDependencies } from "./modules/hosted-spf";
 import type { LockdownStateStore, LockdownVerifier } from "./modules/lockdown";
+import type { ProofDnsApi } from "./modules/proof-dns";
 import type { RegistrationStore } from "./modules/registration";
 import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
 import { handleOverviewRequest, OVERVIEW_PATH, type OverviewHandlerDependencies } from "./overview";
@@ -118,6 +119,7 @@ export const API_V1_ROUTES = [
   ...wave24Search.routes,
   ...wave24SpamCheck.routes,
   ...wave24PendingChanges.routes,
+  ...wave28ProofDns.routes,
   ...wave24Instance.routes,
   { method: "GET", path: "/api/v1/overview" },
   { method: "GET", path: "/api/v1/reports" },
@@ -225,6 +227,7 @@ export interface ApiHandlerDependencies
   readonly channelDeliveries?: ChannelDeliveryLogStore;
   readonly managedRecords?: ManagedRecordService;
   readonly pendingChanges?: PendingChangeService;
+  readonly proofDns?: ProofDnsApi;
   readonly inboundSignals?: wave27InboundSignals.InboundSignalsRepository;
   readonly inboundPosture?: wave27InboundPosture.InboundPostureApiDependencies["inboundPosture"];
   readonly inboundChannel?: wave27InboundSetup.InboundSetupHandlerDependencies["inboundChannel"];
@@ -375,6 +378,8 @@ async function dispatchApiV1Request(
   if (spamCheckResponse !== null) return spamCheckResponse;
   const pendingChangesResponse = await wave24PendingChanges.handle(request, dependencies);
   if (pendingChangesResponse !== null) return pendingChangesResponse;
+  const proofDnsResponse = await wave28ProofDns.handle(request, dependencies);
+  if (proofDnsResponse !== null) return proofDnsResponse;
   const instanceResponse = await wave24Instance.handle(request, dependencies);
   if (instanceResponse !== null) return instanceResponse;
   if (isDomainsPath(pathname)) {
@@ -946,6 +951,7 @@ import * as wave24Lockdown from "./modules/lockdown";
 import * as wave24ManagedRecords from "./modules/managed-records";
 import * as wave24PendingChanges from "./modules/pending-changes";
 import * as wave27Probe from "./modules/probe";
+import * as wave28ProofDns from "./modules/proof-dns";
 import * as wave24Registration from "./modules/registration";
 import * as wave27Relay from "./modules/relay";
 import * as wave24ReporterCoverage from "./modules/reporter-coverage";

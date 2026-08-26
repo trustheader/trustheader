@@ -189,6 +189,28 @@ interface ExactValueDnsRpc {
     | { readonly status: "verified"; readonly values: readonly string[] }
     | { readonly status: "denied" | "unavailable" }
   >;
+  proofScratchWrite(input: {
+    readonly name: string;
+    readonly type: "TXT";
+    readonly value: string;
+  }): Promise<{
+    readonly status:
+      | "verified"
+      | "already-verified"
+      | "denied"
+      | "conflict"
+      | "stale-current"
+      | "unavailable";
+  }>;
+  proofTeardown(input: { readonly name: string; readonly type: "TXT" }): Promise<{
+    readonly status:
+      | "verified"
+      | "already-verified"
+      | "denied"
+      | "conflict"
+      | "stale-current"
+      | "unavailable";
+  }>;
 }
 
 function managedRecordPublishers(
@@ -513,6 +535,11 @@ export async function handleAppRequest(
       ),
       managedRecords,
       pendingChanges,
+      ...(env.REPORT_AUTH_DNS !== undefined &&
+      typeof env.REPORT_AUTH_DNS.proofScratchWrite === "function" &&
+      typeof env.REPORT_AUTH_DNS.proofTeardown === "function"
+        ? { proofDns: env.REPORT_AUTH_DNS as ExactValueDnsRpc }
+        : {}),
       bimiReporting: createD1BimiReportingRepository(env.DB),
       ...(hostedSpf === undefined ? {} : { hostedSpf }),
       relayCredentials: createD1RelayCredentialStore(env.DB as D1Database),

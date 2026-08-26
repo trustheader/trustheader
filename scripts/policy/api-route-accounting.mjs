@@ -32,6 +32,18 @@ export const PROGRAMMATIC_ONLY_ROUTES = [
   },
   {
     method: "POST",
+    path: "/api/v1/proof-dns/scratch",
+    reason:
+      "Fail-closed registry seam for an admin-only proof-window operation without a dashboard control.",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/proof-dns/teardown",
+    reason:
+      "Fail-closed registry seam for an admin-only proof-window operation without a dashboard control.",
+  },
+  {
+    method: "POST",
     path: "/api/v1/alerts/template-trigger",
     reason:
       "Authenticated test harness for exercising alert-template delivery without a dashboard control.",
