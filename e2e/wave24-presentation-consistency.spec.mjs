@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { readHarnessEnvironment } from "./harness-environment.mjs";
+import { monitoredDomainWithEvidence } from "./populated-domain.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
 
@@ -16,15 +17,11 @@ test("operator surfaces share explicit presentation contracts", async ({ context
     }
   });
 
-  const domainsResponse = await page.request.get("/api/v1/domains", {
-    headers: { accept: "application/json" },
+  const domain = await monitoredDomainWithEvidence(page, {
+    minimumReports: 1,
+    minimumAssessments: 1,
   });
-  expect(domainsResponse.ok()).toBe(true);
-  const domainsBody = await domainsResponse.json();
-  const domain = domainsBody?.data?.domains?.[0]?.domain;
-  if (typeof domain !== "string" || domain === "") {
-    throw new Error("A populated monitored domain is required for presentation proof.");
-  }
+  apiRequests.length = 0;
   const encodedDomain = encodeURIComponent(domain);
 
   await page.goto(`/reports?policyDomain=${encodedDomain}`);

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { readHarnessEnvironment } from "./harness-environment.mjs";
+import { monitoredDomainWithEvidence } from "./populated-domain.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
 
@@ -9,17 +10,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator scans compact report rows and expands detail only when needed", async ({
   page,
 }) => {
-  // Five API GETs: one direct domain selection plus the route's domains, report-surface,
-  // report-index, and named-source requests. This proof does not hard-code a monitored domain.
-  const domainsResponse = await page.request.get("/api/v1/domains", {
-    headers: { accept: "application/json" },
-  });
-  expect(domainsResponse.ok()).toBe(true);
-  const domainsBody = await domainsResponse.json();
-  const domain = domainsBody?.data?.domains?.[0]?.domain;
-  if (typeof domain !== "string" || domain === "") {
-    throw new Error("A monitored domain is required for compact report-row proof.");
-  }
+  // Select a domain with enough retained evidence before tracking the route's four GETs. This
+  // proof does not hard-code a monitored domain or treat an honest empty state as populated.
+  const domain = await monitoredDomainWithEvidence(page, { minimumReports: 2 });
 
   /** @type {string[]} */
   const apiGets = [];
