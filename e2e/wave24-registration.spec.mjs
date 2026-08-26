@@ -7,6 +7,7 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator sees the registration portfolio and its no-observed-mail signal", async ({
   page,
 }) => {
+  /** @type {string[]} */
   const requests = [];
   page.on("request", (request) => {
     const url = new URL(request.url());

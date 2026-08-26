@@ -8,6 +8,7 @@ const { accessHeaders } = readHarnessEnvironment();
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
+/** @param {import('@playwright/test').Page} page */
 async function monitoredDomains(page) {
   const response = await page.request.get("/api/v1/domains", {
     headers: { accept: "application/json" },
@@ -21,6 +22,7 @@ async function monitoredDomains(page) {
   return domains.map((item) => item.domain).filter(Boolean);
 }
 
+/** @param {import('@playwright/test').Page} page */
 async function monitoredDomainWithReports(page) {
   const domains = await monitoredDomains(page);
   for (const domain of domains) {
@@ -175,6 +177,7 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
   }
   const [policyDomain, otherDomain] = domains;
   const triageRows = () => page.locator('li[aria-labelledby^="triage-item-"]');
+  /** @param {string} domain */
   const openTriage = async (domain) => {
     await page.goto(`/reports?policyDomain=${encodeURIComponent(domain)}`);
     const screen = page.locator('[data-screen="reports"]');
@@ -247,6 +250,7 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     "utf8",
   );
   const sourceSuffix = (Date.now() % 200) + 1;
+  /** @type {[string, string]} */
   const sources = [`192.0.2.${String(sourceSuffix)}`, `192.0.2.${String(sourceSuffix + 1)}`];
   const payloads = sources.map((source, index) => ({
     name: `wave22-disposable-failure-${String(index + 1)}.eml`,
@@ -290,7 +294,9 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     )
     .toBe(baseline + 2);
 
+  /** @param {string} source */
   const rowFor = (source) => failureRows().filter({ hasText: source });
+  /** @param {string} source */
   const deleteThroughUi = async (source) => {
     const row = rowFor(source);
     await expect(row).toHaveCount(1);
@@ -781,6 +787,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
   if (chosen === undefined) throw new Error("no unique throwaway cadence remained");
   const enabledName = `All monitored domains, every ${chosen.interval} days at ${chosen.time} UTC, enabled`;
   const pausedName = `All monitored domains, every ${chosen.interval} days at ${chosen.time} UTC, paused`;
+  /** @type {string | null} */
   let createdId = null;
   let removed = false;
 
@@ -796,6 +803,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
       .getByRole("textbox", { name: "Monitored domain", exact: true })
       .fill("not a domain");
     let createRequests = 0;
+    /** @param {import('@playwright/test').Request} request */
     const countCreate = (request) => {
       if (
         new URL(request.url()).pathname === "/api/v1/scheduled-exports" &&
@@ -833,6 +841,10 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     });
     createdId = creationBody?.data?.schedule?.scheduleId ?? null;
     expect(typeof createdId === "string" && createdId.length > 0).toBe(true);
+    if (typeof createdId !== "string" || createdId.length === 0) {
+      throw new Error("The created schedule response omitted its identifier.");
+    }
+    const scheduleId = createdId;
     await expect(screen.getByRole("status")).toHaveText("Scheduled export created.");
 
     const target = screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`);
@@ -848,18 +860,19 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
       "Already-generated download files will no longer be available from this schedule.",
     );
 
+    /** @param {boolean} enabled */
     const patchFor = (enabled) =>
       page.waitForResponse(async (response) => {
         if (
           response.request().method() !== "PATCH" ||
           new URL(response.url()).pathname !==
-            `/api/v1/scheduled-exports/${encodeURIComponent(createdId)}`
+            `/api/v1/scheduled-exports/${encodeURIComponent(scheduleId)}`
         ) {
           return false;
         }
         const body = await response.json();
         return (
-          body?.data?.schedule?.scheduleId === createdId && body.data.schedule.enabled === enabled
+          body?.data?.schedule?.scheduleId === scheduleId && body.data.schedule.enabled === enabled
         );
       });
     let changed = patchFor(false);
@@ -881,7 +894,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
       if (
         request.method() === "DELETE" &&
         new URL(request.url()).pathname ===
-          `/api/v1/scheduled-exports/${encodeURIComponent(createdId)}`
+          `/api/v1/scheduled-exports/${encodeURIComponent(scheduleId)}`
       ) {
         deleteRequests += 1;
       }
@@ -898,13 +911,13 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
       (response) =>
         response.request().method() === "DELETE" &&
         new URL(response.url()).pathname ===
-          `/api/v1/scheduled-exports/${encodeURIComponent(createdId)}`,
+          `/api/v1/scheduled-exports/${encodeURIComponent(scheduleId)}`,
     );
     page.once("dialog", (dialog) => dialog.accept());
     await screen.getByRole("button", { name: "Remove schedule" }).click();
     const deletionResponse = await deletion;
     expect(deletionResponse.status()).toBe(200);
-    expect((await deletionResponse.json())?.data?.scheduleId).toBe(createdId);
+    expect((await deletionResponse.json())?.data?.scheduleId).toBe(scheduleId);
     removed = true;
     await expect(screen.getByRole("status")).toHaveText("Scheduled export removed.");
     expect(
@@ -1181,6 +1194,7 @@ test("domain rows keep the longest status and full action set usable across desk
 
 const wave19Domain = process.env.WAVE19_DOMAIN;
 const wave19State = process.env.WAVE19_DOMAIN_STATE;
+/** @type {Record<string, string>} */
 const wave19StateNames = {
   healthy: "Healthy",
   stale: "Check is stale",
@@ -1196,10 +1210,14 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     "set WAVE19_DOMAIN to an authorised domain driven into a named state",
   ).toBeTruthy();
   expect(wave19State, "set WAVE19_DOMAIN_STATE to the domain's expected state").toBeTruthy();
+  if (typeof wave19Domain !== "string" || typeof wave19State !== "string") {
+    throw new Error("Wave 19 domain-health proof variables are required.");
+  }
   expect(Object.hasOwn(wave19StateNames, wave19State), `unsupported state ${wave19State}`).toBe(
     true,
   );
   const stateName = wave19StateNames[wave19State];
+  if (stateName === undefined) throw new Error(`unsupported state ${wave19State}`);
 
   await page.goto("/domains");
   for (const width of [390, 1280, 1920]) {
@@ -1238,8 +1256,12 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
 
     const geometry = await row.evaluate((node) => {
       const rowBox = node.getBoundingClientRect();
-      const mainBox = node.querySelector(".domain-list-row-main").getBoundingClientRect();
+      const mainNode = node.querySelector(".domain-list-row-main");
       const healthNode = node.querySelector(".domain-list-health");
+      if (mainNode === null || healthNode === null) {
+        throw new Error("The domain-health row geometry is incomplete.");
+      }
+      const mainBox = mainNode.getBoundingClientRect();
       const healthBox = healthNode.getBoundingClientRect();
       const widths = [...healthNode.querySelectorAll("[data-domain-health-field]")].map(
         (field) => field.getBoundingClientRect().width,
@@ -1290,10 +1312,11 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
       .locator('[data-domain-health-field="state"]');
     await expect(field).toBeVisible();
     const ratio = await field.evaluate((node) => {
+      /** @param {string} value */
       const luminance = (value) => {
         const numbers = value.match(/-?[\d.]+/g)?.map(Number) ?? [];
         if (value.startsWith("oklch(")) {
-          const [L, C, hue = 0] = numbers;
+          const [L = 0, C = 0, hue = 0] = numbers;
           const radians = (hue * Math.PI) / 180;
           const a = C * Math.cos(radians);
           const b = C * Math.sin(radians);
@@ -1306,7 +1329,8 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
             -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
             -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
           ].map((channel) => Math.max(0, Math.min(1, channel)));
-          return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+          const [red = 0, green = 0, blue = 0] = rgb;
+          return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
         }
         const rgb = value.startsWith("color(srgb")
           ? numbers.slice(0, 3)
@@ -1314,7 +1338,8 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
         const linear = rgb.map((channel) =>
           channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
         );
-        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+        const [red = 0, green = 0, blue = 0] = linear;
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
       };
       const style = getComputedStyle(node);
       const foreground = luminance(style.color);
@@ -1336,6 +1361,9 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
   expect(previousVerificationName, "the existing verification must name its checked time").toMatch(
     /^Health: .+; checked .+$/u,
   );
+  if (previousVerificationName === null) {
+    throw new Error("The existing verification must name its checked time.");
+  }
   await page.waitForTimeout(1_100);
   const verificationResponse = page.waitForResponse(
     (response) =>

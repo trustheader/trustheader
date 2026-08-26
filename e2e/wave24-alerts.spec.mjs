@@ -9,7 +9,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator keeps provisioned rules visible when digest history cannot load", async ({
   page,
 }) => {
+  /** @type {string[]} */
   const alertRequests = [];
+  /** @type {Array<{ path: string, status: number }>} */
   const alertResponses = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -63,6 +65,7 @@ test("an operator keeps provisioned rules visible when digest history cannot loa
 test("an operator sees pipeline delivery history without a fabricated active state", async ({
   page,
 }) => {
+  /** @type {number[]} */
   const diagnosticsResponses = [];
   page.on("response", (response) => {
     const url = new URL(response.url());

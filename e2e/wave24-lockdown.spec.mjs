@@ -28,6 +28,7 @@ test("an operator follows the non-sending lockdown guide and verifies without DN
       new URL(response.url()).pathname === "/api/v1/domains",
   );
   await page.goto("/domains");
+  /** @type {{ data?: { domains?: Array<{ domain?: string, intentionallyNonSending?: boolean }> } }} */
   const domainsBody = await (await domainsResponse).json();
   const policyDomain = domainsBody?.data?.domains?.find(
     (domain) => domain?.intentionallyNonSending === true,

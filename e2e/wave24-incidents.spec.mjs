@@ -7,7 +7,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator reviews a populated spoof incident and its unsent evidence artifacts", async ({
   page,
 }) => {
+  /** @type {string[]} */
   const requests = [];
+  /** @type {Array<[string, number]>} */
   const responses = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
@@ -52,7 +54,9 @@ test("an operator reviews a populated spoof incident and its unsent evidence art
     `${incidentId}/takedown`,
   ]);
   await expect.poll(() => responses.length).toBe(4);
-  expect(responses.toSorted(([left], [right]) => left.localeCompare(right))).toEqual(
-    requests.map((path) => [path, 200]).toSorted(([left], [right]) => left.localeCompare(right)),
+  expect(responses.toSorted((left, right) => left[0].localeCompare(right[0]))).toEqual(
+    requests
+      .map((path) => /** @type {[string, number]} */ ([path, 200]))
+      .toSorted((left, right) => left[0].localeCompare(right[0])),
   );
 });

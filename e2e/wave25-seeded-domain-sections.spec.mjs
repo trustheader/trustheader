@@ -6,6 +6,11 @@ import { seededCorpusMarkers } from "./seeded-corpus.manifest.mjs";
 const { accessHeaders } = readHarnessEnvironment();
 test.use({ extraHTTPHeaders: accessHeaders });
 
+/**
+ * @param {string} consumer
+ * @param {string} path
+ * @param {number} index
+ */
 function marker(consumer, path, index) {
   const entry = seededCorpusMarkers.find(
     (candidate) => candidate.consumers.includes(consumer) && candidate.path === path,
@@ -39,6 +44,7 @@ test("the seeded corpus renders populated lockdown evidence", async ({ page }) =
 });
 
 test("the seeded corpus renders each declared setup-journey evidence state", async ({ page }) => {
+  /** @type {Array<[string, string]>} */
   const cases = [
     ["example.invalid", "complete"],
     ["inactive.example.invalid", "action-needed"],
@@ -77,6 +83,7 @@ test("the seeded corpus renders populated DKIM rotation and delegated-key eviden
 test("the seeded corpus renders populated covered and uncovered subdomain evidence", async ({
   page,
 }) => {
+  /** @type {Array<[string, string, string, string]>} */
   const cases = [
     [
       "example.invalid",

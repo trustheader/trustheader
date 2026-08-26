@@ -9,7 +9,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator sees bounded webhook attempt chains and mask-only custom headers", async ({
   page,
 }) => {
+  /** @type {string[]} */
   const relevantRequests = [];
+  /** @type {{ status: number, body: { data?: { channels?: Array<{ kind: string, headers: Array<{ maskedValue: string, name: string }> }>, retryScheduleSeconds?: number[] } } } | undefined} */
   let deliveryResponse;
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -56,6 +58,7 @@ test("an operator sees bounded webhook attempt chains and mask-only custom heade
 
   const channels = deliveryResponse?.body?.data?.channels;
   expect(Array.isArray(channels)).toBe(true);
+  if (!Array.isArray(channels)) throw new Error("The channel delivery response is malformed.");
   expect(deliveryResponse?.body?.data?.retryScheduleSeconds).toEqual([0, 5, 10]);
   for (const channel of channels) {
     expect(channel.kind).toBe("webhook");

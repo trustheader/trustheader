@@ -45,18 +45,14 @@ async function firstMonitoredDomain(page) {
 
   /** @type {unknown} */
   const body = await response.json();
-  if (
-    body === null ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    body.data === null ||
-    typeof body.data !== "object" ||
-    Array.isArray(body.data) ||
-    !Array.isArray(body.data.domains)
-  ) {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
     throw new Error("The live domain inventory response is malformed.");
   }
-  const domain = body.data.domains[0];
+  const data = /** @type {{ domains?: unknown }} */ (/** @type {{ data?: unknown }} */ (body).data);
+  if (data === null || typeof data !== "object" || !Array.isArray(data.domains)) {
+    throw new Error("The live domain inventory response is malformed.");
+  }
+  const domain = data.domains[0];
   if (
     domain === null ||
     typeof domain !== "object" ||

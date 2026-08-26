@@ -6,7 +6,9 @@ const { accessHeaders } = readHarnessEnvironment();
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
+/** @param {import('@playwright/test').Page} page */
 function captureApiRequests(page) {
+  /** @type {string[]} */
   const requests = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -43,7 +45,8 @@ test("explicit themes survive refresh before first paint and system resumes OS f
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => {
     requestAnimationFrame(() => {
-      globalThis.__themeAtFirstFrame = document.documentElement.getAttribute("data-theme");
+      /** @type {{ __themeAtFirstFrame?: string | null }} */ (globalThis).__themeAtFirstFrame =
+        document.documentElement.getAttribute("data-theme");
     });
   });
   await page.goto("/not-found");
@@ -63,14 +66,28 @@ test("explicit themes survive refresh before first paint and system resumes OS f
     await page.reload();
     await expect(selector).toHaveValue(theme);
     await expect(app).toHaveAttribute("data-theme", theme);
-    await expect.poll(() => page.evaluate(() => globalThis.__themeAtFirstFrame)).toBe(theme);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            /** @type {{ __themeAtFirstFrame?: string | null }} */ (globalThis).__themeAtFirstFrame,
+        ),
+      )
+      .toBe(theme);
   }
 
   await selector.selectOption("system");
   await page.reload();
   await expect(selector).toHaveValue("system");
   await expect(app).toHaveAttribute("data-theme", "system");
-  await expect.poll(() => page.evaluate(() => globalThis.__themeAtFirstFrame)).toBe("system");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          /** @type {{ __themeAtFirstFrame?: string | null }} */ (globalThis).__themeAtFirstFrame,
+      ),
+    )
+    .toBe("system");
   await expect
     .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
     .toBe(true);

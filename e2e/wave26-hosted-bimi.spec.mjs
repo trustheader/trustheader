@@ -11,6 +11,7 @@ test("hosted BIMI renders validated asset state and a generated-only record", as
     headers: { accept: "application/json", ...accessHeaders },
   });
   expect(domainsResponse.ok()).toBe(true);
+  /** @type {{ data?: { domains?: Array<{ domain?: string, isActive?: boolean }> } }} */
   const domainsBody = await domainsResponse.json();
   const domain = domainsBody?.data?.domains?.find((item) => item?.isActive !== false)?.domain;
   if (typeof domain !== "string" || domain.length === 0) {

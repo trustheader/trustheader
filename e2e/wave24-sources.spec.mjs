@@ -6,6 +6,7 @@ const { accessHeaders } = readHarnessEnvironment();
 test.use({ extraHTTPHeaders: accessHeaders });
 
 test("an operator reviews named source entities instead of ASN groups", async ({ page }) => {
+  /** @type {string[]} */
   const requests = [];
   page.on("request", (request) => {
     const url = new URL(request.url());

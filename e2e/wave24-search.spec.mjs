@@ -70,6 +70,7 @@ test("an operator searches populated monitored data then sees an explicit empty 
   ]);
 });
 
+/** @param {string} value */
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }

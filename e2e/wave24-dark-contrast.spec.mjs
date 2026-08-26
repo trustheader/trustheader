@@ -83,7 +83,8 @@ async function measureContrast(page, selector) {
           -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
           -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
         ].map((channel) => Math.max(0, Math.min(1, channel)));
-        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        const [red = 0, green = 0, blue = 0] = rgb;
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
       }
       const rgb = value.startsWith("color(srgb")
         ? numbers.slice(0, 3)
@@ -91,10 +92,12 @@ async function measureContrast(page, selector) {
       const linear = rgb.map((channel) =>
         channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
       );
-      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      const [red = 0, green = 0, blue = 0] = linear;
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
     };
     /** @param {Element} node */
     const effectiveBackground = (node) => {
+      /** @type {Element | null} */
       let current = node;
       while (current instanceof Element) {
         const color = getComputedStyle(current).backgroundColor;

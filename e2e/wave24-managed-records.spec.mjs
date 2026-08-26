@@ -21,6 +21,7 @@ test("an operator reviews changed DNS values and an explicit managed restore bou
     throw new Error("A monitored domain is required for managed-record rollback proof.");
   }
 
+  /** @type {number[]} */
   const comparisonResponses = [];
   page.on("response", (response) => {
     const url = new URL(response.url());

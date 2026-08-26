@@ -9,6 +9,7 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator sees the privacy disclosure and sends exactly once on explicit analysis", async ({
   page,
 }) => {
+  /** @type {import('@playwright/test').Request[]} */
   const requests = [];
   let submittedBytes = 0;
   await page.route("**/api/v1/spam-check", async (route) => {
@@ -75,7 +76,9 @@ test("an operator sees the privacy disclosure and sends exactly once on explicit
     screen.getByText("Long-form SpamAssassin report for the uploaded message.", { exact: true }),
   ).toBeVisible();
   await expect.poll(() => requests.length).toBe(1);
-  expect(requests[0].method()).toBe("POST");
+  const [request] = requests;
+  if (request === undefined) throw new Error("The spam-check request was not observed.");
+  expect(request.method()).toBe("POST");
   expect(submittedBytes).toBeGreaterThan(0);
   await expect(screen.locator("[data-wave24-stub]")).toHaveCount(0);
 });

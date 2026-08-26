@@ -96,7 +96,10 @@ test("an operator keeps one compact domain scope across evidence surfaces and vi
   );
 });
 
-/** @param {import("@playwright/test").Page} page */
+/**
+ * @param {import("@playwright/test").Page} page
+ * @param {string} policyDomain
+ */
 async function assertCompactSelectedScope(page, policyDomain) {
   const scope = page.locator('[data-domain-scope="compact"]');
   await expect(scope).toBeVisible({ timeout: 30_000 });
@@ -106,6 +109,7 @@ async function assertCompactSelectedScope(page, policyDomain) {
   await expect(page.getByRole("heading", { name: "Choose a monitored domain" })).toHaveCount(0);
 }
 
+/** @param {string} value */
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }

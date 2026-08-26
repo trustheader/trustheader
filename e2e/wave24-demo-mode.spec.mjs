@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-import { DOMAIN_SECTIONS } from "../src/client/domain-sections.js";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
+
+const domainSectionsModulePath = "../src/client/domain-sections.js";
+const { DOMAIN_SECTIONS } = await import(domainSectionsModulePath);
 
 const { accessHeaders } = readHarnessEnvironment();
 
@@ -58,7 +60,9 @@ test("a demo indicator survives every registered app and domain surface", async 
   const appHrefs = await page
     .locator('nav[aria-label="Primary navigation"] a[href]')
     .evaluateAll((links) =>
-      [...new Set(links.map((link) => link.getAttribute("href")))].filter(Boolean),
+      [...new Set(links.map((link) => link.getAttribute("href")))].filter(
+        (href) => typeof href === "string",
+      ),
     );
   expect(appHrefs.length).toBeGreaterThan(0);
   console.log(`Demo app surfaces (${appHrefs.length}): ${appHrefs.join(", ")}`);
@@ -69,7 +73,7 @@ test("a demo indicator survives every registered app and domain surface", async 
   }
 
   const domainSurfaceHrefs = DOMAIN_SECTIONS.map(
-    (section) => `/domains/example.invalid/${section.path}`,
+    (/** @type {{ path: string }} */ section) => `/domains/example.invalid/${section.path}`,
   );
   expect(domainSurfaceHrefs.length).toBeGreaterThan(0);
   console.log(

@@ -82,6 +82,11 @@ test("affected operator surfaces remain measurable and contained at 390px after 
   );
 });
 
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {string} path
+ * @param {string} readySelector
+ */
 async function openAtNarrowWidth(page, path, readySelector) {
   await page.setViewportSize(viewport);
   const response = await page.goto(path);
@@ -90,6 +95,7 @@ async function openAtNarrowWidth(page, path, readySelector) {
   await expect(page.locator(readySelector)).toBeVisible({ timeout: 30_000 });
 }
 
+/** @param {import('@playwright/test').Page} page */
 async function expectPageAndHeaderContained(page) {
   const geometry = await page.evaluate(() => {
     const root = globalThis.document.documentElement;
@@ -107,6 +113,13 @@ async function expectPageAndHeaderContained(page) {
   expect(geometry.breadcrumbRight).not.toBeNull();
   expect(geometry.actionsLeft).not.toBeNull();
   expect(geometry.actionsRight).not.toBeNull();
+  if (
+    geometry.breadcrumbRight === null ||
+    geometry.actionsLeft === null ||
+    geometry.actionsRight === null
+  ) {
+    throw new Error("The narrow header geometry is incomplete.");
+  }
   expect(geometry.breadcrumbRight, "breadcrumb/header-actions overlap").toBeLessThanOrEqual(
     geometry.actionsLeft,
   );
@@ -115,6 +128,7 @@ async function expectPageAndHeaderContained(page) {
   );
 }
 
+/** @param {import('@playwright/test').Locator} locator */
 async function gridTrackCount(locator) {
   return locator.evaluate(
     (element) =>
@@ -123,6 +137,7 @@ async function gridTrackCount(locator) {
   );
 }
 
+/** @param {import('@playwright/test').Locator} locator */
 async function overflowingElements(locator) {
   return locator.evaluateAll((elements) =>
     elements.flatMap((element, index) => {

@@ -11,6 +11,7 @@ test("an operator sees evidence-derived per-domain readiness with linked blocker
   page,
 }) => {
   test.setTimeout(75_000);
+  /** @type {string[]} */
   const apiRequests = [];
   page.on("request", (request) => {
     const url = new URL(request.url());

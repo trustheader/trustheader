@@ -9,6 +9,7 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator can reach and identify the downloadable formatted stakeholder summary", async ({
   page,
 }) => {
+  /** @type {string[]} */
   const requests = [];
   const schedule = {
     scheduleId: "summary-proof",

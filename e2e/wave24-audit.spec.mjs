@@ -5,6 +5,7 @@ const { accessHeaders } = readHarnessEnvironment();
 test.use({ extraHTTPHeaders: accessHeaders });
 
 test("an operator filters the append-only audit trail", async ({ page }) => {
+  /** @type {string[]} */
   const requests = [];
   page.on("request", (request) => {
     const url = new URL(request.url());

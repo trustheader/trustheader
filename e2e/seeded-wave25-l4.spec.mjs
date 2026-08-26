@@ -61,6 +61,7 @@ test("the seed proves observed and none-observed SPF mechanism activity without 
     throw new Error("Seeded SPF activity proof did not receive GET /api/v1/spf-activity.");
   });
   expect(response.ok()).toBe(true);
+  /** @type {{ data: { prunePreview: { publishes: boolean } } }} */
   const body = await response.json();
   const serialized = JSON.stringify(body);
   expect(serialized).toContain("include:_spf.used.example.invalid");
@@ -85,11 +86,13 @@ test("the seed proves cannot-evaluate readiness with remediation-linked blockers
     throw new Error("Seeded readiness proof did not receive GET /api/v1/rollout.");
   });
   expect(response.ok()).toBe(true);
+  /** @type {{ data: { assessments: Array<{ policyDomain: string, readiness: { state: string }, blockers: Array<{ id: string, remediationHref: string }> }> } }} */
   const body = await response.json();
   const assessment = body.data.assessments.find(
     (candidate) => candidate.policyDomain === "example.invalid",
   );
   expect(assessment).toBeDefined();
+  if (assessment === undefined) throw new Error("The seeded rollout assessment is missing.");
   expect(assessment.readiness.state).toBe("cannot-evaluate");
   expect(
     assessment.blockers.some((blocker) => blocker.id.startsWith("source-entity-decision:")),
