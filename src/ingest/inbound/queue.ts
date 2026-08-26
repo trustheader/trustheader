@@ -1,4 +1,5 @@
 import { AuthenticationHeaderError, parseAuthenticationEvidence } from "./authentication-results";
+import { assertInboundCaptureRequest } from "./capture";
 import { type InboundEvidenceDatabase, writeInboundEvidence } from "./repository";
 import {
   INBOUND_COPY_KIND,
@@ -27,7 +28,8 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
     stringArray(value.headers.arcSeals) &&
     (value.authenticationEvidencePolicy === undefined ||
       value.authenticationEvidencePolicy === "rfc8601-only" ||
-      value.authenticationEvidencePolicy === "rfc8617-arc")
+      value.authenticationEvidencePolicy === "rfc8617-arc") &&
+    (value.capture === undefined || captureRequest(value.capture))
   );
 }
 
@@ -35,12 +37,16 @@ export async function persistInboundCopyMessage(
   database: InboundEvidenceDatabase,
   message: InboundCopyMessage,
   receiptObserver?: InboundReceiptObserver,
+  captureStore?: InboundCaptureStore,
 ): Promise<void> {
   await writeInboundEvidence(database, message, extractVerdicts(message));
   // Receipt verification means that a qualifying copy made it through the
   // durable evidence write. Admission alone would also count rejected,
   // ordinary-mail, or outbound-copy traffic as a configured route.
   await receiptObserver?.markReceiptObserved(message.tenantId, message.receivedAt);
+  if (message.capture !== undefined) {
+    await captureStore?.save(message.tenantId, message.receivedAt, message.capture);
+  }
 }
 
 /**
@@ -49,6 +55,14 @@ export async function persistInboundCopyMessage(
  */
 export interface InboundReceiptObserver {
   markReceiptObserved(tenantId: string, observedAt: string): Promise<void>;
+}
+
+export interface InboundCaptureStore {
+  save(
+    tenantId: string,
+    capturedAt: string,
+    capture: NonNullable<InboundCopyMessage["capture"]>,
+  ): Promise<void>;
 }
 
 export function extractVerdicts(message: InboundCopyMessage): readonly ParsedInboundVerdict[] {
@@ -111,6 +125,15 @@ function stringArray(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) && value.length <= 16 && value.every((item) => typeof item === "string")
   );
+}
+
+function captureRequest(value: unknown): boolean {
+  try {
+    assertInboundCaptureRequest(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

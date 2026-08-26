@@ -62,6 +62,14 @@ describe("hosted SPF API", () => {
         publish: vi.fn(() => Promise.reject(new HostedSpfPublicationError("unavailable"))),
       } as unknown as HostedSpfService),
     );
+    const readBackUnavailable = await handle(
+      request("PUT", validBody()),
+      dependencies({
+        publish: vi.fn(() =>
+          Promise.reject(new HostedSpfPublicationError("read-back-unavailable")),
+        ),
+      } as unknown as HostedSpfService),
+    );
     const absent = await handle(
       request("GET"),
       dependencies({ load: vi.fn(() => Promise.resolve(null)) } as unknown as HostedSpfService),
@@ -69,6 +77,7 @@ describe("hosted SPF API", () => {
 
     expect(conflict?.status).toBe(409);
     expect(unavailable?.status).toBe(503);
+    expect(readBackUnavailable?.status).toBe(503);
     await expect(absent?.json()).resolves.toMatchObject({ data: { state: "absent" } });
   });
 

@@ -43,15 +43,19 @@ See [ingest hardening](../ingest/hostile-input.md) for the hardening rationale b
 
 ### Feature flags
 
-| Key                 | Environments | Default | What it gates                                                                                                                                                                                       | Status                                                   |
-| ------------------- | ------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `BLOCKLIST_ENABLED` | processor    | `false` | Passes `blocklistEnabled` into the assessment orchestrator (`src/coordination/handlers.ts:342`), which gates the blocklist check in `src/assessment/checks/blocklist/assessment.ts`.                | <span class="status-disabled">Disabled by default</span> |
-| `LOOKALIKE_ENABLED` | processor    | `true`  | Gates certificate-transparency lookalike-domain observation (`src/coordination/lookalike.ts:64`). Tracked on by default in this deployment; an operator can set it to a falsy value to turn it off. | <span class="status-implemented">Implemented</span>      |
+| Key                    | Environments | Default      | What it gates                                                                                                                                                                                                                                                | Status                                                   |
+| ---------------------- | ------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `BLOCKLIST_ENABLED`    | processor    | `false`      | Passes `blocklistEnabled` into the assessment orchestrator (`src/coordination/handlers.ts:342`), which gates the blocklist check in `src/assessment/checks/blocklist/assessment.ts`.                         | <span class="status-disabled">Disabled by default</span> |
+| `LOOKALIKE_ENABLED`    | processor    | `true`       | Gates certificate-transparency lookalike-domain observation (`src/coordination/lookalike.ts:64`). Tracked on by default in this deployment; an operator can set it to a falsy value to turn it off.          | <span class="status-implemented">Implemented</span>      |
+| `INBOUND_CAPTURE_MODE` | ingest       | Absent (off) | A root-only, tenant-bound structural-capture window in the exact form `tenant=<tenant-id>;issued=<RFC3339 UTC Z instant>;expires=<RFC3339 UTC Z instant>`. It is accepted only when it matches the resolved tenant, the current time is inside the interval, and the interval is no longer than 60 minutes. | <span class="status-disabled">Disabled by default</span> |
 
 `BLOCKLIST_ENABLED=true` alone is not sufficient. The blocklist check also reads `BLOCKLIST_DQS_KEY`,
 which is not declared anywhere in `wrangler.jsonc`, `worker-configuration.d.ts` or
 `.dev.vars.example` — it is a deployment-supplied secret an operator must add out of band before the
 check can run meaningfully.
+
+`INBOUND_CAPTURE_MODE` is deliberately absent from tracked deployment configuration. It is not a
+feature rollout and must never be made persistent: see the [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md).
 
 ### Direct telemetry export
 

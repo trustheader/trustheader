@@ -44,6 +44,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     const email = { send: vi.fn(() => Promise.resolve()) };
     const reportAuthDns = {
       applyExactValue: vi.fn(() => Promise.resolve({ status: "verified" })),
+      readBack: vi.fn(() => Promise.resolve({ status: "verified", values: [] })),
     };
     const identifiers = seedTwoTenants(sqlite);
     await archive.put("foreign-object", "foreign archive object");

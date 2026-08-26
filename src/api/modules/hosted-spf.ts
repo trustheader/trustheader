@@ -71,7 +71,7 @@ export async function handle(
   } catch (error) {
     if (error instanceof HostedSpfValidationError) return invalidRequest();
     if (error instanceof HostedSpfPublicationError) {
-      const status = error.code === "unavailable" ? 503 : 409;
+      const status = ["unavailable", "read-back-unavailable"].includes(error.code) ? 503 : 409;
       return apiError(
         status,
         status === 503 ? "internal-error" : "invalid-request",

@@ -1,0 +1,166 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  assertInboundCaptureRequest,
+  buildInboundCaptureRequest,
+  createD1InboundCaptureStore,
+  MAX_CAPTURE_WINDOW_MS,
+  readInboundCaptureMode,
+} from "../../../src/ingest/inbound/capture";
+
+const now = new Date("2026-08-24T12:00:00.000Z");
+
+const structure = {
+  outerHeaderNames: ["other-header", "authentication-results", "arc-seal"],
+  embeddedHeaderNames: null,
+  wrapper: "direct" as const,
+};
+
+describe("inbound structure capture", () => {
+  it("accepts only a short, active, tenant-bound capture window", () => {
+    expect(readInboundCaptureMode(undefined, "tenant-a", now)).toBeNull();
+    expect(readInboundCaptureMode("invalid", "tenant-a", now)).toBeNull();
+    expect(
+      readInboundCaptureMode(
+        "tenant=tenant-b;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+        "tenant-a",
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      readInboundCaptureMode(
+        "tenant=tenant-a;issued=2026-08-24T11:00:00.000Z;expires=2026-08-24T12:00:00.000Z",
+        "tenant-a",
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      readInboundCaptureMode(
+        "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T13:00:00.001Z",
+        "tenant-a",
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      readInboundCaptureMode(
+        "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00+00:00",
+        "tenant-a",
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      readInboundCaptureMode(
+        "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+        "tenant-a",
+        now,
+      ),
+    ).toEqual({
+      expiresAt: "2026-08-24T12:30:00.000Z",
+    });
+    expect(MAX_CAPTURE_WINDOW_MS).toBe(60 * 60 * 1000);
+  });
+
+  it("derives approved-header order from the route-selected boundary only", () => {
+    expect(
+      buildInboundCaptureRequest(
+        { expiresAt: "2026-08-24T12:30:00.000Z" },
+        structure,
+        "dual-delivery",
+      ),
+    ).toEqual({
+      expiresAt: "2026-08-24T12:30:00.000Z",
+      structure: {
+        ...structure,
+        selectedHeaderBoundary: "outer",
+        approvedHeaderOrder: ["authentication-results", "arc-seal"],
+      },
+    });
+  });
+
+  it("rejects invalid capture shape, boundary, approved names, and cardinality", () => {
+    const valid = buildInboundCaptureRequest(
+      { expiresAt: "2026-08-24T12:30:00.000Z" },
+      structure,
+      "dual-delivery",
+    );
+    expect(valid).toBeDefined();
+    expect(() =>
+      assertInboundCaptureRequest({
+        ...valid,
+        structure: { ...valid?.structure, selectedHeaderBoundary: "embedded" },
+      }),
+    ).toThrow("inbound-capture-boundary-invalid");
+    expect(() =>
+      assertInboundCaptureRequest({
+        ...valid,
+        structure: { ...valid?.structure, approvedHeaderOrder: ["unapproved"] },
+      }),
+    ).toThrow("inbound-capture-invalid");
+    expect(() =>
+      assertInboundCaptureRequest({
+        ...valid,
+        structure: { ...valid?.structure, outerHeaderNames: Array.from({ length: 97 }, () => "x") },
+      }),
+    ).toThrow("inbound-capture-invalid");
+  });
+
+  it("uses bounded expiry deletion and silently skips delayed expired capture", async () => {
+    const run = vi.fn(async () => ({ meta: { changes: 3 } }));
+    const bind = vi.fn(() => ({ run }));
+    const prepare = vi.fn((_sql: string) => ({ bind }));
+    const store = createD1InboundCaptureStore({ prepare } as never);
+    await expect(store.deleteExpired(now)).resolves.toBe(3);
+    expect(prepare.mock.calls[0]?.[0]).toContain("LIMIT ?");
+    expect(bind).toHaveBeenCalledWith(now.toISOString(), 32);
+    await expect(store.deleteExpired(now, 33)).rejects.toThrow(
+      "inbound-capture-cleanup-limit-invalid",
+    );
+
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-08-24T12:31:00.000Z");
+    await store.save("tenant-a", now.toISOString(), {
+      expiresAt: "2026-08-24T12:30:00.000Z",
+      structure: {
+        ...structure,
+        selectedHeaderBoundary: "outer",
+        approvedHeaderOrder: ["authentication-results", "arc-seal"],
+      },
+    });
+    vi.useRealTimers();
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a structure whose serialized form exceeds its storage ceiling", async () => {
+    const store = createD1InboundCaptureStore({ prepare: vi.fn() } as never);
+    await expect(
+      store.save("tenant-a", "2099-08-24T12:00:00.000Z", {
+        expiresAt: "2099-08-24T12:30:00.000Z",
+        structure: {
+          outerHeaderNames: Array.from({ length: 96 }, () => "other-header"),
+          embeddedHeaderNames: null,
+          wrapper: "direct",
+          selectedHeaderBoundary: "outer",
+          approvedHeaderOrder: [],
+          extra: "x".repeat(4096),
+        } as never,
+      }),
+    ).rejects.toThrow("inbound-capture-byte-limit-exceeded");
+  });
+
+  it("does not enqueue an oversized optional capture structure", () => {
+    expect(
+      buildInboundCaptureRequest(
+        { expiresAt: "2026-08-24T12:30:00.000Z" },
+        {
+          outerHeaderNames: Array.from(
+            { length: 96 },
+            (_, index) => `x-${String(index).padStart(59, "a")}`,
+          ),
+          embeddedHeaderNames: null,
+          wrapper: "direct",
+        },
+        "dual-delivery",
+      ),
+    ).toBeUndefined();
+  });
+});

@@ -38,7 +38,7 @@ describe("D1 hosted SPF service", () => {
     const service = createD1HostedSpfService({
       database: d1(sqlite),
       reportingDomain: "reports.example.invalid",
-      publisher: { applyExactValue },
+      publisher: exactPublisher(applyExactValue),
     });
 
     const first = await service.publish(publishInput(FIRST_OPERATION));
@@ -77,7 +77,7 @@ describe("D1 hosted SPF service", () => {
     const service = createD1HostedSpfService({
       database: d1(sqlite),
       reportingDomain: "reports.example.invalid",
-      publisher: { applyExactValue },
+      publisher: exactPublisher(applyExactValue),
     });
     await service.publish(publishInput(FIRST_OPERATION));
 
@@ -97,12 +97,35 @@ describe("D1 hosted SPF service", () => {
     );
   });
 
+  it("does not activate when the post-apply DNS read-back is not exact", async () => {
+    const applyExactValue = vi.fn().mockResolvedValue({ status: "verified" });
+    const readBack = vi
+      .fn()
+      .mockResolvedValue({ status: "verified", values: ["v=spf1 ip4:1.1.1.0/24 -all"] });
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher: { applyExactValue, readBack },
+    });
+
+    await expect(service.publish(publishInput(FIRST_OPERATION))).rejects.toMatchObject({
+      code: "read-back-mismatch",
+    });
+
+    await expect(service.load("tenant-a", "example.invalid")).resolves.toMatchObject({
+      status: "failed",
+      failureCode: "read-back-mismatch",
+      activeRevisionId: null,
+    });
+    expect(readBack).toHaveBeenCalledOnce();
+  });
+
   it("rejects conflicting reuse before a second DNS publication", async () => {
     const applyExactValue = vi.fn().mockResolvedValue({ status: "verified" });
     const service = createD1HostedSpfService({
       database: d1(sqlite),
       reportingDomain: "reports.example.invalid",
-      publisher: { applyExactValue },
+      publisher: exactPublisher(applyExactValue),
     });
     await service.publish(publishInput(FIRST_OPERATION));
 
@@ -117,7 +140,7 @@ describe("D1 hosted SPF service", () => {
     await createD1HostedSpfService({
       database: d1(sqlite),
       reportingDomain: "reports.example.invalid",
-      publisher: { applyExactValue: firstPublisher },
+      publisher: exactPublisher(firstPublisher),
     }).publish(publishInput(FIRST_OPERATION));
     const movedPublisher = vi.fn();
     const movedService = createD1HostedSpfService({
@@ -136,7 +159,7 @@ describe("D1 hosted SPF service", () => {
     const service = createD1HostedSpfService({
       database: d1(sqlite),
       reportingDomain: "reports.example.invalid",
-      publisher: { applyExactValue: vi.fn().mockResolvedValue({ status: "verified" }) },
+      publisher: exactPublisher(vi.fn().mockResolvedValue({ status: "verified" })),
     });
     await service.publish(publishInput(FIRST_OPERATION));
 
@@ -171,6 +194,16 @@ function publishInput(operationId, sourceCidrs = ["8.8.8.0/24"]) {
     parentSpfRecords: ["v=spf1 -all"],
     graphNodes: [{ domain: "example.invalid", records: ["v=spf1 -all"] }],
     actor: "operator@example.invalid",
+  };
+}
+
+function exactPublisher(applyExactValue) {
+  return {
+    applyExactValue,
+    readBack: vi.fn().mockResolvedValue({
+      status: "verified",
+      values: ["v=spf1 ip4:8.8.8.0/24 -all"],
+    }),
   };
 }
 

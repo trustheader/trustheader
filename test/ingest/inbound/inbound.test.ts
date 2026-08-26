@@ -12,6 +12,7 @@ import {
 import { classifyInboundCopy } from "../../../src/ingest/inbound/classify";
 import {
   extractInboundHeaders,
+  MAX_CAPTURE_HEADER_NAMES,
   MAX_HEADER_BYTES,
   MAX_HEADER_VALUE_BYTES,
   MAX_LINE_BYTES,
@@ -258,6 +259,43 @@ describe("header-only extraction", () => {
     expect(input.cancel).toHaveBeenCalledOnce();
     expect(input.pulls).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(result)).not.toContain("private");
+  });
+
+  it("captures only bounded header names and MIME shape when explicitly requested", async () => {
+    const result = await extractInboundHeaders(
+      chunkedStream([
+        "From: Sender <sender@source.invalid>\r\nInvalid Header: secret-value\r\nAuthentication-Results: receiver.invalid; spf=pass\r\nList-Id: Private label <list.example.invalid>\r\n\r\n",
+      ]).stream,
+      undefined,
+      { captureStructure: true },
+    );
+
+    expect(result.structure).toEqual({
+      outerHeaderNames: ["other-header", "other-header", "authentication-results", "list-id"],
+      embeddedHeaderNames: null,
+      wrapper: "direct",
+    });
+    const serialized = JSON.stringify(result.structure);
+    expect(serialized).not.toContain("secret-value");
+    expect(serialized).not.toContain("Private label");
+    expect(serialized).not.toContain("sender@");
+    expect(serialized).not.toContain("invalid-header-name");
+  });
+
+  it("caps structural capture header cardinality without changing normal header limits", async () => {
+    const fields = Array.from({ length: MAX_CAPTURE_HEADER_NAMES + 8 }, (_, index) => {
+      return `X-Shape-${String(index)}: retained nowhere`;
+    }).join("\r\n");
+    const result = await extractInboundHeaders(
+      chunkedStream([`${fields}\r\n\r\n`]).stream,
+      undefined,
+      {
+        captureStructure: true,
+      },
+    );
+
+    expect(result.structure?.outerHeaderNames).toHaveLength(MAX_CAPTURE_HEADER_NAMES);
+    expect(JSON.stringify(result.structure)).not.toContain("retained nowhere");
   });
 
   it("retains a List-Id domain without retaining its display text or any local-part", async () => {

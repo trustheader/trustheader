@@ -4,6 +4,7 @@ import {
   type InboundAdmissionConfigEnvironment,
   type InboundAdmissionPolicy,
 } from "./admission";
+import { buildInboundCaptureRequest, readInboundCaptureMode } from "./capture";
 import { classifyInboundCopy } from "./classify";
 import { extractInboundHeaders } from "./headers";
 import {
@@ -25,6 +26,8 @@ export interface InboundEdgeEnvironment extends InboundAdmissionConfigEnvironmen
   /** Stateful tenant reservation; absent means inbound analysis remains closed. */
   readonly INBOUND_ADMISSION_POLICY?: InboundAdmissionPolicy;
   readonly INBOUND_ANALYSIS_ENABLED?: string;
+  /** Absent by default; a validated operator-scoped, short-lived capture window. */
+  readonly INBOUND_CAPTURE_MODE?: string;
   readonly REPORTING_DOMAIN: string;
 }
 
@@ -72,8 +75,14 @@ export async function handleInboundCopyAtEdge(input: {
     return true;
   }
 
+  const captureMode = readInboundCaptureMode(
+    input.env.INBOUND_CAPTURE_MODE,
+    resolution.tenantId,
+    new Date(input.receivedAt),
+  );
+
   const [extracted, tenantDomains] = await Promise.all([
-    extractInboundHeaders(input.message.raw),
+    extractInboundHeaders(input.message.raw, undefined, { captureStructure: captureMode !== null }),
     loadTenantDomains(database, resolution.tenantId),
   ]);
   const classified = classifyInboundCopy(
@@ -88,6 +97,11 @@ export async function handleInboundCopyAtEdge(input: {
   ) {
     return true;
   }
+  const capture = buildInboundCaptureRequest(
+    captureMode,
+    extracted.structure,
+    classified.classification,
+  );
 
   await input.env.INGEST_QUEUE.send({
     kind: INBOUND_COPY_KIND,
@@ -98,6 +112,7 @@ export async function handleInboundCopyAtEdge(input: {
     classification: classified.classification,
     headers: classified.evidence,
     authenticationEvidencePolicy: authenticationEvidencePolicyFor(resolution.providerPath),
+    ...(capture === undefined ? {} : { capture }),
     verdictProvenance: classified.verdictProvenance,
   });
   return true;

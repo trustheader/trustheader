@@ -27,6 +27,17 @@ const message: InboundCopyMessage = {
   verdictProvenance: "unverified-channel",
 };
 
+const capture = {
+  expiresAt: "2026-08-24T12:30:00.000Z",
+  structure: {
+    outerHeaderNames: ["other-header", "authentication-results"],
+    embeddedHeaderNames: null,
+    wrapper: "direct" as const,
+    selectedHeaderBoundary: "outer" as const,
+    approvedHeaderOrder: ["authentication-results" as const],
+  },
+};
+
 describe("inbound metadata queue processing", () => {
   it("recognises the closed body-free discriminator and persists extracted verdicts", async () => {
     const batch = vi.fn(async () => undefined);
@@ -65,6 +76,33 @@ describe("inbound metadata queue processing", () => {
       ),
     ).rejects.toThrow("D1 unavailable");
     expect(markReceiptObserved).not.toHaveBeenCalled();
+  });
+
+  it("persists a valid shape-only capture only after evidence and receipt observation", async () => {
+    const sequence: string[] = [];
+    await persistInboundCopyMessage(
+      {
+        batch: vi.fn(async () => void sequence.push("evidence")),
+        prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
+      } as never,
+      { ...message, capture },
+      { markReceiptObserved: async () => void sequence.push("receipt") },
+      { save: async () => void sequence.push("capture") },
+    );
+
+    expect(sequence).toEqual(["evidence", "receipt", "capture"]);
+  });
+
+  it("rejects malformed capture messages before persistence", () => {
+    expect(
+      isInboundCopyMessage({
+        ...message,
+        capture: {
+          ...capture,
+          structure: { ...capture.structure, approvedHeaderOrder: ["list-id"] },
+        },
+      }),
+    ).toBe(false);
   });
 
   it("fails closed for a bare result instead of inferring the Microsoft dialect", () => {

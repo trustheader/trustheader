@@ -16,27 +16,16 @@ headers survived the copy. The state changes only when the product observes a re
 remains a separate, explicit quality decision. The capture-dependent evidence boundary remains
 `MSS-0297`.
 
-## Bounded capture procedure for fixture derivation
+## Bounded capture for fixture derivation
 
-This procedure is **off by default**. During a separately reviewed, operator-scoped capture window,
-the ingest edge may retain only these bounded structural observations: outer header names and order;
-multipart and `message/rfc822` wrapper descriptors; the selected embedded-header boundary; and the
-presence and order of `Authentication-Results`, `ARC-Authentication-Results`, `ARC-Seal`, and
-approved enrichment header names. It never retains message bodies, attachment content, subjects,
-address local parts, raw headers, or arbitrary header values.
-
-The capture record is short-lived and auto-expiring. It is enabled only for the approved capture
-window, read back on enable and disable, and is not a general archive or a replacement for the
-ordinary metadata-only evidence store. A capture-mode deployment needs the frozen `0054` retention
-schema only if those bounded records are persisted; it is not introduced merely to document this
-procedure.
-
-Fixture derivation is a separate offline step: map each captured route to a synthetic shape-only
-fixture, replace values with reserved examples, and assert wrapper/direct classification plus
-authentication-header presence and ordering. The resulting fixture must contain no real domain,
-address, subject fragment, message identifier, or body-derived content. A fixture establishes only
-the observed structural shape; it does not upgrade the provenance of copied authentication evidence
-or turn forwarding-hop verdicts into posture evidence.
+The separately reviewed, root-only [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md)
+is the only procedure for this off-by-default window. It records only outer and embedded header
+approved header names and order, fixed sentinels for all other names, wrapper shape, selected
+boundary, and approved authentication-header presence/order.
+It is not an archive or a replacement for metadata-only evidence. Fixture derivation remains offline
+and shape-only: reserved synthetic examples replace every real value, domain, address, subject
+fragment, and identifier. A fixture never upgrades copied authentication evidence into posture
+evidence.
 
 ## Microsoft 365 / Exchange Online journal rule
 

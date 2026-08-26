@@ -50,6 +50,7 @@ interface IngestEnvironment extends OtlpExportEnvironment {
   INBOUND_ADMISSION_STATE?: DurableObjectNamespace;
   INGEST_RECIPIENT_WINDOW_LIMIT?: string;
   INBOUND_ANALYSIS_ENABLED?: string;
+  INBOUND_CAPTURE_MODE?: string;
   PROBE_ENABLED?: string;
   REPORTING_DOMAIN?: string;
   OUT_OF_SCOPE_MAIL_DISPOSITION?: string;

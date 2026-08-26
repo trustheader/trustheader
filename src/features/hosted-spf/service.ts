@@ -26,6 +26,19 @@ export interface HostedSpfExactValueRpc {
       | "stale-current"
       | "unavailable";
   }>;
+  /**
+   * Re-read the tenant-fixed record after the apply RPC has returned.  The
+   * apply result is not itself a substitute for an exact read-back at this
+   * service boundary: activation must stay closed until the value currently
+   * visible to the resolver is the desired single RR.
+   */
+  readBack(input: {
+    readonly name: string;
+    readonly type: "TXT";
+  }): Promise<
+    | { readonly status: "verified"; readonly values: readonly string[] }
+    | { readonly status: "denied" | "unavailable" }
+  >;
 }
 
 export interface HostedSpfView {
@@ -186,34 +199,54 @@ export function createD1HostedSpfService(options: {
         expectedCurrent: active?.txt_value === undefined ? [] : [active.txt_value],
         proposed: [packed.txtValue],
       });
-      const completedAt = new Date().toISOString();
       if (result.status !== "verified" && result.status !== "already-verified") {
-        await options.database.batch([
-          options.database
-            .prepare(
-              `UPDATE hosted_spf_target SET status = 'failed', failure_code = ?, updated_at = ?
-               WHERE tenant_id = ? AND target_id = ? AND desired_revision_id = ?`,
-            )
-            .bind(result.status, completedAt, tenantId, targetName, operationId),
-          options.database
-            .prepare(
-              `UPDATE hosted_spf_revision SET failure_code = ?, failure_detail = ?
-               WHERE tenant_id = ? AND revision_id = ?`,
-            )
-            .bind(result.status, "Exact-value publication did not verify.", tenantId, operationId),
-          changeStatement(options.database, {
-            tenantId,
-            targetName,
-            revisionId: operationId,
-            action: "publish",
-            outcome: "failed",
-            actor,
-            at: completedAt,
-            failureCode: result.status,
-          }),
-        ]);
+        await markPublicationFailure(options.database, {
+          tenantId,
+          targetName,
+          revisionId: operationId,
+          actor,
+          failureCode: result.status,
+          detail: "Exact-value publication did not verify.",
+        });
         throw new HostedSpfPublicationError(result.status);
       }
+
+      let readBack: Awaited<ReturnType<HostedSpfExactValueRpc["readBack"]>>;
+      try {
+        readBack = await options.publisher.readBack({ name: targetName, type: "TXT" });
+      } catch {
+        await markPublicationFailure(options.database, {
+          tenantId,
+          targetName,
+          revisionId: operationId,
+          actor,
+          failureCode: "read-back-unavailable",
+          detail: "Exact-value DNS read-back was unavailable.",
+        });
+        throw new HostedSpfPublicationError("read-back-unavailable");
+      }
+      const readBackFailure =
+        readBack.status !== "verified"
+          ? `read-back-${readBack.status}`
+          : sameValues(readBack.values, [packed.txtValue])
+            ? null
+            : "read-back-mismatch";
+      if (readBackFailure !== null) {
+        await markPublicationFailure(options.database, {
+          tenantId,
+          targetName,
+          revisionId: operationId,
+          actor,
+          failureCode: readBackFailure,
+          detail:
+            readBackFailure === "read-back-mismatch"
+              ? "Exact-value DNS read-back did not match the proposed record."
+              : "Exact-value DNS read-back did not verify.",
+        });
+        throw new HostedSpfPublicationError(readBackFailure);
+      }
+
+      const completedAt = new Date().toISOString();
       await options.database.batch([
         options.database
           .prepare(
@@ -397,6 +430,44 @@ function changeStatement(
     );
 }
 
+async function markPublicationFailure(
+  database: D1Database,
+  input: {
+    readonly tenantId: string;
+    readonly targetName: string;
+    readonly revisionId: string;
+    readonly actor: string;
+    readonly failureCode: string;
+    readonly detail: string;
+  },
+): Promise<void> {
+  const completedAt = new Date().toISOString();
+  await database.batch([
+    database
+      .prepare(
+        `UPDATE hosted_spf_target SET status = 'failed', failure_code = ?, updated_at = ?
+         WHERE tenant_id = ? AND target_id = ? AND desired_revision_id = ?`,
+      )
+      .bind(input.failureCode, completedAt, input.tenantId, input.targetName, input.revisionId),
+    database
+      .prepare(
+        `UPDATE hosted_spf_revision SET failure_code = ?, failure_detail = ?
+         WHERE tenant_id = ? AND revision_id = ?`,
+      )
+      .bind(input.failureCode, input.detail, input.tenantId, input.revisionId),
+    changeStatement(database, {
+      tenantId: input.tenantId,
+      targetName: input.targetName,
+      revisionId: input.revisionId,
+      action: "publish",
+      outcome: "failed",
+      actor: input.actor,
+      at: completedAt,
+      failureCode: input.failureCode,
+    }),
+  ]);
+}
+
 async function targetNameFor(
   tenantId: string,
   policyDomain: string,
@@ -409,6 +480,10 @@ async function targetNameFor(
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function sameValues(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 function requiredTenant(value: string): string {

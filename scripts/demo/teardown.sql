@@ -40,6 +40,7 @@ DELETE FROM failure_report_purge_authorization WHERE tenant_id = 'demo';
 DELETE FROM failure_report_purge_tombstone WHERE tenant_id = 'demo';
 DELETE FROM identity_role WHERE tenant_id = 'demo';
 DELETE FROM inbound_signal WHERE tenant_id = 'demo';
+DELETE FROM inbound_capture WHERE tenant_id = 'demo';
 DELETE FROM correspondent_posture WHERE tenant_id = 'demo';
 DELETE FROM inbound_evidence WHERE tenant_id = 'demo';
 DELETE FROM correspondent WHERE tenant_id = 'demo';

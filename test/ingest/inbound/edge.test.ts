@@ -237,6 +237,111 @@ describe("inbound edge integration", () => {
       expect(serialized).not.toContain(forbidden);
     }
   });
+
+  it.each([
+    [
+      "dual-delivery",
+      "From: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nAuthentication-Results: receiver.invalid; spf=pass\r\n\r\nSECRET BODY",
+      "outer",
+    ],
+    [
+      "journal-wrapper",
+      "Content-Type: multipart/mixed; boundary=journal\r\nX-Wrapper: private\r\n\r\n--journal\r\nContent-Type: message/rfc822\r\n\r\nFrom: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nARC-Seal: i=1; secret=discarded\r\n\r\nSECRET BODY",
+      "embedded",
+    ],
+  ] as const)(
+    "attaches a shape-only capture to an active %s route",
+    async (_case, raw, boundary) => {
+      const queued: unknown[] = [];
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(raw).raw,
+          rawSize: 512,
+          setReject: vi.fn(),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+          INGEST_QUEUE: { send: async (message) => void queued.push(message) },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          INBOUND_CAPTURE_MODE:
+            "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+      });
+
+      expect(queued).toHaveLength(1);
+      const serialized = JSON.stringify(queued[0]);
+      expect(serialized).toContain('"capture"');
+      expect(serialized).toContain(`"selectedHeaderBoundary":"${boundary}"`);
+      const capture = (queued[0] as { capture?: unknown }).capture;
+      for (const forbidden of ["SECRET", "private", "secret=", "sender@", "user@"]) {
+        expect(JSON.stringify(capture)).not.toContain(forbidden);
+      }
+    },
+  );
+
+  it("does not attach capture for malformed, mismatched, expired, or overlong windows", async () => {
+    for (const mode of [
+      "not-a-mode",
+      "tenant=tenant-other;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+      "tenant=tenant-a;issued=2026-08-24T11:00:00.000Z;expires=2026-08-24T11:59:59.999Z",
+      "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T13:00:00.001Z",
+      "tenant=tenant-a;issued=2026-08-24T12:00:00.001Z;expires=2026-08-24T12:30:00.000Z",
+    ]) {
+      const queued: unknown[] = [];
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream("From: sender@source.invalid\r\nTo: user@tenant.invalid\r\n\r\n").raw,
+          rawSize: 96,
+          setReject: vi.fn(),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+          INGEST_QUEUE: { send: async (message) => void queued.push(message) },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          INBOUND_CAPTURE_MODE: mode,
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+      });
+      expect(queued).toHaveLength(1);
+      expect(JSON.stringify(queued[0])).not.toContain('"capture"');
+    }
+  });
+
+  it.each([
+    ["ordinary-mail", "From: sender@source.invalid\r\nTo: service@reports.invalid\r\n\r\n"],
+    ["outbound-copy", "From: sender@tenant.invalid\r\nTo: recipient@outside.invalid\r\n\r\n"],
+  ])("does not queue capture for %s", async (_case, raw) => {
+    const send = vi.fn();
+    await handleInboundCopyAtEdge({
+      message: {
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream(raw).raw,
+        rawSize: 96,
+        setReject: vi.fn(),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        INBOUND_CAPTURE_MODE:
+          "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
 });
 
 function decisionPolicy(

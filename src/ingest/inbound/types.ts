@@ -34,6 +34,11 @@ export interface InboundCopyMessage {
    * queued pre-policy messages and therefore treated as RFC 8601 only.
    */
   readonly authenticationEvidencePolicy?: InboundAuthenticationEvidencePolicy;
+  /**
+   * A short-lived, operator-scoped structural capture. It contains header
+   * names and MIME shape only; it never contains a header value or identity.
+   */
+  readonly capture?: InboundCaptureRequest;
   readonly verdictProvenance: typeof INBOUND_VERDICT_PROVENANCE;
 }
 
@@ -46,6 +51,31 @@ export interface ParsedInboundVerdict {
 export interface ExtractedInboundCopy {
   readonly outer: BoundedInboundHeaders;
   readonly embedded: BoundedInboundHeaders | null;
+  readonly structure?: InboundHeaderStructure;
+}
+
+export type InboundApprovedCaptureHeader =
+  | "authentication-results"
+  | "received-spf"
+  | "arc-authentication-results"
+  | "arc-seal"
+  | "list-id";
+export const INBOUND_CAPTURE_OTHER_HEADER = "other-header" as const;
+
+export interface InboundHeaderStructure {
+  readonly outerHeaderNames: readonly string[];
+  readonly embeddedHeaderNames: readonly string[] | null;
+  readonly wrapper: "direct" | "multipart-message-rfc822";
+}
+
+export interface InboundCaptureStructure extends InboundHeaderStructure {
+  readonly selectedHeaderBoundary: "outer" | "embedded";
+  readonly approvedHeaderOrder: readonly InboundApprovedCaptureHeader[];
+}
+
+export interface InboundCaptureRequest {
+  readonly expiresAt: string;
+  readonly structure: InboundCaptureStructure;
 }
 
 export interface InboundClassificationResult {

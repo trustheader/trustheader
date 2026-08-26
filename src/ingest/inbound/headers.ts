@@ -1,12 +1,24 @@
 import { ReceiptIngestBudget } from "../budget";
-import type { BoundedInboundHeaders, ExtractedInboundCopy } from "./types";
+import {
+  type BoundedInboundHeaders,
+  type ExtractedInboundCopy,
+  INBOUND_CAPTURE_OTHER_HEADER,
+} from "./types";
 
 export const MAX_HEADER_BYTES = 256 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024;
 export const MAX_NON_MESSAGE_PART_BYTES = 64 * 1024;
 const MAX_VALUES_PER_HEADER = 16;
+export const MAX_CAPTURE_HEADER_NAMES = 96;
 export const MAX_HEADER_VALUE_BYTES = 2 * 1024;
 const utf8Encoder = new TextEncoder();
+const captureHeaderNames = new Set([
+  "authentication-results",
+  "received-spf",
+  "arc-authentication-results",
+  "arc-seal",
+  "list-id",
+]);
 
 const retainedNames = new Set([
   "from",
@@ -131,6 +143,7 @@ function append(headers: MutableHeaders, name: string, value: string, continuati
 export async function extractInboundHeaders(
   stream: ReadableStream<Uint8Array>,
   ingestBudget = new ReceiptIngestBudget(),
+  options: { readonly captureStructure?: boolean } = {},
 ): Promise<ExtractedInboundCopy> {
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
@@ -144,6 +157,33 @@ export async function extractInboundHeaders(
   let multipartBoundary: string | null = null;
   let outerContentType: string | null = null;
   let nonMessagePartBytes = 0;
+  const outerHeaderNames: string[] = [];
+  let embeddedHeaderNames: string[] | null = null;
+
+  const captureHeaderName = (name: string): void => {
+    if (!options.captureStructure) return;
+    const safeName = captureHeaderNames.has(name) ? name : INBOUND_CAPTURE_OTHER_HEADER;
+    const target = state === "embedded" ? embeddedHeaderNames : outerHeaderNames;
+    if (target === null || target.length >= MAX_CAPTURE_HEADER_NAMES) return;
+    target.push(safeName);
+  };
+
+  const result = (
+    outerHeaders: BoundedInboundHeaders,
+    embeddedHeaders: BoundedInboundHeaders | null,
+  ): ExtractedInboundCopy => ({
+    outer: outerHeaders,
+    embedded: embeddedHeaders,
+    ...(options.captureStructure
+      ? {
+          structure: {
+            outerHeaderNames,
+            embeddedHeaderNames,
+            wrapper: embeddedHeaders === null ? "direct" : "multipart-message-rfc822",
+          },
+        }
+      : {}),
+  });
 
   const updateOuterContentType = (value: string, continuation: boolean): void => {
     const normalized = value.trim();
@@ -180,7 +220,7 @@ export async function extractInboundHeaders(
           return null;
         }
         if (rawLine === `${boundaryLine}--`) {
-          return { outer: outer ?? freezeHeaders(emptyHeaders()), embedded: null };
+          return result(outer ?? freezeHeaders(emptyHeaders()), null);
         }
       }
       countNonMessageBytes(rawLine);
@@ -192,6 +232,7 @@ export async function extractInboundHeaders(
           state = "embedded";
           current = emptyHeaders();
           lastName = null;
+          if (options.captureStructure) embeddedHeaderNames = [];
         } else {
           state = "parts";
           nonMessagePartBytes = 0;
@@ -206,10 +247,9 @@ export async function extractInboundHeaders(
     }
     if (rawLine === "") {
       const parsed = freezeHeaders(current);
-      if (state === "embedded")
-        return { outer: outer ?? freezeHeaders(emptyHeaders()), embedded: parsed };
+      if (state === "embedded") return result(outer ?? freezeHeaders(emptyHeaders()), parsed);
       outer = parsed;
-      if (multipartBoundary === null) return { outer, embedded: null };
+      if (multipartBoundary === null) return result(outer, null);
       state = "parts";
       return null;
     }
@@ -229,6 +269,7 @@ export async function extractInboundHeaders(
     }
     ingestBudget.charge("mimeHeaders");
     lastName = rawLine.slice(0, separator).trim().toLowerCase();
+    captureHeaderName(lastName);
     if (state === "outer" && lastName === "content-type") {
       updateOuterContentType(rawLine.slice(separator + 1), false);
     }
@@ -261,7 +302,7 @@ export async function extractInboundHeaders(
       const result = consumeLine(buffer.replace(/\r$/, ""));
       if (result !== null) return result;
     }
-    return { outer: outer ?? freezeHeaders(current), embedded: null };
+    return result(outer ?? freezeHeaders(current), null);
   } catch (error) {
     await reader.cancel("inbound extraction rejected").catch(() => undefined);
     throw error;

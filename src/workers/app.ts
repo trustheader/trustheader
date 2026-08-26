@@ -445,7 +445,8 @@ export async function handleAppRequest(
       reportingDomain === undefined ||
       reportingDomain === "" ||
       env.REPORT_AUTH_DNS === undefined ||
-      typeof env.REPORT_AUTH_DNS.applyExactValue !== "function"
+      typeof env.REPORT_AUTH_DNS.applyExactValue !== "function" ||
+      typeof env.REPORT_AUTH_DNS.readBack !== "function"
         ? undefined
         : createD1HostedSpfService({
             database: env.DB as D1Database,

@@ -57,6 +57,7 @@ import {
   AuthenticationHeaderError,
   parseAuthenticationEvidence,
 } from "../ingest/inbound/authentication-results";
+import { createD1InboundCaptureStore } from "../ingest/inbound/capture";
 import { isInboundCopyMessage, persistInboundCopyMessage } from "../ingest/inbound/queue";
 import type { InboundCopyMessage } from "../ingest/inbound/types";
 import {
@@ -628,6 +629,28 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: "error",
             event: "receipt-event-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
+        const deleted = await createD1InboundCaptureStore(env.DB).deleteExpired(new Date());
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "inbound-capture-expiry-completed",
+            worker: "processor",
+            deleted,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "inbound-capture-expiry-failed",
             worker: "processor",
           }),
         );
@@ -1375,7 +1398,12 @@ async function persistInboundMessageAnalysis(
   database: D1Database,
   message: InboundCopyMessage,
 ): Promise<void> {
-  await persistInboundCopyMessage(database, message, createD1InboundChannelStore(database));
+  await persistInboundCopyMessage(
+    database,
+    message,
+    createD1InboundChannelStore(database),
+    createD1InboundCaptureStore(database),
+  );
   let authentication: ReturnType<typeof parseAuthenticationEvidence> | null = null;
   try {
     authentication = parseAuthenticationEvidence(
