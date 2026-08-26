@@ -94,7 +94,13 @@ export interface InboundCaptureDatabase {
   prepare(query: string): D1PreparedStatement;
 }
 
-export function createD1InboundCaptureStore(database: InboundCaptureDatabase) {
+export interface InboundCaptureStore {
+  save(tenantId: string, capturedAt: string, capture: InboundCaptureRequest): Promise<void>;
+  deleteExpired(now: Date, limit?: number): Promise<number>;
+  deleteForTeardown(tenantId: string, limit?: number): Promise<number>;
+}
+
+export function createD1InboundCaptureStore(database: InboundCaptureDatabase): InboundCaptureStore {
   return {
     async save(
       tenantId: string,
@@ -121,9 +127,7 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase) {
         .run();
     },
     async deleteExpired(now: Date, limit = 32): Promise<number> {
-      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32) {
-        throw new Error("inbound-capture-cleanup-limit-invalid");
-      }
+      assertCleanupLimit(limit);
       const result = await database
         .prepare(`DELETE FROM inbound_capture
           WHERE id IN (
@@ -136,18 +140,61 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase) {
         .run();
       return result.meta.changes ?? 0;
     },
+    async deleteForTeardown(tenantId: string, limit = 32): Promise<number> {
+      assertCleanupLimit(limit);
+      const scopedTenantId = requiredTenantId(tenantId);
+      const result = await database
+        .prepare(`DELETE FROM inbound_capture
+          WHERE id IN (
+            SELECT id FROM inbound_capture
+             WHERE tenant_id = ?
+             ORDER BY captured_at ASC, id ASC
+             LIMIT ?
+          )`)
+        .bind(scopedTenantId, limit)
+        .run();
+      return result.meta.changes ?? 0;
+    },
   };
+}
+
+/** Root-only operational hooks for minute expiry and immediate teardown. */
+export async function expireInboundCaptureRecords(
+  database: InboundCaptureDatabase,
+  now = new Date(),
+): Promise<number> {
+  return createD1InboundCaptureStore(database).deleteExpired(now);
+}
+
+export async function teardownInboundCaptureRecords(
+  database: InboundCaptureDatabase,
+  tenantId: string,
+  limit = 32,
+): Promise<number> {
+  return createD1InboundCaptureStore(database).deleteForTeardown(tenantId, limit);
 }
 
 export function assertInboundCaptureRequest(
   value: unknown,
 ): asserts value is InboundCaptureRequest {
-  if (!isRecord(value) || typeof value.expiresAt !== "string" || !isRecord(value.structure)) {
+  if (
+    !isRecord(value) ||
+    !hasExactlyKeys(value, ["expiresAt", "structure"]) ||
+    typeof value.expiresAt !== "string" ||
+    !isRecord(value.structure)
+  ) {
     throw new Error("inbound-capture-invalid");
   }
   requiredTimestamp(value.expiresAt);
   const structure = value.structure;
   if (
+    !hasExactlyKeys(structure, [
+      "outerHeaderNames",
+      "embeddedHeaderNames",
+      "wrapper",
+      "selectedHeaderBoundary",
+      "approvedHeaderOrder",
+    ]) ||
     !stringArray(structure.outerHeaderNames) ||
     !(structure.embeddedHeaderNames === null || stringArray(structure.embeddedHeaderNames)) ||
     (structure.wrapper !== "direct" && structure.wrapper !== "multipart-message-rfc822") ||
@@ -203,12 +250,30 @@ function requiredTimestamp(value: unknown): string {
   return new Date(value).toISOString();
 }
 
+function requiredTenantId(value: unknown): string {
+  if (typeof value !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(value)) {
+    throw new Error("inbound-capture-tenant-invalid");
+  }
+  return value;
+}
+
+function assertCleanupLimit(limit: number): void {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32) {
+    throw new Error("inbound-capture-cleanup-limit-invalid");
+  }
+}
+
 function sameSequence(left: readonly unknown[], right: readonly unknown[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 function captureStructureByteLength(structure: unknown): number {
   return new TextEncoder().encode(JSON.stringify(structure)).byteLength;
+}
+
+function hasExactlyKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
+  const keys = Object.keys(value);
+  return keys.length === expected.length && keys.every((key) => expected.includes(key));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

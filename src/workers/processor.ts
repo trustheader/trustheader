@@ -53,7 +53,10 @@ import {
 import { createD1IncidentRepository } from "../features/incidents";
 import { resolveSourceEntityIdentity } from "../features/sources/entities";
 import { createD1IngestAddressDirectory } from "../ingest/addressing";
-import { createD1InboundCaptureStore } from "../ingest/inbound/capture";
+import {
+  createD1InboundCaptureStore,
+  expireInboundCaptureRecords,
+} from "../ingest/inbound/capture";
 import {
   isInboundCopyMessage,
   parseInboundAuthenticationEvidence,
@@ -139,6 +142,9 @@ export {
 export interface ProcessorHandlerOptions {
   readonly deadLetterSink?: (env: Cloudflare.ProcessorEnv) => DeadLetterSink;
 }
+
+/** Dedicated, light-weight expiry pass; it must never run full processor maintenance. */
+export const INBOUND_CAPTURE_EXPIRY_CRON = "* * * * *";
 
 interface ProcessorSecretEnvironment {
   readonly TELEMETRY_SUBJECT_KEY_SECRET?: string;
@@ -359,6 +365,31 @@ function promotedPlatformKey(address: string, dataset: PlatformSpfDataset | null
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
     async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
+      if (controller.cron === INBOUND_CAPTURE_EXPIRY_CRON) {
+        try {
+          const deleted = await expireInboundCaptureRecords(env.DB);
+          console.log(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "info",
+              event: "inbound-capture-expiry-completed",
+              worker: "processor",
+              deleted,
+            }),
+          );
+        } catch {
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              event: "inbound-capture-expiry-failed",
+              worker: "processor",
+            }),
+          );
+          throw new Error("inbound capture expiry failed");
+        }
+        return;
+      }
       if (controller.cron === RETAINED_RECONCILIATION_CRON) {
         const result = await runRetainedReconciliation(env);
         console.log(
@@ -634,7 +665,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
-        const deleted = await createD1InboundCaptureStore(env.DB).deleteExpired(new Date());
+        const deleted = await expireInboundCaptureRecords(env.DB);
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),

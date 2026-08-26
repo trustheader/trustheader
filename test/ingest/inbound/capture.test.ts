@@ -102,6 +102,18 @@ describe("inbound structure capture", () => {
         structure: { ...valid?.structure, outerHeaderNames: Array.from({ length: 97 }, () => "x") },
       }),
     ).toThrow("inbound-capture-invalid");
+    expect(() =>
+      assertInboundCaptureRequest({
+        ...valid,
+        unapprovedValue: "must-not-persist",
+      }),
+    ).toThrow("inbound-capture-invalid");
+    expect(() =>
+      assertInboundCaptureRequest({
+        ...valid,
+        structure: { ...valid?.structure, unapprovedValue: "must-not-persist" },
+      }),
+    ).toThrow("inbound-capture-invalid");
   });
 
   it("uses bounded expiry deletion and silently skips delayed expired capture", async () => {
@@ -130,19 +142,37 @@ describe("inbound structure capture", () => {
     expect(prepare).toHaveBeenCalledTimes(1);
   });
 
+  it("offers root a tenant-scoped, bounded immediate teardown cleanup", async () => {
+    const run = vi.fn(async () => ({ meta: { changes: 2 } }));
+    const bind = vi.fn(() => ({ run }));
+    const prepare = vi.fn((_sql: string) => ({ bind }));
+    const store = createD1InboundCaptureStore({ prepare } as never);
+
+    await expect(store.deleteForTeardown("tenant-a")).resolves.toBe(2);
+    expect(prepare.mock.calls[0]?.[0]).toContain("WHERE tenant_id = ?");
+    expect(prepare.mock.calls[0]?.[0]).toContain("LIMIT ?");
+    expect(bind).toHaveBeenCalledWith("tenant-a", 32);
+    await expect(store.deleteForTeardown("tenant-a", 33)).rejects.toThrow(
+      "inbound-capture-cleanup-limit-invalid",
+    );
+    await expect(store.deleteForTeardown(" ")).rejects.toThrow("inbound-capture-tenant-invalid");
+  });
+
   it("rejects a structure whose serialized form exceeds its storage ceiling", async () => {
     const store = createD1InboundCaptureStore({ prepare: vi.fn() } as never);
     await expect(
       store.save("tenant-a", "2099-08-24T12:00:00.000Z", {
         expiresAt: "2099-08-24T12:30:00.000Z",
         structure: {
-          outerHeaderNames: Array.from({ length: 96 }, () => "other-header"),
-          embeddedHeaderNames: null,
-          wrapper: "direct",
-          selectedHeaderBoundary: "outer",
-          approvedHeaderOrder: [],
-          extra: "x".repeat(4096),
-        } as never,
+          outerHeaderNames: Array.from({ length: 96 }, () => "arc-authentication-results"),
+          embeddedHeaderNames: Array.from({ length: 96 }, () => "arc-authentication-results"),
+          wrapper: "multipart-message-rfc822",
+          selectedHeaderBoundary: "embedded",
+          approvedHeaderOrder: Array.from(
+            { length: 32 },
+            () => "arc-authentication-results" as const,
+          ),
+        },
       }),
     ).rejects.toThrow("inbound-capture-byte-limit-exceeded");
   });

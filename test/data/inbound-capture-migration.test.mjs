@@ -90,6 +90,72 @@ describe("inbound capture migration 0054", () => {
   });
 });
 
+describe("inbound capture migration 0055", () => {
+  it("rejects unknown JSON members and non-shape header values at the storage boundary", () => {
+    const database = databaseThrough("0055_inbound_capture_shape.sql");
+    try {
+      database
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-synthetic", "Synthetic tenant", "2026-08-26T00:00:00.000Z");
+      const insert = database.prepare(`INSERT INTO inbound_capture (
+        tenant_id, captured_at, expires_at, structure_json
+      ) VALUES (?, ?, ?, ?)`);
+      const base = {
+        outerHeaderNames: ["other-header", "authentication-results"],
+        embeddedHeaderNames: null,
+        wrapper: "direct",
+        selectedHeaderBoundary: "outer",
+        approvedHeaderOrder: ["authentication-results"],
+      };
+
+      expect(() =>
+        insert.run(
+          "tenant-synthetic",
+          "2026-08-26T00:00:00.000Z",
+          "2026-08-26T00:30:00.000Z",
+          JSON.stringify({ ...base, unapprovedValue: "must-not-persist" }),
+        ),
+      ).toThrow(/inbound_capture_shape_invalid/u);
+      expect(() =>
+        insert.run(
+          "tenant-synthetic",
+          "2026-08-26T00:00:01.000Z",
+          "2026-08-26T00:30:00.000Z",
+          JSON.stringify({ ...base, outerHeaderNames: ["actual-header-name"] }),
+        ),
+      ).toThrow(/inbound_capture_shape_invalid/u);
+      expect(() =>
+        insert.run(
+          "tenant-synthetic",
+          "2026-08-26T00:00:01.500Z",
+          "2026-08-26T00:30:00.000Z",
+          JSON.stringify({
+            ...base,
+            outerHeaderNames: ["authentication-results", "arc-seal"],
+            approvedHeaderOrder: ["arc-seal", "authentication-results"],
+          }),
+        ),
+      ).toThrow(/inbound_capture_shape_invalid/u);
+      insert.run(
+        "tenant-synthetic",
+        "2026-08-26T00:00:02.000Z",
+        "2026-08-26T00:30:00.000Z",
+        JSON.stringify(base),
+      );
+      expect(() =>
+        database
+          .prepare("UPDATE inbound_capture SET structure_json = ? WHERE tenant_id = ?")
+          .run(
+            JSON.stringify({ ...base, unapprovedValue: "must-not-persist" }),
+            "tenant-synthetic",
+          ),
+      ).toThrow(/inbound_capture_shape_invalid/u);
+    } finally {
+      database.close();
+    }
+  });
+});
+
 function databaseThrough(lastMigration) {
   const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
