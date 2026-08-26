@@ -121,14 +121,16 @@ describe("direct OTLP export", () => {
       kind: "SPAN_KIND_SERVER",
       status: { code: "STATUS_CODE_OK" },
     });
-    expect(traces.resourceSpans[0].scopeSpans[0].spans[0].traceId).toBe("BwcHBwcHBwcHBwcHBwcHBw==");
-    expect(traces.resourceSpans[0].scopeSpans[0].spans[0].spanId).toBe("BwcHBwcHBwc=");
+    expect(traces.resourceSpans[0].scopeSpans[0].spans[0].traceId).toBe(
+      "07070707070707070707070707070707",
+    );
+    expect(traces.resourceSpans[0].scopeSpans[0].spans[0].spanId).toBe("0707070707070707");
     expect(metrics.resourceMetrics[0].scopeMetrics[0].metrics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           name: "dmarc.worker.operations",
           sum: expect.objectContaining({
-            aggregationTemporality: 1,
+            aggregationTemporality: 2,
             isMonotonic: true,
           }),
         }),

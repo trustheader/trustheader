@@ -118,10 +118,8 @@ function defaultSample(): boolean {
   return value / 2 ** 32 < OTLP_LOG_TRACE_SAMPLE_RATE;
 }
 
-function base64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
+function hexadecimal(bytes: Uint8Array): string {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function timestampNanoseconds(value: Date): string {
@@ -301,8 +299,8 @@ function tracesPayload(
           {
             scope: scope(),
             spans: events.map((event) => ({
-              traceId: base64(randomBytes(16)),
-              spanId: base64(randomBytes(8)),
+              traceId: hexadecimal(randomBytes(16)),
+              spanId: hexadecimal(randomBytes(8)),
               name: event.operation,
               kind: event.operation === "fetch" ? "SPAN_KIND_SERVER" : "SPAN_KIND_INTERNAL",
               startTimeUnixNano: timestampNanoseconds(event.startedAt),
@@ -341,7 +339,7 @@ function metricsPayload(events: readonly OtlpOperationEvent[]): object {
                     timeUnixNano: timestampNanoseconds(latestEnd(group.events)),
                     asInt: String(group.events.length),
                   })),
-                  aggregationTemporality: 1,
+                  aggregationTemporality: 2,
                   isMonotonic: true,
                 },
               },
