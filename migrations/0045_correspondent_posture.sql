@@ -34,3 +34,82 @@ CREATE TABLE correspondent_assessment_budget (
   PRIMARY KEY (tenant_id, budget_date),
   FOREIGN KEY (tenant_id) REFERENCES tenant (tenant_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX alert_rule_wave27_tenant_type
+  ON alert_rule (tenant_id, rule_type)
+  WHERE subject_domain IS NULL AND rule_type IN (
+    'correspondent-posture-regression',
+    'lookalike-correspondent-observed',
+    'first-contact-surge'
+  );
+
+INSERT INTO alert_rule (
+  tenant_id, rule_type, subject_domain, config_json,
+  is_enabled, created_at, updated_at
+)
+SELECT
+  domain.tenant_id,
+  'inbound-spoof-observed',
+  domain.domain,
+  json_object(
+    'configVersion', 1,
+    'delivery', 'immediate',
+    'scope', json_array(domain.domain),
+    'channelIds', json_array(),
+    'threshold', 1,
+    'evaluationIntervalSeconds', 3600,
+    'dedupeWindowSeconds', 86400,
+    'baselineWindowDays', NULL,
+    'comparisonWindowDays', NULL,
+    'suppressions', json_array(),
+    'parameters', json_object('severity', 'critical')
+  ),
+  0,
+  CURRENT_TIMESTAMP,
+  CURRENT_TIMESTAMP
+FROM monitored_domain AS domain
+WHERE NOT EXISTS (
+  SELECT 1 FROM alert_rule AS existing
+  WHERE existing.tenant_id = domain.tenant_id
+    AND existing.rule_type = 'inbound-spoof-observed'
+    AND existing.subject_domain = domain.domain
+);
+
+WITH definitions(rule_type, delivery, threshold, severity) AS (
+  VALUES
+    ('correspondent-posture-regression', 'immediate', 10, 'critical'),
+    ('lookalike-correspondent-observed', 'digest', 1, 'warn'),
+    ('first-contact-surge', 'digest', 5, 'warn')
+)
+INSERT INTO alert_rule (
+  tenant_id, rule_type, subject_domain, config_json,
+  is_enabled, created_at, updated_at
+)
+SELECT
+  tenant.tenant_id,
+  definitions.rule_type,
+  NULL,
+  json_object(
+    'configVersion', 1,
+    'delivery', definitions.delivery,
+    'scope', 'all',
+    'channelIds', json_array(),
+    'threshold', definitions.threshold,
+    'evaluationIntervalSeconds', 3600,
+    'dedupeWindowSeconds', 86400,
+    'baselineWindowDays', NULL,
+    'comparisonWindowDays', NULL,
+    'suppressions', json_array(),
+    'parameters', json_object('severity', definitions.severity)
+  ),
+  0,
+  CURRENT_TIMESTAMP,
+  CURRENT_TIMESTAMP
+FROM (SELECT DISTINCT tenant_id FROM monitored_domain) AS tenant
+CROSS JOIN definitions
+WHERE NOT EXISTS (
+  SELECT 1 FROM alert_rule AS existing
+  WHERE existing.tenant_id = tenant.tenant_id
+    AND existing.rule_type = definitions.rule_type
+    AND existing.subject_domain IS NULL
+);

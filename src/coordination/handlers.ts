@@ -22,6 +22,10 @@ import {
   createFailureSpikeEvaluator,
 } from "../alerting/evaluators/failure-spike";
 import {
+  createD1InboundAlertObservationProvider,
+  createInboundAlertEvaluators,
+} from "../alerting/evaluators/inbound";
+import {
   createD1IngestHealthVolumeProvider,
   createIngestHealthEvaluator,
 } from "../alerting/evaluators/ingest-health";
@@ -190,6 +194,7 @@ function defaultAlertEvaluators(database: D1Database): readonly AlertRuleEvaluat
     createComplianceRegressionEvaluator(createD1ComplianceRegressionProvider(database)),
     createDnsDriftEvaluator(createD1DnsDriftProvider(database)),
     createFailureSpikeEvaluator(createD1FailureSpikeProvider(database)),
+    ...createInboundAlertEvaluators(createD1InboundAlertObservationProvider(database)),
   ];
 }
 

@@ -81,7 +81,7 @@ describe("D1 monitored-domain store", () => {
     );
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls[0]?.[0]).toHaveLength(7);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(11);
     const domainInsert = statements.find((item) =>
       item.sql.includes("INSERT INTO monitored_domain"),
     );
@@ -131,6 +131,26 @@ describe("D1 monitored-domain store", () => {
         scope: ["example.invalid"],
         channelIds: [],
         parameters: { severity: "warn" },
+      });
+    }
+    for (const ruleType of [
+      "inbound-spoof-observed",
+      "correspondent-posture-regression",
+      "lookalike-correspondent-observed",
+      "first-contact-surge",
+    ]) {
+      const inboundRuleInsert = ruleInserts.find((item) => item.values[1] === ruleType);
+      const domainScoped = ruleType === "inbound-spoof-observed";
+      expect(inboundRuleInsert?.values).toEqual([
+        "tenant-a",
+        ruleType,
+        domainScoped ? "example.invalid" : null,
+        expect.any(String),
+        "2026-08-23T12:00:00.000Z",
+      ]);
+      expect(JSON.parse(String(inboundRuleInsert?.values[3]))).toMatchObject({
+        scope: domainScoped ? ["example.invalid"] : "all",
+        channelIds: [],
       });
     }
   });

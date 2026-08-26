@@ -1,6 +1,7 @@
+import { INBOUND_ALERT_RULE_DEFAULTS } from "../alerting/inbound-rules";
+import type { EvidenceAvailability } from "../features/reports/models";
 import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainRow } from "../shared/types";
-import type { EvidenceAvailability } from "../features/reports/models";
 import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
 export type DomainDatabase = TenantDatabase;
@@ -95,6 +96,7 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
         noReportRuleReconcile(database, tenantId, domain, addedAt),
         pipelineQuietRuleReconcile(database, tenantId, addedAt),
         ...wave24RuleReconcile(database, tenantId, domain, addedAt),
+        ...wave27InboundRuleReconcile(database, tenantId, domain, addedAt),
       ];
       await atomicBatch(database, statements);
     },
@@ -412,6 +414,36 @@ function wave24RuleReconcile(
          WHERE tenant_id = ?1 AND rule_type = ?2 AND subject_domain = ?3
        )`,
       [ruleType, domain, config, createdAt],
+    );
+  });
+}
+
+function wave27InboundRuleReconcile(
+  database: TenantDatabase,
+  tenantId: string,
+  domain: string,
+  createdAt: string,
+): readonly TenantStatement[] {
+  return INBOUND_ALERT_RULE_DEFAULTS.map((definition) => {
+    const domainScoped = definition.ruleType === "inbound-spoof-observed";
+    const subjectDomain = domainScoped ? domain : null;
+    const config = JSON.stringify({
+      ...definition.config,
+      scope: domainScoped ? [domain] : "all",
+    });
+    return prepareTenantScoped(
+      database,
+      tenantId,
+      `INSERT INTO alert_rule (
+         tenant_id, rule_type, subject_domain, config_json, is_enabled,
+         created_at, updated_at
+       )
+       SELECT ?1, ?2, ?3, ?4, 0, ?5, ?5
+       WHERE NOT EXISTS (
+         SELECT 1 FROM alert_rule
+         WHERE tenant_id = ?1 AND rule_type = ?2 AND subject_domain IS ?3
+       )`,
+      [definition.ruleType, subjectDomain, config, createdAt],
     );
   });
 }
