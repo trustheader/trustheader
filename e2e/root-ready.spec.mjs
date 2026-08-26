@@ -13,6 +13,7 @@ test("authenticated application root reaches its browser-observed ready state", 
 });
 
 test("every mounted authenticated route reaches its named live-data screen", async ({ page }) => {
+  test.setTimeout(120_000);
   const policyDomain = await firstMonitoredDomain(page);
   const surfaces = [
     ["/", "overview"],
@@ -28,6 +29,10 @@ test("every mounted authenticated route reaches its named live-data screen", asy
   ];
 
   for (const [path, screen] of surfaces) {
+    // The route sweep shares one 100-request/60-second application identity.
+    // Reset the fixed window before the final route instead of treating an
+    // admission denial as a missing screen.
+    if (screen === "bulk-export") await page.waitForTimeout(62_000);
     const response = await navigateToAppReadyState(page, path);
     expect(response).not.toBeNull();
     expect(response?.ok()).toBe(true);

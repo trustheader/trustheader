@@ -798,8 +798,8 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     const form = screen
       .getByRole("heading", { name: "Create schedule", exact: true })
       .locator("..");
-    await screen.getByLabel("Domain scope").selectOption("policy-domain");
-    await screen
+    await form.getByLabel("Domain scope").selectOption("policy-domain");
+    await form
       .getByRole("textbox", { name: "Monitored domain", exact: true })
       .fill("not a domain");
     let createRequests = 0;
@@ -818,11 +818,11 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     await expect(screen.getByRole("alert")).toHaveText("Enter a valid monitored domain.");
     expect(createRequests).toBe(0);
 
-    await screen.getByLabel("Domain scope").selectOption("all-domains");
-    await screen.getByLabel("Cadence").selectOption("day");
-    await screen.getByLabel("Every").fill(chosen.interval);
-    await screen.getByLabel("UTC time").fill(chosen.time);
-    await screen.getByLabel("First reporting date").fill("2099-12-31");
+    await form.getByLabel("Domain scope").selectOption("all-domains");
+    await form.getByLabel("Cadence").selectOption("day");
+    await form.getByLabel("Every").fill(chosen.interval);
+    await form.getByLabel("UTC time").fill(chosen.time);
+    await form.getByLabel("First reporting date").fill("2099-12-31");
     const creation = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/v1/scheduled-exports" &&
