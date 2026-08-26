@@ -1,0 +1,539 @@
+import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import type { ParsedAuthenticationEvidence } from "../../ingest/inbound/authentication-results";
+import type { BoundedInboundHeaders } from "../../ingest/inbound/types";
+
+export type InboundQualityStatus = "assessable" | "not-assessable" | "unavailable";
+
+export type InboundQualityReason =
+  | "gateway-in-path"
+  | "forwarded-re-evaluation"
+  | "missing-expected-headers"
+  | "wrapper-only-evidence"
+  | "mx-observation-unavailable"
+  | "no-evaluable-evidence";
+
+export type InboundExpectedHeaderName =
+  | "authentication-results"
+  | "received-spf"
+  | "arc-authentication-results"
+  | "arc-seal";
+
+export interface InboundMxObservation {
+  /** The DNS observation is unavailable until the resolver has returned a result. */
+  readonly status?: "available" | "unavailable";
+  readonly hosts: readonly string[];
+  /** Provider MX names supplied by the selected inbound setup path. */
+  readonly expectedMailboxDomains?: readonly string[];
+  /** Operator-approved gateway names that are known to preserve original evaluation. */
+  readonly skipListedGatewayDomains?: readonly string[];
+}
+
+export interface InboundQualityInput {
+  readonly mxObservation?: InboundMxObservation | null;
+  /** Short alias useful to callers that already call the value `mx`. */
+  readonly mx?: InboundMxObservation | null;
+  readonly headers?: Partial<BoundedInboundHeaders> | null;
+  readonly authentication?: ParsedAuthenticationEvidence | null;
+  readonly expectedHeaders?: readonly InboundExpectedHeaderName[];
+  readonly expectedMailboxDomains?: readonly string[];
+  readonly skipListedGatewayDomains?: readonly string[];
+  readonly classification?: "journal-wrapper" | "dual-delivery" | "ordinary-mail";
+  /** Set by the ingest classifier when a wrapper survived but its message headers did not. */
+  readonly wrapperOnly?: boolean;
+  /** A caller may supply this when ARC/forwarding was identified outside the header parser. */
+  readonly forwardedReevaluation?: boolean;
+}
+
+export interface InboundQualityAssessment {
+  readonly status: InboundQualityStatus;
+  /** Alias retained in the response contract so a renderer cannot omit the state. */
+  readonly qualityState: InboundQualityStatus;
+  readonly reason: InboundQualityReason | null;
+  readonly remediation: string;
+  readonly scoreable: boolean;
+  readonly exclusion: {
+    readonly fromScores: boolean;
+    readonly fromRates: boolean;
+    readonly visible: true;
+    readonly detail: string | null;
+  };
+  /** Only bounded domains, counts and fixed labels are retained here. */
+  readonly evidence: Readonly<Record<string, unknown>>;
+}
+
+export interface InboundAssessabilityState {
+  readonly tenantId: string;
+  readonly status: InboundQualityStatus;
+  readonly assessedAt: string;
+  readonly reason: InboundQualityReason | null;
+  readonly remediation: string;
+}
+
+export interface InboundAssessabilityStore {
+  load(tenantId: string): Promise<InboundAssessabilityState | null>;
+  save(tenantId: string, assessment: InboundQualityAssessment, assessedAt: string): Promise<void>;
+}
+
+export interface InboundQualityPersistenceInput extends InboundQualityInput {
+  readonly tenantId: string;
+  readonly store: InboundAssessabilityStore;
+  readonly assessedAt?: string;
+}
+
+export type InboundVerdictOutcome = "pass" | "fail" | "none" | "not-assessable";
+
+export interface InboundVerdictSummary {
+  readonly qualityState: InboundQualityStatus;
+  readonly observed: Readonly<Record<InboundVerdictOutcome, number>>;
+  readonly included: {
+    readonly pass: number;
+    readonly fail: number;
+  };
+  readonly eligibleCount: number;
+  readonly excludedCount: number;
+  readonly excludedFromScores: boolean;
+  readonly excludedFromRates: boolean;
+  readonly exclusionVisible: true;
+  readonly passRate: number | null;
+  readonly score: number | null;
+}
+
+const DEFAULT_EXPECTED_HEADERS: readonly InboundExpectedHeaderName[] = Object.freeze([
+  "authentication-results",
+]);
+const MAX_DOMAINS = 16;
+const MAX_REASON_BYTES = 1_024;
+const DOMAIN_PATTERN =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
+
+/**
+ * Decide whether inbound verdicts can be used for posture or rates.
+ *
+ * The function is deliberately conservative. A missing resolver result,
+ * missing receiver headers, a wrapper without its embedded headers, or
+ * evidence from a downstream ARC hop produces a visible non-assessable state;
+ * it never becomes a failing or passing score by accident.
+ */
+export function assessInboundEvidence(input: InboundQualityInput): InboundQualityAssessment {
+  const mx = input.mxObservation ?? input.mx;
+  const headers = input.headers ?? {};
+  const expectedHeaders = boundedExpectedHeaders(input.expectedHeaders);
+  const hosts = boundedDomains(mx?.hosts ?? []);
+  const expectedMailboxDomains = boundedDomains(
+    input.expectedMailboxDomains ?? mx?.expectedMailboxDomains ?? [],
+  );
+  const skipListedGatewayDomains = boundedDomains(
+    input.skipListedGatewayDomains ?? mx?.skipListedGatewayDomains ?? [],
+  );
+  const authentication = input.authentication;
+  const evaluatorDomains = boundedDomains([
+    ...(authentication?.observations.map((observation) => observation.evaluatedBy.identifier) ??
+      []),
+    ...headerEvaluatorDomains(headers),
+  ]);
+  const presentHeaders = expectedHeaders.filter((name) =>
+    headerPresent(name, headers, authentication),
+  );
+  const gatewayPatternHosts = hosts.filter(looksLikeGatewayHost);
+  const gatewaySkipListed = hosts.some((host) =>
+    skipListedGatewayDomains.some((listed) => sameOrSubdomain(host, listed)),
+  );
+  const directMailboxTarget = expectedMailboxDomains.some((expected) =>
+    hosts.some((host) => sameOrSubdomain(host, expected)),
+  );
+  const evaluatorMatchesExpected = evaluatorDomains.some((evaluator) =>
+    expectedMailboxDomains.some((expected) => sameOrSubdomain(evaluator, expected)),
+  );
+  const evaluatorDiffersFromMx = evaluatorDomains.some(
+    (evaluator) => !hosts.some((host) => sameOrSubdomain(evaluator, host)),
+  );
+  const gatewayEvidencePattern =
+    gatewayPatternHosts.length > 0 ||
+    evaluatorDiffersFromMx ||
+    (expectedMailboxDomains.length > 0 && evaluatorMatchesExpected && !directMailboxTarget);
+
+  const evidence = boundedEvidence({
+    mxHosts: hosts,
+    expectedMailboxDomains,
+    skipListedGatewayDomains,
+    evaluatorDomains,
+    gatewayPatternHosts,
+    expectedHeaders,
+    presentHeaders,
+    directMailboxTarget,
+    gatewaySkipListed,
+    forwardedReevaluation: input.forwardedReevaluation === true,
+    wrapperOnly: input.wrapperOnly === true,
+  });
+
+  if (mx?.status === "unavailable" || mx === undefined || mx === null || hosts.length === 0) {
+    return quality(
+      "unavailable",
+      "mx-observation-unavailable",
+      "MX observation is unavailable or empty. No inbound verdict or score is produced until the receiving path can be checked.",
+      evidence,
+    );
+  }
+
+  if (
+    input.wrapperOnly === true ||
+    (input.classification === "journal-wrapper" && presentHeaders.length === 0)
+  ) {
+    return quality(
+      "not-assessable",
+      "wrapper-only-evidence",
+      "The inbound copy contains only a wrapper. Preserve and deliver the original message headers before relying on its verdicts.",
+      evidence,
+    );
+  }
+
+  if (input.forwardedReevaluation === true || hasForwardingEvidence(headers, authentication)) {
+    return quality(
+      "not-assessable",
+      "forwarded-re-evaluation",
+      "This copy carries downstream forwarding or ARC evidence. Assess the original receiving hop separately; downstream verdicts are excluded from posture and rates.",
+      evidence,
+    );
+  }
+
+  if (presentHeaders.length < expectedHeaders.length) {
+    return quality(
+      "not-assessable",
+      "missing-expected-headers",
+      "The receiving path did not preserve the expected authentication headers. Configure header preservation and repeat the bounded test before scoring inbound mail.",
+      evidence,
+    );
+  }
+
+  if (!gatewaySkipListed && !directMailboxTarget && gatewayEvidencePattern) {
+    return quality(
+      "not-assessable",
+      "gateway-in-path",
+      "The monitored domain's MX and receiver evidence indicate an intermediate gateway that is not skip-listed. Point MX at the mailbox provider or configure the approved gateway to preserve original evaluation.",
+      evidence,
+    );
+  }
+
+  if (
+    authentication !== undefined &&
+    authentication !== null &&
+    authentication.observations.length === 0
+  ) {
+    return quality(
+      "not-assessable",
+      "no-evaluable-evidence",
+      "No evaluable authentication result was retained. Treat the inbound population as not assessable until a bounded receiver verdict is present.",
+      evidence,
+    );
+  }
+
+  return quality(
+    "assessable",
+    null,
+    "Inbound evidence is assessable for this receiving path.",
+    evidence,
+  );
+}
+
+/** Persist the state only after the quality decision has been made. */
+export async function persistInboundQuality(
+  input: InboundQualityPersistenceInput,
+): Promise<InboundQualityAssessment> {
+  const assessment = assessInboundEvidence(input);
+  const assessedAt = input.assessedAt ?? new Date().toISOString();
+  validTimestamp(assessedAt);
+  await input.store.save(input.tenantId, assessment, assessedAt);
+  return assessment;
+}
+
+/**
+ * Apply the quality state to a verdict population. A not-assessable tenant has
+ * no eligible numerator or denominator, even if its embedded headers say pass.
+ */
+export function summariseInboundVerdicts(
+  assessment: InboundQualityAssessment,
+  outcomes: readonly InboundVerdictOutcome[],
+): InboundVerdictSummary {
+  const observed = {
+    pass: 0,
+    fail: 0,
+    none: 0,
+    "not-assessable": 0,
+  } satisfies Record<InboundVerdictOutcome, number>;
+  for (const outcome of outcomes) {
+    if (outcome in observed) observed[outcome] += 1;
+  }
+
+  if (assessment.status !== "assessable") {
+    return Object.freeze({
+      qualityState: assessment.status,
+      observed: Object.freeze(observed),
+      included: Object.freeze({ pass: 0, fail: 0 }),
+      eligibleCount: 0,
+      excludedCount: outcomes.length,
+      excludedFromScores: true,
+      excludedFromRates: true,
+      exclusionVisible: true,
+      passRate: null,
+      score: null,
+    });
+  }
+
+  const included = { pass: observed.pass, fail: observed.fail };
+  const eligibleCount = included.pass + included.fail;
+  const excludedCount = outcomes.length - eligibleCount;
+  const passRate = eligibleCount === 0 ? null : included.pass / eligibleCount;
+  return Object.freeze({
+    qualityState: assessment.status,
+    observed: Object.freeze(observed),
+    included: Object.freeze(included),
+    eligibleCount,
+    excludedCount,
+    excludedFromScores: false,
+    excludedFromRates: false,
+    exclusionVisible: true,
+    passRate,
+    score: passRate === null ? null : Math.round(passRate * 100),
+  });
+}
+
+/** A small predicate for callers building other rates or posture scores. */
+export function isInboundVerdictIncluded(
+  assessment: InboundQualityAssessment,
+  outcome: InboundVerdictOutcome,
+): boolean {
+  return assessment.status === "assessable" && (outcome === "pass" || outcome === "fail");
+}
+
+export function createD1InboundAssessabilityStore(
+  database: TenantDatabase,
+): InboundAssessabilityStore {
+  return {
+    async load(tenantId) {
+      const row = await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT tenant_id, status, assessed_at, reason
+           FROM inbound_assessability
+          WHERE tenant_id = ?`,
+      ).first();
+      return row === null ? null : assessabilityFromRow(row, tenantId);
+    },
+    async save(tenantId, assessment, assessedAt) {
+      validTimestamp(assessedAt);
+      const reason = assessment.reason;
+      if (reason !== null && byteLength(reason) > MAX_REASON_BYTES) {
+        throw new Error("inbound-assessability-reason-too-large");
+      }
+      await prepareTenantScoped(
+        database,
+        tenantId,
+        `INSERT INTO inbound_assessability (tenant_id, status, assessed_at, reason)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (tenant_id) DO UPDATE SET
+           status = excluded.status,
+           assessed_at = excluded.assessed_at,
+           reason = excluded.reason`,
+        [assessment.status, assessedAt, reason],
+      ).run();
+    },
+  };
+}
+
+function quality(
+  status: InboundQualityStatus,
+  reason: InboundQualityReason | null,
+  remediation: string,
+  evidence: Readonly<Record<string, unknown>>,
+): InboundQualityAssessment {
+  const excluded = status !== "assessable";
+  return Object.freeze({
+    status,
+    qualityState: status,
+    reason,
+    remediation,
+    scoreable: !excluded,
+    exclusion: Object.freeze({
+      fromScores: excluded,
+      fromRates: excluded,
+      visible: true,
+      detail: excluded
+        ? "This population is excluded from inbound scores and rates because its evidence quality is not assessable."
+        : null,
+    }),
+    evidence,
+  });
+}
+
+function boundedEvidence(value: Record<string, unknown>): Readonly<Record<string, unknown>> {
+  return Object.freeze(value);
+}
+
+function boundedExpectedHeaders(
+  values: readonly InboundExpectedHeaderName[] | undefined,
+): readonly InboundExpectedHeaderName[] {
+  const selected = values === undefined || values.length === 0 ? DEFAULT_EXPECTED_HEADERS : values;
+  return Object.freeze(
+    [
+      ...new Set(
+        selected.filter((value): value is InboundExpectedHeaderName => isExpectedHeader(value)),
+      ),
+    ].slice(0, 4),
+  );
+}
+
+function headerPresent(
+  name: InboundExpectedHeaderName,
+  headers: Partial<BoundedInboundHeaders>,
+  authentication: ParsedAuthenticationEvidence | null | undefined,
+): boolean {
+  const present = (value: unknown): boolean => Array.isArray(value) && value.length > 0;
+  switch (name) {
+    case "authentication-results":
+      return (
+        present(headers.authenticationResults) || (authentication?.observations.length ?? 0) > 0
+      );
+    case "received-spf":
+      return present(headers.receivedSpf);
+    case "arc-authentication-results":
+      return present(headers.arcAuthenticationResults);
+    case "arc-seal":
+      return present(headers.arcSeals);
+  }
+}
+
+function hasForwardingEvidence(
+  headers: Partial<BoundedInboundHeaders>,
+  authentication: ParsedAuthenticationEvidence | null | undefined,
+): boolean {
+  return (
+    (Array.isArray(headers.arcAuthenticationResults) &&
+      headers.arcAuthenticationResults.length > 0) ||
+    (Array.isArray(headers.arcSeals) && headers.arcSeals.length > 0) ||
+    (authentication?.arcExplanation !== null && authentication?.arcExplanation !== undefined)
+  );
+}
+
+function headerEvaluatorDomains(headers: Partial<BoundedInboundHeaders>): readonly string[] {
+  const values = [
+    ...(headers.authenticationResults ?? []),
+    ...(headers.receivedSpf ?? []),
+    ...(headers.arcAuthenticationResults ?? []),
+  ];
+  const domains: string[] = [];
+  for (const value of values.slice(0, 48)) {
+    const first = /^[ \t]*([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)[ \t]*;/iu.exec(value)?.[1];
+    if (first !== undefined) domains.push(first);
+    const receiver = /\breceiver\s*=\s*([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)/iu.exec(value)?.[1];
+    if (receiver !== undefined) domains.push(receiver);
+  }
+  return domains;
+}
+
+function looksLikeGatewayHost(value: string): boolean {
+  return /(?:^|[.-])(gateway|filter|relay|secure|protection|inbound|mailguard)(?:[.-]|$)/u.test(
+    value,
+  );
+}
+
+function sameOrSubdomain(value: string, parent: string): boolean {
+  return value === parent || value.endsWith(`.${parent}`);
+}
+
+function boundedDomains(values: readonly string[]): readonly string[] {
+  return Object.freeze(
+    [
+      ...new Set(values.map(normalizedDomain).filter((value): value is string => value !== null)),
+    ].slice(0, MAX_DOMAINS),
+  );
+}
+
+function normalizedDomain(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
+  return normalized.includes(".") && normalized.length <= 253 && DOMAIN_PATTERN.test(normalized)
+    ? normalized
+    : null;
+}
+
+function isExpectedHeader(value: unknown): value is InboundExpectedHeaderName {
+  return (
+    value === "authentication-results" ||
+    value === "received-spf" ||
+    value === "arc-authentication-results" ||
+    value === "arc-seal"
+  );
+}
+
+function assessabilityFromRow(row: unknown, tenantId: string): InboundAssessabilityState {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) {
+    throw new Error("inbound assessability row is invalid");
+  }
+  const record = row as Record<string, unknown>;
+  if (record.tenant_id !== tenantId)
+    throw new Error("inbound assessability crossed tenant boundary");
+  const status = record.status;
+  if (status !== "assessable" && status !== "not-assessable" && status !== "unavailable") {
+    throw new Error("inbound assessability status is invalid");
+  }
+  if (typeof record.assessed_at !== "string")
+    throw new Error("inbound assessability timestamp is invalid");
+  validTimestamp(record.assessed_at);
+  const reason = record.reason === null ? null : reasonFromStoredValue(record.reason);
+  const assessment =
+    reason === null
+      ? quality(
+          status,
+          null,
+          "Inbound evidence quality was recorded without a reason.",
+          Object.freeze({}),
+        )
+      : quality(status, reason, remediationFor(reason), Object.freeze({}));
+  return Object.freeze({
+    tenantId,
+    status,
+    assessedAt: record.assessed_at,
+    reason: assessment.reason,
+    remediation: assessment.remediation,
+  });
+}
+
+function reasonFromStoredValue(value: unknown): InboundQualityReason {
+  if (
+    value === "gateway-in-path" ||
+    value === "forwarded-re-evaluation" ||
+    value === "missing-expected-headers" ||
+    value === "wrapper-only-evidence" ||
+    value === "mx-observation-unavailable" ||
+    value === "no-evaluable-evidence"
+  ) {
+    return value;
+  }
+  throw new Error("inbound assessability reason is invalid");
+}
+
+function remediationFor(reason: InboundQualityReason): string {
+  switch (reason) {
+    case "gateway-in-path":
+      return "Point the monitored domain's MX at the mailbox provider or configure the approved gateway to preserve original evaluation.";
+    case "forwarded-re-evaluation":
+      return "Assess the original receiving hop separately; downstream verdicts are excluded from posture and rates.";
+    case "missing-expected-headers":
+      return "Configure header preservation and repeat the bounded test before scoring inbound mail.";
+    case "wrapper-only-evidence":
+      return "Preserve and deliver the original message headers before relying on inbound verdicts.";
+    case "mx-observation-unavailable":
+      return "Retry DNS and evidence collection before scoring inbound mail.";
+    case "no-evaluable-evidence":
+      return "Retain a bounded receiver authentication result before scoring inbound mail.";
+  }
+}
+
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+function validTimestamp(value: string): void {
+  if (Number.isNaN(Date.parse(value)))
+    throw new Error("inbound assessability timestamp is invalid");
+}

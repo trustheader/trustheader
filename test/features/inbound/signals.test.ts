@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import {
+  detectInboundSignalSet,
+  detectInboundSignals,
+  detectReplyToMismatch,
+} from "../../../src/features/inbound/signals";
+import { assessInboundEvidence } from "../../../src/features/inbound/verdict-quality";
+import type {
+  AuthenticationObservation,
+  ParsedAuthenticationEvidence,
+} from "../../../src/ingest/inbound/authentication-results";
+
+const directMx = {
+  status: "available" as const,
+  hosts: ["mx.mailbox.invalid"],
+  expectedMailboxDomains: ["mx.mailbox.invalid"],
+};
+
+function authentication(
+  observations: readonly AuthenticationObservation[],
+): ParsedAuthenticationEvidence {
+  return { observations, arcExplanation: null };
+}
+
+function observation(
+  overrides: Partial<AuthenticationObservation> = {},
+): AuthenticationObservation {
+  return {
+    sourceHeader: "authentication-results",
+    method: "dmarc",
+    result: "pass",
+    resultClass: "registered",
+    dialect: "rfc8601",
+    evaluatedBy: {
+      label: "evaluated-by-the-receiving-infrastructure",
+      identifier: "mx.mailbox.invalid",
+    },
+    provenance: "unverified-channel",
+    identityDomain: null,
+    action: null,
+    reasonCode: null,
+    deviations: [],
+    ...overrides,
+  };
+}
+
+describe("inbound header-only signals", () => {
+  it("detects self-spoof from a monitored From domain and a registered failure", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: {
+        senderDomain: "tenant.invalid",
+        authenticationResults: ["mx.mailbox.invalid; dmarc=fail"],
+      },
+    });
+    const result = detectInboundSignalSet({
+      subjectCorrespondentDomain: "tenant.invalid",
+      receiptId: "receipt-self-spoof",
+      observedAt: "2026-08-26T00:00:00.000Z",
+      monitoredDomains: ["tenant.invalid"],
+      headers: { senderDomain: "tenant.invalid" },
+      authentication: authentication([
+        observation({ method: "dmarc", result: "fail" }),
+        observation({ method: "compauth", result: "pass", resultClass: "receiver-extension" }),
+      ]),
+      quality,
+      replyToState: "available",
+      replyToDomain: null,
+    });
+
+    expect(result.signals).toHaveLength(1);
+    expect(result.signals[0]).toMatchObject({
+      kind: "self-spoof",
+      subjectCorrespondentDomain: "tenant.invalid",
+      evidence: {
+        failingMethods: ["dmarc"],
+        verdictProvenance: "unverified-channel",
+      },
+    });
+    expect(result.receiverObservations).toEqual([
+      expect.objectContaining({ method: "compauth", treatment: "observation-only" }),
+    ]);
+  });
+
+  it("refuses to turn a gateway-path failure into a self-spoof verdict", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: {
+        status: "available",
+        hosts: ["edge.gateway.invalid"],
+        expectedMailboxDomains: ["mx.mailbox.invalid"],
+      },
+      headers: {
+        senderDomain: "tenant.invalid",
+        authenticationResults: ["mx.mailbox.invalid; dmarc=fail"],
+      },
+    });
+    const signals = detectInboundSignals({
+      subjectCorrespondentDomain: "tenant.invalid",
+      monitoredDomains: ["tenant.invalid"],
+      headers: { senderDomain: "tenant.invalid" },
+      authentication: authentication([observation({ result: "fail" })]),
+      quality,
+      replyToState: "available",
+      replyToDomain: null,
+    });
+
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toMatchObject({
+      kind: "not-assessable",
+      evidence: { qualityState: "not-assessable", excludedFromScores: true },
+    });
+  });
+
+  it("uses the existing permutation engine and bounded edit distance for lookalikes", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: {
+        senderDomain: "exampel.invalid",
+        authenticationResults: ["mx.mailbox.invalid; dmarc=pass"],
+      },
+    });
+    const permutationSignals = detectInboundSignals({
+      subjectCorrespondentDomain: "exampel.invalid",
+      monitoredDomains: ["example.invalid"],
+      headers: { senderDomain: "exampel.invalid" },
+      quality,
+      replyToState: "available",
+      replyToDomain: null,
+    });
+    expect(permutationSignals).toHaveLength(1);
+    expect(permutationSignals[0]).toMatchObject({
+      kind: "lookalike",
+      evidence: {
+        candidateDomain: "exampel.invalid",
+        matches: [expect.objectContaining({ targetDomain: "example.invalid" })],
+      },
+    });
+
+    const editSignals = detectInboundSignals({
+      subjectCorrespondentDomain: "partnex.invalid",
+      monitoredDomains: ["example.invalid"],
+      highVolumeCorrespondents: [{ domain: "partner.invalid", volume: 100 }],
+      headers: { senderDomain: "partnex.invalid" },
+      quality,
+      replyToState: "available",
+      replyToDomain: null,
+    });
+    expect(editSignals[0]).toMatchObject({
+      kind: "lookalike",
+      evidence: {
+        matches: [
+          expect.objectContaining({ targetDomain: "partner.invalid", match: "edit-distance" }),
+        ],
+      },
+    });
+  });
+
+  it("keeps Reply-To missingness explicit and detects mismatch only after the seam is available", () => {
+    expect(detectReplyToMismatch({ fromDomain: "sender.invalid" })).toMatchObject({
+      status: "not-assessable",
+      reason: "reply-to-header-not-retained",
+    });
+    expect(
+      detectReplyToMismatch({
+        fromDomain: "sender.invalid",
+        replyToState: "available",
+        replyToDomain: "reply.invalid",
+      }),
+    ).toEqual({ status: "signal", fromDomain: "sender.invalid", replyToDomain: "reply.invalid" });
+  });
+
+  it("bounds receiver extension evidence and never copies hostile header text", () => {
+    const secret = "do-not-persist";
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: { authenticationResults: ["mx.mailbox.invalid; dmarc=pass"] },
+    });
+    const result = detectInboundSignalSet({
+      subjectCorrespondentDomain: "look.invalid",
+      monitoredDomains: ["example.invalid"],
+      headers: { senderDomain: "look.invalid", authenticationResults: [secret] },
+      authentication: authentication([
+        observation({
+          method: `${"x".repeat(300)}`,
+          result: `${"y".repeat(300)}`,
+          resultClass: "unregistered-extension",
+          evaluatedBy: { label: "evaluated-by-the-receiving-infrastructure", identifier: secret },
+        }),
+      ]),
+      quality,
+      replyToState: "available",
+      replyToDomain: null,
+    });
+    const serialized = JSON.stringify(result);
+    expect(serialized.length).toBeLessThan(16_384);
+    expect(serialized).not.toContain(secret);
+  });
+});

@@ -87,7 +87,6 @@ export interface ApiRouteDescriptor {
 }
 
 const WAVE_27_STUB_MODULES = [
-  wave27InboundSignals,
   wave27InboundPosture,
   wave27InboundSetup,
   wave27BimiReporting,
@@ -230,6 +229,7 @@ export interface ApiHandlerDependencies
   readonly channelDeliveries?: ChannelDeliveryLogStore;
   readonly managedRecords?: ManagedRecordService;
   readonly pendingChanges?: PendingChangeService;
+  readonly inboundSignals?: wave27InboundSignals.InboundSignalsRepository;
   readonly tlsPolicyEffectiveness?: TlsPolicyEffectivenessRepository;
   readonly lockdown?: LockdownStateStore;
   readonly lockdownVerifier?: LockdownVerifier;
@@ -316,6 +316,8 @@ async function dispatchApiV1Request(
     dependencies,
   );
   if (inboundCorrespondentsResponse !== null) return inboundCorrespondentsResponse;
+  const inboundSignalsResponse = await wave27InboundSignals.handle(request, dependencies);
+  if (inboundSignalsResponse !== null) return inboundSignalsResponse;
   const rolesResponse = await wave24Roles.handle(request, dependencies);
   if (rolesResponse !== null) return rolesResponse;
   const auditResponse = await wave24Audit.handle(request, dependencies);

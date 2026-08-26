@@ -1,0 +1,163 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  createD1InboundSignalsRepository,
+  handle,
+  type InboundSignalsRepository,
+} from "../../src/api/modules/inbound-signals";
+import type { ApiHandlerDependencies } from "../../src/api/routes";
+import type { InboundSignal } from "../../src/features/inbound/read-model";
+import type { InboundAssessabilityState } from "../../src/features/inbound/verdict-quality";
+
+const accessEnvironment = {
+  ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+  ACCESS_POLICY_AUD: "a".repeat(32),
+};
+
+const signal: InboundSignal = {
+  id: "receipt-1:self-spoof:tenant.invalid",
+  kind: "self-spoof",
+  subjectCorrespondentDomain: "tenant.invalid",
+  evidence: { failingMethods: ["dmarc"], verdictProvenance: "unverified-channel" },
+  observedAt: "2026-08-26T00:00:00.000Z",
+};
+
+const assessability: InboundAssessabilityState = {
+  tenantId: "tenant-a",
+  status: "not-assessable",
+  assessedAt: "2026-08-26T00:00:00.000Z",
+  reason: "gateway-in-path",
+  remediation: "Point the monitored domain's MX at the mailbox provider.",
+};
+
+describe("inbound signals API", () => {
+  it("always includes quality state and makes score/rate exclusion visible", async () => {
+    const repository: InboundSignalsRepository = {
+      listSignals: vi.fn(() => Promise.resolve([signal])),
+      loadAssessability: vi.fn(() => Promise.resolve(assessability)),
+    };
+    const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
+
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      status: "ok",
+      data: {
+        quality: {
+          status: "not-assessable",
+          qualityState: "not-assessable",
+          reason: "gateway-in-path",
+          exclusion: { fromScores: true, fromRates: true, visible: true },
+        },
+        signals: [{ kind: "self-spoof", subjectCorrespondentDomain: "tenant.invalid" }],
+      },
+    });
+    expect(repository.listSignals).toHaveBeenCalledWith("tenant-a", 100);
+  });
+
+  it("uses an explicit unavailable quality state when no state has been recorded", async () => {
+    const repository: InboundSignalsRepository = {
+      list: vi.fn(() => Promise.resolve([])),
+      getAssessability: vi.fn(() => Promise.resolve(null)),
+    };
+    const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        quality: {
+          status: "unavailable",
+          qualityState: "unavailable",
+          assessedAt: null,
+          exclusion: { fromScores: true, fromRates: true },
+        },
+        signals: [],
+      },
+    });
+  });
+
+  it("validates the read-only request before touching the repository", async () => {
+    const repository: InboundSignalsRepository = {
+      listSignals: vi.fn(() => Promise.resolve([])),
+      loadAssessability: vi.fn(() => Promise.resolve(null)),
+    };
+    const context = dependencies(repository);
+    await expect(
+      handle(request("/api/v1/inbound/signals?extra=1"), context),
+    ).resolves.toMatchObject({
+      status: 400,
+    });
+    await expect(
+      handle(request("/api/v1/inbound/signals", "POST"), context),
+    ).resolves.toMatchObject({
+      status: 405,
+    });
+    expect(repository.listSignals).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when root has not wired the repository", async () => {
+    await expect(handle(request("/api/v1/inbound/signals"), dependencies())).resolves.toMatchObject(
+      {
+        status: 500,
+      },
+    );
+  });
+
+  it("does not claim to handle another path", async () => {
+    await expect(
+      handle(request("/api/v1/inbound/signals/extra"), dependencies()),
+    ).resolves.toBeNull();
+  });
+
+  it("keeps the D1 repository tenant-scoped and bounds persisted evidence", async () => {
+    const statements: Array<{ sql: string; params: unknown[] }> = [];
+    const database = {
+      prepare(sql: string) {
+        return {
+          bind(...params: unknown[]) {
+            statements.push({ sql, params });
+            return {
+              all: async () => ({
+                results: [
+                  {
+                    tenant_id: "tenant-a",
+                    signal_id: signal.id,
+                    kind: signal.kind,
+                    subject_correspondent_domain: signal.subjectCorrespondentDomain,
+                    evidence_json: JSON.stringify(signal.evidence),
+                    observed_at: signal.observedAt,
+                  },
+                ],
+              }),
+              first: async () => null,
+              run: async () => ({}),
+            };
+          },
+        };
+      },
+    };
+    const repository = createD1InboundSignalsRepository(database as never);
+    await expect(repository.listSignals?.("tenant-a", 100)).resolves.toEqual([signal]);
+    await repository.saveSignal?.("tenant-a", signal);
+    expect(
+      statements.every(({ sql }) => /tenant_id\s*=\s*\?/iu.test(sql) || /tenant_id/iu.test(sql)),
+    ).toBe(true);
+    expect(JSON.stringify(statements)).not.toContain("body");
+  });
+});
+
+function dependencies(
+  inboundSignals?: InboundSignalsRepository,
+): ApiHandlerDependencies & { readonly inboundSignals?: InboundSignalsRepository } {
+  return {
+    accessEnvironment,
+    accessVerification: { verifyToken: vi.fn(() => Promise.resolve({ sub: "operator" })) },
+    tenantId: "tenant-a",
+    reports: {} as ApiHandlerDependencies["reports"],
+    ...(inboundSignals === undefined ? {} : { inboundSignals }),
+  };
+}
+
+function request(path: string, method = "GET"): Request {
+  return new Request(`https://dashboard.example.invalid${path}`, {
+    method,
+    headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+  });
+}

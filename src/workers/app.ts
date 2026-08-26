@@ -23,6 +23,7 @@ import {
 } from "../api/alert-store";
 import type { DelegationExitRecordInput } from "../api/domains";
 import { apiError } from "../api/http";
+import { createD1InboundSignalsRepository } from "../api/modules/inbound-signals";
 import { isDemoModeEnabled } from "../api/modules/instance";
 import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
 import { createD1RegistrationStore } from "../api/modules/registration";
@@ -395,6 +396,7 @@ export async function handleAppRequest(
       ),
       managedRecords,
       pendingChanges,
+      inboundSignals: createD1InboundSignalsRepository(env.DB),
       hostedBimiRepository: createD1HostedBimiRepository(env.DB as D1Database),
       ...(env.HOSTED_ASSETS === undefined ? {} : { hostedBimiAssets: env.HOSTED_ASSETS }),
       ...(env.PUBLIC_HOSTED_ASSET_ORIGIN === undefined

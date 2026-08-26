@@ -1,0 +1,145 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  assessInboundEvidence,
+  type InboundAssessabilityStore,
+  persistInboundQuality,
+  summariseInboundVerdicts,
+} from "../../../src/features/inbound/verdict-quality";
+
+const directMx = {
+  status: "available" as const,
+  hosts: ["mx.mailbox.invalid"],
+  expectedMailboxDomains: ["mx.mailbox.invalid"],
+};
+
+const directHeaders = {
+  senderDomain: "sender.invalid",
+  authenticationResults: ["mx.mailbox.invalid; dmarc=pass"],
+};
+
+describe("inbound verdict quality", () => {
+  it("keeps a direct mailbox path assessable and exposes score inclusion", () => {
+    const assessment = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: directHeaders,
+    });
+
+    expect(assessment).toMatchObject({
+      status: "assessable",
+      qualityState: "assessable",
+      scoreable: true,
+      exclusion: { fromScores: false, fromRates: false, visible: true, detail: null },
+    });
+    expect(
+      summariseInboundVerdicts(assessment, ["pass", "fail", "none", "not-assessable"]),
+    ).toMatchObject({
+      eligibleCount: 2,
+      excludedCount: 2,
+      passRate: 0.5,
+      score: 50,
+      excludedFromScores: false,
+    });
+  });
+
+  it("detects an unlisted gateway from MX and receiver evidence, but honours an explicit skip-list", () => {
+    const gateway = assessInboundEvidence({
+      mxObservation: {
+        status: "available",
+        hosts: ["edge.gateway.invalid"],
+        expectedMailboxDomains: ["mx.mailbox.invalid"],
+      },
+      headers: { authenticationResults: ["mx.mailbox.invalid; dmarc=pass"] },
+    });
+    expect(gateway).toMatchObject({
+      status: "not-assessable",
+      reason: "gateway-in-path",
+      exclusion: { fromScores: true, fromRates: true, visible: true },
+    });
+    expect(gateway.remediation).toContain("MX");
+
+    const approved = assessInboundEvidence({
+      mxObservation: {
+        status: "available",
+        hosts: ["edge.gateway.invalid"],
+        expectedMailboxDomains: ["mx.mailbox.invalid"],
+        skipListedGatewayDomains: ["edge.gateway.invalid"],
+      },
+      headers: { authenticationResults: ["mx.mailbox.invalid; dmarc=pass"] },
+    });
+    expect(approved.status).toBe("assessable");
+  });
+
+  it.each([
+    ["forwarded-re-evaluation", { forwardedReevaluation: true }],
+    ["wrapper-only-evidence", { wrapperOnly: true }],
+    ["missing-expected-headers", { headers: {} }],
+  ] as const)("returns visible %s state", (reason, overrides) => {
+    const assessment = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: directHeaders,
+      ...overrides,
+    });
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      reason,
+      scoreable: false,
+      exclusion: { fromScores: true, fromRates: true, visible: true },
+    });
+    expect(summariseInboundVerdicts(assessment, ["pass", "fail"])).toMatchObject({
+      eligibleCount: 0,
+      excludedCount: 2,
+      passRate: null,
+      score: null,
+      excludedFromScores: true,
+      excludedFromRates: true,
+    });
+  });
+
+  it("does not infer a pass when MX evidence is unavailable", () => {
+    const assessment = assessInboundEvidence({
+      mxObservation: { status: "unavailable", hosts: [] },
+      headers: directHeaders,
+    });
+    expect(assessment).toMatchObject({
+      status: "unavailable",
+      reason: "mx-observation-unavailable",
+      scoreable: false,
+    });
+  });
+
+  it("persists a tenant state after bounded evaluation", async () => {
+    const save = vi.fn<InboundAssessabilityStore["save"]>(() => Promise.resolve());
+    const store: InboundAssessabilityStore = {
+      load: vi.fn(() => Promise.resolve(null)),
+      save,
+    };
+    const assessment = await persistInboundQuality({
+      tenantId: "tenant-a",
+      store,
+      assessedAt: "2026-08-26T00:00:00.000Z",
+      mxObservation: directMx,
+      headers: directHeaders,
+    });
+    expect(assessment.status).toBe("assessable");
+    expect(save).toHaveBeenCalledWith("tenant-a", assessment, "2026-08-26T00:00:00.000Z");
+  });
+
+  it("bounds hostile MX/header values before retaining evidence", () => {
+    const secret = "should-not-be-retained";
+    const assessment = assessInboundEvidence({
+      mxObservation: {
+        status: "available",
+        hosts: ["gateway.invalid", `${"x".repeat(1_000)}.${secret}`],
+        expectedMailboxDomains: ["mx.mailbox.invalid"],
+      },
+      headers: {
+        authenticationResults: [`mx.mailbox.invalid; dmarc=pass ${secret}`],
+      },
+    });
+    const serialized = JSON.stringify(assessment.evidence);
+    expect(serialized.length).toBeLessThan(16_384);
+    expect(serialized).not.toContain(secret);
+    expect(assessment.status).toBe("not-assessable");
+  });
+});

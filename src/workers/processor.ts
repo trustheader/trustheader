@@ -38,10 +38,20 @@ import {
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
-import { resolveSourceEntityIdentity } from "../features/sources/entities";
+import { createD1InboundSignalStore, detectInboundSignals } from "../features/inbound/signals";
+import {
+  createD1InboundAssessabilityStore,
+  persistInboundQuality,
+} from "../features/inbound/verdict-quality";
 import { createD1IncidentRepository } from "../features/incidents";
+import { resolveSourceEntityIdentity } from "../features/sources/entities";
 import { createD1IngestAddressDirectory } from "../ingest/addressing";
+import {
+  AuthenticationHeaderError,
+  parseAuthenticationEvidence,
+} from "../ingest/inbound/authentication-results";
 import { isInboundCopyMessage, persistInboundCopyMessage } from "../ingest/inbound/queue";
+import type { InboundCopyMessage } from "../ingest/inbound/types";
 import {
   createD1AuditRetentionDatabase,
   maintainAuditRetention,
@@ -709,7 +719,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             continue;
           }
           try {
-            await persistInboundCopyMessage(env.DB, message.body);
+            await persistInboundMessageAnalysis(env.DB, message.body);
             message.ack();
           } catch (error: unknown) {
             if (message.attempts === 6) {
@@ -917,7 +927,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           continue;
         }
         try {
-          await persistInboundCopyMessage(env.DB, message.body);
+          await persistInboundMessageAnalysis(env.DB, message.body);
           message.ack();
         } catch {
           // The queue contains metadata only. Exhausted retries move the same
@@ -1259,6 +1269,53 @@ function sourceNetwork(address: string): string {
     .slice(0, 4)
     .map((group) => Number.parseInt(group, 16).toString(16))
     .join(":")}::/64`;
+}
+
+async function persistInboundMessageAnalysis(
+  database: D1Database,
+  message: InboundCopyMessage,
+): Promise<void> {
+  await persistInboundCopyMessage(database, message);
+  let authentication: ReturnType<typeof parseAuthenticationEvidence> | null = null;
+  try {
+    authentication = parseAuthenticationEvidence(
+      {
+        authenticationResults: message.headers.authenticationResults,
+        receivedSpf: message.headers.receivedSpf,
+        arcAuthenticationResults: message.headers.arcAuthenticationResults,
+        arcSeals: message.headers.arcSeals,
+      },
+      { dialect: "rfc8601" },
+    );
+  } catch (error) {
+    if (!(error instanceof AuthenticationHeaderError)) throw error;
+  }
+
+  // The provider/MX observation is deliberately unavailable until a trusted
+  // setup-derived observation is wired. Persisting that state keeps captured
+  // verdicts visible while excluding them from every score and rate.
+  const quality = await persistInboundQuality({
+    tenantId: message.tenantId,
+    store: createD1InboundAssessabilityStore(database),
+    assessedAt: message.receivedAt,
+    mxObservation: { status: "unavailable", hosts: [] },
+    headers: message.headers,
+    authentication,
+    classification: message.classification,
+    wrapperOnly: message.classification === "journal-wrapper" && authentication === null,
+  });
+  const store = createD1InboundSignalStore(database);
+  const signals = detectInboundSignals({
+    subjectCorrespondentDomain: message.correspondent.senderDomain,
+    receiptId: message.receiptId,
+    observedAt: message.receivedAt,
+    monitoredDomains: [],
+    headers: message.headers,
+    authentication,
+    quality,
+    replyToState: "not-retained",
+  });
+  for (const signal of signals) await store.save(message.tenantId, signal, signal.id);
 }
 
 const processorHandler = createProcessorHandler();
