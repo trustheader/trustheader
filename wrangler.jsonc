@@ -92,9 +92,11 @@
         "INGEST_RECIPIENT_WINDOW_LIMIT": "120",
         "INBOUND_COPY_TENANT_QUOTA_BYTES_PER_DAY": "268435456",
         "INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE": "60",
-        "INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY": "1000"
-        // INBOUND_ANALYSIS_ENABLED, RELAY_ENABLED and PROBE_ENABLED are
-        // intentionally absent until their bounded live-proof windows.
+        "INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY": "1000",
+        // Owner decision 2026-08-26: inbound analysis is enabled for real use.
+        // RELAY_ENABLED and PROBE_ENABLED remain intentionally absent until
+        // their bounded live-proof windows.
+        "INBOUND_ANALYSIS_ENABLED": "true"
       }
     },
     "processor": {
@@ -403,8 +405,10 @@
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
         "MAX_RAW_REPORT_BYTES": "26214400",
-        // INBOUND_ANALYSIS_ENABLED, RELAY_ENABLED and PROBE_ENABLED are
-        // intentionally absent until their bounded live-proof windows.
+        // Owner decision 2026-08-26: inbound analysis is enabled for real use.
+        // RELAY_ENABLED and PROBE_ENABLED remain intentionally absent until
+        // their bounded live-proof windows.
+        "INBOUND_ANALYSIS_ENABLED": "true",
         // Google's JSON API lives at /resolve; /dns-query is RFC 8484
         // wireformat and would not answer these JSON queries. A Worker cannot
         // subrequest a Cloudflare-owned IP (error 1024), so cloudflare-dns.com
