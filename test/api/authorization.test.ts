@@ -18,7 +18,7 @@ describe("API role authorization", () => {
     }
   });
 
-  it("denies an operator on every roles route and allows other product mutations", async () => {
+  it("denies an operator on admin-only roles and relay routes", async () => {
     const operator = identity("operator");
     const rolesRoutes = API_V1_ROUTES.filter(({ path }) => path.startsWith("/api/v1/roles"));
     expect(rolesRoutes.length).toBeGreaterThan(0);
@@ -28,6 +28,13 @@ describe("API role authorization", () => {
         allowed: false,
       });
     }
+    await expect(
+      authorize(
+        operator,
+        { method: "POST", path: "/api/v1/relay" },
+        new Request("https://dashboard.example.invalid/api/v1/relay", { method: "POST" }),
+      ),
+    ).resolves.toMatchObject({ allowed: false });
     await expect(
       authorize(
         operator,

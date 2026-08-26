@@ -1,12 +1,15 @@
+import { createD1ProbeAddressStore } from "../features/probe/repository";
 import {
   isRecipientWithinReportingDomain,
   isValidEnvelopeAddress,
   parseIngestRecipientIdentity,
 } from "../ingest/addressing";
-import { decideSmtpAdmission, type SmtpAdmissionLimiter } from "../ingest/smtp-admission";
-import { handleInboundCopyAtEdge } from "../ingest/inbound/edge";
-import { InboundAdmissionState as InboundAdmissionStateBase } from "../ingest/inbound/admission-state";
 import type { InboundAdmissionPolicy } from "../ingest/inbound/admission";
+import { InboundAdmissionState as InboundAdmissionStateBase } from "../ingest/inbound/admission-state";
+import { handleInboundCopyAtEdge } from "../ingest/inbound/edge";
+import type { InboundCopyMessage } from "../ingest/inbound/types";
+import { handleProbeAtIngest } from "../ingest/probe";
+import { decideSmtpAdmission, type SmtpAdmissionLimiter } from "../ingest/smtp-admission";
 import {
   createIngestTelemetry,
   INGEST_SPANS,
@@ -15,7 +18,6 @@ import {
   type WorkerTracing,
 } from "../observability";
 import { correlationFromR2Key, createLogger, createOperationContext } from "../shared/logging";
-import type { InboundCopyMessage } from "../ingest/inbound/types";
 import type { IngestMessage } from "../shared/types";
 import {
   type ArchiveBucket,
@@ -48,6 +50,7 @@ interface IngestEnvironment extends OtlpExportEnvironment {
   INBOUND_ADMISSION_STATE?: DurableObjectNamespace;
   INGEST_RECIPIENT_WINDOW_LIMIT?: string;
   INBOUND_ANALYSIS_ENABLED?: string;
+  PROBE_ENABLED?: string;
   REPORTING_DOMAIN?: string;
   OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
   OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
@@ -216,6 +219,21 @@ export function createIngestHandler({
           throw new Error("Email runtime did not provide setReject()");
         }
         message.setReject("recipient admission budget exceeded");
+        return;
+      }
+
+      // Probe delivery is intentionally terminal at the email edge. It consumes
+      // only bounded authentication headers and must never reach archive, queue,
+      // report parsing, source intelligence, or analytics.
+      if (
+        await handleProbeAtIngest({
+          message,
+          reportingDomain,
+          enabled: env.PROBE_ENABLED === "true",
+          ...(env.DB === undefined ? {} : { store: createD1ProbeAddressStore(env.DB) }),
+          now,
+        })
+      ) {
         return;
       }
 

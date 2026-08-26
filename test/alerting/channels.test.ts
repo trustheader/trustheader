@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  type AlertChannelTarget,
+  createAlertChannelRelayMailer,
+  createAlertChannelTargetStore,
+  createAlertChannelTestDelivery,
   createAlertChannelDelivery as createBaseAlertChannelDelivery,
   createAlertDigestDelivery as createBaseAlertDigestDelivery,
-  createAlertChannelTestDelivery,
-  createAlertChannelTargetStore,
-  type AlertChannelTarget,
 } from "../../src/alerting/channels";
 import type { AlertDispatchRequest } from "../../src/alerting/engine";
 
@@ -38,6 +39,40 @@ function createAlertDigestDelivery(
 }
 
 describe("alert channel delivery", () => {
+  it("keeps relay sender and destination validation inside the channel boundary", async () => {
+    const send = vi.fn(() => Promise.resolve({ messageId: "relay-message" }));
+    const mailer = createAlertChannelRelayMailer({
+      email: { send },
+      emailFrom: "relay@reports.example.invalid",
+    });
+
+    await expect(
+      mailer.send({
+        from: "relay@reports.example.invalid",
+        to: "operator@example.invalid",
+        subject: "Relay proof",
+        text: "Bounded message",
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      mailer.send({
+        from: "attacker@example.invalid",
+        to: "operator@example.invalid",
+        subject: "Relay proof",
+        text: "Bounded message",
+      }),
+    ).rejects.toThrow("outside the configured sending identity");
+    await expect(
+      mailer.send({
+        from: "relay@reports.example.invalid",
+        to: "not-an-address",
+        subject: "Relay proof",
+        text: "Bounded message",
+      }),
+    ).rejects.toThrow("destination is invalid");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("loads a channel with the tenant bound first and rejects a foreign row", async () => {
     const first = vi.fn(() =>
       Promise.resolve({

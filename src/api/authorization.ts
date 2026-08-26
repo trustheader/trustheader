@@ -17,7 +17,9 @@ export async function authorize(
   if (authorization === null) return denied();
   if (authorization.role === "admin") return allowed();
   if (authorization.role === "viewer") return denied();
-  return route.path.startsWith("/api/v1/roles") ? denied() : allowed();
+  return route.path.startsWith("/api/v1/roles") || route.path === "/api/v1/relay"
+    ? denied()
+    : allowed();
 }
 
 function allowed(): AuthorizationDecision {

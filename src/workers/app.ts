@@ -1,6 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import {
   createAlertChannelDelivery,
+  createAlertChannelRelayMailer,
   createAlertChannelTargetStore,
   createAlertChannelTestDelivery,
   createAlertDigestDelivery,
@@ -27,6 +28,7 @@ import { createD1InboundSignalsRepository } from "../api/modules/inbound-signals
 import { isDemoModeEnabled } from "../api/modules/instance";
 import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
 import { createD1RegistrationStore } from "../api/modules/registration";
+import { handleSubmission as handleRelaySubmission } from "../api/modules/relay";
 import {
   type AuthenticatedApiRateLimiterNamespace,
   enforceAuthenticatedApiRateLimit,
@@ -77,6 +79,8 @@ import {
   type PendingChangeWorkflowParams,
 } from "../features/pending-changes";
 import { runPendingChangeWorkflow } from "../features/pending-changes/workflow";
+import { createD1ProbeAddressStore } from "../features/probe/repository";
+import { createD1RelayCredentialStore } from "../features/relay/repository";
 import { createD1ReportsFeatureRepository } from "../features/reports";
 import { createD1RolloutRepository } from "../features/rollout";
 import { createD1SourceDatabase } from "../features/sources/repository";
@@ -268,6 +272,7 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   AUTHENTICATED_API_RATE_LIMITER?: AuthenticatedApiRateLimiterNamespace;
   PENDING_CHANGES_WORKFLOW?: Workflow;
   PUBLIC_HOSTED_ASSET_ORIGIN?: string;
+  RELAY_ENABLED?: string;
 }
 
 export interface AppScheduledDependencies {
@@ -365,6 +370,23 @@ export async function handleAppRequest(
   const url = new URL(request.url);
 
   if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
+    if (
+      url.pathname === "/api/v1/relay" &&
+      request.method === "POST" &&
+      /^Bearer\s+relay\./iu.test(request.headers.get("authorization") ?? "")
+    ) {
+      if (env.DB === undefined) {
+        return apiError(500, "configuration-error", "Internal configuration error");
+      }
+      const emailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
+      return handleRelaySubmission(request, {
+        relayCredentials: createD1RelayCredentialStore(env.DB as D1Database),
+        ...(env.RELAY_ENABLED === undefined ? {} : { relayEnabled: env.RELAY_ENABLED }),
+        ...(env.EMAIL === undefined || emailFrom === ""
+          ? {}
+          : { relayMailer: createAlertChannelRelayMailer({ email: env.EMAIL, emailFrom }) }),
+      });
+    }
     let identity;
     let accessEnvironment: ResolvedAccessEnvironment;
     try {
@@ -418,6 +440,7 @@ export async function handleAppRequest(
             archive as R2Bucket,
           );
     const reportingDomain = env.REPORTING_DOMAIN?.trim();
+    const relayEmailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
     const audit = createD1AuditStore(env.DB);
     const auditRecorder = createAuditRecorder({ tenantId, audit });
     const managedRecords = createManagedRecordService(
@@ -478,6 +501,18 @@ export async function handleAppRequest(
       managedRecords,
       pendingChanges,
       bimiReporting: createD1BimiReportingRepository(env.DB),
+      relayCredentials: createD1RelayCredentialStore(env.DB as D1Database),
+      ...(env.RELAY_ENABLED === undefined ? {} : { relayEnabled: env.RELAY_ENABLED }),
+      ...(env.EMAIL === undefined || relayEmailFrom === ""
+        ? {}
+        : {
+            relayMailer: createAlertChannelRelayMailer({
+              email: env.EMAIL,
+              emailFrom: relayEmailFrom,
+            }),
+          }),
+      probes: createD1ProbeAddressStore(env.DB as D1Database),
+      ...(reportingDomain === undefined || reportingDomain === "" ? {} : { reportingDomain }),
       inboundSignals: createD1InboundSignalsRepository(env.DB),
       inboundPosture: createD1CorrespondentPostureRepository(env.DB as D1Database),
       inboundChannel: createD1InboundChannelStore(env.DB),

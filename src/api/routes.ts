@@ -86,7 +86,7 @@ export interface ApiRouteDescriptor {
   readonly path: string;
 }
 
-const WAVE_27_STUB_MODULES = [wave27HostedSpf, wave27Relay, wave27Probe] as const;
+const WAVE_27_STUB_MODULES = [wave27HostedSpf] as const;
 
 export const API_V1_ROUTES = [
   ...wave27InboundCorrespondents.routes,
@@ -185,6 +185,8 @@ export interface ApiHandlerDependencies
   extends Omit<ProductSurfaceDependencies, "reportSurfaces">,
     HostedBimiApiDependencies,
     wave27BimiReporting.BimiReportingApiDependencies,
+    wave27Relay.RelayApiDependencies,
+    wave27Probe.ProbeApiDependencies,
     Omit<OverviewHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
     Omit<DomainHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
     Omit<
@@ -327,6 +329,10 @@ async function dispatchApiV1Request(
   if (inboundSetupResponse !== null) return inboundSetupResponse;
   const bimiReportingResponse = await wave27BimiReporting.handle(request, dependencies);
   if (bimiReportingResponse !== null) return bimiReportingResponse;
+  const relayResponse = await wave27Relay.handle(request, dependencies);
+  if (relayResponse !== null) return relayResponse;
+  const probeResponse = await wave27Probe.handle(request, dependencies);
+  if (probeResponse !== null) return probeResponse;
   const rolesResponse = await wave24Roles.handle(request, dependencies);
   if (rolesResponse !== null) return rolesResponse;
   const auditResponse = await wave24Audit.handle(request, dependencies);

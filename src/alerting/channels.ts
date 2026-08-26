@@ -1,10 +1,8 @@
-import { defaultFetch } from "../shared/fetcher";
 import type { AlertChannelKind } from "../api/alerts";
-import type { AlertDispatchRequest } from "./engine";
-import type { AlertAttemptOutcome } from "./repository";
-import type { AlertDeliveryAttempt } from "./repository";
+import { defaultFetch } from "../shared/fetcher";
 import { isApprovedAlertChannelTarget } from "./channels/approval";
-import { createChannelRateLimiter, type ChannelRateLimit } from "./channels/rate-limit";
+import type { ChatChannelCeiling } from "./channels/channel-ceiling";
+import { type ChannelRateLimit, createChannelRateLimiter } from "./channels/rate-limit";
 import { signWebhookPayload, stableJson } from "./channels/signature";
 import { renderSlackAlert, renderSlackDigest, type SlackWebhookPayload } from "./channels/slack";
 import { renderTeamsAlert, renderTeamsDigest, type TeamsWorkflowPayload } from "./channels/teams";
@@ -14,10 +12,11 @@ import {
   type WebhookCustomHeader,
   webhookRequestHeaders,
 } from "./channels/webhook-delivery";
-import { renderAlertDispatchEmail, renderDailyDigestEmail } from "./email-templates";
 import type { EmailLinks } from "./email-templates";
-import type { ChatChannelCeiling } from "./channels/channel-ceiling";
+import { renderAlertDispatchEmail, renderDailyDigestEmail } from "./email-templates";
+import type { AlertDispatchRequest } from "./engine";
 import type { FrozenAlertDigest } from "./maintenance";
+import type { AlertAttemptOutcome, AlertDeliveryAttempt } from "./repository";
 
 export { isValidAlertChannelTarget } from "./channels/target";
 
@@ -206,6 +205,43 @@ export function createAlertChannelTestDelivery(options: {
 }
 
 type EmailBinding = Pick<SendEmail, "send">;
+
+/**
+ * Relay delivery stays inside the alert-channel sending boundary so sender and
+ * destination validation cannot be bypassed before the Email binding applies
+ * its configured destination allowlist.
+ */
+export function createAlertChannelRelayMailer(options: {
+  readonly email: EmailBinding;
+  readonly emailFrom: string;
+}) {
+  const emailFrom = options.emailFrom.trim().toLowerCase();
+  if (!isApprovedAlertChannelTarget("email", emailFrom, new Set())) {
+    throw new Error("Relay sender is not configured safely.");
+  }
+  return {
+    async send(input: {
+      readonly from: string;
+      readonly to: string;
+      readonly subject: string;
+      readonly text: string;
+    }): Promise<void> {
+      if (input.from.trim().toLowerCase() !== emailFrom) {
+        throw new Error("Relay sender is outside the configured sending identity.");
+      }
+      const to = input.to.trim().toLowerCase();
+      if (!isApprovedAlertChannelTarget("email", to, new Set())) {
+        throw new Error("Relay destination is invalid.");
+      }
+      await options.email.send({
+        from: emailFrom,
+        to,
+        subject: input.subject,
+        text: input.text,
+      });
+    },
+  };
+}
 
 const alertEmailLinks = {
   surfaceHref: "/alerts",

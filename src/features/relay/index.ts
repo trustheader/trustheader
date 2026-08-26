@@ -1,0 +1,288 @@
+import { isDnsName, normalizeDomain, parseRecipientEnvelopeAddress } from "../../ingest/addressing";
+
+export const RELAY_MESSAGE_LIMIT_BYTES = 256 * 1024;
+
+export type RelaySendOutcome =
+  | "accepted"
+  | "rejected-authentication"
+  | "rejected-policy"
+  | "rejected-rate-limit"
+  | "rejected-size"
+  | "delivery-failed"
+  | "delivered";
+
+export interface RelayCredential {
+  readonly tenantId: string;
+  readonly credentialId: string;
+  readonly secretHash: string;
+  readonly fromDomain: string;
+  readonly envelopeAllowlist: readonly string[];
+  readonly rateLimitPerMinute: number;
+  readonly state: "active" | "revoked";
+  readonly issuedAt: string;
+  readonly revokedAt: string | null;
+}
+
+export interface RelayCredentialStore {
+  create(credential: RelayCredential, rotatedFromCredentialId?: string): Promise<void>;
+  find(tenantId: string, credentialId: string): Promise<RelayCredential | null>;
+  findByCredentialId(credentialId: string): Promise<RelayCredential | null>;
+  list(tenantId: string): Promise<readonly RelayCredential[]>;
+  revoke(tenantId: string, credentialId: string, at: string): Promise<boolean>;
+  reserveSend(input: RelaySendAttempt): Promise<boolean>;
+  recordSend(input: RelaySendAttempt): Promise<void>;
+  completeSend(
+    tenantId: string,
+    sendId: string,
+    outcome: "delivered" | "delivery-failed",
+    at: string,
+  ): Promise<void>;
+}
+
+export interface RelaySendAttempt {
+  readonly tenantId: string;
+  readonly sendId: string;
+  readonly credentialId: string | null;
+  readonly fromDomain: string;
+  readonly destinationHash: string | null;
+  readonly outcome: RelaySendOutcome;
+  readonly reason: string;
+  readonly createdAt: string;
+  readonly rateWindowStart?: string;
+  readonly rateLimitPerMinute?: number;
+}
+
+export interface RelayMailer {
+  send(input: {
+    readonly from: string;
+    readonly to: string;
+    readonly subject: string;
+    readonly text: string;
+  }): Promise<void>;
+}
+
+export interface IssuedRelayCredential {
+  readonly credential: RelayCredential;
+  /** Capability secret. Return it only from the issuing response; never persist or log it. */
+  readonly presentedCredential: string;
+}
+
+export async function issueRelayCredential(input: {
+  readonly store: RelayCredentialStore;
+  readonly tenantId: string;
+  readonly fromDomain: string;
+  readonly envelopeAllowlist: readonly string[];
+  readonly rateLimitPerMinute: number;
+  readonly now?: () => Date;
+  readonly fillRandom?: (bytes: Uint8Array) => Uint8Array;
+  readonly rotatedFromCredentialId?: string;
+}): Promise<IssuedRelayCredential> {
+  const fromDomain = requiredDomain(input.fromDomain);
+  const envelopeAllowlist = normalizeAllowlist(input.envelopeAllowlist);
+  const rateLimitPerMinute = requiredRate(input.rateLimitPerMinute);
+  const fillRandom = input.fillRandom ?? ((bytes) => crypto.getRandomValues(bytes));
+  const credentialId = hex(fillRandom(new Uint8Array(16)));
+  const secret = hex(fillRandom(new Uint8Array(32)));
+  if (credentialId.length !== 32 || secret.length !== 64)
+    throw new Error("relay credential randomness is invalid");
+  const now = (input.now ?? (() => new Date()))().toISOString();
+  const credential: RelayCredential = Object.freeze({
+    tenantId: requiredTenant(input.tenantId),
+    credentialId,
+    secretHash: await sha256(secret),
+    fromDomain,
+    envelopeAllowlist,
+    rateLimitPerMinute,
+    state: "active",
+    issuedAt: now,
+    revokedAt: null,
+  });
+  await input.store.create(credential, input.rotatedFromCredentialId);
+  return { credential, presentedCredential: `relay.${credentialId}.${secret}` };
+}
+
+export async function rotateRelayCredential(input: {
+  readonly store: RelayCredentialStore;
+  readonly tenantId: string;
+  readonly credentialId: string;
+  readonly now?: () => Date;
+  readonly fillRandom?: (bytes: Uint8Array) => Uint8Array;
+}): Promise<IssuedRelayCredential | null> {
+  const previous = await input.store.find(input.tenantId, input.credentialId);
+  if (previous === null || previous.state !== "active") return null;
+  const issued = await issueRelayCredential({
+    ...input,
+    fromDomain: previous.fromDomain,
+    envelopeAllowlist: previous.envelopeAllowlist,
+    rateLimitPerMinute: previous.rateLimitPerMinute,
+    rotatedFromCredentialId: previous.credentialId,
+  });
+  const revoked = await input.store.revoke(
+    input.tenantId,
+    previous.credentialId,
+    issued.credential.issuedAt,
+  );
+  if (!revoked) throw new Error("relay credential rotation could not revoke its predecessor");
+  return issued;
+}
+
+export async function submitRelayMessage(input: {
+  readonly store: RelayCredentialStore;
+  readonly mailer: RelayMailer;
+  readonly presentedCredential: string | null;
+  readonly from: string;
+  readonly to: string;
+  readonly subject: string;
+  readonly text: string;
+  readonly now?: () => Date;
+}): Promise<{
+  readonly outcome: RelaySendOutcome;
+  readonly sendId: string | null;
+}> {
+  const now = input.now ?? (() => new Date());
+  const parsed = parsePresentedCredential(input.presentedCredential);
+  if (parsed === null) return { outcome: "rejected-authentication", sendId: null };
+  const credential = await input.store.findByCredentialId(parsed.credentialId);
+  if (
+    credential === null ||
+    !(await equalHashes(credential.secretHash, await sha256(parsed.secret)))
+  ) {
+    return { outcome: "rejected-authentication", sendId: null };
+  }
+  const at = now().toISOString();
+  const destinationHash = await sha256(input.to.trim().toLowerCase());
+  const rejected = async (
+    outcome: Extract<RelaySendOutcome, "rejected-policy" | "rejected-rate-limit" | "rejected-size">,
+    reason: string,
+  ) => {
+    await input.store.recordSend({
+      tenantId: credential.tenantId,
+      sendId: crypto.randomUUID(),
+      credentialId: credential.credentialId,
+      fromDomain: credential.fromDomain,
+      destinationHash,
+      outcome,
+      reason,
+      createdAt: at,
+    });
+    return { outcome, sendId: null } as const;
+  };
+  if (credential.state !== "active") return rejected("rejected-policy", "credential-revoked");
+  if (!validSubmission(input, credential))
+    return rejected("rejected-policy", "from-or-envelope-not-allowed");
+  if (encodedSize(input.subject, input.text) > RELAY_MESSAGE_LIMIT_BYTES)
+    return rejected("rejected-size", "message-too-large");
+  const sendId = crypto.randomUUID();
+  const reserved = await input.store.reserveSend({
+    tenantId: credential.tenantId,
+    sendId,
+    credentialId: credential.credentialId,
+    fromDomain: credential.fromDomain,
+    destinationHash,
+    outcome: "accepted",
+    reason: "admitted",
+    createdAt: at,
+    rateWindowStart: new Date(now().getTime() - 60_000).toISOString(),
+    rateLimitPerMinute: credential.rateLimitPerMinute,
+  });
+  if (!reserved) return rejected("rejected-rate-limit", "credential-rate-limit-exhausted");
+  try {
+    await input.mailer.send({
+      from: input.from.trim().toLowerCase(),
+      to: input.to.trim().toLowerCase(),
+      subject: input.subject,
+      text: input.text,
+    });
+    await input.store.completeSend(credential.tenantId, sendId, "delivered", now().toISOString());
+    return { outcome: "delivered", sendId };
+  } catch {
+    await input.store.completeSend(
+      credential.tenantId,
+      sendId,
+      "delivery-failed",
+      now().toISOString(),
+    );
+    return { outcome: "delivery-failed", sendId };
+  }
+}
+
+function validSubmission(
+  input: {
+    readonly from: string;
+    readonly to: string;
+    readonly subject: string;
+    readonly text: string;
+  },
+  credential: RelayCredential,
+): boolean {
+  if (
+    typeof input.subject !== "string" ||
+    typeof input.text !== "string" ||
+    input.subject.length > 998 ||
+    /[\r\n]/u.test(input.subject)
+  )
+    return false;
+  const from = parseRecipientEnvelopeAddress(input.from);
+  const to = parseRecipientEnvelopeAddress(input.to);
+  return (
+    from !== null &&
+    to !== null &&
+    from.domain === credential.fromDomain &&
+    credential.envelopeAllowlist.includes(`${to.localPart}@${to.domain}`)
+  );
+}
+
+function parsePresentedCredential(
+  value: string | null,
+): { readonly credentialId: string; readonly secret: string } | null {
+  const match = /^relay\.([a-f0-9]{32})\.([a-f0-9]{64})$/u.exec(value?.trim() ?? "");
+  return match === null ? null : { credentialId: match[1] ?? "", secret: match[2] ?? "" };
+}
+
+function normalizeAllowlist(values: readonly string[]): readonly string[] {
+  if (!Array.isArray(values) || values.length < 1 || values.length > 16)
+    throw new Error("relay envelope allowlist is invalid");
+  const parsed = values.map((value) => parseRecipientEnvelopeAddress(value));
+  if (parsed.some((value) => value === null))
+    throw new Error("relay envelope allowlist is invalid");
+  const normalized = [...new Set(parsed.map((value) => `${value?.localPart}@${value?.domain}`))];
+  if (normalized.length !== values.length)
+    throw new Error("relay envelope allowlist contains duplicates");
+  return Object.freeze(normalized);
+}
+
+function requiredDomain(value: string): string {
+  const normalized = normalizeDomain(value);
+  if (!isDnsName(normalized)) throw new Error("relay from domain is invalid");
+  return normalized;
+}
+function requiredTenant(value: string): string {
+  const normalized = value.trim();
+  if (normalized === "") throw new Error("relay tenant is invalid");
+  return normalized;
+}
+function requiredRate(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 60)
+    throw new Error("relay rate limit is invalid");
+  return value;
+}
+function encodedSize(...values: readonly string[]): number {
+  return new TextEncoder().encode(values.join("\n")).byteLength;
+}
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function sha256(value: string): Promise<string> {
+  return hex(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
+  );
+}
+async function equalHashes(left: string, right: string): Promise<boolean> {
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
+  if (a.byteLength !== b.byteLength) return false;
+  let difference = 0;
+  for (let index = 0; index < a.byteLength; index += 1)
+    difference |= (a[index] ?? 0) ^ (b[index] ?? 0);
+  return difference === 0;
+}

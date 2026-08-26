@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  issueRelayCredential,
+  RELAY_MESSAGE_LIMIT_BYTES,
+  type RelayCredential,
+  type RelayCredentialStore,
+  type RelaySendAttempt,
+  submitRelayMessage,
+} from "../../../src/features/relay";
+
+const tenantId = "tenant-a";
+const fromDomain = "sender.example.invalid";
+const recipient = "operator@example.invalid";
+
+describe("relay credentials", () => {
+  it("rejects an envelope allowlist bypass before the mail adapter", async () => {
+    const store = memoryStore();
+    const issued = await issue(store);
+    const sent: unknown[] = [];
+    const result = await submitRelayMessage({
+      store,
+      mailer: { send: async (message) => void sent.push(message) },
+      presentedCredential: issued.presentedCredential,
+      from: `relay@${fromDomain}`,
+      to: "attacker@example.invalid",
+      subject: "status",
+      text: "message",
+    });
+
+    expect(result.outcome).toBe("rejected-policy");
+    expect(sent).toEqual([]);
+    expect(store.attempts.at(-1)?.outcome).toBe("rejected-policy");
+  });
+
+  it("rejects oversized messages before the mail adapter", async () => {
+    const store = memoryStore();
+    const issued = await issue(store);
+    const result = await submitRelayMessage({
+      store,
+      mailer: {
+        send: async () => expect.unreachable("oversized mail must not be sent"),
+      },
+      presentedCredential: issued.presentedCredential,
+      from: `relay@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "x".repeat(RELAY_MESSAGE_LIMIT_BYTES),
+    });
+
+    expect(result.outcome).toBe("rejected-size");
+  });
+
+  it("exhausts the credential rate before mail adapter hand-off", async () => {
+    const store = memoryStore();
+    const issued = await issue(store, 1);
+    const sent: string[] = [];
+    const input = () => ({
+      store,
+      mailer: { send: async () => void sent.push("sent") },
+      presentedCredential: issued.presentedCredential,
+      from: `relay@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "message",
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
+    });
+
+    await expect(submitRelayMessage(input())).resolves.toMatchObject({
+      outcome: "delivered",
+    });
+    await expect(submitRelayMessage(input())).resolves.toMatchObject({
+      outcome: "rejected-rate-limit",
+    });
+    expect(sent).toEqual(["sent"]);
+  });
+
+  it("does not reuse a revoked credential", async () => {
+    const store = memoryStore();
+    const issued = await issue(store);
+    await store.revoke(tenantId, issued.credential.credentialId, "2026-01-01T00:00:00.000Z");
+    const result = await submitRelayMessage({
+      store,
+      mailer: {
+        send: async () => expect.unreachable("revoked mail must not be sent"),
+      },
+      presentedCredential: issued.presentedCredential,
+      from: `relay@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "message",
+    });
+
+    expect(result.outcome).toBe("rejected-policy");
+    expect(store.attempts.at(-1)?.reason).toBe("credential-revoked");
+  });
+});
+
+async function issue(store: MemoryStore, rateLimitPerMinute = 5) {
+  return issueRelayCredential({
+    store,
+    tenantId,
+    fromDomain,
+    envelopeAllowlist: [recipient],
+    rateLimitPerMinute,
+    now: () => new Date("2026-01-01T00:00:00.000Z"),
+    fillRandom: (bytes) => bytes.fill(bytes.byteLength === 16 ? 1 : 2),
+  });
+}
+
+class MemoryStore implements RelayCredentialStore {
+  readonly credentials = new Map<string, RelayCredential>();
+  readonly attempts: RelaySendAttempt[] = [];
+  async create(credential: RelayCredential): Promise<void> {
+    this.credentials.set(credential.credentialId, credential);
+  }
+  async find(_tenantId: string, credentialId: string): Promise<RelayCredential | null> {
+    return this.credentials.get(credentialId) ?? null;
+  }
+  async findByCredentialId(credentialId: string): Promise<RelayCredential | null> {
+    return this.credentials.get(credentialId) ?? null;
+  }
+  async list(): Promise<readonly RelayCredential[]> {
+    return [...this.credentials.values()];
+  }
+  async revoke(_tenantId: string, credentialId: string, at: string): Promise<boolean> {
+    const previous = this.credentials.get(credentialId);
+    if (previous === undefined || previous.state !== "active") return false;
+    this.credentials.set(credentialId, {
+      ...previous,
+      state: "revoked",
+      revokedAt: at,
+    });
+    return true;
+  }
+  async reserveSend(input: RelaySendAttempt): Promise<boolean> {
+    const recent = this.attempts.filter(
+      (attempt) =>
+        attempt.credentialId === input.credentialId &&
+        attempt.createdAt >= (input.rateWindowStart ?? "") &&
+        ["accepted", "delivered", "delivery-failed"].includes(attempt.outcome),
+    );
+    if (recent.length >= (input.rateLimitPerMinute ?? 0)) return false;
+    this.attempts.push(input);
+    return true;
+  }
+  async recordSend(input: RelaySendAttempt): Promise<void> {
+    this.attempts.push(input);
+  }
+  async completeSend(
+    _tenantId: string,
+    sendId: string,
+    outcome: "delivered" | "delivery-failed",
+    at: string,
+  ): Promise<void> {
+    const index = this.attempts.findIndex((attempt) => attempt.sendId === sendId);
+    const attempt = this.attempts[index];
+    if (attempt !== undefined) this.attempts[index] = { ...attempt, outcome, createdAt: at };
+  }
+}
+
+function memoryStore(): MemoryStore {
+  return new MemoryStore();
+}
