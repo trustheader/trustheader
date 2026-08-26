@@ -10,6 +10,8 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "alert_digest_member",
   "alert_event_channel",
   "correspondent",
+  "correspondent_assessment_budget",
+  "correspondent_posture",
   "dependency_state",
   "dkim_key_observation",
   "dkim_selector_provenance",
@@ -26,7 +28,9 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "failure_report_purge_tombstone",
   "hosted_bimi_asset",
   "identity_role",
+  "inbound_assessability",
   "inbound_evidence",
+  "inbound_signal",
   "ingest_address",
   "lockdown_state",
   "monitored_domain",
@@ -110,7 +114,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(62);
+      ).toBe(66);
     } finally {
       closeAndProveTeardown(database);
     }
