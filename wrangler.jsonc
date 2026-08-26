@@ -463,6 +463,10 @@
         // Proof RPCs fail closed unless root temporarily narrows this to the
         // fixture name during an authorized live-proof window.
         "DNS_PROOF_ALLOWLIST": "",
+        // Exact-value DNS writes verify the published RRset through two
+        // independent public resolvers before recording a successful ledger.
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://cloudflare-dns.com/dns-query",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid"
       }
