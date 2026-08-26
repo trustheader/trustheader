@@ -14,6 +14,8 @@ const domainSectionLabels = [
   "MTA-STS effectiveness",
   "Hosted BIMI",
   "Managed records and rollback",
+  "Hosted SPF",
+  "Authentication probe",
 ];
 
 test.use({ extraHTTPHeaders: accessHeaders });
