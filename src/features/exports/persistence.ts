@@ -767,7 +767,7 @@ function scheduleFromRow(row: Record<string, unknown>, tenant: string): ExportSc
       dayOfMonth,
     };
   }
-  return validateExportSchedule({
+  const candidate = {
     scheduleId,
     tenantId: tenant,
     scope,
@@ -776,7 +776,39 @@ function scheduleFromRow(row: Record<string, unknown>, tenant: string): ExportSc
     enabled: enabled === 1,
     lastCompletedPeriodEnd,
     emailChannelId,
-  });
+  };
+  try {
+    return validateExportSchedule(candidate);
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      error.message !== "export lastCompletedPeriodEnd is not a cadence boundary" ||
+      lastCompletedPeriodEnd === null ||
+      lastCompletedPeriodEnd.slice(0, 10) <= anchorAt.slice(0, 10) ||
+      lastCompletedPeriodEnd.slice(11, 16) === atUtc
+    ) {
+      throw error;
+    }
+    const recoveredBoundary = new Date(lastCompletedPeriodEnd);
+    const hour = Number(atUtc.slice(0, 2));
+    const minute = Number(atUtc.slice(3, 5));
+    if (
+      !Number.isFinite(recoveredBoundary.getTime()) ||
+      !Number.isInteger(hour) ||
+      !Number.isInteger(minute)
+    ) {
+      throw error;
+    }
+    recoveredBoundary.setUTCHours(hour, minute, 0, 0);
+    try {
+      return validateExportSchedule({
+        ...candidate,
+        lastCompletedPeriodEnd: recoveredBoundary.toISOString(),
+      });
+    } catch {
+      throw error;
+    }
+  }
 }
 
 function invalidScheduleRow(): never {

@@ -62,6 +62,50 @@ describe("scheduled export persistence against the applied schema", () => {
     }
   });
 
+  it("exposes a partially moved completed boundary for an ordinary repair update", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      const repository = createD1ScheduledExportRepository(
+        sqliteDatabase(database),
+        memoryArchive(),
+      );
+      const current: ExportSchedule = {
+        ...schedule("default"),
+        cadence: { unit: "day", interval: 1, atUtc: "03:17" },
+        anchorAt: "2026-08-01T03:17:00.000Z",
+        lastCompletedPeriodEnd: "2026-08-02T03:17:00.000Z",
+      };
+      await repository.createSchedule("default", current);
+      database.exec(`
+        UPDATE export_schedule
+        SET at_utc = '12:00', anchor_at = '2026-08-01T12:00:00.000Z'
+        WHERE tenant_id = 'default' AND schedule_id = 'schedule-1'
+      `);
+
+      const repaired = {
+        ...current,
+        cadence: { unit: "day", interval: 1, atUtc: "12:00" } as const,
+        anchorAt: "2026-08-01T12:00:00.000Z",
+        lastCompletedPeriodEnd: "2026-08-02T12:00:00.000Z",
+      };
+      await expect(repository.listSchedules("default")).resolves.toEqual([repaired]);
+      await expect(repository.getSchedule("default", "schedule-1")).resolves.toEqual(repaired);
+      await expect(repository.replaceSchedule("default", repaired)).resolves.toEqual(repaired);
+      expect(
+        database
+          .prepare(
+            `SELECT last_completed_period_end
+             FROM export_schedule
+             WHERE tenant_id = 'default' AND schedule_id = 'schedule-1'`,
+          )
+          .get(),
+      ).toEqual({ last_completed_period_end: "2026-08-02T12:00:00.000Z" });
+    } finally {
+      database.close();
+    }
+  });
+
   it("isolates tenants, makes duplicate claims idempotent, and retries failures", async () => {
     const database = new DatabaseSync(":memory:");
     const archive = memoryArchive();
