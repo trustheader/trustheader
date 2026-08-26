@@ -163,7 +163,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
    * tenant, or provider configuration; the generated proof namespace is the
    * durable audit marker for the fixture-only operation.
    */
-  async proofScratchWrite(input: ProofScratchWriteInput): Promise<ExactValueDnsResult> {
+  async proofScratchWrite(input: unknown): Promise<ExactValueDnsResult> {
     const operation = createOperationContext();
     return observeDirectOtlp(
       {
@@ -177,7 +177,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
     );
   }
 
-  async proofTeardown(input: ProofTeardownInput): Promise<ExactValueDnsResult> {
+  async proofTeardown(input: unknown): Promise<ExactValueDnsResult> {
     const operation = createOperationContext();
     return observeDirectOtlp(
       {
@@ -209,9 +209,10 @@ export async function applyExactValue(
 export async function proofScratchWrite(
   env: ReportAuthorizationDnsEnvironment,
   props: ReportAuthorizationDnsProps,
-  input: ProofScratchWriteInput,
+  input: unknown,
   runtime: ExactValueDnsRuntime = {},
 ): Promise<ExactValueDnsResult> {
+  if (!isProofScratchWriteInput(input)) return denyProofTarget(env, props);
   if (!validProofValue(input.value)) return denyProofTarget(env, props);
   return applyProofOperation(env, props, input.name, input.type, [input.value.trim()], runtime);
 }
@@ -219,9 +220,10 @@ export async function proofScratchWrite(
 export async function proofTeardown(
   env: ReportAuthorizationDnsEnvironment,
   props: ReportAuthorizationDnsProps,
-  input: ProofTeardownInput,
+  input: unknown,
   runtime: ExactValueDnsRuntime = {},
 ): Promise<ExactValueDnsResult> {
+  if (!isProofTeardownInput(input)) return denyProofTarget(env, props);
   return applyProofOperation(env, props, input.name, input.type, [], runtime);
 }
 
@@ -246,7 +248,16 @@ async function applyProofOperation(
   ) {
     return denyProofTarget(env, props);
   }
+  if (validatedResolverEndpoints(env) === null) return { status: "unavailable" };
   try {
+    const canonicalProposed = canonicalValues(proposed);
+    const active = await activeProofOperation(env.DB, tenantId, name, type);
+    if (active === "ambiguous") return { status: "unavailable" };
+    if (active !== null) {
+      return sameValues(active.proposed, canonicalProposed)
+        ? applyExactValueInternal(env, props, active, runtime, true)
+        : { status: "unavailable" };
+    }
     const [tokenValue, zoneValue] = await Promise.all([
       resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
         secretName: "REPORT_AUTH_DNS_TOKEN",
@@ -264,22 +275,119 @@ async function applyProofOperation(
       runtime.createPublisher?.(token, zoneId) ??
       createExactValueDnsPublisher({ apiToken: token, zoneId });
     const expectedCurrent = canonicalValues(await publisher.read(name, "TXT"));
-    return applyExactValueInternal(
-      env,
-      props,
-      {
-        operationId: proofOperationId(),
-        tenantId,
-        name,
-        type: "TXT",
-        expectedCurrent,
-        proposed: canonicalValues(proposed),
-      },
-      runtime,
-      true,
-    );
+    const candidate = {
+      operationId: proofOperationId(),
+      tenantId,
+      name,
+      type: "TXT",
+      expectedCurrent,
+      proposed: canonicalProposed,
+    } satisfies ExactValueDnsOperation;
+    const reservation = await reserveProofOperation(env.DB, candidate);
+    if (reservation === "ambiguous") return { status: "unavailable" };
+    if (reservation !== "inserted") {
+      return sameValues(reservation.proposed, canonicalProposed)
+        ? applyExactValueInternal(env, props, reservation, runtime, true)
+        : { status: "unavailable" };
+    }
+    return applyExactValueInternal(env, props, candidate, runtime, true, true);
   } catch {
     return { status: "unavailable" };
+  }
+}
+
+async function activeProofOperation(
+  database: D1Database,
+  tenantId: string,
+  name: string,
+  type: string,
+): Promise<ExactValueDnsOperation | "ambiguous" | null> {
+  const rows = (await database
+    .prepare(
+      "SELECT operation_id, canonical_fingerprint, expected_current_json, proposed_json FROM dns_operation WHERE tenant_id = ? AND name = ? AND record_type = ? AND state IN ('reserved', 'published') AND operation_id LIKE 'proof:%' ORDER BY first_attempt_at ASC LIMIT 2",
+    )
+    .bind(tenantId, name, type)
+    .all()) as { readonly results: readonly unknown[] };
+  if (rows.results.length === 0) return null;
+  if (rows.results.length !== 1) return "ambiguous";
+  const row = rows.results[0];
+  if (typeof row !== "object" || row === null || Array.isArray(row)) return "ambiguous";
+  const values = row as Record<string, unknown>;
+  const operationId = values.operation_id;
+  const fingerprint = values.canonical_fingerprint;
+  const expectedCurrent = parseDnsValues(values.expected_current_json);
+  const savedProposed = parseDnsValues(values.proposed_json);
+  if (
+    typeof operationId !== "string" ||
+    typeof fingerprint !== "string" ||
+    expectedCurrent === null ||
+    savedProposed === null
+  )
+    return "ambiguous";
+  const operation = {
+    operationId,
+    tenantId,
+    name,
+    type,
+    expectedCurrent,
+    proposed: savedProposed,
+  } satisfies ExactValueDnsOperation;
+  return (await fingerprintFor(operation)) === fingerprint ? operation : "ambiguous";
+}
+
+/**
+ * Atomically reserves an otherwise-unclaimed proof target. The existing
+ * fingerprint unique index is proposal-scoped, so it cannot prevent two
+ * different proof proposals racing for the same DNS name.
+ */
+async function reserveProofOperation(
+  database: D1Database,
+  input: ExactValueDnsOperation,
+): Promise<"inserted" | ExactValueDnsOperation | "ambiguous"> {
+  const fingerprint = await fingerprintFor(input);
+  const inserted = await database
+    .prepare(
+      `INSERT INTO dns_operation (
+        operation_id, tenant_id, canonical_fingerprint, name, record_type,
+        expected_current_json, proposed_json, first_attempt_at, state, attempts
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1
+       WHERE NOT EXISTS (
+         SELECT 1 FROM dns_operation
+          WHERE tenant_id = ? AND name = ? AND record_type = ?
+            AND state IN ('reserved', 'published') AND operation_id LIKE 'proof:%'
+       )`,
+    )
+    .bind(
+      input.operationId,
+      input.tenantId,
+      fingerprint,
+      input.name,
+      input.type,
+      JSON.stringify(input.expectedCurrent),
+      JSON.stringify(input.proposed),
+      new Date().toISOString(),
+      input.tenantId,
+      input.name,
+      input.type,
+    )
+    .run();
+  if (inserted.meta.changes === 1) return "inserted";
+  const active = await activeProofOperation(database, input.tenantId, input.name, input.type);
+  return active ?? "ambiguous";
+}
+
+function parseDnsValues(value: unknown): readonly string[] | null {
+  if (typeof value !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) &&
+      parsed.length <= 16 &&
+      parsed.every((entry) => typeof entry === "string" && entry.length > 0 && entry.length <= 4096)
+      ? canonicalValues(parsed)
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -298,6 +406,7 @@ async function applyExactValueInternal(
   input: ExactValueDnsOperation,
   runtime: ExactValueDnsRuntime,
   proofOperation: boolean,
+  reservationAlreadyHeld = false,
 ): Promise<ExactValueDnsResult> {
   const tenantId = props.tenantId?.trim() ?? "";
   const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
@@ -326,7 +435,9 @@ async function applyExactValueInternal(
     proposed: canonicalValues(input.proposed),
   };
   const fingerprint = await fingerprintFor(normalized);
-  const saved = await reserve(env.DB, normalized, fingerprint);
+  const saved = reservationAlreadyHeld
+    ? { state: "reserved" as const }
+    : await reserve(env.DB, normalized, fingerprint);
   if (saved === "conflict") {
     await appendDenial(env.DB, tenantId, input.operationId, "conflicting-operation-reuse");
     return { status: "conflict" };
@@ -345,12 +456,7 @@ async function applyExactValueInternal(
     ]);
     const token = tokenValue?.trim() ?? "";
     const zoneId = zoneValue?.trim() ?? "";
-    if (
-      token === "" ||
-      zoneId === "" ||
-      env.DNS_RESOLVER_PRIMARY === undefined ||
-      env.DNS_RESOLVER_SECONDARY === undefined
-    )
+    if (token === "" || zoneId === "" || validatedResolverEndpoints(env) === null)
       return { status: "unavailable" };
     if (saved.state === "reserved") {
       const publisher =
@@ -375,6 +481,31 @@ async function applyExactValueInternal(
     return { status: "verified" };
   } catch {
     return { status: "unavailable" };
+  }
+}
+function resolverEndpoints(
+  env: ReportAuthorizationDnsEnvironment,
+): { readonly primaryEndpoint: string; readonly secondaryEndpoint: string } | null {
+  const primaryEndpoint = env.DNS_RESOLVER_PRIMARY?.trim() ?? "";
+  const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY?.trim() ?? "";
+  return primaryEndpoint === "" || secondaryEndpoint === ""
+    ? null
+    : { primaryEndpoint, secondaryEndpoint };
+}
+
+function validatedResolverEndpoints(
+  env: ReportAuthorizationDnsEnvironment,
+): { readonly primaryEndpoint: string; readonly secondaryEndpoint: string } | null {
+  const endpoints = resolverEndpoints(env);
+  if (endpoints === null) return null;
+  try {
+    createResolver({
+      ...endpoints,
+      allowInsecureLoopback: env.ALLOW_INSECURE_LOCAL_RESOLVER === "true",
+    });
+    return endpoints;
+  } catch {
+    return null;
   }
 }
 
@@ -403,6 +534,20 @@ function validProofOperationId(value: string): boolean {
 }
 function validProofValue(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 4096;
+}
+function isProofScratchWriteInput(value: unknown): value is ProofScratchWriteInput {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.type === "string" &&
+    typeof value.value === "string"
+  );
+}
+function isProofTeardownInput(value: unknown): value is ProofTeardownInput {
+  return isRecord(value) && typeof value.name === "string" && typeof value.type === "string";
+}
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function proofTargetAllowed(rawAllowlist: string | undefined, name: string): boolean {
   if (typeof rawAllowlist !== "string" || rawAllowlist.trim() === "") return false;
@@ -576,12 +721,11 @@ async function readBack(
     if (env.DB !== undefined) await appendDenial(env.DB, tenantId, null, "read-back-zone-denied");
     return { status: "denied" };
   }
-  if (env.DNS_RESOLVER_PRIMARY === undefined || env.DNS_RESOLVER_SECONDARY === undefined)
-    return { status: "unavailable" };
+  const endpoints = validatedResolverEndpoints(env);
+  if (endpoints === null) return { status: "unavailable" };
   try {
     const resolver = createResolver({
-      primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
-      secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+      ...endpoints,
       allowInsecureLoopback: env.ALLOW_INSECURE_LOCAL_RESOLVER === "true",
     });
     const answer = await resolver.query(name, "TXT", { resolver: "primary" });

@@ -227,6 +227,214 @@ describe("report-authorization exact-value state machine", () => {
     });
     sqlite.close();
   });
+
+  it("refuses a teardown proposal while a different proof proposal remains active", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current = ["old"];
+    const createPublisher = vi.fn(() => ({
+      read: vi.fn(async () => current),
+      replace: vi.fn(async (_name, _type, _expected, proposed) => {
+        current = [...proposed];
+        return "applied" as const;
+      }),
+    }));
+    const runtime = {
+      createPublisher,
+      readBack: vi.fn(async () => ({ status: "unavailable" as const })),
+    };
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+
+    await expect(
+      proofScratchWrite(
+        env as never,
+        { tenantId },
+        { name: operation.name, type: "TXT", value: "scratch" },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "unavailable" });
+    await expect(
+      proofTeardown(env as never, { tenantId }, { name: operation.name, type: "TXT" }, runtime),
+    ).resolves.toEqual({ status: "unavailable" });
+    // The scratch write constructs one publisher for its current-value preflight
+    // and one for the reserved mutation. Teardown must not construct another.
+    expect(createPublisher).toHaveBeenCalledTimes(2);
+    expect(
+      sqlite
+        .prepare("SELECT COUNT(*) AS count FROM dns_operation WHERE operation_id LIKE 'proof:%'")
+        .get(),
+    ).toMatchObject({ count: 1 });
+    sqlite.close();
+  });
+
+  it("fails proof preflight without resolver configuration before provider read or reservation", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const createPublisher = vi.fn(() => {
+      throw new Error("provider must remain unreachable");
+    });
+    const {
+      DNS_RESOLVER_PRIMARY: _primary,
+      DNS_RESOLVER_SECONDARY: _secondary,
+      ...env
+    } = {
+      ...environment(database),
+      DNS_PROOF_ALLOWLIST: operation.name,
+    };
+
+    await expect(
+      proofScratchWrite(
+        env as never,
+        { tenantId },
+        { name: operation.name, type: "TXT", value: "scratch" },
+        { createPublisher },
+      ),
+    ).resolves.toEqual({ status: "unavailable" });
+    expect(createPublisher).not.toHaveBeenCalled();
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation").get()).toMatchObject({
+      count: 0,
+    });
+    sqlite.close();
+  });
+
+  it("fails an invalid resolver endpoint before provider read or reservation", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const createPublisher = vi.fn(() => {
+      throw new Error("provider must remain unreachable");
+    });
+    const env = {
+      ...environment(database),
+      DNS_PROOF_ALLOWLIST: operation.name,
+      DNS_RESOLVER_PRIMARY: "not-a-valid-url",
+    };
+
+    await expect(
+      proofScratchWrite(
+        env as never,
+        { tenantId },
+        { name: operation.name, type: "TXT", value: "scratch" },
+        { createPublisher },
+      ),
+    ).resolves.toEqual({ status: "unavailable" });
+    expect(createPublisher).not.toHaveBeenCalled();
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation").get()).toMatchObject({
+      count: 0,
+    });
+    sqlite.close();
+  });
+
+  it("audits malformed proof RPC input without throwing", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+
+    await expect(proofScratchWrite(env as never, { tenantId }, null)).resolves.toEqual({
+      status: "denied",
+    });
+    await expect(proofTeardown(env as never, { tenantId }, null)).resolves.toEqual({
+      status: "denied",
+    });
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_denial").get(),
+    ).toMatchObject({ count: 2 });
+    sqlite.close();
+  });
+
+  it("recovers the existing reserved proof operation instead of creating a second proof marker", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite, { failPublishedOnce: true });
+    let current = ["old"];
+    const read = vi.fn(async () => current);
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (same(current, proposed)) return "already-applied";
+        if (!same(current, expected)) return "stale-current";
+        current = [...proposed];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read, replace })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+    const input = { name: operation.name, type: "TXT", value: "scratch" } as const;
+
+    await expect(proofScratchWrite(env as never, { tenantId }, input, runtime)).resolves.toEqual({
+      status: "unavailable",
+    });
+    expect(state(sqlite)).toMatchObject({ state: "reserved", attempts: 1 });
+
+    await expect(proofScratchWrite(env as never, { tenantId }, input, runtime)).resolves.toEqual({
+      status: "verified",
+    });
+    expect(
+      sqlite
+        .prepare("SELECT COUNT(*) AS count FROM dns_operation WHERE operation_id LIKE 'proof:%'")
+        .get(),
+    ).toMatchObject({
+      count: 1,
+    });
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_ledger").get(),
+    ).toMatchObject({
+      count: 1,
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    sqlite.close();
+  });
+
+  it("resumes an existing published proof operation through read-back with one ledger row", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current = ["old"];
+    let readBackAttempt = 0;
+    const read = vi.fn(async () => current);
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (same(current, proposed)) return "already-applied";
+        if (!same(current, expected)) return "stale-current";
+        current = [...proposed];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read, replace })),
+      readBack: vi.fn(async () => {
+        readBackAttempt += 1;
+        return readBackAttempt === 1
+          ? { status: "unavailable" as const }
+          : { status: "verified" as const, values: current };
+      }),
+    };
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+    const input = { name: operation.name, type: "TXT", value: "scratch" } as const;
+
+    await expect(proofScratchWrite(env as never, { tenantId }, input, runtime)).resolves.toEqual({
+      status: "unavailable",
+    });
+    expect(state(sqlite)).toMatchObject({ state: "published", attempts: 1 });
+
+    await expect(proofScratchWrite(env as never, { tenantId }, input, runtime)).resolves.toEqual({
+      status: "verified",
+    });
+    expect(
+      sqlite
+        .prepare("SELECT COUNT(*) AS count FROM dns_operation WHERE operation_id LIKE 'proof:%'")
+        .get(),
+    ).toMatchObject({
+      count: 1,
+    });
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_ledger").get(),
+    ).toMatchObject({
+      count: 1,
+    });
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    sqlite.close();
+  });
 });
 
 function schema(): DatabaseSync {
