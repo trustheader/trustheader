@@ -69,6 +69,7 @@ import {
 } from "../features/exports/persistence";
 import { hostedBimiDnsRecord, publicHostedBimiPath } from "../features/hosted-bimi";
 import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
+import { createD1HostedSpfService } from "../features/hosted-spf/service";
 import { createD1InboundChannelStore } from "../features/inbound/channel";
 import { createD1CorrespondentPostureRepository } from "../features/inbound/posture";
 import { createD1IncidentRepository, createRdapAbuseContactLookup } from "../features/incidents";
@@ -440,6 +441,17 @@ export async function handleAppRequest(
             archive as R2Bucket,
           );
     const reportingDomain = env.REPORTING_DOMAIN?.trim();
+    const hostedSpf =
+      reportingDomain === undefined ||
+      reportingDomain === "" ||
+      env.REPORT_AUTH_DNS === undefined ||
+      typeof env.REPORT_AUTH_DNS.applyExactValue !== "function"
+        ? undefined
+        : createD1HostedSpfService({
+            database: env.DB as D1Database,
+            reportingDomain,
+            publisher: env.REPORT_AUTH_DNS as ExactValueDnsRpc,
+          });
     const relayEmailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
     const audit = createD1AuditStore(env.DB);
     const auditRecorder = createAuditRecorder({ tenantId, audit });
@@ -501,6 +513,7 @@ export async function handleAppRequest(
       managedRecords,
       pendingChanges,
       bimiReporting: createD1BimiReportingRepository(env.DB),
+      ...(hostedSpf === undefined ? {} : { hostedSpf }),
       relayCredentials: createD1RelayCredentialStore(env.DB as D1Database),
       ...(env.RELAY_ENABLED === undefined ? {} : { relayEnabled: env.RELAY_ENABLED }),
       ...(env.EMAIL === undefined || relayEmailFrom === ""

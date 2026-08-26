@@ -25,6 +25,7 @@ describe("managed-records API", () => {
       request("/record-key/restore?policyDomain=example.invalid", "POST", {
         confirm: true,
         expectedCurrentValues: ["bad"],
+        operationId: "01K3C000000000000000000001",
       }),
       context,
     );
@@ -43,6 +44,7 @@ describe("managed-records API", () => {
         recordKey: "record-key",
         expectedCurrentValues: ["bad"],
         actor: "operator@example.invalid",
+        operationId: "01K3C000000000000000000001",
       }),
     );
   });

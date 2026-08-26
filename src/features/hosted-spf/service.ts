@@ -1,0 +1,445 @@
+import {
+  type HostedSpfGraphNode,
+  HostedSpfValidationError,
+  packHostedSpfCidrs,
+  proposeHostedSpfTail,
+  proveHostedSpfGraph,
+} from ".";
+
+const OPERATION_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
+const EXIT_GRACE_MS = 30 * 24 * 60 * 60 * 1_000;
+
+export interface HostedSpfExactValueRpc {
+  applyExactValue(input: {
+    readonly operationId: string;
+    readonly tenantId: string;
+    readonly name: string;
+    readonly type: "TXT";
+    readonly expectedCurrent: readonly string[];
+    readonly proposed: readonly string[];
+  }): Promise<{
+    readonly status:
+      | "verified"
+      | "already-verified"
+      | "denied"
+      | "conflict"
+      | "stale-current"
+      | "unavailable";
+  }>;
+}
+
+export interface HostedSpfView {
+  readonly policyDomain: string;
+  readonly targetName: string;
+  readonly status: "pending" | "active" | "failed" | "stale" | "rollback";
+  readonly failureCode: string | null;
+  readonly activeRevisionId: string | null;
+  readonly txtValue: string | null;
+  readonly parentSpfAfter: string | null;
+  readonly lastVerifiedAt: string | null;
+}
+
+export interface HostedSpfService {
+  load(tenantId: string, policyDomain: string): Promise<HostedSpfView | null>;
+  publish(input: {
+    readonly tenantId: string;
+    readonly policyDomain: string;
+    readonly operationId: string;
+    readonly sourceCidrs: readonly string[];
+    readonly parentSpfRecords: readonly string[];
+    readonly graphNodes: readonly HostedSpfGraphNode[];
+    readonly actor: string;
+  }): Promise<HostedSpfView>;
+  stageExit(
+    tenantId: string,
+    policyDomain: string,
+    actor: string,
+    now?: Date,
+  ): Promise<{ readonly portableRecord: string; readonly cleanupAfter: string }>;
+}
+
+export class HostedSpfPublicationError extends Error {
+  constructor(readonly code: string) {
+    super(`Hosted SPF publication failed: ${code}`);
+  }
+}
+
+export function createD1HostedSpfService(options: {
+  readonly database: D1Database;
+  readonly reportingDomain: string;
+  readonly publisher: HostedSpfExactValueRpc;
+}): HostedSpfService {
+  const reportingDomain = requiredDomain(options.reportingDomain);
+  return {
+    async load(tenantId, policyDomain) {
+      const row = await loadView(
+        options.database,
+        requiredTenant(tenantId),
+        requiredDomain(policyDomain),
+      );
+      return row === null ? null : viewFromRow(row, policyDomain);
+    },
+    async publish(input) {
+      const tenantId = requiredTenant(input.tenantId);
+      const policyDomain = requiredDomain(input.policyDomain);
+      const operationId = requiredOperationId(input.operationId);
+      const actor = requiredActor(input.actor);
+      const targetName = await targetNameFor(tenantId, policyDomain, reportingDomain);
+      const packed = packHostedSpfCidrs(input.sourceCidrs);
+      const proposal = proposeHostedSpfTail(input.parentSpfRecords, targetName);
+      const proof = await proveHostedSpfGraph({ root: policyDomain, nodes: input.graphNodes });
+      const txtSha256 = await sha256(packed.txtValue);
+      const now = new Date().toISOString();
+      const monitored = await options.database
+        .prepare(
+          "SELECT 1 AS present FROM monitored_domain WHERE tenant_id = ? AND domain = ? AND is_active = 1",
+        )
+        .bind(tenantId, policyDomain)
+        .first<{ present: number }>();
+      if (monitored?.present !== 1)
+        throw new HostedSpfValidationError("Hosted SPF domain is not active");
+      const persistedTarget = await options.database
+        .prepare(
+          "SELECT target_id FROM hosted_spf_target WHERE tenant_id = ? AND policy_domain = ?",
+        )
+        .bind(tenantId, policyDomain)
+        .first<{ target_id: string }>();
+      if (persistedTarget !== null && persistedTarget.target_id !== targetName) {
+        throw new HostedSpfPublicationError("target-boundary");
+      }
+
+      const existing = await options.database
+        .prepare(
+          `SELECT target_id, txt_sha256, parent_spf_before, parent_spf_after, graph_proof_sha256
+             FROM hosted_spf_revision WHERE tenant_id = ? AND revision_id = ?`,
+        )
+        .bind(tenantId, operationId)
+        .first<ExistingRevisionRow>();
+      if (existing === null) {
+        const active = await activeRevision(options.database, tenantId, policyDomain);
+        await options.database.batch([
+          options.database
+            .prepare(
+              `INSERT INTO hosted_spf_target
+                 (tenant_id, target_id, policy_domain, desired_revision_id, active_revision_id,
+                  status, created_at, updated_at, last_verified_at, stale_at, failure_code)
+               VALUES (?, ?, ?, ?, NULL, 'pending', ?, ?, NULL, NULL, NULL)
+               ON CONFLICT (tenant_id, policy_domain) DO UPDATE SET
+                 desired_revision_id = excluded.desired_revision_id,
+                 status = 'pending', updated_at = excluded.updated_at,
+                 stale_at = NULL, failure_code = NULL`,
+            )
+            .bind(tenantId, targetName, policyDomain, operationId, now, now),
+          options.database
+            .prepare(
+              `INSERT INTO hosted_spf_revision
+                 (tenant_id, revision_id, target_id, source_cidrs_json, txt_value, txt_sha256, ttl,
+                  parent_spf_before, parent_spf_after, graph_proof_sha256,
+                  graph_lookup_count_before, graph_lookup_count_after, graph_void_lookup_count,
+                  previous_active_revision_id, requested_at, requested_by)
+               VALUES (?, ?, ?, ?, ?, ?, 300, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(
+              tenantId,
+              operationId,
+              targetName,
+              JSON.stringify(packed.sourceCidrs),
+              packed.txtValue,
+              txtSha256,
+              proposal.before,
+              proposal.after,
+              proof.graphProofSha256,
+              proof.lookupCountBefore,
+              proof.lookupCountAfter,
+              proof.voidLookupCount,
+              active?.revision_id ?? null,
+              now,
+              actor,
+            ),
+          changeStatement(options.database, {
+            tenantId,
+            targetName,
+            revisionId: operationId,
+            action: "request",
+            outcome: "accepted",
+            actor,
+            at: now,
+            failureCode: null,
+          }),
+        ]);
+      } else if (
+        existing.target_id !== targetName ||
+        existing.txt_sha256 !== txtSha256 ||
+        existing.parent_spf_before !== proposal.before ||
+        existing.parent_spf_after !== proposal.after ||
+        existing.graph_proof_sha256 !== proof.graphProofSha256
+      ) {
+        throw new HostedSpfPublicationError("conflicting-operation-reuse");
+      }
+
+      const active = await activeRevision(options.database, tenantId, policyDomain);
+      const result = await options.publisher.applyExactValue({
+        operationId,
+        tenantId,
+        name: targetName,
+        type: "TXT",
+        expectedCurrent: active?.txt_value === undefined ? [] : [active.txt_value],
+        proposed: [packed.txtValue],
+      });
+      const completedAt = new Date().toISOString();
+      if (result.status !== "verified" && result.status !== "already-verified") {
+        await options.database.batch([
+          options.database
+            .prepare(
+              `UPDATE hosted_spf_target SET status = 'failed', failure_code = ?, updated_at = ?
+               WHERE tenant_id = ? AND target_id = ? AND desired_revision_id = ?`,
+            )
+            .bind(result.status, completedAt, tenantId, targetName, operationId),
+          options.database
+            .prepare(
+              `UPDATE hosted_spf_revision SET failure_code = ?, failure_detail = ?
+               WHERE tenant_id = ? AND revision_id = ?`,
+            )
+            .bind(result.status, "Exact-value publication did not verify.", tenantId, operationId),
+          changeStatement(options.database, {
+            tenantId,
+            targetName,
+            revisionId: operationId,
+            action: "publish",
+            outcome: "failed",
+            actor,
+            at: completedAt,
+            failureCode: result.status,
+          }),
+        ]);
+        throw new HostedSpfPublicationError(result.status);
+      }
+      await options.database.batch([
+        options.database
+          .prepare(
+            `UPDATE hosted_spf_revision SET activated_at = ?, authoritative_verified_at = ?,
+               recursive_verified_at = ?, provider_version = 'exact-value-rpc',
+               failure_code = NULL, failure_detail = NULL
+             WHERE tenant_id = ? AND revision_id = ?`,
+          )
+          .bind(completedAt, completedAt, completedAt, tenantId, operationId),
+        options.database
+          .prepare(
+            `UPDATE hosted_spf_target SET active_revision_id = ?, status = 'active',
+               failure_code = NULL, last_verified_at = ?, updated_at = ?
+             WHERE tenant_id = ? AND target_id = ? AND desired_revision_id = ?`,
+          )
+          .bind(operationId, completedAt, completedAt, tenantId, targetName, operationId),
+        changeStatement(options.database, {
+          tenantId,
+          targetName,
+          revisionId: operationId,
+          action: "activate",
+          outcome: "succeeded",
+          actor,
+          at: completedAt,
+          failureCode: null,
+        }),
+      ]);
+      const view = await loadView(options.database, tenantId, policyDomain);
+      if (view === null) throw new HostedSpfPublicationError("state-unavailable");
+      return viewFromRow(view, policyDomain);
+    },
+    async stageExit(tenantIdValue, policyDomainValue, actorValue, now = new Date()) {
+      const tenantId = requiredTenant(tenantIdValue);
+      const policyDomain = requiredDomain(policyDomainValue);
+      const actor = requiredActor(actorValue);
+      const active = await activeRevision(options.database, tenantId, policyDomain);
+      if (active === null) throw new HostedSpfValidationError("Hosted SPF has no active record");
+      const stagedAt = now.toISOString();
+      const cleanupAfter = new Date(now.getTime() + EXIT_GRACE_MS).toISOString();
+      await options.database.batch([
+        options.database
+          .prepare(
+            `INSERT INTO hosted_spf_change
+               (tenant_id, target_id, revision_id, action, outcome, actor, occurred_at)
+             SELECT ?, ?, ?, 'freeze', 'accepted', ?, ?
+             WHERE NOT EXISTS (
+               SELECT 1 FROM hosted_spf_portability_bundle
+               WHERE tenant_id = ? AND target_id = ?
+             )`,
+          )
+          .bind(
+            tenantId,
+            active.target_id,
+            active.revision_id,
+            actor,
+            stagedAt,
+            tenantId,
+            active.target_id,
+          ),
+        options.database
+          .prepare(
+            `INSERT INTO hosted_spf_portability_bundle
+               (tenant_id, target_id, portable_record, staged_at, cleanup_after)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (tenant_id, target_id) DO NOTHING`,
+          )
+          .bind(tenantId, active.target_id, active.txt_value, stagedAt, cleanupAfter),
+      ]);
+      const row = await options.database
+        .prepare(
+          `SELECT portable_record, cleanup_after FROM hosted_spf_portability_bundle
+           WHERE tenant_id = ? AND target_id = ?`,
+        )
+        .bind(tenantId, active.target_id)
+        .first<{ portable_record: string; cleanup_after: string }>();
+      if (row === null) throw new HostedSpfPublicationError("exit-state-unavailable");
+      return { portableRecord: row.portable_record, cleanupAfter: row.cleanup_after };
+    },
+  };
+}
+
+interface HostedSpfViewRow {
+  readonly policy_domain: string;
+  readonly target_id: string;
+  readonly status: HostedSpfView["status"];
+  readonly failure_code: string | null;
+  readonly active_revision_id: string | null;
+  readonly txt_value: string | null;
+  readonly parent_spf_after: string | null;
+  readonly last_verified_at: string | null;
+}
+
+interface ExistingRevisionRow {
+  readonly target_id: string;
+  readonly txt_sha256: string;
+  readonly parent_spf_before: string;
+  readonly parent_spf_after: string;
+  readonly graph_proof_sha256: string;
+}
+
+interface ActiveRevisionRow {
+  readonly target_id: string;
+  readonly revision_id: string;
+  readonly txt_value: string;
+}
+
+function loadView(database: D1Database, tenantId: string, policyDomain: string) {
+  return database
+    .prepare(
+      `SELECT target.policy_domain, target.target_id, target.status, target.failure_code,
+              target.active_revision_id, revision.txt_value, revision.parent_spf_after,
+              target.last_verified_at
+       FROM hosted_spf_target AS target
+       LEFT JOIN hosted_spf_revision AS revision
+         ON revision.tenant_id = target.tenant_id
+        AND revision.revision_id = target.active_revision_id
+       WHERE target.tenant_id = ? AND target.policy_domain = ?`,
+    )
+    .bind(tenantId, policyDomain)
+    .first<HostedSpfViewRow>();
+}
+
+function activeRevision(database: D1Database, tenantId: string, policyDomain: string) {
+  return database
+    .prepare(
+      `SELECT target.target_id, revision.revision_id, revision.txt_value
+       FROM hosted_spf_target AS target
+       INNER JOIN hosted_spf_revision AS revision
+         ON revision.tenant_id = target.tenant_id
+        AND revision.revision_id = target.active_revision_id
+       WHERE target.tenant_id = ? AND target.policy_domain = ?`,
+    )
+    .bind(tenantId, policyDomain)
+    .first<ActiveRevisionRow>();
+}
+
+function viewFromRow(row: HostedSpfViewRow, expectedDomain: string): HostedSpfView {
+  if (row.policy_domain !== requiredDomain(expectedDomain)) {
+    throw new HostedSpfPublicationError("domain-boundary");
+  }
+  return {
+    policyDomain: row.policy_domain,
+    targetName: row.target_id,
+    status: row.status,
+    failureCode: row.failure_code,
+    activeRevisionId: row.active_revision_id,
+    txtValue: row.txt_value,
+    parentSpfAfter: row.parent_spf_after,
+    lastVerifiedAt: row.last_verified_at,
+  };
+}
+
+function changeStatement(
+  database: D1Database,
+  input: {
+    readonly tenantId: string;
+    readonly targetName: string;
+    readonly revisionId: string;
+    readonly action: "request" | "publish" | "activate";
+    readonly outcome: "accepted" | "failed" | "succeeded";
+    readonly actor: string;
+    readonly at: string;
+    readonly failureCode: string | null;
+  },
+) {
+  return database
+    .prepare(
+      `INSERT INTO hosted_spf_change
+         (tenant_id, target_id, revision_id, action, outcome, actor, occurred_at, failure_code)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      input.tenantId,
+      input.targetName,
+      input.revisionId,
+      input.action,
+      input.outcome,
+      input.actor,
+      input.at,
+      input.failureCode,
+    );
+}
+
+async function targetNameFor(
+  tenantId: string,
+  policyDomain: string,
+  reportingDomain: string,
+): Promise<string> {
+  const digest = await sha256(`${tenantId}\u0000${policyDomain}`);
+  return `h-${digest.slice(0, 24)}._spf.${reportingDomain}`;
+}
+
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function requiredTenant(value: string): string {
+  const tenant = value.trim();
+  if (tenant === "") throw new HostedSpfValidationError("Hosted SPF tenant is invalid");
+  return tenant;
+}
+
+function requiredDomain(value: string): string {
+  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
+  if (
+    domain.length > 253 ||
+    !domain.includes(".") ||
+    !domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+  ) {
+    throw new HostedSpfValidationError("Hosted SPF domain is invalid");
+  }
+  return domain;
+}
+
+function requiredOperationId(value: string): string {
+  if (!OPERATION_ID_PATTERN.test(value)) {
+    throw new HostedSpfValidationError("Hosted SPF operation id is invalid");
+  }
+  return value;
+}
+
+function requiredActor(value: string): string {
+  const actor = value.trim();
+  if (actor === "" || actor.length > 253) {
+    throw new HostedSpfValidationError("Hosted SPF actor is invalid");
+  }
+  return actor;
+}

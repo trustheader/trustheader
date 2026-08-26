@@ -287,7 +287,7 @@ async function reserve(
   const now = new Date().toISOString();
   const inserted = await database
     .prepare(
-      "INSERT INTO dns_operation (operation_id, tenant_id, canonical_fingerprint, name, record_type, expected_current_json, proposed_json, first_attempt_at, state, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1) ON CONFLICT (operation_id) DO NOTHING",
+      "INSERT INTO dns_operation (operation_id, tenant_id, canonical_fingerprint, name, record_type, expected_current_json, proposed_json, first_attempt_at, state, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1) ON CONFLICT (tenant_id, operation_id) DO NOTHING",
     )
     .bind(
       input.operationId,

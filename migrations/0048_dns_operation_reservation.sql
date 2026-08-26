@@ -3,8 +3,8 @@ PRAGMA foreign_keys = ON;
 -- A reservation is written before an external DNS mutation.  Its fingerprint and
 -- first_attempt_at are immutable so retries cannot change the approved request.
 CREATE TABLE dns_operation (
-  operation_id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
   canonical_fingerprint TEXT NOT NULL,
   name TEXT NOT NULL,
   record_type TEXT NOT NULL,
@@ -14,6 +14,7 @@ CREATE TABLE dns_operation (
   state TEXT NOT NULL CHECK (state IN ('reserved', 'published', 'read-back-ok', 'failed', 'abandoned')),
   attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   last_error TEXT,
+  PRIMARY KEY (tenant_id, operation_id),
   FOREIGN KEY (tenant_id) REFERENCES tenant (tenant_id),
   CHECK (json_type(expected_current_json) = 'array'),
   CHECK (json_type(proposed_json) = 'array')
@@ -32,7 +33,8 @@ CREATE TABLE dns_operation_ledger (
   proposed_json TEXT NOT NULL CHECK (json_valid(proposed_json)),
   occurred_at TEXT NOT NULL,
   PRIMARY KEY (tenant_id, operation_id),
-  FOREIGN KEY (operation_id) REFERENCES dns_operation (operation_id) ON DELETE RESTRICT
+  FOREIGN KEY (tenant_id, operation_id)
+    REFERENCES dns_operation (tenant_id, operation_id) ON DELETE RESTRICT
 ) WITHOUT ROWID;
 
 CREATE TABLE dns_operation_denial (

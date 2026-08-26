@@ -34,7 +34,7 @@
     "test:e2e:list": "npm run test:e2e:deployed:baseline -- --list && npm run test:e2e:deployed:wave24:part1 -- --list && npm run test:e2e:deployed:wave24:part2 -- --list",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "gate": "npm run types:check && npm run typecheck && npm run lint && npm test && npm run policy:check && npm run db:migrate:check && npm run build && npm run deploy:dry-run",
+    "gate": "npm run types:check && npm run typecheck && npm run test:e2e:type && npm run lint && npm test && npm run policy:check && npm run db:migrate:check && npm run build && npm run deploy:dry-run",
     "lint": "biome lint . && npm run format:check",
     "policy:check": "node scripts/policy/check.mjs",
     "release:evidence": "node scripts/release/dependency-evidence.mjs generate",

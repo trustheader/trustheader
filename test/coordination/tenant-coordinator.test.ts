@@ -287,15 +287,62 @@ describe("TenantCoordinator claim invariants", () => {
 describe("TenantCoordinator dispatch invariants", () => {
   it("runs eligible alert evaluation through the coordinator alarm with tenant cadence", async () => {
     const database = required(env.DB);
-    await database
-      .prepare(
-        `INSERT INTO monitored_domain
-           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
-         VALUES ('default', 'alert-cadence.invalid', '2026-08-19T00:00:00.000Z',
-                 'central', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 1)`,
-      )
-      .run();
-    const stub = coordinator("default");
+    const tenantId = `alert-cadence-${crypto.randomUUID()}`;
+    const policyDomain = "alert-cadence.invalid";
+    const createdAt = "2026-08-19T00:00:00.000Z";
+    const tenantConfig = JSON.stringify({
+      configVersion: 1,
+      delivery: "immediate",
+      scope: "all",
+      channelIds: [],
+      threshold: 1,
+      evaluationIntervalSeconds: 3_600,
+      dedupeWindowSeconds: 86_400,
+      baselineWindowDays: null,
+      comparisonWindowDays: null,
+      suppressions: [],
+      parameters: { severity: "critical" },
+    });
+    const domainConfig = JSON.stringify({
+      configVersion: 1,
+      delivery: "digest",
+      scope: [policyDomain],
+      channelIds: [],
+      threshold: 1,
+      evaluationIntervalSeconds: 3_600,
+      dedupeWindowSeconds: 86_400,
+      baselineWindowDays: null,
+      comparisonWindowDays: null,
+      suppressions: [],
+      parameters: { severity: "warn", expectedReportIntervalSeconds: 86_400 },
+    });
+    await database.batch([
+      database
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .bind(tenantId, "Alert cadence test", createdAt),
+      database
+        .prepare(
+          `INSERT INTO monitored_domain
+             (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+           VALUES (?, ?, ?, 'central', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 1)`,
+        )
+        .bind(tenantId, policyDomain, createdAt),
+      database
+        .prepare(
+          `INSERT INTO alert_rule
+             (tenant_id, rule_type, subject_domain, config_json, is_enabled, created_at, updated_at)
+           VALUES (?, 'ingest-pipeline-quiet', NULL, ?, 1, ?, ?)`,
+        )
+        .bind(tenantId, tenantConfig, createdAt, createdAt),
+      database
+        .prepare(
+          `INSERT INTO alert_rule
+             (tenant_id, rule_type, subject_domain, config_json, is_enabled, created_at, updated_at)
+           VALUES (?, 'no-report', ?, ?, 1, ?, ?)`,
+        )
+        .bind(tenantId, policyDomain, domainConfig, createdAt, createdAt),
+    ]);
+    const stub = coordinator(tenantId);
 
     try {
       await stub.scheduleNextRun("alert-evaluation", Date.now());
@@ -311,9 +358,10 @@ describe("TenantCoordinator dispatch invariants", () => {
       const evaluations = await database
         .prepare(
           `SELECT scope_kind, domain FROM alert_rule_evaluation
-           WHERE tenant_id = 'default'
+           WHERE tenant_id = ?
            ORDER BY scope_kind, domain`,
         )
+        .bind(tenantId)
         .all<{ scope_kind: string; domain: string | null }>();
       expect(evaluations.results).toContainEqual({
         scope_kind: "tenant",
@@ -321,15 +369,17 @@ describe("TenantCoordinator dispatch invariants", () => {
       });
       expect(evaluations.results).toContainEqual({
         scope_kind: "domain",
-        domain: "alert-cadence.invalid",
+        domain: policyDomain,
       });
     } finally {
-      await database
-        .prepare(
-          `DELETE FROM monitored_domain
-           WHERE tenant_id = 'default' AND domain = 'alert-cadence.invalid'`,
-        )
-        .run();
+      await database.batch([
+        database.prepare("DELETE FROM alert_event_channel WHERE tenant_id = ?").bind(tenantId),
+        database.prepare("DELETE FROM alert_rule_evaluation WHERE tenant_id = ?").bind(tenantId),
+        database.prepare("DELETE FROM alert_event WHERE tenant_id = ?").bind(tenantId),
+        database.prepare("DELETE FROM alert_rule WHERE tenant_id = ?").bind(tenantId),
+        database.prepare("DELETE FROM monitored_domain WHERE tenant_id = ?").bind(tenantId),
+        database.prepare("DELETE FROM tenant WHERE tenant_id = ?").bind(tenantId),
+      ]);
     }
   });
 

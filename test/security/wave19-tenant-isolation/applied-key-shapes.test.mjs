@@ -9,6 +9,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "alert_digest",
   "alert_digest_member",
   "alert_event_channel",
+  "bimi_reporting_evidence",
   "correspondent",
   "correspondent_assessment_budget",
   "correspondent_posture",
@@ -18,6 +19,8 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "dmarc_aggregate_arrival",
   "dmarc_failure_report",
   "dns_authorization_cleanup",
+  "dns_operation",
+  "dns_operation_ledger",
   "domain_change",
   "domain_dns_snapshot",
   "domain_dns_snapshot_record",
@@ -27,15 +30,23 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "failure_report_purge_authorization",
   "failure_report_purge_tombstone",
   "hosted_bimi_asset",
+  "hosted_spf_portability_bundle",
+  "hosted_spf_revision",
+  "hosted_spf_target",
   "identity_role",
   "inbound_assessability",
+  "inbound_channel",
   "inbound_evidence",
   "inbound_signal",
   "ingest_address",
   "lockdown_state",
   "monitored_domain",
   "mta_sts_policy",
+  "probe_address",
+  "probe_result",
   "registration_state",
+  "relay_credential",
+  "relay_send",
   "report_authenticity_override",
   "report_authenticity_reason",
   "report_authenticity_replay",
@@ -60,6 +71,8 @@ const GLOBAL_INTEGER_PRIMARY_KEYS = [
   "audit_event",
   "coordinator_failure",
   "dmarc_row",
+  "dns_operation_denial",
+  "hosted_spf_change",
   "ingest_receipt_event",
   "ingest_triage",
   "mta_sts_policy_version",
@@ -114,7 +127,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(66);
+      ).toBe(79);
     } finally {
       closeAndProveTeardown(database);
     }

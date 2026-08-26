@@ -26,9 +26,12 @@ const FOREIGN_INCIDENT = "foreign-incident";
 const ABSENT_ID = 9_999_999;
 const FOREIGN_CHANGE = "01K3C000000000000000000001";
 const ABSENT_CHANGE = "01K3C000000000000000000002";
+const FOREIGN_RELAY_CREDENTIAL = "foreign-marker-relay-credential";
+const ABSENT_RELAY_CREDENTIAL = "absent-relay-credential";
 const NOW = "2026-08-23T12:00:00.000Z";
 const ANCHOR = "2026-08-23T00:00:00.000Z";
 const FOREIGN_MARKER = "foreign-marker";
+const FOREIGN_CORRESPONDENT = `${FOREIGN_MARKER}.example.invalid`;
 
 describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
   it("executes every mounted route, bounds every side-effect family, and proves teardown", async () => {
@@ -39,6 +42,9 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     const queue = recordingQueue();
     const coordinators = recordingCoordinatorNamespace();
     const email = { send: vi.fn(() => Promise.resolve()) };
+    const reportAuthDns = {
+      applyExactValue: vi.fn(() => Promise.resolve({ status: "verified" })),
+    };
     const identifiers = seedTwoTenants(sqlite);
     await archive.put("foreign-object", "foreign archive object");
 
@@ -64,6 +70,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
         get: () => Promise.resolve({ sendEvent: () => Promise.resolve() }),
       },
       REPORTING_DOMAIN: "reports.example.invalid",
+      REPORT_AUTH_DNS: reportAuthDns,
       TENANT_COORDINATOR: coordinators,
       WEBHOOK_SIGNING_SECRET: "synthetic-signing-secret",
       AUTHENTICATED_API_RATE_LIMITER: {
@@ -93,6 +100,16 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
         verification,
       );
       expect(invalidPendingFilter.status).toBe(400);
+      const tenantBBeforeInboundSetup = tenantSnapshot(sqlite, TENANT_B);
+      const inboundSetup = await executeRequest(
+        request("POST", "/api/v1/inbound/setup", { providerPath: "microsoft-365" }),
+        env,
+        verification,
+      );
+      expect(inboundSetup.status, inboundSetup.body).toBe(200);
+      expect(inboundSetup.foreignMarkerCount).toBe(0);
+      expect(tenantTableCount(sqlite, "inbound_channel", TENANT_A)).toBe(1);
+      expect(tenantSnapshot(sqlite, TENANT_B)).toEqual(tenantBBeforeInboundSetup);
 
       const safeBefore = sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators);
       const auditBefore = tenantTableCount(sqlite, "audit_event", TENANT_A);
@@ -139,7 +156,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
-        alert_rule: 5,
+        alert_rule: 9,
         audit_event: 6,
         dkim_key_observation: 6,
         domain_dns_snapshot: 1,
@@ -154,6 +171,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
         durableObjects: { totalCalls: 1, tenantACalls: 1, tenantBCalls: 0 },
       });
       expect(email.send).not.toHaveBeenCalled();
+      expect(reportAuthDns.applyExactValue).not.toHaveBeenCalled();
       expect(createdScheduleIds).toHaveLength(1);
 
       teardownSyntheticState(sqlite, archive, referenceData, queue, coordinators);
@@ -175,49 +193,66 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
 function foreignAndCollectionProbes(ids) {
   const probes = [
-    get("/api/v1/inbound/correspondents", 404),
+    get("/api/v1/inbound/correspondents", 200),
     foreignGet(
       `/api/v1/inbound/correspondents/${FOREIGN_DOMAIN}`,
       `/api/v1/inbound/correspondents/${ABSENT_DOMAIN}`,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
-    get("/api/v1/inbound/signals", 404),
-    get("/api/v1/inbound/posture", 404),
-    get("/api/v1/inbound/setup", 404),
-    probe("POST", "/api/v1/inbound/setup", 404),
+    get("/api/v1/inbound/signals", 200),
+    get("/api/v1/inbound/posture", 200),
+    get("/api/v1/inbound/setup", 200),
+    probe("POST", "/api/v1/inbound/setup", 400),
     foreignGet(
       `/api/v1/domains/${FOREIGN_DOMAIN}/bimi-reporting`,
       `/api/v1/domains/${ABSENT_DOMAIN}/bimi-reporting`,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
-    foreignGet(
+    filteredRequest(
+      "GET",
       `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-spf`,
       `/api/v1/domains/${ABSENT_DOMAIN}/hosted-spf`,
+      200,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
-    foreignRequest(
+    pairedJson(
       "PUT",
       `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-spf`,
       `/api/v1/domains/${ABSENT_DOMAIN}/hosted-spf`,
+      hostedSpfBody(FOREIGN_DOMAIN, "01K3C000000000000000000003"),
+      hostedSpfBody(ABSENT_DOMAIN, "01K3C000000000000000000004"),
+      400,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
-    foreignRequest(
+    filteredRequest(
       "DELETE",
       `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-spf`,
       `/api/v1/domains/${ABSENT_DOMAIN}/hosted-spf`,
+      400,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
-    get("/api/v1/relay", 404),
-    probe("POST", "/api/v1/relay", 404),
-    foreignGet(
+    get("/api/v1/relay", 200),
+    foreignJson(
+      "POST",
+      "/api/v1/relay",
+      "/api/v1/relay",
+      { action: "rotate", credentialId: FOREIGN_RELAY_CREDENTIAL },
+      { action: "rotate", credentialId: ABSENT_RELAY_CREDENTIAL },
+      [FOREIGN_RELAY_CREDENTIAL, ABSENT_RELAY_CREDENTIAL],
+    ),
+    filteredRequest(
+      "GET",
       `/api/v1/domains/${FOREIGN_DOMAIN}/probe`,
       `/api/v1/domains/${ABSENT_DOMAIN}/probe`,
+      200,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
-    foreignRequest(
+    foreignJson(
       "POST",
       `/api/v1/domains/${FOREIGN_DOMAIN}/probe`,
       `/api/v1/domains/${ABSENT_DOMAIN}/probe`,
+      { action: "revoke" },
+      undefined,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
     get("/api/v1/roles", 200),
@@ -296,9 +331,24 @@ function foreignAndCollectionProbes(ids) {
       "POST",
       `/api/v1/managed-records/foreign-record/restore?policyDomain=${FOREIGN_DOMAIN}`,
       `/api/v1/managed-records/absent-record/restore?policyDomain=${ABSENT_DOMAIN}`,
-      { confirm: true, expectedCurrentValues: [FOREIGN_MARKER] },
-      { confirm: true, expectedCurrentValues: ["absent-marker"] },
-      [FOREIGN_DOMAIN, ABSENT_DOMAIN, FOREIGN_MARKER, "absent-marker"],
+      {
+        confirm: true,
+        expectedCurrentValues: [FOREIGN_MARKER],
+        operationId: "01K3C000000000000000000005",
+      },
+      {
+        confirm: true,
+        expectedCurrentValues: ["absent-marker"],
+        operationId: "01K3C000000000000000000006",
+      },
+      [
+        FOREIGN_DOMAIN,
+        ABSENT_DOMAIN,
+        FOREIGN_MARKER,
+        "absent-marker",
+        "01K3C000000000000000000005",
+        "01K3C000000000000000000006",
+      ],
     ),
     get("/api/v1/incidents", 200),
     foreignGet(`/api/v1/incidents/${FOREIGN_INCIDENT}`, "/api/v1/incidents/absent-incident", [
@@ -617,6 +667,23 @@ function foreignJson(method, path, absentPath, body, absentBody = body, identifi
     ...jsonProbe(method, path, body, 404),
     absent: () => request(method, absentPath, absentBody),
     normalizedIdentifiers: identifiers,
+  };
+}
+
+function pairedJson(method, path, absentPath, body, absentBody, expectedStatus, identifiers) {
+  return {
+    ...jsonProbe(method, path, body, expectedStatus),
+    absent: () => request(method, absentPath, absentBody),
+    normalizedIdentifiers: identifiers,
+  };
+}
+
+function hostedSpfBody(domain, operationId) {
+  return {
+    operationId,
+    sourceCidrs: ["192.0.2.0/24"],
+    parentSpfRecords: ["v=spf1 -all"],
+    graphNodes: [{ domain, records: ["v=spf1 -all"] }],
   };
 }
 
@@ -983,6 +1050,7 @@ function seedTwoTenants(sqlite) {
   seedDomain(sqlite, TENANT_B, SHARED_DOMAIN, FOREIGN_MARKER);
   seedDomain(sqlite, TENANT_B, FOREIGN_DOMAIN, FOREIGN_MARKER);
   seedDomain(sqlite, TENANT_B, CREATED_DOMAIN, FOREIGN_MARKER);
+  seedWave27ForeignState(sqlite);
   sqlite
     .prepare(
       `INSERT INTO hosted_bimi_asset (
@@ -1012,6 +1080,7 @@ function seedTwoTenants(sqlite) {
     FOREIGN_DOMAIN,
     FOREIGN_MARKER,
   );
+  seedForeignBimiReportingEvidence(sqlite, foreignReportId);
   const foreignFailureReportId = seedReport(
     sqlite,
     TENANT_B,
@@ -1176,6 +1245,114 @@ function seedWave24CollectionEvidence(sqlite) {
       ) VALUES (?, ?, ?, 'certificate-transparency', ?, ?)`,
     )
     .run(TENANT_B, SHARED_DOMAIN, `${FOREIGN_MARKER}.${SHARED_DOMAIN}`, NOW, NOW);
+}
+
+function seedWave27ForeignState(sqlite) {
+  sqlite
+    .prepare(
+      `INSERT INTO correspondent (
+        tenant_id, sender_domain, first_seen_at, last_seen_at, observed_count
+      ) VALUES (?, ?, ?, ?, 1)`,
+    )
+    .run(TENANT_B, FOREIGN_CORRESPONDENT, NOW, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO correspondent_posture (
+        tenant_id, correspondent_domain, assessed_at, dmarc_record_validity,
+        dmarc_policy_strength, mta_sts_state, score, previous_score, regression_detected
+      ) VALUES (?, ?, ?, 'valid', 'reject', 'enforced', 100, 90, 0)`,
+    )
+    .run(TENANT_B, FOREIGN_CORRESPONDENT, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO inbound_signal (
+        tenant_id, signal_id, kind, subject_correspondent_domain,
+        evidence_json, observed_at, dedupe_key
+      ) VALUES (?, ?, 'lookalike', ?, ?, ?, ?)`,
+    )
+    .run(
+      TENANT_B,
+      `${FOREIGN_MARKER}-signal`,
+      FOREIGN_CORRESPONDENT,
+      JSON.stringify({ marker: FOREIGN_MARKER }),
+      NOW,
+      `${FOREIGN_MARKER}-signal-dedupe`,
+    );
+  sqlite
+    .prepare(
+      `INSERT INTO inbound_assessability (tenant_id, status, assessed_at, reason)
+       VALUES (?, 'not-assessable', ?, ?)`,
+    )
+    .run(TENANT_B, NOW, FOREIGN_MARKER);
+  sqlite
+    .prepare(
+      `INSERT INTO hosted_spf_target (
+        tenant_id, target_id, policy_domain, desired_revision_id, active_revision_id,
+        status, created_at, updated_at, last_verified_at, stale_at, failure_code
+      ) VALUES (?, ?, ?, NULL, NULL, 'pending', ?, ?, NULL, NULL, NULL)`,
+    )
+    .run(TENANT_B, `${FOREIGN_MARKER}-hosted-spf`, FOREIGN_DOMAIN, NOW, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO relay_credential (
+        tenant_id, credential_id, secret_hash, from_domain, envelope_allowlist_json,
+        rate_limit_per_minute, state, rotated_from_credential_id, issued_at, revoked_at
+      ) VALUES (?, ?, ?, ?, ?, 1, 'active', NULL, ?, NULL)`,
+    )
+    .run(
+      TENANT_B,
+      FOREIGN_RELAY_CREDENTIAL,
+      "f".repeat(64),
+      FOREIGN_DOMAIN,
+      JSON.stringify([`${FOREIGN_MARKER}@example.invalid`]),
+      NOW,
+    );
+  sqlite
+    .prepare(
+      `INSERT INTO probe_address (
+        tenant_id, domain, token_hash, issued_at, expires_at, revoked_at
+      ) VALUES (?, ?, ?, ?, '2026-09-23T12:00:00.000Z', NULL)`,
+    )
+    .run(TENANT_B, FOREIGN_DOMAIN, "e".repeat(64), NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO probe_result (
+        tenant_id, result_id, domain, received_at, verdicts_json, explanation_json
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      TENANT_B,
+      `${FOREIGN_MARKER}-probe-result`,
+      FOREIGN_DOMAIN,
+      NOW,
+      JSON.stringify({ dmarc: "pass" }),
+      JSON.stringify([FOREIGN_MARKER]),
+    );
+  sqlite
+    .prepare(
+      `INSERT INTO inbound_channel (
+        tenant_id, opt_in_state, address_token, provider_path,
+        receipt_verification_state, enabled_at, receipt_observed_at, updated_at
+      ) VALUES (?, 'enabled', ?, 'microsoft-365', 'unverified', ?, NULL, ?)`,
+    )
+    .run(TENANT_B, "d".repeat(48), NOW, NOW);
+}
+
+function seedForeignBimiReportingEvidence(sqlite, reportId) {
+  const projection = {
+    status: "malformed",
+    draftVersion: "draft-adams-bimi-reporting-11",
+    namespace: `urn:${FOREIGN_MARKER}`,
+    issues: [FOREIGN_MARKER],
+    domains: [],
+  };
+  sqlite
+    .prepare(
+      `INSERT INTO bimi_reporting_evidence (
+        tenant_id, report_id, policy_domain, namespace, status, projection_json, observed_at
+      ) VALUES (?, ?, ?, ?, 'malformed', ?, ?)`,
+    )
+    .run(TENANT_B, reportId, FOREIGN_DOMAIN, projection.namespace, JSON.stringify(projection), NOW);
 }
 
 function seedReport(sqlite, tenantId, type, domain, marker) {

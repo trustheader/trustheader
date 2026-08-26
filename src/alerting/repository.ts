@@ -968,6 +968,7 @@ const domainScopedRuleTypes = new Set([
   "registration-change",
   "dependency-failure",
   "lockdown-drift",
+  "inbound-spoof-observed",
 ]);
 
 function severityFromConfig(source: string): AlertSeverity {

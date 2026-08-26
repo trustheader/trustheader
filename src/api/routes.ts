@@ -36,6 +36,7 @@ import {
 } from "./failure-reports";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 import type { HostedBimiApiDependencies } from "./modules/hosted-bimi";
+import type { HostedSpfApiDependencies } from "./modules/hosted-spf";
 import type { LockdownStateStore, LockdownVerifier } from "./modules/lockdown";
 import type { RegistrationStore } from "./modules/registration";
 import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
@@ -85,8 +86,6 @@ export interface ApiRouteDescriptor {
   readonly method: string;
   readonly path: string;
 }
-
-const WAVE_27_STUB_MODULES = [wave27HostedSpf] as const;
 
 export const API_V1_ROUTES = [
   ...wave27InboundCorrespondents.routes,
@@ -184,6 +183,7 @@ export interface ApiAssessmentCoordinator {
 export interface ApiHandlerDependencies
   extends Omit<ProductSurfaceDependencies, "reportSurfaces">,
     HostedBimiApiDependencies,
+    HostedSpfApiDependencies,
     wave27BimiReporting.BimiReportingApiDependencies,
     wave27Relay.RelayApiDependencies,
     wave27Probe.ProbeApiDependencies,
@@ -302,13 +302,6 @@ async function dispatchApiV1Request(
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
   const pathname = new URL(request.url).pathname;
-  if (
-    WAVE_27_STUB_MODULES.some((module) =>
-      module.routes.some((route) => matchesApiRoute(route, request.method, pathname)),
-    )
-  ) {
-    return apiError(404, "route-not-found", "API route not found");
-  }
   const inboundCorrespondentsResponse = await wave27InboundCorrespondents.handle(
     request,
     dependencies,
@@ -329,6 +322,8 @@ async function dispatchApiV1Request(
   if (inboundSetupResponse !== null) return inboundSetupResponse;
   const bimiReportingResponse = await wave27BimiReporting.handle(request, dependencies);
   if (bimiReportingResponse !== null) return bimiReportingResponse;
+  const hostedSpfResponse = await wave27HostedSpf.handle(request, dependencies);
+  if (hostedSpfResponse !== null) return hostedSpfResponse;
   const relayResponse = await wave27Relay.handle(request, dependencies);
   if (relayResponse !== null) return relayResponse;
   const probeResponse = await wave27Probe.handle(request, dependencies);
