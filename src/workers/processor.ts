@@ -6,6 +6,7 @@ import {
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import { createD1RegistrationPersistence } from "../api/modules/registration";
 import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
+import assessmentRegistry from "../assessment";
 import { createCachedResolver } from "../assessment/cache";
 import {
   loadPublicSuffixIndex,
@@ -38,6 +39,11 @@ import {
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
+import {
+  createCorrespondentPostureScheduledHandler,
+  createD1CorrespondentPostureRepository,
+  createRegistryCorrespondentPostureCheckRunner,
+} from "../features/inbound/posture";
 import { createD1InboundSignalStore, detectInboundSignals } from "../features/inbound/signals";
 import {
   createD1InboundAssessabilityStore,
@@ -411,6 +417,30 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: "error",
             event: "portfolio-monitoring-failed",
+            worker: "processor",
+            cron: controller.cron,
+          }),
+        );
+      }
+      try {
+        const result = await runScheduledCorrespondentPosture(env);
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "correspondent-posture-completed",
+            worker: "processor",
+            cron: controller.cron,
+            ...result,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "correspondent-posture-failed",
             worker: "processor",
             cron: controller.cron,
           }),
@@ -961,6 +991,75 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       );
     },
   };
+}
+
+export async function runScheduledCorrespondentPosture(env: Cloudflare.ProcessorEnv): Promise<{
+  readonly tenants: number;
+  readonly considered: number;
+  readonly assessed: number;
+  readonly regressions: number;
+  readonly budgetExhaustedTenants: number;
+}> {
+  const budget = positiveIntegerAtMost(env.CORRESPONDENT_ASSESSMENT_BUDGET, 25);
+  const resolver = createCachedResolver({
+    resolver: createResolver({
+      primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+      secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+    }),
+    cache: env.CACHE,
+    policy: {
+      ttlFloorSeconds: 60 * 60,
+      ttlCeilingSeconds: 24 * 60 * 60,
+      negativeTtlSeconds: 5 * 60,
+    },
+  });
+  const handler = createCorrespondentPostureScheduledHandler({
+    repository: createD1CorrespondentPostureRepository(env.DB),
+    checks: createRegistryCorrespondentPostureCheckRunner(assessmentRegistry, (domain) => ({
+      domain,
+      resolver,
+      fetcher: fetch,
+      reportingDomain: env.REPORTING_DOMAIN,
+    })),
+    assessmentBudget: budget,
+  });
+  const tenants = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
+    tenant_id: string;
+  }>();
+  let considered = 0;
+  let assessed = 0;
+  let regressions = 0;
+  let budgetExhaustedTenants = 0;
+  for (const tenant of tenants.results) {
+    const result = await handler(tenant.tenant_id);
+    considered += result.considered;
+    assessed += result.assessed;
+    regressions += result.regressionEvents.length;
+    if (result.budgetExhausted) budgetExhaustedTenants += 1;
+    if (result.regressionEvents.length > 0) {
+      await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
+        .getByName(tenant.tenant_id)
+        .scheduleNextRun("alert-evaluation", Date.now());
+    }
+  }
+  return {
+    tenants: tenants.results.length,
+    considered,
+    assessed,
+    regressions,
+    budgetExhaustedTenants,
+  };
+}
+
+function positiveIntegerAtMost(value: string, maximum: number): number {
+  if (!/^[1-9][0-9]*$/u.test(value)) {
+    throw new Error("CORRESPONDENT_ASSESSMENT_BUDGET is invalid");
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed > maximum) {
+    throw new Error("CORRESPONDENT_ASSESSMENT_BUDGET is invalid");
+  }
+  return parsed;
 }
 
 function createRdapKvCache(cache: KVNamespace): RdapCache {
