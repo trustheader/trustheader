@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.2.0](https://github.com/m7kni/dmarc-reporties/compare/v0.1.1...v0.2.0) (2026-08-25)
+
+
+### Features
+
+* add credential-free hosted SPF core ([b496932](https://github.com/m7kni/dmarc-reporties/commit/b4969326fccaeb4b813a16315d62c328ffb48cbb))
+* bound inbound copy admission ([1be3a42](https://github.com/m7kni/dmarc-reporties/commit/1be3a42bd693957ec33c9214d02e4cb4ed24e59b))
+* harden hosted BIMI assets ([7c69ee8](https://github.com/m7kni/dmarc-reporties/commit/7c69ee88381d6773e182d53281053007f510374d))
+* integrate hosted BIMI and chat boundaries ([5b82312](https://github.com/m7kni/dmarc-reporties/commit/5b823125ad696733a3b3bfa17ca892dd1cc6cb11))
+* integrate hosted BIMI and pending changes ([514e680](https://github.com/m7kni/dmarc-reporties/commit/514e6800455eae3bcb5b41654fd582a620306b22))
+
+
+### Bug Fixes
+
+* apply durable object migrations before version upload ([093db64](https://github.com/m7kni/dmarc-reporties/commit/093db64dc5575fb96cbc2b49a6931247a36e0162))
+* distinguish direct OTLP exports ([c02c1c2](https://github.com/m7kni/dmarc-reporties/commit/c02c1c24965a877d2ff47ca462df13761ad2a558))
+* make restore verification resumable ([c7f7f56](https://github.com/m7kni/dmarc-reporties/commit/c7f7f5687d28383a45551e22e5678d19fb82a72d))
+
+
+### Documentation
+
+* **backlog:** record wave 26 owner decisions and authorisations ([154c091](https://github.com/m7kni/dmarc-reporties/commit/154c091c344895e4bcac6533a14536dca1e328f8))
+* freeze hosted SPF authority contract ([f3c8247](https://github.com/m7kni/dmarc-reporties/commit/f3c8247d676020ecef516b7b17e6e84f6c638c09))
+* park wave 26 blocked lanes ([dba496d](https://github.com/m7kni/dmarc-reporties/commit/dba496deb4c2c6dd07bf0d4df3cfc4399cbe7f30))
+* reconcile wave 26 task evidence ([99502e1](https://github.com/m7kni/dmarc-reporties/commit/99502e11428e05ce3152583679bd9ded673e7256))
+* record restore proof ([805f174](https://github.com/m7kni/dmarc-reporties/commit/805f1741cad2be38ba4f27673efe17c2c76e3746))
+* record wave 27 owner decisions on the affected tasks ([c119233](https://github.com/m7kni/dmarc-reporties/commit/c119233a12dc4a070956ed159a060c501fbb6503))
+
+
+### Miscellaneous
+
+* reconcile wave 26 evidence lanes ([a6b45a8](https://github.com/m7kni/dmarc-reporties/commit/a6b45a80958c212a6c277b236644bd9405bf58fd))
+* scaffold chat callback bindings ([d391a74](https://github.com/m7kni/dmarc-reporties/commit/d391a744a3ad07398fda6c39d7eb59ba511b9658))
+
 ## [0.1.1](https://github.com/m7kni/dmarc-reporties/compare/v0.1.0...v0.1.1) (2026-08-25)
 
 
