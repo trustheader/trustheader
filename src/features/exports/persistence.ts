@@ -513,7 +513,8 @@ export function createD1ScheduledExportRepository(
           SET scope_kind = ?3, policy_domain = ?4,
               cadence_unit = ?5, cadence_interval = ?6, at_utc = ?7,
               weekday = ?8, day_of_month = ?9, anchor_at = ?10,
-              enabled = ?11, email_channel_id = ?12, updated_at = ?13
+              enabled = ?11, last_completed_period_end = ?12,
+              email_channel_id = ?13, updated_at = ?14
           WHERE tenant_id = ?1 AND schedule_id = ?2
           RETURNING tenant_id, schedule_id, scope_kind, policy_domain,
                     cadence_unit, cadence_interval, at_utc, weekday,
@@ -690,6 +691,7 @@ function replaceScheduleParams(
     schedule.cadence.unit === "month" ? schedule.cadence.dayOfMonth : null,
     schedule.anchorAt,
     schedule.enabled ? 1 : 0,
+    schedule.lastCompletedPeriodEnd,
     schedule.emailChannelId,
     timestamp,
   ];

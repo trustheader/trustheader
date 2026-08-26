@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
@@ -19,6 +19,49 @@ const period = {
 } as const;
 
 describe("scheduled export persistence against the applied schema", () => {
+  it("persists a rebased completed boundary with a schedule time move", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      const repository = createD1ScheduledExportRepository(
+        sqliteDatabase(database),
+        memoryArchive(),
+      );
+      const current: ExportSchedule = {
+        ...schedule("default"),
+        cadence: { unit: "day", interval: 1, atUtc: "03:17" },
+        anchorAt: "2026-08-01T03:17:00.000Z",
+        lastCompletedPeriodEnd: "2026-08-02T03:17:00.000Z",
+      };
+      await repository.createSchedule("default", current);
+      const replacement: ExportSchedule = {
+        ...current,
+        cadence: { unit: "day", interval: 1, atUtc: "12:00" },
+        anchorAt: "2026-08-01T12:00:00.000Z",
+        lastCompletedPeriodEnd: "2026-08-02T12:00:00.000Z",
+      };
+
+      await expect(repository.replaceSchedule("default", replacement)).resolves.toEqual(
+        replacement,
+      );
+      expect(
+        database
+          .prepare(
+            `SELECT at_utc, anchor_at, last_completed_period_end
+             FROM export_schedule
+             WHERE tenant_id = 'default' AND schedule_id = 'schedule-1'`,
+          )
+          .get(),
+      ).toEqual({
+        at_utc: "12:00",
+        anchor_at: "2026-08-01T12:00:00.000Z",
+        last_completed_period_end: "2026-08-02T12:00:00.000Z",
+      });
+    } finally {
+      database.close();
+    }
+  });
+
   it("isolates tenants, makes duplicate claims idempotent, and retries failures", async () => {
     const database = new DatabaseSync(":memory:");
     const archive = memoryArchive();
