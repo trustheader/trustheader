@@ -60,23 +60,25 @@ for (const environmentName of environments) {
   const workerName = worker.name;
   const encodedAccount = encodeURIComponent(accountId);
   const encodedWorker = encodeURIComponent(workerName);
+  const expectedRoutes = worker.routes ?? [];
+  const expectedClassic = sortedUnique(
+    expectedRoutes.filter((route) => route.custom_domain !== true).map((route) => route.pattern),
+    `${environmentName} routes`,
+  );
   const [scheduleResult, routeResult, domainResult] = await Promise.all([
     api(`/accounts/${encodedAccount}/workers/scripts/${encodedWorker}/schedules`, token),
-    api(
-      `/accounts/${encodedAccount}/workers/services/${encodedWorker}/environments/production/routes?show_zonename=true`,
-      token,
-    ),
+    expectedClassic.length === 0
+      ? Promise.resolve([])
+      : api(
+          `/accounts/${encodedAccount}/workers/services/${encodedWorker}/environments/production/routes?show_zonename=true`,
+          token,
+        ),
     api(
       `/accounts/${encodedAccount}/workers/domains/records?page=0&per_page=100&service=${encodedWorker}&environment=production`,
       token,
     ),
   ]);
-  const expectedRoutes = worker.routes ?? [];
   const expectedCrons = sortedUnique(worker.triggers?.crons ?? [], `${environmentName} crons`);
-  const expectedClassic = sortedUnique(
-    expectedRoutes.filter((route) => route.custom_domain !== true).map((route) => route.pattern),
-    `${environmentName} routes`,
-  );
   const expectedDomains = sortedUnique(
     expectedRoutes.filter((route) => route.custom_domain === true).map((route) => route.pattern),
     `${environmentName} domains`,
