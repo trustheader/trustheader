@@ -43,6 +43,23 @@ describe("overview API", () => {
           monitoredDomains: 0,
           messageVolume: 0,
           alignedPassRate: null,
+          authenticityOrigins: {
+            authenticallyIncluded: {
+              messageVolume: 0,
+              alignedPassRate: null,
+              sendingSources: 0,
+            },
+            operatorIncluded: {
+              messageVolume: 0,
+              alignedPassRate: null,
+              sendingSources: 0,
+            },
+            unassessed: {
+              messageVolume: 0,
+              alignedPassRate: null,
+              sendingSources: 0,
+            },
+          },
           attention: [],
           recentActivity: [],
         },

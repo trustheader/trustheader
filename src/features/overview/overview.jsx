@@ -58,6 +58,8 @@ export default function Overview({ overview }) {
         <StatCard label="Sending sources (30d)" value={formatInteger(overview.sendingSources)} />
       </section>
 
+      <InclusionOriginPanel origins={overview.authenticityOrigins} />
+
       <section
         aria-label="Overview activity"
         style={{
@@ -74,6 +76,42 @@ export default function Overview({ overview }) {
 
       <AlignmentTrendPanel alignedPassRate={overview.alignedPassRate} />
     </>
+  );
+}
+
+function InclusionOriginPanel({ origins }) {
+  return (
+    <section aria-label="Report inclusion origin" className="overview-statistics-grid">
+      <PopulationCard title="Authentically included" population={origins.authenticallyIncluded} />
+      <PopulationCard title="Operator included" population={origins.operatorIncluded} />
+      <PopulationCard title="Unassessed" population={origins.unassessed} />
+    </section>
+  );
+}
+
+function PopulationCard({ title, population }) {
+  return (
+    <Panel>
+      <h2>{title}</h2>
+      <dl className="panel-stack">
+        <div>
+          <dt>Messages observed (30d)</dt>
+          <dd>{formatInteger(population.messageVolume)}</dd>
+        </div>
+        <div>
+          <dt>Aligned pass rate</dt>
+          <dd>
+            {population.alignedPassRate === null
+              ? "Unavailable"
+              : `${formatPercent(population.alignedPassRate)}%`}
+          </dd>
+        </div>
+        <div>
+          <dt>Sending sources</dt>
+          <dd>{formatInteger(population.sendingSources)}</dd>
+        </div>
+      </dl>
+    </Panel>
   );
 }
 

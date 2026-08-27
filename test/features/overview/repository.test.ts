@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-
-import { createD1OverviewRepository } from "../../../src/features/overview";
 import type { TenantDatabase } from "../../../src/data/tenant";
+import { createD1OverviewRepository } from "../../../src/features/overview";
 
 describe("overview repository", () => {
-  it("loads exact stored rollups with tenant-first weighted aggregation", async () => {
+  it("separates an active operator include from authentically included rollups", async () => {
     const queries: { sql: string; values: unknown[] }[] = [];
     const database: TenantDatabase = {
       prepare(sql) {
@@ -28,6 +27,16 @@ describe("overview repository", () => {
                       source_ip: "192.0.2.1",
                       dkim_evaluated: "pass",
                       spf_evaluated: "fail",
+                      inclusion_origin: "authentically-included",
+                    },
+                    {
+                      tenant_id: "tenant-a",
+                      sample_interval: 1,
+                      message_count: 3,
+                      source_ip: "192.0.2.1",
+                      dkim_evaluated: "pass",
+                      spf_evaluated: "fail",
+                      inclusion_origin: "operator-included",
                     },
                   ]
                 : [],
@@ -57,11 +66,23 @@ describe("overview repository", () => {
         sourceIp: "192.0.2.1",
         dkimEvaluated: "pass",
         spfEvaluated: "fail",
+        inclusionOrigin: "authentically-included",
+      },
+      {
+        _sample_interval: 1,
+        messageCount: 3,
+        sourceIp: "192.0.2.1",
+        dkimEvaluated: "pass",
+        spfEvaluated: "fail",
+        inclusionOrigin: "operator-included",
       },
     ]);
     const rollupQuery = queries.find(({ sql }) => sql.includes("FROM dmarc_row"));
     expect(rollupQuery?.sql).toContain("SUM(row.count)");
     expect(rollupQuery?.sql).not.toContain("COUNT(*)");
+    expect(rollupQuery?.sql).toContain("report_authenticity_override");
+    expect(rollupQuery?.sql).toContain("ORDER BY override.commit_order DESC");
+    expect(rollupQuery?.sql).toContain("'operator-included'");
     expect(rollupQuery?.sql).toContain("LIMIT 5001");
     expect(rollupQuery?.values.slice(0, 2)).toEqual(["tenant-a", "tenant-a"]);
   });

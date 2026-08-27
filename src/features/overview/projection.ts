@@ -3,10 +3,12 @@ import type {
   OverviewAlertActivityInput,
   OverviewAssessmentActivityInput,
   OverviewAttentionItem,
+  OverviewAuthenticityOrigins,
   OverviewDomainInput,
   OverviewInput,
   OverviewModel,
   OverviewRollupInput,
+  OverviewTrafficPopulation,
 } from "./model";
 
 export function projectOverview(input: OverviewInput): OverviewModel {
@@ -17,6 +19,7 @@ export function projectOverview(input: OverviewInput): OverviewModel {
     messageVolume: rollup.messageVolume,
     alignedPassRate: rollup.alignedPassRate,
     sendingSources: rollup.sendingSources,
+    authenticityOrigins: rollup.authenticityOrigins,
     attention: Object.freeze(
       input.domains
         .filter((domain) => domain.isActive)
@@ -39,48 +42,103 @@ export function projectRollups(rows: readonly OverviewRollupInput[]): {
   readonly messageVolume: number;
   readonly alignedPassRate: number | null;
   readonly sendingSources: number;
+  readonly authenticityOrigins: OverviewAuthenticityOrigins;
 } {
   if (rows.length > 5_000) {
     throw new Error("overview rollup row limit exceeded");
   }
-  let messageVolume = 0;
-  let evaluatedMessages = 0;
-  let alignedMessages = 0;
-  const sources = new Set<string>();
+  const total = populationAccumulator();
+  const authenticallyIncluded = populationAccumulator();
+  const operatorIncluded = populationAccumulator();
+  const unassessed = populationAccumulator();
   for (const row of rows) {
     if (
       !Number.isSafeInteger(row._sample_interval) ||
       row._sample_interval < 1 ||
       !Number.isSafeInteger(row.messageCount) ||
       row.messageCount < 0 ||
-      row.sourceIp.trim() === ""
+      row.sourceIp.trim() === "" ||
+      (row.inclusionOrigin !== "authentically-included" &&
+        row.inclusionOrigin !== "operator-included" &&
+        row.inclusionOrigin !== "unassessed")
     ) {
       throw new Error("overview rollup row is invalid");
     }
-    const weightedMessages = row._sample_interval * row.messageCount;
-    if (!Number.isSafeInteger(weightedMessages)) {
-      throw new Error("overview weighted message count is unsafe");
-    }
-    messageVolume += weightedMessages;
-    if (!Number.isSafeInteger(messageVolume)) {
-      throw new Error("overview message volume is unsafe");
-    }
-    sources.add(row.sourceIp);
-
-    const dkim = evaluatedResult(row.dkimEvaluated);
-    const spf = evaluatedResult(row.spfEvaluated);
-    const outcome = alignmentOutcome(dkim, spf);
-    if (outcome === "unknown") continue;
-    evaluatedMessages += weightedMessages;
-    if (outcome === "pass") alignedMessages += weightedMessages;
+    addRollup(total, row);
+    addRollup(
+      originAccumulator(row.inclusionOrigin, authenticallyIncluded, operatorIncluded, unassessed),
+      row,
+    );
   }
+  const totalPopulation = projectPopulation(total);
   return Object.freeze({
-    messageVolume,
+    ...totalPopulation,
+    authenticityOrigins: Object.freeze({
+      authenticallyIncluded: projectPopulation(authenticallyIncluded),
+      operatorIncluded: projectPopulation(operatorIncluded),
+      unassessed: projectPopulation(unassessed),
+    }),
+  });
+}
+
+function originAccumulator(
+  origin: OverviewRollupInput["inclusionOrigin"],
+  authenticallyIncluded: PopulationAccumulator,
+  operatorIncluded: PopulationAccumulator,
+  unassessed: PopulationAccumulator,
+): PopulationAccumulator {
+  if (origin === "authentically-included") return authenticallyIncluded;
+  if (origin === "operator-included") return operatorIncluded;
+  return unassessed;
+}
+
+interface PopulationAccumulator {
+  messageVolume: number;
+  evaluatedMessages: number;
+  alignedMessages: number;
+  readonly sources: Set<string>;
+}
+
+function populationAccumulator(): PopulationAccumulator {
+  return { messageVolume: 0, evaluatedMessages: 0, alignedMessages: 0, sources: new Set() };
+}
+
+function addRollup(population: PopulationAccumulator, row: OverviewRollupInput): void {
+  const weightedMessages = row._sample_interval * row.messageCount;
+  if (!Number.isSafeInteger(weightedMessages)) {
+    throw new Error("overview weighted message count is unsafe");
+  }
+  population.messageVolume += weightedMessages;
+  if (!Number.isSafeInteger(population.messageVolume)) {
+    throw new Error("overview message volume is unsafe");
+  }
+  population.sources.add(row.sourceIp);
+
+  const outcome = alignmentOutcome(
+    evaluatedResult(row.dkimEvaluated),
+    evaluatedResult(row.spfEvaluated),
+  );
+  if (outcome === "unknown") return;
+  population.evaluatedMessages += weightedMessages;
+  if (!Number.isSafeInteger(population.evaluatedMessages)) {
+    throw new Error("overview evaluated message count is unsafe");
+  }
+  if (outcome === "pass") {
+    population.alignedMessages += weightedMessages;
+    if (!Number.isSafeInteger(population.alignedMessages)) {
+      throw new Error("overview aligned message count is unsafe");
+    }
+  }
+}
+
+function projectPopulation(population: PopulationAccumulator): OverviewTrafficPopulation {
+  return Object.freeze({
+    messageVolume: population.messageVolume,
     alignedPassRate:
-      evaluatedMessages === 0
+      population.evaluatedMessages === 0
         ? null
-        : Math.round((alignedMessages / evaluatedMessages) * 10_000) / 100,
-    sendingSources: sources.size,
+        : Math.round((population.alignedMessages / population.evaluatedMessages) * 10_000) / 100,
+    sendingSources: population.sources.size,
   });
 }
 

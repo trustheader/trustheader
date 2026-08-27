@@ -60,7 +60,19 @@ export function createD1OverviewRepository(options: {
            SUM(row.count) AS message_count,
            row.source_ip,
            row.dkim_evaluated,
-           row.spf_evaluated
+           row.spf_evaluated,
+           CASE (
+             SELECT override.decision
+             FROM report_authenticity_override AS override
+             WHERE override.tenant_id = report.tenant_id
+               AND override.report_id = report.id
+             ORDER BY override.commit_order DESC
+             LIMIT 1
+           )
+             WHEN 'include' THEN 'operator-included'
+             WHEN report.authenticity_effective_disposition = 'include' THEN 'authentically-included'
+             ELSE 'unassessed'
+           END AS inclusion_origin
          FROM dmarc_row AS row
          INNER JOIN report
            ON report.tenant_id = row.tenant_id
@@ -77,8 +89,8 @@ export function createD1OverviewRepository(options: {
              OR report.authenticity_effective_disposition = 'include')
          GROUP BY
            row.tenant_id, row.source_ip,
-           row.dkim_evaluated, row.spf_evaluated
-         ORDER BY row.source_ip, row.dkim_evaluated, row.spf_evaluated
+           row.dkim_evaluated, row.spf_evaluated, inclusion_origin
+         ORDER BY row.source_ip, row.dkim_evaluated, row.spf_evaluated, inclusion_origin
          LIMIT 5001`,
         [tenant, since, until],
       ).all();
@@ -123,7 +135,19 @@ function rollupFromRow(value: unknown, tenantId: string): OverviewRollupInput {
     sourceIp: nonemptyString(row.source_ip, "source IP"),
     dkimEvaluated: nonemptyString(row.dkim_evaluated, "DKIM result"),
     spfEvaluated: nonemptyString(row.spf_evaluated, "SPF result"),
+    inclusionOrigin: inclusionOrigin(row.inclusion_origin),
   };
+}
+
+function inclusionOrigin(value: unknown): OverviewRollupInput["inclusionOrigin"] {
+  if (
+    value === "authentically-included" ||
+    value === "operator-included" ||
+    value === "unassessed"
+  ) {
+    return value;
+  }
+  throw new Error("overview rollup inclusion origin is invalid");
 }
 
 function assessmentFromRow(value: unknown, tenantId: string): OverviewAssessmentActivityInput {

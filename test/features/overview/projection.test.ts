@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-
-import { projectOverview } from "../../../src/features/overview/projection";
 import type { OverviewInput } from "../../../src/features/overview/model";
+import { projectOverview } from "../../../src/features/overview/projection";
 
 const input: OverviewInput = {
   domains: [
@@ -50,6 +49,7 @@ const input: OverviewInput = {
       sourceIp: "192.0.2.1",
       dkimEvaluated: "pass",
       spfEvaluated: "fail",
+      inclusionOrigin: "authentically-included",
     },
     {
       _sample_interval: 2,
@@ -57,6 +57,7 @@ const input: OverviewInput = {
       sourceIp: "192.0.2.2",
       dkimEvaluated: "fail",
       spfEvaluated: "fail",
+      inclusionOrigin: "authentically-included",
     },
     {
       _sample_interval: 3,
@@ -64,6 +65,7 @@ const input: OverviewInput = {
       sourceIp: "192.0.2.2",
       dkimEvaluated: "unknown",
       spfEvaluated: "fail",
+      inclusionOrigin: "operator-included",
     },
   ],
   alerts: [
@@ -95,6 +97,23 @@ describe("overview projection", () => {
     expect(overview.messageVolume).toBe(74);
     expect(overview.alignedPassRate).toBe(80);
     expect(overview.sendingSources).toBe(2);
+    expect(overview.authenticityOrigins).toEqual({
+      authenticallyIncluded: {
+        messageVolume: 50,
+        alignedPassRate: 80,
+        sendingSources: 2,
+      },
+      operatorIncluded: {
+        messageVolume: 24,
+        alignedPassRate: null,
+        sendingSources: 1,
+      },
+      unassessed: {
+        messageVolume: 0,
+        alignedPassRate: null,
+        sendingSources: 0,
+      },
+    });
   });
 
   it("counts pass plus unknown as pass and excludes only indeterminate combinations", () => {
@@ -107,6 +126,7 @@ describe("overview projection", () => {
           sourceIp: "192.0.2.20",
           dkimEvaluated: "pass",
           spfEvaluated: "unknown",
+          inclusionOrigin: "authentically-included",
         },
         {
           _sample_interval: 1,
@@ -114,6 +134,7 @@ describe("overview projection", () => {
           sourceIp: "192.0.2.21",
           dkimEvaluated: "unknown",
           spfEvaluated: "pass",
+          inclusionOrigin: "authentically-included",
         },
         {
           _sample_interval: 1,
@@ -121,6 +142,7 @@ describe("overview projection", () => {
           sourceIp: "192.0.2.22",
           dkimEvaluated: "fail",
           spfEvaluated: "fail",
+          inclusionOrigin: "authentically-included",
         },
         {
           _sample_interval: 5,
@@ -128,6 +150,7 @@ describe("overview projection", () => {
           sourceIp: "192.0.2.23",
           dkimEvaluated: "fail",
           spfEvaluated: "unknown",
+          inclusionOrigin: "authentically-included",
         },
       ],
     });
@@ -221,6 +244,7 @@ describe("overview projection", () => {
     expect(Object.keys(projectOverview(input)).sort()).toEqual([
       "alignedPassRate",
       "attention",
+      "authenticityOrigins",
       "messageVolume",
       "monitoredDomains",
       "recentActivity",

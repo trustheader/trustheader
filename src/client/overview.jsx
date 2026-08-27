@@ -114,10 +114,36 @@ function isOverview(value) {
         value.alignedPassRate <= 100)) &&
     Number.isSafeInteger(value.sendingSources) &&
     value.sendingSources >= 0 &&
+    isAuthenticityOrigins(value.authenticityOrigins) &&
     Array.isArray(value.attention) &&
     value.attention.every(isAttentionItem) &&
     Array.isArray(value.recentActivity) &&
     value.recentActivity.every(isActivityItem)
+  );
+}
+
+function isAuthenticityOrigins(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    isTrafficPopulation(value.authenticallyIncluded) &&
+    isTrafficPopulation(value.operatorIncluded) &&
+    isTrafficPopulation(value.unassessed)
+  );
+}
+
+function isTrafficPopulation(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Number.isSafeInteger(value.messageVolume) &&
+    value.messageVolume >= 0 &&
+    (value.alignedPassRate === null ||
+      (typeof value.alignedPassRate === "number" &&
+        value.alignedPassRate >= 0 &&
+        value.alignedPassRate <= 100)) &&
+    Number.isSafeInteger(value.sendingSources) &&
+    value.sendingSources >= 0
   );
 }
 

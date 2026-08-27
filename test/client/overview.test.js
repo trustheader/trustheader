@@ -14,6 +14,23 @@ const overview = {
   messageVolume: 1200,
   alignedPassRate: 98.4,
   sendingSources: 12,
+  authenticityOrigins: {
+    authenticallyIncluded: {
+      messageVolume: 1100,
+      alignedPassRate: 98.6,
+      sendingSources: 11,
+    },
+    operatorIncluded: {
+      messageVolume: 100,
+      alignedPassRate: 96,
+      sendingSources: 1,
+    },
+    unassessed: {
+      messageVolume: 0,
+      alignedPassRate: null,
+      sendingSources: 0,
+    },
+  },
   attention: [
     {
       policyDomain: "example.com",
@@ -126,6 +143,11 @@ describe("overview client", () => {
 
     expect(html).toContain("Messages observed (30d)");
     expect(html).toContain("1,200");
+    expect(html).toContain("Authentically included");
+    expect(html).toContain("Operator included");
+    expect(html).toContain("Unassessed");
+    expect(html).toContain("1,100");
+    expect(html).toContain("100");
     expect(html).toContain("Could not check");
     expect(html).toContain('href="/domains/example.com"');
     expect(html).toContain('href="/alerts"');

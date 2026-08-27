@@ -23,6 +23,21 @@ export interface OverviewRollupInput {
   readonly sourceIp: string;
   readonly dkimEvaluated: string;
   readonly spfEvaluated: string;
+  readonly inclusionOrigin: OverviewInclusionOrigin;
+}
+
+export type OverviewInclusionOrigin = "authentically-included" | "operator-included" | "unassessed";
+
+export interface OverviewTrafficPopulation {
+  readonly messageVolume: number;
+  readonly alignedPassRate: number | null;
+  readonly sendingSources: number;
+}
+
+export interface OverviewAuthenticityOrigins {
+  readonly authenticallyIncluded: OverviewTrafficPopulation;
+  readonly operatorIncluded: OverviewTrafficPopulation;
+  readonly unassessed: OverviewTrafficPopulation;
 }
 
 export interface OverviewAlertActivityInput {
@@ -79,6 +94,7 @@ export interface OverviewModel {
   readonly messageVolume: number;
   readonly alignedPassRate: number | null;
   readonly sendingSources: number;
+  readonly authenticityOrigins: OverviewAuthenticityOrigins;
   readonly attention: readonly OverviewAttentionItem[];
   readonly recentActivity: readonly OverviewActivityItem[];
 }
