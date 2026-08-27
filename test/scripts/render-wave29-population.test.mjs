@@ -63,7 +63,12 @@ describe("Wave 29 synthetic aggregate population renderer", () => {
 
   it.each([
     { kind: "forwarded", domain: "not a domain", sourceIp: "192.0.2.53", reportId: "wave29test" },
-    { kind: "forwarded", domain: "fixture.example.com", sourceIp: "192.0.2.53", reportId: "wave29test" },
+    {
+      kind: "forwarded",
+      domain: "fixture.example.com",
+      sourceIp: "192.0.2.53",
+      reportId: "wave29test",
+    },
     { kind: "forwarded", domain: FIXTURE_DOMAIN, sourceIp: "not-an-ip", reportId: "wave29test" },
     { kind: "forwarded", domain: FIXTURE_DOMAIN, sourceIp: "192.0.2.53", reportId: "unsafe-id" },
     { kind: "forwarded", domain: FIXTURE_DOMAIN, sourceIp: "192.0.2.53", reportId: "wave29a..b" },
