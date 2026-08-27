@@ -1,10 +1,19 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
+
 import { describe, expect, it, vi } from "vitest";
 
+import type { TenantDatabase } from "../../src/data/tenant";
 import {
+  createD1ManagedRecordRepository,
   createManagedRecordService,
   type ManagedRecordComparison,
   type ManagedRecordRepository,
 } from "../../src/dns/managed-records";
+
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 const comparison: ManagedRecordComparison = {
   tenantId: "tenant-a",
@@ -34,6 +43,44 @@ const comparison: ManagedRecordComparison = {
 };
 
 describe("managed DNS record restoration", () => {
+  it("reserves a tenant-scoped DNS operation through real SQLite bindings", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+      sqlite.exec(
+        readFileSync(join(repositoryRoot, "migrations/0048_dns_operation_reservation.sql"), "utf8"),
+      );
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-a', 'Tenant A', '2026-08-24T00:00:00.000Z');
+      `);
+      const repository = createD1ManagedRecordRepository(
+        sqliteTenantDatabase(sqlite) as unknown as D1Database,
+      );
+
+      await expect(
+        repository.reserveOperation({
+          tenantId: "tenant-a",
+          operationId: "01K3C000000000000000000010",
+          name: "fixture._report._dmarc.example.invalid",
+          type: "TXT",
+          expectedCurrent: ["v=DMARC1; p=none;"],
+          proposed: ["v=DMARC1;"],
+        }),
+      ).resolves.toBe("reserved");
+      expect(
+        sqlite.prepare("SELECT tenant_id, operation_id, state, attempts FROM dns_operation").get(),
+      ).toEqual({
+        tenant_id: "tenant-a",
+        operation_id: "01K3C000000000000000000010",
+        state: "reserved",
+        attempts: 1,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("restores the exact last-known-good value and appends actor/from/to history", async () => {
     const repository = memoryRepository();
     const apply = vi.fn(() =>
@@ -152,4 +199,43 @@ function memoryRepository(): ManagedRecordRepository & {
     reserveOperation: vi.fn(() => Promise.resolve("reserved" as const)),
     appendRestore: vi.fn(() => Promise.resolve("appended" as const)),
   };
+}
+
+function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
+  return {
+    prepare(sql) {
+      let bindings: readonly unknown[] = [];
+      const statement = {
+        bind(...values: unknown[]) {
+          bindings = values;
+          return statement;
+        },
+        first() {
+          return Promise.resolve(sqlite.prepare(sql).get(...sqliteBindings(bindings)) ?? null);
+        },
+        all() {
+          return Promise.resolve({ results: sqlite.prepare(sql).all(...sqliteBindings(bindings)) });
+        },
+        run() {
+          const result = sqlite.prepare(sql).run(...sqliteBindings(bindings));
+          return Promise.resolve({ meta: { changes: Number(result.changes) } });
+        },
+      };
+      return statement;
+    },
+  };
+}
+
+function sqliteBindings(values: readonly unknown[]): (string | number | bigint | null)[] {
+  return values.map((value) => {
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "bigint"
+    ) {
+      return value;
+    }
+    throw new Error("test database received a non-SQL binding");
+  });
 }

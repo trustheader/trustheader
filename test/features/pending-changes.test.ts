@@ -1,5 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
+
 import { describe, expect, it, vi } from "vitest";
 
+import type { TenantDatabase } from "../../src/data/tenant";
 import {
   createD1PendingChangeStore,
   createPendingChangeService,
@@ -8,8 +14,50 @@ import {
 } from "../../src/features/pending-changes";
 
 const changeId = "01J00000000000000000000000";
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 describe("pending changes", () => {
+  it("persists and transitions a tenant-scoped change through real SQLite bindings", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0040_pending_change.sql"), "utf8"));
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-a', 'Tenant A', '2026-08-24T00:00:00.000Z');
+        INSERT INTO monitored_domain (
+          tenant_id, domain, added_at, ingest_mode, report_token, is_active
+        ) VALUES (
+          'tenant-a', 'example.invalid', '2026-08-24T00:00:00.000Z',
+          'central', 'fixture-token', 1
+        );
+      `);
+      const store = createD1PendingChangeStore(sqliteTenantDatabase(sqlite));
+
+      await expect(store.create(pendingChange())).resolves.toBe(true);
+      await expect(
+        store.transition({
+          tenantId: "tenant-a",
+          id: changeId,
+          from: ["pending"],
+          to: "approved",
+          actor: "operator",
+          at: "2026-08-25T00:01:00.000Z",
+        }),
+      ).resolves.toMatchObject({ tenantId: "tenant-a", id: changeId, state: "approved" });
+      expect(
+        sqlite.prepare("SELECT tenant_id, id, state, decided_by FROM pending_change").get(),
+      ).toEqual({
+        tenant_id: "tenant-a",
+        id: changeId,
+        state: "approved",
+        decided_by: "operator",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("batches creation with its initial transition when the database supports transactions", async () => {
     const run = vi.fn(() => Promise.resolve());
     const statements: unknown[] = [];
@@ -136,6 +184,45 @@ function pendingChange(): PendingChange {
     failureDetail: null,
     workflowId: "01J00000000000000000000001",
   };
+}
+
+function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
+  return {
+    prepare(sql) {
+      let bindings: readonly unknown[] = [];
+      const statement = {
+        bind(...values: unknown[]) {
+          bindings = values;
+          return statement;
+        },
+        first() {
+          return Promise.resolve(sqlite.prepare(sql).get(...sqliteBindings(bindings)) ?? null);
+        },
+        all() {
+          return Promise.resolve({ results: sqlite.prepare(sql).all(...sqliteBindings(bindings)) });
+        },
+        run() {
+          const result = sqlite.prepare(sql).run(...sqliteBindings(bindings));
+          return Promise.resolve({ meta: { changes: Number(result.changes) } });
+        },
+      };
+      return statement;
+    },
+  };
+}
+
+function sqliteBindings(values: readonly unknown[]): (string | number | bigint | null)[] {
+  return values.map((value) => {
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "bigint"
+    ) {
+      return value;
+    }
+    throw new Error("test database received a non-SQL binding");
+  });
 }
 
 function record(current: string) {

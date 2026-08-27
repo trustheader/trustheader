@@ -380,13 +380,12 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
         database,
         input.tenantId,
         `INSERT INTO dns_operation
-         (operation_id, tenant_id, canonical_fingerprint, name, record_type,
+         (tenant_id, operation_id, canonical_fingerprint, name, record_type,
           expected_current_json, proposed_json, first_attempt_at, state, attempts)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1)
-         ON CONFLICT (operation_id) DO NOTHING`,
+         ON CONFLICT (tenant_id, operation_id) DO NOTHING`,
         [
           input.operationId,
-          input.tenantId,
           fingerprint,
           input.name,
           input.type,

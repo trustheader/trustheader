@@ -336,7 +336,7 @@ export function createD1PendingChangeStore(database: TenantDatabase): PendingCha
         const insert = prepareTenantScoped(
           database,
           changeTenant(change),
-          `INSERT INTO pending_change (id, tenant_id, policy_domain, record_key, record_kind, record_name, record_type, current_values_json, proposed_values_json, evidence_json, state, detected_at, expires_at, workflow_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO pending_change (tenant_id, id, policy_domain, record_key, record_kind, record_name, record_type, current_values_json, proposed_values_json, evidence_json, state, detected_at, expires_at, workflow_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             change.id,
             change.policyDomain,
@@ -388,7 +388,7 @@ export function createD1PendingChangeStore(database: TenantDatabase): PendingCha
       const result = await prepareTenantScoped(
         database,
         input.tenantId,
-        `UPDATE pending_change SET state = ?, decided_at = CASE WHEN ? IN ('approved', 'declined') THEN ? ELSE decided_at END, decided_by = CASE WHEN ? IN ('approved', 'declined') THEN ? ELSE decided_by END, applied_at = CASE WHEN ? = 'applying' THEN ? ELSE applied_at END, verified_at = CASE WHEN ? = 'verified' THEN ? ELSE verified_at END, failure_detail = CASE WHEN ? = 'failed' THEN ? ELSE failure_detail END WHERE tenant_id = ? AND id = ? AND state = ?`,
+        `UPDATE pending_change SET state = ?2, decided_at = CASE WHEN ?3 IN ('approved', 'declined') THEN ?4 ELSE decided_at END, decided_by = CASE WHEN ?5 IN ('approved', 'declined') THEN ?6 ELSE decided_by END, applied_at = CASE WHEN ?7 = 'applying' THEN ?8 ELSE applied_at END, verified_at = CASE WHEN ?9 = 'verified' THEN ?10 ELSE verified_at END, failure_detail = CASE WHEN ?11 = 'failed' THEN ?12 ELSE failure_detail END WHERE tenant_id = ?1 AND id = ?13 AND state = ?14`,
         [
           input.to,
           input.to,
