@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { handle } from "../../src/api/modules/audit";
 import type { AuditEventStore } from "../../src/audit/recorder";
+import { attachAccessAuthorization } from "../../src/security/roles";
 
 describe("audit API", () => {
   it("offers only a bounded tenant-scoped filtered read", async () => {
@@ -34,6 +35,17 @@ describe("audit API", () => {
     expect(response?.headers.get("allow")).toBe("GET");
     expect(list).not.toHaveBeenCalled();
   });
+
+  it("denies viewers without exposing tenant audit events", async () => {
+    const list = vi.fn<AuditEventStore["list"]>(async () => ({ events: [], nextCursor: null }));
+    const response = await handle(
+      authenticatedRequest("/api/v1/audit"),
+      dependencies(list, "viewer"),
+    );
+
+    expect(response?.status).toBe(403);
+    expect(list).not.toHaveBeenCalled();
+  });
 });
 
 function authenticatedRequest(path: string, init?: RequestInit): Request {
@@ -43,13 +55,20 @@ function authenticatedRequest(path: string, init?: RequestInit): Request {
   });
 }
 
-function dependencies(list: AuditEventStore["list"]) {
+function dependencies(list: AuditEventStore["list"], role: "operator" | "viewer" = "operator") {
+  const identityKey = `${role}@example.invalid`;
   return {
     accessEnvironment: {
       ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
       ACCESS_POLICY_AUD: "a".repeat(32),
     },
-    accessVerification: { verifyToken: async () => ({ sub: "operator-key" }) },
+    accessVerification: {
+      verifyToken: async () =>
+        attachAccessAuthorization(
+          { email: identityKey },
+          { identityKey, role, source: "identity-role", bootstrapOpen: false },
+        ),
+    },
     tenantId: "tenant-a",
     reports: {} as never,
     audit: { append: vi.fn(), list },

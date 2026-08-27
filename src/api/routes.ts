@@ -258,9 +258,14 @@ export async function routeApiV1Request(
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
   const url = new URL(request.url);
-  const route = matchApiRoute(request.method, url.pathname) ?? {
+  const matchedRoute = matchApiRoute(request.method, url.pathname);
+  const route = matchedRoute ?? {
     method: request.method.toUpperCase(),
     path: url.pathname,
+  };
+  const auditRoute = matchedRoute ?? {
+    method: request.method.toUpperCase(),
+    path: "/api/v1/unknown",
   };
   if (request.method !== "GET") {
     let identity;
@@ -274,30 +279,44 @@ export async function routeApiV1Request(
       return apiAccessErrorResponse(error);
     }
     const decision = await authorize(identity, route, request);
-    if (!decision.allowed) return apiError(403, "access-denied", "Access denied");
-    const response = await dispatchApiV1Request(request, dependencies);
-    try {
-      await createAuditRecorder(dependencies).record({
-        actor: accessIdentityKey(identity),
-        method: request.method.toUpperCase(),
-        routePath: route.path,
-        pathParams: routePathParams(route.path, url.pathname),
-        outcome: response.status,
-        at: new Date().toISOString(),
-      });
-    } catch {
-      console.error(
-        JSON.stringify({
-          event: "audit-record-failed",
-          method: request.method.toUpperCase(),
-          routePath: route.path,
-          outcome: response.status,
-        }),
-      );
+    if (!decision.allowed) {
+      const response = apiError(403, "access-denied", "Access denied");
+      await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
+      return response;
     }
+    const response = await dispatchApiV1Request(request, dependencies);
+    await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
     return response;
   }
   return dispatchApiV1Request(request, dependencies);
+}
+
+async function recordAuditOutcome(
+  dependencies: ApiHandlerDependencies,
+  identity: Parameters<typeof accessIdentityKey>[0],
+  route: ApiRouteDescriptor,
+  pathname: string,
+  outcome: number,
+): Promise<void> {
+  try {
+    await createAuditRecorder(dependencies).record({
+      actor: accessIdentityKey(identity),
+      method: route.method.toUpperCase(),
+      routePath: route.path,
+      pathParams: routePathParams(route.path, pathname),
+      outcome,
+      at: new Date().toISOString(),
+    });
+  } catch {
+    console.error(
+      JSON.stringify({
+        event: "audit-record-failed",
+        method: route.method.toUpperCase(),
+        routePath: route.path,
+        outcome,
+      }),
+    );
+  }
 }
 
 async function dispatchApiV1Request(
@@ -543,10 +562,18 @@ function routePathParams(template: string, pathname: string): Readonly<Record<st
   return Object.fromEntries(
     expected.flatMap((part, index) =>
       part.startsWith(":") && actual[index] !== undefined
-        ? [[part.slice(1), decodeURIComponent(actual[index])]]
+        ? [[part.slice(1), decodedPathSegment(actual[index])]]
         : [],
     ),
   );
+}
+
+function decodedPathSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 export async function handleAssessmentCollection(

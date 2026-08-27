@@ -198,6 +198,7 @@ export interface ExactValueDnsRuntime {
 }
 
 const PROOF_MUTATION_LEASE_MS = 60_000;
+const PROOF_MUTATION_PROVIDER_TIMEOUT_MS = 5_000;
 
 export async function applyExactValue(
   env: ReportAuthorizationDnsEnvironment,
@@ -469,12 +470,21 @@ async function applyExactValueInternal(
       const publisher =
         runtime.createPublisher?.(token, zoneId) ??
         createExactValueDnsPublisher({ apiToken: token, zoneId });
-      const provider = await publisher.replace(
-        normalized.name,
-        normalized.type,
-        normalized.expectedCurrent,
-        normalized.proposed,
-      );
+      let provider: Awaited<ReturnType<ExactValueDnsPublisher["replace"]>>;
+      try {
+        provider = await publisher.replace(
+          normalized.name,
+          normalized.type,
+          normalized.expectedCurrent,
+          normalized.proposed,
+          { signal: AbortSignal.timeout(PROOF_MUTATION_PROVIDER_TIMEOUT_MS) },
+        );
+      } catch {
+        if (typeof proofLeaseToken === "string") {
+          await releaseAmbiguousProofLease(env.DB, normalized, proofLeaseToken);
+        }
+        return { status: "unavailable" };
+      }
       if (provider === "stale-current") {
         const failed = await markFailed(
           env.DB,
@@ -742,6 +752,18 @@ async function markFailed(
           .bind(error, input.operationId, input.tenantId, proofLeaseToken);
   const result = await statement.run();
   return result.meta.changes === 1;
+}
+async function releaseAmbiguousProofLease(
+  database: D1Database,
+  input: ExactValueDnsOperation,
+  proofLeaseToken: string,
+): Promise<void> {
+  await database
+    .prepare(
+      "UPDATE dns_operation SET last_error = 'provider-outcome-ambiguous', proof_lease_token = NULL, proof_lease_expires_at = NULL WHERE operation_id = ? AND tenant_id = ? AND state = 'reserved' AND proof_lease_token = ?",
+    )
+    .bind(input.operationId, input.tenantId, proofLeaseToken)
+    .run();
 }
 async function markReadBackOkAndLedger(
   database: D1Database,

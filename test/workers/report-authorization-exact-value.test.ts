@@ -470,6 +470,55 @@ describe("report-authorization exact-value state machine", () => {
     sqlite.close();
   });
 
+  it("clears an ambiguous provider lease and reconciles an already-applied retry", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current = ["old"];
+    let batchWrites = 0;
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (same(current, proposed)) return "already-applied";
+        if (!same(current, expected)) return "stale-current";
+        batchWrites += 1;
+        current = [...proposed];
+        throw new Error("synthetic timeout after provider acceptance");
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read: async () => current, replace })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+    const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+    const input = { name: operation.name, type: "TXT", value: "scratch" } as const;
+
+    await expect(proofScratchWrite(env as never, { tenantId }, input, runtime)).resolves.toEqual({
+      status: "unavailable",
+    });
+    expect(
+      sqlite
+        .prepare(
+          "SELECT state, last_error, proof_lease_token, proof_lease_expires_at FROM dns_operation",
+        )
+        .get(),
+    ).toMatchObject({
+      state: "reserved",
+      last_error: "provider-outcome-ambiguous",
+      proof_lease_token: null,
+      proof_lease_expires_at: null,
+    });
+
+    await expect(proofScratchWrite(env as never, { tenantId }, input, runtime)).resolves.toEqual({
+      status: "verified",
+    });
+    expect(batchWrites).toBe(1);
+    expect(replace).toHaveBeenCalledTimes(2);
+    expect(state(sqlite)).toMatchObject({ state: "read-back-ok", attempts: 2 });
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_ledger").get(),
+    ).toMatchObject({ count: 1 });
+    sqlite.close();
+  });
+
   it("leases a reserved proof so concurrent retries call the provider at most once", async () => {
     const sqlite = schema();
     const database = d1(sqlite);

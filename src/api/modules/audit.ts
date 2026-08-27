@@ -1,5 +1,6 @@
 import type { AuditEventFilters, AuditEventStore } from "../../audit/recorder";
 import { authenticateAccessRequest } from "../../security/access";
+import { accessAuthorizationFromPayload } from "../../security/roles";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -19,10 +20,19 @@ export async function handle(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== AUDIT_PATH) return null;
+  let identity;
   try {
-    await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
+    identity = await authenticateAccessRequest(
+      request,
+      context.accessEnvironment,
+      context.accessVerification,
+    );
   } catch (error) {
     return apiAccessErrorResponse(error);
+  }
+  const authorization = accessAuthorizationFromPayload(identity);
+  if (authorization === null || authorization.role === "viewer") {
+    return apiError(403, "access-denied", "Access denied");
   }
   if (request.method !== "GET") {
     return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });

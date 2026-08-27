@@ -20,7 +20,17 @@ describe("managed-record restoration authorization and audit dispatch", () => {
 
     expect(viewerResponse.status).toBe(403);
     expect(restore).not.toHaveBeenCalled();
-    expect(auditAppend).not.toHaveBeenCalled();
+    expect(auditAppend).toHaveBeenCalledWith(
+      "tenant-a",
+      expect.objectContaining({
+        actor: "viewer@example.invalid",
+        method: "POST",
+        routePath: "/api/v1/managed-records/:recordKey/restore",
+        pathParams: { recordKey: "managed-key" },
+        outcome: 403,
+      }),
+    );
+    auditAppend.mockClear();
 
     const operatorResponse = await routeApiV1Request(
       request(),

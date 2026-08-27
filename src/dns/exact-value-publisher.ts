@@ -7,6 +7,7 @@ export interface ExactValueDnsPublisher {
     type: string,
     expected: readonly string[],
     proposed: readonly string[],
+    options?: { readonly signal?: AbortSignal },
   ): Promise<"applied" | "already-applied" | "stale-current">;
 }
 
@@ -25,10 +26,11 @@ export function createExactValueDnsPublisher(options: {
   const records = async (
     name: string,
     type: string,
+    signal?: AbortSignal,
   ): Promise<Array<{ id: string; content: string }>> => {
     const response = await fetcher(
       `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`,
-      { headers, signal: AbortSignal.timeout(5_000) },
+      { headers, signal: signal ?? AbortSignal.timeout(5_000) },
     );
     const body: unknown = response.ok ? await response.json() : null;
     if (!response.ok || !validList(body)) throw new Error("DNS provider lookup failed");
@@ -42,8 +44,8 @@ export function createExactValueDnsPublisher(options: {
     async read(name, type) {
       return values(await records(name, type));
     },
-    async replace(name, type, expected, proposed) {
-      const current = await records(name, type);
+    async replace(name, type, expected, proposed, options) {
+      const current = await records(name, type, options?.signal);
       const currentValues = values(current);
       if (sameValues(currentValues, proposed)) return "already-applied";
       if (!sameValues(currentValues, expected)) return "stale-current";
@@ -52,7 +54,7 @@ export function createExactValueDnsPublisher(options: {
         {
           method: "POST",
           headers,
-          signal: AbortSignal.timeout(5_000),
+          signal: options?.signal ?? AbortSignal.timeout(5_000),
           body: JSON.stringify({
             deletes: current.map((record) => ({ id: record.id })),
             posts: proposed.map((content) => ({
