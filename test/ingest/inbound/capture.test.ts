@@ -4,6 +4,7 @@ import {
   assertInboundCaptureRequest,
   buildInboundCaptureRequest,
   createD1InboundCaptureStore,
+  MAX_CAPTURE_CLEANUP_BATCH,
   MAX_CAPTURE_WINDOW_MS,
   readInboundCaptureMode,
 } from "../../../src/ingest/inbound/capture";
@@ -77,6 +78,29 @@ describe("inbound structure capture", () => {
     });
   });
 
+  it("uses the embedded header boundary for a journal wrapper", () => {
+    const journalStructure = {
+      outerHeaderNames: ["other-header", "authentication-results", "arc-seal"],
+      embeddedHeaderNames: ["other-header", "authentication-results", "arc-authentication-results"],
+      wrapper: "multipart-message-rfc822" as const,
+    };
+
+    expect(
+      buildInboundCaptureRequest(
+        { expiresAt: "2026-08-24T12:30:00.000Z" },
+        journalStructure,
+        "journal-wrapper",
+      ),
+    ).toEqual({
+      expiresAt: "2026-08-24T12:30:00.000Z",
+      structure: {
+        ...journalStructure,
+        selectedHeaderBoundary: "embedded",
+        approvedHeaderOrder: ["authentication-results", "arc-authentication-results"],
+      },
+    });
+  });
+
   it("rejects invalid capture shape, boundary, approved names, and cardinality", () => {
     const valid = buildInboundCaptureRequest(
       { expiresAt: "2026-08-24T12:30:00.000Z" },
@@ -125,30 +149,75 @@ describe("inbound structure capture", () => {
     ).toThrow("inbound-capture-boundary-invalid");
   });
 
-  it("uses bounded expiry deletion and silently skips delayed expired capture", async () => {
-    const run = vi.fn(async () => ({ meta: { changes: 3 } }));
-    const bind = vi.fn(() => ({ run }));
-    const prepare = vi.fn((_sql: string) => ({ bind }));
+  it("lazily removes expired rows and skips delayed expired writes", async () => {
+    const rows = [
+      { expiresAt: "2026-08-24T12:30:00.000Z", structureJson: "expired" },
+      { expiresAt: "2026-08-24T13:30:00.000Z", structureJson: "live" },
+    ];
+    const bindings: unknown[][] = [];
+    const prepare = vi.fn((sql: string) => ({
+      bind: vi.fn((...parameters: unknown[]) => {
+        bindings.push(parameters);
+        return {
+          run: vi.fn(async () => {
+            if (sql.includes("DELETE FROM inbound_capture")) {
+              const cutoff = String(parameters[0]);
+              const before = rows.length;
+              rows.splice(0, rows.length, ...rows.filter((row) => row.expiresAt > cutoff));
+              return { meta: { changes: before - rows.length } };
+            }
+            rows.push({
+              expiresAt: String(parameters[2]),
+              structureJson: String(parameters[3]),
+            });
+            return { meta: { changes: 1 } };
+          }),
+        };
+      }),
+    }));
     const store = createD1InboundCaptureStore({ prepare } as never);
-    await expect(store.deleteExpired(now)).resolves.toBe(3);
-    expect(prepare.mock.calls[0]?.[0]).toContain("LIMIT ?");
-    expect(bind).toHaveBeenCalledWith(now.toISOString(), 2048);
-    await expect(store.deleteExpired(now, 2049)).rejects.toThrow(
-      "inbound-capture-cleanup-limit-invalid",
-    );
 
     vi.useFakeTimers();
     vi.setSystemTime("2026-08-24T12:31:00.000Z");
-    await store.save("tenant-a", now.toISOString(), {
-      expiresAt: "2026-08-24T12:30:00.000Z",
-      structure: {
-        ...structure,
-        selectedHeaderBoundary: "outer",
-        approvedHeaderOrder: ["authentication-results", "arc-seal"],
-      },
-    });
-    vi.useRealTimers();
-    expect(prepare).toHaveBeenCalledTimes(1);
+    try {
+      await store.save("tenant-a", now.toISOString(), {
+        expiresAt: "2026-08-24T13:00:00.000Z",
+        structure: {
+          ...structure,
+          selectedHeaderBoundary: "outer",
+          approvedHeaderOrder: ["authentication-results", "arc-seal"],
+        },
+      });
+      await store.save("tenant-a", "2026-08-24T12:00:00.000Z", {
+        expiresAt: "2026-08-24T12:30:00.000Z",
+        structure: {
+          ...structure,
+          selectedHeaderBoundary: "outer",
+          approvedHeaderOrder: ["authentication-results", "arc-seal"],
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(rows.map((row) => row.expiresAt)).toEqual([
+      "2026-08-24T13:30:00.000Z",
+      "2026-08-24T13:00:00.000Z",
+    ]);
+    expect(prepare).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("DELETE FROM inbound_capture"),
+    );
+    expect(prepare).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("INSERT INTO inbound_capture"),
+    );
+    expect(prepare).toHaveBeenNthCalledWith(
+      3,
+      expect.stringContaining("DELETE FROM inbound_capture"),
+    );
+    expect(bindings[0]).toEqual(["2026-08-24T12:31:00.000Z", MAX_CAPTURE_CLEANUP_BATCH]);
+    expect(prepare).toHaveBeenCalledTimes(3);
   });
 
   it("rejects a future capture timestamp before persistence", async () => {

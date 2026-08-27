@@ -46,10 +46,11 @@ mix, impersonation signals, authentication trust, or a provider's forwarding sem
 
 1. Remove `INBOUND_CAPTURE_MODE` from ingest immediately after the bounded read-back; do not replace
    it with an empty or longer-lived value.
-2. Read the deployment configuration back and confirm the variable is absent. Confirm the processor
-   remains deployed with its bounded expiry cleanup.
-3. After the recorded expiry, read back a count only and confirm the capture rows are absent. The
-   processor deletes at most 32 expired rows per scheduled invocation, so repeat this count-only
-   check until zero if the window produced more than 32 rows.
+2. Read the deployment configuration back and confirm the variable is absent. Confirm the ingest
+   path retains bounded lazy expiry cleanup before any later valid capture write; no permanent
+   capture-expiry cron should be deployed.
+3. After the recorded expiry, read back a count only and use the root-only teardown operation until
+   it is zero. A later valid capture write also deletes at most 2,048 expired rows before inserting,
+   but do not wait for future traffic to perform this window's teardown.
 4. Record only the active/inactive transition, count, expiry-cleanup outcome, and any unproven
    boundary. Do not classify a missing capture as a passing fixture proof.

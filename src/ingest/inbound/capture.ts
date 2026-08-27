@@ -97,7 +97,6 @@ export interface InboundCaptureDatabase {
 
 export interface InboundCaptureStore {
   save(tenantId: string, capturedAt: string, capture: InboundCaptureRequest): Promise<void>;
-  deleteExpired(now: Date, limit?: number): Promise<number>;
   deleteForTeardown(tenantId: string, limit?: number): Promise<number>;
 }
 
@@ -118,9 +117,11 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
       if (duration <= 0 || duration > MAX_CAPTURE_WINDOW_MS) {
         throw new Error("inbound-capture-expiry-invalid");
       }
+      const now = new Date();
+      await deleteExpired(database, now);
       // A delayed at-least-once queue delivery must not extend the operator's
       // capture window. Its normal evidence write has already succeeded.
-      if (Date.parse(expires) <= Date.now()) return;
+      if (Date.parse(expires) <= now.getTime()) return;
       const structureJson = JSON.stringify(capture.structure);
       await database
         .prepare(`INSERT INTO inbound_capture (
@@ -129,20 +130,6 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
         ON CONFLICT (tenant_id, captured_at, structure_json) DO NOTHING`)
         .bind(tenantId, captured, expires, structureJson)
         .run();
-    },
-    async deleteExpired(now: Date, limit = MAX_CAPTURE_CLEANUP_BATCH): Promise<number> {
-      assertCleanupLimit(limit);
-      const result = await database
-        .prepare(`DELETE FROM inbound_capture
-          WHERE id IN (
-            SELECT id FROM inbound_capture
-             WHERE expires_at <= ?
-             ORDER BY expires_at ASC, id ASC
-             LIMIT ?
-          )`)
-        .bind(now.toISOString(), limit)
-        .run();
-      return result.meta.changes ?? 0;
     },
     async deleteForTeardown(tenantId: string, limit = MAX_CAPTURE_CLEANUP_BATCH): Promise<number> {
       assertCleanupLimit(limit);
@@ -162,14 +149,26 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
   };
 }
 
-/** Root-only operational hooks for minute expiry and immediate teardown. */
-export async function expireInboundCaptureRecords(
+async function deleteExpired(
   database: InboundCaptureDatabase,
-  now = new Date(),
+  now: Date,
+  limit = MAX_CAPTURE_CLEANUP_BATCH,
 ): Promise<number> {
-  return createD1InboundCaptureStore(database).deleteExpired(now);
+  assertCleanupLimit(limit);
+  const result = await database
+    .prepare(`DELETE FROM inbound_capture
+      WHERE id IN (
+        SELECT id FROM inbound_capture
+         WHERE expires_at <= ?
+         ORDER BY expires_at ASC, id ASC
+         LIMIT ?
+      )`)
+    .bind(now.toISOString(), limit)
+    .run();
+  return result.meta.changes ?? 0;
 }
 
+/** Root-only operational hook for immediate teardown. */
 export async function teardownInboundCaptureRecords(
   database: InboundCaptureDatabase,
   tenantId: string,

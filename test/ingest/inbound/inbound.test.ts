@@ -316,9 +316,14 @@ describe("header-only extraction", () => {
       "Content-Type: multipart/mixed; boundary=journal\r\nFrom: wrapper@relay.invalid\r\n\r\n--journal\r\nContent-Type: message/rfc822\r\n\r\nFrom: forged@tenant.invalid\r\nTo: target@tenant.invalid\r\nAuthentication-Results: forged.invalid; dkim=pass\r\n\r\n",
       "SECRET EMBEDDED BODY",
     ]);
-    const result = await extractInboundHeaders(input.stream);
+    const result = await extractInboundHeaders(input.stream, undefined, { captureStructure: true });
     expect(result.embedded?.senderDomain).toBe("tenant.invalid");
     expect(result.embedded?.authenticationResults).toEqual(["forged.invalid; dkim=pass"]);
+    expect(result.structure).toEqual({
+      outerHeaderNames: ["other-header", "other-header"],
+      embeddedHeaderNames: ["other-header", "other-header", "authentication-results"],
+      wrapper: "multipart-message-rfc822",
+    });
     expect(input.cancel).toHaveBeenCalledOnce();
     expect(input.pulls).toHaveBeenCalledTimes(1);
   });
