@@ -242,7 +242,7 @@ describe("exact-lockfile release dependency evidence", () => {
     const lockfileText = readFileSync(path.join(repositoryRoot, "package-lock.json"), "utf8");
     const inventory = inventoryFromLockfile(lockfileText);
 
-    expect(inventory.packageCount).toBe(203);
+    expect(inventory.packageCount).toBe(211);
     expect(
       inventory.packages.filter(({ licence }) => licence.status !== "policy-compatible"),
     ).toEqual([]);
