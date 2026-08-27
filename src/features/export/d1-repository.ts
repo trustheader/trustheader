@@ -1,10 +1,10 @@
 import {
   EXPORT_FORMATS,
   EXPORT_RESOURCES,
-  MAX_EXPORT_LIMIT,
   type ExportQuery,
   type ExportRepository,
   type FindingExportRow,
+  MAX_EXPORT_LIMIT,
   type ReportExportRow,
   type SourceExportRow,
 } from "../../api/export";
@@ -465,7 +465,7 @@ function isReportType(value: unknown): value is ReportExportRow["report_type"] {
 }
 
 function isSchemaGeneration(value: unknown): value is ReportExportRow["schema_generation"] {
-  return value === "rfc7489" || value === "rfc9990" || value === "rfc8460";
+  return value === "rfc7489" || value === "rfc9990" || value === "rfc9991" || value === "rfc8460";
 }
 
 function isFindingStatus(value: unknown): value is FindingExportRow["status"] {

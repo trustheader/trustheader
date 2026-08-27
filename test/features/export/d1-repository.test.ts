@@ -137,6 +137,27 @@ describe("D1 export repository", () => {
     ]);
   });
 
+  it("exports stored failure reports with their RFC 9991 schema generation", async () => {
+    const captures: QueryCapture[] = [];
+    const failureReport = {
+      ...reportRow,
+      report_type: "dmarc-failure",
+      schema_generation: "rfc9991",
+    } as const;
+    const repository = createD1ExportRepository(database([[failureReport]], captures), {
+      pageSize: 10,
+    });
+
+    const rows = await repository.streamExportRows("tenant-a", query());
+
+    await expect(collect(rows)).resolves.toEqual([
+      expect.objectContaining({
+        report_type: "dmarc-failure",
+        schema_generation: "rfc9991",
+      }),
+    ]);
+  });
+
   it("pages reports with a stable keyset, tenant first, and no tenant field in output", async () => {
     const captures: QueryCapture[] = [];
     const secondReport = {
