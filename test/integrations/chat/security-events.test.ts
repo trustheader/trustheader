@@ -6,6 +6,7 @@ import {
   chatSecurityEventExpiry,
   createD1ChatSecurityEventStore,
 } from "../../../src/integrations/chat/security-events";
+import { databaseThrough, sqliteTenantDatabase } from "./sqlite";
 
 describe("chat security-event retention", () => {
   it("records a bounded rejection with an exact 30-day expiry", async () => {
@@ -81,5 +82,58 @@ describe("chat security-event retention", () => {
       }),
     ).rejects.toThrow("chat security event reason is invalid");
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("lists and purges tenant-resolved rejections at the exact 30-day boundary", async () => {
+    const sqlite = databaseThrough("0053_chat_identity.sql");
+    try {
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-synthetic', 'Synthetic tenant', '2026-01-01T00:00:00.000Z');
+      `);
+      const store = createD1ChatSecurityEventStore(sqliteTenantDatabase(sqlite));
+      const occurredAt = "2026-01-01T00:00:00.000Z";
+      const expiresAt = chatSecurityEventExpiry(occurredAt);
+      await store.record({
+        kind: "rejection",
+        tenantId: "tenant-synthetic",
+        platform: "teams",
+        routePath: "/integrations/teams",
+        actor: "chat-security:unauthenticated",
+        operation: null,
+        reason: "identity-unmapped",
+        outcome: 403,
+        replayKey: null,
+        occurredAt,
+      });
+      await store.record({
+        kind: "rejection",
+        tenantId: "tenant-synthetic",
+        platform: "slack",
+        routePath: "/integrations/slack",
+        actor: "chat-security:unauthenticated",
+        operation: null,
+        reason: "authentication-forged",
+        outcome: 401,
+        replayKey: null,
+        occurredAt: "2026-01-02T00:00:00.000Z",
+      });
+
+      await expect(store.listExpired(new Date(expiresAt))).resolves.toMatchObject([
+        {
+          kind: "rejection",
+          tenantId: "tenant-synthetic",
+          expiresAt,
+          reason: "identity-unmapped",
+        },
+      ]);
+      await expect(store.purgeExpired(new Date(expiresAt))).resolves.toBe(1);
+      await expect(store.listExpired(new Date(expiresAt))).resolves.toEqual([]);
+      await expect(store.listExpired(new Date("2026-02-01T00:00:00.000Z"))).resolves.toMatchObject([
+        { reason: "authentication-forged" },
+      ]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

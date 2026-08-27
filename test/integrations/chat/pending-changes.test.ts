@@ -35,6 +35,19 @@ describe("pending-change chat capability", () => {
       status: "unavailable",
     });
   });
+
+  it("fails closed instead of routing an unsupported decision to decline", async () => {
+    const decline = vi.fn(async () => pendingChange());
+    const decide = pendingChangeDecisionCapability({
+      approve: vi.fn(async () => pendingChange()),
+      decline,
+    });
+
+    await expect(decide({ ...input, decision: "unsupported" } as never)).resolves.toEqual({
+      status: "unavailable",
+    });
+    expect(decline).not.toHaveBeenCalled();
+  });
 });
 
 function pendingChange(): PendingChange {

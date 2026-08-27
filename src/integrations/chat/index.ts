@@ -21,18 +21,18 @@ import type {
   ChatTerminalOutcome,
 } from "./types";
 
-export { pendingChangeDecisionCapability } from "./pending-changes";
 export {
   createD1ChatIdentityCapability,
   createD1ChatIdentityStore,
   createMappedChatIdentityCapability,
 } from "./identity";
+export { pendingChangeDecisionCapability } from "./pending-changes";
 export {
   CHAT_REJECTION_RETENTION_DAYS,
   CHAT_REJECTION_RETENTION_MS,
-  MAX_CHAT_SECURITY_EVENT_DELETES_PER_RUN,
   chatSecurityEventExpiry,
   createD1ChatSecurityEventStore,
+  MAX_CHAT_SECURITY_EVENT_DELETES_PER_RUN,
 } from "./security-events";
 
 export type {

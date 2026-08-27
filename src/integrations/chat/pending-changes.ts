@@ -11,6 +11,9 @@ export function pendingChangeDecisionCapability(
   service: PendingChangeDecisionService,
 ): ChatProductCapabilities["decidePendingChange"] {
   return async (input) => {
+    if (input.decision !== "approve" && input.decision !== "decline") {
+      return { status: "unavailable" };
+    }
     try {
       const change =
         input.decision === "approve"
