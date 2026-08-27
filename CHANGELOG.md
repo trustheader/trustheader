@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.4.1](https://github.com/m7kni/dmarc-reporties/compare/v0.4.0...v0.4.1) (2026-08-27)
+
+
+### Documentation
+
+* correct the inbound route guidance to the underlying distinction ([6fda02b](https://github.com/m7kni/dmarc-reporties/commit/6fda02bc453debb301a8c1f1a723412493f954db))
+* file the CI trigger-deploy defect ([c0ee93c](https://github.com/m7kni/dmarc-reporties/commit/c0ee93c2e2f01a07647e0d998c7bdf43c49131a8))
+* file the permanent per-minute processor cron defect ([dd0c7d9](https://github.com/m7kni/dmarc-reporties/commit/dd0c7d9415f83e1d48fcc1a13bbab984fb4dec56))
+* file the scheduled-export delivery recording defect ([611df05](https://github.com/m7kni/dmarc-reporties/commit/611df051783646fcec097a9c7524f6008b7ad2e7))
+* record the ARC survival mechanism on the inbound re-sent route ([4770679](https://github.com/m7kni/dmarc-reporties/commit/4770679dcc5fd5124abc9999872b072528e55b4d))
+* record the pre-Worker inbound rejection finding ([4f6f8d5](https://github.com/m7kni/dmarc-reporties/commit/4f6f8d5cbb3cf675760d21b08ef8f4310b60634f))
+* record wave 29 owner decisions and the rig authenticity fix ([317fed1](https://github.com/m7kni/dmarc-reporties/commit/317fed1683b54bb9dfade9540862931e394d0672))
+
+
+### Build & CI
+
+* reconcile cron triggers without zone-route scope ([1bf10b8](https://github.com/m7kni/dmarc-reporties/commit/1bf10b85957b988969a623b06611a8ec712bff7c))
+
+
+### Miscellaneous
+
+* move the daily schedule to 10:00Z for wave 29 live validation ([e8c4177](https://github.com/m7kni/dmarc-reporties/commit/e8c417799078d1c768de518288d051485aa3c9cd))
+
 ## [0.4.0](https://github.com/m7kni/dmarc-reporties/compare/v0.3.0...v0.4.0) (2026-08-27)
 
 
