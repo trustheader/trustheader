@@ -2,12 +2,18 @@ import type { FindingExportRow, ReportExportRow, SourceExportRow } from "../../a
 import type { ExportDataStreams, ExportRow } from "./types";
 
 export const EXPORT_CSV_HEADERS =
-  "kind,id,report_type,reporter_org,reporter_email,external_report_id,policy_domain,period_start,period_end,r2_key,schema_generation,received_at,record_count,ip,ptr,fcrdns_ok,asn,as_org,provider_key,classification,first_seen,last_seen,assessment_run_id,check_id,status,severity,observed,expected,detail\n";
+  "kind,id,report_type,reporter_org,reporter_email,external_report_id,policy_domain,period_start,period_end,r2_key,schema_generation,received_at,record_count,ip,ptr,fcrdns_ok,asn,as_org,provider_key,classification,first_seen,last_seen,assessment_run_id,check_id,status,severity,observed,expected,detail,default_included_report_count,operator_included_report_count\n";
 
 const textEncoder = new TextEncoder();
 const JSON_KEYS = ["reports", "sources", "findings"] as const;
 
-export function createJsonBundleStream(streams: ExportDataStreams): ReadableStream<Uint8Array> {
+export function createJsonBundleStream(
+  streams: ExportDataStreams,
+  reportInclusion: {
+    readonly defaultIncludedReportCount: number;
+    readonly operatorIncludedReportCount: number;
+  },
+): ReadableStream<Uint8Array> {
   const sections = [
     ["reports", streams.reports],
     ["sources", streams.sources],
@@ -22,7 +28,9 @@ export function createJsonBundleStream(streams: ExportDataStreams): ReadableStre
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(textEncoder.encode("{"));
+      controller.enqueue(
+        textEncoder.encode(`{"reportInclusion":${JSON.stringify(reportInclusion)}`),
+      );
     },
     async pull(controller) {
       try {
@@ -31,7 +39,7 @@ export function createJsonBundleStream(streams: ExportDataStreams): ReadableStre
           if (section === undefined) break;
           if (iterator === null) {
             iterator = section[1][Symbol.asyncIterator]();
-            const prefix = `${sectionIndex === 0 ? "" : ","}"${section[0]}":[`;
+            const prefix = `,"${section[0]}":[`;
             controller.enqueue(textEncoder.encode(prefix));
             startedSection = true;
             closedSection = false;
@@ -73,7 +81,13 @@ export function createJsonBundleStream(streams: ExportDataStreams): ReadableStre
   });
 }
 
-export function createCsvBundleStream(streams: ExportDataStreams): ReadableStream<Uint8Array> {
+export function createCsvBundleStream(
+  streams: ExportDataStreams,
+  reportInclusion: {
+    readonly defaultIncludedReportCount: number;
+    readonly operatorIncludedReportCount: number;
+  },
+): ReadableStream<Uint8Array> {
   const sections = [streams.reports, streams.sources, streams.findings];
   let sectionIndex = 0;
   let iterator: AsyncIterator<ExportRow> | null = null;
@@ -82,6 +96,7 @@ export function createCsvBundleStream(streams: ExportDataStreams): ReadableStrea
   return new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(textEncoder.encode(EXPORT_CSV_HEADERS));
+      controller.enqueue(textEncoder.encode(inclusionCsvLine(reportInclusion)));
     },
     async pull(controller) {
       try {
@@ -215,6 +230,21 @@ function csvLine(kind: string, row: ExportRow): string {
             projected.expected,
             projected.detail,
           ]),
+    null,
+    null,
+  ];
+  return `${values.map(csvCell).join(",")}\n`;
+}
+
+function inclusionCsvLine(reportInclusion: {
+  readonly defaultIncludedReportCount: number;
+  readonly operatorIncludedReportCount: number;
+}): string {
+  const values: readonly (string | number | null)[] = [
+    "report-inclusion",
+    ...Array<string | number | null>(28).fill(null),
+    reportInclusion.defaultIncludedReportCount,
+    reportInclusion.operatorIncludedReportCount,
   ];
   return `${values.map(csvCell).join(",")}\n`;
 }

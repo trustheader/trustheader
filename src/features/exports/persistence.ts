@@ -9,8 +9,10 @@ import type {
   ExportRunCursor,
   ExportSchedule,
   ExportScheduleStore,
+  ScheduledExportDeliveryAttempt,
   StoredExportArtifact,
 } from "./types";
+import { scheduledExportNotificationId } from "./types";
 
 const DEFAULT_CLAIM_TIMEOUT_MS = 15 * 60 * 1_000;
 const MAX_FAILURE_DETAIL_LENGTH = 2_000;
@@ -285,26 +287,78 @@ export function createD1ScheduledExportRepository(
       const updated = await database.first({
         sql: `
           UPDATE export_run
-          SET failure_detail = CASE
-            WHEN failure_detail IS NULL THEN ?4
-            ELSE substr(failure_detail || char(10) || ?4, 1, ?5)
-          END
+          SET state = 'failed', completed_at = NULL, failed_at = ?4,
+              failure_detail = ?5
           WHERE tenant_id = ?1 AND schedule_id = ?2 AND period_key = ?3
             AND state = 'completed'
           RETURNING tenant_id, state
         `,
-        params: [
-          tenant,
-          schedule,
-          period.key,
-          `${failed}: ${boundedDetail(detail)}`,
-          MAX_FAILURE_DETAIL_LENGTH,
-        ],
+        params: [tenant, schedule, period.key, failed, boundedDetail(detail)],
       });
       if (updated === null) {
         throw new Error("export delivery failure did not update a completed period");
       }
       assertTenantRow(updated, tenant, "export delivery failure");
+    },
+
+    async recordDeliveryAttempt(tenantId, scheduleId, periodKey, attemptedAt, attempt) {
+      const tenant = requiredTenant(tenantId);
+      const schedule = requiredIdentifier(scheduleId, "export schedule ID");
+      const period = periodFromKey(periodKey);
+      const at = validTimestamp(attemptedAt, "export delivery attemptedAt");
+      validScheduledExportDeliveryAttempt(attempt, schedule, period.key);
+      const results = await database.batch([
+        {
+          sql: `
+          INSERT INTO alert_delivery_attempt (
+            tenant_id, attempt_id, event_id, digest_id, channel_id,
+            attempt_number, at, outcome, status_code, detail, idempotency_key
+          )
+          SELECT ?1, ?2, NULL, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+          WHERE EXISTS (
+            SELECT 1 FROM export_run
+            WHERE tenant_id = ?1 AND schedule_id = ?10 AND period_key = ?11
+              AND state = 'completed'
+          )
+          RETURNING tenant_id, attempt_id
+          `,
+          params: [
+            tenant,
+            crypto.randomUUID(),
+            attempt.channelId,
+            attempt.attemptNumber,
+            at,
+            attempt.outcome,
+            attempt.statusCode,
+            persistedAttemptDetail(attempt),
+            attempt.notificationId,
+            schedule,
+            period.key,
+          ],
+        },
+        {
+          sql: `
+            UPDATE alert_channel
+            SET
+              last_attempt_at = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3 THEN ?3
+                ELSE last_attempt_at
+              END,
+              last_outcome = CASE
+                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3 THEN ?4
+                ELSE last_outcome
+              END
+            WHERE tenant_id = ?1 AND channel_id = ?2
+            RETURNING tenant_id
+          `,
+          params: [tenant, attempt.channelId, at, attempt.outcome],
+        },
+      ]);
+      const inserted = results[0]?.[0];
+      if (inserted === undefined) {
+        throw new Error("scheduled export delivery attempt did not persist for its completed run");
+      }
+      assertTenantRow(inserted, tenant, "scheduled export delivery attempt");
     },
   };
 
@@ -926,6 +980,37 @@ function boundedDetail(value: string): string {
   const detail = value.trim();
   if (detail === "") return "Scheduled export failed.";
   return detail.slice(0, MAX_FAILURE_DETAIL_LENGTH);
+}
+
+function validScheduledExportDeliveryAttempt(
+  attempt: ScheduledExportDeliveryAttempt,
+  scheduleId: string,
+  periodKey: string,
+): void {
+  if (
+    attempt.eventId !== null ||
+    attempt.digestId !== null ||
+    attempt.notificationId !== scheduledExportNotificationId(scheduleId, periodKey) ||
+    !CHANNEL_ID.test(attempt.channelId) ||
+    attempt.attemptNumber !== 1 ||
+    (attempt.outcome !== "delivered" &&
+      attempt.outcome !== "retryable-failure" &&
+      attempt.outcome !== "permanent-failure") ||
+    (attempt.statusCode !== null &&
+      (!Number.isSafeInteger(attempt.statusCode) ||
+        attempt.statusCode < 100 ||
+        attempt.statusCode > 599))
+  ) {
+    throw new Error("scheduled export delivery attempt is invalid");
+  }
+}
+
+function persistedAttemptDetail(attempt: ScheduledExportDeliveryAttempt): string | null {
+  if (attempt.outcome === "delivered") return null;
+  if (attempt.statusCode !== null) return `Channel returned HTTP ${String(attempt.statusCode)}.`;
+  return attempt.outcome === "permanent-failure"
+    ? "Scheduled export delivery failed permanently."
+    : "Scheduled export delivery failed and may be retried.";
 }
 
 function assertTenantRow(row: Record<string, unknown>, tenant: string, context: string): void {

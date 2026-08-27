@@ -26,6 +26,10 @@ export type ExportCadence = SharedExportCadence;
 export type ExportSchedule = SharedExportSchedule;
 export type ExportPeriod = SharedExportPeriod;
 
+export function scheduledExportNotificationId(scheduleId: string, periodKey: string): string {
+  return `scheduled-export:${scheduleId}:${periodKey}`;
+}
+
 export interface DueExportPeriod {
   readonly period: ExportPeriod;
   readonly nextDueAt: string;
@@ -45,6 +49,15 @@ export interface ExportTotals {
   readonly reportCount: number | null;
   readonly domainsTotal: number;
   readonly domainsChecked: number;
+}
+
+/**
+ * Counts included report records by the decision that admitted them. Default
+ * inclusion is not a statement that a report passed authenticity checks.
+ */
+export interface ExportReportInclusion {
+  readonly defaultIncludedReportCount: number;
+  readonly operatorIncludedReportCount: number;
 }
 
 export interface ExportDomainSnapshot {
@@ -97,6 +110,7 @@ export interface ExportSnapshot {
   readonly period: ExportPeriod;
   readonly generatedAt: string;
   readonly totals: ExportTotals;
+  readonly reportInclusion: ExportReportInclusion;
   readonly complianceTrend: ExportComplianceTrend;
   readonly topSources: readonly ExportSourceSummary[];
   readonly domains: readonly ExportDomainSnapshot[];
@@ -215,6 +229,25 @@ export interface ExportScheduleStore {
     failedAt: string,
     detail: string,
   ): Promise<void>;
+  /**
+   * Append a parentless notification attempt. The notification ID is the
+   * stable scheduled-export run identity, never a synthetic alert event.
+   */
+  recordDeliveryAttempt?(
+    tenantId: string,
+    scheduleId: string,
+    periodKey: string,
+    attemptedAt: string,
+    attempt: ScheduledExportDeliveryAttempt,
+  ): Promise<void>;
+}
+
+export interface ScheduledExportDeliveryAttempt extends ExportDeliveryResult {
+  readonly eventId: null;
+  readonly digestId: null;
+  readonly notificationId: string;
+  readonly channelId: string;
+  readonly attemptNumber: number;
 }
 
 export interface GeneratedExportArtifact {

@@ -61,9 +61,18 @@ export function createD1ScheduledExportDataSource(
         () => loadChanges(database, tenant, scope, period),
         () => loadComplianceTrend(database, tenant, scope, period),
         () => loadTopSources(database, tenant, scope, period),
+        () => loadReportInclusion(database, tenant, scope, period),
       ] as const;
-      const [domains, metrics, assessments, findings, changes, complianceTrend, topSources] =
-        await runBounded(loaders, MAX_CONCURRENT_SNAPSHOT_LOADERS);
+      const [
+        domains,
+        metrics,
+        assessments,
+        findings,
+        changes,
+        complianceTrend,
+        topSources,
+        reportInclusion,
+      ] = await runBounded(loaders, MAX_CONCURRENT_SNAPSHOT_LOADERS);
       const activeDomains = new Set(domains);
       const scopedMetrics = metrics.filter(({ policyDomain }) => activeDomains.has(policyDomain));
       const scopedAssessments = assessments.filter(({ domain }) => activeDomains.has(domain));
@@ -111,6 +120,7 @@ export function createD1ScheduledExportDataSource(
           domainsTotal: domains.length,
           domainsChecked: domainSnapshots.filter(({ posture }) => isCheckedPosture(posture)).length,
         },
+        reportInclusion,
         complianceTrend,
         topSources,
         domains: domainSnapshots,
@@ -280,6 +290,61 @@ async function loadTopSources(
       ),
     };
   });
+}
+
+async function loadReportInclusion(
+  database: TenantDatabase,
+  tenantId: string,
+  scope: ExportScope,
+  period: ExportPeriod,
+): Promise<ExportSnapshot["reportInclusion"]> {
+  const scoped = scopeFilter(scope, "report.policy_domain");
+  const result = await database
+    .prepare(
+      `SELECT
+         report.tenant_id,
+         SUM(CASE WHEN latest_override.decision = 'include' THEN 0 ELSE 1 END)
+           AS default_included_report_count,
+         SUM(CASE WHEN latest_override.decision = 'include' THEN 1 ELSE 0 END)
+           AS operator_included_report_count
+       FROM report AS report
+       INNER JOIN monitored_domain AS monitored_domain
+         ON monitored_domain.tenant_id = report.tenant_id
+        AND monitored_domain.domain = report.policy_domain
+        AND monitored_domain.is_active = 1
+       LEFT JOIN report_authenticity_override AS latest_override
+         ON latest_override.tenant_id = report.tenant_id
+        AND latest_override.report_id = report.id
+        AND latest_override.commit_order = (
+          SELECT MAX(candidate.commit_order)
+          FROM report_authenticity_override AS candidate
+          WHERE candidate.tenant_id = report.tenant_id
+            AND candidate.report_id = report.id
+        )
+       WHERE report.tenant_id = ?
+         AND report.received_at >= ?
+         AND report.received_at < ?${scoped.sql}
+         AND (report.authenticity_effective_disposition IS NULL
+           OR report.authenticity_effective_disposition = 'include')
+       GROUP BY report.tenant_id`,
+    )
+    .bind(tenantId, period.start, period.end, ...scoped.params)
+    .all();
+  const value = result.results[0];
+  if (value === undefined) {
+    return { defaultIncludedReportCount: 0, operatorIncludedReportCount: 0 };
+  }
+  const row = tenantRow(value, tenantId, "scheduled export report inclusion");
+  return {
+    defaultIncludedReportCount: nonnegativeInteger(
+      row.default_included_report_count,
+      "scheduled export default-included report count",
+    ),
+    operatorIncludedReportCount: nonnegativeInteger(
+      row.operator_included_report_count,
+      "scheduled export operator-included report count",
+    ),
+  };
 }
 
 async function loadComplianceTrend(

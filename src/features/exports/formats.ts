@@ -19,6 +19,12 @@ export function renderTechnicalReport(snapshot: ExportSnapshot): string {
     `- Reports: ${integerOrUnavailable(totals.reportCount)}`,
     `- Domains: ${String(totals.domainsChecked)} of ${String(totals.domainsTotal)} checked`,
     "",
+    "## Report inclusion",
+    "",
+    `- Default-included reports: ${String(snapshot.reportInclusion.defaultIncludedReportCount)}`,
+    `- Operator-included reports: ${String(snapshot.reportInclusion.operatorIncludedReportCount)}`,
+    "- Default inclusion is an inclusion decision, not evidence that a report passed authenticity checks.",
+    "",
     "## Domain detail",
     "",
   ];
@@ -117,6 +123,14 @@ ${
 </div>`
     : '<p class="notice"><strong>Not measured.</strong> No report observations were available for this period; zeros would not be a truthful substitute.</p>'
 }
+</section>
+<section aria-labelledby="inclusion-heading">
+<h2 id="inclusion-heading">Report inclusion</h2>
+<div class="metrics">
+<div class="metric"><span>Default-included reports</span><strong>${formatInteger(snapshot.reportInclusion.defaultIncludedReportCount)}</strong></div>
+<div class="metric"><span>Operator-included reports</span><strong>${formatInteger(snapshot.reportInclusion.operatorIncludedReportCount)}</strong></div>
+</div>
+<p class="notice">Default inclusion is an inclusion decision. It does not claim that a report passed authenticity checks.</p>
 </section>
 <section aria-labelledby="trend-heading">
 <h2 id="trend-heading">Compliance trend</h2>

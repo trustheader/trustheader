@@ -18,7 +18,7 @@ describe("scheduled export D1 snapshot source", () => {
 
     expect(reads.metrics.maxActive).toBe(5);
     expect(reads.metrics.maxActive).toBeLessThan(6);
-    expect(reads.metrics.calls).toHaveLength(7);
+    expect(reads.metrics.calls).toHaveLength(8);
     expect(new Set(reads.metrics.calls)).toEqual(
       new Set<SnapshotQueryKind>([
         "domains",
@@ -28,6 +28,7 @@ describe("scheduled export D1 snapshot source", () => {
         "changes",
         "complianceTrend",
         "topSources",
+        "reportInclusion",
       ]),
     );
     expect(snapshot.totals.domainsTotal).toBe(1);
@@ -72,6 +73,32 @@ describe("scheduled export D1 snapshot source", () => {
     ]);
   });
 
+  it("reports operator-included reports separately from default-included reports", async () => {
+    const source = createD1ScheduledExportDataSource(
+      fixtureDatabase((sql) => {
+        if (sql.includes("operator_included_report_count")) {
+          return [
+            {
+              tenant_id: "tenant-a",
+              default_included_report_count: 2,
+              operator_included_report_count: 1,
+            },
+          ];
+        }
+        return snapshotRows(snapshotQueryKind(sql));
+      }),
+    );
+
+    await expect(
+      source.loadSnapshot("tenant-a", { kind: "all-domains" }, period),
+    ).resolves.toMatchObject({
+      reportInclusion: {
+        defaultIncludedReportCount: 2,
+        operatorIncludedReportCount: 1,
+      },
+    });
+  });
+
   it("propagates a loader rejection unchanged without creating a snapshot", async () => {
     const sentinel = new Error("sentinel D1 failure");
     const reads = delayedDatabase(snapshotRows, {
@@ -88,6 +115,15 @@ describe("scheduled export D1 snapshot source", () => {
   it("keeps skipped checks out of the checked-domain total", async () => {
     const source = createD1ScheduledExportDataSource(
       fixtureDatabase((sql) => {
+        if (sql.includes("operator_included_report_count")) {
+          return [
+            {
+              tenant_id: "tenant-a",
+              default_included_report_count: 2,
+              operator_included_report_count: 0,
+            },
+          ];
+        }
         if (sql.includes("FROM monitored_domain")) {
           return [
             { tenant_id: "tenant-a", domain: "example.invalid" },
@@ -215,6 +251,9 @@ describe("scheduled export D1 snapshot source", () => {
   it("represents a period with no report observations as unavailable", async () => {
     const source = createD1ScheduledExportDataSource(
       fixtureDatabase((sql) => {
+        if (sql.includes("operator_included_report_count")) {
+          return [];
+        }
         if (sql.includes("FROM monitored_domain")) {
           return [{ tenant_id: "tenant-a", domain: "example.invalid" }];
         }
@@ -271,7 +310,8 @@ type SnapshotQueryKind =
   | "findings"
   | "changes"
   | "complianceTrend"
-  | "topSources";
+  | "topSources"
+  | "reportInclusion";
 
 interface DelayedDatabase {
   readonly database: TenantDatabase;
@@ -330,6 +370,7 @@ function delayedDatabase(
 }
 
 function snapshotQueryKind(sql: string): SnapshotQueryKind {
+  if (sql.includes("operator_included_report_count")) return "reportInclusion";
   if (sql.includes("source_name")) return "topSources";
   if (sql.includes("domains_compared")) return "complianceTrend";
   if (sql.includes("assessment_finding AS finding")) return "findings";
@@ -385,6 +426,14 @@ function snapshotRows(kind: SnapshotQueryKind): Record<string, unknown>[] {
           source_name: "mapped-source",
           message_count: 6,
           aligned_message_count: 5,
+        },
+      ];
+    case "reportInclusion":
+      return [
+        {
+          tenant_id: "tenant-a",
+          default_included_report_count: 2,
+          operator_included_report_count: 0,
         },
       ];
   }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runDueExportSchedules } from "../../../src/features/exports/runner";
 import type {
@@ -37,6 +37,10 @@ const snapshot: ExportSnapshot = {
     reportCount: 0,
     domainsTotal: 0,
     domainsChecked: 0,
+  },
+  reportInclusion: {
+    defaultIncludedReportCount: 0,
+    operatorIncludedReportCount: 0,
   },
   complianceTrend: {
     direction: "unavailable",
@@ -168,13 +172,14 @@ describe("scheduled export runner", () => {
     expect(calls.filter((call) => call.startsWith("rows:"))).toEqual([]);
   });
 
-  it("keeps a completed run completed when delivery bookkeeping fails", async () => {
+  it("does not expose a provider failure when the durable run outcome cannot be recorded", async () => {
     const calls: string[] = [];
     const { schedules, artifacts } = stores(calls);
     schedules.listSchedules = () =>
       Promise.resolve([{ ...schedule, emailChannelId: "email-primary" }]);
     schedules.recordDeliveryFailure = () =>
       Promise.reject(new Error("delivery bookkeeping unavailable"));
+    Object.assign(schedules, { recordDeliveryAttempt: () => Promise.resolve() });
 
     const result = await runDueExportSchedules({
       tenantId: "tenant-a",
@@ -194,9 +199,95 @@ describe("scheduled export runner", () => {
 
     expect(result.generated).toBe(1);
     expect(result.failures).toHaveLength(1);
-    expect(result.failures[0]?.detail).toContain("Recipient is not permitted.");
-    expect(result.failures[0]?.detail).toContain("delivery bookkeeping unavailable");
+    expect(result.failures[0]?.detail).toContain("run outcome could not be recorded");
+    expect(result.failures[0]?.detail).not.toContain("Recipient is not permitted.");
+    expect(result.failures[0]?.detail).not.toContain("delivery bookkeeping unavailable");
     expect(calls.some((call) => call.startsWith("complete:"))).toBe(true);
     expect(calls.some((call) => call.startsWith("fail:"))).toBe(false);
+  });
+
+  it.each([
+    ["retryable-failure", null, "Scheduled export delivery failed and may be retried."],
+    ["permanent-failure", null, "Scheduled export delivery failed permanently."],
+  ] as const)(
+    "records a %s outcome and marks the run delivery-failed",
+    async (outcome, statusCode, detail) => {
+      const calls: string[] = [];
+      const { schedules, artifacts } = stores(calls);
+      schedules.listSchedules = () =>
+        Promise.resolve([{ ...schedule, emailChannelId: "email-primary" }]);
+      const recordDeliveryAttempt = vi.fn(() => Promise.resolve());
+      const recordDeliveryFailure = vi.fn(() => Promise.resolve());
+      Object.assign(schedules, { recordDeliveryAttempt, recordDeliveryFailure });
+
+      const result = await runDueExportSchedules({
+        tenantId: "tenant-a",
+        now: new Date("2026-08-02T12:00:00Z"),
+        schedules,
+        artifacts,
+        source: source(calls),
+        delivery: {
+          deliver: () => Promise.resolve({ outcome, statusCode, detail: "raw provider target" }),
+        },
+      });
+
+      expect(result).toMatchObject({ generated: 1 });
+      expect(recordDeliveryAttempt).toHaveBeenCalledWith(
+        "tenant-a",
+        "schedule-1",
+        snapshot.period.key,
+        "2026-08-02T12:00:00.000Z",
+        expect.objectContaining({ outcome, detail: "raw provider target" }),
+      );
+      expect(recordDeliveryFailure).toHaveBeenCalledWith(
+        "tenant-a",
+        "schedule-1",
+        snapshot.period.key,
+        "2026-08-02T12:00:00.000Z",
+        detail,
+      );
+      expect(result.failures[0]?.detail).toBe(`email: ${detail}`);
+    },
+  );
+
+  it("records a notification-only delivery attempt against the scheduled run period", async () => {
+    const calls: string[] = [];
+    const { schedules, artifacts } = stores(calls);
+    schedules.listSchedules = () =>
+      Promise.resolve([{ ...schedule, emailChannelId: "email-primary" }]);
+    const recordDeliveryAttempt = vi.fn(() => Promise.resolve());
+    Object.assign(schedules, { recordDeliveryAttempt });
+
+    await expect(
+      runDueExportSchedules({
+        tenantId: "tenant-a",
+        now: new Date("2026-08-02T12:00:00Z"),
+        schedules,
+        artifacts,
+        source: source(calls),
+        delivery: {
+          deliver: () =>
+            Promise.resolve({
+              outcome: "delivered",
+              statusCode: null,
+              detail: null,
+            }),
+        },
+      }),
+    ).resolves.toMatchObject({ generated: 1, failures: [] });
+
+    expect(recordDeliveryAttempt).toHaveBeenCalledWith(
+      "tenant-a",
+      "schedule-1",
+      snapshot.period.key,
+      "2026-08-02T12:00:00.000Z",
+      expect.objectContaining({
+        eventId: null,
+        digestId: null,
+        channelId: "email-primary",
+        notificationId: `scheduled-export:schedule-1:${snapshot.period.key}`,
+        outcome: "delivered",
+      }),
+    );
   });
 });

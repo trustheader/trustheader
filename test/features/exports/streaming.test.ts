@@ -70,6 +70,11 @@ const streams = (pulled: string[]): ExportDataStreams => ({
   },
 });
 
+const reportInclusion = {
+  defaultIncludedReportCount: 2,
+  operatorIncludedReportCount: 1,
+} as const;
+
 async function text(body: ReadableStream<Uint8Array>): Promise<string> {
   return new Response(body).text();
 }
@@ -121,7 +126,7 @@ function parseCsv(value: string): string[][] {
 describe("scheduled export streams", () => {
   it("does not pull any source row until the response body is consumed", async () => {
     const pulled: string[] = [];
-    const body = createJsonBundleStream(streams(pulled));
+    const body = createJsonBundleStream(streams(pulled), reportInclusion);
 
     expect(pulled).toEqual([]);
     await expect(text(body)).resolves.toContain('"reports"');
@@ -130,10 +135,11 @@ describe("scheduled export streams", () => {
 
   it("emits a tagged JSON bundle and a single stable CSV schema", async () => {
     const pulled: string[] = [];
-    const json = await text(createJsonBundleStream(streams(pulled)));
-    const csv = await text(createCsvBundleStream(streams([])));
+    const json = await text(createJsonBundleStream(streams(pulled), reportInclusion));
+    const csv = await text(createCsvBundleStream(streams([]), reportInclusion));
 
     expect(JSON.parse(json)).toEqual({
+      reportInclusion,
       reports: [report],
       sources: [expect.objectContaining({ ip: "192.0.2.1" })],
       findings: [expect.objectContaining({ check_id: "dmarc-policy" })],
@@ -141,10 +147,13 @@ describe("scheduled export streams", () => {
     const parsed = parseCsv(csv);
     const expectedHeaders = EXPORT_CSV_HEADERS.trimEnd().split(",");
     expect(parsed[0]).toEqual(expectedHeaders);
-    expect(parsed).toHaveLength(4);
+    expect(parsed).toHaveLength(5);
     expect(parsed.slice(1).every((row) => row.length === expectedHeaders.length)).toBe(true);
-    expect(parsed[3]?.[26]).toBe("'=formula");
-    expect(parsed[3]?.[28]).toBe('Needs review, "quoted"');
+    expect(parsed[1]?.[0]).toBe("report-inclusion");
+    expect(parsed[1]?.[29]).toBe("2");
+    expect(parsed[1]?.[30]).toBe("1");
+    expect(parsed[4]?.[26]).toBe("'=formula");
+    expect(parsed[4]?.[28]).toBe('Needs review, "quoted"');
   });
 
   it("preserves a CSV source failure for the scheduled-run failure record", async () => {
@@ -162,7 +171,7 @@ describe("scheduled export streams", () => {
       findings: streams([]).findings,
     };
 
-    await expect(text(createCsvBundleStream(failingRows))).rejects.toThrow(
+    await expect(text(createCsvBundleStream(failingRows, reportInclusion))).rejects.toThrow(
       "D1 export read temporarily unavailable",
     );
   });

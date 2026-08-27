@@ -9,6 +9,7 @@ import type {
   ScheduledExportDelivery,
   StoredExportArtifact,
 } from "./types";
+import { scheduledExportNotificationId } from "./types";
 
 /**
  * The scheduled-export path deliberately accepts the existing notification
@@ -39,7 +40,7 @@ export function createScheduledExportDelivery(options: {
           detail: "Scheduled export email channel is not configured.",
         };
       }
-      const notificationId = `scheduled-export:${schedule.scheduleId}:${period.key}`;
+      const notificationId = scheduledExportNotificationId(schedule.scheduleId, period.key);
       const event: AlertDispatchRequest = {
         tenantId,
         ruleId: 1,

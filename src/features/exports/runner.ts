@@ -21,6 +21,7 @@ import type {
   ScheduledExportDelivery,
   StoredExportArtifact,
 } from "./types";
+import { scheduledExportNotificationId } from "./types";
 
 const REPORT_CONTENT_TYPE = "text/markdown; charset=utf-8";
 const HTML_CONTENT_TYPE = "text/html; charset=utf-8";
@@ -170,6 +171,8 @@ async function deliverCompletedExport(
   artifacts: readonly StoredExportArtifact[],
   attemptedAt: string,
 ): Promise<string | null> {
+  const channelId = schedule.emailChannelId;
+  if (channelId === null) return "Scheduled export email channel is not configured.";
   const delivery = await deliverScheduledExport(
     options.delivery,
     tenantId,
@@ -177,9 +180,62 @@ async function deliverCompletedExport(
     period,
     artifacts,
   );
+  const notificationId = scheduledExportNotificationId(schedule.scheduleId, period.key);
+  const attempt = {
+    eventId: null,
+    digestId: null,
+    notificationId,
+    channelId,
+    attemptNumber: 1,
+    ...delivery,
+  } as const;
+  if (options.schedules.recordDeliveryAttempt === undefined) {
+    return recordExportDeliveryFailure(
+      options,
+      tenantId,
+      schedule,
+      period,
+      attemptedAt,
+      "Scheduled export delivery attempt recorder is not configured.",
+    );
+  }
+  try {
+    await options.schedules.recordDeliveryAttempt(
+      tenantId,
+      schedule.scheduleId,
+      period.key,
+      attemptedAt,
+      attempt,
+    );
+  } catch {
+    return recordExportDeliveryFailure(
+      options,
+      tenantId,
+      schedule,
+      period,
+      attemptedAt,
+      "Scheduled export delivery attempt could not be recorded.",
+    );
+  }
   if (delivery.outcome === "delivered") return null;
+  return recordExportDeliveryFailure(
+    options,
+    tenantId,
+    schedule,
+    period,
+    attemptedAt,
+    persistedDeliveryFailureDetail(delivery),
+  );
+}
 
-  let detail = delivery.detail ?? "Scheduled export email delivery failed.";
+async function recordExportDeliveryFailure(
+  options: RunDueExportsOptions,
+  tenantId: string,
+  schedule: ExportSchedule,
+  period: ExportPeriod,
+  attemptedAt: string,
+  detail: string,
+): Promise<string> {
   if (options.schedules.recordDeliveryFailure !== undefined) {
     try {
       await options.schedules.recordDeliveryFailure(
@@ -189,11 +245,26 @@ async function deliverCompletedExport(
         attemptedAt,
         detail,
       );
-    } catch (error) {
-      detail = `${detail}; failed to record delivery failure: ${errorMessage(error)}`;
+    } catch {
+      return "Scheduled export delivery failed and its run outcome could not be recorded.";
     }
   }
   return detail;
+}
+
+function persistedDeliveryFailureDetail(delivery: {
+  readonly outcome: "delivered" | "retryable-failure" | "permanent-failure";
+  readonly statusCode: number | null;
+}): string {
+  if (delivery.outcome === "delivered") {
+    throw new Error("delivered scheduled export has no delivery failure detail");
+  }
+  if (delivery.statusCode !== null) {
+    return `Scheduled export delivery failed with HTTP ${String(delivery.statusCode)}.`;
+  }
+  return delivery.outcome === "permanent-failure"
+    ? "Scheduled export delivery failed permanently."
+    : "Scheduled export delivery failed and may be retried.";
 }
 
 async function deliverScheduledExport(
@@ -277,6 +348,7 @@ export async function createGeneratedExportPlan(options: {
         async open() {
           return createCsvBundleStream(
             await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
+            snapshot.reportInclusion,
           );
         },
       },
@@ -292,6 +364,7 @@ export async function createGeneratedExportPlan(options: {
         async open() {
           return createJsonBundleStream(
             await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
+            snapshot.reportInclusion,
           );
         },
       },

@@ -224,9 +224,59 @@ describe("scheduled export persistence against the applied schema", () => {
       expect(downloaded.body).not.toBeNull();
       await expect(new Response(downloaded.body).text()).resolves.toBe("{}");
 
-      if (repository.recordDeliveryFailure === undefined) {
-        throw new Error("delivery failure recorder is not mounted");
+      if (
+        repository.recordDeliveryAttempt === undefined ||
+        repository.recordDeliveryFailure === undefined
+      ) {
+        throw new Error("scheduled export delivery recorders are not mounted");
       }
+      database.exec(`
+        INSERT INTO alert_channel (
+          tenant_id, channel_id, kind, enabled, target, created_at,
+          last_attempt_at, last_outcome, custom_headers_json
+        ) VALUES (
+          'default', 'email-primary', 'email', 1, 'operator@example.invalid',
+          '2026-08-01T00:00:00.000Z', NULL, NULL, '[]'
+        )
+      `);
+      await repository.recordDeliveryAttempt("default", "schedule-1", period.key, period.end, {
+        eventId: null,
+        digestId: null,
+        notificationId: `scheduled-export:schedule-1:${period.key}`,
+        channelId: "email-primary",
+        attemptNumber: 1,
+        outcome: "permanent-failure",
+        statusCode: null,
+        detail: "raw provider target must not persist",
+      });
+      expect(
+        database
+          .prepare(
+            `SELECT event_id, digest_id, channel_id, idempotency_key, outcome, detail
+             FROM alert_delivery_attempt
+             WHERE tenant_id = 'default'`,
+          )
+          .get(),
+      ).toEqual({
+        event_id: null,
+        digest_id: null,
+        channel_id: "email-primary",
+        idempotency_key: `scheduled-export:schedule-1:${period.key}`,
+        outcome: "permanent-failure",
+        detail: "Scheduled export delivery failed permanently.",
+      });
+      expect(
+        database
+          .prepare(
+            `SELECT last_attempt_at, last_outcome
+             FROM alert_channel
+             WHERE tenant_id = 'default' AND channel_id = 'email-primary'`,
+          )
+          .get(),
+      ).toEqual({
+        last_attempt_at: period.end,
+        last_outcome: "permanent-failure",
+      });
       await repository.recordDeliveryFailure(
         "default",
         "schedule-1",
@@ -241,8 +291,8 @@ describe("scheduled export persistence against the applied schema", () => {
         )
         .get();
       expect(storedDelivery).toMatchObject({
-        state: "completed",
-        failure_detail: `${period.end}: Email recipient is not permitted by the send binding.`,
+        state: "failed",
+        failure_detail: "Email recipient is not permitted by the send binding.",
       });
     } finally {
       database.close();
@@ -265,7 +315,7 @@ function schedule(tenantId: string): ExportSchedule {
 
 function applyMigrations(database: DatabaseSync): void {
   for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && name <= "0022_scheduled_exports.sql")
+    .filter((name) => name.endsWith(".sql") && name <= "0035_webhook_delivery_log.sql")
     .sort()) {
     database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
   }

@@ -22,6 +22,10 @@ const snapshot: ExportSnapshot = {
     domainsTotal: 1,
     domainsChecked: 1,
   },
+  reportInclusion: {
+    defaultIncludedReportCount: 3,
+    operatorIncludedReportCount: 1,
+  },
   complianceTrend: {
     direction: "declined",
     startScore: 86,
