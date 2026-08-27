@@ -5,8 +5,27 @@ contributions are assessment checks, synthetic fixtures for reporter deviations,
 and sending-platform seeds. Please discuss a substantial change before starting
 it so its interface and evidence requirements are clear.
 
-Security vulnerabilities should be reported through the process in
-[`SECURITY.md`](SECURITY.md), not in a public issue.
+Security vulnerabilities must follow [`SECURITY.md`](SECURITY.md), not a public
+issue. When this repository is public and native private vulnerability reporting
+is enabled, use the Security tab's **Report a vulnerability** flow. The policy
+does not publish an email address or PGP fingerprint; encrypted reporting is
+available on request through that private flow.
+
+## Security, dependency, and reference-data changes
+
+Keep dependency and reference-data changes reviewable. The release gate builds
+exact-lockfile licence and advisory evidence, while the dataset policy rejects
+unreviewed source, licence, acquisition, or redistribution changes. Read the
+[dependency and licence audit](docs/legal/dependency-supply-chain-and-licence-audit.md)
+and the [reference-data inventory](docs/data-sources/README.md) before changing
+a package, Worker binding, or reference-data source. A dataset that lacks a
+documented AGPL-compatible redistribution position must not be bundled.
+
+The native security-reporting setting cannot be enabled while this repository
+is private. Its future visibility-coupled boundary is documented in
+[`docs/security/private-vulnerability-reporting.md`](docs/security/private-vulnerability-reporting.md);
+do not treat that document as authority to change repository visibility or
+provider settings.
 
 ## Development setup
 

@@ -12,10 +12,17 @@ include a proof of concept in a public discussion, or send real report bodies,
 recipient addresses, credentials, tenant identifiers, or production hostnames
 in an initial report.
 
-Report privately to **security@example.invalid**. This mailbox is monitored, and it is the
-correct channel whether or not you have access to this repository. People who do
-have repository access may instead create a draft security advisory from the
-repository's Security tab; both routes reach the same maintainers.
+For a public repository with private vulnerability reporting enabled, use
+GitHub's **Report a vulnerability** flow from the repository's Security tab.
+It creates a private report for the maintainers; do not open a public issue or
+start a public discussion instead.
+
+This repository is currently private. GitHub makes private vulnerability
+reporting available for public repositories, so enabling that setting is
+coupled to a future, separately authorised visibility transition. Until then,
+this policy does not publish a general public reporting channel. The recorded
+publication boundary and the evidence for it are in
+[`docs/security/private-vulnerability-reporting.md`](docs/security/private-vulnerability-reporting.md).
 
 Expect an acknowledgement within three working days. If you have not heard
 anything within that window, assume the message did not arrive and send it
@@ -25,10 +32,11 @@ We will tell you whether the report is accepted, what the assessed impact is,
 and when a fix is expected. We will agree disclosure timing with you rather than
 imposing it, and we will credit you unless you ask us not to.
 
-This contact is deliberately a plain address rather than an encrypted-only
-channel, so that a first report is never blocked on key exchange. If you need to
-send something sensitive encrypted, say so in an initial message that contains
-no sensitive detail and we will arrange a channel.
+This policy deliberately publishes neither an email address nor a PGP
+fingerprint. If encrypted reporting is needed, open a private vulnerability
+report containing no sensitive detail and request an encrypted channel; the
+maintainers will arrange one. Do not send sensitive material until that channel
+is agreed.
 
 Operators of a deployment must publish their own monitored private-reporting
 channel and, if it uses encrypted email, the corresponding public key and
