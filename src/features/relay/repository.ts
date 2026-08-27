@@ -105,13 +105,16 @@ export function createD1RelayCredentialStore(
     async recordSend(input) {
       await insertAttempt(database, input);
     },
-    async completeSend(tenantId, sendId, outcome, at) {
-      await database
+    async completeSend(tenantId, sendId, outcome, reason, at) {
+      const result = await database
         .prepare(
-          `UPDATE relay_send SET outcome = ?, delivered_at = ? WHERE tenant_id = ? AND send_id = ? AND outcome = 'accepted'`,
+          `UPDATE relay_send SET outcome = ?, reason = ?, delivered_at = ? WHERE tenant_id = ? AND send_id = ? AND outcome = 'accepted'`,
         )
-        .bind(outcome, outcome === "delivered" ? at : null, tenantId, sendId)
-        .run();
+        .bind(outcome, reason, outcome === "delivered" ? at : null, tenantId, sendId)
+        .run<{ meta?: { changes?: number } }>();
+      if (result.meta?.changes !== 1) {
+        throw new Error("relay send completion was not persisted");
+      }
     },
   };
 }

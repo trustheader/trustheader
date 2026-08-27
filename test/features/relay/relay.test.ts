@@ -1,13 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   issueRelayCredential,
   RELAY_MESSAGE_LIMIT_BYTES,
   type RelayCredential,
   type RelayCredentialStore,
+  type RelayDeliveryFailureReason,
   type RelaySendAttempt,
   submitRelayMessage,
 } from "../../../src/features/relay";
+import { createD1RelayCredentialStore } from "../../../src/features/relay/repository";
 
 const tenantId = "tenant-a";
 const fromDomain = "sender.example.invalid";
@@ -153,6 +155,96 @@ describe("relay credentials", () => {
       reason: "configured-sender-not-authorized",
     });
   });
+
+  it.each([
+    ["E_RECIPIENT_NOT_ALLOWED", "email-recipient-not-allowed"],
+    ["E_SENDER_NOT_VERIFIED", "email-sender-not-available"],
+    ["E_RATE_LIMIT_EXCEEDED", "email-rate-limited"],
+  ] as const)("persists only the bounded relay failure category for %s", async (code, reason) => {
+    const store = memoryStore();
+    const issued = await issue(store);
+    const result = await submitRelayMessage({
+      store,
+      mailer: {
+        fromAddress: `alerts@${fromDomain}`,
+        send: async () => {
+          throw Object.assign(new Error("provider detail must not be persisted"), { code });
+        },
+      },
+      presentedCredential: issued.presentedCredential,
+      from: `application@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "message",
+    });
+
+    expect(result.outcome).toBe("delivery-failed");
+    expect(store.attempts.at(-1)).toMatchObject({ outcome: "delivery-failed", reason });
+    expect(JSON.stringify(store.attempts)).not.toContain("provider detail");
+    expect(JSON.stringify(store.attempts)).not.toContain(code);
+  });
+
+  it.each(["E_INTERNAL_SERVER_ERROR", "E_DELIVERY_FAILED", "UNRECOGNIZED_PROVIDER_CODE"])(
+    "keeps an ambiguous provider outcome %s uncertain without a terminal rewrite",
+    async (code) => {
+      const store = memoryStore();
+      const issued = await issue(store);
+      const result = await submitRelayMessage({
+        store,
+        mailer: {
+          fromAddress: `alerts@${fromDomain}`,
+          send: async () => {
+            throw Object.assign(new Error("provider detail must not be persisted"), { code });
+          },
+        },
+        presentedCredential: issued.presentedCredential,
+        from: `application@${fromDomain}`,
+        to: recipient,
+        subject: "status",
+        text: "message",
+      });
+
+      expect(result.outcome).toBe("delivery-uncertain");
+      expect(store.attempts.at(-1)).toMatchObject({ outcome: "accepted", reason: "admitted" });
+      expect(JSON.stringify(store.attempts)).not.toContain("provider detail");
+      expect(JSON.stringify(store.attempts)).not.toContain(code);
+    },
+  );
+
+  it("keeps a successful send with failed completion persistence explicitly uncertain", async () => {
+    const store = memoryStore();
+    store.failDeliveredCompletion = true;
+    const issued = await issue(store);
+    const sent: string[] = [];
+
+    const result = await submitRelayMessage({
+      store,
+      mailer: {
+        fromAddress: `alerts@${fromDomain}`,
+        send: async () => void sent.push("sent"),
+      },
+      presentedCredential: issued.presentedCredential,
+      from: `application@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "message",
+    });
+
+    expect(result).toMatchObject({ outcome: "delivery-uncertain" });
+    expect(sent).toEqual(["sent"]);
+    expect(store.attempts.at(-1)).toMatchObject({ outcome: "accepted", reason: "admitted" });
+  });
+
+  it("rejects a D1 completion update that changed no accepted row", async () => {
+    const run = vi.fn(() => Promise.resolve({ meta: { changes: 0 } }));
+    const bind = vi.fn(() => ({ run }));
+    const prepare = vi.fn(() => ({ bind }));
+    const store = createD1RelayCredentialStore({ prepare } as never);
+
+    await expect(
+      store.completeSend(tenantId, "send-id", "delivered", "delivered", "2026-01-01T00:00:01.000Z"),
+    ).rejects.toThrow("relay send completion was not persisted");
+  });
 });
 
 async function issue(store: MemoryStore, rateLimitPerMinute = 5) {
@@ -170,6 +262,7 @@ async function issue(store: MemoryStore, rateLimitPerMinute = 5) {
 class MemoryStore implements RelayCredentialStore {
   readonly credentials = new Map<string, RelayCredential>();
   readonly attempts: RelaySendAttempt[] = [];
+  failDeliveredCompletion = false;
   async create(credential: RelayCredential): Promise<void> {
     this.credentials.set(credential.credentialId, credential);
   }
@@ -210,11 +303,16 @@ class MemoryStore implements RelayCredentialStore {
     _tenantId: string,
     sendId: string,
     outcome: "delivered" | "delivery-failed",
+    reason: "delivered" | RelayDeliveryFailureReason,
     at: string,
   ): Promise<void> {
+    if (outcome === "delivered" && this.failDeliveredCompletion) {
+      throw new Error("completion persistence failed");
+    }
     const index = this.attempts.findIndex((attempt) => attempt.sendId === sendId);
     const attempt = this.attempts[index];
-    if (attempt !== undefined) this.attempts[index] = { ...attempt, outcome, createdAt: at };
+    if (attempt !== undefined)
+      this.attempts[index] = { ...attempt, outcome, reason, createdAt: at };
   }
 }
 

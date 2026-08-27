@@ -9,7 +9,19 @@ export type RelaySendOutcome =
   | "rejected-rate-limit"
   | "rejected-size"
   | "delivery-failed"
+  | "delivery-uncertain"
   | "delivered";
+
+export type RelayDeliveryFailureReason =
+  | "email-configuration-rejected"
+  | "email-daily-limit"
+  | "email-delivery-failed"
+  | "email-provider-unavailable"
+  | "email-rate-limited"
+  | "email-recipient-not-allowed"
+  | "email-recipient-suppressed"
+  | "email-sender-not-available"
+  | "email-unknown-failure";
 
 export interface RelayCredential {
   readonly tenantId: string;
@@ -35,6 +47,7 @@ export interface RelayCredentialStore {
     tenantId: string,
     sendId: string,
     outcome: "delivered" | "delivery-failed",
+    reason: "delivered" | RelayDeliveryFailureReason,
     at: string,
   ): Promise<void>;
 }
@@ -198,17 +211,80 @@ export async function submitRelayMessage(input: {
       subject: input.subject,
       text: input.text,
     });
-    await input.store.completeSend(credential.tenantId, sendId, "delivered", now().toISOString());
-    return { outcome: "delivered", sendId };
-  } catch {
+  } catch (error) {
+    const failureReason = relayDeliveryFailureReason(error);
+    if (!isDefinitivePreAcceptanceFailure(failureReason)) {
+      return { outcome: "delivery-uncertain", sendId };
+    }
+    try {
+      await input.store.completeSend(
+        credential.tenantId,
+        sendId,
+        "delivery-failed",
+        failureReason,
+        now().toISOString(),
+      );
+    } catch {
+      return { outcome: "delivery-uncertain", sendId };
+    }
+    return { outcome: "delivery-failed", sendId };
+  }
+  try {
     await input.store.completeSend(
       credential.tenantId,
       sendId,
-      "delivery-failed",
+      "delivered",
+      "delivered",
       now().toISOString(),
     );
-    return { outcome: "delivery-failed", sendId };
+  } catch {
+    return { outcome: "delivery-uncertain", sendId };
   }
+  return { outcome: "delivered", sendId };
+}
+
+function isDefinitivePreAcceptanceFailure(reason: RelayDeliveryFailureReason): boolean {
+  return (
+    reason === "email-configuration-rejected" ||
+    reason === "email-daily-limit" ||
+    reason === "email-rate-limited" ||
+    reason === "email-recipient-not-allowed" ||
+    reason === "email-recipient-suppressed" ||
+    reason === "email-sender-not-available"
+  );
+}
+
+export function relayDeliveryFailureReason(error: unknown): RelayDeliveryFailureReason {
+  const code = emailErrorCode(error);
+  if (code === "E_RECIPIENT_NOT_ALLOWED") return "email-recipient-not-allowed";
+  if (code === "E_RECIPIENT_SUPPRESSED") return "email-recipient-suppressed";
+  if (code === "E_SENDER_NOT_VERIFIED" || code === "E_SENDER_DOMAIN_NOT_AVAILABLE")
+    return "email-sender-not-available";
+  if (code === "E_RATE_LIMIT_EXCEEDED") return "email-rate-limited";
+  if (code === "E_DAILY_LIMIT_EXCEEDED") return "email-daily-limit";
+  if (code === "E_DELIVERY_FAILED") return "email-delivery-failed";
+  if (code === "E_INTERNAL_SERVER_ERROR") return "email-provider-unavailable";
+  if (
+    code === "E_VALIDATION_ERROR" ||
+    code === "E_FIELD_MISSING" ||
+    code === "E_TOO_MANY_RECIPIENTS" ||
+    code === "E_TOO_MANY_ATTACHMENTS" ||
+    code === "E_CONTENT_TOO_LARGE" ||
+    code === "E_HEADER_NOT_ALLOWED" ||
+    code === "E_HEADER_USE_API_FIELD" ||
+    code === "E_HEADER_VALUE_INVALID" ||
+    code === "E_HEADER_VALUE_TOO_LONG" ||
+    code === "E_HEADER_NAME_INVALID" ||
+    code === "E_HEADERS_TOO_LARGE" ||
+    code === "E_HEADERS_TOO_MANY"
+  )
+    return "email-configuration-rejected";
+  return "email-unknown-failure";
+}
+
+function emailErrorCode(error: unknown): string | null {
+  if (typeof error !== "object" || error === null || !("code" in error)) return null;
+  return typeof error.code === "string" ? error.code : null;
 }
 
 function validSubmission(

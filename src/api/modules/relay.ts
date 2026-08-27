@@ -128,6 +128,8 @@ export async function handleSubmission(
   });
   if (result.outcome === "delivered")
     return apiSuccess({ accepted: true, sendId: result.sendId }, 202);
+  if (result.outcome === "delivery-uncertain")
+    return apiSuccess({ accepted: true, sendId: result.sendId, deliveryState: "uncertain" }, 202);
   if (result.outcome === "delivery-failed")
     return apiError(503, "internal-error", "Relay delivery is unavailable");
   return apiError(
