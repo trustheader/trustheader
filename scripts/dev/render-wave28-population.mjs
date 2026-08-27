@@ -5,6 +5,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const PLACEHOLDER_PREFIX = "__WAVE28_";
+const REPORT_RECEIVER = "example.invalid";
+const REPORT_BEGIN = "1786924800";
+const REPORT_END = "1787011200";
 const TEMPLATES = Object.freeze({
   forwarded: "wave28-forwarded-population.eml.tmpl",
   "platform-remediation": "wave28-platform-remediation-population.eml.tmpl",
@@ -22,12 +25,16 @@ export async function renderWave28Population(options) {
   const domain = validateDomain(options?.domain);
   const sourceIp = validateSourceIp(options?.sourceIp);
   const reportId = validateReportId(options?.reportId);
+  const attachmentFilename = `${REPORT_RECEIVER}!${domain}!${REPORT_BEGIN}!${REPORT_END}!${reportId}.xml`;
+  const subject = `Report Domain: ${domain} Submitter: ${REPORT_RECEIVER} Report-ID: <${reportId}>`;
   const templateName = TEMPLATES[kind];
   const template = await readFile(new URL(templateName, import.meta.url), "utf8");
   const rendered = template
     .replaceAll("__WAVE28_FIXTURE_DOMAIN__", escapeXml(domain))
     .replaceAll("__WAVE28_SOURCE_IP__", escapeXml(sourceIp))
     .replaceAll("__WAVE28_REPORT_ID__", escapeXml(reportId))
+    .replaceAll("__WAVE28_ATTACHMENT_FILENAME__", attachmentFilename)
+    .replaceAll("__WAVE28_REPORT_SUBJECT__", subject)
     .replace(/\r?\n/gu, "\r\n");
   if (rendered.includes(PLACEHOLDER_PREFIX)) {
     throw new Error("Wave 28 population template has an unreplaced placeholder.");
@@ -70,12 +77,9 @@ function validateSourceIp(value) {
 }
 
 function validateReportId(value) {
-  if (
-    typeof value !== "string" ||
-    !/^wave28-[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/u.test(value.trim())
-  ) {
+  if (typeof value !== "string" || !/^wave28[A-Za-z0-9]{1,119}$/u.test(value.trim())) {
     throw new Error(
-      "Wave 28 report ID must start with wave28- and contain safe identifier characters.",
+      "Wave 28 report ID must start with wave28 and contain only alphanumeric characters.",
     );
   }
   return value.trim();
