@@ -1,3 +1,4 @@
+import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import type {
   AlignmentBreakdown,
   AlignmentBucketKey,
@@ -11,6 +12,10 @@ import type {
   SourceVolumeProjection,
   SourceVolumeRow,
 } from "./models";
+
+type MutableOriginCounts = {
+  -readonly [Key in keyof ReportInclusionMessageCounts]: ReportInclusionMessageCounts[Key];
+};
 
 const bucketOrder: readonly AlignmentBucketKey[] = ["both", "dkim-only", "spf-only", "neither"];
 
@@ -33,9 +38,24 @@ export function rankSourceVolumes(
     throw new Error("maxRows must be a positive safe integer");
   }
 
-  const bySource = new Map<string, Omit<SourceVolumeRow, "alignedPassRate" | "sourceHref">>();
+  const bySource = new Map<
+    string,
+    Omit<SourceVolumeRow, "alignedPassRate" | "sourceHref" | "authenticityOrigins">
+  >();
+  const originsBySource = new Map<string, ReportInclusionMessageCounts>();
+  let hasOrigins = false;
   for (const observation of observations) {
     assertMessageCount(observation.count);
+    if (observation.inclusionOrigin !== undefined) {
+      assertInclusionOrigin(observation.inclusionOrigin);
+      hasOrigins = true;
+      addOriginCount(
+        originsBySource,
+        observation.sourceIp,
+        observation.inclusionOrigin,
+        observation.count,
+      );
+    }
     const current = bySource.get(observation.sourceIp) ?? {
       sourceIp: observation.sourceIp,
       providerName: observation.providerName,
@@ -60,16 +80,27 @@ export function rankSourceVolumes(
       (left, right) =>
         right.totalMessages - left.totalMessages || left.sourceIp.localeCompare(right.sourceIp),
     )
-    .map(
-      (row): SourceVolumeRow => ({
+    .map((row): SourceVolumeRow => {
+      const authenticityOrigins = originsBySource.get(row.sourceIp);
+      return {
         ...row,
         alignedPassRate: percentage(row.passMessages, row.passMessages + row.failMessages),
         sourceHref: options.sourceHref?.(row.sourceIp) ?? null,
-      }),
-    );
+        ...(hasOrigins && authenticityOrigins === undefined
+          ? { authenticityOrigins: emptyOriginCounts() }
+          : {}),
+        ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
+      };
+    });
   const rows = ranked.slice(0, options.maxRows);
   const hidden = ranked.slice(options.maxRows);
 
+  const longTailOrigins = hasOrigins
+    ? hidden.reduce(
+        (totals, row) => addOriginTotals(totals, originsBySource.get(row.sourceIp)),
+        emptyOriginCounts(),
+      )
+    : undefined;
   return {
     rows,
     longTail:
@@ -81,6 +112,7 @@ export function rankSourceVolumes(
             passMessages: sum(hidden, "passMessages"),
             failMessages: sum(hidden, "failMessages"),
             unknownMessages: sum(hidden, "unknownMessages"),
+            ...(longTailOrigins === undefined ? {} : { authenticityOrigins: longTailOrigins }),
           },
   };
 }
@@ -96,9 +128,16 @@ export function buildAlignmentBreakdown(
     unknown: 0,
   };
   const details: AlignmentDetail[] = [];
+  const authenticityOrigins = emptyOriginCounts();
+  let hasOrigins = false;
 
   for (const observation of observations) {
     assertMessageCount(observation.count);
+    if (observation.inclusionOrigin !== undefined) {
+      assertInclusionOrigin(observation.inclusionOrigin);
+      hasOrigins = true;
+      incrementOriginTotals(authenticityOrigins, observation.inclusionOrigin, observation.count);
+    }
     const outcome = evaluatedOutcome(observation.dkimEvaluated, observation.spfEvaluated);
     const dkimPass = isPass(observation.dkimEvaluated);
     const spfPass = isPass(observation.spfEvaluated);
@@ -133,7 +172,54 @@ export function buildAlignmentBreakdown(
       compliant: key === "unknown" ? null : key !== "neither",
     })),
     details,
+    ...(hasOrigins ? { authenticityOrigins } : {}),
   };
+}
+
+function emptyOriginCounts(): MutableOriginCounts {
+  return { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
+}
+
+function addOriginCount(
+  bySource: Map<string, ReportInclusionMessageCounts>,
+  sourceIp: string,
+  origin: ReportInclusionOrigin,
+  count: number,
+): void {
+  const totals = bySource.get(sourceIp) ?? emptyOriginCounts();
+  incrementOriginTotals(totals, origin, count);
+  bySource.set(sourceIp, totals);
+}
+
+function addOriginTotals(
+  target: MutableOriginCounts,
+  source: ReportInclusionMessageCounts | undefined,
+): MutableOriginCounts {
+  if (source === undefined) return target;
+  target.authenticallyIncluded += source.authenticallyIncluded;
+  target.operatorIncluded += source.operatorIncluded;
+  target.unassessed += source.unassessed;
+  return target;
+}
+
+function incrementOriginTotals(
+  totals: MutableOriginCounts,
+  origin: ReportInclusionOrigin,
+  count: number,
+): void {
+  if (origin === "authentically-included") totals.authenticallyIncluded += count;
+  else if (origin === "operator-included") totals.operatorIncluded += count;
+  else totals.unassessed += count;
+}
+
+function assertInclusionOrigin(value: string): asserts value is ReportInclusionOrigin {
+  if (
+    value !== "authentically-included" &&
+    value !== "operator-included" &&
+    value !== "unassessed"
+  ) {
+    throw new Error("Report inclusion origin is invalid");
+  }
 }
 
 export function filterReportBrowser(

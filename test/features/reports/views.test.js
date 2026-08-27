@@ -121,6 +121,53 @@ describe("reports feature views", () => {
     expect(markup).toContain("48 additional sources");
   });
 
+  it("discloses report inclusion origins in source volume", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SourceVolumeView, {
+        projection: {
+          rows: [
+            {
+              sourceIp: "192.0.2.10",
+              providerName: null,
+              totalMessages: 12,
+              passMessages: 12,
+              failMessages: 0,
+              unknownMessages: 0,
+              alignedPassRate: 100,
+              sourceHref: null,
+              authenticityOrigins: {
+                authenticallyIncluded: 10,
+                operatorIncluded: 2,
+                unassessed: 0,
+              },
+            },
+          ],
+          longTail: {
+            sourceCount: 1,
+            totalMessages: 4,
+            passMessages: 0,
+            failMessages: 4,
+            unknownMessages: 0,
+            authenticityOrigins: {
+              authenticallyIncluded: 0,
+              operatorIncluded: 0,
+              unassessed: 4,
+            },
+          },
+        },
+      }),
+    );
+
+    expect(markup).toContain("Report inclusion origin");
+    expect(markup).toContain("Authentically included");
+    expect(markup).toContain("Operator included");
+    expect(markup).toContain("Unassessed");
+    expect(markup).toContain("Operator-included reports were admitted after operator review");
+    expect(markup).toContain("does not make the receipt authentic");
+    expect(markup).toContain("Authentically included: 10; Operator included: 2; Unassessed: 0");
+    expect(markup).toContain("Authentically included: 0; Operator included: 0; Unassessed: 4");
+  });
+
   it("puts raw authentication beside evaluated alignment and explains OR logic", () => {
     const projection = buildAlignmentBreakdown([
       {
@@ -174,6 +221,27 @@ describe("reports feature views", () => {
     expect(markup).toContain("Unknown");
     expect(markup).toContain("Excluded");
     expect(markup).not.toContain("9 messages passed DMARC");
+  });
+
+  it("shows the inclusion origin for each alignment observation", () => {
+    const projection = buildAlignmentBreakdown([
+      {
+        id: 9,
+        sourceIp: "192.0.2.9",
+        count: 3,
+        headerFrom: "example.invalid",
+        dkimEvaluated: "pass",
+        spfEvaluated: "fail",
+        rawDkim: [],
+        rawSpf: [],
+        inclusionOrigin: "operator-included",
+      },
+    ]);
+    const markup = renderToStaticMarkup(createElement(AlignmentBreakdownView, { projection }));
+
+    expect(markup).toContain("Report inclusion origin");
+    expect(markup).toContain("Operator included");
+    expect(markup).toContain("3 messages");
   });
 
   it("surfaces report warnings, authenticity unknowns, unavailable downloads and triage", () => {

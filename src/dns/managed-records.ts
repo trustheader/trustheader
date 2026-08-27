@@ -41,7 +41,10 @@ export interface ManagedRecordRepository {
     readonly type: string;
     readonly expectedCurrent: readonly string[];
     readonly proposed: readonly string[];
-  }): Promise<"reserved" | "already-verified" | "conflict">;
+  }): Promise<{
+    readonly status: "reserved" | "already-verified" | "conflict";
+    readonly firstAttemptAt: string;
+  }>;
   appendRestore(entry: ManagedRecordRestoreLedgerEntry): Promise<"appended" | "already-appended">;
 }
 
@@ -177,11 +180,13 @@ async function applyExact(
     expectedCurrent: input.expectedCurrentValues,
     proposed: input.proposedValues,
   });
-  if (reservation === "conflict")
+  if (reservation.status === "conflict")
     throw new ManagedRecordValidationError(
       "Managed record operation id conflicts with another request",
     );
-  if (reservation === "already-verified") {
+  const canonicalInput = { ...input, at: reservation.firstAttemptAt };
+  if (reservation.status === "already-verified") {
+    await appendRestoreLedger(repository, canonicalInput, record, newValue);
     return { status: "verified", observedValues: [...input.proposedValues] };
   }
   const result = await publisher.apply({
@@ -199,6 +204,23 @@ async function applyExact(
     throw new Error(
       "Managed record publisher did not independently verify the exact proposed value",
     );
+  await appendRestoreLedger(repository, canonicalInput, record, newValue);
+  return { status: "verified", observedValues: [...result.observedValues] };
+}
+
+async function appendRestoreLedger(
+  repository: ManagedRecordRepository,
+  input: {
+    readonly tenantId: string;
+    readonly domain: string;
+    readonly expectedCurrentValues: readonly string[];
+    readonly actor: string;
+    readonly at: string;
+    readonly operationId: string;
+  },
+  record: ManagedRecordComparisonRecord,
+  newValue: string,
+): Promise<void> {
   try {
     await repository.appendRestore({
       operationId: input.operationId,
@@ -214,7 +236,6 @@ async function applyExact(
   } catch (error) {
     throw new ManagedRecordLedgerError({ cause: error });
   }
-  return { status: "verified", observedValues: [...result.observedValues] };
 }
 
 function projectRecord(
@@ -375,7 +396,7 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
         expectedCurrent,
         proposed,
       );
-      const firstAttemptAt = new Date().toISOString();
+      const attemptedAt = new Date().toISOString();
       await prepareTenantScoped(
         database,
         input.tenantId,
@@ -391,17 +412,30 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
           input.type,
           JSON.stringify(expectedCurrent),
           JSON.stringify(proposed),
-          firstAttemptAt,
+          attemptedAt,
         ],
       ).run();
       const row = (await prepareTenantScoped(
         database,
         input.tenantId,
-        "SELECT canonical_fingerprint, state FROM dns_operation WHERE tenant_id = ? AND operation_id = ?",
+        "SELECT canonical_fingerprint, state, first_attempt_at FROM dns_operation WHERE tenant_id = ? AND operation_id = ?",
         [input.operationId],
-      ).first()) as { canonical_fingerprint?: unknown; state?: unknown } | null;
-      if (row?.canonical_fingerprint !== fingerprint) return "conflict";
-      return row.state === "read-back-ok" ? "already-verified" : "reserved";
+      ).first()) as {
+        canonical_fingerprint?: unknown;
+        state?: unknown;
+        first_attempt_at?: unknown;
+      } | null;
+      const canonicalAt = row?.first_attempt_at;
+      if (typeof canonicalAt !== "string") {
+        throw new Error("Managed record operation reservation is incomplete");
+      }
+      if (row?.canonical_fingerprint !== fingerprint) {
+        return { status: "conflict", firstAttemptAt: canonicalAt };
+      }
+      return {
+        status: row.state === "read-back-ok" ? "already-verified" : "reserved",
+        firstAttemptAt: canonicalAt,
+      };
     },
 
     async appendRestore(entry) {
@@ -466,7 +500,6 @@ function sameLedgerEntry(value: unknown, entry: ManagedRecordRestoreLedgerEntry)
   const row = value as Record<string, unknown>;
   return (
     row.domain === entry.domain &&
-    row.at === entry.at &&
     row.record_name === entry.recordName &&
     row.record_type === entry.recordType &&
     row.previous_value === entry.previousValue &&

@@ -1,8 +1,9 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type { AlertRuleEvaluatorV1 } from "../evaluation";
 import {
-  detectComplianceOrPostureRegression,
   type ComplianceRegressionInput,
+  detectComplianceOrPostureRegression,
   type ReporterMeasurement,
   type ReporterPeriod,
 } from "../rules";
@@ -28,7 +29,7 @@ export type ComplianceRegressionData = Pick<
   | "currentAssessmentScore"
   | "responsibleSources"
   | "responsibleFindings"
->;
+> & { readonly reportInclusionMessageCounts?: ReportInclusionMessageCounts };
 
 export interface ComplianceRegressionRange {
   readonly baselineStartEpoch: number;
@@ -88,11 +89,12 @@ export function createComplianceRegressionEvaluator(
         comparisonStartEpoch,
         endEpoch,
       });
-      return detectComplianceOrPostureRegression({
+      const signal = await detectComplianceOrPostureRegression({
         ...input,
         minimumDropPercentagePoints,
         minimumComparedMessages,
       });
+      return addPopulationDisclosure(signal, input.reportInclusionMessageCounts);
     },
   };
 }
@@ -118,6 +120,11 @@ export function createD1ComplianceRegressionProvider(
              ) AS reporter_key,
              row.count,
              CASE
+               WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+               WHEN latest_override.decision = 'include' THEN 'operator-included'
+               ELSE 'authentically-included'
+             END AS inclusion_origin,
+             CASE
                WHEN lower(row.dkim_evaluated) = 'pass'
                  OR lower(row.spf_evaluated) = 'pass' THEN 1
                WHEN lower(row.dkim_evaluated) = 'fail'
@@ -128,6 +135,14 @@ export function createD1ComplianceRegressionProvider(
            INNER JOIN dmarc_row AS row
              ON row.tenant_id = report.tenant_id
             AND row.report_id = report.id
+           LEFT JOIN report_authenticity_override AS latest_override
+             ON latest_override.tenant_id = report.tenant_id
+            AND latest_override.report_id = report.id
+            AND latest_override.commit_order = (
+              SELECT MAX(history.commit_order)
+              FROM report_authenticity_override AS history
+              WHERE history.tenant_id = report.tenant_id AND history.report_id = report.id
+            )
            WHERE report.tenant_id = ?
              AND report.policy_domain = ?
              AND report.report_type = 'dmarc-aggregate'
@@ -143,7 +158,13 @@ export function createD1ComplianceRegressionProvider(
            reporter_key,
            SUM(CASE WHEN aligned = 1 THEN count ELSE 0 END)
              AS aligned_messages,
-           SUM(count) AS evaluated_messages
+           SUM(count) AS evaluated_messages,
+           SUM(CASE WHEN inclusion_origin = 'authentically-included' THEN count ELSE 0 END)
+             AS authentically_included_messages,
+           SUM(CASE WHEN inclusion_origin = 'operator-included' THEN count ELSE 0 END)
+             AS operator_included_messages,
+           SUM(CASE WHEN inclusion_origin = 'unassessed' THEN count ELSE 0 END)
+             AS unassessed_messages
          FROM scoped
          WHERE aligned IS NOT NULL
          GROUP BY tenant_id, period_kind, reporter_key
@@ -243,6 +264,7 @@ export function createD1ComplianceRegressionProvider(
       ).all();
 
       const periods = reporterPeriods(reporterRows.results, tenantId);
+      const reportInclusionMessageCounts = reportInclusionCounts(reporterRows.results, tenantId);
       const assessments = assessmentScores(assessmentRows.results, tenantId);
       return {
         ...periods,
@@ -260,9 +282,44 @@ export function createD1ComplianceRegressionProvider(
           "check_id",
           "compliance regression finding",
         ),
+        reportInclusionMessageCounts,
       };
     },
   };
+}
+
+function addPopulationDisclosure(
+  signal: Awaited<ReturnType<typeof detectComplianceOrPostureRegression>>,
+  counts: ReportInclusionMessageCounts | undefined,
+) {
+  if (signal === null) return null;
+  return {
+    ...signal,
+    detail: JSON.stringify({
+      ...(signal.detail === null ? {} : JSON.parse(signal.detail)),
+      reportInclusion: {
+        authenticallyIncluded: counts?.authenticallyIncluded ?? 0,
+        operatorIncluded: counts?.operatorIncluded ?? 0,
+        unassessed: counts?.unassessed ?? 0,
+        operatorIncludedNotAuthentic:
+          "Operator-included reports are review decisions, not authentic receipt verdicts.",
+      },
+    }),
+  };
+}
+
+function reportInclusionCounts(
+  values: readonly unknown[],
+  tenantId: string,
+): ReportInclusionMessageCounts {
+  const counts = { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
+  for (const value of values) {
+    const row = tenantRow(value, tenantId, "compliance regression reporter");
+    counts.authenticallyIncluded += optionalNonnegativeInteger(row.authentically_included_messages);
+    counts.operatorIncluded += optionalNonnegativeInteger(row.operator_included_messages);
+    counts.unassessed += optionalNonnegativeInteger(row.unassessed_messages);
+  }
+  return counts;
 }
 
 function reporterPeriods(
@@ -393,4 +450,8 @@ function nonnegativeInteger(value: unknown, label: string): number {
     throw new Error(`${label} is invalid`);
   }
   return value as number;
+}
+
+function optionalNonnegativeInteger(value: unknown): number {
+  return value === undefined ? 0 : nonnegativeInteger(value, "inclusion message count");
 }

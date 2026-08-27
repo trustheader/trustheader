@@ -18,6 +18,14 @@ describe("inbound coverage documentation", () => {
       expect(content).toContain("loss rate");
       expect(content).toContain("different populations");
       expect(content).toContain("14 wrapped copies and 27 surviving re-sent copies");
+      expect(content).toMatch(
+        /(?:ARC depth was 3 for 21 copies, 4 for 2, 5 for 1, and 6 for 3|21 at depth 3, 2 at depth 4, 1 at depth 5, and 3 at depth 6)/u,
+      );
+      expect(content).toMatch(
+        /(?:no ARC chain in 10 cases and depth 2 in 4|10 had no ARC chain and 4 had depth 2)/u,
+      );
+      expect(content).toContain("does not include relay-chain provenance");
+      expect(content).toContain("does not reconstruct that missing provenance");
     }
   });
 

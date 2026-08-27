@@ -185,7 +185,15 @@ describe("failure-spike evaluator", () => {
     expect(queries[4]?.sql).toMatch(/INNER JOIN tlsrpt_failure/iu);
     expect(queries[4]?.sql).toMatch(/failed_session_count\s*>\s*0/iu);
     expect(input).toEqual({
-      baseline: [{ failedMessages: 1, evaluatedMessages: 100 }],
+      baseline: [
+        {
+          failedMessages: 1,
+          evaluatedMessages: 100,
+          authenticallyIncludedMessages: 0,
+          operatorIncludedMessages: 0,
+          unassessedMessages: 0,
+        },
+      ],
       comparison: { failedMessages: 20, evaluatedMessages: 100 },
       responsibleSources: ["192.0.2.10"],
       tlsFailures: [
@@ -196,6 +204,11 @@ describe("failure-spike evaluator", () => {
         },
       ],
       tlsReportingSenders: 2,
+      reportInclusionMessageCounts: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+      },
     });
   });
 

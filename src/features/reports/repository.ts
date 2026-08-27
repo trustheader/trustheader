@@ -4,6 +4,8 @@ import type {
   ReportAuthenticationProvenance,
   ReportAuthenticityOverride,
   ReportAuthenticityReason,
+  ReportInclusionMessageCounts,
+  ReportInclusionOrigin,
   ReportType,
 } from "../../shared/types";
 import { createD1ReportAuthenticityOverrideStore } from "../../storage/report-authenticity";
@@ -27,37 +29,69 @@ import type {
 import { projectFailureReport } from "./projections";
 
 const sourceVolumeSql = `
-  WITH source_totals AS (
+  WITH latest_override AS (
+    SELECT override.tenant_id, override.report_id, override.decision
+    FROM report_authenticity_override AS override
+    WHERE override.commit_order = (
+      SELECT MAX(candidate.commit_order)
+      FROM report_authenticity_override AS candidate
+      WHERE candidate.tenant_id = override.tenant_id
+        AND candidate.report_id = override.report_id
+    )
+  ), included_rows AS (
     SELECT
       d.tenant_id,
       d.source_ip,
-      MAX(COALESCE(s.as_org, s.provider_key)) AS provider_name,
-      SUM(d.count) AS total_messages,
-      SUM(CASE
-        WHEN lower(d.dkim_evaluated) = 'pass'
-          OR lower(d.spf_evaluated) = 'pass'
-        THEN d.count ELSE 0 END) AS pass_messages,
-      SUM(CASE
-        WHEN lower(d.dkim_evaluated) = 'fail'
-          AND lower(d.spf_evaluated) = 'fail'
-        THEN d.count ELSE 0 END) AS fail_messages,
-      SUM(CASE
-        WHEN lower(d.dkim_evaluated) != 'pass'
-          AND lower(d.spf_evaluated) != 'pass'
-          AND NOT (
-            lower(d.dkim_evaluated) = 'fail'
-            AND lower(d.spf_evaluated) = 'fail'
-          )
-        THEN d.count ELSE 0 END) AS unknown_messages
+      d.count,
+      d.dkim_evaluated,
+      d.spf_evaluated,
+      COALESCE(s.as_org, s.provider_key) AS provider_name,
+      CASE
+        WHEN r.authenticity_effective_disposition IS NULL THEN 'unassessed'
+        WHEN latest_override.decision = 'include' THEN 'operator-included'
+        ELSE 'authentically-included'
+      END AS inclusion_origin
     FROM dmarc_row d
     INNER JOIN report r
       ON r.tenant_id = d.tenant_id AND r.id = d.report_id
+    LEFT JOIN latest_override
+      ON latest_override.tenant_id = r.tenant_id
+     AND latest_override.report_id = r.id
     LEFT JOIN source s
       ON s.tenant_id = d.tenant_id AND s.ip = d.source_ip
     WHERE d.tenant_id = ? AND r.tenant_id = ? AND r.policy_domain = ?
       AND (r.authenticity_effective_disposition IS NULL
         OR r.authenticity_effective_disposition = 'include')
-    GROUP BY d.tenant_id, d.source_ip
+  ), source_totals AS (
+    SELECT
+      tenant_id,
+      source_ip,
+      MAX(provider_name) AS provider_name,
+      SUM(count) AS total_messages,
+      SUM(CASE
+        WHEN lower(dkim_evaluated) = 'pass'
+          OR lower(spf_evaluated) = 'pass'
+        THEN count ELSE 0 END) AS pass_messages,
+      SUM(CASE
+        WHEN lower(dkim_evaluated) = 'fail'
+          AND lower(spf_evaluated) = 'fail'
+        THEN count ELSE 0 END) AS fail_messages,
+      SUM(CASE
+        WHEN lower(dkim_evaluated) != 'pass'
+          AND lower(spf_evaluated) != 'pass'
+          AND NOT (
+            lower(dkim_evaluated) = 'fail'
+            AND lower(spf_evaluated) = 'fail'
+          )
+        THEN count ELSE 0 END) AS unknown_messages,
+      SUM(CASE WHEN inclusion_origin = 'authentically-included' THEN count ELSE 0 END)
+        AS authentically_included_messages,
+      SUM(CASE WHEN inclusion_origin = 'operator-included' THEN count ELSE 0 END)
+        AS operator_included_messages,
+      SUM(CASE WHEN inclusion_origin = 'unassessed' THEN count ELSE 0 END)
+        AS unassessed_messages
+    FROM included_rows
+    GROUP BY tenant_id, source_ip
   ), ranked AS (
     SELECT
       *,
@@ -68,7 +102,10 @@ const sourceVolumeSql = `
       SUM(total_messages) OVER () AS all_messages,
       SUM(pass_messages) OVER () AS all_pass_messages,
       SUM(fail_messages) OVER () AS all_fail_messages,
-      SUM(unknown_messages) OVER () AS all_unknown_messages
+      SUM(unknown_messages) OVER () AS all_unknown_messages,
+      SUM(authentically_included_messages) OVER () AS all_authentically_included_messages,
+      SUM(operator_included_messages) OVER () AS all_operator_included_messages,
+      SUM(unassessed_messages) OVER () AS all_unassessed_messages
     FROM source_totals
   )
   SELECT * FROM ranked
@@ -95,7 +132,19 @@ const evidenceAvailabilitySql = `
 const alignmentRowsSql = `
   SELECT
     d.tenant_id, d.id, d.source_ip, d.count, d.header_from,
-    d.dkim_evaluated, d.spf_evaluated
+    d.dkim_evaluated, d.spf_evaluated,
+    CASE
+      WHEN r.authenticity_effective_disposition IS NULL THEN 'unassessed'
+      WHEN (
+        SELECT override.decision
+        FROM report_authenticity_override AS override
+        WHERE override.tenant_id = r.tenant_id
+          AND override.report_id = r.id
+        ORDER BY override.commit_order DESC
+        LIMIT 1
+      ) = 'include' THEN 'operator-included'
+      ELSE 'authentically-included'
+    END AS inclusion_origin
   FROM dmarc_row d
   INNER JOIN report r
     ON r.tenant_id = d.tenant_id AND r.id = d.report_id
@@ -544,6 +593,21 @@ function sourceVolumeFromRows(
   const visibleFail = rows.reduce((total, row) => total + row.view.failMessages, 0);
   const visibleUnknown = rows.reduce((total, row) => total + row.view.unknownMessages, 0);
   const hiddenSourceCount = first.sourceCount - rows.length;
+  const visibleOrigins = rows.every(({ view }) => view.authenticityOrigins === undefined)
+    ? undefined
+    : rows.reduce(
+        (totals, { view }) => addOriginCounts(totals, view.authenticityOrigins),
+        emptyOriginCounts(),
+      );
+  const allOrigins = first.allAuthenticityOrigins;
+  if (
+    visibleOrigins !== undefined &&
+    allOrigins !== undefined &&
+    !sameOriginCounts(visibleOrigins, allOrigins) &&
+    hiddenSourceCount <= 0
+  ) {
+    throw new Error("Source volume query returned inconsistent inclusion origins");
+  }
   if (
     hiddenSourceCount < 0 ||
     first.allPassMessages + first.allFailMessages + first.allUnknownMessages !==
@@ -558,7 +622,10 @@ function sourceVolumeFromRows(
         row.allMessages !== first.allMessages ||
         row.allPassMessages !== first.allPassMessages ||
         row.allFailMessages !== first.allFailMessages ||
-        row.allUnknownMessages !== first.allUnknownMessages,
+        row.allUnknownMessages !== first.allUnknownMessages ||
+        (row.allAuthenticityOrigins !== undefined &&
+          first.allAuthenticityOrigins !== undefined &&
+          !sameOriginCounts(row.allAuthenticityOrigins, first.allAuthenticityOrigins)),
     )
   ) {
     throw new Error("Source volume query returned inconsistent window totals");
@@ -574,6 +641,11 @@ function sourceVolumeFromRows(
             passMessages: first.allPassMessages - visiblePass,
             failMessages: first.allFailMessages - visibleFail,
             unknownMessages: first.allUnknownMessages - visibleUnknown,
+            ...(visibleOrigins === undefined || allOrigins === undefined
+              ? {}
+              : {
+                  authenticityOrigins: subtractOriginCounts(allOrigins, visibleOrigins),
+                }),
           },
   };
 }
@@ -595,6 +667,8 @@ function sourceVolumeRow(value: unknown, tenantId: string) {
   if (passMessages + failMessages + unknownMessages !== totalMessages) {
     throw new Error("Source volume query returned inconsistent totals");
   }
+  const authenticityOrigins = originCountsFromRow(row);
+  const allAuthenticityOrigins = originCountsFromRow(row, "all_");
   return {
     view: {
       sourceIp,
@@ -608,12 +682,14 @@ function sourceVolumeRow(value: unknown, tenantId: string) {
           ? null
           : (passMessages / (passMessages + failMessages)) * 100,
       sourceHref: null,
+      ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
     },
     sourceCount,
     allMessages,
     allPassMessages,
     allFailMessages,
     allUnknownMessages,
+    allAuthenticityOrigins,
   };
 }
 
@@ -629,7 +705,104 @@ function alignmentBaseFromRow(
     headerFrom: stringField(row, "header_from"),
     dkimEvaluated: stringField(row, "dkim_evaluated"),
     spfEvaluated: stringField(row, "spf_evaluated"),
+    ...(row.inclusion_origin === undefined
+      ? {}
+      : { inclusionOrigin: inclusionOriginFromValue(row.inclusion_origin) }),
   };
+}
+
+function inclusionOriginFromValue(value: unknown): ReportInclusionOrigin {
+  if (
+    value === "authentically-included" ||
+    value === "operator-included" ||
+    value === "unassessed"
+  ) {
+    return value;
+  }
+  throw new Error("Report inclusion origin is invalid");
+}
+
+function emptyOriginCounts(): {
+  authenticallyIncluded: number;
+  operatorIncluded: number;
+  unassessed: number;
+} {
+  return { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
+}
+
+function originCountsFromRow(
+  row: Record<string, unknown>,
+  prefix = "",
+): ReportInclusionMessageCounts | undefined {
+  if (
+    row[`${prefix}authentically_included_messages`] === undefined &&
+    row[`${prefix}operator_included_messages`] === undefined &&
+    row[`${prefix}unassessed_messages`] === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    authenticallyIncluded: nonNegativeIntegerValue(
+      row[`${prefix}authentically_included_messages`],
+      "authentically included message count",
+    ),
+    operatorIncluded: nonNegativeIntegerValue(
+      row[`${prefix}operator_included_messages`],
+      "operator included message count",
+    ),
+    unassessed: nonNegativeIntegerValue(
+      row[`${prefix}unassessed_messages`],
+      "unassessed message count",
+    ),
+  };
+}
+
+function nonNegativeIntegerValue(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Invalid ${field}`);
+  }
+  return value;
+}
+
+function addOriginCounts(
+  target: {
+    authenticallyIncluded: number;
+    operatorIncluded: number;
+    unassessed: number;
+  },
+  source: ReportInclusionMessageCounts | undefined,
+): typeof target {
+  if (source === undefined) return target;
+  target.authenticallyIncluded += source.authenticallyIncluded;
+  target.operatorIncluded += source.operatorIncluded;
+  target.unassessed += source.unassessed;
+  return target;
+}
+
+function subtractOriginCounts(
+  total: ReportInclusionMessageCounts,
+  visible: ReportInclusionMessageCounts,
+) {
+  const result = {
+    authenticallyIncluded: total.authenticallyIncluded - visible.authenticallyIncluded,
+    operatorIncluded: total.operatorIncluded - visible.operatorIncluded,
+    unassessed: total.unassessed - visible.unassessed,
+  };
+  if (Object.values(result).some((value) => value < 0)) {
+    throw new Error("Source volume query returned negative inclusion origins");
+  }
+  return result;
+}
+
+function sameOriginCounts(
+  left: ReportInclusionMessageCounts,
+  right: ReportInclusionMessageCounts,
+): boolean {
+  return (
+    left.authenticallyIncluded === right.authenticallyIncluded &&
+    left.operatorIncluded === right.operatorIncluded &&
+    left.unassessed === right.unassessed
+  );
 }
 
 function collectDkim(

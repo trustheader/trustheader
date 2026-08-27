@@ -23,9 +23,11 @@ route. Leave `INBOUND_ANALYSIS_ENABLED=true`; do not issue, revoke, or reconfigu
 2. Read the deployed value back. Confirm its tenant exactly matches the resolved channel tenant and
    record only the fact that the window is active and its expiry; do not record the tenant value in a
    public tracker, fixture, test, or report.
-3. Wait for naturally arriving traffic. Do not hold the campaign open for it and do not send or
-   replay mail merely to populate capture.
-4. Read back only `captured_at`, `expires_at`, wrapper, selected boundary, outer/embedded header
+3. Add the processor's `* * * * *` expiry trigger for this window only and read the deployed set
+   back. The handler logs successful passes only when it deletes rows. Never leave this temporary
+   trigger in the steady-state configuration.
+4. Wait for the operator-coordinated traffic authorized for the window. Do not replay existing mail.
+5. Read back only `captured_at`, `expires_at`, wrapper, selected boundary, outer/embedded header
    names, and approved-header order. Non-approved names are stored only as the fixed `other-header`
    sentinel. Use count-only telemetry for cleanup. Never query, print, or
    export any raw message, header value, subject, correspondent, address local part, body, or
@@ -46,9 +48,10 @@ mix, impersonation signals, authentication trust, or a provider's forwarding sem
 
 1. Remove `INBOUND_CAPTURE_MODE` from ingest immediately after the bounded read-back; do not replace
    it with an empty or longer-lived value.
-2. Read the deployment configuration back and confirm the variable is absent. Confirm the ingest
-   path retains bounded lazy expiry cleanup before any later valid capture write; no permanent
-   capture-expiry cron should be deployed.
+2. Remove the temporary processor expiry trigger, restore the tracked steady-state trigger set, and
+   read it back. Read the ingest deployment configuration back and confirm the capture variable is
+   absent. The ingest path also retains bounded lazy expiry cleanup before any later valid capture
+   write; no permanent capture-expiry cron is deployed.
 3. After the recorded expiry, read back a count only and use the root-only teardown operation until
    it is zero. A later valid capture write also deletes at most 2,048 expired rows before inserting,
    but do not wait for future traffic to perform this window's teardown.

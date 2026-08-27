@@ -151,7 +151,7 @@
         }
       ],
       "triggers": {
-        "crons": ["* * * * *", "0 10 * * *", "17 15 * * *"]
+        "crons": ["0 12 * * *"]
       },
       "analytics_engine_datasets": [
         {
@@ -243,12 +243,11 @@
         "LOOKALIKE_MAX_DOMAINS": "6",
         "LOOKALIKE_CT_QUERY_BUDGET": "16",
         "LOOKALIKE_COMMUNITY_ENDPOINT": "https://crt.sh/",
-        // Google's JSON API lives at /resolve; /dns-query is RFC 8484
-        // wireformat and would not answer these JSON queries. A Worker cannot
-        // subrequest a Cloudflare-owned IP (error 1024), so cloudflare-dns.com
-        // is unreachable from this runtime and cannot be the primary.
+        // The primary JSON endpoint is converted to RFC 8484 for wire queries.
+        // The secondary must stay on an independent, non-Cloudflare network:
+        // Workers cannot subrequest a Cloudflare-owned IP (error 1024).
         "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
-        "DNS_RESOLVER_SECONDARY": "https://cloudflare-dns.com/dns-query"
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query"
       }
     },
     "app": {
@@ -354,7 +353,7 @@
         }
       ],
       "triggers": {
-        "crons": ["0 10 * * *"]
+        "crons": ["0 12 * * *"]
       },
       "kv_namespaces": [
         {
@@ -409,12 +408,11 @@
         // RELAY_ENABLED and PROBE_ENABLED remain intentionally absent until
         // their bounded live-proof windows.
         "INBOUND_ANALYSIS_ENABLED": "true",
-        // Google's JSON API lives at /resolve; /dns-query is RFC 8484
-        // wireformat and would not answer these JSON queries. A Worker cannot
-        // subrequest a Cloudflare-owned IP (error 1024), so cloudflare-dns.com
-        // is unreachable from this runtime and cannot be the primary.
+        // The primary JSON endpoint is converted to RFC 8484 for wire queries.
+        // The secondary must stay on an independent, non-Cloudflare network:
+        // Workers cannot subrequest a Cloudflare-owned IP (error 1024).
         "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
-        "DNS_RESOLVER_SECONDARY": "https://cloudflare-dns.com/dns-query"
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query"
       }
     },
     "report_auth_dns": {
@@ -466,7 +464,7 @@
         // Exact-value DNS writes verify the published RRset through two
         // independent public resolvers before recording a successful ledger.
         "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
-        "DNS_RESOLVER_SECONDARY": "https://cloudflare-dns.com/dns-query",
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid"
       }

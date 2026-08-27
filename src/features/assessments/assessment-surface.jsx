@@ -463,7 +463,16 @@ export function AssessmentTrend({ complianceTrend, onRangeChange }) {
           <h2 id="trend-heading">Aligned authentication, {complianceTrend.policyDomain}</h2>
           <p className="muted">Last {complianceTrend.rangeDays} days · count-weighted</p>
         </div>
-        <p role="note">{complianceTrend.coverage.limitation}</p>
+        <div>
+          <p role="note">{complianceTrend.coverage.limitation}</p>
+          {complianceTrend.coverage.reportInclusionMessageCounts?.operatorIncluded > 0 ? (
+            <p role="note">
+              {complianceTrend.coverage.operatorIncludedNotAuthentic}{" "}
+              {complianceTrend.coverage.reportInclusionMessageCounts.operatorIncluded} messages in
+              this trend were operator-included.
+            </p>
+          ) : null}
+        </div>
       </div>
       <ComplianceTrend
         points={complianceTrend.points}

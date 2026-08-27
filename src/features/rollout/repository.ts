@@ -11,6 +11,7 @@ import {
   type PlatformSpfDataset,
 } from "../../enrichment/platform-refresh";
 import type { VersionedR2Bucket } from "../../reference-data/versioned-r2";
+import type { ReportInclusionOrigin } from "../../shared/types";
 import type { EvidenceAvailability } from "../reports/models";
 import { loadSourceEntities, type SourceEntity, sourceEntityCompliance } from "../sources/entities";
 import type { SourceDecision } from "../sources/model";
@@ -59,6 +60,7 @@ export interface RolloutRemediationSourceRow {
   readonly decision: SourceDecision | null;
   readonly dkimDomain: string | null;
   readonly dkimSelector: string | null;
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 interface RolloutReportRow {
@@ -72,6 +74,7 @@ interface RolloutReportRow {
   readonly spf_evaluated: string;
   readonly period_start: number;
   readonly period_end: number;
+  readonly inclusion_origin: ReportInclusionOrigin;
 }
 
 interface RolloutReportEvidenceRow {
@@ -217,6 +220,7 @@ interface RolloutRemediationSourceDatabaseRow {
   readonly decision: SourceDecision | null;
   readonly dkim_domain: string | null;
   readonly dkim_selector: string | null;
+  readonly inclusion_origin: ReportInclusionOrigin;
 }
 
 async function loadD1RolloutRemediationEvidence(
@@ -233,10 +237,24 @@ async function loadD1RolloutRemediationEvidence(
        row.tenant_id, row.source_ip, source.provider_key, decision.decision,
        LOWER(TRIM(auth.domain)) AS dkim_domain,
        LOWER(TRIM(auth.selector)) AS dkim_selector
+       , CASE
+           WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+           WHEN latest_override.decision = 'include' THEN 'operator-included'
+           ELSE 'authentically-included'
+         END AS inclusion_origin
      FROM dmarc_row AS row
      INNER JOIN report
        ON report.tenant_id = row.tenant_id
       AND report.id = row.report_id
+     LEFT JOIN report_authenticity_override AS latest_override
+       ON latest_override.tenant_id = report.tenant_id
+      AND latest_override.report_id = report.id
+      AND latest_override.commit_order = (
+        SELECT MAX(history.commit_order)
+        FROM report_authenticity_override AS history
+        WHERE history.tenant_id = report.tenant_id
+          AND history.report_id = report.id
+      )
      LEFT JOIN source
        ON source.tenant_id = row.tenant_id
       AND source.ip = row.source_ip
@@ -255,8 +273,8 @@ async function loadD1RolloutRemediationEvidence(
          OR report.authenticity_effective_disposition = 'include')
      GROUP BY
        row.tenant_id, row.source_ip, source.provider_key, decision.decision,
-       LOWER(TRIM(auth.domain)), LOWER(TRIM(auth.selector))
-     ORDER BY row.source_ip, dkim_domain, dkim_selector`,
+       LOWER(TRIM(auth.domain)), LOWER(TRIM(auth.selector)), inclusion_origin
+     ORDER BY row.source_ip, dkim_domain, dkim_selector, inclusion_origin`,
     [policyDomain],
   ).all();
   const rows = result.results as RolloutRemediationSourceDatabaseRow[];
@@ -275,6 +293,7 @@ async function loadD1RolloutRemediationEvidence(
       decision: row.decision,
       dkimDomain: row.dkim_domain,
       dkimSelector: row.dkim_selector,
+      inclusionOrigin: row.inclusion_origin,
     })),
     snapshot,
     platformDataset,
@@ -334,6 +353,9 @@ export function buildRolloutRemediationEvidence(
                     verifiedAtRuntime: platform.verifiedAtRuntime,
                   }),
             dkimRecords,
+            reportInclusionOrigins: Object.freeze(
+              [...new Set(sourceRows.map((row) => row.inclusionOrigin ?? "unassessed"))].sort(),
+            ),
           }),
         ];
       }),
@@ -483,11 +505,25 @@ async function loadD1ReportObservationRows(
        source.provider_key, source.as_org,
        SUM(row.count) AS message_count,
        row.dkim_evaluated, row.spf_evaluated,
-       report.period_start, report.period_end
+       report.period_start, report.period_end,
+       CASE
+         WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+         WHEN latest_override.decision = 'include' THEN 'operator-included'
+         ELSE 'authentically-included'
+       END AS inclusion_origin
      FROM dmarc_row AS row
      INNER JOIN report
        ON report.tenant_id = row.tenant_id
       AND report.id = row.report_id
+     LEFT JOIN report_authenticity_override AS latest_override
+       ON latest_override.tenant_id = report.tenant_id
+      AND latest_override.report_id = report.id
+      AND latest_override.commit_order = (
+        SELECT MAX(history.commit_order)
+        FROM report_authenticity_override AS history
+        WHERE history.tenant_id = report.tenant_id
+          AND history.report_id = report.id
+      )
      LEFT JOIN source
        ON source.tenant_id = row.tenant_id
       AND source.ip = row.source_ip
@@ -500,8 +536,8 @@ async function loadD1ReportObservationRows(
        row.tenant_id, report.policy_domain, row.source_ip,
        source.provider_key, source.as_org,
        row.dkim_evaluated, row.spf_evaluated,
-       report.period_start, report.period_end
-     ORDER BY report.period_end, row.source_ip`,
+       report.period_start, report.period_end, inclusion_origin
+     ORDER BY report.period_end, row.source_ip, inclusion_origin`,
     policyDomain === undefined ? [] : [policyDomain],
   ).all();
   const rows = result.results as RolloutReportRow[];
@@ -520,5 +556,6 @@ function rolloutReportObservation(row: RolloutReportRow): RolloutReportObservati
     spfEvaluated: row.spf_evaluated,
     periodStart: row.period_start,
     periodEnd: row.period_end,
+    inclusionOrigin: row.inclusion_origin,
   });
 }

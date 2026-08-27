@@ -32,11 +32,11 @@ tracked one. See [configuration](configuration.md) for exactly what else this st
 
 ### Preflight before any deploy
 
-Before touching production, the job dry-runs every one of the five Worker bundles
-(`ingest`, `processor`, `report_auth_dns`, `app`, `public`) against the resolved configuration:
+Before touching production, the job dry-runs every one of the six Worker bundles
+(`ingest`, `processor`, `report_auth_dns`, `app`, `mcp`, `public`) against the resolved configuration:
 
 ```sh
-for worker_env in ingest processor report_auth_dns app public; do
+for worker_env in ingest processor report_auth_dns app mcp public; do
   npx wrangler deploy --dry-run --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
 done
 ```
@@ -58,12 +58,13 @@ npx wrangler d1 migrations apply DB --remote --config "$RUNNER_TEMP/wrangler.res
 This runs before any Worker version is uploaded or deployed, so new code and its schema requirements
 land together rather than a new Worker version briefly running against an old schema.
 
-### Routes and custom domains are not reconciled here
+### Reconcile routes, custom domains and cron triggers
 
-The workflow's own comment on the upload step states the constraint plainly: routes and custom
-domains are already provisioned, and this routine release path uploads versions without reconciling
-those zone-owned triggers. Provisioning or changing a route or custom domain is a bootstrap action —
-see [self-hosting](../operators/self-hosting.md) — not something a code push does.
+Version upload/deploy does not apply routes, custom domains or cron triggers. After all versions are
+active, the workflow therefore runs `wrangler triggers deploy` for every environment from the
+resolved absolute configuration, then reads the deployed sets back from the platform API and fails
+if any differs from tracked configuration. This makes a tracked trigger change part of the routine
+deployment rather than leaving it as undeployed intent.
 
 ### Upload, then deploy — two phases
 
@@ -71,17 +72,17 @@ The workflow uploads a version for every environment first, extracting and valid
 version ID:
 
 ```sh
-for worker_env in ingest processor report_auth_dns app public; do
+for worker_env in ingest processor report_auth_dns app mcp public; do
   upload_output="$(npx wrangler versions upload --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$GITHUB_SHA")"
   # ... extract and validate the printed "Worker Version ID", fail the job if it doesn't match
 done
 ```
 
-Only after every one of the five uploads has succeeded and produced a validated version ID does the
+Only after every one of the six uploads has succeeded and produced a validated version ID does the
 second loop deploy each version at 100 percent:
 
 ```sh
-for worker_env in ingest processor report_auth_dns app public; do
+for worker_env in ingest processor report_auth_dns app mcp public; do
   npx wrangler versions deploy --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
 done
 ```
@@ -166,7 +167,7 @@ Upgrade a self-hosted installation from a release tag, never from an arbitrary m
 4. Preflight each Worker against the resolved configuration:
 
    ```sh
-   for worker_env in ingest processor report_auth_dns app public; do
+   for worker_env in ingest processor report_auth_dns app mcp public; do
      npx wrangler deploy --dry-run \
        --config "$SELF_HOST_CONFIG" \
        --env "$worker_env"
@@ -188,9 +189,11 @@ Upgrade a self-hosted installation from a release tag, never from an arbitrary m
 
    The second command must report no unapplied migration files. Do not enable a feature or deploy a
    Worker that expects a schema until this check is clean.
-6. Deploy in dependency order: `processor`, `ingest`, `report_auth_dns`, `app`, then `public`. Use
-   the version-only upload/deploy sequence described above when the installation is already
-   bootstrapped; do not reconcile routes or custom domains as part of a routine upgrade.
+6. Preflight and upload all six environments, then deploy in dependency order: `processor`,
+   `ingest`, `report_auth_dns`, `app`, `mcp`, then `public`. Use
+   the upload/deploy sequence described above when the installation is already bootstrapped. Then
+   apply and verify routes, custom domains and cron triggers for every environment before smoke
+   testing.
 7. Run the authenticated smoke check, wait for the deployed assets, and exercise the relevant
    operator workflow. Re-check anonymous policy and TLS-report endpoints whenever the public Worker
    changed. Record the deployed Worker version IDs, migration output and verification results with

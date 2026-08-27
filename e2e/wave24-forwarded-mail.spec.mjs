@@ -5,7 +5,7 @@ import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
 const policyDomain = requiredFixtureDomain();
-const forwardSourceIp = requiredSourceIp("WAVE28_FORWARD_SOURCE_IP");
+const forwardSourceIp = requiredSourceIp("WAVE29_FORWARD_SOURCE_IP");
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
@@ -32,7 +32,7 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
     (domain) => typeof domain?.domain === "string" && domain.domain.toLowerCase() === policyDomain,
   )?.domain;
   if (typeof configuredDomain !== "string" || configuredDomain === "") {
-    throw new Error("The configured Wave 28 fixture domain is required for forwarded-mail proof.");
+    throw new Error("The configured Wave 29 fixture domain is required for forwarded-mail proof.");
   }
 
   await page.goto(`/reports?policyDomain=${encodeURIComponent(configuredDomain)}`);
@@ -71,6 +71,18 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
     sourceExplanation.getByText("How the three cases differ", { exact: true }),
   ).toBeVisible();
 
+  // The Wave 29 population is admitted by an operator override. Keep that provenance explicit:
+  // operator inclusion creates usable analytics evidence, but it is not receipt authenticity.
+  const originCells = drilldown.locator("[data-report-inclusion-origin]");
+  await expect.poll(() => originCells.count()).toBeGreaterThan(0);
+  const originCount = await originCells.count();
+  await expect(drilldown.locator('[data-report-inclusion-origin="operator-included"]')).toHaveCount(
+    originCount,
+  );
+  await expect(
+    drilldown.locator('[data-report-inclusion-origin="authentically-included"]'),
+  ).toHaveCount(0);
+
   // Measured integrated request set: seven authenticated GETs. The cache-backed source drilldown
   // uses the retained source-detail response for this proof, so no separate observations GET is
   // emitted. The former eight-request budget was stale.
@@ -89,9 +101,9 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
 });
 
 function requiredFixtureDomain() {
-  const value = process.env.WAVE28_FIXTURE_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "");
-  if (value === undefined || !value.startsWith("wave28-fixture.")) {
-    throw new Error("WAVE28_FIXTURE_DOMAIN must select the authorized Wave 28 fixture domain.");
+  const value = process.env.WAVE29_FIXTURE_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "");
+  if (value === undefined || !value.endsWith(".invalid")) {
+    throw new Error("WAVE29_FIXTURE_DOMAIN must select a fictional .invalid fixture domain.");
   }
   return value;
 }
@@ -100,7 +112,7 @@ function requiredFixtureDomain() {
 function requiredSourceIp(name) {
   const value = process.env[name]?.trim();
   if (value === undefined || value === "" || !/^[0-9a-f:.]+$/iu.test(value)) {
-    throw new Error(`${name} must select a Wave 28 source IP at runtime.`);
+    throw new Error(`${name} must select a Wave 29 source IP at runtime.`);
   }
   return value;
 }

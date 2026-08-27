@@ -1,3 +1,5 @@
+import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
+
 export type EvaluatedResult = string;
 
 export interface SourceEnrichment {
@@ -41,6 +43,8 @@ export interface SourceHistoryPoint {
   readonly dkimAuthResults: readonly SourceAuthResult[];
   readonly spfAuthResults: readonly SourceAuthResult[];
   readonly overrideReasons: readonly PresentedOverrideReason[];
+  /** Legacy observations omit this field and are rendered as unassessed. */
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 export interface SourceSelectorObservation {
@@ -134,6 +138,8 @@ export interface SourceClassificationAssessment {
 
 export interface SourceInventoryItem extends SourceEnrichment {
   readonly messageCount: number;
+  /** Message totals by the decision that admitted the source evidence. */
+  readonly authenticityOrigins?: ReportInclusionMessageCounts;
 }
 
 export type AsnFilter = "all" | "unenriched" | number;

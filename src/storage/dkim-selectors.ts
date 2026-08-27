@@ -1,6 +1,7 @@
 import { parseDkimRecord } from "../assessment/checks/dkim/record";
 import { decodeTxtPresentation } from "../assessment/checks/txt";
 import type { DomainDnsSnapshot, DomainDnsSnapshotRecord } from "../domains/snapshot";
+import type { ReportInclusionOrigin } from "../shared/types";
 
 export interface DkimSelectorObservation {
   readonly domain: string;
@@ -8,6 +9,8 @@ export interface DkimSelectorObservation {
   readonly sourceIp: string;
   readonly firstSeen: number;
   readonly lastSeen: number;
+  /** Operator inclusion is a review decision, never an authenticity verdict. */
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 export interface DkimSelectorQuery {
@@ -37,6 +40,7 @@ export interface DkimSelectorObservationRow {
   readonly source_ip: string;
   readonly first_seen: number;
   readonly last_seen: number;
+  readonly inclusion_origin?: ReportInclusionOrigin;
 }
 
 export async function listDkimSelectorObservations(
@@ -56,6 +60,11 @@ export async function listDkimSelectorObservations(
         lower(auth.domain) AS domain,
         lower(trim(auth.selector)) AS selector,
         row.source_ip,
+        CASE
+          WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+          WHEN latest_override.decision = 'include' THEN 'operator-included'
+          ELSE 'authentically-included'
+        END AS inclusion_origin,
         MIN(report.period_start) AS first_seen,
         MAX(report.period_end) AS last_seen
       FROM dmarc_auth_dkim AS auth
@@ -65,6 +74,15 @@ export async function listDkimSelectorObservations(
       INNER JOIN report
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
+      LEFT JOIN report_authenticity_override AS latest_override
+        ON latest_override.tenant_id = report.tenant_id
+       AND latest_override.report_id = report.id
+       AND latest_override.commit_order = (
+         SELECT MAX(history.commit_order)
+         FROM report_authenticity_override AS history
+         WHERE history.tenant_id = report.tenant_id
+           AND history.report_id = report.id
+       )
       WHERE auth.tenant_id = ?
         AND lower(auth.domain) = ?
         AND auth.selector IS NOT NULL
@@ -74,8 +92,8 @@ export async function listDkimSelectorObservations(
           OR report.authenticity_effective_disposition = 'include'
         )
       GROUP BY
-        lower(auth.domain), lower(trim(auth.selector)), row.source_ip
-      ORDER BY last_seen DESC, selector, row.source_ip
+        lower(auth.domain), lower(trim(auth.selector)), row.source_ip, inclusion_origin
+      ORDER BY last_seen DESC, selector, row.source_ip, inclusion_origin
     `,
     params: [requiredTenantId, normalizedDomain],
   });
@@ -88,6 +106,7 @@ export async function listDkimSelectorObservations(
         sourceIp: row.source_ip,
         firstSeen: row.first_seen,
         lastSeen: row.last_seen,
+        inclusionOrigin: row.inclusion_origin ?? "unassessed",
       }),
     ),
   );

@@ -126,6 +126,16 @@ describe("source volume D1 classification", () => {
         as_org TEXT,
         provider_key TEXT
       );
+      CREATE TABLE report_authenticity_override (
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        override_id TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        at TEXT NOT NULL,
+        commit_order INTEGER NOT NULL
+      );
       INSERT INTO report VALUES
         (1, 'tenant-a', 'example.invalid', 200, NULL, NULL),
         (2, 'tenant-a', 'example.invalid', 300, 'exclude', NULL);
@@ -144,6 +154,72 @@ describe("source volume D1 classification", () => {
       failMessages: 0,
       unknownMessages: 6,
       alignedPassRate: 100,
+    });
+  });
+
+  it("separates authentic, operator-included, and unassessed rows using the latest override", async () => {
+    sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`
+      CREATE TABLE report (
+        id INTEGER PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        policy_domain TEXT NOT NULL,
+        period_end INTEGER NOT NULL,
+        authenticity_effective_disposition TEXT,
+        raw_deleted_at TEXT
+      );
+      CREATE TABLE dmarc_row (
+        id INTEGER PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        source_ip TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        dkim_evaluated TEXT NOT NULL,
+        spf_evaluated TEXT NOT NULL
+      );
+      CREATE TABLE source (
+        tenant_id TEXT NOT NULL,
+        ip TEXT NOT NULL,
+        as_org TEXT,
+        provider_key TEXT
+      );
+      CREATE TABLE report_authenticity_override (
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        override_id TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        at TEXT NOT NULL,
+        commit_order INTEGER NOT NULL
+      );
+      INSERT INTO report VALUES
+        (1, 'tenant-a', 'example.invalid', 200, 'include', NULL),
+        (2, 'tenant-a', 'example.invalid', 300, 'include', NULL),
+        (3, 'tenant-a', 'example.invalid', 400, NULL, NULL);
+      INSERT INTO dmarc_row VALUES
+        (1, 'tenant-a', 1, '192.0.2.31', 4, 'pass', 'pass'),
+        (2, 'tenant-a', 2, '192.0.2.31', 5, 'fail', 'fail'),
+        (3, 'tenant-a', 3, '192.0.2.31', 6, 'temperror', 'fail');
+      INSERT INTO report_authenticity_override (
+        tenant_id, report_id, override_id, decision, reason, actor, at, commit_order
+      ) VALUES
+        ('tenant-a', 1, 'override-1', 'include', 'reviewed', 'operator', '2026-08-18T00:00:00Z', 1),
+        ('tenant-a', 1, 'override-2', 'clear', 'restored', 'operator', '2026-08-18T00:01:00Z', 2),
+        ('tenant-a', 2, 'override-3', 'exclude', 'initial', 'operator', '2026-08-18T00:02:00Z', 3),
+        ('tenant-a', 2, 'override-4', 'include', 'reviewed', 'operator', '2026-08-18T00:03:00Z', 4);
+    `);
+    const repository = createD1ReportsFeatureRepository(database(sqlite));
+
+    const projection = await repository.getSourceVolume("tenant-a", "example.invalid", 1);
+
+    expect(projection.rows[0]).toMatchObject({
+      totalMessages: 15,
+      authenticityOrigins: {
+        authenticallyIncluded: 4,
+        operatorIncluded: 5,
+        unassessed: 6,
+      },
     });
   });
 });

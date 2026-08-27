@@ -295,7 +295,7 @@ describe("reports feature repository", () => {
       },
     });
     expect(captures[0]?.bindings).toEqual(["tenant-a", "tenant-a", "example.invalid", 2]);
-    expect(captures[0]?.sql).toMatch(/SUM\(d\.count\)/u);
+    expect(captures[0]?.sql).toContain("SUM(count) AS total_messages");
   });
 
   it("returns unknown source volume outside the pass and fail denominator", async () => {

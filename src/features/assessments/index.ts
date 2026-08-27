@@ -1,15 +1,15 @@
 export {
-  createAssessmentFeatureRepository,
-  type AssessmentFeatureRangeQuery,
-  type AssessmentFeatureRepository,
-  type SelectorPassRateBucketRow,
-} from "./repository";
-export {
   projectAssessmentDetail,
   projectAssessmentHistory,
   projectComplianceTrend,
   projectSelectorHealth,
 } from "./projection";
+export {
+  type AssessmentFeatureRangeQuery,
+  type AssessmentFeatureRepository,
+  createAssessmentFeatureRepository,
+  type SelectorPassRateBucketRow,
+} from "./repository";
 export {
   projectSelectorSnapshotEvidence,
   type SelectorDiscoveryClaim,

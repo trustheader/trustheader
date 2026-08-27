@@ -107,6 +107,7 @@ describe("assessment feature repository", () => {
           lastSeen: 1_787_097_600,
           passMessages: 40,
           totalMessages: 40,
+          inclusionOrigin: "unassessed",
         },
       ]);
     } finally {
@@ -178,6 +179,7 @@ describe("assessment feature repository", () => {
           policyEvaluatedSpf: "fail",
           messageCount: 20,
           sampleInterval: 1,
+          inclusionOrigin: "unassessed",
         },
         {
           bucketDate: "2026-08-19",
@@ -185,6 +187,7 @@ describe("assessment feature repository", () => {
           policyEvaluatedSpf: "pass",
           messageCount: 70,
           sampleInterval: 1,
+          inclusionOrigin: "unassessed",
         },
       ]);
     } finally {
@@ -241,6 +244,7 @@ describe("assessment feature repository", () => {
           policyEvaluatedSpf: "pass",
           messageCount: 40,
           sampleInterval: 1,
+          inclusionOrigin: "unassessed",
         },
       ]);
     } finally {
@@ -291,6 +295,15 @@ function migratedDatabase(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
   sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
+  sqlite.exec(`
+    CREATE TABLE report_authenticity_override (
+      tenant_id TEXT NOT NULL,
+      report_id INTEGER NOT NULL,
+      override_id TEXT NOT NULL,
+      decision TEXT NOT NULL,
+      commit_order INTEGER NOT NULL
+    );
+  `);
   return sqlite;
 }
 

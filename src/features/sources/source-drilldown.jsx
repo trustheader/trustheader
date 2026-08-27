@@ -196,6 +196,11 @@ export default function SourceDrilldown({
 
       <section aria-labelledby="history-heading">
         <h2 id="history-heading">Authentication history</h2>
+        <p className="muted" role="note">
+          Inclusion origin records how each report row entered analytics: authentic receipt
+          admission, operator review, or an unassessed receipt. Operator-included rows are not
+          authentic receipt proof.
+        </p>
         {data.detailTruncated ? (
           <p className="notice" role="note">
             This view shows the newest 100 retained detail rows. Use the filtered export path for a
@@ -214,6 +219,7 @@ export default function SourceDrilldown({
                 <th scope="col">Period</th>
                 <th scope="col">Domain</th>
                 <th scope="col">Messages</th>
+                <th scope="col">Report inclusion origin</th>
                 <th scope="col">Aligned DKIM</th>
                 <th scope="col">Aligned SPF</th>
                 <th scope="col">Raw authentication</th>
@@ -228,6 +234,9 @@ export default function SourceDrilldown({
                   </td>
                   <td>{point.policyDomain}</td>
                   <td>{point.messageCount}</td>
+                  <td data-report-inclusion-origin={point.inclusionOrigin ?? "unavailable"}>
+                    {inclusionOriginLabel(point.inclusionOrigin)}
+                  </td>
                   <td>{point.dkimEvaluated}</td>
                   <td>{point.spfEvaluated}</td>
                   <td>
@@ -269,6 +278,13 @@ export default function SourceDrilldown({
 
 function thirtyDaysFromNow() {
   return new Date(Date.now() + 30 * 24 * 60 * 60 * 1_000).toISOString();
+}
+
+function inclusionOriginLabel(value) {
+  if (value === "authentically-included") return "Authentically included";
+  if (value === "operator-included") return "Operator included";
+  if (value === "unassessed") return "Unassessed";
+  return "Unavailable";
 }
 
 export function normalizeSourceContext(tagsText, noteText, mutedUntilText) {

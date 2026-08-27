@@ -11,6 +11,10 @@ export function SourceVolumeView({ projection }) {
       null,
       "Volume is weighted by the number of messages represented by each report row. An aligned DKIM or SPF pass is sufficient for DMARC compliance.",
     ),
+    inclusionOriginDisclosure(
+      sourceVolumeInclusionOrigins(projection),
+      "source-volume-inclusion-origin",
+    ),
     projection.rows.length === 0
       ? h("p", { role: "status" }, "No source volume is available for this reporting period.")
       : h(
@@ -36,6 +40,7 @@ export function SourceVolumeView({ projection }) {
                 h("th", { scope: "col" }, "Aligned fail"),
                 h("th", { scope: "col" }, "Unknown"),
                 h("th", { scope: "col" }, "Pass rate"),
+                h("th", { scope: "col" }, "Report inclusion origin"),
               ),
             ),
             h(
@@ -73,6 +78,7 @@ export function SourceVolumeView({ projection }) {
                   h("td", null, `${formatNumber(row.failMessages)} aligned fail`),
                   h("td", null, `${formatNumber(row.unknownMessages)} unknown`),
                   h("td", null, formatPercentage(row.alignedPassRate)),
+                  h("td", null, inclusionOriginCell(row.authenticityOrigins)),
                 ),
               ),
               projection.longTail === null
@@ -90,6 +96,7 @@ export function SourceVolumeView({ projection }) {
                     h("td", null, `${formatNumber(projection.longTail.failMessages)} aligned fail`),
                     h("td", null, `${formatNumber(projection.longTail.unknownMessages)} unknown`),
                     h("td", null, "Grouped to keep this view bounded"),
+                    h("td", null, inclusionOriginCell(projection.longTail.authenticityOrigins)),
                   ),
             ),
           ),
@@ -109,6 +116,7 @@ export function AlignmentBreakdownView({ projection }) {
         ? "No authentication observations are available for this reporting period."
         : `${formatNumber(projection.compliantMessages)} of ${formatNumber(projection.compliantMessages + projection.failedMessages)} messages with known evaluated outcomes passed DMARC (${formatPercentage(projection.alignedPassRate)}). DKIM or SPF may satisfy DMARC; both are not required.${projection.unknownMessages === 0 ? "" : ` ${formatNumber(projection.unknownMessages)} messages had unknown outcomes and were excluded from both pass and fail rates.`}`,
     ),
+    inclusionOriginDisclosure(projection.authenticityOrigins, "alignment-inclusion-origin"),
     h(
       "div",
       { style: { overflowX: "auto" }, tabIndex: 0 },
@@ -196,6 +204,12 @@ export function AlignmentBreakdownView({ projection }) {
               h("div", null, h("dt", null, "Visible From"), h("dd", null, detail.headerFrom)),
               h("div", null, h("dt", null, "DKIM"), h("dd", null, detail.dkimEvaluated)),
               h("div", null, h("dt", null, "SPF"), h("dd", null, detail.spfEvaluated)),
+              h(
+                "div",
+                null,
+                h("dt", null, "Report inclusion origin"),
+                h("dd", null, inclusionOriginLabel(detail.inclusionOrigin)),
+              ),
               h(
                 "div",
                 null,
@@ -826,6 +840,80 @@ function resultList(results, format, emptyText) {
           h("li", { key: `${index}:${format(result)}` }, format(result)),
         ),
       );
+}
+
+function inclusionOriginDisclosure(origins, idPrefix) {
+  if (!isInclusionOriginCounts(origins)) return null;
+  return h(
+    "section",
+    {
+      "aria-labelledby": `${idPrefix}-heading`,
+      "data-report-inclusion-origins": "",
+    },
+    h("h3", { id: `${idPrefix}-heading` }, "Report inclusion origin"),
+    h(
+      "p",
+      null,
+      "Message totals are split by how the report entered analytics. Operator-included reports were admitted after operator review; that does not make the receipt authentic. Unassessed reports have no recorded receipt disposition.",
+    ),
+    h(
+      "dl",
+      { "aria-label": "Report inclusion origin message totals" },
+      inclusionOriginField("Authentically included", origins.authenticallyIncluded),
+      inclusionOriginField("Operator included", origins.operatorIncluded),
+      inclusionOriginField("Unassessed", origins.unassessed),
+    ),
+  );
+}
+
+function sourceVolumeInclusionOrigins(projection) {
+  const populations = [
+    ...projection.rows.map((row) => row.authenticityOrigins),
+    projection.longTail?.authenticityOrigins,
+  ].filter(isInclusionOriginCounts);
+  if (populations.length === 0) return undefined;
+  return populations.reduce(
+    (totals, origins) => ({
+      authenticallyIncluded: totals.authenticallyIncluded + origins.authenticallyIncluded,
+      operatorIncluded: totals.operatorIncluded + origins.operatorIncluded,
+      unassessed: totals.unassessed + origins.unassessed,
+    }),
+    { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 },
+  );
+}
+
+function inclusionOriginField(label, count) {
+  return h(
+    "div",
+    { key: label },
+    h("dt", null, label),
+    h("dd", null, `${formatNumber(count)} messages`),
+  );
+}
+
+function inclusionOriginCell(origins) {
+  if (!isInclusionOriginCounts(origins)) return "Unavailable";
+  return `${inclusionOriginLabel("authentically-included")}: ${formatNumber(origins.authenticallyIncluded)}; ${inclusionOriginLabel("operator-included")}: ${formatNumber(origins.operatorIncluded)}; ${inclusionOriginLabel("unassessed")}: ${formatNumber(origins.unassessed)}`;
+}
+
+function inclusionOriginLabel(value) {
+  if (value === "authentically-included") return "Authentically included";
+  if (value === "operator-included") return "Operator included";
+  if (value === "unassessed") return "Unassessed";
+  return "Unavailable";
+}
+
+function isInclusionOriginCounts(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Number.isSafeInteger(value.authenticallyIncluded) &&
+    value.authenticallyIncluded >= 0 &&
+    Number.isSafeInteger(value.operatorIncluded) &&
+    value.operatorIncluded >= 0 &&
+    Number.isSafeInteger(value.unassessed) &&
+    value.unassessed >= 0
+  );
 }
 
 function filterInput(label, name, value) {

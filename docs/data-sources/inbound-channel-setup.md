@@ -43,6 +43,10 @@ denominator for copies rejected before this Worker, so it cannot establish a los
 approximately 18:00Z, the re-sending route was narrowed to direct arrivals only; observations before
 and after that change belong to different populations and must not be combined.
 
+The retained metadata does not include relay-chain provenance, so the stored pre-change copies cannot
+show which reached the forwarding provider directly and which arrived through another tenant platform
+first. Narrowing the route changes later observation; it does not reconstruct that missing provenance.
+
 Before that route change, the shape-only stored record contained 14 wrapped copies and 27 surviving
 re-sent copies. Re-sent ARC depth was 3 for 21 copies, 4 for 2, 5 for 1, and 6 for 3. Wrapped copies
 had no ARC chain in 10 cases and depth 2 in 4. These counts describe surviving stored copies only;

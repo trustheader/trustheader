@@ -20,6 +20,7 @@ describe("inbound correspondents API module", () => {
     await expect(collection?.json()).resolves.toMatchObject({
       status: "ok",
       data: {
+        coverage: coverageDisclosure,
         correspondents: [
           { domain: "second.invalid", volume: 1, firstContact: true },
           { domain: "first.invalid", volume: 1, firstContact: true },
@@ -29,7 +30,10 @@ describe("inbound correspondents API module", () => {
     expect(detail?.status).toBe(200);
     await expect(detail?.json()).resolves.toMatchObject({
       status: "ok",
-      data: { correspondent: { domain: "second.invalid", volume: 1 } },
+      data: {
+        coverage: coverageDisclosure,
+        correspondent: { domain: "second.invalid", volume: 1 },
+      },
     });
     expect(all).toHaveBeenCalledWith(expect.objectContaining({ params: ["tenant-a"] }));
   });
@@ -69,6 +73,15 @@ describe("inbound correspondents API module", () => {
     ).resolves.toBeNull();
   });
 });
+
+const coverageDisclosure = {
+  scope: "observed-copies-only",
+  completeness: "incomplete",
+  bias: "policy-and-authentication-survival",
+  rejectionBoundary: "before-worker",
+  fullFlowDenominator: "unavailable",
+  lossRate: "unavailable",
+};
 
 function request(path: string, method = "GET", body?: string): Request {
   return new Request(`https://dashboard.example.invalid${path}`, {

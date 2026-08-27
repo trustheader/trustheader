@@ -1,5 +1,5 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
-import type { InboundSignal } from "../../features/inbound/read-model";
+import { INBOUND_EVIDENCE_COVERAGE, type InboundSignal } from "../../features/inbound/read-model";
 import {
   createD1InboundAssessabilityStore,
   type InboundAssessabilityState,
@@ -64,6 +64,7 @@ export async function handle(
     return apiSuccess({
       quality: qualityResponse(state),
       signals: signals.slice(0, MAX_SIGNAL_ROWS).map(signalResponse),
+      coverage: INBOUND_EVIDENCE_COVERAGE,
     });
   } catch {
     return apiError(500, "internal-error", "Internal server error");

@@ -193,6 +193,9 @@ describe("D1 monitored-domain store", () => {
             report_count: 2,
             positive_record_report_count: 2,
             detail_row_count: 0,
+            authentically_included_messages: 0,
+            operator_included_messages: 0,
+            unassessed_messages: 0,
           }),
         ),
       };
@@ -203,6 +206,11 @@ describe("D1 monitored-domain store", () => {
     await expect(store.reportEvidence?.("tenant-a", "example.invalid")).resolves.toEqual({
       observedMessageCount: 0,
       evidenceAvailability: "retention-expired",
+      inclusionMessageCounts: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+      },
     });
 
     expect(statements[0]?.values).toEqual(["tenant-a", "example.invalid"]);

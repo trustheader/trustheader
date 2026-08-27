@@ -3,6 +3,7 @@ import {
   type ParsedDmarcRecord,
   parseDmarcRecord,
 } from "../../assessment/checks/dmarc/record";
+import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import { blockerCountBySource, type SourceEntity } from "../sources/entities";
 import {
   buildSenderInventory,
@@ -41,6 +42,7 @@ interface NormalizedReportObservation {
   readonly spfEvaluated: string;
   readonly periodStart: number;
   readonly periodEnd: number;
+  readonly inclusionOrigin: ReportInclusionOrigin;
 }
 
 interface ParsedPolicyObservation {
@@ -484,6 +486,7 @@ function normalizeReportObservation(input: RolloutReportObservation): Normalized
     spfEvaluated: input.spfEvaluated.trim().toLowerCase(),
     periodStart,
     periodEnd,
+    inclusionOrigin: input.inclusionOrigin ?? "unassessed",
   });
 }
 
@@ -492,6 +495,7 @@ function projectPolicyImpact(
   rows: readonly NormalizedReportObservation[],
   evidenceAvailability: RolloutPolicyImpact["evidenceAvailability"],
 ): RolloutPolicyImpact {
+  const reportInclusionMessageCounts = reportInclusionCounts(rows);
   if (rows.length === 0) {
     return Object.freeze({
       targetPolicy,
@@ -501,6 +505,9 @@ function projectPolicyImpact(
       evaluatedMessages: 0,
       failedMessages: 0,
       unknownMessages: 0,
+      reportInclusionMessageCounts,
+      operatorIncludedNotAuthentic:
+        "Operator-included reports are review decisions, not authentic receipt verdicts.",
       affectedMessages: null,
       affectedSenders: Object.freeze([]),
       detail:
@@ -571,11 +578,30 @@ function projectPolicyImpact(
     evaluatedMessages,
     failedMessages,
     unknownMessages,
+    reportInclusionMessageCounts,
+    operatorIncludedNotAuthentic:
+      "Operator-included reports are review decisions, not authentic receipt verdicts.",
     affectedMessages: failedMessages,
     affectedSenders: Object.freeze(affectedSenders),
     detail:
       `Based on ${String(rows.length)} real aggregate-report row${rows.length === 1 ? "" : "s"}, p=${targetPolicy} would apply to ${String(failedMessages)} message${failedMessages === 1 ? "" : "s"} whose DMARC evaluation failed. ${senderText} ${unknownMessages > 0 ? `${String(unknownMessages)} messages had an unknown evaluation and were excluded from the impact count.` : ""}`.trim(),
   });
+}
+
+function reportInclusionCounts(
+  rows: readonly NormalizedReportObservation[],
+): ReportInclusionMessageCounts {
+  const counts = { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
+  for (const row of rows) {
+    if (row.inclusionOrigin === "authentically-included") {
+      counts.authenticallyIncluded += row.messageCount;
+    } else if (row.inclusionOrigin === "operator-included") {
+      counts.operatorIncluded += row.messageCount;
+    } else {
+      counts.unassessed += row.messageCount;
+    }
+  }
+  return Object.freeze(counts);
 }
 
 function evaluatedOutcome(

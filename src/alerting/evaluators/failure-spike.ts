@@ -1,7 +1,8 @@
-import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
-import { detectFailureSpikeOrTlsIssue } from "../rules";
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { TLS_RPT_RESULT_TYPE_MEANINGS } from "../../ingest/parse/tlsrpt";
+import type { ReportInclusionMessageCounts } from "../../shared/types";
+import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
+import { detectFailureSpikeOrTlsIssue } from "../rules";
 
 export interface FailureSpikeEvaluationInput {
   readonly baseline: readonly {
@@ -19,6 +20,7 @@ export interface FailureSpikeEvaluationInput {
   }[];
   readonly responsibleSources: readonly string[];
   readonly tlsReportingSenders?: number | null;
+  readonly reportInclusionMessageCounts?: ReportInclusionMessageCounts;
 }
 
 export interface FailureSpikeProvider {
@@ -80,6 +82,20 @@ export function createD1FailureSpikeProvider(database: TenantDatabase): FailureS
         }),
         { failedMessages: 0, evaluatedMessages: 0 },
       );
+      const reportInclusionMessageCounts = [...baselineRows, ...comparisonRows].reduce<{
+        authenticallyIncluded: number;
+        operatorIncluded: number;
+        unassessed: number;
+      }>(
+        (counts, value) => {
+          const row = rateRow(value, tenantId);
+          counts.authenticallyIncluded += row.authenticallyIncludedMessages;
+          counts.operatorIncluded += row.operatorIncludedMessages;
+          counts.unassessed += row.unassessedMessages;
+          return counts;
+        },
+        { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 },
+      );
       const tlsReportingSenders =
         tlsSenderRows.length === 0
           ? null
@@ -105,6 +121,7 @@ export function createD1FailureSpikeProvider(database: TenantDatabase): FailureS
           ];
         }),
         ...(tlsReportingSenders === null ? {} : { tlsReportingSenders }),
+        reportInclusionMessageCounts,
       };
     },
   };
@@ -119,9 +136,24 @@ const authenticationRatesSql = `
        AND lower(row.spf_evaluated) <> 'pass'
       THEN row.count ELSE 0 END) AS failed_messages,
     SUM(row.count) AS evaluated_messages
+    , SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
+         AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
+         THEN row.count ELSE 0 END) AS authentically_included_messages
+    , SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
+         AND latest_override.decision = 'include' THEN row.count ELSE 0 END)
+         AS operator_included_messages
+    , SUM(CASE WHEN report.authenticity_effective_disposition IS NULL THEN row.count ELSE 0 END)
+         AS unassessed_messages
   FROM report
   INNER JOIN dmarc_row AS row
     ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+  LEFT JOIN report_authenticity_override AS latest_override
+    ON latest_override.tenant_id = report.tenant_id
+   AND latest_override.report_id = report.id
+   AND latest_override.commit_order = (
+     SELECT MAX(history.commit_order) FROM report_authenticity_override AS history
+     WHERE history.tenant_id = report.tenant_id AND history.report_id = report.id
+   )
   WHERE report.tenant_id = ?
     AND report.policy_domain = ?
     AND report.report_type = 'dmarc-aggregate'
@@ -214,7 +246,14 @@ function rateRow(value: unknown, tenantId: string) {
   return {
     failedMessages: integerField(row, "failed_messages"),
     evaluatedMessages: integerField(row, "evaluated_messages"),
+    authenticallyIncludedMessages: optionalIntegerField(row, "authentically_included_messages"),
+    operatorIncludedMessages: optionalIntegerField(row, "operator_included_messages"),
+    unassessedMessages: optionalIntegerField(row, "unassessed_messages"),
   };
+}
+
+function optionalIntegerField(row: Readonly<Record<string, unknown>>, name: string): number {
+  return row[name] === undefined ? 0 : integerField(row, name);
 }
 
 function tenantRow(value: unknown, tenantId: string): Readonly<Record<string, unknown>> {
@@ -281,13 +320,34 @@ export function createFailureSpikeEvaluator(provider: FailureSpikeProvider): Ale
         comparisonStart,
         comparisonEnd: context.now,
       });
-      return detectFailureSpikeOrTlsIssue({
+      const signal = await detectFailureSpikeOrTlsIssue({
         ...input,
         minimumBaselineDays: numericParameter(context, "minimumBaselineDays", 7),
         minimumSpikePercentagePoints: numericParameter(context, "minimumSpikePercentagePoints", 5),
         minimumComparedMessages: numericParameter(context, "minimumComparedMessages", 100),
       });
+      return addPopulationDisclosure(signal, input.reportInclusionMessageCounts);
     },
+  };
+}
+
+function addPopulationDisclosure(
+  signal: Awaited<ReturnType<typeof detectFailureSpikeOrTlsIssue>>,
+  counts: ReportInclusionMessageCounts | undefined,
+) {
+  if (signal === null) return null;
+  return {
+    ...signal,
+    detail: JSON.stringify({
+      ...(signal.detail === null ? {} : JSON.parse(signal.detail)),
+      reportInclusion: {
+        authenticallyIncluded: counts?.authenticallyIncluded ?? 0,
+        operatorIncluded: counts?.operatorIncluded ?? 0,
+        unassessed: counts?.unassessed ?? 0,
+        operatorIncludedNotAuthentic:
+          "Operator-included reports are review decisions, not authentic receipt verdicts.",
+      },
+    }),
   };
 }
 

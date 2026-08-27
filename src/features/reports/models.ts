@@ -2,10 +2,14 @@ import type {
   ParseWarning,
   ReportAuthenticityOverride,
   ReportAuthenticityReason,
+  ReportInclusionMessageCounts,
+  ReportInclusionOrigin,
   ReportType,
   ReportAuthenticity as StoredReportAuthenticity,
   ReportEvidence as StoredReportEvidence,
 } from "../../shared/types";
+
+export type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 
 export interface SourceObservation {
   readonly sourceIp: string;
@@ -13,6 +17,7 @@ export interface SourceObservation {
   readonly count: number;
   readonly dkimEvaluated: string;
   readonly spfEvaluated: string;
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 export interface SourceVolumeRow {
@@ -24,6 +29,8 @@ export interface SourceVolumeRow {
   readonly unknownMessages: number;
   readonly alignedPassRate: number | null;
   readonly sourceHref: string | null;
+  /** Message totals by the decision that admitted the source evidence. */
+  readonly authenticityOrigins?: ReportInclusionMessageCounts;
 }
 
 export interface SourceVolumeProjection {
@@ -34,6 +41,7 @@ export interface SourceVolumeProjection {
     readonly passMessages: number;
     readonly failMessages: number;
     readonly unknownMessages: number;
+    readonly authenticityOrigins?: ReportInclusionMessageCounts;
   } | null;
 }
 
@@ -67,6 +75,8 @@ export interface AlignmentObservation {
   readonly spfEvaluated: string;
   readonly rawDkim: readonly RawDkimResult[];
   readonly rawSpf: readonly RawSpfResult[];
+  /** Legacy rows without the admission fields are represented as unassessed. */
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 export type AlignmentBucketKey = "both" | "dkim-only" | "spf-only" | "neither" | "unknown";
@@ -93,6 +103,8 @@ export interface AlignmentBreakdown {
   readonly alignedPassRate: number | null;
   readonly buckets: readonly AlignmentBucket[];
   readonly details: readonly AlignmentDetail[];
+  /** Message totals by the decision that admitted the alignment evidence. */
+  readonly authenticityOrigins?: ReportInclusionMessageCounts;
 }
 
 export type ReportWarningState =

@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
-const platformSourceIp = requiredSourceIp("WAVE28_PLATFORM_SOURCE_IP");
+const platformSourceIp = requiredSourceIp("WAVE29_PLATFORM_SOURCE_IP");
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
@@ -92,6 +92,18 @@ test("a failing attributed source gives the operator platform-specific remediati
     remediation.getByText("Official sources, verified 25 Aug 2026", { exact: true }),
   ).toBeVisible();
 
+  // This source is part of the Wave 29 operator-overridden population. It must never be presented
+  // as authentically included merely because the override admitted its rows to analytics.
+  const originCells = page.locator("[data-report-inclusion-origin]");
+  await expect.poll(() => originCells.count()).toBeGreaterThan(0);
+  const originCount = await originCells.count();
+  await expect(page.locator('[data-report-inclusion-origin="operator-included"]')).toHaveCount(
+    originCount,
+  );
+  await expect(page.locator('[data-report-inclusion-origin="authentically-included"]')).toHaveCount(
+    0,
+  );
+
   // Measured integrated request set: three authenticated GETs. The cache-backed source drilldown
   // uses the retained source-detail response for this proof, so no separate observations GET is
   // emitted. The former four-request budget was stale; this remains read-only.
@@ -109,7 +121,7 @@ test("a failing attributed source gives the operator platform-specific remediati
 function requiredSourceIp(name) {
   const value = process.env[name]?.trim();
   if (value === undefined || value === "" || !/^[0-9a-f:.]+$/iu.test(value)) {
-    throw new Error(`${name} must select a Wave 28 source IP at runtime.`);
+    throw new Error(`${name} must select a Wave 29 source IP at runtime.`);
   }
   return value;
 }

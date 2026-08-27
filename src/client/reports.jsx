@@ -183,6 +183,12 @@ export default function ReportsPage({
             authentication and is kept separate from aggregate reporting totals.
           </p>
         </Explanation>
+        <p className="muted" role="note" data-report-inclusion-disclosure="">
+          Report inclusion is separate from receipt authenticity. The alignment and source-volume
+          views identify authentically included, operator-included, and unassessed messages
+          separately; operator-included means an operator admitted the report after review, not that
+          its receipt became authentic.
+        </p>
         <ReportIndexCoverage state={reportIndex} />
       </section>
 

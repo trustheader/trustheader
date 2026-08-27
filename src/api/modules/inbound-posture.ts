@@ -1,4 +1,5 @@
 import type { CorrespondentPostureRepository } from "../../features/inbound/posture";
+import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiRouteDescriptor } from "../routes";
@@ -45,6 +46,7 @@ export async function handle(
   try {
     return apiSuccess({
       postures: await dependencies.inboundPosture.list(dependencies.tenantId),
+      coverage: INBOUND_EVIDENCE_COVERAGE,
     });
   } catch {
     return apiError(500, "internal-error", "Internal server error");

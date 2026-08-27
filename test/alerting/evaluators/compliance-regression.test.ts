@@ -33,6 +33,13 @@ describe("compliance regression evaluator", () => {
       baselineAlignedPercent: 95,
       comparisonAlignedPercent: 70,
       reporterCoverageChanged: false,
+      reportInclusion: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+        operatorIncludedNotAuthentic:
+          "Operator-included reports are review decisions, not authentic receipt verdicts.",
+      },
       responsibleSources: ["192.0.2.44"],
     });
   });
@@ -57,6 +64,13 @@ describe("compliance regression evaluator", () => {
       previousScore: 94,
       currentScore: 79,
       responsibleFindings: ["dmarc-policy", "dkim-key-strength"],
+      reportInclusion: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+        operatorIncludedNotAuthentic:
+          "Operator-included reports are review decisions, not authentic receipt verdicts.",
+      },
     });
   });
 
@@ -189,6 +203,11 @@ describe("D1 compliance regression provider", () => {
       currentAssessmentScore: 75,
       responsibleSources: ["192.0.2.44"],
       responsibleFindings: ["dmarc-policy"],
+      reportInclusionMessageCounts: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+      },
     });
     expect(captures).toHaveLength(4);
     for (const capture of captures) {

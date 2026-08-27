@@ -1,9 +1,10 @@
+import { prepareTenantScoped } from "../../data/tenant";
+import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type {
   AlertEvaluationSignal,
   AlertRuleEvaluationContext,
   AlertRuleEvaluatorV1,
 } from "../evaluation";
-import { prepareTenantScoped } from "../../data/tenant";
 
 /**
  * Five aggregate-report messages is deliberately conservative: DMARC rows
@@ -32,6 +33,7 @@ export interface NewSenderObservation {
   readonly classification: string | null;
   readonly dkimPassMessages: number;
   readonly spfPassMessages: number;
+  readonly reportInclusionMessageCounts?: ReportInclusionMessageCounts;
 }
 
 interface NewSenderRow {
@@ -47,6 +49,9 @@ interface NewSenderRow {
   readonly muted_until: string | null;
   readonly dkim_pass_messages: number;
   readonly spf_pass_messages: number;
+  readonly authentically_included_messages?: number;
+  readonly operator_included_messages?: number;
+  readonly unassessed_messages?: number;
 }
 
 export function createD1NewSenderProvider(database: D1Database): NewSenderProvider {
@@ -107,6 +112,7 @@ export function createNewSenderEvaluator(provider: NewSenderProvider): AlertRule
             dkimPassMessages: observation.dkimPassMessages,
             spfPassMessages: observation.spfPassMessages,
           },
+          reportInclusion: reportInclusionDetail(observation.reportInclusionMessageCounts),
           observationHours: comparisonDays(context.config) * 24,
           previouslyObserved: observation.seenBeforeWindow,
           onboardingUrl: onboardingUrl(observation.sourceIp),
@@ -127,11 +133,27 @@ const NEW_SENDER_QUERY = `
       SUM(CASE WHEN lower(row.dkim_evaluated) = 'pass' THEN row.count ELSE 0 END)
         AS dkim_pass_messages,
       SUM(CASE WHEN lower(row.spf_evaluated) = 'pass' THEN row.count ELSE 0 END)
-        AS spf_pass_messages
+        AS spf_pass_messages,
+      SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
+        AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
+        THEN row.count ELSE 0 END) AS authentically_included_messages,
+      SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
+        AND latest_override.decision = 'include' THEN row.count ELSE 0 END)
+        AS operator_included_messages,
+      SUM(CASE WHEN report.authenticity_effective_disposition IS NULL THEN row.count ELSE 0 END)
+        AS unassessed_messages
     FROM dmarc_row AS row
     JOIN report
       ON report.tenant_id = row.tenant_id
      AND report.id = row.report_id
+    LEFT JOIN report_authenticity_override AS latest_override
+      ON latest_override.tenant_id = report.tenant_id
+     AND latest_override.report_id = report.id
+     AND latest_override.commit_order = (
+       SELECT MAX(history.commit_order)
+       FROM report_authenticity_override AS history
+       WHERE history.tenant_id = report.tenant_id AND history.report_id = report.id
+     )
     WHERE row.tenant_id = ?1
       AND report.policy_domain = ?2
       AND report.received_at >= ?3
@@ -152,7 +174,10 @@ const NEW_SENDER_QUERY = `
     COALESCE(decision.decision, 'unreviewed') AS decision,
     decision.muted_until,
     candidate.dkim_pass_messages,
-    candidate.spf_pass_messages
+    candidate.spf_pass_messages,
+    candidate.authentically_included_messages,
+    candidate.operator_included_messages,
+    candidate.unassessed_messages
   FROM candidate
   LEFT JOIN source
     ON source.tenant_id = candidate.tenant_id
@@ -205,6 +230,11 @@ function observationFromRow(row: NewSenderRow): NewSenderObservation {
     classification: row.classification,
     dkimPassMessages: row.dkim_pass_messages,
     spfPassMessages: row.spf_pass_messages,
+    reportInclusionMessageCounts: {
+      authenticallyIncluded: row.authentically_included_messages ?? 0,
+      operatorIncluded: row.operator_included_messages ?? 0,
+      unassessed: row.unassessed_messages ?? 0,
+    },
   };
 }
 
@@ -244,4 +274,14 @@ function comparisonDays(config: AlertRuleEvaluationContext["config"]): number {
 
 function onboardingUrl(sourceIp: string): string {
   return `/sources/${encodeURIComponent(sourceIp)}`;
+}
+
+function reportInclusionDetail(counts: ReportInclusionMessageCounts | undefined) {
+  return {
+    authenticallyIncluded: counts?.authenticallyIncluded ?? 0,
+    operatorIncluded: counts?.operatorIncluded ?? 0,
+    unassessed: counts?.unassessed ?? 0,
+    operatorIncludedNotAuthentic:
+      "Operator-included reports are review decisions, not authentic receipt verdicts.",
+  };
 }

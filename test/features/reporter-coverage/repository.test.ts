@@ -77,6 +77,13 @@ describe("reporter coverage repository", () => {
         record_count INTEGER NOT NULL,
         authenticity_effective_disposition TEXT
       );
+      CREATE TABLE report_authenticity_override (
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        override_id TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        commit_order INTEGER NOT NULL
+      );
       INSERT INTO report VALUES
         (1, 'tenant-a', 'dmarc-aggregate', 'Example receiver', 'reports@receiver.invalid',
           'example.invalid', '2026-08-18T00:00:00.000Z', 4, NULL),
@@ -106,6 +113,7 @@ describe("reporter coverage repository", () => {
         zeroVolumeReportCount: 0,
         cadenceHours: null,
         status: "cadence-unavailable",
+        inclusionOrigin: "unassessed",
       }),
       expect.objectContaining({
         reporterName: "Example receiver",
@@ -114,6 +122,7 @@ describe("reporter coverage repository", () => {
         zeroVolumeReportCount: 1,
         cadenceHours: 24,
         status: "receiving",
+        inclusionOrigin: "unassessed",
       }),
     ]);
   });
@@ -140,12 +149,13 @@ describe("reporter coverage repository", () => {
         timeSinceLastReceiptHours: 120,
         stoppedAfterHours: STOPPED_REPORTING_MIN_HOURS,
         status: "stopped-reporting",
+        inclusionOrigin: "unassessed",
       },
     ]);
 
     expect(captures).toHaveLength(1);
     expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid"]);
-    expect(captures[0]?.sql).toMatch(/WHERE\s+tenant_id\s*=\s*\?/iu);
+    expect(captures[0]?.sql).toMatch(/WHERE\s+report\.tenant_id\s*=\s*\?/iu);
     expect(captures[0]?.sql).toContain("report_type IN ('dmarc-aggregate', 'tlsrpt')");
     expect(captures[0]?.sql).toContain("authenticity_effective_disposition");
   });

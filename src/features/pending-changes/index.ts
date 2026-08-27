@@ -272,7 +272,7 @@ export function createPendingChangeService(options: {
           expectedCurrentValues: applying.currentValues,
           proposedValues: applying.proposedValues,
           actor,
-          at: applyingAt,
+          at: applying.appliedAt ?? applyingAt,
           operationId: applying.id,
         });
         if (!sameValues(result.observedValues, applying.proposedValues))

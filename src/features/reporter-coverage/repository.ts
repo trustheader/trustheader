@@ -1,4 +1,5 @@
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
+import type { ReportInclusionOrigin } from "../../shared/types";
 
 export type ReporterCoverageStatus = "receiving" | "stopped-reporting" | "cadence-unavailable";
 
@@ -13,6 +14,8 @@ export interface ReporterCoverageRow {
   readonly timeSinceLastReceiptHours: number;
   readonly stoppedAfterHours: number | null;
   readonly status: ReporterCoverageStatus;
+  /** Operator inclusion is a review decision, never an authenticity verdict. */
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 export interface ReporterCoverageRepository {
@@ -33,32 +36,52 @@ interface CoverageDatabaseRow {
   readonly received_report_count: number;
   readonly zero_volume_report_count: number;
   readonly cadence_hours: number | null;
+  readonly inclusion_origin?: ReportInclusionOrigin;
 }
 
 const coverageSql = `
-  WITH report_receipts AS (
+  WITH classified_receipts AS (
     SELECT
-      tenant_id,
-      reporter_email,
-      NULLIF(trim(reporter_org), '') AS reporter_org,
+      report.tenant_id,
+      report.id,
+      report.reporter_email,
+      NULLIF(trim(report.reporter_org), '') AS reporter_org,
       CASE
-        WHEN instr(reporter_email, '@') > 1
-        THEN lower(substr(reporter_email, instr(reporter_email, '@') + 1))
+        WHEN instr(report.reporter_email, '@') > 1
+        THEN lower(substr(report.reporter_email, instr(report.reporter_email, '@') + 1))
         ELSE NULL
       END AS reporter_domain,
-      report_type,
-      received_at,
-      record_count,
+      report.report_type,
+      report.received_at,
+      report.record_count,
+      CASE
+        WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+        WHEN latest_override.decision = 'include' THEN 'operator-included'
+        ELSE 'authentically-included'
+      END AS inclusion_origin
+    FROM report
+    LEFT JOIN report_authenticity_override AS latest_override
+      ON latest_override.tenant_id = report.tenant_id
+     AND latest_override.report_id = report.id
+     AND latest_override.commit_order = (
+       SELECT MAX(history.commit_order)
+       FROM report_authenticity_override AS history
+       WHERE history.tenant_id = report.tenant_id
+         AND history.report_id = report.id
+     )
+    WHERE report.tenant_id = ?
+      AND report.policy_domain = ?
+      AND report.report_type IN ('dmarc-aggregate', 'tlsrpt')
+      AND (report.authenticity_effective_disposition IS NULL
+        OR report.authenticity_effective_disposition = 'include')
+  ), report_receipts AS (
+    SELECT
+      *,
       LAG(received_at) OVER (
-        PARTITION BY tenant_id, policy_domain, reporter_email, report_type
+        PARTITION BY tenant_id, reporter_email, report_type, inclusion_origin
         ORDER BY received_at ASC, id ASC
       ) AS previous_received_at
-    FROM report
-    WHERE tenant_id = ?
-      AND policy_domain = ?
-      AND report_type IN ('dmarc-aggregate', 'tlsrpt')
-      AND (authenticity_effective_disposition IS NULL
-        OR authenticity_effective_disposition = 'include')
+    FROM classified_receipts
   ), cadence_intervals AS (
     SELECT
       *,
@@ -73,14 +96,15 @@ const coverageSql = `
     MAX(reporter_org) AS reporter_org,
     MAX(reporter_domain) AS reporter_domain,
     report_type,
+    inclusion_origin,
     MIN(received_at) AS first_received_at,
     MAX(received_at) AS last_received_at,
     COUNT(*) AS received_report_count,
     SUM(CASE WHEN record_count = 0 THEN 1 ELSE 0 END) AS zero_volume_report_count,
     AVG(interval_hours) AS cadence_hours
   FROM cadence_intervals
-  GROUP BY tenant_id, reporter_email, report_type
-  ORDER BY last_received_at DESC, report_type ASC, reporter_org ASC, reporter_domain ASC
+  GROUP BY tenant_id, reporter_email, report_type, inclusion_origin
+  ORDER BY last_received_at DESC, report_type ASC, reporter_org ASC, reporter_domain ASC, inclusion_origin
 `;
 
 /**
@@ -158,7 +182,20 @@ export function reporterCoverageFromRow(
     timeSinceLastReceiptHours,
     stoppedAfterHours,
     status,
+    inclusionOrigin: inclusionOrigin(value.inclusion_origin),
   };
+}
+
+function inclusionOrigin(value: unknown): ReportInclusionOrigin {
+  if (value === undefined) return "unassessed";
+  if (
+    value === "authentically-included" ||
+    value === "operator-included" ||
+    value === "unassessed"
+  ) {
+    return value;
+  }
+  throw new Error("Reporter coverage inclusion_origin is invalid");
 }
 
 function reporterName(reporterOrg: string | null, reporterDomain: string | null): string {

@@ -168,6 +168,14 @@ async function deleteExpired(
   return result.meta.changes ?? 0;
 }
 
+/** Invoked only while the temporary capture-expiry trigger is deployed. */
+export async function expireInboundCaptureRecords(
+  database: InboundCaptureDatabase,
+  now = new Date(),
+): Promise<number> {
+  return deleteExpired(database, now);
+}
+
 /** Root-only operational hook for immediate teardown. */
 export async function teardownInboundCaptureRecords(
   database: InboundCaptureDatabase,

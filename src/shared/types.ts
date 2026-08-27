@@ -1,5 +1,19 @@
 export type ReportType = "dmarc-aggregate" | "dmarc-failure" | "tlsrpt" | "unknown";
 
+/**
+ * How an aggregate report was admitted to a downstream analytics population.
+ * This is deliberately separate from receipt-time authentication: an operator
+ * can include a report after reviewing it, but that decision never becomes an
+ * authentic receipt verdict.
+ */
+export type ReportInclusionOrigin = "authentically-included" | "operator-included" | "unassessed";
+
+export interface ReportInclusionMessageCounts {
+  readonly authenticallyIncluded: number;
+  readonly operatorIncluded: number;
+  readonly unassessed: number;
+}
+
 export interface IngestMessage {
   tenantId: string;
   r2Key: string;

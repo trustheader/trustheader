@@ -117,6 +117,10 @@ full-flow denominator nor a loss rate. At approximately 18:00Z, the re-sending r
 direct arrivals only. Evidence before and after that change is from different populations and must not
 be combined.
 
+The retained metadata does not include relay-chain provenance, so the stored pre-change copies cannot
+show which reached the forwarding provider directly and which arrived through another tenant platform
+first. Narrowing the route changes later observation; it does not reconstruct that missing provenance.
+
 The pre-change shape-only record contains 14 wrapped copies and 27 surviving re-sent copies. Every
 surviving re-sent copy had at least three ARC instances: 21 at depth 3, 2 at depth 4, 1 at depth 5,
 and 3 at depth 6. Of the wrapped copies, 10 had no ARC chain and 4 had depth 2. These counts show the

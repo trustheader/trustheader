@@ -1,7 +1,6 @@
 import {
   buildComplianceTrend,
   type ComplianceTrendRangeDays,
-  type ComplianceTrendRow,
 } from "../../analytics/compliance-trend";
 import type { ApiAssessmentRun, ApiAssessmentRunSummary } from "../../api/repository";
 import type { CheckCatalogueEntry } from "../../assessment/catalogue";
@@ -10,8 +9,8 @@ import {
   type DkimSelectorSweepHit,
 } from "../../assessment/checks/dkim/selector-sweep";
 import { scoreFindings } from "../../assessment/scoring";
-import type { Finding } from "../../shared/types";
-import type { SelectorPassRateBucketRow } from "./repository";
+import type { Finding, ReportInclusionMessageCounts } from "../../shared/types";
+import type { OriginAwareComplianceTrendRow, SelectorPassRateBucketRow } from "./repository";
 import type { SelectorSnapshotEvidence } from "./selector-health";
 import type {
   AssessmentCatalogueView,
@@ -181,6 +180,11 @@ export function projectSelectorHealth(
     state.firstSeen = minimum(state.firstSeen, row.firstSeen);
     state.lastSeen = maximum(state.lastSeen, row.lastSeen);
     addCounts(state, row.passMessages, row.totalMessages);
+    addInclusionMessages(
+      state.reportInclusionMessageCounts,
+      row.inclusionOrigin ?? "unassessed",
+      row.totalMessages,
+    );
     const bucket = state.history.get(row.bucketDate) ?? {
       passMessages: 0,
       totalMessages: 0,
@@ -253,13 +257,14 @@ export function projectSelectorHealth(
 
 export function projectComplianceTrend(
   policyDomain: string,
-  rows: readonly ComplianceTrendRow[],
+  rows: readonly OriginAwareComplianceTrendRow[],
   options: {
     readonly rangeDays: ComplianceTrendRangeDays;
     readonly endDate: string;
   },
 ): ComplianceTrendResponse {
   const points = buildComplianceTrend(rows, options);
+  const reportInclusionMessageCounts = inclusionCounts(rows, options);
   return Object.freeze({
     policyDomain: requiredDomain(policyDomain),
     rangeDays: options.rangeDays,
@@ -268,6 +273,9 @@ export function projectComplianceTrend(
       bestEffort: true as const,
       limitation:
         "Aggregate-report coverage is best-effort and is commonly around 80% of real traffic. Missing days are shown as gaps.",
+      reportInclusionMessageCounts,
+      operatorIncludedNotAuthentic:
+        "Operator-included reports are review decisions, not authentic receipt verdicts.",
     }),
     points,
   });
@@ -350,6 +358,11 @@ interface MutableSelector extends MutableCounts {
   firstSeen: number | null;
   lastSeen: number | null;
   readonly history: Map<string, MutableCounts>;
+  readonly reportInclusionMessageCounts: {
+    authenticallyIncluded: number;
+    operatorIncluded: number;
+    unassessed: number;
+  };
 }
 
 function selectorState(
@@ -366,6 +379,11 @@ function selectorState(
     passMessages: 0,
     totalMessages: 0,
     history: new Map(),
+    reportInclusionMessageCounts: {
+      authenticallyIncluded: 0,
+      operatorIncluded: 0,
+      unassessed: 0,
+    },
   };
   bySelector.set(selector, created);
   return created;
@@ -406,6 +424,7 @@ function selectorHealthItem(
     lastSeen: state.lastSeen,
     passMessages: state.passMessages,
     totalMessages: state.totalMessages,
+    reportInclusionMessageCounts: Object.freeze({ ...state.reportInclusionMessageCounts }),
     passRate: rate(state),
     passRateHistory,
     dnsState,
@@ -420,6 +439,35 @@ function selectorHealthItem(
         : "A best-effort catalogue probe found a valid DKIM record."),
     remediation: assessment?.remediation ?? null,
   });
+}
+
+function addInclusionMessages(
+  counts: { authenticallyIncluded: number; operatorIncluded: number; unassessed: number },
+  origin: "authentically-included" | "operator-included" | "unassessed",
+  messages: number,
+): void {
+  if (origin === "authentically-included") counts.authenticallyIncluded += messages;
+  else if (origin === "operator-included") counts.operatorIncluded += messages;
+  else counts.unassessed += messages;
+}
+
+function inclusionCounts(
+  rows: readonly OriginAwareComplianceTrendRow[],
+  options: { readonly rangeDays: ComplianceTrendRangeDays; readonly endDate: string },
+): ReportInclusionMessageCounts {
+  const counts = { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
+  const end = Date.parse(`${options.endDate}T00:00:00.000Z`);
+  const start = end - (options.rangeDays - 1) * 24 * 60 * 60 * 1_000;
+  for (const row of rows) {
+    const bucket = Date.parse(`${row.bucketDate}T00:00:00.000Z`);
+    if (bucket < start || bucket > end) continue;
+    const weightedMessages = row.messageCount * row.sampleInterval;
+    if (!Number.isSafeInteger(weightedMessages)) {
+      throw new Error("Compliance trend inclusion weight exceeds safe integer range.");
+    }
+    addInclusionMessages(counts, row.inclusionOrigin ?? "unassessed", weightedMessages);
+  }
+  return Object.freeze(counts);
 }
 
 function selectorDnsState(evidence: SelectorSnapshotEvidence | undefined): SelectorDnsState | null {

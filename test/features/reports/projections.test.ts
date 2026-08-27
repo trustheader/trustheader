@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
-
+import type {
+  AlignmentObservation,
+  ReportBrowserItem,
+  SourceObservation,
+} from "../../../src/features/reports/models";
 import {
   buildAlignmentBreakdown,
   filterReportBrowser,
   projectFailureReport,
   rankSourceVolumes,
 } from "../../../src/features/reports/projections";
-import type {
-  AlignmentObservation,
-  ReportBrowserItem,
-  SourceObservation,
-} from "../../../src/features/reports/models";
 
 describe("failure-report projection", () => {
   it("shows every discarded category as redacted while retaining domains only", () => {
@@ -192,6 +191,46 @@ describe("source-volume projection", () => {
       alignedPassRate: 100,
     });
   });
+
+  it("keeps authentic, operator-included, and unassessed volume separate through the long tail", () => {
+    const projection = rankSourceVolumes(
+      [
+        {
+          ...source("192.0.2.10", 10, "pass", "pass"),
+          inclusionOrigin: "authentically-included",
+        },
+        {
+          ...source("192.0.2.10", 2, "pass", "fail"),
+          inclusionOrigin: "operator-included",
+        },
+        {
+          ...source("192.0.2.20", 5, "fail", "fail"),
+          inclusionOrigin: "unassessed",
+        },
+        {
+          ...source("192.0.2.30", 7, "fail", "fail"),
+          inclusionOrigin: "operator-included",
+        },
+      ],
+      { maxRows: 2 },
+    );
+
+    expect(projection.rows[0]?.authenticityOrigins).toEqual({
+      authenticallyIncluded: 10,
+      operatorIncluded: 2,
+      unassessed: 0,
+    });
+    expect(projection.rows[1]?.authenticityOrigins).toEqual({
+      authenticallyIncluded: 0,
+      operatorIncluded: 7,
+      unassessed: 0,
+    });
+    expect(projection.longTail?.authenticityOrigins).toEqual({
+      authenticallyIncluded: 0,
+      operatorIncluded: 0,
+      unassessed: 5,
+    });
+  });
 });
 
 describe("authentication and alignment projection", () => {
@@ -240,6 +279,20 @@ describe("authentication and alignment projection", () => {
       compliant: null,
     });
     expect(projection.details[0]?.explanation).not.toContain("DMARC fails");
+  });
+
+  it("counts report inclusion origins independently from alignment outcomes", () => {
+    const projection = buildAlignmentBreakdown([
+      { ...alignment(7, 4, "pass", "pass"), inclusionOrigin: "authentically-included" },
+      { ...alignment(8, 3, "pass", "fail"), inclusionOrigin: "operator-included" },
+      { ...alignment(9, 2, "unknown", "fail"), inclusionOrigin: "unassessed" },
+    ]);
+
+    expect(projection.authenticityOrigins).toEqual({
+      authenticallyIncluded: 4,
+      operatorIncluded: 3,
+      unassessed: 2,
+    });
   });
 });
 

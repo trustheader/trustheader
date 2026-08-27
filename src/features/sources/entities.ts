@@ -1,5 +1,6 @@
 import type { PublicSuffixIndex } from "../../assessment/checks/dmarc/public-suffix";
 import { PLATFORM_SEEDS } from "../../enrichment/platform-seeds";
+import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type { SourceDatabase } from "./repository";
 
 export type SourceEntityAttribution = "catalogue" | "ptr-base-domain" | "asn-weak" | "unresolved";
@@ -26,6 +27,7 @@ export interface SourceEntityAddress {
   readonly lastSeen: string | null;
   readonly messageCount: number;
   readonly passingMessages: number;
+  readonly authenticityOrigins?: ReportInclusionMessageCounts;
 }
 
 export interface SourceEntity {
@@ -38,6 +40,7 @@ export interface SourceEntity {
   readonly decisionConflict: string | null;
   readonly messageCount: number;
   readonly compliancePercent: number | null;
+  readonly authenticityOrigins?: ReportInclusionMessageCounts;
   readonly addresses: readonly SourceEntityAddress[];
   readonly showAddressesByDefault: boolean;
 }
@@ -60,6 +63,9 @@ interface SourceEntityRow {
   readonly message_count: number;
   readonly passing_messages: number;
   readonly forwarding_messages: number;
+  readonly authentically_included_messages?: number;
+  readonly operator_included_messages?: number;
+  readonly unassessed_messages?: number;
 }
 
 export async function loadSourceEntities(
@@ -74,13 +80,26 @@ export async function loadSourceEntities(
              entity.decision_conflict, decision.decision,
              source.ip AS source_ip, source.ptr, source.asn, source.as_org,
              source.first_seen, source.last_seen,
-             COALESCE(SUM(row.count), 0) AS message_count,
+             COALESCE(SUM(CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END), 0) AS message_count,
              COALESCE(SUM(CASE
-               WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+               WHEN report.id IS NOT NULL
+                 AND (row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass')
                THEN row.count ELSE 0 END), 0) AS passing_messages
              , COALESCE(SUM(CASE
-               WHEN row.dkim_evaluated = 'pass' AND row.spf_evaluated = 'fail'
+               WHEN report.id IS NOT NULL
+                 AND row.dkim_evaluated = 'pass' AND row.spf_evaluated = 'fail'
                THEN row.count ELSE 0 END), 0) AS forwarding_messages
+             , COALESCE(SUM(CASE
+               WHEN report.authenticity_effective_disposition IS NOT NULL
+                 AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
+               THEN row.count ELSE 0 END), 0) AS authentically_included_messages
+             , COALESCE(SUM(CASE
+               WHEN latest_override.decision = 'include'
+               THEN row.count ELSE 0 END), 0) AS operator_included_messages
+             , COALESCE(SUM(CASE
+               WHEN report.id IS NOT NULL
+                 AND report.authenticity_effective_disposition IS NULL
+               THEN row.count ELSE 0 END), 0) AS unassessed_messages
         FROM source_entity AS entity
         INNER JOIN source_entity_address AS address
           ON address.tenant_id = entity.tenant_id
@@ -94,6 +113,22 @@ export async function loadSourceEntities(
         LEFT JOIN dmarc_row AS row
           ON row.tenant_id = source.tenant_id
          AND row.source_ip = source.ip
+        LEFT JOIN report
+          ON report.tenant_id = row.tenant_id
+         AND report.id = row.report_id
+         AND (
+           report.authenticity_effective_disposition IS NULL
+           OR report.authenticity_effective_disposition = 'include'
+         )
+        LEFT JOIN report_authenticity_override AS latest_override
+          ON latest_override.tenant_id = report.tenant_id
+         AND latest_override.report_id = report.id
+         AND latest_override.commit_order = (
+           SELECT MAX(candidate.commit_order)
+           FROM report_authenticity_override AS candidate
+           WHERE candidate.tenant_id = report.tenant_id
+             AND candidate.report_id = report.id
+         )
        WHERE entity.tenant_id = ?
        GROUP BY entity.tenant_id, entity.entity_key, entity.name,
                 entity.attribution, entity.weak, entity.proposed_decision,
@@ -120,6 +155,7 @@ export async function loadSourceEntities(
       const passingMessages = addresses.reduce((sum, address) => sum + address.passingMessages, 0);
       const forwardingMessages = entityRows.reduce((sum, row) => sum + row.forwarding_messages, 0);
       const compliancePercent = sourceEntityCompliance(passingMessages, messageCount);
+      const authenticityOrigins = sumAuthenticityOrigins(entityRows);
       return Object.freeze({
         key: first.entity_key,
         name: first.name,
@@ -130,6 +166,7 @@ export async function loadSourceEntities(
         decisionConflict: first.decision_conflict,
         messageCount,
         compliancePercent,
+        ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
         addresses,
         showAddressesByDefault: shouldShowAddressesByDefault({
           attribution: first.attribution,
@@ -245,6 +282,7 @@ export function shouldShowAddressesByDefault(entity: {
 }
 
 function addressFromRow(row: SourceEntityRow): SourceEntityAddress {
+  const authenticityOrigins = originCountsFromRow(row);
   return Object.freeze({
     ip: row.source_ip,
     ptr: row.ptr,
@@ -254,7 +292,52 @@ function addressFromRow(row: SourceEntityRow): SourceEntityAddress {
     lastSeen: row.message_count === 0 ? null : row.last_seen,
     messageCount: row.message_count,
     passingMessages: row.passing_messages,
+    ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
   });
+}
+
+function sumAuthenticityOrigins(
+  rows: readonly SourceEntityRow[],
+): ReportInclusionMessageCounts | undefined {
+  const totals = { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
+  let present = false;
+  for (const row of rows) {
+    const origins = originCountsFromRow(row);
+    if (origins === undefined) continue;
+    present = true;
+    totals.authenticallyIncluded += origins.authenticallyIncluded;
+    totals.operatorIncluded += origins.operatorIncluded;
+    totals.unassessed += origins.unassessed;
+  }
+  return present ? totals : undefined;
+}
+
+function originCountsFromRow(row: SourceEntityRow): ReportInclusionMessageCounts | undefined {
+  if (
+    row.authentically_included_messages === undefined &&
+    row.operator_included_messages === undefined &&
+    row.unassessed_messages === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    authenticallyIncluded: nonNegativeInteger(
+      row.authentically_included_messages,
+      "authentically included message count",
+    ),
+    operatorIncluded: nonNegativeInteger(
+      row.operator_included_messages,
+      "operator included message count",
+    ),
+    unassessed: nonNegativeInteger(row.unassessed_messages, "unassessed message count"),
+  };
+}
+
+function nonNegativeInteger(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Invalid ${label}.`);
+  }
+  return value;
 }
 
 function requiredTenant(value: string): string {

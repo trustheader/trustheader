@@ -80,13 +80,26 @@ export default function Overview({ overview }) {
 }
 
 function InclusionOriginPanel({ origins }) {
+  const resolvedOrigins = origins ?? emptyAuthenticityOrigins();
   return (
     <section aria-label="Report inclusion origin" className="overview-statistics-grid">
-      <PopulationCard title="Authentically included" population={origins.authenticallyIncluded} />
-      <PopulationCard title="Operator included" population={origins.operatorIncluded} />
-      <PopulationCard title="Unassessed" population={origins.unassessed} />
+      <PopulationCard
+        title="Authentically included"
+        population={resolvedOrigins.authenticallyIncluded}
+      />
+      <PopulationCard title="Operator included" population={resolvedOrigins.operatorIncluded} />
+      <PopulationCard title="Unassessed" population={resolvedOrigins.unassessed} />
     </section>
   );
+}
+
+function emptyAuthenticityOrigins() {
+  const empty = { messageVolume: 0, alignedPassRate: null, sendingSources: 0 };
+  return {
+    authenticallyIncluded: empty,
+    operatorIncluded: empty,
+    unassessed: empty,
+  };
 }
 
 function PopulationCard({ title, population }) {

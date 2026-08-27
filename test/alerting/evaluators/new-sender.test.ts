@@ -96,6 +96,13 @@ describe("new-sender evaluator", () => {
         dkimPassMessages: 4,
         spfPassMessages: 5,
       },
+      reportInclusion: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+        operatorIncludedNotAuthentic:
+          "Operator-included reports are review decisions, not authentic receipt verdicts.",
+      },
       observationHours: 24,
       previouslyObserved: false,
       onboardingUrl: "/sources/192.0.2.44",

@@ -1,11 +1,12 @@
+import type { ComplianceTrendRow } from "../../analytics/compliance-trend";
 import type {
   ApiAssessmentRepository,
   ApiAssessmentRun,
   ApiAssessmentRunSummary,
   AssessmentListQuery,
 } from "../../api/repository";
-import type { ComplianceTrendRow } from "../../analytics/compliance-trend";
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
+import type { ReportInclusionOrigin } from "../../shared/types";
 import type { SelectorDiscoveryClaim, SelectorSnapshotInput } from "./selector-health";
 
 export interface SelectorPassRateBucketRow {
@@ -17,6 +18,11 @@ export interface SelectorPassRateBucketRow {
   readonly lastSeen: number;
   readonly passMessages: number;
   readonly totalMessages: number;
+  readonly inclusionOrigin?: ReportInclusionOrigin;
+}
+
+export interface OriginAwareComplianceTrendRow extends ComplianceTrendRow {
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 export interface AssessmentFeatureRangeQuery {
@@ -46,7 +52,7 @@ export interface AssessmentFeatureRepository {
   listComplianceTrendRows(
     tenantId: string,
     query: AssessmentFeatureRangeQuery,
-  ): Promise<readonly ComplianceTrendRow[]>;
+  ): Promise<readonly OriginAwareComplianceTrendRow[]>;
 }
 
 const selectorPassRateSql = `
@@ -68,6 +74,11 @@ const selectorPassRateSql = `
     auth.selector,
     row.source_ip,
     date(report.period_end, 'unixepoch') AS bucket_date,
+    CASE
+      WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+      WHEN latest_override.decision = 'include' THEN 'operator-included'
+      ELSE 'authentically-included'
+    END AS inclusion_origin,
     MIN(report.period_start) AS first_seen,
     MAX(report.period_end) AS last_seen,
     SUM(CASE WHEN auth.passed = 1 THEN row.count ELSE 0 END) AS pass_messages,
@@ -79,6 +90,15 @@ const selectorPassRateSql = `
   INNER JOIN report
     ON report.tenant_id = row.tenant_id
    AND report.id = row.report_id
+  LEFT JOIN report_authenticity_override AS latest_override
+    ON latest_override.tenant_id = report.tenant_id
+   AND latest_override.report_id = report.id
+   AND latest_override.commit_order = (
+     SELECT MAX(history.commit_order)
+     FROM report_authenticity_override AS history
+     WHERE history.tenant_id = report.tenant_id
+       AND history.report_id = report.id
+   )
   WHERE report.policy_domain = ?
     AND report.period_end >= ?
     AND report.period_start <= ?
@@ -87,8 +107,8 @@ const selectorPassRateSql = `
       OR report.authenticity_effective_disposition = 'include'
     )
   GROUP BY
-    auth.tenant_id, auth.selector, row.source_ip, bucket_date
-  ORDER BY selector, bucket_date, row.source_ip
+    auth.tenant_id, auth.selector, row.source_ip, bucket_date, inclusion_origin
+  ORDER BY selector, bucket_date, row.source_ip, inclusion_origin
 `;
 
 const complianceTrendSql = `
@@ -97,6 +117,11 @@ const complianceTrendSql = `
       row.tenant_id,
       report.period_end,
       row.count,
+      CASE
+        WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+        WHEN latest_override.decision = 'include' THEN 'operator-included'
+        ELSE 'authentically-included'
+      END AS inclusion_origin,
       CASE
         WHEN lower(row.dkim_evaluated) = 'pass'
           OR lower(row.spf_evaluated) = 'pass'
@@ -110,6 +135,15 @@ const complianceTrendSql = `
     INNER JOIN report
       ON report.tenant_id = row.tenant_id
      AND report.id = row.report_id
+    LEFT JOIN report_authenticity_override AS latest_override
+      ON latest_override.tenant_id = report.tenant_id
+     AND latest_override.report_id = report.id
+     AND latest_override.commit_order = (
+       SELECT MAX(history.commit_order)
+       FROM report_authenticity_override AS history
+       WHERE history.tenant_id = report.tenant_id
+         AND history.report_id = report.id
+     )
     WHERE row.tenant_id = ?
       AND report.policy_domain = ?
       AND report.period_end >= ?
@@ -124,12 +158,13 @@ const complianceTrendSql = `
     date(evaluated.period_end, 'unixepoch') AS bucket_date,
     evaluated.aligned_outcome AS policy_evaluated_dkim,
     evaluated.aligned_outcome AS policy_evaluated_spf,
+    evaluated.inclusion_origin,
     SUM(evaluated.count) AS message_count
   FROM evaluated
   WHERE evaluated.aligned_outcome IS NOT NULL
   GROUP BY
-    evaluated.tenant_id, bucket_date, evaluated.aligned_outcome
-  ORDER BY bucket_date, evaluated.aligned_outcome
+    evaluated.tenant_id, bucket_date, evaluated.aligned_outcome, evaluated.inclusion_origin
+  ORDER BY bucket_date, evaluated.aligned_outcome, evaluated.inclusion_origin
 `;
 
 const SELECTOR_SNAPSHOT_HISTORY_LIMIT = 12;
@@ -395,10 +430,11 @@ function selectorBucketFromRow(value: unknown, tenantId: string): SelectorPassRa
     lastSeen: value.last_seen,
     passMessages: value.pass_messages,
     totalMessages: value.total_messages,
+    inclusionOrigin: inclusionOrigin(value.inclusion_origin, "Selector health"),
   });
 }
 
-function trendRowFromRow(value: unknown, tenantId: string): ComplianceTrendRow {
+function trendRowFromRow(value: unknown, tenantId: string): OriginAwareComplianceTrendRow {
   if (!isRecord(value) || value.tenant_id !== tenantId) {
     throw new Error("Compliance trend query crossed its tenant boundary");
   }
@@ -416,7 +452,19 @@ function trendRowFromRow(value: unknown, tenantId: string): ComplianceTrendRow {
     policyEvaluatedSpf: value.policy_evaluated_spf,
     messageCount: value.message_count,
     sampleInterval: 1,
+    inclusionOrigin: inclusionOrigin(value.inclusion_origin, "Compliance trend"),
   });
+}
+
+function inclusionOrigin(value: unknown, context: string): ReportInclusionOrigin {
+  if (
+    value === "authentically-included" ||
+    value === "operator-included" ||
+    value === "unassessed"
+  ) {
+    return value;
+  }
+  throw new Error(`${context} inclusion_origin is invalid`);
 }
 
 function tenantRecord(value: unknown, tenantId: string, context: string): Record<string, unknown> {

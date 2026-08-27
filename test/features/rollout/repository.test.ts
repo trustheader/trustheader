@@ -326,6 +326,7 @@ describe("rollout repository", () => {
           snapshotRefreshedAt: "2026-08-19T00:00:00.000Z",
           verifiedAtRuntime: true,
         },
+        reportInclusionOrigins: ["unassessed"],
         dkimRecords: [
           {
             recordName: "selector1._domainkey.example.invalid",
@@ -338,6 +339,7 @@ describe("rollout repository", () => {
         sourceIp: "192.0.2.2",
         decision: "unreviewed",
         platform: null,
+        reportInclusionOrigins: ["unassessed"],
         dkimRecords: [],
       },
     ]);
@@ -394,6 +396,7 @@ describe("rollout repository", () => {
         sourceIp: "192.0.2.1",
         decision: "third-party",
         platform: null,
+        reportInclusionOrigins: ["unassessed"],
         dkimRecords: [],
       },
     ]);
@@ -436,6 +439,7 @@ describe("rollout repository", () => {
         sourceIp: "192.0.2.2",
         decision: "third-party",
         platform: null,
+        reportInclusionOrigins: ["unassessed"],
         dkimRecords: [],
       },
     ]);

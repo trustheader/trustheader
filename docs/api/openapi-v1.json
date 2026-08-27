@@ -19,12 +19,17 @@
     "/api/v1/inbound/correspondents": {
       "get": {
         "operationId": "listInboundCorrespondents",
-        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+        "description": "Returns observed inbound correspondents only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
+        "responses": {
+          "200": { "$ref": "#/components/responses/InboundCorrespondentsSuccess" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
       }
     },
     "/api/v1/inbound/correspondents/{domain}": {
       "get": {
         "operationId": "getInboundCorrespondent",
+        "description": "Returns observed inbound evidence for one correspondent only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
         "parameters": [
           {
             "name": "domain",
@@ -33,19 +38,30 @@
             "schema": { "$ref": "#/components/schemas/Domain" }
           }
         ],
-        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+        "responses": {
+          "200": { "$ref": "#/components/responses/InboundCorrespondentSuccess" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
       }
     },
     "/api/v1/inbound/signals": {
       "get": {
         "operationId": "listInboundSignals",
-        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+        "description": "Returns observed inbound signals only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
+        "responses": {
+          "200": { "$ref": "#/components/responses/InboundSignalsSuccess" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
       }
     },
     "/api/v1/inbound/posture": {
       "get": {
         "operationId": "listInboundPosture",
-        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+        "description": "Returns posture derived from observed inbound copies only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
+        "responses": {
+          "200": { "$ref": "#/components/responses/InboundPostureSuccess" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
       }
     },
     "/api/v1/inbound/setup": {
@@ -3399,9 +3415,138 @@
             }
           }
         }
+      },
+      "InboundCorrespondentsSuccess": {
+        "description": "Observed correspondent collection with its coverage boundary.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/InboundCorrespondentsEnvelope" }
+          }
+        }
+      },
+      "InboundCorrespondentSuccess": {
+        "description": "One observed correspondent with its coverage boundary.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/InboundCorrespondentEnvelope" }
+          }
+        }
+      },
+      "InboundSignalsSuccess": {
+        "description": "Observed inbound signals with quality and coverage boundaries.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/InboundSignalsEnvelope" }
+          }
+        }
+      },
+      "InboundPostureSuccess": {
+        "description": "Observed correspondent postures with their coverage boundary.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/InboundPostureEnvelope" }
+          }
+        }
       }
     },
     "schemas": {
+      "InboundEvidenceCoverage": {
+        "type": "object",
+        "required": [
+          "scope",
+          "completeness",
+          "bias",
+          "rejectionBoundary",
+          "fullFlowDenominator",
+          "lossRate"
+        ],
+        "properties": {
+          "scope": { "const": "observed-copies-only" },
+          "completeness": { "const": "incomplete" },
+          "bias": { "const": "policy-and-authentication-survival" },
+          "rejectionBoundary": { "const": "before-worker" },
+          "fullFlowDenominator": { "const": "unavailable" },
+          "lossRate": { "const": "unavailable" }
+        },
+        "additionalProperties": false
+      },
+      "InboundCorrespondentsEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["correspondents", "coverage"],
+                "properties": {
+                  "correspondents": { "type": "array", "items": { "type": "object" } },
+                  "coverage": { "$ref": "#/components/schemas/InboundEvidenceCoverage" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "InboundCorrespondentEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["correspondent", "coverage"],
+                "properties": {
+                  "correspondent": { "type": "object" },
+                  "coverage": { "$ref": "#/components/schemas/InboundEvidenceCoverage" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "InboundSignalsEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["quality", "signals", "coverage"],
+                "properties": {
+                  "quality": { "type": ["object", "null"] },
+                  "signals": { "type": "array", "items": { "type": "object" } },
+                  "coverage": { "$ref": "#/components/schemas/InboundEvidenceCoverage" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "InboundPostureEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/SuccessEnvelope" },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["postures", "coverage"],
+                "properties": {
+                  "postures": { "type": "array", "items": { "type": "object" } },
+                  "coverage": { "$ref": "#/components/schemas/InboundEvidenceCoverage" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
       "Domain": {
         "type": "string",
         "minLength": 1,

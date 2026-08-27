@@ -43,6 +43,7 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                 <dd>{messageLabel(entity.messageCount)}</dd>
               </div>
             </dl>
+            <InclusionOriginSummary origins={entity.authenticityOrigins} subject={entity.name} />
             {entity.decisionConflict === null ? null : (
               <p className="notice notice-warning">{entity.decisionConflict}</p>
             )}
@@ -204,6 +205,10 @@ export default function SourceInventory({
                         </span>
                         <StatusPill tone={status.tone}>{status.label}</StatusPill>
                       </div>
+                      <InclusionOriginSummary
+                        origins={source.authenticityOrigins}
+                        subject={source.ip}
+                      />
                     </Panel>
                   );
                 })}
@@ -260,4 +265,48 @@ function decisionLabel(value) {
 function decisionTone(value) {
   if (value === "authorized" || value === "forwarder") return "success";
   return value === "uncategorized" ? "ember" : "danger";
+}
+
+function InclusionOriginSummary({ origins, subject }) {
+  if (!isInclusionOriginCounts(origins)) return null;
+  return (
+    <div
+      aria-label={`${subject} report inclusion origin`}
+      data-report-inclusion-origins=""
+      className="muted"
+    >
+      <strong>Report inclusion origin</strong>
+      <dl>
+        <div>
+          <dt>Authentically included</dt>
+          <dd>{messageLabel(origins.authenticallyIncluded)}</dd>
+        </div>
+        <div>
+          <dt>Operator included</dt>
+          <dd>{messageLabel(origins.operatorIncluded)}</dd>
+        </div>
+        <div>
+          <dt>Unassessed</dt>
+          <dd>{messageLabel(origins.unassessed)}</dd>
+        </div>
+      </dl>
+      <p>
+        Operator-included reports were admitted after review; this does not make their receipt
+        authentic. Unassessed reports have no recorded receipt disposition.
+      </p>
+    </div>
+  );
+}
+
+function isInclusionOriginCounts(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Number.isSafeInteger(value.authenticallyIncluded) &&
+    value.authenticallyIncluded >= 0 &&
+    Number.isSafeInteger(value.operatorIncluded) &&
+    value.operatorIncluded >= 0 &&
+    Number.isSafeInteger(value.unassessed) &&
+    value.unassessed >= 0
+  );
 }

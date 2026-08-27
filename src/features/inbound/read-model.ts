@@ -5,6 +5,20 @@ export interface ArcEvidence {
   readonly listIdDomains: readonly string[];
 }
 
+/**
+ * Every inbound read surface exposes this boundary with its stored evidence.
+ * Rejected copies never reach the Worker, so the service has no full-flow
+ * denominator and cannot derive a loss rate from its own rows.
+ */
+export const INBOUND_EVIDENCE_COVERAGE = Object.freeze({
+  scope: "observed-copies-only",
+  completeness: "incomplete",
+  bias: "policy-and-authentication-survival",
+  rejectionBoundary: "before-worker",
+  fullFlowDenominator: "unavailable",
+  lossRate: "unavailable",
+} as const);
+
 export interface Correspondent {
   readonly domain: string;
   readonly firstSeenAt: string;

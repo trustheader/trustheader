@@ -50,6 +50,19 @@ describe("D1 managed-record history", () => {
         actor: "operator@example.invalid",
         at: "2026-08-24T01:00:00.000Z",
       });
+      await expect(
+        repository.appendRestore({
+          tenantId: "tenant-a",
+          operationId: "01K3C000000000000000000001",
+          domain: "example.invalid",
+          recordName: "example.invalid",
+          recordType: "TXT",
+          previousValue: "v=spf1 ~all",
+          newValue: "v=spf1 -all",
+          actor: "operator@example.invalid",
+          at: "2026-08-24T01:05:00.000Z",
+        }),
+      ).resolves.toBe("already-appended");
       expect(
         sqlite
           .prepare(
@@ -70,6 +83,52 @@ describe("D1 managed-record history", () => {
         new_value: "v=spf1 -all",
         actor: "operator@example.invalid",
       });
+      expect(sqlite.prepare("SELECT COUNT(*) AS count FROM domain_change").get()).toEqual({
+        count: 1,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("retains the durable first-attempt time for a missing-ledger retry", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(schema);
+    sqlite.exec("INSERT INTO tenant VALUES ('tenant-a')");
+    const repository = createD1ManagedRecordRepository(database(sqlite));
+    const reservation = {
+      tenantId: "tenant-a",
+      operationId: "01K3C000000000000000000002",
+      name: "example.invalid",
+      type: "TXT",
+      expectedCurrent: ["v=spf1 ~all"],
+      proposed: ["v=spf1 -all"],
+    };
+    try {
+      const first = await repository.reserveOperation(reservation);
+      expect(first.status).toBe("reserved");
+      sqlite
+        .prepare("UPDATE dns_operation SET state = 'read-back-ok' WHERE operation_id = ?")
+        .run(reservation.operationId);
+      const retry = await repository.reserveOperation(reservation);
+      expect(retry).toEqual({ status: "already-verified", firstAttemptAt: first.firstAttemptAt });
+
+      await repository.appendRestore({
+        tenantId: reservation.tenantId,
+        operationId: reservation.operationId,
+        domain: "example.invalid",
+        recordName: reservation.name,
+        recordType: reservation.type,
+        previousValue: reservation.expectedCurrent[0] ?? null,
+        newValue: reservation.proposed[0] ?? "",
+        actor: "operator@example.invalid",
+        at: retry.firstAttemptAt,
+      });
+      expect(
+        sqlite
+          .prepare("SELECT at FROM domain_change WHERE change_id = ?")
+          .get(reservation.operationId),
+      ).toEqual({ at: first.firstAttemptAt });
     } finally {
       sqlite.close();
     }
@@ -108,6 +167,19 @@ const schema = `
     new_value TEXT,
     actor TEXT,
     PRIMARY KEY (tenant_id, change_id)
+  );
+  CREATE TABLE dns_operation (
+    tenant_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    canonical_fingerprint TEXT NOT NULL,
+    name TEXT NOT NULL,
+    record_type TEXT NOT NULL,
+    expected_current_json TEXT NOT NULL,
+    proposed_json TEXT NOT NULL,
+    first_attempt_at TEXT NOT NULL,
+    state TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (tenant_id, operation_id)
   );
 `;
 

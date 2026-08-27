@@ -26,6 +26,7 @@ describe("stored DKIM selector observations", () => {
             source_ip: "192.0.2.10",
             first_seen: 1_735_689_600,
             last_seen: 1_767_225_600,
+            inclusion_origin: "authentically-included",
           },
           {
             domain: "example.invalid",
@@ -33,6 +34,7 @@ describe("stored DKIM selector observations", () => {
             source_ip: "2001:db8::10",
             first_seen: 1_751_328_000,
             last_seen: 1_767_225_600,
+            inclusion_origin: "operator-included",
           },
         ]);
       },
@@ -47,6 +49,7 @@ describe("stored DKIM selector observations", () => {
         sourceIp: "192.0.2.10",
         firstSeen: 1_735_689_600,
         lastSeen: 1_767_225_600,
+        inclusionOrigin: "authentically-included",
       },
       {
         domain: "example.invalid",
@@ -54,6 +57,7 @@ describe("stored DKIM selector observations", () => {
         sourceIp: "2001:db8::10",
         firstSeen: 1_751_328_000,
         lastSeen: 1_767_225_600,
+        inclusionOrigin: "operator-included",
       },
     ]);
     expect(issuedQueries[0]?.params).toEqual(["default", "example.invalid"]);

@@ -1,4 +1,5 @@
 import { loadCorrespondents } from "../../features/inbound/correspondents";
+import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
@@ -37,11 +38,13 @@ export async function handle(
   if (url.pathname !== collectionPath && domain === null) return invalidRequest();
   try {
     const correspondents = await loadCorrespondents(context.sourceSurfaces, context.tenantId);
-    if (url.pathname === collectionPath) return apiSuccess({ correspondents });
+    if (url.pathname === collectionPath) {
+      return apiSuccess({ correspondents, coverage: INBOUND_EVIDENCE_COVERAGE });
+    }
     const correspondent = correspondents.find((item) => item.domain === domain);
     return correspondent === undefined
       ? apiError(404, "resource-not-found", "Correspondent not found")
-      : apiSuccess({ correspondent });
+      : apiSuccess({ correspondent, coverage: INBOUND_EVIDENCE_COVERAGE });
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }

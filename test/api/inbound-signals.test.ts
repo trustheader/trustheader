@@ -42,6 +42,7 @@ describe("inbound signals API", () => {
     await expect(response?.json()).resolves.toMatchObject({
       status: "ok",
       data: {
+        coverage: coverageDisclosure,
         quality: {
           status: "not-assessable",
           qualityState: "not-assessable",
@@ -62,6 +63,7 @@ describe("inbound signals API", () => {
     const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
     await expect(response?.json()).resolves.toMatchObject({
       data: {
+        coverage: coverageDisclosure,
         quality: {
           status: "unavailable",
           qualityState: "unavailable",
@@ -142,6 +144,15 @@ describe("inbound signals API", () => {
     expect(JSON.stringify(statements)).not.toContain("body");
   });
 });
+
+const coverageDisclosure = {
+  scope: "observed-copies-only",
+  completeness: "incomplete",
+  bias: "policy-and-authentication-survival",
+  rejectionBoundary: "before-worker",
+  fullFlowDenominator: "unavailable",
+  lossRate: "unavailable",
+};
 
 function dependencies(
   inboundSignals?: InboundSignalsRepository,

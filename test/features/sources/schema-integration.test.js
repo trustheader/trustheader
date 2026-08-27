@@ -21,6 +21,18 @@ describe("source projections against the applied schema", () => {
     try {
       sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
       sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
+      sqlite.exec(`
+        CREATE TABLE report_authenticity_override (
+          tenant_id TEXT NOT NULL,
+          report_id INTEGER NOT NULL,
+          override_id TEXT NOT NULL,
+          decision TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          at TEXT NOT NULL,
+          commit_order INTEGER NOT NULL
+        )
+      `);
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
 
@@ -115,6 +127,18 @@ describe("source projections against the applied schema", () => {
     try {
       sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
       sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
+      sqlite.exec(`
+        CREATE TABLE report_authenticity_override (
+          tenant_id TEXT NOT NULL,
+          report_id INTEGER NOT NULL,
+          override_id TEXT NOT NULL,
+          decision TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          at TEXT NOT NULL,
+          commit_order INTEGER NOT NULL
+        )
+      `);
       seedSourceHistory(sqlite);
       sqlite.exec(`
         UPDATE report
@@ -126,6 +150,78 @@ describe("source projections against the applied schema", () => {
         loadSourceInventory(sqliteSourceDatabase(sqlite), "default"),
       ).resolves.toMatchObject({
         sources: [{ ip: "192.0.2.45", messageCount: 0 }],
+        truncated: false,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("keeps inventory inclusion origins mutually exclusive", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+      sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
+      sqlite.exec(`
+        CREATE TABLE report_authenticity_override (
+          tenant_id TEXT NOT NULL,
+          report_id INTEGER NOT NULL,
+          override_id TEXT NOT NULL,
+          decision TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          at TEXT NOT NULL,
+          commit_order INTEGER NOT NULL
+        )
+      `);
+      seedSourceHistory(sqlite);
+      sqlite.exec(`
+        INSERT INTO report (
+          id, tenant_id, report_type, reporter_org, reporter_email,
+          external_report_id, policy_domain, period_start, period_end,
+          r2_key, schema_generation, received_at, record_count,
+          authenticity_effective_disposition
+        ) VALUES (
+          8, 'default', 'dmarc-aggregate', 'Example Receiver',
+          'receiver@example.invalid', 'report-8', 'example.invalid',
+          1787097600, 1787184000, 'raw/dmarc-aggregate/2026-08-19/example.xml',
+          'v1', '2026-08-19T00:00:00.000Z', 1, 'include'
+        ), (
+          9, 'default', 'dmarc-aggregate', 'Example Receiver',
+          'receiver@example.invalid', 'report-9', 'example.invalid',
+          1787184000, 1787270400, 'raw/dmarc-aggregate/2026-08-20/example.xml',
+          'v1', '2026-08-20T00:00:00.000Z', 1, 'exclude'
+        );
+        INSERT INTO dmarc_row (
+          id, tenant_id, report_id, source_ip, count, disposition,
+          dkim_evaluated, spf_evaluated, header_from, envelope_from, envelope_to
+        ) VALUES
+          (12, 'default', 8, '192.0.2.45', 10, 'none', 'pass', 'pass',
+           'example.invalid', 'bounce.invalid', 'recipient.example.invalid'),
+          (13, 'default', 9, '192.0.2.45', 5, 'none', 'pass', 'pass',
+           'example.invalid', 'bounce.invalid', 'recipient.example.invalid');
+        INSERT INTO report_authenticity_override (
+          tenant_id, report_id, override_id, decision, reason, actor, at, commit_order
+        ) VALUES (
+          'default', 9, 'override-9', 'include', 'Reviewed', 'operator@example.invalid',
+          '2026-08-20T00:01:00.000Z', 1
+        );
+      `);
+
+      await expect(
+        loadSourceInventory(sqliteSourceDatabase(sqlite), "default"),
+      ).resolves.toMatchObject({
+        sources: [
+          {
+            ip: "192.0.2.45",
+            messageCount: 55,
+            authenticityOrigins: {
+              authenticallyIncluded: 10,
+              operatorIncluded: 5,
+              unassessed: 40,
+            },
+          },
+        ],
         truncated: false,
       });
     } finally {

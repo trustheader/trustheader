@@ -23,6 +23,134 @@ const operation = {
 } satisfies ExactValueDnsOperation;
 
 describe("report-authorization exact-value state machine", () => {
+  it("requires matching primary and secondary recursive read-back before recording success", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const originalFetch = globalThis.fetch;
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response(txtWireResponse("new"), { status: 200 })),
+    );
+    globalThis.fetch = fetch;
+
+    try {
+      await expect(
+        applyExactValue(environment(database) as never, { tenantId }, operation, {
+          createPublisher: vi.fn(() => ({
+            read: async () => ["old"],
+            replace: async () => "applied" as const,
+          })),
+        }),
+      ).resolves.toEqual({ status: "verified" });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "POST"]);
+      expect(fetch.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual([
+        "resolver-one.example.invalid",
+        "resolver-two.example.invalid",
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      sqlite.close();
+    }
+  });
+
+  it("does not verify when either recursive resolver returns a DNS failure status", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response(txtWireResponse("", 2), { status: 200 })),
+    );
+    try {
+      await expect(
+        applyExactValue(environment(database) as never, { tenantId }, operation, {
+          createPublisher: vi.fn(() => ({
+            read: async () => ["old"],
+            replace: async () => "applied" as const,
+          })),
+        }),
+      ).resolves.toEqual({ status: "unavailable" });
+      expect(state(sqlite)).toMatchObject({ state: "published" });
+    } finally {
+      globalThis.fetch = originalFetch;
+      sqlite.close();
+    }
+  });
+
+  it.each([
+    ["truncated", 0x8200],
+    ["not a response", 0x0000],
+  ])("does not verify a %s empty DNS packet", async (_label, flags) => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response(txtWireResponse("", 0, flags), { status: 200 })),
+    );
+    try {
+      await expect(
+        applyExactValue(environment(database) as never, { tenantId }, operation, {
+          createPublisher: vi.fn(() => ({
+            read: async () => ["old"],
+            replace: async () => "applied" as const,
+          })),
+        }),
+      ).resolves.toEqual({ status: "unavailable" });
+    } finally {
+      globalThis.fetch = originalFetch;
+      sqlite.close();
+    }
+  });
+
+  it("does not verify mismatched recursive TXT values", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof globalThis.fetch>((url) => {
+      const value = new URL(String(url)).hostname.includes("one") ? "new" : "different";
+      return Promise.resolve(new Response(txtWireResponse(value), { status: 200 }));
+    });
+    try {
+      await expect(
+        applyExactValue(environment(database) as never, { tenantId }, operation, {
+          createPublisher: vi.fn(() => ({
+            read: async () => ["old"],
+            replace: async () => "applied" as const,
+          })),
+        }),
+      ).resolves.toEqual({ status: "unavailable" });
+    } finally {
+      globalThis.fetch = originalFetch;
+      sqlite.close();
+    }
+  });
+
+  it("accepts successful recursive NXDOMAIN as an empty read-back", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response(txtWireResponse("", 3), { status: 200 })),
+    );
+    try {
+      await expect(
+        proofTeardown(
+          { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name } as never,
+          { tenantId },
+          { name: operation.name, type: "TXT" },
+          {
+            createPublisher: vi.fn(() => ({
+              read: async () => ["old"],
+              replace: async () => "applied" as const,
+            })),
+          },
+        ),
+      ).resolves.toEqual({ status: "verified" });
+    } finally {
+      globalThis.fetch = originalFetch;
+      sqlite.close();
+    }
+  });
+
   it("continues read-back when a concurrent caller has already marked the operation published", async () => {
     const sqlite = schema();
     const database = d1(sqlite, { advancePublishedOnce: true });
@@ -609,6 +737,47 @@ describe("report-authorization exact-value state machine", () => {
     sqlite.close();
   });
 });
+
+function txtWireResponse(value: string, status = 0, flags = 0x8000 | status): Uint8Array {
+  const encoded = new TextEncoder().encode(value);
+  const answerCount = status === 0 ? 1 : 0;
+  const questionName = dnsWireName(operation.name);
+  const questionLength = questionName.length + 4;
+  const response = new Uint8Array(
+    12 + questionLength + (answerCount === 1 ? 13 + encoded.length : 0),
+  );
+  const view = new DataView(response.buffer);
+  view.setUint16(2, flags);
+  view.setUint16(4, 1);
+  view.setUint16(6, answerCount);
+  response.set(questionName, 12);
+  view.setUint16(12 + questionName.length, 16);
+  view.setUint16(14 + questionName.length, 1);
+  if (answerCount === 1) {
+    let offset = 12 + questionLength;
+    view.setUint16(offset, 0xc00c);
+    offset += 2;
+    view.setUint16(offset, 16);
+    view.setUint16(offset + 2, 1);
+    view.setUint32(offset + 4, 300);
+    view.setUint16(offset + 8, encoded.length + 1);
+    response[offset + 10] = encoded.length;
+    response.set(encoded, offset + 11);
+  }
+  return response;
+}
+
+function dnsWireName(name: string): Uint8Array {
+  const labels = name.split(".").map((label) => new TextEncoder().encode(label));
+  const result = new Uint8Array(labels.reduce((length, label) => length + label.length + 1, 1));
+  let offset = 0;
+  for (const label of labels) {
+    result[offset] = label.length;
+    result.set(label, offset + 1);
+    offset += label.length + 1;
+  }
+  return result;
+}
 
 function schema(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");

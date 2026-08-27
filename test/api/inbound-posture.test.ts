@@ -16,7 +16,7 @@ describe("inbound posture API", () => {
     expect(list).toHaveBeenCalledWith("tenant-a");
     await expect(response?.json()).resolves.toMatchObject({
       status: "ok",
-      data: { postures: [] },
+      data: { postures: [], coverage: coverageDisclosure },
     });
   });
 
@@ -38,6 +38,15 @@ describe("inbound posture API", () => {
     ).resolves.toBeNull();
   });
 });
+
+const coverageDisclosure = {
+  scope: "observed-copies-only",
+  completeness: "incomplete",
+  bias: "policy-and-authentication-survival",
+  rejectionBoundary: "before-worker",
+  fullFlowDenominator: "unavailable",
+  lossRate: "unavailable",
+};
 
 function dependencies(
   list: InboundPostureApiDependencies["inboundPosture"] extends infer _Store

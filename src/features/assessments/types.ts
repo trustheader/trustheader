@@ -1,5 +1,10 @@
 import type { ComplianceTrendPoint } from "../../analytics/compliance-trend";
-import type { CheckCategory, FindingStatus, RunOutcome } from "../../shared/types";
+import type {
+  CheckCategory,
+  FindingStatus,
+  ReportInclusionMessageCounts,
+  RunOutcome,
+} from "../../shared/types";
 import type { SelectorSnapshotEvidence } from "./selector-health";
 
 export type AssessmentFindingCategory = CheckCategory | "unknown";
@@ -136,6 +141,7 @@ export interface SelectorHealthItem {
   readonly lastSeen: number | null;
   readonly passMessages: number;
   readonly totalMessages: number;
+  readonly reportInclusionMessageCounts: ReportInclusionMessageCounts;
   readonly passRate: number | null;
   readonly passRateHistory: readonly SelectorPassRatePoint[];
   readonly dnsState: SelectorDnsState;
@@ -168,6 +174,8 @@ export interface ComplianceTrendResponse {
   readonly coverage: {
     readonly bestEffort: true;
     readonly limitation: string;
+    readonly reportInclusionMessageCounts: ReportInclusionMessageCounts;
+    readonly operatorIncludedNotAuthentic: string;
   };
   readonly points: readonly ComplianceTrendPoint[];
 }

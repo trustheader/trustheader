@@ -1,18 +1,19 @@
+import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import {
   assessForwarding,
-  presentOverrideReason,
   type ForwardingAssessment,
+  type ForwardingVerdict,
+  presentOverrideReason,
   type SourceAuthResult,
+  type SourceDecision,
+  type SourceDecisionHistoryEntry,
+  type SourceDecisionMutationResult,
+  type SourceDecisionRecord,
   type SourceDrilldownData,
   type SourceEnrichment,
   type SourceHistoryPoint,
   type SourceInventoryItem,
   type SourceLabel,
-  type SourceDecision,
-  type SourceDecisionHistoryEntry,
-  type SourceDecisionMutationResult,
-  type SourceDecisionRecord,
-  type ForwardingVerdict,
   type SourceSelectorObservation,
 } from "./model";
 
@@ -82,6 +83,7 @@ interface HistoryRow {
   readonly disposition: string;
   readonly dkim_evaluated: string;
   readonly spf_evaluated: string;
+  readonly inclusion_origin?: ReportInclusionOrigin;
 }
 
 interface DkimRow {
@@ -121,6 +123,9 @@ interface LabelRow {
 
 interface InventoryRow extends SourceRow {
   readonly message_count: number;
+  readonly authentically_included_messages?: number;
+  readonly operator_included_messages?: number;
+  readonly unassessed_messages?: number;
 }
 
 const MAX_SOURCE_DETAIL_ROWS = 100;
@@ -352,9 +357,27 @@ export async function loadSourceInventory(
         source.asn, source.as_org, source.provider_key,
         source.classification, source.first_seen, source.last_seen,
         COALESCE(
-          SUM(CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END),
+          SUM(CASE WHEN report.id IS NOT NULL AND (
+            latest_override.decision = 'include'
+            OR ((latest_override.decision IS NULL OR latest_override.decision = 'clear') AND (
+              report.authenticity_effective_disposition IS NULL
+              OR report.authenticity_effective_disposition = 'include'
+            ))
+          ) THEN row.count ELSE 0 END),
           0
-        ) AS message_count
+        ) AS message_count,
+        COALESCE(SUM(CASE
+          WHEN report.authenticity_effective_disposition = 'include'
+            AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
+          THEN row.count ELSE 0 END), 0) AS authentically_included_messages,
+        COALESCE(SUM(CASE
+          WHEN latest_override.decision = 'include'
+          THEN row.count ELSE 0 END), 0) AS operator_included_messages,
+        COALESCE(SUM(CASE
+          WHEN report.id IS NOT NULL
+            AND report.authenticity_effective_disposition IS NULL
+            AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
+          THEN row.count ELSE 0 END), 0) AS unassessed_messages
       FROM source
       LEFT JOIN dmarc_row AS row
         ON row.tenant_id = source.tenant_id
@@ -362,9 +385,14 @@ export async function loadSourceInventory(
       LEFT JOIN report
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
-       AND (
-         report.authenticity_effective_disposition IS NULL
-         OR report.authenticity_effective_disposition = 'include'
+      LEFT JOIN report_authenticity_override AS latest_override
+        ON latest_override.tenant_id = report.tenant_id
+       AND latest_override.report_id = report.id
+       AND latest_override.commit_order = (
+         SELECT MAX(candidate.commit_order)
+         FROM report_authenticity_override AS candidate
+         WHERE candidate.tenant_id = report.tenant_id
+           AND candidate.report_id = report.id
        )
       WHERE source.tenant_id = ?
       GROUP BY
@@ -381,12 +409,14 @@ export async function loadSourceInventory(
 
   return Object.freeze({
     sources: Object.freeze(
-      boundedInventory.rows.map((row) =>
-        Object.freeze({
+      boundedInventory.rows.map((row) => {
+        const authenticityOrigins = originCountsFromRow(row);
+        return Object.freeze({
           ...sourceFromRow(row),
           messageCount: row.message_count,
-        }),
-      ),
+          ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
+        });
+      }),
     ),
     truncated: boundedInventory.truncated,
   });
@@ -419,11 +449,25 @@ export async function loadSourceDrilldown(
         row.tenant_id, row.id AS row_id, row.report_id,
         report.policy_domain, report.period_start, report.period_end,
         row.count AS message_count, row.disposition,
-        row.dkim_evaluated, row.spf_evaluated
+        row.dkim_evaluated, row.spf_evaluated,
+        CASE
+          WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+          WHEN latest_override.decision = 'include' THEN 'operator-included'
+          ELSE 'authentically-included'
+        END AS inclusion_origin
       FROM dmarc_row AS row
       INNER JOIN report
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
+      LEFT JOIN report_authenticity_override AS latest_override
+        ON latest_override.tenant_id = report.tenant_id
+       AND latest_override.report_id = report.id
+       AND latest_override.commit_order = (
+         SELECT MAX(candidate.commit_order)
+         FROM report_authenticity_override AS candidate
+         WHERE candidate.tenant_id = report.tenant_id
+           AND candidate.report_id = report.id
+       )
       WHERE row.tenant_id = ? AND row.source_ip = ?
         AND (report.authenticity_effective_disposition IS NULL
           OR report.authenticity_effective_disposition = 'include')
@@ -462,7 +506,12 @@ export async function loadSourceDrilldown(
       INNER JOIN dmarc_row AS row
         ON row.tenant_id = auth.tenant_id
        AND row.id = auth.dmarc_row_id
+      INNER JOIN report
+        ON report.tenant_id = row.tenant_id
+       AND report.id = row.report_id
       WHERE auth.tenant_id = ? AND row.source_ip = ?
+        AND (report.authenticity_effective_disposition IS NULL
+          OR report.authenticity_effective_disposition = 'include')
       ORDER BY row.id DESC, auth.domain, auth.scope
       LIMIT 101
     `,
@@ -546,6 +595,9 @@ export async function loadSourceDrilldown(
           dkimAuthResults: dkimByRow.get(row.row_id) ?? Object.freeze([]),
           spfAuthResults: spfByRow.get(row.row_id) ?? Object.freeze([]),
           overrideReasons: overridesByRow.get(row.row_id) ?? Object.freeze([]),
+          ...(row.inclusion_origin === undefined
+            ? {}
+            : { inclusionOrigin: inclusionOriginFromValue(row.inclusion_origin) }),
         }),
     ),
   );
@@ -590,11 +642,25 @@ export async function loadSourceObservationPage(
         row.tenant_id, row.id AS row_id, row.report_id,
         report.policy_domain, report.period_start, report.period_end,
         row.count AS message_count, row.disposition,
-        row.dkim_evaluated, row.spf_evaluated
+        row.dkim_evaluated, row.spf_evaluated,
+        CASE
+          WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+          WHEN latest_override.decision = 'include' THEN 'operator-included'
+          ELSE 'authentically-included'
+        END AS inclusion_origin
       FROM dmarc_row AS row
       INNER JOIN report
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
+      LEFT JOIN report_authenticity_override AS latest_override
+        ON latest_override.tenant_id = report.tenant_id
+       AND latest_override.report_id = report.id
+       AND latest_override.commit_order = (
+         SELECT MAX(candidate.commit_order)
+         FROM report_authenticity_override AS candidate
+         WHERE candidate.tenant_id = report.tenant_id
+           AND candidate.report_id = report.id
+       )
       WHERE row.tenant_id = ? AND row.source_ip = ?
         AND (report.authenticity_effective_disposition IS NULL
           OR report.authenticity_effective_disposition = 'include')
@@ -661,8 +727,12 @@ export async function loadSourceObservationPage(
           FROM dmarc_auth_spf AS auth
           INNER JOIN dmarc_row AS row
             ON row.tenant_id = auth.tenant_id AND row.id = auth.dmarc_row_id
+          INNER JOIN report
+            ON report.tenant_id = row.tenant_id AND report.id = row.report_id
           WHERE auth.tenant_id = ? AND row.source_ip = ?
             AND row.id IN (${placeholders})
+            AND (report.authenticity_effective_disposition IS NULL
+              OR report.authenticity_effective_disposition = 'include')
           ORDER BY row.id DESC, auth.domain, auth.scope
         `,
         params: childScope,
@@ -726,6 +796,9 @@ export async function loadSourceObservationPage(
         dkimAuthResults: dkimByRow.get(row.row_id) ?? Object.freeze([]),
         spfAuthResults: spfByRow.get(row.row_id) ?? Object.freeze([]),
         overrideReasons: overridesByRow.get(row.row_id) ?? Object.freeze([]),
+        ...(row.inclusion_origin === undefined
+          ? {}
+          : { inclusionOrigin: inclusionOriginFromValue(row.inclusion_origin) }),
       }),
     ),
   );
@@ -761,6 +834,45 @@ function sourceFromRow(row: SourceRow): SourceEnrichment {
     firstSeen: row.first_seen,
     lastSeen: row.last_seen,
   });
+}
+
+function originCountsFromRow(row: InventoryRow): ReportInclusionMessageCounts | undefined {
+  if (
+    row.authentically_included_messages === undefined &&
+    row.operator_included_messages === undefined &&
+    row.unassessed_messages === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    authenticallyIncluded: nonNegativeInteger(
+      row.authentically_included_messages,
+      "authentically included message count",
+    ),
+    operatorIncluded: nonNegativeInteger(
+      row.operator_included_messages,
+      "operator included message count",
+    ),
+    unassessed: nonNegativeInteger(row.unassessed_messages, "unassessed message count"),
+  };
+}
+
+function inclusionOriginFromValue(value: unknown): ReportInclusionOrigin {
+  if (
+    value === "authentically-included" ||
+    value === "operator-included" ||
+    value === "unassessed"
+  ) {
+    return value;
+  }
+  throw new Error("Source inclusion origin is invalid.");
+}
+
+function nonNegativeInteger(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Invalid ${label}.`);
+  }
+  return value;
 }
 
 function labelFromRow(row: LabelRow): SourceLabel {

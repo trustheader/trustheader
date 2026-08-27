@@ -1,7 +1,7 @@
 import { INBOUND_ALERT_RULE_DEFAULTS } from "../alerting/inbound-rules";
 import type { EvidenceAvailability } from "../features/reports/models";
 import type { IngestMode } from "../ingest/addressing";
-import type { MonitoredDomainRow } from "../shared/types";
+import type { MonitoredDomainRow, ReportInclusionMessageCounts } from "../shared/types";
 import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
 export type DomainDatabase = TenantDatabase;
@@ -14,6 +14,8 @@ export interface RetainedCounts {
 export interface DomainReportEvidence {
   readonly observedMessageCount: number | null;
   readonly evidenceAvailability: EvidenceAvailability;
+  /** Operator inclusion is a review decision, never an authenticity verdict. */
+  readonly inclusionMessageCounts?: ReportInclusionMessageCounts;
 }
 
 export interface MonitoredDomainStore {
@@ -234,11 +236,32 @@ async function loadReportEvidence(
        COUNT(DISTINCT report.id) AS report_count,
        COUNT(DISTINCT CASE WHEN report.record_count > 0 THEN report.id END)
          AS positive_record_report_count,
-       COUNT(dmarc_row.id) AS detail_row_count
+       COUNT(dmarc_row.id) AS detail_row_count,
+       COALESCE(SUM(CASE
+         WHEN report.authenticity_effective_disposition IS NULL THEN dmarc_row.count
+         ELSE 0 END), 0) AS unassessed_messages,
+       COALESCE(SUM(CASE
+         WHEN report.authenticity_effective_disposition = 'include'
+          AND latest_override.decision = 'include' THEN dmarc_row.count
+         ELSE 0 END), 0) AS operator_included_messages,
+       COALESCE(SUM(CASE
+         WHEN report.authenticity_effective_disposition = 'include'
+          AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
+           THEN dmarc_row.count
+         ELSE 0 END), 0) AS authentically_included_messages
      FROM report
      LEFT JOIN dmarc_row
        ON dmarc_row.tenant_id = report.tenant_id
       AND dmarc_row.report_id = report.id
+     LEFT JOIN report_authenticity_override AS latest_override
+       ON latest_override.tenant_id = report.tenant_id
+      AND latest_override.report_id = report.id
+      AND latest_override.commit_order = (
+        SELECT MAX(history.commit_order)
+        FROM report_authenticity_override AS history
+        WHERE history.tenant_id = report.tenant_id
+          AND history.report_id = report.id
+      )
      WHERE report.tenant_id = ? AND report.policy_domain = ?
        AND report.report_type = 'dmarc-aggregate'
        AND (report.authenticity_effective_disposition IS NULL
@@ -249,6 +272,9 @@ async function loadReportEvidence(
     report_count?: number | null;
     positive_record_report_count?: number | null;
     detail_row_count?: number | null;
+    authentically_included_messages?: number | null;
+    operator_included_messages?: number | null;
+    unassessed_messages?: number | null;
   } | null;
   const observedMessageCount = safeNonNegativeInteger(row?.message_count);
   const reportCount = safeNonNegativeInteger(row?.report_count) ?? 0;
@@ -262,7 +288,15 @@ async function loadReportEvidence(
         : reportCount > 0
           ? "available"
           : "never-received";
-  return { observedMessageCount, evidenceAvailability };
+  return {
+    observedMessageCount,
+    evidenceAvailability,
+    inclusionMessageCounts: {
+      authenticallyIncluded: safeNonNegativeInteger(row?.authentically_included_messages) ?? 0,
+      operatorIncluded: safeNonNegativeInteger(row?.operator_included_messages) ?? 0,
+      unassessed: safeNonNegativeInteger(row?.unassessed_messages) ?? 0,
+    },
+  };
 }
 
 function safeNonNegativeInteger(value: number | null | undefined): number | null {

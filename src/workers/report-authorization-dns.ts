@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-
+import { parseWireMessage, type WireMessage } from "../assessment/checks/dnssec/wire";
 import { createAuthorizationPublisher } from "../dns/authorization-publisher";
 import {
   createExactValueDnsPublisher,
@@ -807,13 +807,39 @@ async function appendDenial(
     /* denial auditing must not disclose or enable publication */
   }
 }
-function txtValues(
-  records: readonly { readonly type: number; readonly data: string }[],
-): readonly string[] {
-  return records
-    .filter((record) => record.type === 16)
-    .map((record) => record.data.trim().replace(/^"|"$/gu, ""))
+function wireTxtValues(message: WireMessage, name: string): readonly string[] {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+  return message.records
+    .filter(
+      (record) =>
+        record.section === "answer" &&
+        record.type === 16 &&
+        record.classCode === 1 &&
+        normalizeDnsName(record.name) === name,
+    )
+    .map((record) => {
+      const chunks: string[] = [];
+      for (let offset = 0; offset < record.data.length; ) {
+        const length = record.data[offset];
+        if (length === undefined || offset + 1 + length > record.data.length) {
+          throw new Error("DNS TXT response is malformed");
+        }
+        chunks.push(decoder.decode(record.data.slice(offset + 1, offset + 1 + length)));
+        offset += 1 + length;
+      }
+      return chunks.join("");
+    })
     .sort();
+}
+
+function successfulWireValues(bytes: ArrayBuffer, name: string): readonly string[] | null {
+  if (bytes.byteLength < 12) return null;
+  const flags = new DataView(bytes).getUint16(2);
+  if ((flags & 0x8000) === 0 || (flags & 0x0200) !== 0) return null;
+  const message = parseWireMessage(bytes.slice(0));
+  if (message.status !== 0 && message.status !== 3) return null;
+  const values = wireTxtValues(message, name);
+  return message.status === 3 && values.length !== 0 ? null : values;
 }
 
 async function readBack(
@@ -841,9 +867,23 @@ async function readBack(
       ...endpoints,
       allowInsecureLoopback: env.ALLOW_INSECURE_LOCAL_RESOLVER === "true",
     });
-    const answer = await resolver.query(name, "TXT", { resolver: "primary" });
-    return answer.transport === "json"
-      ? { status: "verified", values: txtValues(answer.message.Answer ?? []) }
+    const primary = await resolver.query(name, "TXT", {
+      resolver: "primary",
+      transport: "wire",
+    });
+    const secondary = await resolver.query(name, "TXT", {
+      resolver: "secondary",
+      transport: "wire",
+    });
+    if (primary.transport !== "wire" || secondary.transport !== "wire") {
+      return { status: "unavailable" };
+    }
+    const primaryValues = successfulWireValues(primary.message, name);
+    const secondaryValues = successfulWireValues(secondary.message, name);
+    return primaryValues !== null &&
+      secondaryValues !== null &&
+      sameValues(primaryValues, secondaryValues)
+      ? { status: "verified", values: primaryValues }
       : { status: "unavailable" };
   } catch {
     return { status: "unavailable" };

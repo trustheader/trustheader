@@ -1,4 +1,5 @@
 import type { DmarcPolicy, ParsedDmarcRecord } from "../../assessment/checks/dmarc/record";
+import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import type { EvidenceAvailability } from "../reports/models";
 import type { SourceEntity } from "../sources/entities";
 import type { SourceDecision } from "../sources/model";
@@ -42,6 +43,8 @@ export interface RolloutReportObservation {
   readonly periodStart: number | string;
   readonly periodEnd: number | string;
   readonly disposition?: string | null;
+  /** Missing injected values remain explicitly unassessed, never authentic. */
+  readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
 export interface RolloutDelegation {
@@ -154,6 +157,9 @@ export interface RolloutPolicyImpact {
   readonly evaluatedMessages: number;
   readonly failedMessages: number;
   readonly unknownMessages: number;
+  /** Operator inclusion is a review decision, never an authenticity verdict. */
+  readonly reportInclusionMessageCounts: ReportInclusionMessageCounts;
+  readonly operatorIncludedNotAuthentic: string;
   /** Null means no real report evidence was available, not zero impact. */
   readonly affectedMessages: number | null;
   readonly affectedSenders: readonly RolloutImpactSender[];
@@ -241,6 +247,7 @@ export interface RolloutSenderRemediation {
   readonly platform: RolloutRemediationPlatform | null;
   readonly exactRecords: readonly RolloutRemediationRecord[];
   readonly detail: string;
+  readonly reportInclusionOrigins?: readonly ReportInclusionOrigin[];
 }
 
 export type RolloutRecommendation = "advance" | "hold" | "complete" | "unavailable";

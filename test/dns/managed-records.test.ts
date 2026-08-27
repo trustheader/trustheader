@@ -67,7 +67,7 @@ describe("managed DNS record restoration", () => {
           expectedCurrent: ["v=DMARC1; p=none;"],
           proposed: ["v=DMARC1;"],
         }),
-      ).resolves.toBe("reserved");
+      ).resolves.toMatchObject({ status: "reserved", firstAttemptAt: expect.any(String) });
       expect(
         sqlite.prepare("SELECT tenant_id, operation_id, state, attempts FROM dns_operation").get(),
       ).toEqual({
@@ -181,12 +181,56 @@ describe("managed DNS record restoration", () => {
       operationId: "01K3C000000000000000000003",
     };
     await service.apply(input);
-    repository.reserveOperation.mockResolvedValueOnce("already-verified");
+    repository.reserveOperation.mockResolvedValueOnce({
+      status: "already-verified",
+      firstAttemptAt: input.at,
+    });
     await service.apply(input);
-    repository.reserveOperation.mockResolvedValueOnce("conflict");
+    repository.reserveOperation.mockResolvedValueOnce({
+      status: "conflict",
+      firstAttemptAt: input.at,
+    });
     await expect(service.apply(input)).rejects.toThrow("conflicts");
     expect(apply).toHaveBeenCalledTimes(1);
     expect(repository.reserveOperation).toHaveBeenCalledTimes(3);
+  });
+
+  it("repairs a missing managed-record ledger on an already-verified retry", async () => {
+    const repository = memoryRepository();
+    repository.reserveOperation.mockResolvedValueOnce({
+      status: "already-verified",
+      firstAttemptAt: "2026-08-24T00:55:00.000Z",
+    });
+    const apply = vi.fn();
+    const service = createManagedRecordService(repository, [
+      { tenantId: "tenant-a", recordKind: "external-authorization", apply },
+    ]);
+    const [managed] = await service.list("tenant-a", "example.invalid");
+    if (managed === undefined) throw new Error("managed record missing");
+
+    await expect(
+      service.apply({
+        tenantId: "tenant-a",
+        domain: "example.invalid",
+        recordKey: managed.recordKey,
+        expectedCurrentValues: ["v=DMARC1; p=reject"],
+        proposedValues: ["v=DMARC1;"],
+        actor: "operator@example.invalid",
+        at: "2026-08-24T01:00:00.000Z",
+        operationId: "01K3C000000000000000000004",
+      }),
+    ).resolves.toMatchObject({ status: "verified", observedValues: ["v=DMARC1;"] });
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(repository.appendRestore).toHaveBeenCalledOnce();
+    expect(repository.appendRestore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operationId: "01K3C000000000000000000004",
+        previousValue: "v=DMARC1; p=reject",
+        newValue: "v=DMARC1;",
+        at: "2026-08-24T00:55:00.000Z",
+      }),
+    );
   });
 });
 
@@ -196,7 +240,12 @@ function memoryRepository(): ManagedRecordRepository & {
 } {
   return {
     loadComparison: vi.fn(() => Promise.resolve(comparison)),
-    reserveOperation: vi.fn(() => Promise.resolve("reserved" as const)),
+    reserveOperation: vi.fn(() =>
+      Promise.resolve({
+        status: "reserved" as const,
+        firstAttemptAt: "2026-08-24T01:00:00.000Z",
+      }),
+    ),
     appendRestore: vi.fn(() => Promise.resolve("appended" as const)),
   };
 }
