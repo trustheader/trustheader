@@ -10,6 +10,17 @@ export async function loadRegistrations(request = defaultFetch) {
   return body.data.registrations;
 }
 
+export function registrationRefreshOutcomeMessage(item) {
+  if (item.refreshOutcome === "unavailable") {
+    return "Registration refresh was unavailable.";
+  }
+  if (item.refreshOutcome === "skipped") {
+    return "Registration refresh was skipped because this scheduled run was truncated.";
+  }
+  if (item.refreshOutcome === "not-yet-observed") return "Registration has not yet been checked.";
+  return "Registration refresh completed.";
+}
+
 export default function RegistrationPage({ request = defaultFetch }) {
   const [state, setState] = useState({ registrations: [], error: "", loading: true });
   useEffect(() => {
@@ -51,6 +62,8 @@ export default function RegistrationPage({ request = defaultFetch }) {
                   : "Observed mail volume is available."}
               </p>
               <dl>
+                <dt>Registration refresh</dt>
+                <dd>{registrationRefreshOutcomeMessage(item)}</dd>
                 <dt>Expiry</dt>
                 <dd>{item.expiresAt ?? "Not supplied by registry"}</dd>
                 <dt>Registrar locks</dt>

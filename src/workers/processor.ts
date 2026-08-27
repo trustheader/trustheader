@@ -286,6 +286,9 @@ export async function runScheduledPortfolioMonitoring(
 ): Promise<PortfolioMonitoringResult> {
   const monitoredDomains = createD1MonitoredDomainStore(env.DB);
   const registration = createD1RegistrationPersistence(env.DB);
+  const activeDomainsByTenant = new Map<string, readonly string[]>();
+  const attemptedRegistrationDomains = new Map<string, Set<string>>();
+  let outcomePersistenceFailure: unknown = null;
   const rdap = createRdapClient({ cache: createRdapKvCache(env.CACHE) });
   const dependencyMonitor = createDependencyMonitor({
     resolver: createCachedResolver({
@@ -302,7 +305,7 @@ export async function runScheduledPortfolioMonitoring(
     }),
     states: createD1DependencyStateStore(env.DB),
   });
-  return runPortfolioMonitoring({
+  const result = await runPortfolioMonitoring({
     async listTenantIds() {
       const result = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
         tenant_id: string;
@@ -310,9 +313,11 @@ export async function runScheduledPortfolioMonitoring(
       return result.results.map(({ tenant_id }) => tenant_id);
     },
     async listActiveDomains(tenantId) {
-      return (await monitoredDomains.list(tenantId))
+      const domains = (await monitoredDomains.list(tenantId))
         .filter(({ is_active }) => is_active === 1)
         .map(({ domain }) => domain);
+      activeDomainsByTenant.set(tenantId, domains);
+      return domains;
     },
     async readRotationOffset(tenantId) {
       const stored = await env.CACHE.get(portfolioRotationKey(tenantId), "text");
@@ -324,17 +329,35 @@ export async function runScheduledPortfolioMonitoring(
       await env.CACHE.put(portfolioRotationKey(tenantId), String(nextOffset));
     },
     async refreshRegistration(tenantId, domain) {
-      await registration.save(
-        tenantId,
-        domain,
-        await rdap.lookup(domain),
-        new Date().toISOString(),
-      );
+      const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
+      attempted.add(domain);
+      attemptedRegistrationDomains.set(tenantId, attempted);
+      const recordedAt = new Date().toISOString();
+      try {
+        await registration.save(tenantId, domain, await rdap.lookup(domain), recordedAt);
+      } catch (error) {
+        try {
+          await registration.recordOutcome(tenantId, domain, "unavailable", recordedAt);
+        } catch (outcomeError) {
+          outcomePersistenceFailure ??= outcomeError;
+          throw outcomeError;
+        }
+        throw error;
+      }
     },
     async checkDependencies(tenantId, domain) {
       await dependencyMonitor.check(tenantId, domain);
     },
   });
+  if (outcomePersistenceFailure !== null) throw outcomePersistenceFailure;
+  for (const [tenantId, domains] of activeDomainsByTenant) {
+    const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
+    for (const domain of domains) {
+      if (attempted.has(domain)) continue;
+      await registration.recordOutcome(tenantId, domain, "skipped", new Date().toISOString());
+    }
+  }
+  return result;
 }
 
 function portfolioRotationKey(tenantId: string): string {

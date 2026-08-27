@@ -1,18 +1,18 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { URL, fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { cleanupCandidate, createD1DomainCleanupStore } from "../../src/data/domain-cleanup";
 import {
-  DEFAULT_TENANT_ID,
   assertTenantScopedSql,
   createTenantDataAccess,
+  DEFAULT_TENANT_ID,
   ensureDefaultTenant,
   resolveDefaultTenantId,
 } from "../../src/data/tenant";
-import { cleanupCandidate, createD1DomainCleanupStore } from "../../src/data/domain-cleanup";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const migrationPath = join(repositoryRoot, "migrations", "0001_initial.sql");
@@ -649,6 +649,37 @@ describe("initial D1 migration", () => {
           last_error: null,
         },
       ]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("records only named unavailable or skipped registration refresh outcomes", () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      database.exec(`
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('default', 'example.invalid', '2026-08-28T00:00:00Z',
+                'central', 'synthetic-token', 1);
+        INSERT INTO registration_refresh_outcome (tenant_id, domain, outcome, recorded_at)
+        VALUES ('default', 'example.invalid', 'unavailable', '2026-08-28T00:00:00Z');
+      `);
+
+      expect(
+        database
+          .prepare(
+            "SELECT outcome, recorded_at FROM registration_refresh_outcome WHERE tenant_id = 'default' AND domain = 'example.invalid'",
+          )
+          .get(),
+      ).toEqual({ outcome: "unavailable", recorded_at: "2026-08-28T00:00:00Z" });
+      expect(() =>
+        database.exec(`
+          INSERT INTO registration_refresh_outcome (tenant_id, domain, outcome, recorded_at)
+          VALUES ('default', 'example.invalid', 'complete', '2026-08-28T00:00:00Z');
+        `),
+      ).toThrow();
     } finally {
       database.close();
     }
