@@ -24,6 +24,14 @@ describe("production deployment configuration policy", () => {
     ).toEqual([]);
   });
 
+  it("accepts the CI trigger deployment with its generated absolute configuration", () => {
+    expect(
+      validateProductionDeployCommand(
+        'npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app',
+      ),
+    ).toEqual([]);
+  });
+
   it.each([
     "npx wrangler deploy --config wrangler.jsonc --env app",
     'npx wrangler deploy --cwd "$PWD" --config "$PWD/wrangler.jsonc" --env app',

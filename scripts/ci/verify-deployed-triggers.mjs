@@ -67,12 +67,10 @@ for (const environmentName of environments) {
   );
   const [scheduleResult, routeResult, domainResult] = await Promise.all([
     api(`/accounts/${encodedAccount}/workers/scripts/${encodedWorker}/schedules`, token),
-    expectedClassic.length === 0
-      ? Promise.resolve([])
-      : api(
-          `/accounts/${encodedAccount}/workers/services/${encodedWorker}/environments/production/routes?show_zonename=true`,
-          token,
-        ),
+    api(
+      `/accounts/${encodedAccount}/workers/services/${encodedWorker}/environments/production/routes?show_zonename=true`,
+      token,
+    ),
     api(
       `/accounts/${encodedAccount}/workers/domains/records?page=0&per_page=100&service=${encodedWorker}&environment=production`,
       token,
@@ -99,6 +97,7 @@ for (const environmentName of environments) {
   assertEqual(expectedClassic, actualClassic, `${environmentName} route set`);
   assertEqual(expectedDomains, actualDomains, `${environmentName} custom-domain set`);
   readBack.push({
+    environment: environmentName,
     worker: workerName,
     crons: actualCrons,
     routes: actualClassic,

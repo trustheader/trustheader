@@ -225,6 +225,56 @@ describe("DMARC aggregate parser", () => {
     );
   });
 
+  it("retains unknown enum tokens without turning a report into an internal failure", () => {
+    const result = parseAggregateReport(`
+      <feedback>
+        <report_metadata><report_id>synthetic-unknown-enum-001</report_id>
+          <date_range><begin>1786924800</begin><end>1787011200</end></date_range>
+        </report_metadata>
+        <policy_published><domain>example.invalid</domain><p>never-defined-policy</p></policy_published>
+        <record><row><source_ip>192.0.2.1</source_ip><count>1</count>
+          <policy_evaluated><disposition>never-defined-disposition</disposition>
+            <dkim>never-defined-result</dkim><spf>never-defined-result</spf>
+          </policy_evaluated></row>
+          <identifiers><header_from>example.invalid</header_from></identifiers>
+          <auth_results><dkim><domain>example.invalid</domain><result>never-defined-result</result></dkim>
+            <spf><domain>example.invalid</domain><scope>never-defined-scope</scope>
+              <result>never-defined-result</result></spf>
+          </auth_results>
+        </record>
+      </feedback>`);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.policyPublished.p).toBe("never-defined-policy");
+    expect(result.data?.records[0]?.row.policyEvaluated).toMatchObject({
+      disposition: "never-defined-disposition",
+      dkim: "never-defined-result",
+      spf: "never-defined-result",
+    });
+    expect(result.data?.records[0]?.authResults).toMatchObject({
+      dkim: [expect.objectContaining({ result: "never-defined-result" })],
+      spf: [
+        expect.objectContaining({ scope: "never-defined-scope", result: "never-defined-result" }),
+      ],
+    });
+  });
+
+  it("preserves duplicate external report identifiers for caller-level deduplication", () => {
+    const report = (schema) => `
+      <feedback${schema}><report_metadata><report_id>synthetic-duplicate-001</report_id>
+        <date_range><begin>1786924800</begin><end>1787011200</end></date_range>
+      </report_metadata><policy_published><domain>example.invalid</domain><p>none</p></policy_published>
+      </feedback>`;
+
+    const legacy = parseAggregateReport(report(""));
+    const current = parseAggregateReport(report(' xmlns="urn:ietf:params:xml:ns:dmarc-2.0"'));
+
+    expect(legacy.ok).toBe(true);
+    expect(current.ok).toBe(true);
+    expect(legacy.data?.reportMetadata.reportId).toBe("synthetic-duplicate-001");
+    expect(current.data?.reportMetadata.reportId).toBe("synthetic-duplicate-001");
+  });
+
   it("returns a non-throwing structured result for an empty body", () => {
     const result = parseAggregateReport("");
 

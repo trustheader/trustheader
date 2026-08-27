@@ -22,6 +22,15 @@ describe("incident client", () => {
     expect(markup).toContain("Save incident update");
     expect(markup).not.toContain("data-wave24-stub");
   });
+  it("labels the incident surface and gives an empty queue a distinct state", () => {
+    const markup = renderToStaticMarkup(
+      createElement(IncidentsView, { incidents: [], selected: null }),
+    );
+    expect(markup).toContain('aria-labelledby="incidents-heading"');
+    expect(markup).toContain('id="incidents-heading"');
+    expect(markup).toContain('class="empty-state"');
+    expect(markup).toContain("No spoof incidents have been populated");
+  });
   it("derives the mutation actor on the server instead of sending one", async () => {
     const request = vi.fn(async (_path, options) => {
       expect(JSON.parse(options.body)).toEqual({ status: "resolved", note: "Reviewed." });

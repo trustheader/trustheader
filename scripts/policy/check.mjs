@@ -11,6 +11,7 @@ import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
 import { validateProductionDeployInvocations } from "./production-deploy.mjs";
+import { scanRepository as scanPublicIdentifiers } from "./public-identifiers.mjs";
 import { validateUnusedDeclarations } from "./unused-declarations.mjs";
 
 const root = path.resolve(process.argv[2] ?? process.cwd());
@@ -395,6 +396,16 @@ async function main() {
     failures.push(...(await validateApiRouteAccounting(root)).failures);
   } catch (error) {
     failures.push(`API route accounting: ${error.message}`);
+  }
+  try {
+    const identifierResult = await scanPublicIdentifiers(root);
+    for (const finding of identifierResult.findings) {
+      failures.push(
+        `Public identifier policy: [${finding.scope}] ${finding.path}: ${finding.identifierClass}.`,
+      );
+    }
+  } catch (error) {
+    failures.push(`Public identifier policy: ${error.message}`);
   }
   let config;
   try {

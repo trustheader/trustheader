@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  type AlertEmailInput,
+  type AlertEmailTemplateKind,
   alertEmailTemplateKind,
   renderAlertDispatchEmail,
   renderAlertEmail,
   renderDailyDigestEmail,
-  type AlertEmailInput,
 } from "../../src/alerting/email-templates";
 
 const links = {
@@ -62,6 +63,33 @@ const inputs: readonly AlertEmailInput[] = [
     ...links,
   },
   {
+    kind: "no-report",
+    policyDomain: "example.com",
+    quietSince: "2026-08-18T10:00:00.000Z",
+    ...links,
+  },
+  {
+    kind: "generic-alert",
+    severity: "info",
+    policyDomain: null,
+    eventType: "channel-test",
+    ...links,
+  },
+  {
+    kind: "scheduled-export",
+    policyDomain: "example.com",
+    periodStart: "2026-08-18T00:00:00.000Z",
+    periodEnd: "2026-08-19T00:00:00.000Z",
+    downloads: [
+      {
+        label: "Formatted summary",
+        filename: "summary.html",
+        href: "https://app.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1",
+      },
+    ],
+    ...links,
+  },
+  {
     kind: "daily-digest",
     channelId: "primary-email",
     periodStart: "2026-08-18T00:00:00.000Z",
@@ -85,7 +113,35 @@ const inputs: readonly AlertEmailInput[] = [
   },
 ];
 
+const expectedTemplateKinds: readonly AlertEmailTemplateKind[] = [
+  "compliance-regression",
+  "new-sender",
+  "policy-downgrade",
+  "failure-spike",
+  "tls-delivery",
+  "no-report",
+  "generic-alert",
+  "scheduled-export",
+  "daily-digest",
+];
+
+const parityFacts: Readonly<Record<AlertEmailTemplateKind, readonly string[]>> = {
+  "compliance-regression": ["96.1%", "81.9%", "192.0.2.10"],
+  "new-sender": ["192.0.2.12", "340", "Last 24 hours"],
+  "policy-downgrade": ["v=DMARC1; p=reject", "v=DMARC1; p=none"],
+  "failure-spike": ["SPF", "3.4×", "11.2%"],
+  "tls-delivery": ["certificate-expired", "mx1.example.com", "17"],
+  "no-report": ["Quiet since", "2026-08-18T10:00:00.000Z"],
+  "generic-alert": ["channel-test", "All monitored domains"],
+  "scheduled-export": ["summary.html", "2026-08-18T00:00:00.000Z"],
+  "daily-digest": ["New sender needs review", "2026-08-18T00:00:00.000Z"],
+};
+
 describe("TrustHeader email templates", () => {
+  it("enumerates every existing alert, digest, and scheduled-export renderer", () => {
+    expect(new Set(inputs.map((input) => input.kind))).toEqual(new Set(expectedTemplateKinds));
+  });
+
   it.each(inputs)("renders $kind as table HTML and equivalent text", (input) => {
     const rendered = renderAlertEmail(input);
 
@@ -99,6 +155,22 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).toContain(links.surfaceHref);
     expect(rendered.text).toContain(links.settingsHref);
     expect(rendered.html).not.toContain("trustheader.io");
+  });
+
+  it.each(inputs)("carries the $kind facts in both HTML and plain text", (input) => {
+    const rendered = renderAlertEmail(input);
+    for (const fact of parityFacts[input.kind]) {
+      expect(rendered.html).toContain(fact);
+      expect(rendered.text).toContain(fact);
+    }
+  });
+
+  it.each(inputs)("contains no remote asset or tracking-pixel markup for $kind", (input) => {
+    const rendered = renderAlertEmail(input);
+    expect(rendered.html).not.toMatch(/<(?:img|iframe|object|embed|video|audio|script)\b/iu);
+    expect(rendered.html).not.toMatch(/\bsrc\s*=/iu);
+    expect(rendered.html).not.toMatch(/\bbackground\s*=/iu);
+    expect(rendered.html).not.toMatch(/url\s*\(/iu);
   });
 
   it("marks unavailable evidence instead of turning it into zero", () => {
@@ -115,6 +187,30 @@ describe("TrustHeader email templates", () => {
     expect(rendered.html).toContain("Unavailable");
     expect(rendered.text).toContain("Failed sessions: Unavailable");
     expect(rendered.text).not.toContain("Failed sessions: 0");
+  });
+
+  it("marks missing scheduled-export period and artifact data as unavailable", () => {
+    const rendered = renderAlertDispatchEmail(
+      {
+        tenantId: "default",
+        ruleId: 1,
+        ruleType: "scheduled-export",
+        eventKey: null,
+        policyDomain: null,
+        eventType: "scheduled-export",
+        severity: "info",
+        detail: null,
+        delivery: "immediate",
+        channelIds: ["email-primary"],
+        dedupeWindowSeconds: 0,
+      },
+      links,
+    );
+
+    expect(rendered.text).toContain("Period: [Unavailable, Unavailable)");
+    expect(rendered.text).toContain("Downloads:\n- Unavailable");
+    expect(rendered.text).not.toContain("Artifacts: 0");
+    expect(rendered.html).toContain("Unavailable");
   });
 
   it("uses singular TLS sender copy and includes the new-sender period in HTML", () => {
@@ -169,6 +265,31 @@ describe("TrustHeader email templates", () => {
     expect(rendered.html).not.toContain("<script>");
     expect(rendered.html).toContain("&lt;script&gt;");
     expect(rendered.html).toContain("192.0.2.14&amp;x");
+  });
+
+  it("escapes hostile scheduled-export fields and neutralizes unsafe links", () => {
+    const hostile = '<img src="https://tracker.example.invalid/pixel.gif">';
+    const rendered = renderAlertEmail({
+      kind: "scheduled-export",
+      policyDomain: hostile,
+      periodStart: null,
+      periodEnd: null,
+      downloads: [
+        {
+          label: hostile,
+          filename: hostile,
+          href: "javascript:alert(1)",
+        },
+      ],
+      surfaceHref: "javascript:alert(2)",
+      settingsHref: "javascript:alert(3)",
+    });
+
+    expect(rendered.html).not.toContain(hostile);
+    expect(rendered.html).not.toContain("javascript:");
+    expect(rendered.html).toContain("&lt;img src=&quot;");
+    expect(rendered.html).toMatch(/href="#"/u);
+    expect(rendered.text).toContain("Unavailable");
   });
 
   it("maps a known event to its renderer without echoing hostile report detail", () => {
@@ -314,6 +435,34 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).toContain("Scope: All monitored domains");
     expect(rendered.text).not.toContain(hostile);
     expect(rendered.html).not.toContain(hostile);
+  });
+
+  it("renders the existing scheduled-export notification with its download links", () => {
+    const event = {
+      tenantId: "default",
+      ruleId: 1,
+      ruleType: "scheduled-export",
+      eventKey: null,
+      policyDomain: null,
+      eventType: "scheduled-export",
+      severity: "info" as const,
+      detail:
+        "Scheduled export for 2026-08-01T09:00:00.000Z through 2026-08-02T09:00:00.000Z. Downloads: Formatted summary: summary.html: https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1, technical.md: technical.md: https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/technical-1",
+      delivery: "immediate" as const,
+      channelIds: ["email-primary"],
+      dedupeWindowSeconds: 0,
+    };
+    const rendered = renderAlertDispatchEmail(event, links);
+
+    expect(alertEmailTemplateKind(event)).toBe("scheduled-export");
+    expect(rendered.subject).toContain("scheduled export");
+    expect(rendered.html).toContain("summary.html");
+    expect(rendered.html).toContain(
+      'href="https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1"',
+    );
+    expect(rendered.text).toContain(
+      "https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/technical-1",
+    );
   });
 
   it("renders only the persisted no-report quiet-since timestamp and marks it unavailable when absent", () => {

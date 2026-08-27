@@ -30,11 +30,11 @@ describe("D1 hosted SPF service", () => {
 
   afterEach(() => sqlite.close());
 
-  it("reserves, publishes an exact value to a server-derived target, and reuses its operation", async () => {
+  it("replays an activated matching operation without republishing or changing its projection", async () => {
     const applyExactValue = vi
       .fn()
       .mockResolvedValueOnce({ status: "verified" })
-      .mockResolvedValueOnce({ status: "already-verified" });
+      .mockResolvedValueOnce({ status: "conflict" });
     const service = createD1HostedSpfService({
       database: d1(sqlite),
       reportingDomain: "reports.example.invalid",
@@ -42,6 +42,12 @@ describe("D1 hosted SPF service", () => {
     });
 
     const first = await service.publish(publishInput(FIRST_OPERATION));
+    const beforeReplay = sqlite
+      .prepare(
+        `SELECT desired_revision_id, active_revision_id, status, failure_code, last_verified_at
+           FROM hosted_spf_target`,
+      )
+      .get();
     const retry = await service.publish(publishInput(FIRST_OPERATION));
 
     expect(first.status).toBe("active");
@@ -58,15 +64,17 @@ describe("D1 hosted SPF service", () => {
         proposed: ["v=spf1 ip4:8.8.8.0/24 -all"],
       }),
     );
-    expect(applyExactValue).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        operationId: FIRST_OPERATION,
-        name: first.targetName,
-        expectedCurrent: ["v=spf1 ip4:8.8.8.0/24 -all"],
-      }),
-    );
+    expect(applyExactValue).toHaveBeenCalledTimes(1);
     expect(sqlite.prepare("SELECT COUNT(*) AS count FROM hosted_spf_revision").get().count).toBe(1);
+    expect(
+      sqlite
+        .prepare(
+          `SELECT desired_revision_id, active_revision_id, status, failure_code, last_verified_at
+             FROM hosted_spf_target`,
+        )
+        .get(),
+    ).toEqual(beforeReplay);
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM hosted_spf_change").get().count).toBe(2);
   });
 
   it("preserves the active revision when exact-current publication rejects stale state", async () => {
@@ -95,6 +103,119 @@ describe("D1 hosted SPF service", () => {
     expect(applyExactValue).toHaveBeenLastCalledWith(
       expect.objectContaining({ expectedCurrent: ["v=spf1 ip4:8.8.8.0/24 -all"] }),
     );
+  });
+
+  it("proposes one customer parent include and activates an approved-source update", async () => {
+    let current = [];
+    const applyExactValue = vi.fn(async ({ proposed }) => {
+      current = [...proposed];
+      return { status: "verified" };
+    });
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher: {
+        applyExactValue,
+        readBack: vi.fn(async () => ({ status: "verified", values: current })),
+      },
+    });
+    const parent = "v=spf1 include:sender.example.invalid ~all";
+    const graphNodes = [
+      { domain: "example.invalid", records: [parent] },
+      { domain: "sender.example.invalid", records: ["v=spf1 -all"] },
+    ];
+
+    const first = await service.publish(
+      publishInput(FIRST_OPERATION, ["8.8.8.0/24"], { parentSpfRecords: [parent], graphNodes }),
+    );
+    const adoptedParent = first.parentSpfAfter;
+    if (adoptedParent === null) throw new Error("hosted SPF adoption proposal is required");
+    const updated = await service.publish(
+      publishInput(SECOND_OPERATION, ["1.1.1.0/24"], {
+        parentSpfRecords: [adoptedParent],
+        graphNodes: [
+          { domain: "example.invalid", records: [adoptedParent] },
+          { domain: "sender.example.invalid", records: ["v=spf1 -all"] },
+          { domain: first.targetName, records: ["v=spf1 ip4:8.8.8.0/24 -all"] },
+        ],
+      }),
+    );
+    const replay = await service.publish(
+      publishInput(SECOND_OPERATION, ["1.1.1.0/24"], {
+        parentSpfRecords: [adoptedParent],
+        graphNodes: [
+          { domain: "example.invalid", records: [adoptedParent] },
+          { domain: "sender.example.invalid", records: ["v=spf1 -all"] },
+          { domain: first.targetName, records: ["v=spf1 ip4:1.1.1.0/24 -all"] },
+        ],
+      }),
+    );
+
+    expect(first.parentSpfAfter).toBe(
+      `v=spf1 include:sender.example.invalid include:${first.targetName} ~all`,
+    );
+    expect(updated).toMatchObject({
+      status: "active",
+      activeRevisionId: SECOND_OPERATION,
+      targetName: first.targetName,
+      txtValue: "v=spf1 ip4:1.1.1.0/24 -all",
+    });
+    expect(replay).toMatchObject({
+      status: "active",
+      activeRevisionId: SECOND_OPERATION,
+      txtValue: "v=spf1 ip4:1.1.1.0/24 -all",
+    });
+    expect(applyExactValue).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        expectedCurrent: ["v=spf1 ip4:8.8.8.0/24 -all"],
+        proposed: ["v=spf1 ip4:1.1.1.0/24 -all"],
+      }),
+    );
+    expect(applyExactValue).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the verified record active and the desired update retryable when publication is unavailable", async () => {
+    let current = [];
+    const applyExactValue = vi
+      .fn()
+      .mockImplementationOnce(async ({ proposed }) => {
+        current = [...proposed];
+        return { status: "verified" };
+      })
+      .mockResolvedValueOnce({ status: "unavailable" })
+      .mockImplementationOnce(async ({ proposed }) => {
+        current = [...proposed];
+        return { status: "verified" };
+      });
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher: {
+        applyExactValue,
+        readBack: vi.fn(async () => ({ status: "verified", values: current })),
+      },
+    });
+    await service.publish(publishInput(FIRST_OPERATION));
+
+    await expect(
+      service.publish(publishInput(SECOND_OPERATION, ["1.1.1.0/24"])),
+    ).rejects.toMatchObject({ code: "unavailable" });
+    await expect(service.load("tenant-a", "example.invalid")).resolves.toMatchObject({
+      status: "pending",
+      failureCode: "unavailable",
+      activeRevisionId: FIRST_OPERATION,
+      txtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+    });
+
+    await expect(
+      service.publish(publishInput(SECOND_OPERATION, ["1.1.1.0/24"])),
+    ).resolves.toMatchObject({
+      status: "active",
+      activeRevisionId: SECOND_OPERATION,
+      txtValue: "v=spf1 ip4:1.1.1.0/24 -all",
+    });
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM hosted_spf_revision").get().count).toBe(2);
   });
 
   it("does not activate when the post-apply DNS read-back is not exact", async () => {
@@ -185,7 +306,7 @@ describe("D1 hosted SPF service", () => {
   });
 });
 
-function publishInput(operationId, sourceCidrs = ["8.8.8.0/24"]) {
+function publishInput(operationId, sourceCidrs = ["8.8.8.0/24"], overrides = {}) {
   return {
     tenantId: "tenant-a",
     policyDomain: "example.invalid",
@@ -194,6 +315,7 @@ function publishInput(operationId, sourceCidrs = ["8.8.8.0/24"]) {
     parentSpfRecords: ["v=spf1 -all"],
     graphNodes: [{ domain: "example.invalid", records: ["v=spf1 -all"] }],
     actor: "operator@example.invalid",
+    ...overrides,
   };
 }
 

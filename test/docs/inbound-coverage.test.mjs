@@ -6,6 +6,7 @@ const guides = [
   "docs/operators/inbound-analysis.md",
   "docs/data-sources/inbound-channel-setup.md",
 ].map((path) => ({ path, content: readFileSync(path, "utf8").replace(/\s+/gu, " ") }));
+const setup = readFileSync("docs/data-sources/inbound-channel-setup.md", "utf8");
 
 describe("inbound coverage documentation", () => {
   it("records the mechanism distinction, upstream rejection, and policy-biased coverage boundary", () => {
@@ -26,7 +27,14 @@ describe("inbound coverage documentation", () => {
       );
       expect(content).toContain("does not include relay-chain provenance");
       expect(content).toContain("does not reconstruct that missing provenance");
+      expect(content).toContain("emailRoutingAdaptive");
+      expect(content).toContain("31 days");
+      expect(content).toContain("unclassified");
+      expect(content).toContain("no real-traffic");
+      expect(content).toContain('status: "delivered"');
+      expect(content).toContain('action: "worker"');
     }
+    expect(setup).toContain("datetime_lt: $end");
   });
 
   it("does not turn named provider setup paths into a comparative recommendation", () => {

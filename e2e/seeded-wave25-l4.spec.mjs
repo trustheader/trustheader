@@ -6,7 +6,11 @@ const { accessHeaders } = readHarnessEnvironment();
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
-test("the seed proves forwarded-mail guidance in triage and source drilldown", async ({ page }) => {
+// This fixture-only workflow proves seeded rendering. It is not evidence of a
+// populated deployment or of a report's authenticity disposition.
+test("the seeded fixture proves forwarded-mail guidance in triage and source drilldown", async ({
+  page,
+}) => {
   const sourceResponse = await page.request.get("/api/v1/sources/192.0.2.53", {
     headers: { accept: "application/json", ...accessHeaders },
   });
@@ -29,7 +33,9 @@ test("the seed proves forwarded-mail guidance in triage and source drilldown", a
   await expect(drilldown).toContainText("How the three cases differ");
 });
 
-test("the seed proves named remediation for a failing supported platform", async ({ page }) => {
+test("the seeded fixture proves named remediation for a failing supported platform", async ({
+  page,
+}) => {
   const entitiesResponse = await page.request.get("/api/v1/source-entities", {
     headers: { accept: "application/json", ...accessHeaders },
   });

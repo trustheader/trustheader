@@ -1,16 +1,20 @@
 import {
+  createSeededSendingPlatformCatalogueAccessor,
+  platformSeedsFromCatalogue,
+} from "../reference-data/sending-platform-catalogue";
+import type { SendingPlatformCatalogueAccessor } from "../reference-data/sending-platform-catalogue-contract";
+import {
   VersionedDatasetCache,
-  VersionedR2Dataset,
   type VersionedR2Bucket,
+  VersionedR2Dataset,
 } from "../reference-data/versioned-r2";
 import { parseIpv4, parseIpv6 } from "../shared/ip";
 import type { Resolver } from "../shared/resolver";
 
-import { PLATFORM_SEEDS } from "./platform-seeds";
 import {
+  type ExpansionTruncation,
   expandPlatformSpf,
   matchPlatformPrefix,
-  type ExpansionTruncation,
   type PlatformCategory,
   type PlatformPrefix,
   type PlatformSeed,
@@ -48,6 +52,9 @@ export interface PlatformSpfDataset {
 export interface PlatformSourceIntelligenceRefreshOptions {
   readonly bucket: VersionedR2Bucket;
   readonly resolver: Resolver;
+  /** The sole production path for sending-platform catalogue reads. */
+  readonly catalogue?: SendingPlatformCatalogueAccessor;
+  /** Test-only direct input for DNS-expansion cases. */
   readonly seeds?: readonly PlatformSeed[];
   readonly cache?: VersionedDatasetCache<PlatformSpfDataset>;
   readonly now?: () => Date;
@@ -244,7 +251,9 @@ function buildCandidate(
 async function buildCandidateAsync(
   options: PlatformSourceIntelligenceRefreshOptions,
 ): Promise<PlatformSpfDataset | null> {
-  const seeds = options.seeds ?? PLATFORM_SEEDS;
+  const seeds =
+    options.seeds ??
+    (await catalogueSeeds(options.catalogue ?? createSeededSendingPlatformCatalogueAccessor()));
   if (seeds.length === 0 || seeds.some((seed) => !isValidSeed(seed))) {
     return null;
   }
@@ -280,6 +289,13 @@ async function buildCandidateAsync(
   };
   if (!isPromotable(candidate)) return null;
   return Object.freeze(candidate);
+}
+
+async function catalogueSeeds(
+  catalogue: SendingPlatformCatalogueAccessor,
+): Promise<readonly PlatformSeed[]> {
+  const snapshot = await catalogue.load();
+  return snapshot === null ? [] : platformSeedsFromCatalogue(snapshot);
 }
 
 function dataset(

@@ -1,24 +1,67 @@
 import { describe, expect, it, vi } from "vitest";
-
-import { PLATFORM_SEEDS } from "../../src/enrichment/platform-seeds";
 import {
   decodePlatformSpfDataset,
   loadPlatformSourceIntelligence,
   PLATFORM_SPF_DATASET_PREFIX,
+  type PlatformSpfDataset,
   recognizeKnownForwarderInfrastructure,
   refreshPlatformSourceIntelligence,
-  type PlatformSpfDataset,
 } from "../../src/enrichment/platform-refresh";
+import { PLATFORM_SEEDS } from "../../src/enrichment/platform-seeds";
 import type { PlatformSeed } from "../../src/enrichment/sending-platforms";
-import type { Resolver } from "../../src/shared/resolver";
+import { createSendingPlatformCatalogueSnapshot } from "../../src/reference-data/sending-platform-catalogue";
 import {
   VersionedDatasetCache,
   type VersionedR2Bucket,
   type VersionedR2ObjectBody,
   type VersionedR2PutOptions,
 } from "../../src/reference-data/versioned-r2";
+import type { Resolver } from "../../src/shared/resolver";
 
 describe("global platform source-intelligence refresh", () => {
+  it("reads production seed metadata through the catalogue accessor", async () => {
+    const bucket = new MemoryR2Bucket();
+    const cache = new VersionedDatasetCache<PlatformSpfDataset>();
+    const load = vi.fn(() =>
+      createSendingPlatformCatalogueSnapshot(
+        [
+          {
+            entityKey: "catalogue:catalogue-platform",
+            providerKey: "catalogue-platform",
+            displayName: "Catalogue platform",
+            category: "originating-platform" as const,
+            spfInclude: "mail.catalogue.example.invalid",
+            guidanceUrl: "https://example.invalid/catalogue-platform",
+            source: {
+              url: "https://example.invalid/catalogue-platform",
+              licence: "AGPL-3.0-only",
+              redistribution: "project-authored-metadata" as const,
+              verifiedAt: "2026-08-28",
+            },
+          },
+        ],
+        "2026-08-28T12:00:00.000Z",
+      ),
+    );
+    const query = vi.fn<Resolver["query"]>((name, type) =>
+      Promise.resolve(
+        type === "TXT" ? response(name, ['"v=spf1 ip4:192.0.2.0/24 -all"']) : response(name, []),
+      ),
+    );
+
+    const result = await refreshPlatformSourceIntelligence({
+      bucket,
+      cache,
+      resolver: { query },
+      catalogue: { load },
+      now: () => new Date("2026-08-28T12:00:00.000Z"),
+    });
+
+    expect(result).toMatchObject({ status: "created", platformCount: 1 });
+    expect(load).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledWith("mail.catalogue.example.invalid", "TXT");
+  });
+
   it.each(["::/0", "2001:db8::/32", "::1/128"])(
     "accepts a valid compressed IPv6 prefix: %s",
     (cidr) => {

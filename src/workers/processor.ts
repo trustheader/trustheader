@@ -78,6 +78,10 @@ import {
   observeDirectOtlp,
   type WorkerTracing,
 } from "../observability";
+import {
+  createSendingPlatformCatalogueAccessor,
+  promoteSendingPlatformCatalogue,
+} from "../reference-data/sending-platform-catalogue";
 import { resolveStoreFirstSecret } from "../security/access";
 import { ExternalDependencyFailure } from "../shared/errors";
 import { correlationFromR2Key, createOperationContext } from "../shared/logging";
@@ -766,8 +770,24 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         });
       }
       try {
+        const result = await promoteSendingPlatformCatalogue({
+          bucket: env.REFERENCE_DATA,
+          refreshedAt: new Date().toISOString(),
+        });
+        logReferenceDataRefresh("info", "sending-platform-catalogue", controller.cron, {
+          status: result.status,
+          platformCount: result.snapshot.records.length,
+        });
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        logReferenceDataRefresh("error", "sending-platform-catalogue", controller.cron, {
+          status: "unavailable",
+        });
+      }
+      try {
         const result = await refreshPlatformSourceIntelligence({
           bucket: env.REFERENCE_DATA,
+          catalogue: createSendingPlatformCatalogueAccessor({ bucket: env.REFERENCE_DATA }),
           resolver: createResolver({
             primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
             secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
@@ -1344,7 +1364,7 @@ async function enqueueScheduledAssessments(env: Cloudflare.ProcessorEnv): Promis
 
 function logReferenceDataRefresh(
   level: "info" | "error",
-  dataset: "iptoasn" | "public-suffix-list" | "sending-platform-spf",
+  dataset: "iptoasn" | "public-suffix-list" | "sending-platform-catalogue" | "sending-platform-spf",
   cron: string,
   result: object,
 ): void {

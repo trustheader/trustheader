@@ -57,6 +57,19 @@ describe("ingest decode boundary", () => {
     );
   });
 
+  it("keeps the valid GZIP member when a reporter appends non-zero trailer bytes", async () => {
+    const payload = encoder.encode("<report/>");
+    const compressed = gzipSync(payload);
+    const trailer = encoder.encode("reporter trailer");
+    const withTrailer = new Uint8Array(compressed.byteLength + trailer.byteLength);
+    withTrailer.set(compressed);
+    withTrailer.set(trailer, compressed.byteLength);
+
+    await expect(decompressGzip(withTrailer, { maxDecompressedBytes: 1024 })).resolves.toEqual(
+      payload,
+    );
+  });
+
   it("rejects truncated GZIP and output above the streaming ceiling", async () => {
     const compressed = gzipSync(encoder.encode("<report/>"));
     await expect(

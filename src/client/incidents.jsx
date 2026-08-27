@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, Panel, StatusPill } from "./design-system.jsx";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Panel,
+  StatusPill,
+} from "./design-system.jsx";
 import { Timestamp } from "./presentation.jsx";
 
 export async function loadIncidents(request = defaultFetch) {
@@ -62,6 +69,7 @@ export function downloadIncidentArtifact(value, filename, environment = globalTh
 }
 
 export default function IncidentsPage({ request = defaultFetch }) {
+  const [reloadToken, setReloadToken] = useState(0);
   const [state, setState] = useState({
     status: "loading",
     incidents: [],
@@ -89,7 +97,7 @@ export default function IncidentsPage({ request = defaultFetch }) {
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, reloadToken]);
   async function select(incidentId) {
     setState((current) => ({
       ...current,
@@ -120,8 +128,36 @@ export default function IncidentsPage({ request = defaultFetch }) {
       setState((current) => ({ ...current, error: message(error), notice: "" }));
     }
   }
-  if (state.status === "loading") return <p role="status">Loading spoof incidents…</p>;
-  if (state.status === "error") return <p role="alert">{state.error}</p>;
+  if (state.status === "loading") {
+    return (
+      <section aria-labelledby="incidents-heading" data-screen="incidents">
+        <h1 id="incidents-heading">Spoof incidents</h1>
+        <LoadingState label="Loading spoof incidents" />
+      </section>
+    );
+  }
+  if (state.status === "error") {
+    return (
+      <section aria-labelledby="incidents-heading" data-screen="incidents">
+        <h1 id="incidents-heading">Spoof incidents</h1>
+        <ErrorState
+          title="Spoof incidents could not load"
+          action={
+            <Button
+              onClick={() => {
+                setState((current) => ({ ...current, status: "loading", error: "" }));
+                setReloadToken((current) => current + 1);
+              }}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {state.error}
+        </ErrorState>
+      </section>
+    );
+  }
   return (
     <IncidentsView
       {...state}
@@ -160,8 +196,8 @@ export function IncidentsView({
   onDownload = () => undefined,
 }) {
   return (
-    <section aria-label="Spoof incidents" data-screen="incidents">
-      <h1>Spoof incidents</h1>
+    <section aria-labelledby="incidents-heading" data-screen="incidents">
+      <h1 id="incidents-heading">Spoof incidents</h1>
       <p>
         Related aggregate observations are clustered by source address, network and a bounded time
         window.
@@ -171,16 +207,19 @@ export function IncidentsView({
       <Panel aria-label="Incident queue">
         <h2>Incident queue</h2>
         {incidents.length === 0 ? (
-          <p>No spoof incidents have been populated.</p>
+          <EmptyState title="No spoof incidents have been populated">
+            Related aggregate observations will appear here when the incident queue has evidence to
+            review.
+          </EmptyState>
         ) : (
           <table aria-label="Populated spoof incidents">
             <thead>
               <tr>
-                <th>Source</th>
-                <th>Status</th>
-                <th>Volume</th>
-                <th>Last observed</th>
-                <th>Review</th>
+                <th scope="col">Source</th>
+                <th scope="col">Status</th>
+                <th scope="col">Volume</th>
+                <th scope="col">Last observed</th>
+                <th scope="col">Review</th>
               </tr>
             </thead>
             <tbody>

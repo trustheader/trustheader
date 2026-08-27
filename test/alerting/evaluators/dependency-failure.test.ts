@@ -36,9 +36,25 @@ describe("dependency failure evaluator", () => {
     await expect(evaluator.evaluate(context())).resolves.toMatchObject({
       eventType: "dependency-failure",
       value: 1,
+      severity: "warn",
+      detail: expect.stringContaining("confirmed failures"),
       eventKey:
         "dependency-failure:example.invalid:spf-include:include.example.invalid:2026-08-24T12:00:00.000Z",
     });
+  });
+
+  it("rejects a domain-scoped evaluation for a different rule subject", async () => {
+    const listTransitionFailures = vi.fn(async () => []);
+    const evaluator = createDependencyFailureEvaluator({
+      replace: async () => undefined,
+      list: async () => [],
+      listTransitionFailures,
+    });
+
+    await expect(evaluator.evaluate(context({ subjectDomain: "other.invalid" }))).rejects.toThrow(
+      "does not match its evaluation domain",
+    );
+    expect(listTransitionFailures).not.toHaveBeenCalled();
   });
 
   it("distinguishes a transient transition that remained unreachable after retry", async () => {
@@ -97,7 +113,7 @@ function failure(dependency: string, stateChangedAt: string) {
   };
 }
 
-function context() {
+function context(overrides: { readonly subjectDomain?: string } = {}) {
   const config = {
     configVersion: 1 as const,
     delivery: "digest" as const,
@@ -118,7 +134,7 @@ function context() {
     rule: {
       ruleId: 1,
       ruleType: "dependency-failure",
-      subjectDomain: "example.invalid",
+      subjectDomain: overrides.subjectDomain ?? "example.invalid",
       enabled: false,
       severity: "warn" as const,
       config,

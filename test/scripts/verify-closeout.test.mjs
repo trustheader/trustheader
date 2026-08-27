@@ -11,9 +11,18 @@ import { verifyCloseoutEvidence } from "../../scripts/ops/verify-closeout.mjs";
 const execFileAsync = promisify(execFile);
 const scriptPath = path.resolve("scripts/ops/verify-closeout.mjs");
 
+const restoredTriggers = {
+  app: ["0 12 * * *"],
+  ingest: [],
+  mcp: [],
+  processor: ["0 12 * * *"],
+  public: [],
+  report_auth_dns: [],
+};
+
 const expected = {
-  expectedTriggers: ["0 12 * * *"],
-  deployedTriggers: ["0 12 * * *"],
+  expectedTriggers: restoredTriggers,
+  deployedTriggers: restoredTriggers,
   expectedFixtureCounts: [
     { key: "fixture-domain", count: 0 },
     { key: "fixture-report", count: 0 },
@@ -34,7 +43,7 @@ describe("repository close-out evidence check", () => {
 
     expect(verifyCloseoutEvidence(evidence)).toEqual({
       status: "ok",
-      triggerCount: 1,
+      workerCount: 6,
       fixtureCount: 2,
     });
     expect(verifyCloseoutEvidence(evidence)).toEqual(verifyCloseoutEvidence(expected));
@@ -55,7 +64,7 @@ describe("repository close-out evidence check", () => {
       expect(stderr).toBe("");
       expect(JSON.parse(stdout)).toEqual({
         status: "ok",
-        triggerCount: 1,
+        workerCount: 6,
         fixtureCount: 2,
       });
     } finally {
@@ -64,8 +73,14 @@ describe("repository close-out evidence check", () => {
   });
 
   it.each([
-    [[], "deployed trigger set does not match the expected trigger set"],
-    [["0 12 * * *", "* * * * *"], "deployed trigger set does not match the expected trigger set"],
+    [
+      { ...restoredTriggers, app: [] },
+      "deployed trigger map does not match the expected trigger map",
+    ],
+    [
+      { ...restoredTriggers, app: ["0 12 * * *", "* * * * *"] },
+      "deployed trigger map does not match the expected trigger map",
+    ],
   ])("rejects deployed trigger drift: %j", (deployedTriggers, message) => {
     expect(() => verifyCloseoutEvidence({ ...expected, deployedTriggers })).toThrow(message);
   });
@@ -104,7 +119,10 @@ describe("repository close-out evidence check", () => {
     const failures = [];
 
     for (const evidence of [
-      { ...expected, expectedTriggers: [sensitiveTrigger] },
+      {
+        ...expected,
+        expectedTriggers: { ...restoredTriggers, app: [sensitiveTrigger] },
+      },
       {
         ...expected,
         productionFixtureCounts: [

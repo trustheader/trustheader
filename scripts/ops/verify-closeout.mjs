@@ -12,6 +12,7 @@ const TOP_LEVEL_KEYS = [
   "expectedTriggers",
   "productionFixtureCounts",
 ];
+const WORKER_ENVIRONMENTS = ["app", "ingest", "mcp", "processor", "public", "report_auth_dns"];
 const FIXTURE_KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 
 function failure(message) {
@@ -39,6 +40,16 @@ function triggerSet(value, label) {
   });
   if (new Set(triggers).size !== triggers.length) failure(`${label} contains a duplicate trigger`);
   return [...triggers].sort();
+}
+
+function triggerMap(value, label) {
+  const map = exactObject(value, WORKER_ENVIRONMENTS, label);
+  return Object.fromEntries(
+    WORKER_ENVIRONMENTS.map((environment) => [
+      environment,
+      triggerSet(map[environment], `${label} entry`),
+    ]),
+  );
 }
 
 function fixtureCountMap(value, label) {
@@ -71,10 +82,14 @@ function sameStrings(left, right) {
  */
 export function verifyCloseoutEvidence(value) {
   const evidence = exactObject(value, TOP_LEVEL_KEYS, "close-out evidence");
-  const expectedTriggers = triggerSet(evidence.expectedTriggers, "expected trigger set");
-  const deployedTriggers = triggerSet(evidence.deployedTriggers, "deployed trigger set");
-  if (!sameStrings(expectedTriggers, deployedTriggers)) {
-    failure("deployed trigger set does not match the expected trigger set");
+  const expectedTriggers = triggerMap(evidence.expectedTriggers, "expected trigger map");
+  const deployedTriggers = triggerMap(evidence.deployedTriggers, "deployed trigger map");
+  if (
+    WORKER_ENVIRONMENTS.some(
+      (environment) => !sameStrings(expectedTriggers[environment], deployedTriggers[environment]),
+    )
+  ) {
+    failure("deployed trigger map does not match the expected trigger map");
   }
 
   const expectedCounts = fixtureCountMap(evidence.expectedFixtureCounts, "expected fixture counts");
@@ -96,7 +111,7 @@ export function verifyCloseoutEvidence(value) {
 
   return {
     status: "ok",
-    triggerCount: expectedTriggers.length,
+    workerCount: WORKER_ENVIRONMENTS.length,
     fixtureCount: expectedCounts.size,
   };
 }

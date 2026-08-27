@@ -1,5 +1,6 @@
 import {
   type HostedSpfGraphNode,
+  type HostedSpfTailProposal,
   HostedSpfValidationError,
   packHostedSpfCidrs,
   proposeHostedSpfTail,
@@ -99,10 +100,6 @@ export function createD1HostedSpfService(options: {
       const actor = requiredActor(input.actor);
       const targetName = await targetNameFor(tenantId, policyDomain, reportingDomain);
       const packed = packHostedSpfCidrs(input.sourceCidrs);
-      const proposal = proposeHostedSpfTail(input.parentSpfRecords, targetName);
-      const proof = await proveHostedSpfGraph({ root: policyDomain, nodes: input.graphNodes });
-      const txtSha256 = await sha256(packed.txtValue);
-      const now = new Date().toISOString();
       const monitored = await options.database
         .prepare(
           "SELECT 1 AS present FROM monitored_domain WHERE tenant_id = ? AND domain = ? AND is_active = 1",
@@ -120,6 +117,24 @@ export function createD1HostedSpfService(options: {
       if (persistedTarget !== null && persistedTarget.target_id !== targetName) {
         throw new HostedSpfPublicationError("target-boundary");
       }
+      const activeBeforeRequest = await activeRevision(options.database, tenantId, policyDomain);
+      const proposal = proposalForCurrentParent(
+        input.parentSpfRecords,
+        targetName,
+        activeBeforeRequest,
+      );
+      const proof = await proveHostedSpfGraph({
+        root: policyDomain,
+        nodes: graphNodesForProposal(
+          input.graphNodes,
+          policyDomain,
+          targetName,
+          input.parentSpfRecords,
+          proposal,
+        ),
+      });
+      const txtSha256 = await sha256(packed.txtValue);
+      const now = new Date().toISOString();
 
       const existing = await options.database
         .prepare(
@@ -180,14 +195,24 @@ export function createD1HostedSpfService(options: {
             failureCode: null,
           }),
         ]);
-      } else if (
-        existing.target_id !== targetName ||
-        existing.txt_sha256 !== txtSha256 ||
-        existing.parent_spf_before !== proposal.before ||
-        existing.parent_spf_after !== proposal.after ||
-        existing.graph_proof_sha256 !== proof.graphProofSha256
-      ) {
-        throw new HostedSpfPublicationError("conflicting-operation-reuse");
+      } else {
+        if (
+          existing.target_id !== targetName ||
+          existing.txt_sha256 !== txtSha256 ||
+          existing.parent_spf_before !== proposal.before ||
+          existing.parent_spf_after !== proposal.after ||
+          existing.graph_proof_sha256 !== proof.graphProofSha256
+        ) {
+          throw new HostedSpfPublicationError("conflicting-operation-reuse");
+        }
+        const existingView = await loadView(options.database, tenantId, policyDomain);
+        if (
+          existingView?.status === "active" &&
+          existingView.active_revision_id === operationId &&
+          existingView.txt_value === packed.txtValue
+        ) {
+          return viewFromRow(existingView, policyDomain);
+        }
       }
 
       const active = await activeRevision(options.database, tenantId, policyDomain);
@@ -207,6 +232,7 @@ export function createD1HostedSpfService(options: {
           actor,
           failureCode: result.status,
           detail: "Exact-value publication did not verify.",
+          retryable: result.status === "unavailable",
         });
         throw new HostedSpfPublicationError(result.status);
       }
@@ -222,6 +248,7 @@ export function createD1HostedSpfService(options: {
           actor,
           failureCode: "read-back-unavailable",
           detail: "Exact-value DNS read-back was unavailable.",
+          retryable: true,
         });
         throw new HostedSpfPublicationError("read-back-unavailable");
       }
@@ -242,6 +269,7 @@ export function createD1HostedSpfService(options: {
             readBackFailure === "read-back-mismatch"
               ? "Exact-value DNS read-back did not match the proposed record."
               : "Exact-value DNS read-back did not verify.",
+          retryable: readBackFailure === "read-back-unavailable",
         });
         throw new HostedSpfPublicationError(readBackFailure);
       }
@@ -351,6 +379,8 @@ interface ActiveRevisionRow {
   readonly target_id: string;
   readonly revision_id: string;
   readonly txt_value: string;
+  readonly parent_spf_before: string;
+  readonly parent_spf_after: string;
 }
 
 function loadView(database: D1Database, tenantId: string, policyDomain: string) {
@@ -372,7 +402,8 @@ function loadView(database: D1Database, tenantId: string, policyDomain: string) 
 function activeRevision(database: D1Database, tenantId: string, policyDomain: string) {
   return database
     .prepare(
-      `SELECT target.target_id, revision.revision_id, revision.txt_value
+      `SELECT target.target_id, revision.revision_id, revision.txt_value,
+              revision.parent_spf_before, revision.parent_spf_after
        FROM hosted_spf_target AS target
        INNER JOIN hosted_spf_revision AS revision
          ON revision.tenant_id = target.tenant_id
@@ -381,6 +412,47 @@ function activeRevision(database: D1Database, tenantId: string, policyDomain: st
     )
     .bind(tenantId, policyDomain)
     .first<ActiveRevisionRow>();
+}
+
+function proposalForCurrentParent(
+  records: readonly string[],
+  targetName: string,
+  active: ActiveRevisionRow | null,
+): HostedSpfTailProposal {
+  const currentParent = records.length === 1 ? records[0] : undefined;
+  if (currentParent !== undefined && active?.parent_spf_after === currentParent) {
+    return { before: active.parent_spf_before, after: active.parent_spf_after };
+  }
+  return proposeHostedSpfTail(records, targetName);
+}
+
+function graphNodesForProposal(
+  nodes: readonly HostedSpfGraphNode[],
+  policyDomain: string,
+  targetName: string,
+  parentRecords: readonly string[],
+  proposal: HostedSpfTailProposal,
+): readonly HostedSpfGraphNode[] {
+  const currentParent = parentRecords.length === 1 ? parentRecords[0] : undefined;
+  const customerGraphNodes = nodes.filter(
+    (node) => node.domain.trim().toLowerCase().replace(/\.$/u, "") !== targetName,
+  );
+  const rootNodes = customerGraphNodes.filter(
+    (node) => node.domain.trim().toLowerCase().replace(/\.$/u, "") === policyDomain,
+  );
+  const root = rootNodes[0];
+  if (
+    currentParent === undefined ||
+    rootNodes.length !== 1 ||
+    root === undefined ||
+    root.records.length !== 1 ||
+    root.records[0] !== currentParent
+  ) {
+    throw new HostedSpfValidationError("Hosted SPF graph does not match the current parent record");
+  }
+  return customerGraphNodes.map((node) =>
+    node === root ? { ...node, records: [proposal.before] } : node,
+  );
 }
 
 function viewFromRow(row: HostedSpfViewRow, expectedDomain: string): HostedSpfView {
@@ -439,16 +511,24 @@ async function markPublicationFailure(
     readonly actor: string;
     readonly failureCode: string;
     readonly detail: string;
+    readonly retryable: boolean;
   },
 ): Promise<void> {
   const completedAt = new Date().toISOString();
   await database.batch([
     database
       .prepare(
-        `UPDATE hosted_spf_target SET status = 'failed', failure_code = ?, updated_at = ?
+        `UPDATE hosted_spf_target SET status = ?, failure_code = ?, updated_at = ?
          WHERE tenant_id = ? AND target_id = ? AND desired_revision_id = ?`,
       )
-      .bind(input.failureCode, completedAt, input.tenantId, input.targetName, input.revisionId),
+      .bind(
+        input.retryable ? "pending" : "failed",
+        input.failureCode,
+        completedAt,
+        input.tenantId,
+        input.targetName,
+        input.revisionId,
+      ),
     database
       .prepare(
         `UPDATE hosted_spf_revision SET failure_code = ?, failure_detail = ?

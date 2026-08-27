@@ -42,4 +42,12 @@ describe("audit log client", () => {
     expect(markup).toContain("/api/v1/domains/:domain");
     expect(markup).toContain("example.invalid");
   });
+  it("renders an explicit empty state and associates the page heading", () => {
+    const markup = renderToStaticMarkup(createElement(AuditLogView, { events: [] }));
+    const page = renderToStaticMarkup(createElement(AuditPage, { request: vi.fn() }));
+    expect(markup).toContain('class="empty-state"');
+    expect(markup).toContain("No audit events match these filters");
+    expect(page).toContain('aria-labelledby="audit-heading"');
+    expect(page).toContain('id="audit-heading"');
+  });
 });

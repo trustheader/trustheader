@@ -52,6 +52,7 @@ DELETE FROM ingest_address WHERE tenant_id = 'demo';
 DELETE FROM lockdown_state WHERE tenant_id = 'demo';
 DELETE FROM mta_sts_policy_version WHERE tenant_id = 'demo';
 DELETE FROM mta_sts_policy WHERE tenant_id = 'demo';
+DELETE FROM registration_refresh_outcome WHERE tenant_id = 'demo';
 DELETE FROM registration_state WHERE tenant_id = 'demo';
 DELETE FROM report_authenticity_override WHERE tenant_id = 'demo';
 DELETE FROM report_authenticity_reason WHERE tenant_id = 'demo';

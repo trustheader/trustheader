@@ -52,6 +52,67 @@ re-sent copies. Re-sent ARC depth was 3 for 21 copies, 4 for 2, 5 for 1, and 6 f
 had no ARC chain in 10 cases and depth 2 in 4. These counts describe surviving stored copies only;
 they do not reveal a total flow or loss rate.
 
+### Controlled provider-side denominator
+
+Cloudflare Email Routing now exposes per-event routing records through its `emailRoutingAdaptive`
+GraphQL dataset. The records include the recipient, final-event marker, status, matched-rule value
+and SPF/DKIM/DMARC results; they are retained for 31 days. This can measure a **new, bounded window**
+for one exact inbound address. It does not retrospectively supply a denominator for the stored
+survivor population above.
+
+Use an Analytics Read token outside the Worker, query only a non-overlapping window of at most 31
+days, and compare the event recipient with the target address in memory. Do not persist, log or copy
+the returned recipient, sender, subject, message ID or session ID. Keep only the four aggregate
+counts below. The query must request `datetime`, `to`, `eventType`, `isLastEvent`, `status`, `action`,
+`ruleMatched`, `spf`, `dkim` and `dmarc` from `emailRoutingAdaptive`.
+
+```graphql
+query InboundTargetEvents($zoneTag: string!, $start: Time!, $end: Time!) {
+  viewer {
+    zones(filter: { zoneTag: $zoneTag }) {
+      emailRoutingAdaptive(
+        filter: { datetime_geq: $start, datetime_lt: $end }
+        limit: 50
+        orderBy: [datetime_ASC]
+      ) {
+        datetime
+        to
+        eventType
+        isLastEvent
+        status
+        action
+        ruleMatched
+        spf
+        dkim
+        dmarc
+      }
+    }
+  }
+}
+```
+
+Use half-open slices: `datetime_geq` includes the start and `datetime_lt` excludes the end, so the
+next slice can start at the same instant without duplicating an event. The GraphQL event dataset uses
+lowercase machine values; its documented forwarding example reports `status: "delivered"` with
+`action: "forward"`. That pair is not a Worker-handled event and must not become `H`.
+
+For final inbound events addressed to that exact target, normalize `status: "delivered"` to handled
+only when `action: "worker"` and `ruleMatched` contains the expected Worker rule identifier. Normalize
+`status: "rejected"` to pre-Worker rejected only when `ruleMatched` is empty or null: Cloudflare
+documents authentication rejection before rule matching and Worker handling after it. Any other
+case — including `delivered` with `forward`, `drop`, an unknown action, a rejected record with a
+matched rule, or another terminal status — is **unclassified** and makes the measurement unavailable
+rather than being assigned to either side. If every query slice is complete, the controlled
+denominator is `D = H + R` and the pre-Worker loss rate is `R / D`. A response at its requested event
+limit is incomplete: split the time range and retry. A zero-result window, an incomplete response, or
+any unclassified final event produces no denominator and no loss rate. Never substitute stored
+Worker survivors for `H`.
+
+The operator reducer at `scripts/ops/pre-worker-loss.ts` accepts only these privacy-minimised fields
+and enforces the same fail-closed boundary. It does not call the provider or retain event data, and
+it is deliberately outside every Worker bundle. A provider read has not been performed for this
+release, so no real-traffic count or rate is recorded here.
+
 ## Bounded capture for fixture derivation
 
 The separately reviewed, root-only [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md)
@@ -100,3 +161,9 @@ outbound messages into the analysis channel.
 - [Microsoft: Manage journaling in Exchange Online](https://learn.microsoft.com/en-us/exchange/security-and-compliance/journaling/manage-journaling)
 - [Google Workspace: Deliver email to multiple inboxes with dual delivery](https://knowledge.workspace.google.com/admin/gmail/advanced/deliver-email-to-multiple-inboxes-with-dual-delivery)
 - [RFC 8601: Message Header Field for Indicating Message Authentication Status](https://www.rfc-editor.org/rfc/rfc8601)
+
+## Provider-denominator sources checked 2026-08-28
+
+- [Cloudflare Email Service: Metrics and analytics](https://developers.cloudflare.com/email-service/observability/metrics-analytics/)
+- [Cloudflare Email Service: Email logs](https://developers.cloudflare.com/email-service/observability/logs/)
+- [Cloudflare Email Service: Email lifecycle](https://developers.cloudflare.com/email-service/concepts/email-lifecycle/)

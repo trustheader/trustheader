@@ -252,6 +252,63 @@ describe("D1 inbound alert observation provider", () => {
 });
 
 describe("inbound alert local harness", () => {
+  it("keeps absent observations non-firing and out-of-scope work skipped", async () => {
+    const provider = fixedProvider({});
+    const noObservationResults = await Promise.all(
+      createInboundAlertEvaluators(provider).map((evaluator) =>
+        evaluator.evaluate(context(evaluator.ruleType)),
+      ),
+    );
+
+    expect(noObservationResults).toEqual([null, null, null, null]);
+
+    const rules = INBOUND_ALERT_RULE_DEFAULTS.map((definition, index) => {
+      const domainScoped = definition.ruleType === "inbound-spoof-observed";
+      const config: AlertRuleConfigV1 = {
+        ...definition.config,
+        scope: domainScoped ? [DOMAIN] : "all",
+        channelIds: ["local-channel"],
+        evaluationIntervalSeconds: 0,
+      };
+      return {
+        ruleId: index + 1,
+        ruleType: definition.ruleType,
+        subjectDomain: domainScoped ? DOMAIN : null,
+        enabled: true,
+        severity: config.parameters.severity === "critical" ? "critical" : "warn",
+        config,
+      } satisfies AlertRuleRecord;
+    });
+    const markEvaluated = vi.fn(async () => undefined);
+    const dispatch = vi.fn(async () => ({ state: "delivered" as const, delivered: 1 }));
+    const engine = new AlertEvaluationEngine({
+      store: {
+        listRules: async () => rules,
+        lastEvaluatedAt: async () => null,
+        markEvaluated,
+      },
+      dispatcher: { dispatch },
+      evaluators: createInboundAlertEvaluators(provider),
+      now: () => NOW,
+    });
+
+    const result = await engine.evaluate({
+      tenantId: "tenant-a",
+      policyDomains: [null],
+      deadlineAt: NOW.getTime() + 60_000,
+    });
+
+    expect(result).toMatchObject({
+      evaluated: 3,
+      skipped: 1,
+      suppressed: 0,
+      dispatched: 0,
+      errors: [],
+    });
+    expect(markEvaluated).toHaveBeenCalledTimes(3);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it("proves signal to event to dedupe decision to channel delivery", async () => {
     const provider = fixedProvider({
       signals: {

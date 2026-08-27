@@ -63,6 +63,20 @@ export interface NoReportEmail extends IncidentEmailBase {
   readonly quietSince: string | null;
 }
 
+export interface ScheduledExportDownload {
+  readonly label: string;
+  readonly filename: string;
+  readonly href: string;
+}
+
+export interface ScheduledExportEmail extends IncidentEmailBase {
+  readonly kind: "scheduled-export";
+  readonly periodStart: string | null;
+  readonly periodEnd: string | null;
+  /** Null means the notification did not contain a trustworthy artifact list. */
+  readonly downloads: readonly ScheduledExportDownload[] | null;
+}
+
 export type DigestDomainState =
   | "healthy"
   | "action-needed"
@@ -106,6 +120,7 @@ export type AlertEmailInput =
   | FailureSpikeEmail
   | TlsDeliveryEmail
   | NoReportEmail
+  | ScheduledExportEmail
   | GenericAlertEmail
   | DailyDigestEmail;
 
@@ -213,6 +228,8 @@ function emailBody(input: AlertEmailInput): EmailBody {
       return tlsDeliveryBody(input);
     case "no-report":
       return noReportBody(input);
+    case "scheduled-export":
+      return scheduledExportBody(input);
     case "generic-alert":
       return genericAlertBody(input);
     case "daily-digest":
@@ -294,6 +311,14 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
       ...domainLinks(event, links),
     };
   }
+  if (event.eventType === "scheduled-export") {
+    return {
+      kind: "scheduled-export",
+      policyDomain: event.policyDomain ?? "All monitored domains",
+      ...scheduledExportDetail(event.detail),
+      ...links,
+    };
+  }
   return {
     kind: "generic-alert",
     severity: event.severity,
@@ -345,11 +370,15 @@ function complianceBody(input: ComplianceRegressionEmail): EmailBody {
     tone: "critical",
     heading: `Aligned authentication declined for ${input.policyDomain}`,
     introduction: `TrustHeader detected a decline in aligned authentication for ${input.policyDomain}.`,
-    evidenceHtml: statRow([
-      ["Previous", previous],
-      ["Current", current],
-      ["Sources responsible", String(sourceCount)],
-    ]),
+    evidenceHtml:
+      statRow([
+        ["Previous", previous],
+        ["Current", current],
+        ["Sources responsible", String(sourceCount)],
+      ]) +
+      (input.responsibleSources.length === 0
+        ? ""
+        : detailList(input.responsibleSources.map((source) => ["Source responsible", source]))),
     evidenceText: [
       `Previous aligned pass rate: ${previous}`,
       `Current aligned pass rate: ${current}`,
@@ -521,6 +550,44 @@ function noReportBody(input: NoReportEmail): EmailBody {
   });
 }
 
+function scheduledExportBody(input: ScheduledExportEmail): EmailBody {
+  const periodStart = valueOrUnavailable(input.periodStart);
+  const periodEnd = valueOrUnavailable(input.periodEnd);
+  const period = `[${periodStart}, ${periodEnd})`;
+  const downloads = input.downloads;
+  const downloadText =
+    downloads === null
+      ? ["Downloads:", "- Unavailable"]
+      : downloads.length === 0
+        ? ["Downloads:", "- No artifacts were generated."]
+        : [
+            "Downloads:",
+            ...downloads.map(
+              (download) =>
+                `- ${download.label} (${download.filename}): ${textHref(download.href)}`,
+            ),
+          ];
+  return incidentBody(input, {
+    subject: "Your TrustHeader scheduled export is ready",
+    preheader: "A scheduled export is ready to download from TrustHeader.",
+    category: "Scheduled export",
+    tone: "info",
+    heading: `Scheduled export ready for ${input.policyDomain}`,
+    introduction:
+      "TrustHeader generated the scheduled export for the period below. The links are available only to an authenticated operator.",
+    evidenceHtml: `${detailList([
+      ["Scope", input.policyDomain],
+      ["Period", period],
+    ])}${scheduledDownloadList(downloads)}`,
+    evidenceText: [`Scope: ${input.policyDomain}`, `Period: ${period}`, ...downloadText],
+    reassurance:
+      "This notification contains links to generated artifacts; it does not reproduce report contents.",
+    actionLabel: "Open scheduled exports",
+    subscriptionReason:
+      "You're receiving this because this channel is configured for scheduled export delivery.",
+  });
+}
+
 function digestBody(input: DailyDigestEmail): EmailBody {
   const period = `${formatTimestamp(input.periodStart)} to ${formatTimestamp(input.periodEnd)}`;
   const domainRows =
@@ -556,14 +623,15 @@ function digestBody(input: DailyDigestEmail): EmailBody {
       ...(input.domains.length === 0
         ? ["- No monitored domains in the channel snapshot."]
         : input.domains.map(
-            (domain) => `- ${domain.policyDomain}: ${domain.summary} (${domain.surfaceHref})`,
+            (domain) =>
+              `- ${domain.policyDomain}: ${domain.summary} (${textHref(domain.surfaceHref)})`,
           )),
       "Open findings:",
       ...(input.findings.length === 0
         ? ["- None included."]
         : input.findings.map(
             (finding) =>
-              `- ${finding.title}${finding.detail === null ? "" : ` — ${finding.detail}`} (${finding.surfaceHref})`,
+              `- ${finding.title}${finding.detail === null ? "" : ` — ${finding.detail}`} (${textHref(finding.surfaceHref)})`,
           )),
     ],
     reassurance:
@@ -614,10 +682,10 @@ function textDocument(body: EmailBody): string {
     "",
     body.reassurance,
     "",
-    `${body.actionLabel}: ${body.actionHref}`,
+    `${body.actionLabel}: ${textHref(body.actionHref)}`,
     "",
     body.subscriptionReason,
-    `Manage alert settings: ${body.settingsHref}`,
+    `Manage alert settings: ${textHref(body.settingsHref)}`,
   ].join("\n");
 }
 
@@ -635,6 +703,21 @@ function detailList(values: readonly (readonly [string, string])[]): string {
     .map(
       ([label, value], index) =>
         `<tr><td style="padding:14px 16px;${index + 1 === values.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><strong>${escape(label)}:</strong><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escape(value)}</span></td></tr>`,
+    )
+    .join("")}</table>`;
+}
+
+function scheduledDownloadList(downloads: readonly ScheduledExportDownload[] | null): string {
+  if (downloads === null) {
+    return `${sectionLabel("Downloads")}${detailList([["Downloads", "Unavailable"]])}`;
+  }
+  if (downloads.length === 0) {
+    return `${sectionLabel("Downloads")}${detailList([["Downloads", "No artifacts were generated."]])}`;
+  }
+  return `${sectionLabel("Downloads")}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${downloads
+    .map(
+      (download, index) =>
+        `<tr><td style="padding:14px 16px;${index + 1 === downloads.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(download.href)}" target="_blank" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escape(download.label)}</a><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escape(download.filename)}</span></td></tr>`,
     )
     .join("")}</table>`;
 }
@@ -679,6 +762,64 @@ function parsedDetail(value: string | null): Readonly<Record<string, unknown>> {
   } catch {
     return {};
   }
+}
+
+function scheduledExportDetail(
+  value: string | null,
+): Pick<ScheduledExportEmail, "periodStart" | "periodEnd" | "downloads"> {
+  if (value === null || value.length > 16_384) {
+    return { periodStart: null, periodEnd: null, downloads: null };
+  }
+  const match = /^Scheduled export for ([\s\S]+?) through ([\s\S]+?)\. ([\s\S]+)$/u.exec(value);
+  if (match === null) {
+    return { periodStart: null, periodEnd: null, downloads: null };
+  }
+  const periodStart = validTimestamp(match[1]);
+  const periodEnd = validTimestamp(match[2]);
+  if (periodStart === null || periodEnd === null) {
+    return { periodStart, periodEnd, downloads: null };
+  }
+  const downloadDescription = match[3];
+  if (downloadDescription === undefined) {
+    return { periodStart, periodEnd, downloads: null };
+  }
+  if (downloadDescription === "No artifacts were generated.") {
+    return { periodStart, periodEnd, downloads: [] };
+  }
+  if (!downloadDescription.startsWith("Downloads: ")) {
+    return { periodStart, periodEnd, downloads: null };
+  }
+  const entries = downloadDescription.slice("Downloads: ".length).split(", ");
+  if (entries.length === 0 || entries.some((entry) => entry.trim() === "")) {
+    return { periodStart, periodEnd, downloads: null };
+  }
+  const downloads = entries.map(parseScheduledDownload);
+  const validDownloads = downloads.filter(
+    (download): download is ScheduledExportDownload => download !== null,
+  );
+  return validDownloads.length !== downloads.length
+    ? { periodStart, periodEnd, downloads: null }
+    : { periodStart, periodEnd, downloads: validDownloads };
+}
+
+function parseScheduledDownload(value: string): ScheduledExportDownload | null {
+  const hrefSeparator = value.lastIndexOf(": ");
+  if (hrefSeparator < 1) return null;
+  const href = safeHref(value.slice(hrefSeparator + 2));
+  if (href === null) return null;
+  const labelAndFilename = value.slice(0, hrefSeparator);
+  const filenameSeparator = labelAndFilename.lastIndexOf(": ");
+  if (filenameSeparator < 1) return null;
+  const label = labelAndFilename.slice(0, filenameSeparator).trim();
+  const filename = labelAndFilename.slice(filenameSeparator + 2).trim();
+  if (label === "" || filename === "") return null;
+  return { label, filename, href };
+}
+
+function validTimestamp(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
 }
 
 function numberField(detail: Readonly<Record<string, unknown>>, key: string): number | null {
@@ -815,12 +956,12 @@ function resolveRelativeHref(base: string, candidate: string): string {
   const value = candidate.trim();
   if (value === "") return base;
   try {
-    const relativeBase = base.startsWith("/") ? "https://invalid.local" : base;
+    const relativeBase = base.startsWith("/") ? "https://trustheader.invalid" : base;
     const parsed = new URL(value, relativeBase);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return base;
     }
-    if (base.startsWith("/") && parsed.origin === "https://invalid.local") {
+    if (base.startsWith("/") && parsed.origin === "https://trustheader.invalid") {
       return `${parsed.pathname}${parsed.search}${parsed.hash}`;
     }
     return parsed.toString();
@@ -839,5 +980,39 @@ function escape(value: string): string {
 }
 
 function attribute(value: string): string {
-  return escape(value);
+  return escape(safeHref(value) ?? "#");
+}
+
+function textHref(value: string): string {
+  return safeHref(value) ?? "Unavailable";
+}
+
+function safeHref(value: string): string | null {
+  const candidate = value.trim();
+  if (candidate === "" || candidate.startsWith("//") || candidate.includes("\\")) {
+    return null;
+  }
+  if (candidate.startsWith("#")) return candidate;
+  if (candidate.startsWith("/")) {
+    try {
+      const parsed = new URL(candidate, "https://trustheader.invalid");
+      if (parsed.origin !== "https://trustheader.invalid") return null;
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.username !== "" ||
+      parsed.password !== ""
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }

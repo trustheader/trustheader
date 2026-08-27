@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 const PRODUCTION_WRANGLER_COMMAND =
-  /\b(?:npx\s+)?wrangler\s+(?:deploy\b|versions\s+(?:upload|deploy)\b|d1\s+migrations\s+apply\b)/u;
+  /\b(?:npx\s+)?wrangler\s+(?:deploy\b|triggers\s+deploy\b|versions\s+(?:upload|deploy)\b|d1\s+migrations\s+apply\b)/u;
 const FLAG_OCCURRENCE = (flag) => new RegExp(`(?:^|\\s)${flag}(?=\\s|=|$)`, "gu");
 const FLAG_VALUE = (flag) => new RegExp(`(?:^|\\s)${flag}\\s+(?:"([^"]*)"|'([^']*)'|(\\S+))`, "gu");
 const SAFE_CWD_VALUES = new Set(["/tmp", "$RUNNER_TEMP", "${RUNNER_TEMP}"]);
@@ -11,8 +11,14 @@ const SAFE_CONFIG_VARIABLES = new Set([
   "${repo_root}/wrangler.jsonc",
   "$RUNNER_TEMP/wrangler.resolved.json",
   "${RUNNER_TEMP}/wrangler.resolved.json",
+  "$RUNNER_TEMP/wrangler.triggers.json",
+  "${RUNNER_TEMP}/wrangler.triggers.json",
 ]);
-const SAFE_CONFIG_BASENAMES = new Set(["wrangler.jsonc", "wrangler.resolved.json"]);
+const SAFE_CONFIG_BASENAMES = new Set([
+  "wrangler.jsonc",
+  "wrangler.resolved.json",
+  "wrangler.triggers.json",
+]);
 
 function flagValues(command, flag) {
   const occurrences = [...command.matchAll(FLAG_OCCURRENCE(flag))];

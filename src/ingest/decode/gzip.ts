@@ -2,7 +2,7 @@ import { Gunzip, gunzipSync } from "fflate";
 
 import { concatBytes, toUint8Array } from "./bytes";
 import { asDecodeError, DecodeError } from "./errors";
-import { normalizeDecodeLimits, type DecodeLimits } from "./limits";
+import { type DecodeLimits, normalizeDecodeLimits } from "./limits";
 
 export async function decompressGzip(
   source: Uint8Array,
@@ -16,7 +16,8 @@ export async function decompressGzip(
  * Inflate a GZIP body incrementally. The native DecompressionStream is the
  * primary path; a retry with trailing line breaks removed handles the known
  * sender quirk. fflate remains the bounded compatibility path for runtimes
- * that are unavailable or stricter about other trailing bytes.
+ * that are unavailable or stricter about other trailing bytes, accepting a
+ * verified first member when a sender appends an opaque trailer.
  */
 export async function decompressGzipStream(
   stream: ReadableStream<Uint8Array>,
@@ -127,7 +128,15 @@ function decompressWithFflate(compressed: Uint8Array, maxDecompressedBytes: numb
   try {
     decoder.push(compressed, true);
   } catch (error: unknown) {
-    throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
+    // Gunzip treats any bytes after the first member as the start of another
+    // member and reports arbitrary reporter trailers as a second-member
+    // error. Re-validate a complete first member prefix before tolerating
+    // that specific trailing-byte case; this keeps checksum and truncation
+    // failures rejected even though the first decode emitted some output.
+    const memberEnd = findVerifiedGzipMemberEnd(compressed, outputChunks, outputSize, decoder);
+    if (memberEnd === null) throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
+
+    return concatBytes(outputChunks);
   }
   try {
     const checked = gunzipSync(compressed, {
@@ -141,6 +150,44 @@ function decompressWithFflate(compressed: Uint8Array, maxDecompressedBytes: numb
   }
 
   return concatBytes(outputChunks);
+}
+
+function findVerifiedGzipMemberEnd(
+  compressed: Uint8Array,
+  outputChunks: readonly Uint8Array[],
+  expectedOutputSize: number,
+  decoder: Gunzip,
+): number | null {
+  const state = decoder as unknown as { p?: Uint8Array };
+  const bufferedStart = compressed.byteLength - (state.p?.byteLength ?? 0);
+  const output = concatBytes(outputChunks);
+  const expectedSize = expectedOutputSize >>> 0;
+  const expectedCrc = crc32(output);
+  for (const footerOffset of [bufferedStart - 1, bufferedStart, bufferedStart + 1]) {
+    if (footerOffset < 10 || footerOffset + 8 > compressed.byteLength) continue;
+    if (readUint32Little(compressed, footerOffset + 4) !== expectedSize) continue;
+    if (readUint32Little(compressed, footerOffset) === expectedCrc) return footerOffset + 8;
+  }
+  return null;
+}
+
+function readUint32Little(bytes: Uint8Array, offset: number): number {
+  return (
+    ((bytes[offset] ?? 0) |
+      ((bytes[offset + 1] ?? 0) << 8) |
+      ((bytes[offset + 2] ?? 0) << 16) |
+      ((bytes[offset + 3] ?? 0) << 24)) >>>
+    0
+  );
+}
+
+function crc32(bytes: Uint8Array): number {
+  let value = 0xffffffff;
+  for (const byte of bytes) {
+    value ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+  }
+  return (value ^ 0xffffffff) >>> 0;
 }
 
 function trimTrailingLineBreaks(bytes: Uint8Array): Uint8Array {

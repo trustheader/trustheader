@@ -1,0 +1,486 @@
+#!/usr/bin/env node
+/* global console */
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
+
+const BASELINE_RELATIVE_PATH = "scripts/policy/public-identifiers-baseline.json";
+const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+const FICTIONAL_DOMAINS = new Set(["example.com", "example.net", "example.org", "localhost"]);
+const FICTIONAL_SUFFIXES = [".example", ".invalid", ".test", ".localhost"];
+const FILE_EXTENSIONS = new Set([
+  "avif",
+  "bmp",
+  "css",
+  "csv",
+  "d.ts",
+  "gif",
+  "html",
+  "ico",
+  "jpeg",
+  "jpg",
+  "js",
+  "json",
+  "jsx",
+  "map",
+  "md",
+  "mjs",
+  "mts",
+  "pdf",
+  "png",
+  "sql",
+  "svg",
+  "toml",
+  "ts",
+  "tsx",
+  "txt",
+  "xml",
+  "yaml",
+  "yml",
+]);
+const DOMAIN_PATTERN =
+  /(?<![a-z0-9_-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![a-z0-9_-])/giu;
+const EMAIL_PATTERN =
+  /(?<![a-z0-9._%+-])[a-z0-9._%+-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![a-z0-9_-])/giu;
+const OPAQUE_ID_PATTERN =
+  /["']?(?<key>account(?:[_ -]?id)?|zone(?:[_ -]?id)?|tenant(?:[_ -]?id)?|worker(?:[_ -]?(?:version|id))?|custom(?:[_ -]?hostname)?(?:[_ -]?id)?)["']?\s*[:=]\s*["']?(?<value>[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\b/giu;
+const RUNNER_PATTERN =
+  /\b(?:fv-az\d+-\d+|ip-(?:10|172|192)-[a-z0-9-]+|(?:self-hosted|github)-runner-[a-z0-9-]+)\b/giu;
+const UUID_PATTERN = /\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b/giu;
+
+function runGit(root, args, input) {
+  return execFileSync("git", args, {
+    cwd: root,
+    encoding: null,
+    input,
+    maxBuffer: 128 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+}
+
+function normalizeDomain(value) {
+  return value.toLowerCase().replace(/\.+$/u, "");
+}
+
+function hasBinaryControlBytes(value) {
+  for (const character of value) {
+    const codePoint = character.codePointAt(0);
+    if (
+      codePoint !== undefined &&
+      ((codePoint >= 0 && codePoint <= 8) ||
+        (codePoint >= 11 && codePoint <= 12) ||
+        (codePoint >= 14 && codePoint <= 31))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFictionalDomain(value) {
+  const domain = normalizeDomain(value);
+  if (FICTIONAL_DOMAINS.has(domain)) return true;
+  return FICTIONAL_SUFFIXES.some((suffix) => domain.endsWith(suffix));
+}
+
+function isFileExtension(value) {
+  const parts = value.toLowerCase().split(".");
+  const extension = parts.slice(-2).join(".");
+  return FILE_EXTENSIONS.has(extension) || FILE_EXTENSIONS.has(parts.at(-1));
+}
+
+function hasSensitiveDomainContext(text, start) {
+  const lineStart = text.lastIndexOf("\n", start) + 1;
+  const prefix = text.slice(Math.max(lineStart, start - 220), start);
+  const name =
+    "(?:domain|hostname|host|origin|recipient|address|endpoint|target|url|uri|report|mail|tenant|zone|account|worker)";
+  const keyValue = new RegExp(
+    `${name}[\\w -]{0,32}["']?\\s*[:=]\\s*["']?(?:https?:\\/\\/)?[^"'\\s]{0,40}$`,
+    "iu",
+  );
+  const xmlValue = new RegExp(`<${name}[^>]*>\\s*(?:https?:\\/\\/)?[^<\\s]{0,40}$`, "iu");
+  return keyValue.test(prefix) || xmlValue.test(prefix);
+}
+
+export function identifierFingerprint(identifierClass, normalizedValue) {
+  return createHash("sha256").update(`${identifierClass}\u0000${normalizedValue}`).digest("hex");
+}
+
+function decodedText(buffer) {
+  if (buffer.byteLength > MAX_TEXT_BYTES) return [];
+  let raw;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    return [];
+  }
+  if (hasBinaryControlBytes(raw)) return [];
+
+  const result = [raw];
+  try {
+    const parsed = JSON.parse(raw);
+    const strings = [];
+    const visit = (value) => {
+      if (typeof value === "string") strings.push(value);
+      else if (Array.isArray(value)) value.forEach(visit);
+      else if (value !== null && typeof value === "object") Object.values(value).forEach(visit);
+    };
+    visit(parsed);
+    result.push(strings.join("\n"));
+  } catch {
+    // Ordinary text still receives the raw-text scan. JSON decoding is additive.
+  }
+  return result;
+}
+
+function historyBlobs(root, objects) {
+  if (objects.length === 0) return [];
+  const descriptions = runGit(
+    root,
+    ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+    `${objects.join("\n")}\n`,
+  )
+    .toString("utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+  const blobObjects = descriptions
+    .map((line) => line.split(" "))
+    .filter(([, type]) => type === "blob")
+    .map(([object]) => object);
+  if (blobObjects.length === 0) return [];
+
+  const output = runGit(root, ["cat-file", "--batch"], `${blobObjects.join("\n")}\n`);
+  const result = [];
+  let offset = 0;
+  while (offset < output.length) {
+    const lineEnd = output.indexOf(0x0a, offset);
+    if (lineEnd === -1) throw new Error("git cat-file batch output ended before its header");
+    const [object, type, sizeText] = output.subarray(offset, lineEnd).toString("utf8").split(" ");
+    const size = Number(sizeText);
+    if (type !== "blob" || !Number.isSafeInteger(size) || size < 0) {
+      throw new Error("git cat-file batch returned an invalid blob header");
+    }
+    const contentStart = lineEnd + 1;
+    const contentEnd = contentStart + size;
+    if (contentEnd >= output.length || output[contentEnd] !== 0x0a) {
+      throw new Error("git cat-file batch output ended before a blob completed");
+    }
+    result.push({ object, content: output.subarray(contentStart, contentEnd) });
+    offset = contentEnd + 1;
+  }
+  return result;
+}
+
+function opaqueIdentifierClass(key, value) {
+  const normalizedKey = key.toLowerCase().replace(/[ _-]/gu, "");
+  if (normalizedKey.startsWith("account")) return "account-id";
+  if (normalizedKey.startsWith("zone")) return "zone-id";
+  if (normalizedKey.startsWith("tenant")) return "tenant-id";
+  if (normalizedKey.includes("version") || value.includes("-")) return "worker-version-id";
+  if (normalizedKey.startsWith("custom")) return "custom-hostname-id";
+  return "worker-id";
+}
+
+function addFinding(findings, identifierClass, value) {
+  const normalizedValue = value.toLowerCase();
+  const fingerprint = identifierFingerprint(identifierClass, normalizedValue);
+  findings.set(`${identifierClass}:${fingerprint}`, { identifierClass, fingerprint });
+}
+
+/**
+ * Finds sensitive identifier shapes without returning their values. JSON fields are scanned after
+ * decoding so escaped values cannot bypass the policy.
+ */
+function scanTextValues(texts, { includeFictional = false } = {}) {
+  const findings = new Map();
+  for (const text of texts) {
+    const emailSpans = [];
+    for (const match of text.matchAll(EMAIL_PATTERN)) {
+      const value = match[0].toLowerCase();
+      const domain = value.slice(value.lastIndexOf("@") + 1);
+      if (!includeFictional && isFictionalDomain(domain)) continue;
+      emailSpans.push([match.index, (match.index ?? 0) + value.length]);
+      addFinding(findings, "report-address", value);
+    }
+
+    for (const match of text.matchAll(DOMAIN_PATTERN)) {
+      const start = match.index ?? 0;
+      if (emailSpans.some(([from, to]) => start >= from && start < to)) continue;
+      const domain = normalizeDomain(match[0]);
+      if (
+        (!includeFictional && isFictionalDomain(domain)) ||
+        isFileExtension(domain) ||
+        !hasSensitiveDomainContext(text, start)
+      ) {
+        continue;
+      }
+      addFinding(findings, "domain-or-hostname", domain);
+    }
+
+    for (const match of text.matchAll(OPAQUE_ID_PATTERN)) {
+      const key = match.groups?.key;
+      const value = match.groups?.value;
+      if (key !== undefined && value !== undefined) {
+        addFinding(findings, opaqueIdentifierClass(key, value), value.toLowerCase());
+      }
+    }
+
+    for (const match of text.matchAll(UUID_PATTERN)) {
+      const start = match.index ?? 0;
+      const lineStart = text.lastIndexOf("\n", start) + 1;
+      const prefix = text.slice(Math.max(lineStart, start - 160), start);
+      if (/\b(?:worker|version|script|deployment)[\w -]{0,80}$/iu.test(prefix)) {
+        addFinding(findings, "worker-version-id", match[0].toLowerCase());
+      }
+    }
+
+    for (const match of text.matchAll(RUNNER_PATTERN)) {
+      addFinding(findings, "runner-hostname", match[0].toLowerCase());
+    }
+  }
+  return [...findings.values()];
+}
+
+export function scanDecodedContent(buffer, options) {
+  return scanTextValues(decodedText(buffer), options);
+}
+
+async function exists(candidate) {
+  try {
+    await stat(candidate);
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+async function filesBelow(root, directory) {
+  const absolute = path.join(root, directory);
+  if (!(await exists(absolute))) return [];
+  const result = [];
+  for (const entry of await readdir(absolute, { withFileTypes: true })) {
+    const relative = path.posix.join(directory, entry.name);
+    if (entry.isDirectory()) result.push(...(await filesBelow(root, relative)));
+    else if (entry.isFile()) result.push(relative);
+  }
+  return result;
+}
+
+async function currentPaths(root) {
+  const trackedAndUntracked = runGit(root, ["ls-files", "-co", "--exclude-standard", "-z"])
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean);
+  // codex/ is intentionally ignored but the task explicitly covers its textual run artefacts.
+  const codex = (await filesBelow(root, "codex")).filter(
+    (candidate) => !candidate.endsWith(".env"),
+  );
+  return [...new Set([...trackedAndUntracked, ...codex])].sort();
+}
+
+function loadBaseline(buffer) {
+  const baseline = JSON.parse(buffer.toString("utf8"));
+  if (baseline.schemaVersion !== 1) throw new Error("identifier baseline schemaVersion must be 1");
+  for (const section of ["history", "commits", "current"]) {
+    if (!Array.isArray(baseline[section])) {
+      throw new Error(`identifier baseline ${section} must be an array`);
+    }
+  }
+  return baseline;
+}
+
+function baselineKey(record) {
+  return `${record.identifierClass}:${record.fingerprint}`;
+}
+
+function baselineSet(records, sourceKey) {
+  return new Set(records.map((record) => `${record[sourceKey]}:${baselineKey(record)}`));
+}
+
+function proposedRecord(scope, source, finding) {
+  return { ...finding, [scope]: source };
+}
+
+function headEntries(root) {
+  const output = runGit(root, ["ls-tree", "-r", "-z", "HEAD"]);
+  return output
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean)
+    .map((record) => {
+      const separator = record.indexOf("\t");
+      const [mode, type, object] = record.slice(0, separator).split(" ");
+      return { mode, type, object, path: record.slice(separator + 1) };
+    })
+    .filter((entry) => entry.type === "blob");
+}
+
+export async function scanRepository(root, options = {}) {
+  const absoluteRoot = path.resolve(root);
+  const baselinePath = path.join(absoluteRoot, options.baselinePath ?? BASELINE_RELATIVE_PATH);
+  const baseline = options.baseline ?? loadBaseline(await readFile(baselinePath));
+  const allowedHistory = baselineSet(baseline.history, "object");
+  const allowedCommits = baselineSet(baseline.commits, "commit");
+  const allowedCurrent = baselineSet(baseline.current, "path");
+  const findings = [];
+  const proposed = { history: [], commits: [], current: [] };
+  const coverage = {
+    historyBlobs: 0,
+    historyTextBlobs: 0,
+    commitMessages: 0,
+    headPaths: 0,
+    currentPaths: 0,
+    currentTextPaths: 0,
+  };
+
+  const objectLines = runGit(absoluteRoot, ["rev-list", "--objects", "--all"])
+    .toString("utf8")
+    .split("\n")
+    .filter(Boolean);
+  const historyPaths = new Map();
+  for (const line of objectLines) {
+    const separator = line.indexOf(" ");
+    if (separator !== -1) historyPaths.set(line.slice(0, separator), line.slice(separator + 1));
+  }
+  const objects = [...new Set(objectLines.map((line) => line.split(" ", 1)[0]))];
+  const blobs = historyBlobs(absoluteRoot, objects);
+  const blobContents = new Map(blobs.map(({ object, content }) => [object, content]));
+  for (const { object, content } of blobs) {
+    coverage.historyBlobs += 1;
+    const texts = decodedText(content);
+    const detected = scanTextValues(texts, options);
+    if (texts.length > 0) coverage.historyTextBlobs += 1;
+    for (const finding of detected) {
+      proposed.history.push(proposedRecord("object", object, finding));
+      if (!allowedHistory.has(`${object}:${baselineKey(finding)}`)) {
+        findings.push({
+          scope: "history",
+          path: historyPaths.get(object) ?? `git-object:${object.slice(0, 12)}`,
+          ...finding,
+        });
+      }
+    }
+  }
+
+  const commits = runGit(absoluteRoot, ["rev-list", "--all"])
+    .toString("utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+  for (const commit of commits) {
+    coverage.commitMessages += 1;
+    const message = runGit(absoluteRoot, ["show", "-s", "--format=%B", commit]);
+    for (const finding of scanDecodedContent(message, options)) {
+      proposed.commits.push(proposedRecord("commit", commit, finding));
+      if (!allowedCommits.has(`${commit}:${baselineKey(finding)}`)) {
+        findings.push({ scope: "commit", path: `git-commit:${commit.slice(0, 12)}`, ...finding });
+      }
+    }
+  }
+
+  // Current allowlist records are intentionally derived from HEAD, never a dirty overlay. A
+  // concurrent edit therefore cannot silently become an accepted value while the baseline is made.
+  for (const entry of headEntries(absoluteRoot)) {
+    coverage.headPaths += 1;
+    const content = blobContents.get(entry.object);
+    if (content === undefined)
+      throw new Error(`HEAD blob ${entry.object} was absent from history scan`);
+    for (const finding of scanTextValues(decodedText(content), options)) {
+      proposed.current.push(proposedRecord("path", entry.path, finding));
+    }
+  }
+
+  for (const relativePath of await currentPaths(absoluteRoot)) {
+    coverage.currentPaths += 1;
+    const content = await readFile(path.join(absoluteRoot, relativePath));
+    const texts = decodedText(content);
+    const detected = scanTextValues(texts, options);
+    if (texts.length > 0) coverage.currentTextPaths += 1;
+    for (const finding of detected) {
+      proposed.current.push(proposedRecord("path", relativePath, finding));
+      if (!allowedCurrent.has(`${relativePath}:${baselineKey(finding)}`)) {
+        findings.push({ scope: "current", path: relativePath, ...finding });
+      }
+    }
+  }
+
+  return { coverage, findings, proposed };
+}
+
+function deduplicate(records, sourceKey) {
+  const seen = new Set();
+  return records
+    .filter((record) => {
+      const key = `${record[sourceKey]}:${baselineKey(record)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+}
+
+export function createBaseline(proposed) {
+  return {
+    schemaVersion: 1,
+    history: deduplicate(proposed.history, "object"),
+    commits: deduplicate(proposed.commits, "commit"),
+    current: deduplicate(proposed.current, "path"),
+  };
+}
+
+function parseArguments(args) {
+  const result = {
+    root: process.cwd(),
+    baselinePath: undefined,
+    writeBaseline: undefined,
+    json: false,
+  };
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--root") result.root = args[++index];
+    else if (args[index] === "--baseline") result.baselinePath = args[++index];
+    else if (args[index] === "--write-baseline") result.writeBaseline = args[++index];
+    else if (args[index] === "--json") result.json = true;
+    else throw new Error(`unknown argument: ${args[index]}`);
+  }
+  return result;
+}
+
+async function main() {
+  const options = parseArguments(process.argv.slice(2));
+  const provisional = { schemaVersion: 1, history: [], commits: [], current: [] };
+  const baselinePath = options.writeBaseline ?? BASELINE_RELATIVE_PATH;
+  const result = await scanRepository(
+    options.root,
+    options.writeBaseline === undefined
+      ? { baselinePath: options.baselinePath }
+      : { baseline: provisional },
+  );
+  if (options.writeBaseline !== undefined) {
+    const destination = path.resolve(options.root, options.writeBaseline);
+    await writeFile(destination, `${JSON.stringify(createBaseline(result.proposed), null, 2)}\n`);
+    console.log(`Identifier baseline written: ${baselinePath} (values are fingerprinted).`);
+    return;
+  }
+  if (options.json) {
+    console.log(JSON.stringify({ coverage: result.coverage, findings: result.findings }, null, 2));
+  } else if (result.findings.length === 0) {
+    console.log(`Public identifier check passed: ${JSON.stringify(result.coverage)}.`);
+  } else {
+    console.error("Public identifier check failed (matched values are intentionally withheld):");
+    const reported = new Set();
+    for (const finding of result.findings) {
+      const key = `${finding.scope}:${finding.path}:${finding.identifierClass}`;
+      if (reported.has(key)) continue;
+      reported.add(key);
+      console.error(`- [${finding.scope}] ${finding.path}: ${finding.identifierClass}`);
+    }
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.main) await main();

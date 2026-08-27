@@ -45,6 +45,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "mta_sts_policy",
   "probe_address",
   "probe_result",
+  "registration_refresh_outcome",
   "registration_state",
   "relay_credential",
   "relay_send",
@@ -130,7 +131,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(82);
+      ).toBe(83);
     } finally {
       closeAndProveTeardown(database);
     }

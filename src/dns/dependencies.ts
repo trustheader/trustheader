@@ -1,8 +1,8 @@
-import { assessExternalDestinations } from "../assessment/checks/dmarc/external-destinations";
 import { walkDmarcTree } from "../assessment/checks/dmarc/discovery";
 import { lookupTxt } from "../assessment/checks/dmarc/dns";
+import { assessExternalDestinations } from "../assessment/checks/dmarc/external-destinations";
+import { type ParsedSpfRecord, parseSpfRecord } from "../assessment/checks/spf/parser";
 import { decodeTxtPresentation } from "../assessment/checks/txt";
-import { parseSpfRecord, type ParsedSpfRecord } from "../assessment/checks/spf/parser";
 import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import { defaultFetch } from "../shared/fetcher";
 import type { Resolver } from "../shared/resolver";
@@ -141,7 +141,10 @@ export function createD1DependencyStateStore(database: TenantDatabase): Dependen
       const states = await this.list(tenantId, policyDomain);
       return Object.freeze(
         states.filter(
-          (state) => state.status !== "healthy" && state.previousStatus !== state.status,
+          (state) =>
+            state.status !== "healthy" &&
+            state.previousStatus !== null &&
+            state.previousStatus !== state.status,
         ),
       );
     },

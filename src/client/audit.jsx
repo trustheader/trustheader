@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button } from "./design-system.jsx";
+import { Button, EmptyState, ErrorState, LoadingState } from "./design-system.jsx";
 
 const DEFAULT_FILTERS = Object.freeze({
   actor: "",
@@ -28,6 +28,7 @@ export async function loadAuditEvents(filters = DEFAULT_FILTERS, request = defau
 }
 
 export default function AuditPage({ request = defaultFetch }) {
+  const [reloadToken, setReloadToken] = useState(0);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [state, setState] = useState({ events: [], error: "", loading: true });
   useEffect(() => {
@@ -50,18 +51,30 @@ export default function AuditPage({ request = defaultFetch }) {
     return () => {
       active = false;
     };
-  }, [filters, request]);
+  }, [filters, request, reloadToken]);
+
+  function retry() {
+    setState((current) => ({ ...current, error: "", loading: true }));
+    setReloadToken((current) => current + 1);
+  }
 
   return (
-    <section aria-label="Audit log">
-      <h1>Audit log</h1>
+    <section aria-labelledby="audit-heading">
+      <h1 id="audit-heading">Audit log</h1>
       <p>
         This append-only view records authenticated API mutations. Retention cleanup is the only
         deletion path and is not available through the application API.
       </p>
       <AuditFilters onApply={(next) => setFilters({ ...DEFAULT_FILTERS, ...next })} />
-      {state.loading ? <p role="status">Loading audit events…</p> : null}
-      {state.error ? <p role="alert">{state.error}</p> : null}
+      {state.loading ? <LoadingState label="Loading audit events" /> : null}
+      {state.error ? (
+        <ErrorState
+          title="Audit events could not load"
+          action={<Button onClick={retry}>Try again</Button>}
+        >
+          {state.error}
+        </ErrorState>
+      ) : null}
       {!state.loading && !state.error ? <AuditLogView events={state.events} /> : null}
     </section>
   );
@@ -103,7 +116,13 @@ function AuditFilters({ onApply }) {
 }
 
 export function AuditLogView({ events }) {
-  if (events.length === 0) return <p>No audit events match these filters.</p>;
+  if (events.length === 0) {
+    return (
+      <EmptyState title="No audit events match these filters">
+        Try changing the filters to see other authenticated mutations.
+      </EmptyState>
+    );
+  }
   return (
     <table>
       <caption>Newest authenticated mutations</caption>

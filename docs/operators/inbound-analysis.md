@@ -127,6 +127,35 @@ and 3 at depth 6. Of the wrapped copies, 10 had no ARC chain and 4 had depth 2. 
 two mechanism shapes among stored copies; they do not measure losses, and contain no domains,
 addresses, subjects, message identifiers, receipt identifiers, header values, or tenant identifiers.
 
+### Controlled provider-side measurement
+
+Cloudflare Email Routing provides a separate, per-event routing feed in the
+`emailRoutingAdaptive` GraphQL dataset. It retains the last 31 days and includes recipient, final
+event, status, matched-rule and authentication fields. That feed can measure a newly controlled
+window for one exact inbound address; it cannot reconstruct a denominator for historic stored
+survivors.
+
+An authorised operator may query a non-overlapping window of at most 31 days with an Analytics Read
+token outside the Worker. Compare the returned recipient with the target address only in memory, then
+discard the event. Do not persist or log the recipient, sender, subject, message ID or session ID.
+Request `datetime`, `to`, `eventType`, `isLastEvent`, `status`, `action`, `ruleMatched`, `spf`, `dkim`
+and `dmarc` from `emailRoutingAdaptive`; the setup guide contains the half-open bounded query shape.
+The GraphQL machine values are lowercase. For exact-target events that are both incoming and final,
+map `status: "delivered"` to handled only with `action: "worker"` and the expected nonblank Worker
+rule identifier. A documented forwarding event also uses `delivered`, so status alone is
+insufficient. Map `status: "rejected"` to pre-Worker rejected only with an empty or null rule match,
+because Cloudflare documents authentication rejection before rule matching and Worker handling after
+it. A matched-rule rejection or any other status/action/rule combination is unclassified and
+invalidates the rate rather than being guessed. Given complete query slices, `D = H + R` and loss is
+`R / D`.
+
+The result is unavailable — never zero — when a query response reaches its requested limit, a window
+has no target final events, or any final target event is unclassified. Split a limit-reaching window
+into smaller non-overlapping slices. The fail-closed operator reducer in
+`scripts/ops/pre-worker-loss.ts` accepts only privacy-minimised booleans and status classes; it does
+not perform provider reads, store provider event data, or ship in a Worker bundle. No provider read
+has yet been made, so this release records no real-traffic denominator or loss rate.
+
 ### Microsoft 365 / Exchange Online
 
 Exchange Online journaling sends a journal report to an external SMTP destination. Microsoft states
@@ -197,3 +226,6 @@ header budgets and quota enforcement can all prevent a copy from becoming assess
 - [RFC 8601: Message Header Field for Indicating Message Authentication Status](https://www.rfc-editor.org/rfc/rfc8601)
 - [RFC 8617: The Authenticated Received Chain (ARC) Protocol](https://www.rfc-editor.org/rfc/rfc8617)
 - [Cloudflare Email Routing limits](https://developers.cloudflare.com/email-routing/limits/)
+- [Cloudflare Email Service: Metrics and analytics (checked 2026-08-28)](https://developers.cloudflare.com/email-service/observability/metrics-analytics/)
+- [Cloudflare Email Service: Email logs (checked 2026-08-28)](https://developers.cloudflare.com/email-service/observability/logs/)
+- [Cloudflare Email Service: Email lifecycle (checked 2026-08-28)](https://developers.cloudflare.com/email-service/concepts/email-lifecycle/)

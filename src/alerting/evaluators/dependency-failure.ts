@@ -1,5 +1,5 @@
-import type { AlertRuleEvaluatorV1 } from "../evaluation";
 import type { DependencyStateStore } from "../../dns/dependencies";
+import type { AlertRuleEvaluatorV1 } from "../evaluation";
 
 export function createDependencyFailureEvaluator(
   states: DependencyStateStore,
@@ -9,6 +9,8 @@ export function createDependencyFailureEvaluator(
     async evaluate(context) {
       if (context.policyDomain === null)
         throw new Error("dependency failure evaluation must be domain-scoped");
+      if (context.rule.subjectDomain !== context.policyDomain)
+        throw new Error("dependency-failure rule subject does not match its evaluation domain");
       const failures = await states.listTransitionFailures(context.tenantId, context.policyDomain);
       if (failures.length === 0) return null;
       const first = failures[0];
