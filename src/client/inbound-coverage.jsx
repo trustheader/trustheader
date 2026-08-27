@@ -1,0 +1,50 @@
+import { Panel } from "./design-system.jsx";
+
+export function InboundCoverageDisclosure() {
+  return (
+    <Panel
+      variant="warning"
+      aria-label="Inbound evidence coverage"
+      data-inbound-coverage="incomplete-policy-biased"
+    >
+      <h2>Coverage is incomplete and policy-biased</h2>
+      <p>
+        This view contains only inbound copies that reached this service. It is not a complete
+        record of inbound mail. A re-sent original can be rejected by the receiving service before
+        this Worker runs when the original sender authentication or sealed-chain evidence does not
+        survive forwarding.
+      </p>
+      <p>
+        The missing subset is biased by authentication policy and evidence survival, not random.
+        Rejected copies have no stored row, so this service cannot calculate a full-flow denominator
+        or loss rate from its evidence.
+      </p>
+    </Panel>
+  );
+}
+
+export function InboundCopyMechanismGuidance() {
+  return (
+    <Panel aria-label="Inbound copy mechanism guidance" data-inbound-copy-mechanisms="explained">
+      <h2>Identify the copy mechanism before enabling it</h2>
+      <p>
+        Provider feature names vary. Check the provider documentation and a controlled copy's
+        message shape for one of these mechanisms:
+      </p>
+      <ul>
+        <li>
+          A new message authenticated by your tenant that carries the original as a
+          <code>message/rfc822</code> attachment.
+        </li>
+        <li>The original message re-sent with its original sender and envelope identity.</li>
+      </ul>
+      <p>
+        The re-sent-original mechanism can lose copies when the original authentication or
+        sealed-chain evidence does not survive forwarding. The receiving service can reject those
+        copies before this Worker runs and can send an undeliverable notice to the operator. A
+        wrapper's new outer message authenticates as the tenant; the attached original remains the
+        evidence being examined.
+      </p>
+    </Panel>
+  );
+}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { InboundCoverageDisclosure } from "./inbound-coverage.jsx";
 import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
@@ -43,6 +44,7 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
         This is headers-derived evidence only. It does not retain message content or prove ownership
         of this domain.
       </p>
+      <InboundCoverageDisclosure />
       {state.status === "loading" ? (
         <LoadingState label="Loading correspondent evidence" count={3} />
       ) : null}

@@ -2,11 +2,49 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { CorrespondentList, inboundCorrespondentsResponse } from "../../src/client/inbound.jsx";
-import { CorrespondentEvidence } from "../../src/client/inbound-correspondent.jsx";
-import { SignalList } from "../../src/client/inbound-signals.jsx";
+import InboundCorrespondentPage, {
+  CorrespondentEvidence,
+} from "../../src/client/inbound-correspondent.jsx";
+import InboundSetupPage from "../../src/client/inbound-setup.jsx";
+import InboundSignalsPage, { SignalList } from "../../src/client/inbound-signals.jsx";
+import InboundPage, {
+  CorrespondentList,
+  inboundCorrespondentsResponse,
+} from "../../src/client/inbound.jsx";
 
 describe("inbound read surfaces", () => {
+  it("discloses incomplete, policy-biased coverage on setup and every rendered evidence surface", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement(InboundSetupPage),
+        createElement(InboundPage),
+        createElement(InboundCorrespondentPage, { domain: "sender.invalid" }),
+        createElement(InboundSignalsPage),
+      ),
+    );
+
+    expect(markup.match(/data-inbound-coverage="incomplete-policy-biased"/g)).toHaveLength(4);
+    expect(markup).toContain("It is not a complete record of inbound mail.");
+    expect(markup).toContain(
+      "The missing subset is biased by authentication policy and evidence survival",
+    );
+    expect(markup).toContain("cannot calculate a full-flow denominator or loss rate");
+  });
+
+  it("teaches copy shapes and the re-send rejection and undeliverable boundary in setup", () => {
+    const markup = renderToStaticMarkup(createElement(InboundSetupPage));
+
+    expect(markup).toContain('data-inbound-copy-mechanisms="explained"');
+    expect(markup).toContain("A new message authenticated by your tenant");
+    expect(markup).toContain(
+      "The original message re-sent with its original sender and envelope identity.",
+    );
+    expect(markup).toContain("rejected by the receiving service before this Worker runs");
+    expect(markup).toContain("undeliverable notice to the operator");
+  });
+
   it("accepts the complete shape-only correspondent response and rejects invalid counters", () => {
     const response = {
       status: "ok",

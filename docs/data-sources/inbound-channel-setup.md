@@ -24,6 +24,30 @@ mark receipt observed; they show that SMTP reached the address, but not that the
 analysis route delivered usable evidence. Retries are idempotent and retain the first observation
 timestamp.
 
+## Copy mechanism and coverage boundary
+
+Identify the route by what it sends, rather than by a provider feature label. A **new
+tenant-authenticated wrapper** is a new outer message from the tenant platform that carries the
+original as a `message/rfc822` attachment. A **re-sent original** remains the original message with
+its original sender and envelope identity while another service sends it again. Inspect the provider
+documentation and a controlled copy's message shape to establish which mechanism is in use.
+
+The re-sent-original mechanism can break original sender authentication or sealed-chain evidence.
+The receiving service can then reject the copy before this Worker runs and send an undeliverable
+notice to the operator. No Worker control, admission record, or stored evidence exists for a copy
+rejected at that stage.
+
+Consequently, every inbound evidence surface describes only observed copies, not the complete inbound
+flow. The missing population is policy and authentication biased, not random. Stored evidence has no
+denominator for copies rejected before this Worker, so it cannot establish a loss rate. At
+approximately 18:00Z, the re-sending route was narrowed to direct arrivals only; observations before
+and after that change belong to different populations and must not be combined.
+
+Before that route change, the shape-only stored record contained 14 wrapped copies and 27 surviving
+re-sent copies. Re-sent ARC depth was 3 for 21 copies, 4 for 2, 5 for 1, and 6 for 3. Wrapped copies
+had no ARC chain in 10 cases and depth 2 in 4. These counts describe surviving stored copies only;
+they do not reveal a total flow or loss rate.
+
 ## Bounded capture for fixture derivation
 
 The separately reviewed, root-only [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md)

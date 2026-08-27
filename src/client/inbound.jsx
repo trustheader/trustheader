@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { InboundCoverageDisclosure } from "./inbound-coverage.jsx";
 import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
@@ -42,6 +43,7 @@ export default function InboundPage({ request = defaultFetch }) {
       <p className="eyebrow">Inbound analysis</p>
       <h1 id="inbound-correspondents-heading">Correspondents</h1>
       <p>Observed sender domains are not authenticated identities or ownership claims.</p>
+      <InboundCoverageDisclosure />
       {state.status === "loading" ? (
         <LoadingState label="Loading inbound correspondents" count={4} />
       ) : null}

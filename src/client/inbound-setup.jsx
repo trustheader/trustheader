@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { InboundCopyMechanismGuidance, InboundCoverageDisclosure } from "./inbound-coverage.jsx";
 import { Button, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
@@ -61,6 +62,8 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       <p className="eyebrow">Inbound analysis</p>
       <h1 id="inbound-setup-heading">Set up inbound copy analysis</h1>
       <PrivacyBoundary />
+      <InboundCopyMechanismGuidance />
+      <InboundCoverageDisclosure />
       {state.status === "loading" ? <LoadingState label="Loading inbound setup" count={3} /> : null}
       {state.status === "error" ? (
         <ErrorState title="Inbound setup could not load">{state.detail}</ErrorState>

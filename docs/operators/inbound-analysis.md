@@ -85,6 +85,44 @@ Create the tenant's inbound address in TrustHeader before changing provider rout
 small administrative test scope, confirm the privacy and not-assessable behaviour, then expand the
 provider rule. Never use a real mailbox address as the destination.
 
+### Identify the copy mechanism, not a product label
+
+Provider feature names do not reliably describe what the copied message is. Before enabling a route,
+read its documentation and inspect a controlled copy's message shape. Distinguish these mechanisms:
+
+- A **new tenant-authenticated wrapper** is a new outer message from the tenant platform. It carries
+  the original as a `message/rfc822` attachment. The outer wrapper authenticates as the tenant; the
+  attached original is the evidence being examined.
+- A **re-sent original** remains the original message, with its original sender and envelope
+  identity, while another service sends it again. It inherits ordinary forwarding failure modes.
+
+A re-sent original can be rejected by the receiving service at its authentication stage before this
+Worker runs when original sender authentication or sealed-chain evidence does not survive forwarding.
+Those copies produce no stored evidence row. The receiving service can also send an undeliverable
+notice to the operator; that notice is an upstream delivery outcome, not a Worker failure.
+
+Do not treat a feature's label as proof of either mechanism. The test is the message shape: a new
+outer tenant-authenticated message containing the original attachment is a wrapper; a delivered copy
+that remains the original message is a re-send.
+
+### Coverage of inbound evidence
+
+Every inbound inventory, verdict mix, signal and posture result is built only from copies that reached
+this service. It is not the complete inbound flow. The absent subset is not random: re-sent originals
+whose authentication or sealed-chain evidence fails are more likely to be rejected before this
+Worker, so stored evidence is biased by sender policy and authentication survival.
+
+Stored rows cannot reveal the total number rejected before the Worker, so they provide neither a
+full-flow denominator nor a loss rate. At approximately 18:00Z, the re-sending route was narrowed to
+direct arrivals only. Evidence before and after that change is from different populations and must not
+be combined.
+
+The pre-change shape-only record contains 14 wrapped copies and 27 surviving re-sent copies. Every
+surviving re-sent copy had at least three ARC instances: 21 at depth 3, 2 at depth 4, 1 at depth 5,
+and 3 at depth 6. Of the wrapped copies, 10 had no ARC chain and 4 had depth 2. These counts show the
+two mechanism shapes among stored copies; they do not measure losses, and contain no domains,
+addresses, subjects, message identifiers, receipt identifiers, header values, or tenant identifiers.
+
 ### Microsoft 365 / Exchange Online
 
 Exchange Online journaling sends a journal report to an external SMTP destination. Microsoft states

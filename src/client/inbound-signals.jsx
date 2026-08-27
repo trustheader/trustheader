@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { InboundCoverageDisclosure } from "./inbound-coverage.jsx";
 import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
@@ -43,6 +44,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
       <p>
         Signals are derived from retained header metadata. A signal is not proof of sender intent.
       </p>
+      <InboundCoverageDisclosure />
       {state.status === "loading" ? (
         <LoadingState label="Loading inbound signals" count={3} />
       ) : null}
