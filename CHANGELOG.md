@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.4.0](https://github.com/m7kni/dmarc-reporties/compare/v0.3.0...v0.4.0) (2026-08-27)
+
+
+### Features
+
+* add allowlisted proof DNS caller ([ca9da9c](https://github.com/m7kni/dmarc-reporties/commit/ca9da9c8f49f7021a236ffece2c61fada66d415e))
+* add bounded inbound structure capture ([f99b422](https://github.com/m7kni/dmarc-reporties/commit/f99b4222ed17028a3b626594abf79930b21db018))
+* add chat pending-change decision adapter ([0a1446f](https://github.com/m7kni/dmarc-reporties/commit/0a1446f0beb0e414b068d7f0a5d4685441c99ed5))
+* enable inbound analysis for real operator use ([01ed1ca](https://github.com/m7kni/dmarc-reporties/commit/01ed1caa2bcd1326ec1e77834ed930d7e37fed75))
+* harden wave 28 live proof paths ([a0c5b5a](https://github.com/m7kni/dmarc-reporties/commit/a0c5b5a979c45db6759ffeb329b4c277a87d6050))
+
+
+### Bug Fixes
+
+* export RFC 9991 reports ([75b871b](https://github.com/m7kni/dmarc-reporties/commit/75b871bdd2c7505b62ae9d87aaddb60d1243172e))
+* fence proof DNS and remove unassigned capture migration ([f9d16bb](https://github.com/m7kni/dmarc-reporties/commit/f9d16bb4c9cfc200d02a57a998e25af70c910a8e))
+* harden proof authorization and DNS retries ([284ce1e](https://github.com/m7kni/dmarc-reporties/commit/284ce1e823ad66da531bf97b54b6861610f1832e))
+* harden proof DNS and inbound capture boundaries ([35990c5](https://github.com/m7kni/dmarc-reporties/commit/35990c5ce5bbb9a3d7d5d688abb39923b52e0d65))
+* make wave 28 aggregate populations RFC 9990 clean ([8ab74a0](https://github.com/m7kni/dmarc-reporties/commit/8ab74a0cd315a2ac07ba686931558ab718614335))
+* preserve export failures and move daily cron ([09dd16a](https://github.com/m7kni/dmarc-reporties/commit/09dd16a99caf6239193a62c77b03601af7cf7c0c))
+* preserve relay delivery uncertainty ([2036262](https://github.com/m7kni/dmarc-reporties/commit/2036262a6b64bd9ff7f7082383a1fdb283d62cf5))
+* regenerate worker types for inbound enablement ([0481cf0](https://github.com/m7kni/dmarc-reporties/commit/0481cf090c17a336ab00ca7dbf8a40448109bcb5))
+* regenerate worker types with the repository types invocation ([adb3466](https://github.com/m7kni/dmarc-reporties/commit/adb3466f79b3fd03a4aa626cd72897de2801f221))
+
+
+### Documentation
+
+* file live inbound receipt and verdict-parsing defects ([28f87b2](https://github.com/m7kni/dmarc-reporties/commit/28f87b2ddc5d59b46183f0e22befb4f8f8f33e76))
+* park wave 28 scheduled validation ([fb8313f](https://github.com/m7kni/dmarc-reporties/commit/fb8313f7f691db55fdf7eedeec3ea56398d47475))
+* record wave 28 DNS proof recovery ([eced1df](https://github.com/m7kni/dmarc-reporties/commit/eced1df499ab004347b49b94c49b74a6e00de5bc))
+* record wave 28 owner decisions ([1cd8de5](https://github.com/m7kni/dmarc-reporties/commit/1cd8de5c6c5f7f5ff1857f598f52e7a93a722696))
+* record wave 28 proof blockers ([375767f](https://github.com/m7kni/dmarc-reporties/commit/375767fc3ba053ffcf224af7f1d21d36c6dca582))
+
 ## [0.3.0](https://github.com/m7kni/dmarc-reporties/compare/v0.2.0...v0.3.0) (2026-08-26)
 
 
