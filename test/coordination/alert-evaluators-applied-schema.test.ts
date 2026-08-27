@@ -59,6 +59,11 @@ describe("alert evaluator providers against the applied schema", () => {
       currentAssessmentScore: null,
       responsibleSources: [],
       responsibleFindings: [],
+      reportInclusionMessageCounts: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+      },
     });
 
     await expect(
@@ -76,6 +81,11 @@ describe("alert evaluator providers against the applied schema", () => {
       comparison: null,
       responsibleSources: [],
       tlsFailures: [],
+      reportInclusionMessageCounts: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: 0,
+      },
     });
   });
 });
