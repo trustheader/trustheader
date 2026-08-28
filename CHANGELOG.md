@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.5.0](https://github.com/m7kni/dmarc-reporties/compare/v0.4.1...v0.5.0) (2026-08-28)
+
+
+### Features
+
+* complete Wave 30 engineering breadth ([772a01d](https://github.com/m7kni/dmarc-reporties/commit/772a01dafee2f59d57ad11bc601f6c1d76ca4af9))
+* freeze sending platform catalogue contract ([724696a](https://github.com/m7kni/dmarc-reporties/commit/724696aac2c15702e10a5712fed1263930ded349))
+
+
+### Bug Fixes
+
+* clarify dependency surface failure state ([75d22a0](https://github.com/m7kni/dmarc-reporties/commit/75d22a0d5329c2abaae8e934a240b85dd52c24b9))
+* evaluate scheduled dependency transitions ([fe80802](https://github.com/m7kni/dmarc-reporties/commit/fe80802961a14aa758c12830dff4887e95ca227e))
+* persist registration refresh outcomes ([962a91f](https://github.com/m7kni/dmarc-reporties/commit/962a91f41f402bc0d6c16dfa167cca41ae016cbf))
+* surface scheduled registration transitions ([0428056](https://github.com/m7kni/dmarc-reporties/commit/04280569505ce53ba75a740d60e1e7bf1f9a13fc))
+
+
+### Documentation
+
+* **backlog:** record genuine scheduled export proof ([7d50760](https://github.com/m7kni/dmarc-reporties/commit/7d507603c8819cf393ea82349d033d396362b8ee))
+* define provider operation boundaries ([46fcc72](https://github.com/m7kni/dmarc-reporties/commit/46fcc72028657e245da3d41dd622dce915a8bd19))
+* define registration transition proof ([2eedce4](https://github.com/m7kni/dmarc-reporties/commit/2eedce4ad4438f614f09edefb85c451fcf06bdc6))
+* define trusted routing activity boundary ([e352a71](https://github.com/m7kni/dmarc-reporties/commit/e352a71669332414b36c2e3bf6b2ead89db10e80))
+* reconcile Wave 30 live evidence ([b43f75c](https://github.com/m7kni/dmarc-reporties/commit/b43f75c7d1b8b1504624b61a2b42ee2dbb3aa7af))
+
+
+### Build & CI
+
+* align release evidence with pinned toolchain ([d51846c](https://github.com/m7kni/dmarc-reporties/commit/d51846cd314ca9b59af54145e4a3faa04304bdbb))
+* pin generated types toolchain ([a3496bc](https://github.com/m7kni/dmarc-reporties/commit/a3496bc131eec3edc1ec6dc6070b5c93201159da))
+
+
+### Miscellaneous
+
+* close Wave 30 proof window ([280bd35](https://github.com/m7kni/dmarc-reporties/commit/280bd35c6c09235f58f74e8808936e853f7ca2c2))
+* refresh dependency identifier baseline ([8763092](https://github.com/m7kni/dmarc-reporties/commit/87630922e31fec81018d9cd7fedd7418e28c28d2))
+* refresh dependency transition identifier baseline ([23b0996](https://github.com/m7kni/dmarc-reporties/commit/23b099619e5d7b4c13faef91c9dd304e637ca4ce))
+* refresh public identifier baseline ([6bfac34](https://github.com/m7kni/dmarc-reporties/commit/6bfac34c2189ba3f48dded1f82dfd7efa5225766))
+* refresh registration transition identifier baseline ([2d30ec9](https://github.com/m7kni/dmarc-reporties/commit/2d30ec98654372f622b4c23d1dd6b22175f08fb2))
+* refresh release identifier baseline ([fe3c547](https://github.com/m7kni/dmarc-reporties/commit/fe3c547c63490170b717d4782900f7bbf9443778))
+
 ## [0.4.1](https://github.com/m7kni/dmarc-reporties/compare/v0.4.0...v0.4.1) (2026-08-27)
 
 
