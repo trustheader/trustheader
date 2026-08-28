@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createRdapClient, IANA_DNS_BOOTSTRAP_URL } from "../../src/domains/rdap";
+import {
+  createRdapClient,
+  IANA_DNS_BOOTSTRAP_URL,
+  RDAP_TLD_OVERRIDES,
+} from "../../src/domains/rdap";
 
 describe("RDAP client", () => {
   it("uses the IANA longest-label bootstrap match and projects only registration state", async () => {
@@ -31,6 +35,41 @@ describe("RDAP client", () => {
       delegationSigned: true,
       rdapUrl: "https://registry.example.invalid/rdap/domain/www.example.com",
     });
+  });
+
+  it("uses the reviewed authoritative TLD override only when IANA has no matching service", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        json({ services: [[["invalid"], ["https://registry.example.invalid/rdap/"]]] }),
+      )
+      .mockResolvedValueOnce(json({ objectClassName: "domain" }));
+
+    await createRdapClient({ fetch: fetcher }).lookup("example.io");
+
+    expect(RDAP_TLD_OVERRIDES.io).toEqual({
+      baseUrl: "https://rdap.identitydigital.services/rdap/",
+      reason: "The TLD is absent from the IANA DNS RDAP bootstrap registry.",
+      verifiedOn: "2026-08-28",
+    });
+    expect(fetcher.mock.calls[1]?.[0]).toBe(
+      "https://rdap.identitydigital.services/rdap/domain/example.io",
+    );
+  });
+
+  it("never lets a TLD override shadow a service published by the IANA bootstrap", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        json({ services: [[["io"], ["https://iana-listed.example.invalid/rdap/"]]] }),
+      )
+      .mockResolvedValueOnce(json({ objectClassName: "domain" }));
+
+    await createRdapClient({ fetch: fetcher }).lookup("example.io");
+
+    expect(fetcher.mock.calls[1]?.[0]).toBe(
+      "https://iana-listed.example.invalid/rdap/domain/example.io",
+    );
   });
 
   it("retries a bounded registry rate limit", async () => {

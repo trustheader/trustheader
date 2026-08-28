@@ -7,6 +7,24 @@ export const RDAP_LOOKUP_TTL_SECONDS = 3_600;
 export const RDAP_MAX_RESPONSE_BYTES = 524_288;
 export const RDAP_MAX_ATTEMPTS = 2;
 
+export interface RdapTldOverride {
+  readonly baseUrl: string;
+  readonly reason: string;
+  readonly verifiedOn: string;
+}
+
+/**
+ * Reviewed authoritative bases for TLDs missing from IANA's DNS RDAP bootstrap.
+ * These are fallback entries, not redirectors, and may never shadow an IANA service.
+ */
+export const RDAP_TLD_OVERRIDES: Readonly<Record<string, RdapTldOverride>> = Object.freeze({
+  io: Object.freeze({
+    baseUrl: "https://rdap.identitydigital.services/rdap/",
+    reason: "The TLD is absent from the IANA DNS RDAP bootstrap registry.",
+    verifiedOn: "2026-08-28",
+  }),
+});
+
 /** The six transfer/update/delete prohibitions are the actionable lock signals. */
 export const EPP_LOCK_CODES = new Set([
   "client delete prohibited",
@@ -57,7 +75,8 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
       const normalized = normalizedDomain(domain);
       if (normalized === null) throw new Error("RDAP domain is invalid");
       const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep);
-      const baseUrl = authoritativeBaseUrl(bootstrap, normalized);
+      const baseUrl =
+        authoritativeBaseUrl(bootstrap, normalized) ?? authoritativeOverrideBaseUrl(normalized);
       if (baseUrl === null) throw new Error("IANA bootstrap has no authoritative RDAP service");
       const endpoint = new URL(`domain/${encodeURIComponent(normalized)}`, baseUrl).toString();
       const cacheKey = new Request(endpoint, { method: "GET" });
@@ -179,6 +198,12 @@ function authoritativeBaseUrl(bootstrap: Bootstrap, domain: string): string | nu
       (left, right) => Number(right.startsWith("https://")) - Number(left.startsWith("https://")),
     )[0] ?? null
   );
+}
+
+function authoritativeOverrideBaseUrl(domain: string): string | null {
+  const tld = domain.split(".").at(-1);
+  if (tld === undefined) return null;
+  return RDAP_TLD_OVERRIDES[tld]?.baseUrl ?? null;
 }
 
 function parseRegistrationState(value: unknown, rdapUrl: string): RegistrationState {
