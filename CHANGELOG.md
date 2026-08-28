@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.1](https://github.com/m7kni/dmarc-reporties/compare/v0.5.0...v0.5.1) (2026-08-28)
+
+
+### Bug Fixes
+
+* **ci:** scope non-admin evidence to production ([cae7235](https://github.com/m7kni/dmarc-reporties/commit/cae72350d0958ae00354fb9f8c33455329cfe035))
+* distinguish absent RDAP services ([2de783f](https://github.com/m7kni/dmarc-reporties/commit/2de783f9d9dadecb46ffab0759b03f51e21787df))
+* freeze authoritative RDAP TLD overrides ([a704fb5](https://github.com/m7kni/dmarc-reporties/commit/a704fb543bcd9f8cf1437614e771b4f1b2b08f32))
+
+
+### Miscellaneous
+
+* **backlog:** record wave 31 evidence ([107a2ec](https://github.com/m7kni/dmarc-reporties/commit/107a2ec05a9294f9d903c42f76b51139dd074870))
+* **policy:** refresh identifier history baseline ([11d71b3](https://github.com/m7kni/dmarc-reporties/commit/11d71b308f1bad48474522dd9a2a5545963f8232))
+
 ## [0.5.0](https://github.com/m7kni/dmarc-reporties/compare/v0.4.1...v0.5.0) (2026-08-28)
 
 
