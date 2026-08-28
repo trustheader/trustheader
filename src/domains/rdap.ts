@@ -53,6 +53,17 @@ export interface RdapClient {
   lookup(domain: string): Promise<RegistrationState>;
 }
 
+/**
+ * The authoritative bootstrap and reviewed overrides name no service for this
+ * TLD. This is an outcome, rather than a retryable registry lookup failure.
+ */
+export class RdapNoServicePublishedError extends Error {
+  constructor(readonly tld: string) {
+    super("No RDAP service is published for this TLD");
+    this.name = "RdapNoServicePublishedError";
+  }
+}
+
 export interface RdapClientOptions {
   readonly cache?: RdapCache;
   readonly fetch?: typeof fetch;
@@ -77,7 +88,11 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
       const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep);
       const baseUrl =
         authoritativeBaseUrl(bootstrap, normalized) ?? authoritativeOverrideBaseUrl(normalized);
-      if (baseUrl === null) throw new Error("IANA bootstrap has no authoritative RDAP service");
+      if (baseUrl === null) {
+        const tld = topLevelDomain(normalized);
+        if (tld === null) throw new Error("RDAP domain is invalid");
+        throw new RdapNoServicePublishedError(tld);
+      }
       const endpoint = new URL(`domain/${encodeURIComponent(normalized)}`, baseUrl).toString();
       const cacheKey = new Request(endpoint, { method: "GET" });
       const cached = await loadCachedState(options.cache, cacheKey, endpoint);
@@ -201,9 +216,13 @@ function authoritativeBaseUrl(bootstrap: Bootstrap, domain: string): string | nu
 }
 
 function authoritativeOverrideBaseUrl(domain: string): string | null {
-  const tld = domain.split(".").at(-1);
-  if (tld === undefined) return null;
+  const tld = topLevelDomain(domain);
+  if (tld === null) return null;
   return RDAP_TLD_OVERRIDES[tld]?.baseUrl ?? null;
+}
+
+function topLevelDomain(domain: string): string | null {
+  return domain.split(".").at(-1) ?? null;
 }
 
 function parseRegistrationState(value: unknown, rdapUrl: string): RegistrationState {

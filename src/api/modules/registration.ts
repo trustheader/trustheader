@@ -1,6 +1,6 @@
 import type { MonitoredDomainStore } from "../../data/domains";
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
-import type { RegistrationState } from "../../domains/rdap";
+import { RdapNoServicePublishedError, type RegistrationState } from "../../domains/rdap";
 import { apiError, apiSuccess } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -94,7 +94,7 @@ export interface RegistrationPersistence {
   ): Promise<void>;
 }
 
-export type RegistrationRefreshOutcome = "unavailable" | "skipped";
+export type RegistrationRefreshOutcome = "no-rdap-service" | "unavailable" | "skipped";
 export type RegistrationRefreshStatus =
   | RegistrationRefreshOutcome
   | "observed"
@@ -108,10 +108,10 @@ export interface RegistrationRefreshDomainInput {
   readonly now?: () => Date;
 }
 
-/** A provider failure becomes a durable per-domain outcome, not a missing row. */
+/** A provider outcome becomes durable per-domain state, never a missing row. */
 export async function refreshRegistrationDomain(
   input: RegistrationRefreshDomainInput,
-): Promise<"observed" | "unavailable"> {
+): Promise<"observed" | RegistrationRefreshOutcome> {
   const observedAt = (input.now ?? (() => new Date()))().toISOString();
   try {
     await input.registration.save(
@@ -121,10 +121,15 @@ export async function refreshRegistrationDomain(
       observedAt,
     );
     return "observed";
-  } catch {
-    await input.registration.recordOutcome(input.tenantId, input.domain, "unavailable", observedAt);
-    return "unavailable";
+  } catch (error) {
+    const outcome = registrationRefreshOutcomeFor(error);
+    await input.registration.recordOutcome(input.tenantId, input.domain, outcome, observedAt);
+    return outcome;
   }
+}
+
+export function registrationRefreshOutcomeFor(error: unknown): RegistrationRefreshOutcome {
+  return error instanceof RdapNoServicePublishedError ? "no-rdap-service" : "unavailable";
 }
 
 export async function recordRegistrationRefreshSkipped(input: {
@@ -151,28 +156,40 @@ export async function refreshRegistrationPortfolio(input: {
   readonly refreshed: number;
   readonly unavailable: number;
   readonly unavailableDomains: readonly string[];
+  readonly noRdapService: number;
+  readonly noRdapServiceDomains: readonly string[];
 }> {
   let refreshed = 0;
   let unavailable = 0;
   const unavailableDomains: string[] = [];
+  let noRdapService = 0;
+  const noRdapServiceDomains: string[] = [];
   for (const domain of await input.store.domains.list(input.tenantId)) {
     if (domain.is_active !== 1) continue;
-    if (
-      (await refreshRegistrationDomain({
-        tenantId: domain.tenant_id,
-        domain: domain.domain,
-        registration: input.store.registration,
-        lookup: input.lookup,
-        ...(input.now === undefined ? {} : { now: input.now }),
-      })) === "observed"
-    ) {
+    const outcome = await refreshRegistrationDomain({
+      tenantId: domain.tenant_id,
+      domain: domain.domain,
+      registration: input.store.registration,
+      lookup: input.lookup,
+      ...(input.now === undefined ? {} : { now: input.now }),
+    });
+    if (outcome === "observed") {
       refreshed += 1;
+    } else if (outcome === "no-rdap-service") {
+      noRdapService += 1;
+      noRdapServiceDomains.push(domain.domain);
     } else {
       unavailable += 1;
       unavailableDomains.push(domain.domain);
     }
   }
-  return { refreshed, unavailable, unavailableDomains };
+  return {
+    refreshed,
+    unavailable,
+    unavailableDomains,
+    noRdapService,
+    noRdapServiceDomains,
+  };
 }
 
 export function createD1RegistrationPersistence(database: TenantDatabase): RegistrationPersistence {
@@ -252,7 +269,11 @@ function registrationItem(value: unknown, tenantId: string): RegistrationItem {
   };
 }
 function registrationRefreshStatus(value: Record<string, unknown>): RegistrationRefreshStatus {
-  if (value.refresh_outcome === "unavailable" || value.refresh_outcome === "skipped") {
+  if (
+    value.refresh_outcome === "no-rdap-service" ||
+    value.refresh_outcome === "unavailable" ||
+    value.refresh_outcome === "skipped"
+  ) {
     if (typeof value.refresh_outcome_at !== "string")
       throw new Error("registration refresh outcome timestamp is invalid");
     return value.refresh_outcome;

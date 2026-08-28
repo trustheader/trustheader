@@ -21,9 +21,12 @@ describe("registration portfolio client", () => {
     expect(request).toHaveBeenCalledWith("/api/v1/registration");
   });
 
-  it("labels unavailable and truncated refreshes as outcomes rather than healthy state", () => {
+  it("labels permanent, transient, and truncated refreshes as distinct outcomes", () => {
+    expect(registrationRefreshOutcomeMessage({ refreshOutcome: "no-rdap-service" })).toBe(
+      "No RDAP service is published for this TLD.",
+    );
     expect(registrationRefreshOutcomeMessage({ refreshOutcome: "unavailable" })).toBe(
-      "Registration refresh was unavailable.",
+      "Registration refresh was temporarily unavailable.",
     );
     expect(registrationRefreshOutcomeMessage({ refreshOutcome: "skipped" })).toBe(
       "Registration refresh was skipped because this scheduled run was truncated.",

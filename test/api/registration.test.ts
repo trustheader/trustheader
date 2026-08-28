@@ -6,7 +6,7 @@ import {
   recordRegistrationRefreshSkipped,
   refreshRegistrationPortfolio,
 } from "../../src/api/modules/registration";
-import type { RegistrationState } from "../../src/domains/rdap";
+import { RdapNoServicePublishedError, type RegistrationState } from "../../src/domains/rdap";
 
 describe("registration persistence", () => {
   it("projects the tenant discriminator required by the isolated portfolio decoder", async () => {
@@ -115,7 +115,13 @@ describe("registration persistence", () => {
         lookup: async () => state(),
         now: () => new Date("2026-08-28T00:00:00.000Z"),
       }),
-    ).resolves.toEqual({ refreshed: 2, unavailable: 0, unavailableDomains: [] });
+    ).resolves.toEqual({
+      refreshed: 2,
+      unavailable: 0,
+      unavailableDomains: [],
+      noRdapService: 0,
+      noRdapServiceDomains: [],
+    });
 
     await expect(
       refreshRegistrationPortfolio({
@@ -131,6 +137,28 @@ describe("registration persistence", () => {
       refreshed: 1,
       unavailable: 1,
       unavailableDomains: ["unavailable.example.invalid"],
+      noRdapService: 0,
+      noRdapServiceDomains: [],
+    });
+
+    await expect(
+      refreshRegistrationPortfolio({
+        tenantId: "tenant-a",
+        store,
+        lookup: async (domain) => {
+          if (domain === "unavailable.example.invalid") {
+            throw new RdapNoServicePublishedError("invalid");
+          }
+          return state();
+        },
+        now: () => new Date("2026-08-28T00:00:00.000Z"),
+      }),
+    ).resolves.toEqual({
+      refreshed: 1,
+      unavailable: 0,
+      unavailableDomains: [],
+      noRdapService: 1,
+      noRdapServiceDomains: ["unavailable.example.invalid"],
     });
 
     await recordRegistrationRefreshSkipped({
@@ -144,9 +172,11 @@ describe("registration persistence", () => {
       "observed.example.invalid",
       "unavailable.example.invalid",
       "observed.example.invalid",
+      "observed.example.invalid",
     ]);
     expect(outcomes).toEqual([
       { domain: "unavailable.example.invalid", outcome: "unavailable" },
+      { domain: "unavailable.example.invalid", outcome: "no-rdap-service" },
       { domain: "skipped.example.invalid", outcome: "skipped" },
     ]);
   });

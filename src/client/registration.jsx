@@ -11,8 +11,11 @@ export async function loadRegistrations(request = defaultFetch) {
 }
 
 export function registrationRefreshOutcomeMessage(item) {
+  if (item.refreshOutcome === "no-rdap-service") {
+    return "No RDAP service is published for this TLD.";
+  }
   if (item.refreshOutcome === "unavailable") {
-    return "Registration refresh was unavailable.";
+    return "Registration refresh was temporarily unavailable.";
   }
   if (item.refreshOutcome === "skipped") {
     return "Registration refresh was skipped because this scheduled run was truncated.";

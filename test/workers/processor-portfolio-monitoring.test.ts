@@ -41,6 +41,7 @@ describe("scheduled portfolio monitoring", () => {
     expect(result).toEqual({
       tenants: 2,
       domains: MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT * 2,
+      registrationNoRdapService: 0,
       registrationUnavailable: 0,
       dependencyUnavailable: 0,
       truncatedTenants: 2,
@@ -75,6 +76,7 @@ describe("scheduled portfolio monitoring", () => {
     expect(result).toEqual({
       tenants: 1,
       domains: 2,
+      registrationNoRdapService: 0,
       registrationUnavailable: 1,
       dependencyUnavailable: 1,
       truncatedTenants: 0,
@@ -84,6 +86,28 @@ describe("scheduled portfolio monitoring", () => {
       "registration:second.example",
       "dependencies:second.example",
     ]);
+  });
+
+  it("counts an explicitly permanent no-service outcome apart from a transient failure", async () => {
+    const result = await runPortfolioMonitoring({
+      listTenantIds: async () => ["tenant-a"],
+      listActiveDomains: async () => ["missing.example", "transient.example"],
+      readRotationOffset: async () => 0,
+      writeRotationOffset: async () => undefined,
+      refreshRegistration: async (_tenantId, domain) =>
+        domain === "missing.example" ? "no-rdap-service" : "unavailable",
+      checkDependencies: async () => undefined,
+      scheduleAlertEvaluation: async () => undefined,
+    });
+
+    expect(result).toEqual({
+      tenants: 1,
+      domains: 2,
+      registrationNoRdapService: 1,
+      registrationUnavailable: 1,
+      dependencyUnavailable: 0,
+      truncatedTenants: 0,
+    });
   });
 
   it("wakes alert evaluation once per tenant only for established dependency transitions", async () => {

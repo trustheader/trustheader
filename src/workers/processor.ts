@@ -4,7 +4,11 @@ import {
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
-import { createD1RegistrationPersistence } from "../api/modules/registration";
+import {
+  createD1RegistrationPersistence,
+  type RegistrationRefreshOutcome,
+  registrationRefreshOutcomeFor,
+} from "../api/modules/registration";
 import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
 import assessmentRegistry from "../assessment";
 import { createCachedResolver } from "../assessment/cache";
@@ -217,6 +221,7 @@ export const MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT = 32;
 export interface PortfolioMonitoringResult {
   readonly tenants: number;
   readonly domains: number;
+  readonly registrationNoRdapService: number;
   readonly registrationUnavailable: number;
   readonly dependencyUnavailable: number;
   readonly truncatedTenants: number;
@@ -227,7 +232,10 @@ export interface PortfolioMonitoringDependencies {
   readonly listActiveDomains: (tenantId: string) => Promise<readonly string[]>;
   readonly readRotationOffset: (tenantId: string) => Promise<number>;
   readonly writeRotationOffset: (tenantId: string, nextOffset: number) => Promise<void>;
-  readonly refreshRegistration: (tenantId: string, domain: string) => Promise<boolean | undefined>;
+  readonly refreshRegistration: (
+    tenantId: string,
+    domain: string,
+  ) => Promise<boolean | RegistrationRefreshOutcome | undefined>;
   readonly checkDependencies: (
     tenantId: string,
     domain: string,
@@ -245,6 +253,7 @@ export async function runPortfolioMonitoring(
 ): Promise<PortfolioMonitoringResult> {
   const tenantIds = await dependencies.listTenantIds();
   let domains = 0;
+  let registrationNoRdapService = 0;
   let registrationUnavailable = 0;
   let dependencyUnavailable = 0;
   let truncatedTenants = 0;
@@ -268,8 +277,10 @@ export async function runPortfolioMonitoring(
     for (const domain of selected) {
       domains += 1;
       try {
-        alertEvaluationRequired ||=
-          (await dependencies.refreshRegistration(tenantId, domain)) ?? false;
+        const registrationResult = await dependencies.refreshRegistration(tenantId, domain);
+        if (registrationResult === "no-rdap-service") registrationNoRdapService += 1;
+        else if (registrationResult === "unavailable") registrationUnavailable += 1;
+        else alertEvaluationRequired ||= registrationResult === true;
       } catch {
         registrationUnavailable += 1;
       }
@@ -296,6 +307,7 @@ export async function runPortfolioMonitoring(
   return {
     tenants: tenantIds.length,
     domains,
+    registrationNoRdapService,
     registrationUnavailable,
     dependencyUnavailable,
     truncatedTenants,
@@ -363,13 +375,14 @@ export async function runScheduledPortfolioMonitoring(
         );
         return changedFields.some((field) => field !== "initial-observation");
       } catch (error) {
+        const outcome = registrationRefreshOutcomeFor(error);
         try {
-          await registration.recordOutcome(tenantId, domain, "unavailable", recordedAt);
+          await registration.recordOutcome(tenantId, domain, outcome, recordedAt);
         } catch (outcomeError) {
           outcomePersistenceFailure ??= outcomeError;
           throw outcomeError;
         }
-        throw error;
+        return outcome;
       }
     },
     async checkDependencies(tenantId, domain) {
@@ -491,7 +504,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           JSON.stringify({
             timestamp: new Date().toISOString(),
             level:
-              result.registrationUnavailable === 0 && result.dependencyUnavailable === 0
+              result.registrationNoRdapService === 0 &&
+              result.registrationUnavailable === 0 &&
+              result.dependencyUnavailable === 0
                 ? "info"
                 : "warn",
             event: "portfolio-monitoring-completed",

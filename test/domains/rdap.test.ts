@@ -3,6 +3,7 @@ import {
   createRdapClient,
   IANA_DNS_BOOTSTRAP_URL,
   RDAP_TLD_OVERRIDES,
+  RdapNoServicePublishedError,
 } from "../../src/domains/rdap";
 
 describe("RDAP client", () => {
@@ -70,6 +71,19 @@ describe("RDAP client", () => {
     expect(fetcher.mock.calls[1]?.[0]).toBe(
       "https://iana-listed.example.invalid/rdap/domain/example.io",
     );
+  });
+
+  it("makes an absent bootstrap service a permanent non-retryable outcome", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        json({ services: [[["other"], ["https://registry.example.invalid/rdap/"]]] }),
+      );
+
+    await expect(createRdapClient({ fetch: fetcher }).lookup("example.invalid")).rejects.toEqual(
+      new RdapNoServicePublishedError("invalid"),
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it("retries a bounded registry rate limit", async () => {
