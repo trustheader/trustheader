@@ -27,11 +27,14 @@ describe("scheduled portfolio monitoring", () => {
         ),
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
-      refreshRegistration: (tenantId, domain) => work(`registration:${tenantId}:${domain}`),
+      refreshRegistration: async (tenantId, domain) => {
+        await work(`registration:${tenantId}:${domain}`);
+        return undefined;
+      },
       checkDependencies: async (tenantId, domain) => {
         await work(`dependencies:${tenantId}:${domain}`);
       },
-      scheduleDependencyEvaluation: async () => undefined,
+      scheduleAlertEvaluation: async () => undefined,
     });
 
     expect(maximumActive).toBe(1);
@@ -60,12 +63,13 @@ describe("scheduled portfolio monitoring", () => {
       refreshRegistration: async (_tenantId, domain) => {
         if (domain === "first.example") throw new Error("RDAP unavailable");
         visited.push(`registration:${domain}`);
+        return undefined;
       },
       checkDependencies: async (_tenantId, domain) => {
         visited.push(`dependencies:${domain}`);
         if (domain === "second.example") throw new Error("DNS unavailable");
       },
-      scheduleDependencyEvaluation: async () => undefined,
+      scheduleAlertEvaluation: async () => undefined,
     });
 
     expect(result).toEqual({
@@ -114,12 +118,48 @@ describe("scheduled portfolio monitoring", () => {
         if (tenantId === "tenant-initial") return [state(domain, "healthy", null)];
         return [state(domain, "hard-failure", "healthy")];
       },
-      scheduleDependencyEvaluation: async (tenantId) => {
+      scheduleAlertEvaluation: async (tenantId) => {
         scheduled.push(tenantId);
       },
     });
 
     expect(scheduled).toEqual(["tenant-transition"]);
+  });
+
+  it("wakes alert evaluation once after a non-initial registration transition", async () => {
+    const scheduled: string[] = [];
+
+    await runPortfolioMonitoring({
+      listTenantIds: async () => ["tenant-registration"],
+      listActiveDomains: async () => ["initial.example", "transition.example"],
+      readRotationOffset: async () => 0,
+      writeRotationOffset: async () => undefined,
+      refreshRegistration: async (_tenantId, domain) => domain === "transition.example",
+      checkDependencies: async () => undefined,
+      scheduleAlertEvaluation: async (tenantId) => {
+        scheduled.push(tenantId);
+      },
+    });
+
+    expect(scheduled).toEqual(["tenant-registration"]);
+  });
+
+  it("does not wake alert evaluation for an initial registration observation", async () => {
+    const scheduled: string[] = [];
+
+    await runPortfolioMonitoring({
+      listTenantIds: async () => ["tenant-registration"],
+      listActiveDomains: async () => ["initial.example"],
+      readRotationOffset: async () => 0,
+      writeRotationOffset: async () => undefined,
+      refreshRegistration: async () => false,
+      checkDependencies: async () => undefined,
+      scheduleAlertEvaluation: async (tenantId) => {
+        scheduled.push(tenantId);
+      },
+    });
+
+    expect(scheduled).toEqual([]);
   });
 
   it("rotates a bounded portfolio so later domains are not permanently starved", async () => {
@@ -138,9 +178,10 @@ describe("scheduled portfolio monitoring", () => {
       },
       refreshRegistration: async (_tenantId: string, domain: string) => {
         visited.push(domain);
+        return undefined;
       },
       checkDependencies: async () => undefined,
-      scheduleDependencyEvaluation: async () => undefined,
+      scheduleAlertEvaluation: async () => undefined,
     };
 
     await runPortfolioMonitoring(dependencies);

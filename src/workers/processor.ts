@@ -227,12 +227,12 @@ export interface PortfolioMonitoringDependencies {
   readonly listActiveDomains: (tenantId: string) => Promise<readonly string[]>;
   readonly readRotationOffset: (tenantId: string) => Promise<number>;
   readonly writeRotationOffset: (tenantId: string, nextOffset: number) => Promise<void>;
-  readonly refreshRegistration: (tenantId: string, domain: string) => Promise<void>;
+  readonly refreshRegistration: (tenantId: string, domain: string) => Promise<boolean | undefined>;
   readonly checkDependencies: (
     tenantId: string,
     domain: string,
   ) => Promise<readonly DependencyState[] | undefined>;
-  readonly scheduleDependencyEvaluation: (tenantId: string) => Promise<void>;
+  readonly scheduleAlertEvaluation: (tenantId: string) => Promise<void>;
 }
 
 /**
@@ -249,7 +249,7 @@ export async function runPortfolioMonitoring(
   let dependencyUnavailable = 0;
   let truncatedTenants = 0;
   for (const tenantId of tenantIds) {
-    let dependencyTransitionObserved = false;
+    let alertEvaluationRequired = false;
     const candidates = [...(await dependencies.listActiveDomains(tenantId))].sort();
     if (candidates.length > MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT) truncatedTenants += 1;
     const requestedOffset = await dependencies.readRotationOffset(tenantId);
@@ -268,13 +268,14 @@ export async function runPortfolioMonitoring(
     for (const domain of selected) {
       domains += 1;
       try {
-        await dependencies.refreshRegistration(tenantId, domain);
+        alertEvaluationRequired ||=
+          (await dependencies.refreshRegistration(tenantId, domain)) ?? false;
       } catch {
         registrationUnavailable += 1;
       }
       try {
         const states = await dependencies.checkDependencies(tenantId, domain);
-        dependencyTransitionObserved ||=
+        alertEvaluationRequired ||=
           states?.some(
             (state) => state.previousStatus !== null && state.previousStatus !== state.status,
           ) ?? false;
@@ -282,8 +283,8 @@ export async function runPortfolioMonitoring(
         dependencyUnavailable += 1;
       }
     }
-    if (dependencyTransitionObserved) {
-      await dependencies.scheduleDependencyEvaluation(tenantId);
+    if (alertEvaluationRequired) {
+      await dependencies.scheduleAlertEvaluation(tenantId);
     }
     if (candidates.length > 0) {
       await dependencies.writeRotationOffset(
@@ -354,7 +355,13 @@ export async function runScheduledPortfolioMonitoring(
       attemptedRegistrationDomains.set(tenantId, attempted);
       const recordedAt = new Date().toISOString();
       try {
-        await registration.save(tenantId, domain, await rdap.lookup(domain), recordedAt);
+        const changedFields = await registration.save(
+          tenantId,
+          domain,
+          await rdap.lookup(domain),
+          recordedAt,
+        );
+        return changedFields.some((field) => field !== "initial-observation");
       } catch (error) {
         try {
           await registration.recordOutcome(tenantId, domain, "unavailable", recordedAt);
@@ -368,7 +375,7 @@ export async function runScheduledPortfolioMonitoring(
     async checkDependencies(tenantId, domain) {
       return dependencyMonitor.check(tenantId, domain);
     },
-    async scheduleDependencyEvaluation(tenantId) {
+    async scheduleAlertEvaluation(tenantId) {
       await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
         .getByName(tenantId)
         .scheduleNextRun("alert-evaluation", Date.now());
