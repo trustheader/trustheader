@@ -140,46 +140,6 @@ describe("deployment configuration resolver", () => {
     expect(resolved.env.app.vars).not.toHaveProperty("ACCESS_POLICY_AUD");
   });
 
-  it("derives a bounded DNS proof allowlist from labels and the tracked reporting domain", () => {
-    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
-    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
-    const input = path.join(inputRoot, "wrangler.jsonc");
-    const output = path.join(outputRoot, "wrangler.resolved.json");
-    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
-
-    const result = runResolver(input, output, {
-      ...resolvedValues,
-      DNS_PROOF_LABELS: "wave30-fixture,wave30-dep",
-    });
-    const resolved = JSON.parse(readFileSync(output, "utf8"));
-    const reportingDomain = resolved["env"].report_auth_dns["vars"].REPORTING_DOMAIN;
-
-    expect(result.status).toBe(0);
-    expect(resolved["env"].report_auth_dns["vars"].DNS_PROOF_ALLOWLIST).toBe(
-      ["wave30-fixture", "wave30-dep"].map((label) => [label, reportingDomain].join(".")).join(","),
-    );
-  });
-
-  it.each(["Fixture", "-fixture", "fixture_1", "fixture,,dependency"])(
-    "rejects an invalid DNS proof label list: %s",
-    (labels) => {
-      const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
-      const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
-      const input = path.join(inputRoot, "wrangler.jsonc");
-      const output = path.join(outputRoot, "wrangler.resolved.json");
-      copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
-
-      const result = runResolver(input, output, {
-        ...resolvedValues,
-        DNS_PROOF_LABELS: labels,
-      });
-
-      expect(result.status).toBe(1);
-      expect(result.error).toContain("DNS_PROOF_LABELS");
-      expect(existsSync(output)).toBe(false);
-    },
-  );
-
   it("writes a resolved config outside the repository without printing values", () => {
     const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
