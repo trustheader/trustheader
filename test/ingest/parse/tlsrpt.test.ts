@@ -1,14 +1,23 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath, URL } from "node:url";
+
 import { gzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
   parseTlsRptPayload,
   parseTlsRptReport,
-  TLS_RPT_RESULT_TYPES,
   TLS_RPT_RESULT_TYPE_MEANINGS,
+  TLS_RPT_RESULT_TYPES,
 } from "../../../src/ingest/parse/tlsrpt";
 
 const encoder = new TextEncoder();
+const TLS_DEVIATION_FIXTURE = readFileSync(
+  fileURLToPath(
+    new URL("../../fixtures/ingest/tlsrpt/real-world-deviations.json", import.meta.url),
+  ),
+  "utf8",
+);
 
 function fixtureBytes(): Uint8Array {
   return encoder.encode(
@@ -132,6 +141,51 @@ describe("TLS-RPT parser", () => {
     );
   });
 
+  it("retains reporter-shaped empty fields and unknown values from the deviation fixture", () => {
+    const result = parseTlsRptReport(TLS_DEVIATION_FIXTURE);
+    const policy = result.data?.policies[0];
+    const detail = policy?.failureDetails[0];
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.reportId).toBe("synthetic-tlsrpt-deviation-001");
+    expect(policy?.policy.policyType).toBe("sts");
+    expect(policy?.policy.mxHost).toEqual(["mx-a.example.invalid"]);
+    expect(detail).toMatchObject({
+      resultType: "future-tls-result",
+      operationalMeaning: null,
+      sendingMtaIp: "2001:db8::1",
+      receivingMxHostname: null,
+      receivingMxHelo: null,
+      receivingIp: null,
+      additionalInformation: null,
+      failureReasonCode: null,
+    });
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "mixed-case-enum",
+          path: "policies/0/policy/policy-type",
+        }),
+        expect.objectContaining({
+          code: "empty-field",
+          path: "policies/0/policy/mx-host/1",
+        }),
+        expect.objectContaining({
+          code: "unknown-result-type",
+          path: "policies/0/failure-details/0/result-type",
+        }),
+        expect.objectContaining({
+          code: "ipv6-normalized",
+          path: "policies/0/failure-details/0/sending-mta-ip",
+        }),
+        expect.objectContaining({
+          code: "empty-field",
+          path: "policies/0/failure-details/0/receiving-mx-hostname",
+        }),
+      ]),
+    );
+  });
+
   it("trims MX host arrays and treats empty entries as absent", () => {
     const report = JSON.parse(new TextDecoder().decode(fixtureBytes())) as {
       policies: { policy: { "mx-host": unknown } }[];
@@ -169,6 +223,22 @@ describe("TLS-RPT parser", () => {
     expect(plain.ok).toBe(true);
     expect(compressed.ok).toBe(true);
     expect(compressed.data?.reportId).toBe("synthetic-tlsrpt-001");
+  });
+
+  it("accepts a valid TLS-RPT gzip member followed by reporter trailer bytes", async () => {
+    const payload = fixtureBytes();
+    const compressed = gzipSync(payload);
+    const trailer = encoder.encode("reporter trailer");
+    const withTrailer = new Uint8Array(compressed.byteLength + trailer.byteLength);
+    withTrailer.set(compressed);
+    withTrailer.set(trailer, compressed.byteLength);
+
+    const result = await parseTlsRptPayload(withTrailer, {
+      maxDecompressedBytes: payload.byteLength + 1,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.reportId).toBe("synthetic-tlsrpt-001");
   });
 
   it("returns structured failures for malformed JSON and missing required fields", () => {

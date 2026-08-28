@@ -2,7 +2,7 @@ import { Network, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, Explanation, Panel } from "./design-system.jsx";
+import { Button, EmptyState, ErrorState, Explanation, Panel } from "./design-system.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
@@ -564,8 +564,8 @@ function isMtastsPreview(preview) {
   );
 }
 
-async function apiRequest(path, options = {}) {
-  const response = await defaultFetch(path, {
+async function apiRequest(path, options = {}, request = defaultFetch) {
+  const response = await request(path, {
     headers: {
       accept: "application/json",
       ...(options.body === undefined ? {} : { "content-type": "application/json" }),
@@ -577,6 +577,55 @@ async function apiRequest(path, options = {}) {
     throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
   }
   return body.data;
+}
+
+export async function loadDomainList(request = defaultFetch) {
+  const data = await apiRequest("/api/v1/domains", {}, request);
+  if (!Array.isArray(data?.domains)) {
+    throw new Error("The monitored domains response was invalid.");
+  }
+  return data.domains;
+}
+
+export async function loadDomainDetail(domain, request = defaultFetch) {
+  const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {}, request);
+  if (
+    data?.domain === null ||
+    typeof data?.domain !== "object" ||
+    Array.isArray(data.domain) ||
+    data.domain.domain !== domain
+  ) {
+    throw new Error("The monitored domain response was invalid.");
+  }
+  return data.domain;
+}
+
+export async function loadDomainListState(request = defaultFetch) {
+  try {
+    return { status: "ready", domains: await loadDomainList(request), error: "" };
+  } catch (cause) {
+    return {
+      status: "error",
+      domains: null,
+      error: errorMessage(cause, "Monitored domains could not load."),
+    };
+  }
+}
+
+export async function loadDomainDetailState(domain, request = defaultFetch) {
+  try {
+    return { status: "ready", detail: await loadDomainDetail(domain, request), error: "" };
+  } catch (cause) {
+    return {
+      status: "error",
+      detail: null,
+      error: errorMessage(cause, "The monitored domain could not load."),
+    };
+  }
+}
+
+function errorMessage(cause, fallback) {
+  return cause instanceof Error ? cause.message : fallback;
 }
 
 export function DomainAddForm({
@@ -656,7 +705,7 @@ export function DomainAddForm({
   );
 }
 
-export function DomainList({ domains, busy, onVerify }) {
+export function DomainList({ domains, busy, onVerify, error = "", onRetry = () => {} }) {
   return (
     <Panel variant="flush" className="domain-list-panel" aria-labelledby="monitored-heading">
       <div className="panel-heading-row domain-list-heading">
@@ -670,7 +719,18 @@ export function DomainList({ domains, busy, onVerify }) {
           </Explanation>
         </div>
       </div>
-      {domains === null ? (
+      {error ? (
+        <ErrorState
+          title="Monitored domains could not load"
+          action={
+            <Button onClick={onRetry} disabled={busy}>
+              Try again
+            </Button>
+          }
+        >
+          {error}
+        </ErrorState>
+      ) : domains === null ? (
         <p className="muted domain-list-loading">Loading…</p>
       ) : domains.length === 0 ? (
         <EmptyState title="No monitored domains yet">
@@ -741,9 +801,35 @@ export function DomainList({ domains, busy, onVerify }) {
   );
 }
 
+export function DomainDetailLoadState({ error = "", onRetry = () => {} }) {
+  if (error) {
+    return (
+      <ErrorState
+        title="The monitored domain could not load"
+        action={
+          <div className="domain-actions">
+            <Button onClick={onRetry}>Try again</Button>
+            <Button as="a" intent="ghost" href="/domains">
+              Back to domains
+            </Button>
+          </div>
+        }
+      >
+        {error}
+      </ErrorState>
+    );
+  }
+  return (
+    <p className="muted" aria-live="polite">
+      Loading domain…
+    </p>
+  );
+}
+
 export default function DomainManagement({ pathname = "/domains" }) {
   const view = domainManagementView(pathname);
   const [domains, setDomains] = useState(null);
+  const [domainListError, setDomainListError] = useState("");
   const [error, setError] = useState("");
   // Carries a tone as well as text: a success and a problem must not be
   // styled identically.
@@ -752,6 +838,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
   // Held with the domain it describes, so one domain's result can never
   // render under another's detail panel.
   const [verified, setVerified] = useState(null);
+  const [detailError, setDetailError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draftDomain, setDraftDomain] = useState("");
   const [ingestMode, setIngestMode] = useState("central");
@@ -760,23 +847,40 @@ export default function DomainManagement({ pathname = "/domains" }) {
   const [mtastsPreview, setMtastsPreview] = useState(null);
 
   const refresh = useCallback(async () => {
-    try {
-      const data = await apiRequest("/api/v1/domains");
-      setDomains(data.domains);
-    } catch (cause) {
-      setError(cause.message);
-      setDomains([]);
+    setDomains(null);
+    setDomainListError("");
+    const state = await loadDomainListState();
+    if (state.status === "ready") {
+      setDomains(state.domains);
+    } else {
+      setDomainListError(state.error);
     }
   }, []);
 
   const openDomain = useCallback(async (domain) => {
-    const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`);
-    setDetail(data.domain);
+    const state = await loadDomainDetailState(domain);
+    if (state.status === "error") throw new Error(state.error);
+    setDetail(state.detail);
     setChangeDraft(null);
     setVerified(
-      data.domain.verification === null ? null : { domain, verification: data.domain.verification },
+      state.detail.verification === null
+        ? null
+        : { domain, verification: state.detail.verification },
     );
   }, []);
+
+  const loadDetail = useCallback(
+    async (domain) => {
+      setDetail(null);
+      setDetailError("");
+      try {
+        await openDomain(domain);
+      } catch (cause) {
+        setDetailError(errorMessage(cause, "The monitored domain could not load."));
+      }
+    },
+    [openDomain],
+  );
 
   useEffect(() => {
     if (view.kind === "list") void refresh();
@@ -784,10 +888,8 @@ export default function DomainManagement({ pathname = "/domains" }) {
 
   useEffect(() => {
     if (view.kind !== "detail") return;
-    void openDomain(view.domain).catch((cause) => {
-      setError(cause.message);
-    });
-  }, [view.kind, view.domain, openDomain]);
+    void loadDetail(view.domain);
+  }, [view.kind, view.domain, loadDetail]);
 
   useEffect(() => {
     const domain = detail?.domain ?? null;
@@ -1028,7 +1130,13 @@ export default function DomainManagement({ pathname = "/domains" }) {
       ) : null}
 
       {view.kind === "list" ? (
-        <DomainList domains={domains} busy={busy} onVerify={verifyDomain} />
+        <DomainList
+          domains={domains}
+          error={domainListError}
+          busy={busy}
+          onVerify={verifyDomain}
+          onRetry={() => void run(refresh)}
+        />
       ) : view.kind === "add" ? (
         <DomainAddForm
           busy={busy}
@@ -1042,9 +1150,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
           onHelpDismiss={() => setIngestModeHelpOpen(false)}
         />
       ) : detail === null ? (
-        <p className="muted" aria-live="polite">
-          Loading domain…
-        </p>
+        <DomainDetailLoadState error={detailError} onRetry={() => void loadDetail(view.domain)} />
       ) : (
         <DomainDetail
           detail={detail}

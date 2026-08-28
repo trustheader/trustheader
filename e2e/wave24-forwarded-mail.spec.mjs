@@ -5,7 +5,7 @@ import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
 const policyDomain = requiredFixtureDomain();
-const forwardSourceIp = requiredSourceIp("WAVE29_FORWARD_SOURCE_IP");
+const forwardSourceIp = requiredSourceIp("WAVE31_FORWARD_SOURCE_IP");
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
@@ -71,7 +71,7 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
     sourceExplanation.getByText("How the three cases differ", { exact: true }),
   ).toBeVisible();
 
-  // The Wave 29 population is admitted by an operator override. Keep that provenance explicit:
+  // The Wave 31 population is admitted by an operator override. Keep that provenance explicit:
   // operator inclusion creates usable analytics evidence, but it is not receipt authenticity.
   const originCells = drilldown.locator("[data-report-inclusion-origin]");
   await expect.poll(() => originCells.count()).toBeGreaterThan(0);
@@ -101,9 +101,13 @@ test("an operator gets evidence-led forwarded-mail guidance where the failure is
 });
 
 function requiredFixtureDomain() {
-  const value = process.env.WAVE29_FIXTURE_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "");
-  if (value === undefined || !value.endsWith(".invalid")) {
-    throw new Error("WAVE29_FIXTURE_DOMAIN must select a fictional .invalid fixture domain.");
+  const value = process.env.WAVE31_FIXTURE_DOMAIN?.trim().toLowerCase().replace(/\.$/u, "");
+  if (
+    value === undefined ||
+    !value.includes(".") ||
+    !value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label))
+  ) {
+    throw new Error("WAVE31_FIXTURE_DOMAIN must select the root-controlled fixture DNS domain.");
   }
   return value;
 }
@@ -112,7 +116,7 @@ function requiredFixtureDomain() {
 function requiredSourceIp(name) {
   const value = process.env[name]?.trim();
   if (value === undefined || value === "" || !/^[0-9a-f:.]+$/iu.test(value)) {
-    throw new Error(`${name} must select a Wave 29 source IP at runtime.`);
+    throw new Error(`${name} must select a Wave 31 operator-included source IP at runtime.`);
   }
   return value;
 }

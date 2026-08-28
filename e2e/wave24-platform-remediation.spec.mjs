@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
-const platformSourceIp = requiredSourceIp("WAVE29_PLATFORM_SOURCE_IP");
+const platformSourceIp = requiredSourceIp("WAVE31_PLATFORM_SOURCE_IP");
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
@@ -92,7 +92,7 @@ test("a failing attributed source gives the operator platform-specific remediati
     remediation.getByText("Official sources, verified 25 Aug 2026", { exact: true }),
   ).toBeVisible();
 
-  // This source is part of the Wave 29 operator-overridden population. It must never be presented
+  // This source is part of the Wave 31 operator-overridden population. It must never be presented
   // as authentically included merely because the override admitted its rows to analytics.
   const originCells = page.locator("[data-report-inclusion-origin]");
   await expect.poll(() => originCells.count()).toBeGreaterThan(0);
@@ -121,7 +121,7 @@ test("a failing attributed source gives the operator platform-specific remediati
 function requiredSourceIp(name) {
   const value = process.env[name]?.trim();
   if (value === undefined || value === "" || !/^[0-9a-f:.]+$/iu.test(value)) {
-    throw new Error(`${name} must select a Wave 29 source IP at runtime.`);
+    throw new Error(`${name} must select a Wave 31 operator-included source IP at runtime.`);
   }
   return value;
 }

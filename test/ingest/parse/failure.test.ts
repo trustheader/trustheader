@@ -38,6 +38,13 @@ const STANDARD_FEEDBACK_REPORT = readFileSync(
   "utf8",
 );
 
+const FAILURE_DEVIATION_REPORT = readFileSync(
+  fileURLToPath(
+    new URL("../../fixtures/ingest/failure/real-world-deviations.eml", import.meta.url),
+  ),
+  "utf8",
+);
+
 const FULL_REPORT = [
   "MIME-Version: 1.0",
   'Content-Type: multipart/report; boundary="full-arf"; report-type=feedback-report',
@@ -148,6 +155,34 @@ describe("DMARC failure-report parser", () => {
     });
     expect(serialized).not.toContain("discarded-");
     expect(serialized).not.toContain("human-readable body marker");
+  });
+
+  it("retains open failure values and treats empty reporter fields as absent", async () => {
+    const result = await parseFailureReport(FAILURE_DEVIATION_REPORT);
+
+    expect(result.ok).toBe(true);
+    expect(result.data).toMatchObject({
+      feedbackType: "auth-failure",
+      authFailure: ["dmarc", "future-mechanism"],
+      identityAlignment: "none",
+      deliveryResult: null,
+      originalMailFromDomain: null,
+      originalRcptToDomain: null,
+      reportedDomain: null,
+      sourceIp: null,
+    });
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "field-comments-normalized",
+          path: "message/feedback-report/feedback-type",
+        }),
+        expect.objectContaining({
+          code: "unknown-auth-failure",
+          path: "message/feedback-report/auth-failure",
+        }),
+      ]),
+    );
   });
 
   it("discards message content, unnamed headers, and every local-part at parse time", async () => {

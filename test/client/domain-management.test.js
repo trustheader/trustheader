@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildDomainMutationBody,
@@ -9,6 +9,7 @@ import {
   DelegationExitLink,
   DomainChangePreviewPanel,
   DomainDetail,
+  DomainDetailLoadState,
   DomainHealthChip,
   DomainHealthIndicator,
   DomainList,
@@ -19,6 +20,8 @@ import {
   domainSurfaceHref,
   ExternalAuthorizationNotice,
   IngestModeDisclosure,
+  loadDomainDetailState,
+  loadDomainListState,
   MtastsPreview,
   needsManualVerification,
 } from "../../src/client/domain-management.jsx";
@@ -119,6 +122,83 @@ describe("domain management handoff structure", () => {
     expect(markup).toContain("Loading domain…");
     expect(markup).not.toContain('class="panel panel-default domain-add-panel"');
     expect(markup).not.toContain('class="panel panel-flush domain-list-panel"');
+  });
+});
+
+describe("domain loading failure states", () => {
+  it("keeps a failed inventory read distinct from an empty successful read", async () => {
+    const unavailable = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            status: "error",
+            error: { message: "The domain inventory is temporarily unavailable." },
+          }),
+          { status: 503, headers: { "content-type": "application/json" } },
+        ),
+    );
+    const failed = await loadDomainListState(unavailable);
+    expect(failed).toEqual({
+      status: "error",
+      domains: null,
+      error: "The domain inventory is temporarily unavailable.",
+    });
+
+    const empty = await loadDomainListState(
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ status: "ok", data: { domains: [] } }), {
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    expect(empty).toEqual({ status: "ready", domains: [], error: "" });
+
+    const markup = renderToStaticMarkup(
+      createElement(DomainList, {
+        domains: failed.domains,
+        error: failed.error,
+        busy: false,
+        onVerify: () => {},
+        onRetry: () => {},
+      }),
+    );
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain("Monitored domains could not load");
+    expect(markup).toContain("Try again");
+    expect(markup).not.toContain("No monitored domains yet");
+  });
+
+  it("keeps a failed detail read out of the loading state and offers retry or back", async () => {
+    const unavailable = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            status: "error",
+            error: { message: "The domain detail is temporarily unavailable." },
+          }),
+          { status: 502, headers: { "content-type": "application/json" } },
+        ),
+    );
+    const failed = await loadDomainDetailState("example.invalid", unavailable);
+    expect(failed).toEqual({
+      status: "error",
+      detail: null,
+      error: "The domain detail is temporarily unavailable.",
+    });
+
+    const markup = renderToStaticMarkup(
+      createElement(DomainDetailLoadState, {
+        error: failed.error,
+        onRetry: () => {},
+      }),
+    );
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain("The monitored domain could not load");
+    expect(markup).toContain("Try again");
+    expect(markup).toContain('href="/domains"');
+    expect(markup).toContain("Back to domains");
+    expect(markup).not.toContain("Loading domain…");
   });
 });
 

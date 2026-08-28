@@ -1,0 +1,272 @@
+name: Non-admin Access evidence
+
+on:
+  repository_dispatch:
+    types: [wave31-non-admin-access-evidence]
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-arm64
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Prove non-admin authentication, denial, audit, and no durable proof-RPC side effect
+        shell: bash
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          E2E_ALLOWED_ORIGIN: ${{ vars.E2E_ALLOWED_ORIGIN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          CF_ACCESS_VIEWER_CLIENT_ID: ${{ secrets.CF_ACCESS_VIEWER_CLIENT_ID }}
+          CF_ACCESS_VIEWER_CLIENT_SECRET: ${{ secrets.CF_ACCESS_VIEWER_CLIENT_SECRET }}
+          CF_ACCESS_OPERATOR_CLIENT_ID: ${{ secrets.CF_ACCESS_OPERATOR_CLIENT_ID }}
+          CF_ACCESS_OPERATOR_CLIENT_SECRET: ${{ secrets.CF_ACCESS_OPERATOR_CLIENT_SECRET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = (name) => {
+            const value = process.env[name]?.trim();
+            if (!value) throw new Error(`missing ${name}`);
+            return value;
+          };
+
+          const base = new URL(required("E2E_BASE_URL"));
+          const allowedOrigin = new URL(required("E2E_ALLOWED_ORIGIN"));
+          for (const candidate of [base, allowedOrigin]) {
+            if (
+              candidate.protocol !== "https:" || candidate.username || candidate.password ||
+              candidate.pathname !== "/" || candidate.search || candidate.hash
+            ) {
+              throw new Error("invalid HTTPS origin configuration");
+            }
+          }
+          if (base.origin !== allowedOrigin.origin) {
+            throw new Error("base URL does not match the approved origin");
+          }
+
+          const identity = (prefix) => ({
+            id: required(`CF_ACCESS_${prefix}_CLIENT_ID`),
+            headers: {
+              "CF-Access-Client-Id": required(`CF_ACCESS_${prefix}_CLIENT_ID`),
+              "CF-Access-Client-Secret": required(`CF_ACCESS_${prefix}_CLIENT_SECRET`),
+            },
+          });
+          const viewer = identity("VIEWER");
+          const operator = identity("OPERATOR");
+          const adminId = required("CF_ACCESS_CLIENT_ID");
+          if (new Set([adminId, viewer.id, operator.id]).size !== 3) {
+            throw new Error("admin, viewer, and operator identities must be distinct");
+          }
+          const adminHeaders = {
+            "CF-Access-Client-Id": adminId,
+            "CF-Access-Client-Secret": required("CF_ACCESS_CLIENT_SECRET"),
+          };
+
+          const request = async (headers, pathname, init = {}) => {
+            const response = await fetch(new URL(pathname, base), {
+              ...init,
+              headers: { ...headers, ...(init.headers ?? {}) },
+              redirect: "manual",
+              signal: AbortSignal.timeout(30_000),
+            });
+            const text = await response.text();
+            let body = null;
+            try {
+              body = text === "" ? null : JSON.parse(text);
+            } catch {
+              body = null;
+            }
+            return { status: response.status, body };
+          };
+
+          const harmless = [];
+          for (const [role, subject] of [["viewer", viewer], ["operator", operator]]) {
+            const result = await request(subject.headers, "/api/v1/domains");
+            harmless.push({ role, status: result.status });
+            if (result.status !== 200) {
+              throw new Error(`${role} harmless GET returned ${result.status}`);
+            }
+          }
+
+          const rolesBefore = await request(adminHeaders, "/api/v1/roles");
+          if (rolesBefore.status !== 200 || rolesBefore.body?.status !== "ok") {
+            throw new Error(`admin role read returned ${rolesBefore.status}`);
+          }
+          const configuredAdmins = rolesBefore.body.data?.configuredAdmins ?? [];
+          if (configuredAdmins.includes(viewer.id) || configuredAdmins.includes(operator.id)) {
+            throw new Error("a non-admin service token is configured as an administrator");
+          }
+          const assignmentsBefore = rolesBefore.body.data?.assignments ?? [];
+          const viewerBefore = assignmentsBefore.filter((row) => row.identityKey === viewer.id);
+          const operatorBefore = assignmentsBefore.filter((row) => row.identityKey === operator.id);
+          if (
+            viewerBefore.length !== 0 || operatorBefore.length > 1 ||
+            (operatorBefore.length === 1 && operatorBefore[0]?.role !== "operator")
+          ) {
+            throw new Error("refusing to overwrite an unexpected non-admin role assignment");
+          }
+          if (operatorBefore.length === 0) {
+            const assigned = await request(
+              adminHeaders,
+              `/api/v1/roles/${encodeURIComponent(operator.id)}`,
+              {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ role: "operator" }),
+              },
+            );
+            if (
+              assigned.status !== 200 ||
+              assigned.body?.data?.assignment?.identityKey !== operator.id ||
+              assigned.body?.data?.assignment?.role !== "operator"
+            ) {
+              throw new Error(`operator assignment returned ${assigned.status}`);
+            }
+          }
+
+          const rolesAfter = await request(adminHeaders, "/api/v1/roles");
+          const assignments = rolesAfter.body?.data?.assignments ?? [];
+          const operatorRows = assignments.filter(
+            (row) => row.identityKey === operator.id && row.role === "operator",
+          );
+          const viewerRows = assignments.filter((row) => row.identityKey === viewer.id);
+          if (rolesAfter.status !== 200 || operatorRows.length !== 1 || viewerRows.length !== 0) {
+            throw new Error("non-admin role read-back did not match the expected one-row shape");
+          }
+
+          const accountId = encodeURIComponent(required("CLOUDFLARE_ACCOUNT_ID"));
+          const databaseId = encodeURIComponent(required("D1_DATABASE_ID"));
+          const cloudflareToken = required("CLOUDFLARE_API_TOKEN");
+          const d1Query = async (sql, params = []) => {
+            const response = await fetch(
+              `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`,
+              {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${cloudflareToken}`,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ sql, params }),
+                signal: AbortSignal.timeout(30_000),
+              },
+            );
+            const body = await response.json();
+            const statement = body?.result?.[0];
+            if (!response.ok || body?.success !== true || statement?.success !== true) {
+              throw new Error(`D1 query failed with status ${response.status}`);
+            }
+            return statement.results ?? [];
+          };
+
+          const proofName = "wave31-denial.invalid";
+          const stateQuery = `SELECT
+            (SELECT count(*) FROM dns_operation) AS operations,
+            (SELECT count(*) FROM dns_operation_ledger) AS ledger,
+            (SELECT count(*) FROM dns_operation_denial) AS denials,
+            (SELECT COALESCE(max(id), 0) FROM dns_operation_denial) AS denial_high_water,
+            (SELECT count(*) FROM dns_operation WHERE name = ?) AS scoped_operations,
+            (SELECT count(*) FROM dns_operation_ledger WHERE name = ?) AS scoped_ledger`;
+          const before = (await d1Query(stateQuery, [proofName, proofName]))[0];
+          if (!before) throw new Error("missing pre-proof D1 state");
+          if (before.scoped_operations !== 0 || before.scoped_ledger !== 0) {
+            throw new Error("reserved proof target has pre-existing durable state");
+          }
+          const bodies = {
+            scratch: { name: proofName, type: "TXT", value: "wave31-denial" },
+            teardown: { name: proofName, type: "TXT" },
+          };
+
+          const denials = [];
+          const auditShape = [];
+          for (const [role, subject] of [["viewer", viewer], ["operator", operator]]) {
+            for (const action of ["scratch", "teardown"]) {
+              const auditBefore = (
+                await d1Query("SELECT COALESCE(max(id), 0) AS high_water FROM audit_event")
+              )[0];
+              if (!auditBefore) throw new Error("missing per-request audit high-water");
+              const startedAt = new Date().toISOString();
+              const result = await request(subject.headers, `/api/v1/proof-dns/${action}`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(bodies[action]),
+              });
+              const completedAt = new Date().toISOString();
+              denials.push({ role, action, status: result.status });
+              if (result.status !== 403 || result.body?.error?.code !== "access-denied") {
+                throw new Error(`${role} ${action} returned ${result.status}`);
+              }
+              const routePath = `/api/v1/proof-dns/${action}`;
+              const auditRows = await d1Query(
+                `SELECT actor_key, method, route_path, path_params_json, outcome, occurred_at
+                   FROM audit_event
+                  WHERE id > ? AND actor_key = ? AND route_path = ?
+                  ORDER BY id ASC`,
+                [auditBefore.high_water, subject.id, routePath],
+              );
+              if (auditRows.length !== 1) {
+                throw new Error(`${role} ${action} did not produce exactly one attributable audit row`);
+              }
+              const row = auditRows[0];
+              const canonicalTimestamp =
+                typeof row.occurred_at === "string" &&
+                /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(row.occurred_at) &&
+                new Date(row.occurred_at).toISOString() === row.occurred_at;
+              const occurred = canonicalTimestamp ? Date.parse(row.occurred_at) : Number.NaN;
+              if (
+                row.method !== "POST" || row.outcome !== 403 || row.path_params_json !== "{}" ||
+                !Number.isFinite(occurred) || occurred < Date.parse(startedAt) ||
+                occurred > Date.parse(completedAt)
+              ) {
+                throw new Error(`${role} ${action} audit row has an unexpected shape or time`);
+              }
+              auditShape.push({
+                role,
+                method: row.method,
+                routePath: row.route_path,
+                pathParamsEmpty: true,
+                outcome: row.outcome,
+                occurredAt: row.occurred_at,
+              });
+            }
+          }
+
+          const after = (await d1Query(stateQuery, [proofName, proofName]))[0];
+          if (!after) throw new Error("missing post-proof D1 state");
+          for (const key of [
+            "operations", "ledger", "denials", "denial_high_water",
+            "scoped_operations", "scoped_ledger",
+          ]) {
+            if (after[key] !== before[key]) throw new Error(`${key} changed during denied proof`);
+          }
+          const expectedPairs = new Set([
+            "viewer:/api/v1/proof-dns/scratch",
+            "viewer:/api/v1/proof-dns/teardown",
+            "operator:/api/v1/proof-dns/scratch",
+            "operator:/api/v1/proof-dns/teardown",
+          ]);
+          for (const row of auditShape) {
+            if (row.method !== "POST" || row.outcome !== 403 || !row.pathParamsEmpty) {
+              throw new Error("denial audit row has an unexpected shape");
+            }
+            expectedPairs.delete(`${row.role}:${row.routePath}`);
+          }
+          if (auditShape.length !== 4 || expectedPairs.size !== 0) {
+            throw new Error("denial audit rows did not match the four expected pairs");
+          }
+
+          console.log(JSON.stringify({
+            harmless,
+            roleAssignments: { operator: operatorRows.length, viewer: viewerRows.length },
+            denials,
+            durableProofRpcStateChanged: false,
+            audit: auditShape,
+          }));
+          NODE
