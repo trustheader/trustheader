@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.6.0](https://github.com/m7kni/dmarc-reporties/compare/v0.5.1...v0.6.0) (2026-08-28)
+
+
+### Features
+
+* **deploy:** resolve isolated environments explicitly ([4068d1c](https://github.com/m7kni/dmarc-reporties/commit/4068d1c89f1e3240137b00b28f9e3cf10b8f0669))
+* **ingest:** add bounded durable inbox state machine ([385698b](https://github.com/m7kni/dmarc-reporties/commit/385698b31269b3864c05ca936c2931180c6080c0))
+
+
+### Bug Fixes
+
+* **ci:** admit reviewed release artifacts ([6020d39](https://github.com/m7kni/dmarc-reporties/commit/6020d39fdacd9e4a9b08eec07c5f9f2cb13ededa))
+* **ci:** avoid identifier false positive ([2109418](https://github.com/m7kni/dmarc-reporties/commit/2109418edd60196606322f1b83fd397fe5452655))
+* **ci:** isolate resolved config scratch files ([8738906](https://github.com/m7kni/dmarc-reporties/commit/87389065e424e24a57fa1bcfc217c56aaafd2538))
+* **ci:** use canonical resolved config path ([6ae3ca5](https://github.com/m7kni/dmarc-reporties/commit/6ae3ca5a25b9c3d70ceb703cda9eacb1992401b2))
+* **ops:** validate crafted aggregate reports ([cd767d5](https://github.com/m7kni/dmarc-reporties/commit/cd767d58c5ff295eba8214b6e158bbc2d89799d1))
+* **security:** enforce Access before relay routes ([074e09a](https://github.com/m7kni/dmarc-reporties/commit/074e09a2439507a99f7af19377a998cd834b4d9b))
+
+
+### Performance
+
+* **data:** enforce measured D1 query budgets ([eb5f15d](https://github.com/m7kni/dmarc-reporties/commit/eb5f15d6eacaa0caec48e7937419a2966032b847))
+* **data:** reduce measured D1 query scans ([158cf7b](https://github.com/m7kni/dmarc-reporties/commit/158cf7b623e9f0c94fb90bb57bf3ce594f745c40))
+
+
+### Documentation
+
+* **backlog:** sync fan-out protocol — CodeRabbit review gate ([b597710](https://github.com/m7kni/dmarc-reporties/commit/b5977103e199301317959a5bf7bc715359908b7a))
+* **contributing:** use the real CodeRabbit severity levels ([fa9dedf](https://github.com/m7kni/dmarc-reporties/commit/fa9dedfd4d4b20bfda0b6a7d34eb4fe3a3fee894))
+
+
+### Miscellaneous
+
+* **backlog:** add MSS-0349 — migrate the repo task surface to just ([0aee284](https://github.com/m7kni/dmarc-reporties/commit/0aee284eaa3edf95c891dbff0885b4e6abedac09))
+* **backlog:** track Wave 32 UI defects ([b1fe6fd](https://github.com/m7kni/dmarc-reporties/commit/b1fe6fdc50ed2880ad871c04a97400689a458368))
+* **deploy:** freeze explicit environment identifier seam ([648c6ef](https://github.com/m7kni/dmarc-reporties/commit/648c6eff5fc4b0e06d6c36894676ae5c70924e8c))
+* **policy:** retain reviewed inbox boundary ([dc9fb74](https://github.com/m7kni/dmarc-reporties/commit/dc9fb745d2e1dcd7b320f4b8decad50cdae3fa4e))
+
 ## [0.5.1](https://github.com/m7kni/dmarc-reporties/compare/v0.5.0...v0.5.1) (2026-08-28)
 
 
