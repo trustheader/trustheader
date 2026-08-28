@@ -11,12 +11,18 @@ const SAFE_CONFIG_VARIABLES = new Set([
   "${repo_root}/wrangler.jsonc",
   "$RUNNER_TEMP/wrangler.resolved.json",
   "${RUNNER_TEMP}/wrangler.resolved.json",
+  "$RUNNER_TEMP/wrangler.migrate.resolved.json",
+  "${RUNNER_TEMP}/wrangler.migrate.resolved.json",
+  "$RUNNER_TEMP/wrangler.dry-run.resolved.json",
+  "${RUNNER_TEMP}/wrangler.dry-run.resolved.json",
   "$RUNNER_TEMP/wrangler.triggers.json",
   "${RUNNER_TEMP}/wrangler.triggers.json",
 ]);
 const SAFE_CONFIG_BASENAMES = new Set([
   "wrangler.jsonc",
   "wrangler.resolved.json",
+  "wrangler.migrate.resolved.json",
+  "wrangler.dry-run.resolved.json",
   "wrangler.triggers.json",
 ]);
 
