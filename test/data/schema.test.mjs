@@ -270,6 +270,22 @@ describe("initial D1 migration", () => {
     }
   });
 
+  it("adds the tenant and archive-key lookup used by diagnostics", () => {
+    const database = databaseWithAllMigrations();
+
+    try {
+      expect(indexNames(database, "report")).toContain("report_by_tenant_r2_key");
+      expect(
+        database
+          .prepare("PRAGMA index_info(report_by_tenant_r2_key)")
+          .all()
+          .map((column) => column.name),
+      ).toEqual(["tenant_id", "r2_key"]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("applies the failure-report and MTA-STS history migrations with tenant-scoped relationships", () => {
     const database = databaseWithAllMigrations();
 
