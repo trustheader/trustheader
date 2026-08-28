@@ -234,13 +234,14 @@ source attribution available.
 
 For repositories owned by `m7kni`, maintainers run `coderabbit review --agent`
 before committing changes to code, scripts, workflows, infrastructure as code,
-exporters, or other branching logic. Critical and Warning findings must be
-resolved before commit; Info findings are considered on their merits and any
-dismissal is recorded. The review is intentionally skipped, with that skip
-reported, for documentation-only changes, comments, changelogs, declarative
-configuration, CI YAML, dependency bumps, and pure wiring without branching.
-Contributors are not expected to install or authenticate the CLI; the
-maintainer performs this gate where it applies.
+exporters, or other branching logic. Findings at `critical` and `major` are
+always resolved before commit; `minor`, `trivial` and `info` findings are judged
+case by case on their impact in context, and any dismissal is recorded. The
+review is intentionally skipped, with that skip reported, for documentation-only
+changes, comments, changelogs, declarative configuration, CI YAML, dependency
+bumps, and pure wiring without branching. Contributors are not expected to
+install or authenticate the CLI; the maintainer performs this gate where it
+applies.
 
 All contributions are made under the repository's
 [AGPL-3.0-only licence](LICENSE).
