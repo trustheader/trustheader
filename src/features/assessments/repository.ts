@@ -61,54 +61,63 @@ const selectorPassRateSql = `
       auth.tenant_id,
       auth.dmarc_row_id,
       lower(trim(auth.selector)) AS selector,
+      row.source_ip,
+      report.id AS report_id,
+      report.period_start,
+      report.period_end,
+      report.authenticity_effective_disposition,
+      row.count,
       MAX(CASE WHEN lower(auth.result) = 'pass' THEN 1 ELSE 0 END) AS passed
     FROM dmarc_auth_dkim AS auth
+    INNER JOIN dmarc_row AS row
+      ON row.tenant_id = auth.tenant_id
+     AND row.id = auth.dmarc_row_id
+    INNER JOIN report
+      ON report.tenant_id = row.tenant_id
+     AND report.id = row.report_id
     WHERE auth.tenant_id = ?
       AND auth.selector IS NOT NULL
       AND trim(auth.selector) <> ''
       AND lower(auth.result) IN ('pass', 'fail')
-    GROUP BY auth.tenant_id, auth.dmarc_row_id, lower(trim(auth.selector))
+      AND report.policy_domain = ?
+      AND report.period_end >= ?
+      AND report.period_start <= ?
+      AND (
+        report.authenticity_effective_disposition IS NULL
+        OR report.authenticity_effective_disposition = 'include'
+      )
+    GROUP BY
+      auth.tenant_id, auth.dmarc_row_id, lower(trim(auth.selector)),
+      row.source_ip, report.id, report.period_start, report.period_end,
+      report.authenticity_effective_disposition, row.count
   )
   SELECT
     auth.tenant_id,
     auth.selector,
-    row.source_ip,
-    date(report.period_end, 'unixepoch') AS bucket_date,
+    auth.source_ip,
+    date(auth.period_end, 'unixepoch') AS bucket_date,
     CASE
-      WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
+      WHEN auth.authenticity_effective_disposition IS NULL THEN 'unassessed'
       WHEN latest_override.decision = 'include' THEN 'operator-included'
       ELSE 'authentically-included'
     END AS inclusion_origin,
-    MIN(report.period_start) AS first_seen,
-    MAX(report.period_end) AS last_seen,
-    SUM(CASE WHEN auth.passed = 1 THEN row.count ELSE 0 END) AS pass_messages,
-    SUM(row.count) AS total_messages
+    MIN(auth.period_start) AS first_seen,
+    MAX(auth.period_end) AS last_seen,
+    SUM(CASE WHEN auth.passed = 1 THEN auth.count ELSE 0 END) AS pass_messages,
+    SUM(auth.count) AS total_messages
   FROM auth
-  INNER JOIN dmarc_row AS row
-    ON row.tenant_id = auth.tenant_id
-   AND row.id = auth.dmarc_row_id
-  INNER JOIN report
-    ON report.tenant_id = row.tenant_id
-   AND report.id = row.report_id
   LEFT JOIN report_authenticity_override AS latest_override
-    ON latest_override.tenant_id = report.tenant_id
-   AND latest_override.report_id = report.id
+    ON latest_override.tenant_id = auth.tenant_id
+   AND latest_override.report_id = auth.report_id
    AND latest_override.commit_order = (
      SELECT MAX(history.commit_order)
      FROM report_authenticity_override AS history
-     WHERE history.tenant_id = report.tenant_id
-       AND history.report_id = report.id
+     WHERE history.tenant_id = auth.tenant_id
+       AND history.report_id = auth.report_id
    )
-  WHERE report.policy_domain = ?
-    AND report.period_end >= ?
-    AND report.period_start <= ?
-    AND (
-      report.authenticity_effective_disposition IS NULL
-      OR report.authenticity_effective_disposition = 'include'
-    )
   GROUP BY
-    auth.tenant_id, auth.selector, row.source_ip, bucket_date, inclusion_origin
-  ORDER BY selector, bucket_date, row.source_ip, inclusion_origin
+    auth.tenant_id, auth.selector, auth.source_ip, bucket_date, inclusion_origin
+  ORDER BY selector, bucket_date, auth.source_ip, inclusion_origin
 `;
 
 const complianceTrendSql = `
@@ -170,50 +179,34 @@ const complianceTrendSql = `
 const SELECTOR_SNAPSHOT_HISTORY_LIMIT = 12;
 
 const selectorSnapshotHistorySql = `
-  WITH selected_snapshots AS (
+  WITH ranked_records AS (
     SELECT
       snapshot.tenant_id,
       snapshot.id AS snapshot_id,
       snapshot.observed_at,
-      lower(record.selector_key) AS selector_key,
-      ROW_NUMBER() OVER (
+      record.selector_key,
+      record.state,
+      record.answer_index,
+      record.value,
+      DENSE_RANK() OVER (
         PARTITION BY lower(record.selector_key)
         ORDER BY snapshot.observed_at DESC, snapshot.id DESC
       ) AS history_rank
     FROM domain_dns_snapshot AS snapshot
-    INNER JOIN domain_dns_snapshot_record AS record
-      ON record.tenant_id = snapshot.tenant_id
-     AND record.snapshot_id = snapshot.id
+    CROSS JOIN domain_dns_snapshot_record AS record
     WHERE snapshot.tenant_id = ?
       AND snapshot.domain = ?
+      AND record.tenant_id = snapshot.tenant_id
+      AND record.snapshot_id = snapshot.id
       AND record.record_kind = 'dkim'
       AND record.record_type = 'TXT'
       AND trim(record.selector_key) <> ''
-    GROUP BY
-      snapshot.tenant_id, snapshot.id, snapshot.observed_at,
-      lower(record.selector_key)
   )
   SELECT
-    snapshot.tenant_id,
-    snapshot.id AS snapshot_id,
-    snapshot.observed_at,
-    record.selector_key,
-    record.state,
-    record.answer_index,
-    record.value
-  FROM selected_snapshots AS selected
-  INNER JOIN domain_dns_snapshot AS snapshot
-    ON snapshot.tenant_id = selected.tenant_id
-   AND snapshot.id = selected.snapshot_id
-  INNER JOIN domain_dns_snapshot_record AS record
-    ON record.tenant_id = snapshot.tenant_id
-   AND record.snapshot_id = snapshot.id
-  WHERE selected.history_rank <= ?
-    AND record.record_kind = 'dkim'
-    AND record.record_type = 'TXT'
-    AND lower(record.selector_key) = selected.selector_key
-  ORDER BY lower(record.selector_key), snapshot.observed_at, snapshot.id,
-           record.answer_index
+    tenant_id, snapshot_id, observed_at, selector_key, state, answer_index, value
+  FROM ranked_records
+  WHERE history_rank <= ?
+  ORDER BY lower(selector_key), observed_at, snapshot_id, answer_index
 `;
 
 const selectorDiscoveryClaimsSql = `

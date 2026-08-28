@@ -473,32 +473,37 @@ async function loadFindings(
   scope: ExportScope,
   period: ExportPeriod,
 ): Promise<readonly ExportFindingSummary[]> {
-  const scoped = scopeFilter(scope, "assessment.domain");
+  const scoped = scopeFilter(scope, "candidate.domain");
   const result = await database
     .prepare(
-      `SELECT
+      `WITH latest_assessments AS (
+         SELECT tenant_id, id, domain
+         FROM (
+           SELECT
+             candidate.tenant_id, candidate.id, candidate.domain,
+             ROW_NUMBER() OVER (
+               PARTITION BY candidate.tenant_id, candidate.domain
+               ORDER BY COALESCE(candidate.finished_at, candidate.started_at) DESC,
+                        candidate.id DESC
+             ) AS position
+           FROM assessment_run AS candidate
+           WHERE candidate.tenant_id = ?
+             AND candidate.started_at < ?${scoped.sql}
+         )
+         WHERE position = 1
+       )
+       SELECT
          finding.tenant_id, assessment.domain, finding.check_id,
          finding.status, finding.severity, finding.detail
-       FROM assessment_finding AS finding
-       INNER JOIN assessment_run AS assessment
-         ON assessment.tenant_id = finding.tenant_id
-        AND assessment.id = finding.assessment_run_id
+       FROM latest_assessments AS assessment
+       INNER JOIN assessment_finding AS finding
+         ON finding.tenant_id = assessment.tenant_id
+        AND finding.assessment_run_id = assessment.id
        WHERE finding.tenant_id = ?
-         AND assessment.started_at < ?${scoped.sql}
-         AND assessment.id = (
-           SELECT latest.id
-           FROM assessment_run AS latest
-           WHERE latest.tenant_id = assessment.tenant_id
-             AND latest.domain = assessment.domain
-             AND latest.started_at < ?
-           ORDER BY COALESCE(latest.finished_at, latest.started_at) DESC,
-                    latest.id DESC
-           LIMIT 1
-         )
        ORDER BY assessment.domain, finding.check_id
        LIMIT ?`,
     )
-    .bind(tenantId, period.end, ...scoped.params, period.end, MAX_FINDINGS + 1)
+    .bind(tenantId, period.end, ...scoped.params, tenantId, MAX_FINDINGS + 1)
     .all();
   if (result.results.length > MAX_FINDINGS) {
     throw new Error("scheduled export finding limit exceeded");

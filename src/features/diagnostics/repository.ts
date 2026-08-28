@@ -143,7 +143,7 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
 const totalsSql = `
   WITH window (tenant_id, from_at, to_at, previous_from_at) AS (VALUES (?, ?, ?, ?))
   SELECT
-    (SELECT COUNT(DISTINCT r2_key) FROM ingest_receipt_event
+    (SELECT COUNT(*) FROM ingest_receipt_event
       WHERE tenant_id = (SELECT tenant_id FROM window) AND received_at >= (SELECT from_at FROM window)
         AND received_at < (SELECT to_at FROM window)) AS tenant_attributed_received_payloads,
     (SELECT COUNT(DISTINCT report.r2_key) FROM report

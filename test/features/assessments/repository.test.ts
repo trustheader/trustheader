@@ -46,6 +46,11 @@ describe("assessment feature repository", () => {
       ["find", "tenant-a", 91],
     ]);
     expect(captures).toHaveLength(2);
+    expect(captures[0]?.sql).toMatch(
+      /FROM\s+dmarc_auth_dkim\s+AS\s+auth[\s\S]*?INNER\s+JOIN\s+dmarc_row\s+AS\s+row[\s\S]*?INNER\s+JOIN\s+report[\s\S]*?report\.policy_domain\s*=\s*\?[\s\S]*?GROUP\s+BY/u,
+    );
+    expect(captures[0]?.sql.match(/\bdmarc_row\b/gu)).toHaveLength(1);
+    expect(captures[0]?.sql).not.toContain("scoped_rows");
     for (const capture of captures) {
       expect(capture.sql).toMatch(/WHERE\s+\w+\.tenant_id\s*=\s*\?/iu);
       expect(capture.sql).not.toContain("tenant-a");

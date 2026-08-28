@@ -1,6 +1,7 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
-import type { TenantDatabase } from "../../../src/data/tenant";
+import type { TenantDatabase, TenantStatement } from "../../../src/data/tenant";
 import { createD1ScheduledExportDataSource } from "../../../src/features/exports/source";
 
 const period = {
@@ -168,7 +169,7 @@ describe("scheduled export D1 snapshot source", () => {
             },
           ];
         }
-        if (sql.includes("FROM assessment_finding")) {
+        if (sql.includes("assessment_finding AS finding")) {
           return [
             {
               tenant_id: "tenant-a",
@@ -279,6 +280,109 @@ describe("scheduled export D1 snapshot source", () => {
       complianceTrend: { direction: "unavailable", domainsCompared: 0 },
     });
   });
+
+  it("loads only the latest scoped assessment findings in deterministic order", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`
+      CREATE TABLE assessment_run (
+        id INTEGER PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        domain TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE TABLE assessment_finding (
+        tenant_id TEXT NOT NULL,
+        assessment_run_id INTEGER NOT NULL,
+        check_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        detail TEXT
+      );
+    `);
+    const addRun = sqlite.prepare(
+      "INSERT INTO assessment_run (id, tenant_id, domain, started_at, finished_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    const addFinding = sqlite.prepare(
+      "INSERT INTO assessment_finding (tenant_id, assessment_run_id, check_id, status, severity, detail) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    addRun.run(1, "tenant-a", "alpha.example", "2026-08-01T08:00:00.000Z", null);
+    addRun.run(2, "tenant-a", "alpha.example", "2026-08-01T12:00:00.000Z", null);
+    addRun.run(3, "tenant-a", "alpha.example", "2026-08-01T12:00:00.000Z", null);
+    addRun.run(4, "tenant-a", "beta.example", "2026-08-01T14:00:00.000Z", null);
+    addRun.run(5, "tenant-a", "alpha.example", period.end, null);
+    addRun.run(6, "tenant-b", "alpha.example", "2026-08-01T16:00:00.000Z", null);
+    addFinding.run("tenant-a", 1, "old", "fail", "critical", null);
+    addFinding.run("tenant-a", 2, "tied-but-older", "fail", "critical", null);
+    addFinding.run("tenant-a", 3, "alpha", "pass", "info", null);
+    addFinding.run("tenant-a", 3, "zeta", "warn", "warn", "latest alpha finding");
+    addFinding.run("tenant-a", 4, "beta", "pass", "info", null);
+    addFinding.run("tenant-a", 5, "future", "fail", "critical", null);
+    addFinding.run("tenant-b", 6, "other-tenant", "fail", "critical", null);
+
+    const queries: string[] = [];
+    const source = createD1ScheduledExportDataSource(
+      sqliteFindingsDatabase(sqlite, (sql) => {
+        queries.push(sql);
+        if (sql.includes("FROM monitored_domain")) {
+          return [
+            { tenant_id: "tenant-a", domain: "alpha.example" },
+            { tenant_id: "tenant-a", domain: "beta.example" },
+          ];
+        }
+        return snapshotRows(snapshotQueryKind(sql));
+      }),
+    );
+
+    await expect(
+      source.loadSnapshot("tenant-a", { kind: "all-domains" }, period),
+    ).resolves.toMatchObject({
+      findings: [
+        { policyDomain: "alpha.example", title: "alpha", status: "pass", severity: "info" },
+        {
+          policyDomain: "alpha.example",
+          title: "zeta",
+          status: "warn",
+          severity: "warn",
+          detail: "latest alpha finding",
+        },
+        { policyDomain: "beta.example", title: "beta", status: "pass", severity: "info" },
+      ],
+    });
+    await expect(
+      source.loadSnapshot(
+        "tenant-a",
+        { kind: "policy-domain", policyDomain: "alpha.example" },
+        period,
+      ),
+    ).resolves.toMatchObject({
+      findings: [
+        { policyDomain: "alpha.example", title: "alpha", status: "pass", severity: "info" },
+        {
+          policyDomain: "alpha.example",
+          title: "zeta",
+          status: "warn",
+          severity: "warn",
+          detail: "latest alpha finding",
+        },
+      ],
+    });
+
+    const findingQueries = queries.filter((sql) => sql.includes("assessment_finding AS finding"));
+    expect(findingQueries).toHaveLength(2);
+    for (const sql of findingQueries) {
+      expect(sql).toContain("WITH latest_assessments AS");
+      expect(sql).toContain("ROW_NUMBER() OVER");
+      expect(sql).toContain("WHERE candidate.tenant_id = ?");
+      expect(sql).toContain("AND candidate.started_at < ?");
+      expect(sql).toContain("ORDER BY assessment.domain, finding.check_id");
+      expect(sql).toContain("LIMIT ?");
+      expect(sql).not.toContain("SELECT latest.id");
+      expect(sql).not.toContain("assessment.id = (");
+    }
+    expect(findingQueries[1]).toContain("AND candidate.domain = ?");
+    sqlite.close();
+  });
 });
 
 function fixtureDatabase(rows: (sql: string) => Record<string, unknown>[]): TenantDatabase {
@@ -301,6 +405,53 @@ function fixtureDatabase(rows: (sql: string) => Record<string, unknown>[]): Tena
       return statement;
     },
   };
+}
+
+function sqliteFindingsDatabase(
+  sqlite: DatabaseSync,
+  fixtureRows: (sql: string) => Record<string, unknown>[],
+): TenantDatabase {
+  return {
+    prepare(sql): TenantStatement {
+      let bindings: readonly unknown[] = [];
+      const statement: TenantStatement = {
+        bind(...values) {
+          bindings = values;
+          return this;
+        },
+        async first() {
+          return fixtureRows(sql)[0] ?? null;
+        },
+        async all() {
+          const rows = fixtureRows(sql);
+          if (sql.includes("assessment_finding AS finding")) {
+            return {
+              results: sqlite.prepare(sql).all(...sqliteBindings(bindings)) as unknown[],
+            };
+          }
+          return { results: rows };
+        },
+        async run() {
+          return {};
+        },
+      };
+      return statement;
+    },
+  };
+}
+
+function sqliteBindings(values: readonly unknown[]): SQLInputValue[] {
+  return values.map((value) => {
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "bigint"
+    ) {
+      return value;
+    }
+    throw new Error("test database received a non-SQL binding");
+  });
 }
 
 type SnapshotQueryKind =

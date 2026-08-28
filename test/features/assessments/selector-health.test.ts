@@ -1,7 +1,9 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { describe, expect, it } from "vitest";
 
-import { projectSelectorSnapshotEvidence } from "../../../src/features/assessments/selector-health";
 import { createAssessmentFeatureRepository } from "../../../src/features/assessments/repository";
+import { projectSelectorSnapshotEvidence } from "../../../src/features/assessments/selector-health";
 
 describe("selector snapshot evidence", () => {
   it("never reduces multiple TXT RRs and keeps key fields unknown", () => {
@@ -95,6 +97,64 @@ describe("selector snapshot evidence", () => {
 });
 
 describe("selector snapshot storage reads", () => {
+  it("retains all TXT answers from exactly the newest twelve snapshots per selector", async () => {
+    const sqlite = selectorSnapshotDatabase();
+    try {
+      const insertSnapshot = sqlite.prepare(
+        `INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at)
+         VALUES (?, ?, ?, ?)`,
+      );
+      const insertRecord = sqlite.prepare(
+        `INSERT INTO domain_dns_snapshot_record
+           (tenant_id, snapshot_id, record_kind, record_type, selector_key,
+            answer_index, state, value)
+         VALUES (?, ?, 'dkim', 'TXT', ?, ?, 'present', ?)`,
+      );
+      for (let index = 1; index <= 13; index += 1) {
+        const snapshotId = `snapshot-${String(index)}`;
+        const observedAt = `2026-08-${String(index).padStart(2, "0")}T00:00:00.000Z`;
+        insertSnapshot.run("tenant-a", snapshotId, "example.invalid", observedAt);
+        insertRecord.run("tenant-a", snapshotId, "mail", 0, `mail-${String(index)}-a`);
+        if (index === 13) {
+          insertRecord.run("tenant-a", snapshotId, "mail", 1, "mail-13-b");
+          insertRecord.run("tenant-a", snapshotId, "secondary", 0, "secondary-13-a");
+        }
+      }
+
+      const repository = createAssessmentFeatureRepository(
+        {
+          listAssessmentRuns: () => Promise.resolve([]),
+          findAssessmentRun: () => Promise.resolve(null),
+        },
+        sqliteTenantDatabase(sqlite),
+      );
+      const snapshots = await repository.listSelectorSnapshotHistory?.(
+        "tenant-a",
+        "example.invalid",
+      );
+
+      expect(snapshots).toEqual([
+        ...Array.from({ length: 12 }, (_, offset) => {
+          const index = offset + 2;
+          return {
+            selector: "mail",
+            observedAt: `2026-08-${String(index).padStart(2, "0")}T00:00:00.000Z`,
+            state: "present",
+            answers: index === 13 ? ["mail-13-a", "mail-13-b"] : [`mail-${String(index)}-a`],
+          };
+        }),
+        {
+          selector: "secondary",
+          observedAt: "2026-08-13T00:00:00.000Z",
+          state: "present",
+          answers: ["secondary-13-a"],
+        },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("groups one ordered TXT RRset per snapshot and scopes provenance to its tenant", async () => {
     const captures: { sql: string; bindings: unknown[] }[] = [];
     const repository = createAssessmentFeatureRepository(
@@ -148,8 +208,12 @@ describe("selector snapshot storage reads", () => {
       repository.listSelectorDiscoveryClaims?.("tenant-a", "Example.Invalid."),
     ).resolves.toEqual([{ selector: "mail", discoveredBy: "operator" }]);
     expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 12]);
-    expect(captures[0]?.sql).toContain("ORDER BY lower(record.selector_key)");
-    expect(captures[0]?.sql).toContain("ROW_NUMBER() OVER");
+    expect(captures[0]?.sql).toContain("DENSE_RANK() OVER");
+    expect(captures[0]?.sql).not.toContain("selected_snapshots");
+    expect(captures[0]?.sql).toContain("CROSS JOIN domain_dns_snapshot_record AS record");
+    expect(captures[0]?.sql.match(/\bdomain_dns_snapshot\b/gu)).toHaveLength(1);
+    expect(captures[0]?.sql.match(/\bdomain_dns_snapshot_record\b/gu)).toHaveLength(1);
+    expect(captures[0]?.sql).toContain("ORDER BY lower(selector_key)");
     expect(captures[1]?.bindings).toEqual(["tenant-a", "example.invalid"]);
     expect(captures[1]?.sql).toContain("FROM dkim_selector_provenance");
   });
@@ -180,6 +244,53 @@ function fakeDatabase(
           return { all: () => Promise.resolve({ results }) };
         },
       };
+    },
+  } as never;
+}
+
+function selectorSnapshotDatabase(): DatabaseSync {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE domain_dns_snapshot (
+      tenant_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      domain TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
+      PRIMARY KEY (tenant_id, id)
+    );
+    CREATE TABLE domain_dns_snapshot_record (
+      tenant_id TEXT NOT NULL,
+      snapshot_id TEXT NOT NULL,
+      record_kind TEXT NOT NULL,
+      record_type TEXT NOT NULL,
+      selector_key TEXT NOT NULL,
+      answer_index INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      value TEXT,
+      PRIMARY KEY (tenant_id, snapshot_id, record_kind, record_type, selector_key, answer_index)
+    );
+    CREATE INDEX domain_dns_snapshot_by_tenant_domain_observed_at
+      ON domain_dns_snapshot (tenant_id, domain, observed_at DESC, id DESC);
+    CREATE INDEX domain_dns_snapshot_record_by_tenant_snapshot
+      ON domain_dns_snapshot_record (tenant_id, snapshot_id, answer_index);
+  `);
+  return sqlite;
+}
+
+function sqliteTenantDatabase(sqlite: DatabaseSync) {
+  return {
+    prepare(sql: string) {
+      let bindings: readonly (string | number | bigint | null)[] = [];
+      const statement = {
+        bind(...values: (string | number | bigint | null)[]) {
+          bindings = values;
+          return statement;
+        },
+        all() {
+          return Promise.resolve({ results: sqlite.prepare(sql).all(...bindings) });
+        },
+      };
+      return statement;
     },
   } as never;
 }
