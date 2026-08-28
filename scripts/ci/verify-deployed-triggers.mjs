@@ -17,8 +17,15 @@ function requiredEnvironment(name) {
 }
 
 function configPath(argumentsList) {
-  if (argumentsList.length !== 2 || argumentsList[0] !== "--config") {
-    fail("usage: verify-deployed-triggers.mjs --config <resolved-config.json>");
+  if (
+    argumentsList.length !== 4 ||
+    argumentsList[0] !== "--config" ||
+    argumentsList[2] !== "--deployment-environment" ||
+    !["staging", "production"].includes(argumentsList[3])
+  ) {
+    fail(
+      "usage: verify-deployed-triggers.mjs --config <resolved-config.json> --deployment-environment <staging|production>",
+    );
   }
   return argumentsList[1];
 }

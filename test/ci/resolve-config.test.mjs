@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
@@ -21,6 +22,54 @@ const resolvedValues = {
   D1_DATABASE_ID: "12345678-1234-4234-8234-123456789abc",
   KV_NAMESPACE_ID: "0123456789abcdef0123456789abcdef",
 };
+const productionValues = {
+  identifiers: {
+    d1DatabaseId: "abcdef12-1234-4234-8234-123456789abc",
+    kvNamespaceId: "abcdefabcdefabcdefabcdefabcdefab",
+    rateLimitNamespaceIds: {
+      "ingest.INGEST_RATE_LIMITER": "rate-limit-ingest",
+      "public.TLSRPT_RATE_LIMITER": "rate-limit-public",
+    },
+    secretStoreIds: {
+      "ingest.TELEMETRY_SUBJECT_KEY_SECRET_STORE": "store-ingest-telemetry",
+      "processor.TELEMETRY_SUBJECT_KEY_SECRET_STORE": "store-processor-telemetry",
+      "processor.WEBHOOK_SIGNING_SECRET_STORE": "store-processor-webhook",
+      "processor.ALERT_CHANNEL_APPROVED_HOSTS_STORE": "store-processor-hosts",
+      "app.ACCESS_TEAM_DOMAIN_STORE": "store-app-access-domain",
+      "app.ACCESS_POLICY_AUD_STORE": "store-app-access-aud",
+      "app.WEBHOOK_SIGNING_SECRET_STORE": "store-app-webhook",
+      "app.ALERT_CHANNEL_APPROVED_HOSTS_STORE": "store-app-hosts",
+      "report_auth_dns.REPORT_AUTH_DNS_TOKEN_STORE": "store-dns-token",
+      "report_auth_dns.REPORT_AUTH_ZONE_ID_STORE": "store-dns-zone",
+    },
+  },
+  hostnames: {
+    routes: { app: { 0: "app.example.test" }, public: { 0: "public.example.test" } },
+    vars: {
+      ingest: {
+        REPORTING_DOMAIN: "reports.example.test",
+        NOTIFICATION_FROM_ADDRESS: "alerts@example.test",
+      },
+      processor: {
+        REPORTING_DOMAIN: "reports.example.test",
+        NOTIFICATION_FROM_ADDRESS: "alerts@example.test",
+        APPLICATION_BASE_URL: "https://app.example.test",
+      },
+      app: {
+        REPORTING_DOMAIN: "reports.example.test",
+        NOTIFICATION_FROM_ADDRESS: "alerts@example.test",
+        APPLICATION_BASE_URL: "https://app.example.test",
+        PUBLIC_HOSTED_ASSET_ORIGIN: "https://public.example.test",
+      },
+      report_auth_dns: { REPORTING_DOMAIN: "reports.example.test" },
+      public: {
+        REPORTING_DOMAIN: "reports.example.test",
+        NOTIFICATION_FROM_ADDRESS: "alerts@example.test",
+        PUBLIC_HOSTED_ASSET_ORIGIN: "https://public.example.test",
+      },
+    },
+  },
+};
 
 function temporaryDirectory(prefix) {
   const directory = mkdtempSync(path.join(tmpdir(), prefix));
@@ -28,12 +77,25 @@ function temporaryDirectory(prefix) {
   return directory;
 }
 
-function runResolver(input, output, environment = resolvedValues) {
+function runResolver(
+  input,
+  output,
+  environment = resolvedValues,
+  deploymentEnvironment = "staging",
+) {
   try {
     return {
       output: execFileSync(
         process.execPath,
-        [resolverScript, "--input", input, "--output", output],
+        [
+          resolverScript,
+          "--input",
+          input,
+          "--output",
+          output,
+          "--deployment-environment",
+          deploymentEnvironment,
+        ],
         {
           cwd: repositoryRoot,
           encoding: "utf8",
@@ -49,6 +111,39 @@ function runResolver(input, output, environment = resolvedValues) {
   }
 }
 
+function namedResourceAndHostFields(config) {
+  const fields = [];
+  const resourceKeys = new Set([
+    "name",
+    "bucket_name",
+    "database_name",
+    "queue",
+    "dataset",
+    "service",
+    "script_name",
+    "pattern",
+    "REPORTING_DOMAIN",
+    "NOTIFICATION_FROM_ADDRESS",
+    "APPLICATION_BASE_URL",
+    "PUBLIC_HOSTED_ASSET_ORIGIN",
+  ]);
+  for (const [workerName, worker] of Object.entries(config.env)) {
+    const walk = (value, key = "") => {
+      if (Array.isArray(value)) {
+        for (const item of value) walk(item);
+        return;
+      }
+      if (value !== null && typeof value === "object") {
+        for (const [nestedKey, nestedValue] of Object.entries(value)) walk(nestedValue, nestedKey);
+        return;
+      }
+      if (resourceKeys.has(key)) fields.push([workerName, key, value]);
+    };
+    walk(worker);
+  }
+  return fields;
+}
+
 afterEach(() => {
   for (const temporaryPath of temporaryPaths.splice(0)) {
     rmSync(temporaryPath, { force: true, recursive: true });
@@ -56,6 +151,50 @@ afterEach(() => {
 });
 
 describe("deployment configuration resolver", () => {
+  it("refuses to resolve without an explicit deployment environment", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+
+    const result = (() => {
+      try {
+        execFileSync(
+          process.execPath,
+          [resolverScript, "--input", input, "--output", path.join(outputRoot, "resolved.json")],
+          {
+            cwd: repositoryRoot,
+            encoding: "utf8",
+            env: { ...process.env, ...resolvedValues },
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+        return { error: "", status: 0 };
+      } catch (error) {
+        return { error: error.stderr, status: error.status };
+      }
+    })();
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("deployment-environment");
+  });
+
+  it("refuses an unknown deployment environment", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+
+    const result = runResolver(
+      input,
+      path.join(outputRoot, "resolved.json"),
+      resolvedValues,
+      "unknown",
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("unknown deployment environment");
+  });
   it("fails closed when a required protected-environment value is absent", () => {
     const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
@@ -159,5 +298,49 @@ describe("deployment configuration resolver", () => {
     expect(resolved.env.processor.d1_databases[0].migrations_dir).toBe(
       path.join(inputRoot, "migrations"),
     );
+  });
+
+  it("keeps every staging resource name and hostname byte-identical", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+
+    const result = runResolver(input, output);
+    const tracked = ts.parseConfigFileTextToJson(input, readFileSync(input, "utf8")).config;
+    const resolved = JSON.parse(readFileSync(output, "utf8"));
+
+    expect(result.status).toBe(0);
+    expect(namedResourceAndHostFields(resolved)).toEqual(namedResourceAndHostFields(tracked));
+  });
+
+  it("requires protected production values and resolves isolated production names without printing them", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+
+    const missingProtectedConfig = runResolver(input, output, resolvedValues, "production");
+    expect(missingProtectedConfig.status).toBe(1);
+    expect(missingProtectedConfig.error).toContain("DEPLOYMENT_PROTECTED_CONFIG");
+
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(productionValues) },
+      "production",
+    );
+    const resolved = JSON.parse(readFileSync(output, "utf8"));
+
+    expect(result).toMatchObject({ error: "", output: "", status: 0 });
+    expect(resolved.env.app.name).toBe("dmarc-reporties-production-app");
+    expect(resolved.env.app.routes[0].pattern).toBe(productionValues.hostnames.routes.app[0]);
+    expect(resolved.env.app.d1_databases[0].database_id).toBe(
+      productionValues.identifiers.d1DatabaseId,
+    );
+    expect(resolved.env.app.kv_namespaces[0].id).toBe(productionValues.identifiers.kvNamespaceId);
+    expect(JSON.stringify(resolved)).not.toContain('dmarc-reporties-app"');
   });
 });
