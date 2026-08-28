@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "identifier": {
+    "name": "deploymentEnvironment",
+    "cliFlag": "--deployment-environment",
+    "allowedValues": ["staging", "production"],
+    "default": null
+  },
+  "environments": {
+    "staging": {
+      "resourcePrefix": "dmarc-reporties",
+      "configurationSource": "tracked-legacy",
+      "promotion": "main"
+    },
+    "production": {
+      "resourcePrefix": "dmarc-reporties-production",
+      "configurationSource": "protected-environment",
+      "promotion": "release"
+    }
+  },
+  "threadedThrough": [
+    "workerNames",
+    "d1Database",
+    "r2Buckets",
+    "queues",
+    "kvNamespaces",
+    "durableObjectNamespaces",
+    "customDomains",
+    "accessApplication",
+    "deployCommands",
+    "migrationCommands",
+    "evidenceCommands"
+  ]
+}
