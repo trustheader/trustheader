@@ -93,6 +93,67 @@ describe("assessment run controls", () => {
     expect(markup).toContain("Assessment queued.");
   });
 
+  it("offers separate retry actions for history and selected-run detail failures", () => {
+    const retryHistory = vi.fn();
+    const retryDetail = vi.fn();
+    const markup = renderToStaticMarkup(
+      createElement(AssessmentRunControls, {
+        policyDomain,
+        state: {
+          status: "error",
+          runs: [assessment(42)],
+          nextCursor: null,
+          error: "Assessment history unavailable.",
+          detail: null,
+          detailStatus: "error",
+          detailError: "Selected run detail unavailable.",
+          loadMoreError: null,
+          loadingMore: false,
+          busy: false,
+          trigger: null,
+          onTrigger: () => undefined,
+          onLoadMore: () => undefined,
+          onRetryHistory: retryHistory,
+          onRetryDetail: retryDetail,
+        },
+      }),
+    );
+
+    expect(markup).toContain("Assessment history unavailable.");
+    expect(markup).toContain("Selected run detail unavailable.");
+    expect(markup).toContain('aria-label="Retry loading assessment history"');
+    expect(markup).toContain('aria-label="Retry loading selected assessment run"');
+    expect(markup).toContain('type="button"');
+  });
+
+  it("announces selected-run detail loading without dropping the loaded run set", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AssessmentRunControls, {
+        policyDomain,
+        state: {
+          status: "ready",
+          runs: [assessment(42), assessment(41)],
+          nextCursor: null,
+          error: null,
+          detail: null,
+          detailStatus: "loading",
+          detailError: null,
+          loadMoreError: null,
+          loadingMore: false,
+          busy: false,
+          trigger: null,
+          onTrigger: () => undefined,
+          onLoadMore: () => undefined,
+          onRetryHistory: () => undefined,
+          onRetryDetail: () => undefined,
+        },
+      }),
+    );
+
+    expect(markup).toContain("Loading the selected assessment run");
+    expect(markup).not.toContain("could not be loaded");
+  });
+
   it("posts only the selected policy domain and accepts the coordinator states", async () => {
     const request = vi.fn(async (_path, init) => {
       expect(init).toMatchObject({

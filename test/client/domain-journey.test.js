@@ -123,4 +123,18 @@ describe("domain setup journey", () => {
     expect(markup).toContain("remains unproven until a report arrives");
     expect(markup).toContain('data-step-state="waiting"');
   });
+
+  it("renders an invalid response as recoverable failure instead of an empty journey", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SetupJourney, {
+        data: null,
+        domain: "mail.example.invalid",
+        onRetry: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain("Setup journey could not be read");
+    expect(markup).toContain('aria-label="Retry loading the setup journey"');
+    expect(markup).not.toContain("No setup journey");
+  });
 });

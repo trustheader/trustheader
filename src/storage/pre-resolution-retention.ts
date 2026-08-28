@@ -3,6 +3,7 @@ import { budgetDecision, type IngestBudgetDecision } from "../ingest/budget";
 export const PRE_RESOLUTION_RAW_RETENTION_DAYS = 30;
 export const PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS = 90;
 export const MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN = 32;
+export const MAX_PRE_RESOLUTION_PURGE_BATCHES_PER_CYCLE = 400;
 
 export type PreResolutionOutcome = "unknown" | "inactive" | "removed" | "ambiguous";
 
@@ -14,10 +15,11 @@ export interface PreResolutionSqlCommand {
 export interface PreResolutionArchiveDatabase {
   run(command: PreResolutionSqlCommand): Promise<{ readonly changes: number }>;
   all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]>;
+  batch(commands: readonly PreResolutionSqlCommand[]): Promise<void>;
 }
 
 export interface PreResolutionArchiveDeleter {
-  delete(key: string): Promise<void>;
+  delete(keys: string | string[]): Promise<void>;
 }
 
 export interface RecordPreResolutionArchiveInput {
@@ -40,6 +42,14 @@ export interface PreResolutionRetentionResult {
   readonly decision: IngestBudgetDecision;
 }
 
+export interface PreResolutionRetentionCycleResult {
+  readonly rawDeleted: number;
+  readonly lifecycleDeleted: number;
+  readonly batches: number;
+  readonly hasMore: boolean;
+  readonly decision: IngestBudgetDecision;
+}
+
 export function createD1PreResolutionArchiveDatabase(
   database: D1Database,
 ): PreResolutionArchiveDatabase {
@@ -57,6 +67,11 @@ export function createD1PreResolutionArchiveDatabase(
         .bind(...command.params)
         .all<T>();
       return result.results;
+    },
+    async batch(commands): Promise<void> {
+      await database.batch(
+        commands.map((command) => database.prepare(command.sql).bind(...command.params)),
+      );
     },
   };
 }
@@ -128,28 +143,28 @@ export async function maintainPreResolutionArchives(input: {
   let lifecycleDeleted = 0;
   const observedAt = new Date(now).toISOString();
 
-  for (const target of selected) {
-    if (target.raw_present === 1) {
-      await input.archive.delete(target.r2_key);
-      rawDeleted += 1;
-    }
+  const rawKeys = selected
+    .filter((target) => target.raw_present === 1)
+    .map((target) => target.r2_key);
+  if (rawKeys.length > 0) await input.archive.delete(rawKeys);
+  rawDeleted = rawKeys.length;
 
+  const commands = selected.map((target): PreResolutionSqlCommand => {
     if (target.action === "delete-lifecycle") {
-      await input.database.run({
+      lifecycleDeleted += 1;
+      return {
         sql: "DELETE FROM pre_resolution_ingest_archive WHERE r2_key = ?",
         params: [target.r2_key],
-      });
-      lifecycleDeleted += 1;
-      continue;
+      };
     }
-
-    await input.database.run({
+    return {
       sql: `UPDATE pre_resolution_ingest_archive
         SET raw_deleted_at = COALESCE(raw_deleted_at, ?)
         WHERE r2_key = ?`,
       params: [observedAt, target.r2_key],
-    });
-  }
+    };
+  });
+  if (commands.length > 0) await input.database.batch(commands);
 
   const deferred = rows.length > MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN;
   return {
@@ -165,6 +180,37 @@ export async function maintainPreResolutionArchives(input: {
         ? "pre-resolution-retention-work-deferred"
         : "pre-resolution-retention-work-complete",
     }),
+  };
+}
+
+export async function drainPreResolutionArchives(input: {
+  readonly database: PreResolutionArchiveDatabase;
+  readonly archive: PreResolutionArchiveDeleter;
+  readonly now: Date;
+  readonly maxBatches?: number;
+}): Promise<PreResolutionRetentionCycleResult> {
+  const maxBatches = input.maxBatches ?? MAX_PRE_RESOLUTION_PURGE_BATCHES_PER_CYCLE;
+  if (!Number.isSafeInteger(maxBatches) || maxBatches < 1) {
+    throw new Error("pre-resolution retention maxBatches must be a positive safe integer");
+  }
+
+  let rawDeleted = 0;
+  let lifecycleDeleted = 0;
+  let batches = 0;
+  let result: PreResolutionRetentionResult;
+  do {
+    result = await maintainPreResolutionArchives(input);
+    rawDeleted += result.rawDeleted;
+    lifecycleDeleted += result.lifecycleDeleted;
+    batches += 1;
+  } while (result.decision.disposition === "defer" && batches < maxBatches);
+
+  return {
+    rawDeleted,
+    lifecycleDeleted,
+    batches,
+    hasMore: result.decision.disposition === "defer",
+    decision: result.decision,
   };
 }
 

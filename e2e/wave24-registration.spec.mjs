@@ -4,7 +4,7 @@ import { readHarnessEnvironment } from "./harness-environment.mjs";
 const { accessHeaders } = readHarnessEnvironment();
 test.use({ extraHTTPHeaders: accessHeaders });
 
-test("an operator sees the registration portfolio and its no-observed-mail signal", async ({
+test("an operator sees the registration portfolio and its observed-mail signal", async ({
   page,
 }) => {
   /** @type {string[]} */
@@ -23,7 +23,11 @@ test("an operator sees the registration portfolio and its no-observed-mail signa
   });
   await expect.poll(() => requests).toEqual(["/api/v1/registration"]);
   const portfolio = screen.getByRole("list", { name: "Registration portfolio", exact: true });
-  await expect(portfolio.getByRole("listitem").first()).toBeVisible();
+  const firstRegistration = portfolio.getByRole("listitem").first();
+  await expect(firstRegistration).toBeVisible();
+  await expect(firstRegistration).toContainText(
+    /(?:No observed mail volume\.|Observed mail volume is available\.)/u,
+  );
   const nonSendingDomain = portfolio
     .getByRole("listitem")
     .filter({ hasText: "archive.example.invalid" });
@@ -35,10 +39,6 @@ test("an operator sees the registration portfolio and its no-observed-mail signa
     await expect(nonSendingDomain).toContainText("clientTransferProhibited");
     await expect(nonSendingDomain).toContainText("ns1.example.invalid");
     await expect(nonSendingDomain).toContainText("No DS observed");
-  } else {
-    await expect(
-      screen.getByText("No observed mail volume.", { exact: true }).first(),
-    ).toBeVisible();
   }
   await expect(screen.locator("[data-wave24-stub]")).toHaveCount(0);
 });

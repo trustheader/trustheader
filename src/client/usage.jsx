@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { Button, ErrorState } from "./design-system.jsx";
 
 export async function loadUsage(request = defaultFetch) {
   const response = await request("/api/v1/usage");
@@ -12,8 +13,10 @@ export async function loadUsage(request = defaultFetch) {
 
 export default function UsagePage({ request = defaultFetch }) {
   const [state, setState] = useState({ usage: null, error: "", loading: true });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let active = true;
+    setState({ usage: null, error: "", loading: true });
     void loadUsage(request).then(
       (usage) => {
         if (active) setState({ usage, error: "", loading: false });
@@ -31,10 +34,26 @@ export default function UsagePage({ request = defaultFetch }) {
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, retryToken]);
 
   if (state.loading) return <p role="status">Loading storage and usage…</p>;
-  if (state.error) return <p role="alert">{state.error}</p>;
+  if (state.error) {
+    return (
+      <ErrorState
+        title="Storage and usage data could not load"
+        action={
+          <Button
+            aria-label="Retry loading storage and usage data"
+            onClick={() => setRetryToken((current) => current + 1)}
+          >
+            Try again
+          </Button>
+        }
+      >
+        {state.error}
+      </ErrorState>
+    );
+  }
   return <UsageView usage={state.usage} />;
 }
 

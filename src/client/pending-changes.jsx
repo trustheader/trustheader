@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher";
-import { EmptyState, ErrorState, LoadingState } from "./design-system.jsx";
+import { Button, EmptyState, ErrorState, LoadingState } from "./design-system.jsx";
 import { useSurface } from "./surface-shared.jsx";
 
 const pendingChangesPath = "/api/v1/pending-changes";
@@ -37,7 +37,17 @@ export default function PendingChangesPage() {
       {decisionError === null ? null : <p role="alert">{decisionError}</p>}
       {state.status === "loading" ? <LoadingState label="Loading pending changes" /> : null}
       {state.status === "error" ? (
-        <ErrorState title="Pending changes are unavailable">
+        <ErrorState
+          title="Pending changes are unavailable"
+          action={
+            <Button
+              aria-label="Retry loading pending changes"
+              onClick={() => setReload((value) => value + 1)}
+            >
+              Try again
+            </Button>
+          }
+        >
           The protected change queue could not be loaded.
         </ErrorState>
       ) : null}

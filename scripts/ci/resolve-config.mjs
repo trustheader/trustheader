@@ -170,6 +170,35 @@ function protectedValue(values, group, key) {
   );
 }
 
+function protectedSecretName(values, workerName, binding, stagingSecretName) {
+  const secretNames = requiredObject(values.identifiers.secretNames, "protected secretNames");
+  const workerSecretNames = requiredObject(
+    secretNames[workerName],
+    `protected secretNames.${workerName}`,
+  );
+  const label = `protected secretNames.${workerName}.${binding}`;
+  const secretName = requiredString(workerSecretNames[binding], label);
+  const expectedSecretName = `PRODUCTION_${requiredString(
+    stagingSecretName,
+    `tracked secret name for ${workerName}.${binding}`,
+  )}`;
+  if (secretName !== expectedSecretName) fail(`${label} must equal ${expectedSecretName}`);
+  return secretName;
+}
+
+function validateStagingSecretNames(config) {
+  for (const [workerName, worker] of Object.entries(config.env)) {
+    for (const secret of worker.secrets_store_secrets ?? []) {
+      const secretName = requiredString(
+        secret.secret_name,
+        `staging ${workerName}.${secret.binding}`,
+      );
+      if (secretName.startsWith("PRODUCTION_"))
+        fail(`staging ${workerName}.${secret.binding} must not use a production secret name`);
+    }
+  }
+}
+
 function protectedHostValue(values, group, workerName, variableName) {
   const workers = requiredObject(values.hostnames?.[group], `protected hostnames.${group}`);
   const worker = requiredObject(workers[workerName], `protected hostnames.${group}.${workerName}`);
@@ -250,6 +279,12 @@ function resolveProtectedValues(config, protectedConfig) {
         "secretStoreIds",
         `${workerName}.${secret.binding}`,
       );
+      secret.secret_name = protectedSecretName(
+        protectedConfig,
+        workerName,
+        secret.binding,
+        secret.secret_name,
+      );
     }
     for (const [routeIndex, route] of (worker.routes ?? []).entries()) {
       if (route.custom_domain === true)
@@ -297,6 +332,8 @@ async function main() {
   if (protectedConfig !== undefined) {
     prefixResourceNames(config, "dmarc-reporties", deployment.resourcePrefix);
     resolveProtectedValues(config, protectedConfig);
+  } else {
+    validateStagingSecretNames(config);
   }
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, {

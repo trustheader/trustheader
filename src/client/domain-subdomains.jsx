@@ -1,4 +1,4 @@
-import { Button, EmptyState, Panel, StatusPill } from "./design-system.jsx";
+import { Button, EmptyState, ErrorState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
@@ -39,20 +39,33 @@ export default function DomainSubdomainsPage({ domain }) {
         provenance. Policy coverage is checked against DNS with the bounded tree walk.
       </p>
       {state.status !== "ready" ? (
-        <SurfaceState state={state} />
+        <SurfaceState state={state} onRetry={state.retry} />
       ) : (
-        <SubdomainInventory data={subdomainInventoryState(state.data)} domain={domain} />
+        <SubdomainInventory
+          data={subdomainInventoryState(state.data)}
+          domain={domain}
+          onRetry={state.retry}
+        />
       )}
     </section>
   );
 }
 
-export function SubdomainInventory({ data, domain }) {
+export function SubdomainInventory({ data, domain, onRetry = undefined }) {
   if (data === null || data.policyDomain !== domain) {
     return (
-      <EmptyState title="Subdomain inventory could not be read">
+      <ErrorState
+        title="Subdomain inventory could not be read"
+        action={
+          typeof onRetry === "function" ? (
+            <Button aria-label="Retry loading subdomain inventory" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
         <p>The subdomain evidence response was invalid.</p>
-      </EmptyState>
+      </ErrorState>
     );
   }
   return (

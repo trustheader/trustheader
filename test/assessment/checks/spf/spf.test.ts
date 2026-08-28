@@ -849,7 +849,7 @@ describe("SPF lookup-budget remediation", () => {
     );
   });
 
-  it("exposes the review-only proposal through the existing lookup-count finding", async () => {
+  it("exposes remediation when the resolver returns the root SPF record unquoted", async () => {
     const names = [
       "one",
       "two",
@@ -863,22 +863,21 @@ describe("SPF lookup-budget remediation", () => {
       "ten",
       "eleven",
     ];
-    const finding = await lookupCountPlugin.check.run(
-      context({
-        "sender.test|TXT": {
-          data: [
-            txt(`v=spf1 ${names.map((name) => `include:${name}.sender.test`).join(" ")} -all`),
-          ],
-        },
-        ...Object.fromEntries(
-          names.map((name, index) => [
-            `${name}.sender.test|TXT`,
-            { data: [txt(`v=spf1 ip4:192.0.2.${String(index + 1)} -all`)] },
-          ]),
-        ),
-      }),
-    );
+    const assessmentContext = context({
+      "sender.test|TXT": {
+        data: [`v=spf1 ${names.map((name) => `include:${name}.sender.test`).join(" ")} -all`],
+      },
+      ...Object.fromEntries(
+        names.map((name, index) => [
+          `${name}.sender.test|TXT`,
+          { data: [txt(`v=spf1 ip4:192.0.2.${String(index + 1)} -all`)] },
+        ]),
+      ),
+    });
+    const recordFinding = await recordPlugin.check.run(assessmentContext);
+    const finding = await lookupCountPlugin.check.run(assessmentContext);
 
+    expect(recordFinding.status).toBe("pass");
     expect(finding.status).toBe("fail");
     expect(finding.detail).toContain("Lookup-cost attribution:");
     expect(finding.detail).toContain("Review-only remediation:");

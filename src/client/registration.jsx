@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { Button, ErrorState } from "./design-system.jsx";
 
 export async function loadRegistrations(request = defaultFetch) {
   const response = await request("/api/v1/registration");
@@ -26,8 +27,10 @@ export function registrationRefreshOutcomeMessage(item) {
 
 export default function RegistrationPage({ request = defaultFetch }) {
   const [state, setState] = useState({ registrations: [], error: "", loading: true });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let active = true;
+    setState({ registrations: [], error: "", loading: true });
     void loadRegistrations(request).then(
       (registrations) => {
         if (active) setState({ registrations, error: "", loading: false });
@@ -44,7 +47,7 @@ export default function RegistrationPage({ request = defaultFetch }) {
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, retryToken]);
   return (
     <section aria-label="Registrations">
       <h1>Registrations</h1>
@@ -52,8 +55,22 @@ export default function RegistrationPage({ request = defaultFetch }) {
         Registration state is observed from authoritative RDAP services. Delivery and availability
         are not guarantees.
       </p>
-      {state.loading ? <p>Loading registration state…</p> : null}
-      {state.error ? <p role="alert">{state.error}</p> : null}
+      {state.loading ? <p role="status">Loading registration state…</p> : null}
+      {state.error ? (
+        <ErrorState
+          title="Registration data could not load"
+          action={
+            <Button
+              aria-label="Retry loading registration data"
+              onClick={() => setRetryToken((current) => current + 1)}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {state.error}
+        </ErrorState>
+      ) : null}
       {!state.loading && !state.error ? (
         <ul aria-label="Registration portfolio">
           {state.registrations.map((item) => (

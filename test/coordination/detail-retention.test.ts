@@ -6,6 +6,7 @@ import {
   createD1DetailRetentionDatabase,
   type DetailRetentionDatabase,
   detailRetentionDays,
+  drainReportDetails,
   expireReportDetails,
   MAX_DETAIL_RETENTION_TARGETS_PER_RUN,
 } from "../../src/storage/detail-retention";
@@ -41,7 +42,12 @@ describe("report-detail retention", () => {
     );
     await expect(
       expireScheduledReportDetails(env, new Date("2026-01-31T00:00:00.000Z")),
-    ).resolves.toEqual({ dmarcRowsDeleted: 0, tlsrptPoliciesDeleted: 0, hasMore: false });
+    ).resolves.toEqual({
+      dmarcRowsDeleted: 0,
+      tlsrptPoliciesDeleted: 0,
+      batches: 1,
+      hasMore: false,
+    });
     expect(bindings[0]).toEqual(["2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", 33]);
   });
 
@@ -145,6 +151,79 @@ describe("report-detail retention", () => {
     expect(batch).toHaveBeenCalledOnce();
     expect(batch.mock.calls[0]?.[0]).toHaveLength(128);
     expect(batch.mock.calls[0]?.[0].some((command) => command.params.includes(33))).toBe(false);
+  });
+
+  it("drains more than the reference daily expiry volume across bounded pages", async () => {
+    const targetCount = 10_240;
+    let remaining = targetCount;
+    const database: DetailRetentionDatabase = {
+      all: <T>() => {
+        const count = Math.min(remaining, MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1);
+        return Promise.resolve(
+          Array.from({ length: count }, (_, index) => ({
+            kind: "dmarc" as const,
+            tenant_id: index % 2 === 0 ? "tenant-a" : "tenant-b",
+            detail_id: targetCount - remaining + index + 1,
+            received_at: "2024-01-01T00:00:00.000Z",
+          })) as T[],
+        );
+      },
+      batch: (commands) => {
+        remaining -= commands.length / 4;
+        return Promise.resolve();
+      },
+    };
+
+    await expect(
+      drainReportDetails({
+        database,
+        now: new Date("2026-01-01T00:00:00.000Z"),
+        retentionDays: 730,
+      }),
+    ).resolves.toEqual({
+      dmarcRowsDeleted: targetCount,
+      tlsrptPoliciesDeleted: 0,
+      batches: 320,
+      hasMore: false,
+    });
+    expect(remaining).toBe(0);
+  });
+
+  it("stops on a partial failure and replays the remaining detail page idempotently", async () => {
+    let remaining = 40;
+    let attempts = 0;
+    const database: DetailRetentionDatabase = {
+      all: <T>() =>
+        Promise.resolve(
+          Array.from(
+            { length: Math.min(remaining, MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1) },
+            (_, index) => ({
+              kind: "dmarc" as const,
+              tenant_id: "tenant-replay",
+              detail_id: index + 1,
+              received_at: "2024-01-01T00:00:00.000Z",
+            }),
+          ) as T[],
+        ),
+      batch: (commands) => {
+        attempts += 1;
+        if (attempts === 1) return Promise.reject(new Error("temporary D1 failure"));
+        remaining -= commands.length / 4;
+        return Promise.resolve();
+      },
+    };
+    const input = {
+      database,
+      now: new Date("2026-01-01T00:00:00.000Z"),
+      retentionDays: 730,
+    } as const;
+
+    await expect(drainReportDetails(input)).rejects.toThrow("temporary D1 failure");
+    await expect(drainReportDetails(input)).resolves.toMatchObject({
+      dmarcRowsDeleted: 40,
+      batches: 2,
+      hasMore: false,
+    });
   });
 });
 

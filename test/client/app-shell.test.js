@@ -61,6 +61,16 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("Loading this view");
   });
 
+  it("renders a named not-found state for malformed encoded dynamic routes", () => {
+    for (const pathname of ["/domains/%/dns", "/inbound/correspondents/%"]) {
+      const markup = renderToStaticMarkup(createElement(AppShell, { pathname }));
+
+      expect(markup).toContain('data-screen="not-found"');
+      expect(markup).toContain("Page not found");
+      expect(markup).not.toContain("Loading this view");
+    }
+  });
+
   it("preserves the selected policy domain across domain-scoped navigation", () => {
     const markup = renderToStaticMarkup(
       createElement(AppShell, {

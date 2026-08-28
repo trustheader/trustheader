@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, Panel, StatusPill } from "./design-system.jsx";
+import { Button, ErrorState, Panel, StatusPill } from "./design-system.jsx";
 import { Timestamp } from "./presentation.jsx";
 
 export async function loadRoles(request = defaultFetch) {
@@ -42,8 +42,9 @@ export default function RolesPage({ request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading", roles: null, error: "" });
   const [identityKey, setIdentityKey] = useState("");
   const [role, setRole] = useState("viewer");
+  const [retryToken, setRetryToken] = useState(0);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setState({ status: "loading", roles: null, error: "" });
     try {
       setState({ status: "ready", roles: await loadRoles(request), error: "" });
@@ -54,11 +55,11 @@ export default function RolesPage({ request = defaultFetch }) {
         error: error instanceof Error ? error.message : "Roles could not be loaded.",
       });
     }
-  }
+  }, [request]);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh, retryToken]);
 
   async function submit(event) {
     event.preventDefault();
@@ -76,7 +77,23 @@ export default function RolesPage({ request = defaultFetch }) {
   }
 
   if (state.status === "loading") return <p role="status">Loading access roles…</p>;
-  if (state.status === "error" && state.roles === null) return <p role="alert">{state.error}</p>;
+  if (state.status === "error" && state.roles === null) {
+    return (
+      <ErrorState
+        title="Access roles could not load"
+        action={
+          <Button
+            aria-label="Retry loading access roles"
+            onClick={() => setRetryToken((current) => current + 1)}
+          >
+            Try again
+          </Button>
+        }
+      >
+        {state.error}
+      </ErrorState>
+    );
+  }
   return (
     <RolesView
       roles={state.roles}

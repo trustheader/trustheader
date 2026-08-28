@@ -100,7 +100,16 @@ export default function RelayPage({ request = defaultFetch }) {
       </p>
       {state.status === "loading" ? <LoadingState label="Loading relay credentials" /> : null}
       {state.status === "error" ? (
-        <ErrorState title="Relay is unavailable">{state.message}</ErrorState>
+        <ErrorState
+          title="Relay is unavailable"
+          action={
+            <Button aria-label="Retry loading relay credentials" onClick={() => void refresh()}>
+              Try again
+            </Button>
+          }
+        >
+          {state.message}
+        </ErrorState>
       ) : null}
       {state.status === "ready" && state.credentials.length === 0 ? (
         <EmptyState title="No relay credentials">

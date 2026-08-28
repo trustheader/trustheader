@@ -68,7 +68,7 @@ export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }
           policyDomain={policyDomain}
           state={domains}
         />
-        <SurfaceState state={state} />
+        <SurfaceState state={state} onRetry={state.retry} />
       </>
     );
   }
@@ -113,12 +113,16 @@ export function DomainScopeSelector({
     if (selectedDomain !== null) onDomainScope?.(selectedDomain);
   }, [onDomainScope, selectedDomain]);
 
-  if (state.status === "error") return <SurfaceError detail={state.detail} />;
+  if (state.status === "error") {
+    return <SurfaceError detail={state.detail} onRetry={state.retry} />;
+  }
   if (state.status !== "ready") {
     return <LoadingState count={1} label="Loading monitored domains" />;
   }
   if (!isDomainList(state.data?.domains)) {
-    return <SurfaceError detail="The monitored domains response was invalid." />;
+    return (
+      <SurfaceError detail="The monitored domains response was invalid." onRetry={state.retry} />
+    );
   }
   if (state.data.domains.length === 0) {
     return (
@@ -187,6 +191,8 @@ export function ownedPolicyDomain(policyDomain, domainState) {
 
 export function AssessmentRunControls({ policyDomain, state }) {
   const feedback = state.trigger;
+  const retryHistory = state.onRetryHistory ?? state.onRetry;
+  const retryDetail = state.onRetryDetail;
   return (
     <Panel aria-labelledby="assessment-run-controls-heading" aria-busy={String(state.busy)}>
       <div className="panel-heading-row">
@@ -222,10 +228,22 @@ export function AssessmentRunControls({ policyDomain, state }) {
           )}
         </p>
       )}
-      {state.detailError === null ? null : (
-        <p className="notice" role="alert">
+      {state.detailStatus === "loading" ? (
+        <p role="status">Loading the selected assessment run…</p>
+      ) : null}
+      {state.detailError == null ? null : (
+        <ErrorState
+          title="Selected assessment run could not be loaded"
+          action={
+            typeof retryDetail === "function" ? (
+              <Button aria-label="Retry loading selected assessment run" onClick={retryDetail}>
+                Try again
+              </Button>
+            ) : null
+          }
+        >
           {state.detailError}
-        </p>
+        </ErrorState>
       )}
       {state.loadMoreError == null ? null : (
         <p className="notice" role="alert">
@@ -235,7 +253,18 @@ export function AssessmentRunControls({ policyDomain, state }) {
       {state.status === "loading" ? (
         <LoadingState count={1} label="Preparing assessment controls" />
       ) : state.status === "error" ? (
-        <ErrorState title="Assessment controls could not be prepared">{state.error}</ErrorState>
+        <ErrorState
+          title="Assessment controls could not be prepared"
+          action={
+            typeof retryHistory === "function" ? (
+              <Button aria-label="Retry loading assessment history" onClick={retryHistory}>
+                Try again
+              </Button>
+            ) : null
+          }
+        >
+          {state.error}
+        </ErrorState>
       ) : null}
     </Panel>
   );
@@ -247,6 +276,8 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
     runs: [],
     nextCursor: null,
     error: null,
+    detail: null,
+    detailStatus: policyDomain === null || selectedRun === null ? "idle" : "loading",
     detailError: null,
     loadMoreError: null,
     loadingMore: false,
@@ -254,84 +285,163 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
     trigger: null,
   });
   const activeRequest = useRef(0);
+  const historyRequest = useRef(0);
+  const historyController = useRef(null);
+  const detailRequest = useRef(0);
+  const detailController = useRef(null);
   const triggerBusy = useRef(false);
-  useEffect(() => {
-    activeRequest.current += 1;
-    const requestId = activeRequest.current;
-    triggerBusy.current = false;
-    if (policyDomain === null) {
-      setState((current) => ({ ...current, status: "idle", runs: [], nextCursor: null }));
-      return undefined;
-    }
+
+  const loadHistory = useCallback((domain, preserve = false) => {
+    historyController.current?.abort();
+    const requestId = historyRequest.current + 1;
+    historyRequest.current = requestId;
     const controller = new globalThis.AbortController();
-    setState({
+    historyController.current = controller;
+    setState((current) => ({
+      ...current,
       status: "loading",
-      runs: [],
-      nextCursor: null,
+      runs: preserve ? current.runs : [],
+      nextCursor: preserve ? current.nextCursor : null,
       error: null,
-      detailError: null,
       loadMoreError: null,
       loadingMore: false,
-      busy: false,
-      trigger: null,
-    });
-    void fetchAssessmentRuns(policyDomain, { signal: controller.signal })
+      ...(preserve
+        ? {}
+        : {
+            busy: false,
+            trigger: null,
+          }),
+    }));
+    void fetchAssessmentRuns(domain, { signal: controller.signal })
       .then((page) => {
-        if (activeRequest.current !== requestId) return;
+        if (historyRequest.current !== requestId) return;
         setState((current) => ({
           ...current,
           status: "ready",
           runs: page.assessments,
           nextCursor: page.nextCursor,
+          error: null,
         }));
       })
       .catch((error) => {
-        if (activeRequest.current !== requestId || error?.name === "AbortError") return;
+        if (historyRequest.current !== requestId || error?.name === "AbortError") return;
         setState((current) => ({
           ...current,
           status: "error",
           error: error instanceof Error ? error.message : "Assessment history could not be loaded.",
         }));
       });
-    return () => {
-      controller.abort();
-      if (activeRequest.current === requestId) activeRequest.current += 1;
-    };
-  }, [policyDomain]);
+  }, []);
 
   useEffect(() => {
+    activeRequest.current += 1;
+    triggerBusy.current = false;
+    historyController.current?.abort();
+    detailController.current?.abort();
+    if (policyDomain === null) {
+      setState((current) => ({
+        ...current,
+        status: "idle",
+        runs: [],
+        nextCursor: null,
+        error: null,
+        detail: null,
+        detailStatus: "idle",
+        detailError: null,
+        loadMoreError: null,
+        loadingMore: false,
+        busy: false,
+        trigger: null,
+      }));
+      return () => {
+        historyRequest.current += 1;
+        detailRequest.current += 1;
+      };
+    }
+    loadHistory(policyDomain);
+    return () => {
+      historyRequest.current += 1;
+      detailRequest.current += 1;
+      historyController.current?.abort();
+      detailController.current?.abort();
+      activeRequest.current += 1;
+    };
+  }, [loadHistory, policyDomain]);
+
+  const [detailRetryToken, setDetailRetryToken] = useState(0);
+  useEffect(() => {
+    detailController.current?.abort();
+    const requestId = detailRequest.current + 1;
+    detailRequest.current = requestId;
     const runId = positiveInteger(selectedRun);
     if (policyDomain === null || selectedRun === null) {
-      setState((current) => ({ ...current, detailError: null }));
+      setState((current) => ({
+        ...current,
+        detail: null,
+        detailStatus: "idle",
+        detailError: null,
+      }));
       return undefined;
     }
     if (runId === null) {
       setState((current) => ({
         ...current,
+        detail: null,
+        detailStatus: "error",
         detailError: "The selected assessment run is invalid.",
       }));
       return undefined;
     }
     const controller = new globalThis.AbortController();
-    const requestId = activeRequest.current;
+    detailController.current = controller;
+    setState((current) => ({
+      ...current,
+      detail: null,
+      detailStatus: "loading",
+      detailError: null,
+    }));
     void fetchAssessmentRun(policyDomain, runId, { signal: controller.signal })
-      .then(() => {
-        if (activeRequest.current === requestId) {
-          setState((current) => ({ ...current, detailError: null }));
-        }
-      })
-      .catch((error) => {
-        if (activeRequest.current !== requestId || error?.name === "AbortError") return;
+      .then((detail) => {
+        if (detailRequest.current !== requestId) return;
         setState((current) => ({
           ...current,
+          detail,
+          detailStatus: "ready",
+          detailError: null,
+        }));
+      })
+      .catch((error) => {
+        if (detailRequest.current !== requestId || error?.name === "AbortError") return;
+        setState((current) => ({
+          ...current,
+          detailStatus: "error",
           detailError:
             error instanceof Error
               ? error.message
               : "The selected assessment run could not be loaded.",
         }));
       });
-    return () => controller.abort();
-  }, [policyDomain, selectedRun]);
+    return () => {
+      controller.abort();
+      if (detailRequest.current === requestId) detailRequest.current += 1;
+    };
+  }, [detailRetryToken, policyDomain, selectedRun]);
+
+  const onRetryHistory = useCallback(() => {
+    if (policyDomain === null || state.status === "loading" || state.busy) return;
+    loadHistory(policyDomain, true);
+  }, [loadHistory, policyDomain, state.busy, state.status]);
+
+  const onRetryDetail = useCallback(() => {
+    if (
+      policyDomain === null ||
+      positiveInteger(selectedRun) === null ||
+      state.detailStatus === "loading"
+    ) {
+      return;
+    }
+    setDetailRetryToken((current) => current + 1);
+  }, [policyDomain, selectedRun, state.detailStatus]);
 
   const onTrigger = useCallback(async () => {
     if (policyDomain === null || triggerBusy.current || state.status !== "ready") return;
@@ -384,7 +494,7 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
         },
       }));
     } finally {
-      triggerBusy.current = false;
+      if (activeRequest.current === requestId) triggerBusy.current = false;
     }
   }, [policyDomain, state.runs, state.status]);
 
@@ -421,7 +531,14 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
     }
   }, [policyDomain, state.loadingMore, state.nextCursor, state.status]);
 
-  return { ...state, onTrigger, onLoadMore };
+  return {
+    ...state,
+    onTrigger,
+    onLoadMore,
+    onRetry: onRetryHistory,
+    onRetryHistory,
+    onRetryDetail,
+  };
 }
 
 export async function recordTerminalAssessment(

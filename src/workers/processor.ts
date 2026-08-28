@@ -96,9 +96,9 @@ import { correlationFromR2Key, createOperationContext } from "../shared/logging"
 import { createResolver } from "../shared/resolver";
 import {
   createD1DetailRetentionDatabase,
-  type DetailRetentionResult,
+  type DetailRetentionCycleResult,
   detailRetentionDays,
-  expireReportDetails,
+  drainReportDetails,
 } from "../storage/detail-retention";
 import {
   createD1FailureRetentionDatabase,
@@ -112,7 +112,7 @@ import {
 import {
   clearPreResolutionArchive,
   createD1PreResolutionArchiveDatabase,
-  maintainPreResolutionArchives,
+  drainPreResolutionArchives,
   recordPreResolutionArchive,
 } from "../storage/pre-resolution-retention";
 import {
@@ -644,12 +644,15 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: "info",
+            level: result.hasMore ? "error" : "info",
             event: "report-detail-retention-completed",
             worker: "processor",
             ...result,
           }),
         );
+        if (result.hasMore) {
+          throw new Error("report-detail retention remained backlogged after the bounded cycle");
+        }
       } catch (error: unknown) {
         firstFailure ??= error;
         console.error(
@@ -765,7 +768,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
-        const result = await maintainPreResolutionArchives({
+        const result = await drainPreResolutionArchives({
           database: createD1PreResolutionArchiveDatabase(env.DB),
           archive: env.ARCHIVE,
           now: new Date(),
@@ -773,14 +776,19 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: "info",
+            level: result.hasMore ? "error" : "info",
             event: "pre-resolution-retention-completed",
             worker: "processor",
             rawDeleted: result.rawDeleted,
             lifecycleDeleted: result.lifecycleDeleted,
+            batches: result.batches,
+            hasMore: result.hasMore,
             disposition: result.decision.disposition,
           }),
         );
+        if (result.hasMore) {
+          throw new Error("pre-resolution retention remained backlogged after the bounded cycle");
+        }
       } catch (error: unknown) {
         firstFailure ??= error;
         console.error(
@@ -1380,8 +1388,8 @@ export async function expireReceiptEvents(database: D1Database, now: Date): Prom
 export async function expireScheduledReportDetails(
   env: Cloudflare.ProcessorEnv,
   now: Date,
-): Promise<DetailRetentionResult> {
-  return expireReportDetails({
+): Promise<DetailRetentionCycleResult> {
+  return drainReportDetails({
     database: createD1DetailRetentionDatabase(env.DB),
     now,
     retentionDays: detailRetentionDays(env.DETAIL_RETENTION_DAYS),

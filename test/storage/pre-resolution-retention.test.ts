@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   clearPreResolutionArchive,
+  drainPreResolutionArchives,
   MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN,
   maintainPreResolutionArchives,
   PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS,
@@ -88,8 +89,12 @@ describe("pre-resolution archive lifecycle", () => {
         commands.push(command);
         return Promise.resolve({ changes: 1 });
       },
+      batch(batch) {
+        commands.push(...batch);
+        return Promise.resolve();
+      },
     });
-    const remove = vi.fn<(key: string) => Promise<void>>(() => Promise.resolve());
+    const remove = vi.fn<(keys: string | string[]) => Promise<void>>(() => Promise.resolve());
 
     await expect(
       maintainPreResolutionArchives({
@@ -110,8 +115,8 @@ describe("pre-resolution archive lifecycle", () => {
       },
     });
 
-    expect(remove).toHaveBeenCalledTimes(32);
-    expect(remove).not.toHaveBeenCalledWith(targets.at(-1)?.r2_key);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledWith(targets.slice(0, 32).map(({ r2_key }) => r2_key));
     expect(commands[0]?.params).toEqual([
       "2026-05-03T00:00:00.000Z",
       "2026-05-03T00:00:00.000Z",
@@ -119,6 +124,44 @@ describe("pre-resolution archive lifecycle", () => {
       33,
     ]);
     expect(commands.slice(1)).toHaveLength(32);
+  });
+
+  it("drains more than the reference daily expiry volume with bulk R2 and D1 work", async () => {
+    const targetCount = 10_240;
+    let remaining = targetCount;
+    const remove = vi.fn<(keys: string | string[]) => Promise<void>>(() => Promise.resolve());
+    const database = stubDatabase({
+      all<T>() {
+        const count = Math.min(remaining, MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN + 1);
+        return Promise.resolve(
+          Array.from({ length: count }, (_, index) => ({
+            r2_key: `raw/unknown/2026-06-01/${String(targetCount - remaining + index).padStart(5, "0")}.eml`,
+            received_at: "2026-06-01T00:00:00.000Z",
+            raw_present: 1,
+            action: "delete-raw" as const,
+          })) as T[],
+        );
+      },
+      batch(commands) {
+        remaining -= commands.length;
+        return Promise.resolve();
+      },
+    });
+
+    await expect(
+      drainPreResolutionArchives({
+        database,
+        archive: { delete: remove },
+        now: new Date("2026-08-01T00:00:00.000Z"),
+      }),
+    ).resolves.toMatchObject({
+      rawDeleted: targetCount,
+      lifecycleDeleted: 0,
+      batches: 320,
+      hasMore: false,
+    });
+    expect(remove).toHaveBeenCalledTimes(320);
+    expect(remaining).toBe(0);
   });
 
   it("deletes raw first, retains lifecycle evidence to day 90, and is retry-safe", async () => {
@@ -142,6 +185,12 @@ describe("pre-resolution archive lifecycle", () => {
       run(command) {
         events.push(command.sql.startsWith("DELETE") ? "lifecycle" : "raw-marker");
         return Promise.resolve({ changes: 0 });
+      },
+      batch(commands) {
+        for (const command of commands) {
+          events.push(command.sql.startsWith("DELETE") ? "lifecycle" : "raw-marker");
+        }
+        return Promise.resolve();
       },
     });
 
@@ -195,5 +244,6 @@ function stubDatabase(
   return {
     run: overrides.run ?? (() => Promise.resolve({ changes: 0 })),
     all: overrides.all ?? (() => Promise.resolve([])),
+    batch: overrides.batch ?? (() => Promise.resolve()),
   };
 }

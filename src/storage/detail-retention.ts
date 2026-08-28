@@ -2,6 +2,7 @@ import type { SqlCommand } from "./report-writer";
 
 export const DEFAULT_DETAIL_RETENTION_DAYS = 730;
 export const MAX_DETAIL_RETENTION_TARGETS_PER_RUN = 32;
+export const MAX_DETAIL_RETENTION_BATCHES_PER_CYCLE = 400;
 
 export interface DetailRetentionDatabase {
   all<T>(command: SqlCommand): Promise<readonly T[]>;
@@ -19,6 +20,10 @@ export interface DetailRetentionResult {
   readonly dmarcRowsDeleted: number;
   readonly tlsrptPoliciesDeleted: number;
   readonly hasMore: boolean;
+}
+
+export interface DetailRetentionCycleResult extends DetailRetentionResult {
+  readonly batches: number;
 }
 
 export function createD1DetailRetentionDatabase(database: D1Database): DetailRetentionDatabase {
@@ -103,6 +108,32 @@ export async function expireReportDetails(input: {
     tlsrptPoliciesDeleted: targets.filter((target) => target.kind === "tlsrpt").length,
     hasMore: rows.length > MAX_DETAIL_RETENTION_TARGETS_PER_RUN,
   };
+}
+
+export async function drainReportDetails(input: {
+  readonly database: DetailRetentionDatabase;
+  readonly now: Date;
+  readonly retentionDays: number;
+  readonly maxBatches?: number;
+}): Promise<DetailRetentionCycleResult> {
+  const maxBatches = input.maxBatches ?? MAX_DETAIL_RETENTION_BATCHES_PER_CYCLE;
+  if (!Number.isSafeInteger(maxBatches) || maxBatches < 1) {
+    throw new Error("detail retention maxBatches must be a positive safe integer");
+  }
+
+  let dmarcRowsDeleted = 0;
+  let tlsrptPoliciesDeleted = 0;
+  let batches = 0;
+  let hasMore = false;
+  do {
+    const result = await expireReportDetails(input);
+    dmarcRowsDeleted += result.dmarcRowsDeleted;
+    tlsrptPoliciesDeleted += result.tlsrptPoliciesDeleted;
+    batches += 1;
+    hasMore = result.hasMore;
+  } while (hasMore && batches < maxBatches);
+
+  return { dmarcRowsDeleted, tlsrptPoliciesDeleted, batches, hasMore };
 }
 
 function deletionCommands(target: DetailRetentionTargetRow): readonly SqlCommand[] {

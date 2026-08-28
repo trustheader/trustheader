@@ -10,6 +10,7 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import {
   Button,
   EmptyState,
+  ErrorState,
   Explanation,
   Panel,
   StatCard,
@@ -41,6 +42,7 @@ export default function ReportsPage({
   reprocessingReportId = null,
   reprocessResults = {},
   reportIndex = { status: "idle" },
+  onRetryReportIndex = undefined,
   evidenceAvailability = "available",
   request = defaultFetch,
 }) {
@@ -189,7 +191,10 @@ export default function ReportsPage({
           separately; operator-included means an operator admitted the report after review, not that
           its receipt became authentic.
         </p>
-        <ReportIndexCoverage state={reportIndex} />
+        <ReportIndexCoverage
+          state={reportIndex}
+          onRetry={onRetryReportIndex ?? reportIndex.retry}
+        />
       </section>
 
       <Tabs label="Report views" tabs={reportTabs} activeId={activeTab} onChange={setActiveTab} />
@@ -675,16 +680,42 @@ export const FAILURE_REPORT_DELETION_NOTICE =
 export const FAILURE_REPORT_DOMAIN_PURGE_NOTICE =
   "Permanently deletes up to 16 failure reports for this policy domain per request. Each deletion removes the same raw and derived data as single-report deletion. Reports for other policy domains are not removed; repeat only when the result says more remain.";
 
-function ReportIndexCoverage({ state }) {
+export function ReportIndexCoverage({ state, onRetry = undefined }) {
   if (state.status === "idle") return null;
   if (state.status === "loading") return <p role="status">Loading report archive index…</p>;
   if (state.status === "error") {
-    return <p role="alert">The report archive index is unavailable: {state.detail}</p>;
+    return (
+      <ErrorState
+        title="Report archive index is unavailable"
+        action={
+          typeof onRetry === "function" ? (
+            <Button aria-label="Retry loading report archive index" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
+        {state.detail}
+      </ErrorState>
+    );
   }
   const reports = Array.isArray(state.data?.reports) ? state.data.reports : null;
   const nextCursor = state.data?.nextCursor;
   if (reports === null || (nextCursor !== null && !isText(nextCursor))) {
-    return <p role="alert">The report archive index response was invalid.</p>;
+    return (
+      <ErrorState
+        title="Report archive index response was invalid"
+        action={
+          typeof onRetry === "function" ? (
+            <Button aria-label="Retry loading report archive index" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
+        The report archive index response was invalid.
+      </ErrorState>
+    );
   }
   return (
     <p aria-label="Report archive index coverage">

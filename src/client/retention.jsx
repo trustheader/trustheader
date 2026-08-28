@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { Button, ErrorState } from "./design-system.jsx";
 
 export async function loadRetention(request = defaultFetch) {
   const response = await request("/api/v1/retention");
@@ -12,8 +13,10 @@ export async function loadRetention(request = defaultFetch) {
 
 export default function RetentionPage({ request = defaultFetch }) {
   const [state, setState] = useState({ retention: null, error: "", loading: true });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let active = true;
+    setState({ retention: null, error: "", loading: true });
     void loadRetention(request).then(
       (retention) => {
         if (active) setState({ retention, error: "", loading: false });
@@ -31,10 +34,26 @@ export default function RetentionPage({ request = defaultFetch }) {
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, retryToken]);
 
   if (state.loading) return <p role="status">Loading retention policy…</p>;
-  if (state.error) return <p role="alert">{state.error}</p>;
+  if (state.error) {
+    return (
+      <ErrorState
+        title="Retention data could not load"
+        action={
+          <Button
+            aria-label="Retry loading retention data"
+            onClick={() => setRetryToken((current) => current + 1)}
+          >
+            Try again
+          </Button>
+        }
+      >
+        {state.error}
+      </ErrorState>
+    );
+  }
   return <RetentionView retention={state.retention} />;
 }
 

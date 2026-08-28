@@ -4,6 +4,7 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
 
 export function useSurface(path) {
+  const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState({
     status: path === null ? "idle" : "loading",
   });
@@ -37,29 +38,49 @@ export function useSurface(path) {
       ignore = true;
       controller.abort();
     };
-  }, [path]);
-  return state;
+  }, [path, retryToken]);
+  return {
+    ...state,
+    retry: () => setRetryToken((current) => current + 1),
+  };
 }
 
 export function SurfaceState({ state }) {
   return state.status === "error" ? (
-    <SurfaceError detail={state.detail} />
+    <SurfaceError detail={state.detail} onRetry={state.retry} />
   ) : (
     <LoadingState count={4} label="Loading tenant-scoped product data" />
   );
 }
 
-export function SurfaceError({ detail }) {
-  return <ErrorState title="This view could not be loaded">{detail}</ErrorState>;
+export function SurfaceError({ detail, onRetry = undefined }) {
+  return (
+    <ErrorState
+      title="This view could not be loaded"
+      action={
+        typeof onRetry === "function" ? (
+          <Button aria-label="Retry loading this view" onClick={onRetry}>
+            Try again
+          </Button>
+        ) : null
+      }
+    >
+      {detail}
+    </ErrorState>
+  );
 }
 
 export function DomainSelection({ surface, path, policyDomain = null, state }) {
-  if (state.status === "error") return <SurfaceError detail={state.detail} />;
+  if (state.status === "error") {
+    return <SurfaceError detail={state.detail} onRetry={state.retry} />;
+  }
   if (state.status !== "ready") {
     return <LoadingState count={1} label="Loading monitored domains" />;
   }
   if (!isDomainList(state.data?.domains)) {
-    return <SurfaceError detail="The monitored domains response was invalid." />;
+    return (
+      <SurfaceError detail="The monitored domains response was invalid." onRetry={state.retry} />
+    );
   }
   if (state.data.domains.length === 0) {
     return (

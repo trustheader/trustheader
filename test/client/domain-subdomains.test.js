@@ -64,4 +64,31 @@ describe("subdomain inventory domain section", () => {
       }),
     ).toBeNull();
   });
+
+  it("keeps invalid inventory responses separate from a valid empty inventory", () => {
+    const invalid = renderToStaticMarkup(
+      createElement(SubdomainInventory, {
+        data: null,
+        domain: "example.invalid",
+        onRetry: () => undefined,
+      }),
+    );
+    const empty = renderToStaticMarkup(
+      createElement(SubdomainInventory, {
+        data: subdomainInventoryState({
+          policyDomain: "example.invalid",
+          certificateTransparencyCoverage: "persisted-observations-only",
+          inventoryTruncated: false,
+          inventory: [],
+        }),
+        domain: "example.invalid",
+      }),
+    );
+
+    expect(invalid).toContain("Subdomain inventory could not be read");
+    expect(invalid).toContain('aria-label="Retry loading subdomain inventory"');
+    expect(invalid).not.toContain("No subdomains observed");
+    expect(empty).toContain("No subdomains observed");
+    expect(empty).not.toContain("could not be read");
+  });
 });

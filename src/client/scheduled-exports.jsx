@@ -318,15 +318,15 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                   detailState?.status === "loading"
                 }
               >
-                {selected === undefined ||
-                detailState === undefined ||
-                detailState.status === "loading" ? (
-                  <p>Loading artifacts…</p>
-                ) : detailState?.status === "error" ? (
-                  <ErrorState title="Downloads could not load">{detailState.message}</ErrorState>
-                ) : (
-                  <ArtifactList schedule={selected} artifacts={detailState.detail.artifacts} />
-                )}
+                <ScheduledExportDownloadState
+                  schedule={selected}
+                  detailState={detailState}
+                  onRetry={
+                    selectedScheduleId === null
+                      ? undefined
+                      : () => void loadDetails(selectedScheduleId)
+                  }
+                />
               </div>
             </Panel>
           </div>
@@ -334,6 +334,32 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
       )}
     </div>
   );
+}
+
+export function ScheduledExportDownloadState({ schedule, detailState, onRetry = undefined }) {
+  if (schedule === undefined || detailState === undefined || detailState.status === "loading") {
+    return <p>Loading artifacts…</p>;
+  }
+  if (detailState.status === "error") {
+    return (
+      <ErrorState
+        title="Downloads could not load"
+        action={
+          typeof onRetry === "function" ? (
+            <Button
+              aria-label={`Retry loading downloads for ${scopeLabel(schedule.scope)}`}
+              onClick={onRetry}
+            >
+              Try again
+            </Button>
+          ) : null
+        }
+      >
+        {detailState.message}
+      </ErrorState>
+    );
+  }
+  return <ArtifactList schedule={schedule} artifacts={detailState.detail.artifacts} />;
 }
 
 export function SelectedScheduleActions({

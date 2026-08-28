@@ -1,4 +1,4 @@
-import { Button, EmptyState, Panel, StatusPill } from "./design-system.jsx";
+import { Button, ErrorState, Panel, StatusPill } from "./design-system.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
 const orderedStepIds = [
@@ -70,20 +70,33 @@ export default function DomainJourneyPage({ domain }) {
         unavailable evidence is never shown as complete.
       </p>
       {state.status !== "ready" ? (
-        <SurfaceState state={state} />
+        <SurfaceState state={state} onRetry={state.retry} />
       ) : (
-        <SetupJourney data={setupJourneyState(state.data)} domain={normalizedDomain} />
+        <SetupJourney
+          data={setupJourneyState(state.data)}
+          domain={normalizedDomain}
+          onRetry={state.retry}
+        />
       )}
     </section>
   );
 }
 
-export function SetupJourney({ data, domain }) {
+export function SetupJourney({ data, domain, onRetry = undefined }) {
   if (data === null || data.policyDomain !== domain) {
     return (
-      <EmptyState title="Setup journey could not be read">
+      <ErrorState
+        title="Setup journey could not be read"
+        action={
+          typeof onRetry === "function" ? (
+            <Button aria-label="Retry loading the setup journey" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
         <p>The domain setup response was invalid or belonged to another domain.</p>
-      </EmptyState>
+      </ErrorState>
     );
   }
   const central = data.ingestMode === "central";

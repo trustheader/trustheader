@@ -1,4 +1,4 @@
-import { EmptyState, Panel } from "./design-system.jsx";
+import { Button, EmptyState, ErrorState, Panel } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
@@ -44,24 +44,44 @@ export default function DomainReportersPage({ pathname = globalThis.location?.pa
         domain. A missing receipt is not a zero-volume report.
       </p>
       {domain === null ? (
-        <EmptyState title="Reporter coverage needs a domain">
+        <ErrorState
+          title="Reporter coverage route is invalid"
+          action={
+            <Button as="a" href="/domains">
+              Choose a monitored domain
+            </Button>
+          }
+        >
           <p>Open this section from a monitored domain.</p>
-        </EmptyState>
+        </ErrorState>
       ) : state.status !== "ready" ? (
-        <SurfaceState state={state} />
+        <SurfaceState state={state} onRetry={state.retry} />
       ) : (
-        <ReporterCoverage data={reporterCoverageState(state.data)} domain={domain} />
+        <ReporterCoverage
+          data={reporterCoverageState(state.data)}
+          domain={domain}
+          onRetry={state.retry}
+        />
       )}
     </section>
   );
 }
 
-export function ReporterCoverage({ data, domain }) {
+export function ReporterCoverage({ data, domain, onRetry = undefined }) {
   if (data === null || data.policyDomain !== domain) {
     return (
-      <EmptyState title="Reporter coverage could not be read">
+      <ErrorState
+        title="Reporter coverage could not be read"
+        action={
+          typeof onRetry === "function" ? (
+            <Button aria-label="Retry loading reporter coverage" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
         <p>The reporting evidence response was invalid.</p>
-      </EmptyState>
+      </ErrorState>
     );
   }
   if (data.receiptEvidence === "no-receipts") {

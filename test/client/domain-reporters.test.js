@@ -75,4 +75,18 @@ describe("reporter coverage domain section", () => {
     expect(markup).toContain("absence of evidence, not a zero-volume report");
     expect(markup).not.toContain("0 received reports");
   });
+
+  it("renders an invalid response as recoverable failure rather than empty coverage", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReporterCoverage, {
+        domain: "example.invalid",
+        data: null,
+        onRetry: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain("Reporter coverage could not be read");
+    expect(markup).toContain('aria-label="Retry loading reporter coverage"');
+    expect(markup).not.toContain("No aggregate or TLS report receipts observed");
+  });
 });

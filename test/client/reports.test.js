@@ -17,6 +17,7 @@ import ReportsPage, {
   projectAuthenticityViewFromEvidence,
   RawDownloadLink,
   ReportEvidenceDetail,
+  ReportIndexCoverage,
   submitReportAuthenticityOverride,
 } from "../../src/client/reports.jsx";
 
@@ -129,6 +130,48 @@ describe("TrustHeader reports screen", () => {
     const markup = renderToStaticMarkup(createElement(TlsSurfacePage));
 
     expect(markup).toContain("Loading monitored domains");
+  });
+
+  it("keeps report archive-index recovery scoped to that read", () => {
+    const retry = vi.fn();
+    const failed = renderToStaticMarkup(
+      createElement(ReportIndexCoverage, {
+        state: { status: "error", detail: "Archive index unavailable." },
+        onRetry: retry,
+      }),
+    );
+    const loading = renderToStaticMarkup(
+      createElement(ReportIndexCoverage, { state: { status: "loading" }, onRetry: retry }),
+    );
+    const ready = renderToStaticMarkup(
+      createElement(ReportIndexCoverage, {
+        state: {
+          status: "ready",
+          data: { reports: [{ id: 12 }], nextCursor: null },
+        },
+        onRetry: retry,
+      }),
+    );
+
+    expect(failed).toContain("Archive index unavailable.");
+    expect(failed).toContain('aria-label="Retry loading report archive index"');
+    expect(failed).toContain('type="button"');
+    expect(loading).toContain("Loading report archive index");
+    expect(ready).toContain("1 newest summaries loaded");
+    expect(ready).not.toContain("Retry loading report archive index");
+  });
+
+  it("offers the same scoped retry when the archive-index payload is invalid", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportIndexCoverage, {
+        state: { status: "ready", data: { reports: null, nextCursor: null } },
+        onRetry: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain("Report archive index response was invalid");
+    expect(markup).toContain('aria-label="Retry loading report archive index"');
+    expect(markup).not.toContain("newest summaries loaded");
   });
 
   it("explains how report evidence leads to an operator action", () => {

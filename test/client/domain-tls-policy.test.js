@@ -107,4 +107,31 @@ describe("domain TLS policy effectiveness", () => {
     expect(markup).toContain("Unknown");
     expect(markup).not.toContain(">Ready to enforce<");
   });
+
+  it("renders cross-domain policy data as recoverable failure rather than empty evidence", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TlsPolicyEffectiveness, {
+        domain: "example.invalid",
+        data: {
+          policyDomain: "other.invalid",
+          evidenceAvailability: "no-reports",
+          servedPolicies: [],
+          periods: [],
+          failures: [],
+          failureSummary: {
+            policyAttributable: 0,
+            deliveryPath: 0,
+            unrelatedPolicy: 0,
+            unknown: 0,
+          },
+          testingToEnforce: { state: "cannot-evaluate", policyId: null, reasons: [] },
+        },
+        onRetry: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain("TLS policy evidence could not be read");
+    expect(markup).toContain('aria-label="Retry loading TLS policy evidence"');
+    expect(markup).not.toContain("No TLS reports to correlate");
+  });
 });

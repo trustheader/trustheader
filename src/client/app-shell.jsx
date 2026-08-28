@@ -22,6 +22,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Avatar, ErrorState, RouteLoadingState } from "./design-system.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
+import NotFoundPage from "./not-found.jsx";
 import { resolveAppRoute } from "./routes";
 import {
   applyThemePreference,
@@ -52,7 +53,6 @@ const InboundSetupPage = lazy(() => import("./inbound-setup.jsx"));
 const InboundCorrespondentPage = lazy(() => import("./inbound-correspondent.jsx"));
 const InboundSignalsPage = lazy(() => import("./inbound-signals.jsx"));
 const RelayPage = lazy(() => import("./relay.jsx"));
-const NotFoundPage = lazy(() => import("./not-found.jsx"));
 const domainSectionPages = new Map(
   DOMAIN_SECTIONS.map((section) => [section.path, lazy(section.load)]),
 );
@@ -423,26 +423,27 @@ export default function AppShell({
 
 function InboundCorrespondentRoute({ pathname }) {
   const match = /^\/inbound\/correspondents\/([^/]+)$/u.exec(pathname);
-  if (match?.[1] === undefined) return null;
+  if (match?.[1] === undefined) return <NotFoundPage />;
   try {
-    return <InboundCorrespondentPage domain={decodeURIComponent(match[1])} />;
+    const domain = decodeURIComponent(match[1]).trim().toLowerCase();
+    return domain === "" ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
   } catch {
-    return null;
+    return <NotFoundPage />;
   }
 }
 
 function DomainSectionRoute({ pathname }) {
   const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname);
-  if (match === null) return null;
+  if (match === null) return <NotFoundPage />;
   let domain;
   try {
     domain = decodeURIComponent(match[1]).trim().toLowerCase();
   } catch {
-    return null;
+    return <NotFoundPage />;
   }
   const section = DOMAIN_SECTIONS.find(({ path }) => path === match[2]);
   const Page = section === undefined ? undefined : domainSectionPages.get(section.path);
-  if (domain === "" || Page === undefined) return null;
+  if (domain === "" || Page === undefined) return <NotFoundPage />;
   return <Page domain={domain} pathname={pathname} />;
 }
 

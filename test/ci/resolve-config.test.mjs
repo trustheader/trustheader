@@ -42,6 +42,26 @@ const productionValues = {
       "report_auth_dns.REPORT_AUTH_DNS_TOKEN_STORE": "store-dns-token",
       "report_auth_dns.REPORT_AUTH_ZONE_ID_STORE": "store-dns-zone",
     },
+    secretNames: {
+      ingest: {
+        TELEMETRY_SUBJECT_KEY_SECRET_STORE: "PRODUCTION_TELEMETRY_SUBJECT_KEY_SECRET",
+      },
+      processor: {
+        TELEMETRY_SUBJECT_KEY_SECRET_STORE: "PRODUCTION_TELEMETRY_SUBJECT_KEY_SECRET",
+        WEBHOOK_SIGNING_SECRET_STORE: "PRODUCTION_WEBHOOK_SIGNING_SECRET",
+        ALERT_CHANNEL_APPROVED_HOSTS_STORE: "PRODUCTION_ALERT_CHANNEL_APPROVED_HOSTS",
+      },
+      app: {
+        ACCESS_TEAM_DOMAIN_STORE: "PRODUCTION_ACCESS_TEAM_DOMAIN",
+        ACCESS_POLICY_AUD_STORE: "PRODUCTION_ACCESS_POLICY_AUD",
+        WEBHOOK_SIGNING_SECRET_STORE: "PRODUCTION_WEBHOOK_SIGNING_SECRET",
+        ALERT_CHANNEL_APPROVED_HOSTS_STORE: "PRODUCTION_ALERT_CHANNEL_APPROVED_HOSTS",
+      },
+      report_auth_dns: {
+        REPORT_AUTH_DNS_TOKEN_STORE: "PRODUCTION_REPORT_AUTH_DNS_TOKEN",
+        REPORT_AUTH_ZONE_ID_STORE: "PRODUCTION_REPORT_AUTH_ZONE_ID",
+      },
+    },
   },
   hostnames: {
     routes: { app: { 0: "app.example.test" }, public: { 0: "public.example.test" } },
@@ -313,6 +333,9 @@ describe("deployment configuration resolver", () => {
 
     expect(result.status).toBe(0);
     expect(namedResourceAndHostFields(resolved)).toEqual(namedResourceAndHostFields(tracked));
+    expect(resolved.env.ingest.secrets_store_secrets[0].secret_name).toBe(
+      "TELEMETRY_SUBJECT_KEY_SECRET",
+    );
   });
 
   it("requires protected production values and resolves isolated production names without printing them", () => {
@@ -341,6 +364,119 @@ describe("deployment configuration resolver", () => {
       productionValues.identifiers.d1DatabaseId,
     );
     expect(resolved.env.app.kv_namespaces[0].id).toBe(productionValues.identifiers.kvNamespaceId);
+    for (const [workerName, worker] of Object.entries(resolved.env)) {
+      for (const secret of worker.secrets_store_secrets ?? []) {
+        expect(secret.secret_name).toBe(
+          productionValues.identifiers.secretNames[workerName][secret.binding],
+        );
+        expect(secret.secret_name).toMatch(/^PRODUCTION_/);
+      }
+    }
     expect(JSON.stringify(resolved)).not.toContain('dmarc-reporties-app"');
+  });
+
+  it("fails closed when a production secret-name mapping is missing", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    const values = structuredClone(productionValues);
+    delete values.identifiers.secretNames.app.ACCESS_POLICY_AUD_STORE;
+
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values) },
+      "production",
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("protected secretNames.app.ACCESS_POLICY_AUD_STORE");
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it("fails closed when a production worker secret-name mapping is malformed", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    const values = structuredClone(productionValues);
+    values.identifiers.secretNames.processor = "PRODUCTION_NOT_A_MAPPING";
+
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values) },
+      "production",
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("protected secretNames.processor");
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it("rejects an unprefixed staging secret name in the production mapping", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    const values = structuredClone(productionValues);
+    values.identifiers.secretNames.app.ACCESS_POLICY_AUD_STORE = "ACCESS_POLICY_AUD";
+
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values) },
+      "production",
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("must equal PRODUCTION_ACCESS_POLICY_AUD");
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it("rejects a production secret name that does not match its tracked staging name", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    const values = structuredClone(productionValues);
+    values.identifiers.secretNames.app.ACCESS_POLICY_AUD_STORE = "PRODUCTION_WRONG_SECRET";
+
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values) },
+      "production",
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("must equal PRODUCTION_ACCESS_POLICY_AUD");
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it("rejects a production-prefixed secret name in tracked staging configuration", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    const trackedConfig = readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8");
+    writeFileSync(
+      input,
+      trackedConfig.replace(
+        '"secret_name": "TELEMETRY_SUBJECT_KEY_SECRET"',
+        '"secret_name": "PRODUCTION_TELEMETRY_SUBJECT_KEY_SECRET"',
+      ),
+    );
+
+    const result = runResolver(input, output);
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("staging ingest.TELEMETRY_SUBJECT_KEY_SECRET_STORE");
+    expect(existsSync(output)).toBe(false);
   });
 });

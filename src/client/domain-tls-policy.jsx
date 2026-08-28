@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { EmptyState, Panel, StatCard } from "./design-system.jsx";
+import { Button, EmptyState, ErrorState, Panel, StatCard } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
 export function domainTlsPolicyHref(domain) {
@@ -10,6 +10,7 @@ export function domainTlsPolicyHref(domain) {
 
 export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     const normalized = domain?.trim().toLowerCase() ?? "";
     if (normalized === "") {
@@ -42,7 +43,9 @@ export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) 
       cancelled = true;
       controller.abort();
     };
-  }, [domain, request]);
+  }, [domain, request, retryToken]);
+
+  const retry = () => setRetryToken((current) => current + 1);
 
   return (
     <section aria-label="MTA-STS effectiveness" data-screen="domain-tls-policy">
@@ -53,20 +56,40 @@ export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) 
         submission is a sender claim, not proof that the sender fetched a particular policy.
       </p>
       {state.status === "loading" ? <p aria-live="polite">Loading policy evidence…</p> : null}
-      {state.status === "error" ? <p role="alert">{state.message}</p> : null}
+      {state.status === "error" ? (
+        <ErrorState
+          title="TLS policy evidence could not load"
+          action={
+            <Button aria-label="Retry loading TLS policy evidence" onClick={retry}>
+              Try again
+            </Button>
+          }
+        >
+          <p>{state.message}</p>
+        </ErrorState>
+      ) : null}
       {state.status === "ready" ? (
-        <TlsPolicyEffectiveness domain={domain} data={state.data} />
+        <TlsPolicyEffectiveness domain={domain} data={state.data} onRetry={retry} />
       ) : null}
     </section>
   );
 }
 
-export function TlsPolicyEffectiveness({ domain, data }) {
+export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
   if (!validEffectiveness(data) || data.policyDomain !== domain) {
     return (
-      <EmptyState title="TLS policy evidence could not be read">
+      <ErrorState
+        title="TLS policy evidence could not be read"
+        action={
+          typeof onRetry === "function" ? (
+            <Button aria-label="Retry loading TLS policy evidence" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
+        }
+      >
         <p>The tenant-scoped response did not match this domain.</p>
-      </EmptyState>
+      </ErrorState>
     );
   }
   if (data.evidenceAvailability === "no-reports") {
