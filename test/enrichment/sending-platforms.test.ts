@@ -1,15 +1,34 @@
 import { describe, expect, it, vi } from "vitest";
-
+import { PLATFORM_SEEDS } from "../../src/enrichment/platform-seeds";
 import {
   expandPlatformSpf,
   matchPlatformPrefix,
-  refreshPlatformSpf,
   type PlatformSeed,
+  refreshPlatformSpf,
 } from "../../src/enrichment/sending-platforms";
-import { PLATFORM_SEEDS } from "../../src/enrichment/platform-seeds";
 import type { Resolver } from "../../src/shared/resolver";
 
 describe("sending-platform SPF expansion", () => {
+  it("detects a platform prefix from unquoted resolver TXT rdata", async () => {
+    const resolver: Resolver = {
+      query: vi.fn<Resolver["query"]>(() =>
+        Promise.resolve(response(["v=spf1 ip4:192.0.2.0/24 -all"])),
+      ),
+    };
+
+    const result = await expandPlatformSpf(seed("mail.example.invalid"), {
+      resolver,
+    });
+
+    expect(result.prefixes).toEqual([
+      {
+        cidr: "192.0.2.0/24",
+        provenance: ["mail.example.invalid"],
+        dynamic: false,
+      },
+    ]);
+  });
+
   it("concatenates split TXT character-strings without inserting a space", async () => {
     const resolver: Resolver = {
       query: vi.fn<Resolver["query"]>(() =>

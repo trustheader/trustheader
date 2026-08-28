@@ -1,5 +1,5 @@
-import { decodeTxtPresentation } from "../assessment/checks/txt";
 import { parseSpfRecord, type SpfMechanism } from "../assessment/checks/spf/parser";
+import { decodeTxtPresentation } from "../assessment/checks/txt";
 import { formatIpv6, parseIpv4, parseIpv6 } from "../shared/ip";
 import type { Resolver } from "../shared/resolver";
 
@@ -289,7 +289,7 @@ async function txtRecord(domain: string, state: ExpansionState): Promise<string 
   const records = await queryRecords(domain, "TXT", state);
   if (records === null) return null;
   const candidates = records
-    .map((record) => decodeTxtPresentation(record, { allowUnquoted: false }))
+    .map((record) => decodeTxtPresentation(record, { allowUnquoted: true }))
     .filter((record): record is string => record !== null)
     .filter((record) => /^v=spf1(?:\s|$)/iu.test(record));
   if (candidates.length === 0) {

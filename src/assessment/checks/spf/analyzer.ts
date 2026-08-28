@@ -687,7 +687,7 @@ function recordTypeCode(type: RecordType): number {
 function decodeTxtRdata(
   data: string,
 ): { readonly ok: true; readonly value: string } | { readonly ok: false } {
-  const value = decodeTxtPresentation(data, { allowUnquoted: false });
+  const value = decodeTxtPresentation(data, { allowUnquoted: true });
   return value === null ? { ok: false } : { ok: true, value };
 }
 

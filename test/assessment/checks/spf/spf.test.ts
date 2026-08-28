@@ -85,6 +85,45 @@ function context(
   };
 }
 
+const overlongSpfRecord = [
+  "v=spf1",
+  ...Array.from({ length: 32 }, (_, index) => `ip4:192.0.2.${index % 10}`),
+  "-all",
+].join(" ");
+
+const txtDecodingCases = [
+  {
+    name: "unquoted single string",
+    rdata: "v=spf1 -all",
+    expectedState: "valid",
+    expectedSource: "v=spf1 -all",
+  },
+  {
+    name: "quoted single string",
+    rdata: txt("v=spf1 -all"),
+    expectedState: "valid",
+    expectedSource: "v=spf1 -all",
+  },
+  {
+    name: "quoted multi-string requiring concatenation",
+    rdata: txt("v=spf1 ip4:192.0.2.", "0/24 -all"),
+    expectedState: "valid",
+    expectedSource: "v=spf1 ip4:192.0.2.0/24 -all",
+  },
+  {
+    name: "record longer than 255 bytes split across strings",
+    rdata: txt(overlongSpfRecord.slice(0, 255), overlongSpfRecord.slice(255)),
+    expectedState: "valid",
+    expectedSource: overlongSpfRecord,
+  },
+  {
+    name: "unquoted malformed SPF grammar",
+    rdata: "v=spf1 include",
+    expectedState: "malformed",
+    expectedSource: undefined,
+  },
+] as const;
+
 describe("SPF record parsing and retrieval", () => {
   it("parses the complete mechanism, modifier, qualifier, CIDR and macro grammar", () => {
     const parsed = parseSpfRecord(
@@ -140,15 +179,19 @@ describe("SPF record parsing and retrieval", () => {
     expect(parseSpfRecord(record).ok).toBe(false);
   });
 
-  it("concatenates split TXT character-strings without inserting spaces", async () => {
+  it.each(txtDecodingCases)("decodes $name", async ({ rdata, expectedState, expectedSource }) => {
     const analysis = await analyzeSpf(
       context({
-        "sender.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.", "0/24 -all")] },
+        "sender.test|TXT": { data: [rdata] },
       }),
     );
 
-    expect(analysis.recordState).toBe("valid");
-    expect(analysis.root?.record?.source).toBe("v=spf1 ip4:192.0.2.0/24 -all");
+    expect(analysis.recordState).toBe(expectedState);
+    expect(analysis.root?.record?.source).toBe(expectedSource);
+  });
+
+  it("keeps the overlong fixture split into DNS character-strings", () => {
+    expect(overlongSpfRecord.length).toBeGreaterThan(255);
   });
 
   it("distinguishes absent, malformed, duplicate and legacy records", async () => {
