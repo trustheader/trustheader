@@ -219,7 +219,7 @@ The demo dataset uses a dedicated `demo` tenant and reserved example domains and
 locally with:
 
 ```bash
-node scripts/demo/manage.mjs seed
+just demo-seed
 ```
 
 Run the authenticated app Worker with `DEMO_MODE=true`. That flag selects only the `demo` tenant for
@@ -229,7 +229,7 @@ normal tenant and the demo seed creates no ingest address. `DEMO_MODE` stays uns
 Remove the fictional dataset with:
 
 ```bash
-node scripts/demo/manage.mjs teardown
+just demo-teardown
 ```
 
 Remote seed or teardown additionally requires `--remote --confirm-demo-tenant=demo`; the explicit
@@ -242,27 +242,27 @@ queue state under the ignored `.wrangler/dx-state` directory.
 Install dependencies and build the client bundle:
 
 ```sh
-npm ci
-npm run build
+just setup
+just build
 ```
 
 Start the four local Workers in one terminal:
 
 ```sh
-node scripts/dev/run-local.mjs
+just run
 ```
 
 In a second terminal, apply migrations and load the reserved-domain fixture:
 
 ```sh
-node scripts/dev/seed.mjs
+just seed
 ```
 
 In a third terminal, send the synthetic email fixture through local email
 ingest. The fixture is `test/fixtures/dx/email-message.eml`:
 
 ```sh
-node scripts/dev/trigger-email.mjs
+just trigger-email
 ```
 
 The local Worker ports are:

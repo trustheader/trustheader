@@ -5,8 +5,8 @@ loopback Worker only; it must never be applied to a hosted environment. All doma
 `.invalid`, all IP addresses use the documentation range, and the names and report addresses are
 synthetic.
 
-Set an isolated `DX_STATE_DIRECTORY`, run `node scripts/dev/seed.mjs`, then
-`node scripts/dev/run-local.mjs`. The local app wrapper intercepts only its fixed JSON DoH answers
+Set an isolated `DX_STATE_DIRECTORY`, run `just seed`, then `just run`. The local app wrapper
+intercepts only its fixed JSON DoH answers
 at `localhost:8791`; it never forwards DNS traffic. This lets SPF activity and DNS-policy coverage
 prove their rendering paths without network dependence.
 
@@ -16,8 +16,8 @@ evidence only, not a deployment proof.
 
 ```sh
 export DX_STATE_DIRECTORY=.wrangler/wave25-seeded-corpus
-node scripts/dev/seed.mjs
-node scripts/dev/run-local.mjs
+just seed
+just run
 E2E_BASE_URL=http://127.0.0.1:8787 \
 CF_ACCESS_CLIENT_ID=local \
 CF_ACCESS_CLIENT_SECRET=local \

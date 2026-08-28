@@ -212,7 +212,7 @@ Record the previous bookmark printed by Wrangler; it is the undo point. Keep all
 writers stopped through verification.
 
 For account loss, multi-store corruption or a disaster-recovery exercise, restore
-to new resources with `scripts/ops/restore.sh`. It is dry-run by default, requires
+to new resources with `just restore`. It is dry-run by default, requires
 an exact target confirmation for `--apply`, refuses a non-empty D1 database, uses
 immutable R2 copy plus byte/metadata verification, and checkpoints completed
 stages. Re-running with the same state directory resumes after the last completed
@@ -265,7 +265,7 @@ a target-scoped restore remote. Then preview the exact operation:
 
 ```sh
 restore_state=$(mktemp -d /tmp/dmarc-restore.XXXXXX)
-scripts/ops/restore.sh \
+just restore -- \
   --state-dir "$restore_state" \
   --d1-database <new-d1-name> \
   --d1-export /secure/path/database.sql \

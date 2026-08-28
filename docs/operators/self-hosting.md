@@ -42,7 +42,7 @@ records the intended reporting, app and public hostnames in its generated config
 handoff, but deliberately creates no DNS records or custom-hostname routes.
 
 ```sh
-just bootstrap \
+just bootstrap -- \
   --config wrangler.jsonc \
   --prefix <instance-prefix> \
   --reporting-domain <reporting-domain> \

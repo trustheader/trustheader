@@ -100,6 +100,12 @@ or require the self-hoster to supply their own key.
 Any task introducing a dataset records its licence and confirms redistribution is permitted. Prefer
 fetch-at-runtime over bundling. A shipped licence violation is not a bug to fix later.
 
+## Task interface
+
+The top-level `justfile` is the repository's only task surface. Use `just --list` to discover it and
+`just check` as the complete local gate. Run `just` with stdin from `/dev/null`; recipes marked
+`[confirm]` are destructive and must never be bypassed with `--yes` or `JUST_YES=1`.
+
 ## Tracker rules
 
 **Never use the bare form of any field that has an `--append-*` variant.** The bare flag *silently

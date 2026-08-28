@@ -16,14 +16,14 @@ success does not prove any of those external parts are correct.
 Use Node.js 24 or newer. From a clean checkout:
 
 ```sh
-npm ci
-npm run build
+just setup
+just build
 ```
 
 Start all four Workers in one terminal:
 
 ```sh
-node scripts/dev/run-local.mjs
+just run
 ```
 
 The command persists emulated D1, R2, KV and Queue state under the ignored
@@ -40,7 +40,7 @@ In a second terminal, apply every migration and load the repository's
 [reserved-domain seed](../../test/fixtures/dx/seed.sql):
 
 ```sh
-node scripts/dev/seed.mjs
+just seed
 ```
 
 The final line should be:
@@ -94,7 +94,7 @@ To exercise the local email-handler entrypoint with the repository's
 [synthetic message](../../test/fixtures/dx/email-message.eml), run:
 
 ```sh
-node scripts/dev/trigger-email.mjs
+just trigger-email
 ```
 
 This checks only local handler invocation. It does not prove that production

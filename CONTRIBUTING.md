@@ -34,16 +34,14 @@ You need Git and Node.js 24 or newer. From a clean checkout:
 ```sh
 git clone https://github.com/m7kni/dmarc-reporties.git
 cd dmarc-reporties
-npm ci
-npm run build
+just setup
+just build
 ```
 
 Run the baseline checks before changing code:
 
 ```sh
-npm run typecheck
-npm run lint
-npm test
+just check
 ```
 
 The unit tests do not need a Cloudflare account or production credentials.
@@ -57,21 +55,21 @@ local-only bindings. It persists synthetic state under the ignored
 Start the Workers in one terminal:
 
 ```sh
-node scripts/dev/run-local.mjs
+just run
 ```
 
 After all four are ready, apply the local migrations and load the synthetic
 fixture in a second terminal:
 
 ```sh
-node scripts/dev/seed.mjs
+just seed
 ```
 
 Send the reserved-domain email fixture through the local ingest Worker from a
 third terminal:
 
 ```sh
-node scripts/dev/trigger-email.mjs
+just trigger-email
 ```
 
 For client development, keep the Workers running and start Vite in another
