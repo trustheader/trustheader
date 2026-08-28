@@ -28,7 +28,6 @@ import { createD1InboundSignalsRepository } from "../api/modules/inbound-signals
 import { isDemoModeEnabled } from "../api/modules/instance";
 import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
 import { createD1RegistrationStore } from "../api/modules/registration";
-import { handleSubmission as handleRelaySubmission } from "../api/modules/relay";
 import {
   type AuthenticatedApiRateLimiterNamespace,
   enforceAuthenticatedApiRateLimit,
@@ -393,23 +392,6 @@ export async function handleAppRequest(
   const url = new URL(request.url);
 
   if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
-    if (
-      url.pathname === "/api/v1/relay" &&
-      request.method === "POST" &&
-      /^Bearer\s+relay\./iu.test(request.headers.get("authorization") ?? "")
-    ) {
-      if (env.DB === undefined) {
-        return apiError(500, "configuration-error", "Internal configuration error");
-      }
-      const emailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
-      return handleRelaySubmission(request, {
-        relayCredentials: createD1RelayCredentialStore(env.DB as D1Database),
-        ...(env.RELAY_ENABLED === undefined ? {} : { relayEnabled: env.RELAY_ENABLED }),
-        ...(env.EMAIL === undefined || emailFrom === ""
-          ? {}
-          : { relayMailer: createAlertChannelRelayMailer({ email: env.EMAIL, emailFrom }) }),
-      });
-    }
     let identity;
     let accessEnvironment: ResolvedAccessEnvironment;
     try {

@@ -340,6 +340,37 @@ describe("Access-only authentication", () => {
     expect(verifyToken).not.toHaveBeenCalled();
   });
 
+  it("requires Access before a relay bearer submission even when relay is enabled", async () => {
+    const verifyToken = vi.fn(() => Promise.reject(new Error("unexpected")));
+    const response = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/api/v1/relay", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer relay.test-credential",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          from: "sender@example.invalid",
+          to: "recipient@example.invalid",
+          subject: "test",
+          text: "test",
+        }),
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        RELAY_ENABLED: "true",
+      },
+      { verifyToken },
+    );
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "authentication-required" },
+    });
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
   it("uses the Access JWT even when an unrelated Authorization header exists", async () => {
     const jwtPayload = { aud: audience, iss: issuer };
     const verifyToken = vi.fn(() => Promise.resolve(jwtPayload));
