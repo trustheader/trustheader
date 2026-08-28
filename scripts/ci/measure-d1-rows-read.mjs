@@ -30,7 +30,7 @@ const selectorPassScope = selectOne(`
   SELECT report.tenant_id, report.policy_domain
   FROM report
   INNER JOIN dmarc_row AS row
-    ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+    ON row.tenant_id = report.tenant_id AND row.report_id = report."id"
   INNER JOIN dmarc_auth_dkim AS auth
     ON auth.tenant_id = row.tenant_id AND auth.dmarc_row_id = row.id
   WHERE auth.selector IS NOT NULL AND trim(auth.selector) <> ''
