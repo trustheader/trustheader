@@ -12,6 +12,7 @@ const d1DatabaseIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const kvNamespaceIdPattern =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+const dnsLabelPattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/;
 
 function fail(message) {
   throw new Error(message);
@@ -139,6 +140,22 @@ function resolveEnvironmentConfig(config, values, repositoryRoot, outputOutsideR
   }
   delete app.vars.ACCESS_TEAM_DOMAIN;
   delete app.vars.ACCESS_POLICY_AUD;
+
+  const proofLabels = process.env.DNS_PROOF_LABELS?.trim();
+  if (proofLabels !== undefined && proofLabels !== "") {
+    const labels = proofLabels.split(",");
+    if (labels.length !== 2 || labels.some((label) => !dnsLabelPattern.test(label))) {
+      fail("DNS_PROOF_LABELS must contain exactly two lowercase DNS labels");
+    }
+    const reportAuthDns = config["env"].report_auth_dns;
+    const reportingDomain = reportAuthDns?.["vars"]?.REPORTING_DOMAIN;
+    if (typeof reportingDomain !== "string" || reportingDomain.trim() === "") {
+      fail("report_auth_dns Worker is missing REPORTING_DOMAIN");
+    }
+    reportAuthDns["vars"].DNS_PROOF_ALLOWLIST = labels
+      .map((label) => [label, reportingDomain].join("."))
+      .join(",");
+  }
 }
 
 async function main() {

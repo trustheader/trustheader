@@ -58,6 +58,9 @@ jobs:
         env:
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          # Wave 30 proof window: derive fixture FQDNs from the tracked reporting
+          # domain without committing production names. Remove after live proof.
+          DNS_PROOF_LABELS: wave30-fixture,wave30-dep
         run: node scripts/ci/resolve-config.mjs --input wrangler.jsonc --output "$RUNNER_TEMP/wrangler.resolved.json"
       # Cross-Worker deploys are not atomic. Validate every local bundle first so
       # a config or build failure in a later Worker cannot follow earlier deploys.
