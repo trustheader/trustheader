@@ -28,7 +28,10 @@ describe("scheduled portfolio monitoring", () => {
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
       refreshRegistration: (tenantId, domain) => work(`registration:${tenantId}:${domain}`),
-      checkDependencies: (tenantId, domain) => work(`dependencies:${tenantId}:${domain}`),
+      checkDependencies: async (tenantId, domain) => {
+        await work(`dependencies:${tenantId}:${domain}`);
+      },
+      scheduleDependencyEvaluation: async () => undefined,
     });
 
     expect(maximumActive).toBe(1);
@@ -62,6 +65,7 @@ describe("scheduled portfolio monitoring", () => {
         visited.push(`dependencies:${domain}`);
         if (domain === "second.example") throw new Error("DNS unavailable");
       },
+      scheduleDependencyEvaluation: async () => undefined,
     });
 
     expect(result).toEqual({
@@ -76,6 +80,46 @@ describe("scheduled portfolio monitoring", () => {
       "registration:second.example",
       "dependencies:second.example",
     ]);
+  });
+
+  it("wakes alert evaluation once per tenant only for established dependency transitions", async () => {
+    const scheduled: string[] = [];
+    const checkedAt = "2026-08-28T05:00:00.000Z";
+    const state = (
+      domain: string,
+      status: "healthy" | "hard-failure" | "transient-unreachable",
+      previousStatus: "healthy" | "hard-failure" | "transient-unreachable" | null,
+    ) => ({
+      policyDomain: domain,
+      kind: "spf-include" as const,
+      dependency: `spf.${domain}`,
+      status,
+      detail: "shape-only observation",
+      checkedAt,
+      stateChangedAt: checkedAt,
+      previousStatus,
+    });
+
+    await runPortfolioMonitoring({
+      listTenantIds: async () => ["tenant-initial", "tenant-transition", "tenant-unavailable"],
+      listActiveDomains: async (tenantId) =>
+        tenantId === "tenant-transition"
+          ? ["first.example", "second.example"]
+          : [`${tenantId}.example`],
+      readRotationOffset: async () => 0,
+      writeRotationOffset: async () => undefined,
+      refreshRegistration: async () => undefined,
+      checkDependencies: async (tenantId, domain) => {
+        if (tenantId === "tenant-unavailable") throw new Error("DNS unavailable");
+        if (tenantId === "tenant-initial") return [state(domain, "healthy", null)];
+        return [state(domain, "hard-failure", "healthy")];
+      },
+      scheduleDependencyEvaluation: async (tenantId) => {
+        scheduled.push(tenantId);
+      },
+    });
+
+    expect(scheduled).toEqual(["tenant-transition"]);
   });
 
   it("rotates a bounded portfolio so later domains are not permanently starved", async () => {
@@ -96,6 +140,7 @@ describe("scheduled portfolio monitoring", () => {
         visited.push(domain);
       },
       checkDependencies: async () => undefined,
+      scheduleDependencyEvaluation: async () => undefined,
     };
 
     await runPortfolioMonitoring(dependencies);

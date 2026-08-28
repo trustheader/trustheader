@@ -18,7 +18,11 @@ import {
   TenantCoordinator as TenantCoordinatorBase,
 } from "../coordination/tenant-coordinator";
 import { createD1MonitoredDomainStore } from "../data/domains";
-import { createD1DependencyStateStore, createDependencyMonitor } from "../dns/dependencies";
+import {
+  createD1DependencyStateStore,
+  createDependencyMonitor,
+  type DependencyState,
+} from "../dns/dependencies";
 import { createRdapClient, type RdapCache } from "../domains/rdap";
 import { lookupAsn, refreshAsnIndex } from "../enrichment/asn-index";
 import { enrichObservedSource } from "../enrichment/observed-source";
@@ -224,7 +228,11 @@ export interface PortfolioMonitoringDependencies {
   readonly readRotationOffset: (tenantId: string) => Promise<number>;
   readonly writeRotationOffset: (tenantId: string, nextOffset: number) => Promise<void>;
   readonly refreshRegistration: (tenantId: string, domain: string) => Promise<void>;
-  readonly checkDependencies: (tenantId: string, domain: string) => Promise<void>;
+  readonly checkDependencies: (
+    tenantId: string,
+    domain: string,
+  ) => Promise<readonly DependencyState[] | undefined>;
+  readonly scheduleDependencyEvaluation: (tenantId: string) => Promise<void>;
 }
 
 /**
@@ -241,6 +249,7 @@ export async function runPortfolioMonitoring(
   let dependencyUnavailable = 0;
   let truncatedTenants = 0;
   for (const tenantId of tenantIds) {
+    let dependencyTransitionObserved = false;
     const candidates = [...(await dependencies.listActiveDomains(tenantId))].sort();
     if (candidates.length > MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT) truncatedTenants += 1;
     const requestedOffset = await dependencies.readRotationOffset(tenantId);
@@ -264,10 +273,17 @@ export async function runPortfolioMonitoring(
         registrationUnavailable += 1;
       }
       try {
-        await dependencies.checkDependencies(tenantId, domain);
+        const states = await dependencies.checkDependencies(tenantId, domain);
+        dependencyTransitionObserved ||=
+          states?.some(
+            (state) => state.previousStatus !== null && state.previousStatus !== state.status,
+          ) ?? false;
       } catch {
         dependencyUnavailable += 1;
       }
+    }
+    if (dependencyTransitionObserved) {
+      await dependencies.scheduleDependencyEvaluation(tenantId);
     }
     if (candidates.length > 0) {
       await dependencies.writeRotationOffset(
@@ -350,7 +366,12 @@ export async function runScheduledPortfolioMonitoring(
       }
     },
     async checkDependencies(tenantId, domain) {
-      await dependencyMonitor.check(tenantId, domain);
+      return dependencyMonitor.check(tenantId, domain);
+    },
+    async scheduleDependencyEvaluation(tenantId) {
+      await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
+        .getByName(tenantId)
+        .scheduleNextRun("alert-evaluation", Date.now());
     },
   });
   if (outcomePersistenceFailure !== null) throw outcomePersistenceFailure;
