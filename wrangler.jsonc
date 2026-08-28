@@ -12,13 +12,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         }
       },
       "r2_buckets": [
@@ -109,13 +109,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         }
       },
       "d1_databases": [
@@ -272,13 +272,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         }
       },
       "d1_databases": [
@@ -425,13 +425,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         }
       },
       "d1_databases": [
@@ -479,13 +479,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         }
       },
       "d1_databases": [
@@ -520,13 +520,13 @@
           "enabled": true,
           "destinations": ["grafana-logs"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         },
         "traces": {
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
-          "persist": true
+          "persist": false
         }
       },
       "d1_databases": [
