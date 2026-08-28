@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const PLACEHOLDER_PREFIX = "__WAVE31_";
 const REPORT_RECEIVER = "example.invalid";
@@ -12,6 +15,8 @@ const TEMPLATES = Object.freeze({
   forwarded: "wave31-forwarded-population.eml.tmpl",
   "platform-remediation": "wave31-platform-remediation-population.eml.tmpl",
 });
+const executeFile = promisify(execFile);
+const RFC9990_SCHEMA = new URL("rfc9990-aggregate.xsd", import.meta.url);
 
 /**
  * Render a controlled aggregate report for the Wave 31 live proof. Runtime-only values are supplied
@@ -39,7 +44,45 @@ export async function renderWave31Population(options) {
   if (rendered.includes(PLACEHOLDER_PREFIX)) {
     throw new Error("Wave 31 population template has an unreplaced placeholder.");
   }
+  await validateRfc9990AggregateXml(extractXmlAttachment(rendered));
   return rendered;
+}
+
+/**
+ * Validate an aggregate XML document using the schema published in RFC 9990 Appendix A.
+ * The controlled population renderer is a local operator tool, so it fails closed when the
+ * platform XSD validator is unavailable instead of emitting a report that would be dead-lettered.
+ *
+ * @param {Uint8Array | string} xml
+ * @returns {Promise<void>}
+ */
+export async function validateRfc9990AggregateXml(xml) {
+  const temporaryDirectory = await mkdtemp(path.join(tmpdir(), "dmarc-reporties-rfc9990-"));
+  const documentPath = path.join(temporaryDirectory, "aggregate.xml");
+  try {
+    await writeFile(documentPath, xml);
+    await executeFile("xmllint", [
+      "--noout",
+      "--schema",
+      fileURLToPath(RFC9990_SCHEMA),
+      documentPath,
+    ]);
+  } catch (error) {
+    throw new Error("RFC 9990 schema validation failed for the controlled aggregate report.", {
+      cause: error,
+    });
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
+function extractXmlAttachment(message) {
+  const start = message.indexOf("<?xml");
+  const end = message.indexOf("\r\n--", start);
+  if (start < 0 || end < 0) {
+    throw new Error("Wave 31 population template is missing its aggregate XML attachment.");
+  }
+  return message.slice(start, end);
 }
 
 function validateKind(value) {

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { renderWave31FailureProof } from "../../scripts/dev/render-wave31-failure-proof.mjs";
-import { renderWave31Population } from "../../scripts/dev/render-wave31-population.mjs";
+import {
+  renderWave31Population,
+  validateRfc9990AggregateXml,
+} from "../../scripts/dev/render-wave31-population.mjs";
 import { decodeMessage } from "../../src/ingest/decode/pipeline";
 import { parseAggregateReport } from "../../src/ingest/parse/aggregate";
 import { parseFailureReport } from "../../src/ingest/parse/failure";
@@ -32,6 +35,7 @@ describe("Wave 31 controlled report renderers", () => {
       expect(decoded.reports[0]?.reportType).toBe("dmarc-aggregate");
       const payload = decoded.reports[0]?.payload;
       if (payload === null || payload === undefined) throw new Error("Aggregate payload missing.");
+      await expect(validateRfc9990AggregateXml(payload.bytes)).resolves.toBeUndefined();
       const parsed = parseAggregateReport(payload.bytes);
       expect(parsed).toMatchObject({ ok: true, warnings: [] });
       expect(parsed.data?.policyPublished.domain).toBe(FIXTURE_DOMAIN);
@@ -42,6 +46,27 @@ describe("Wave 31 controlled report renderers", () => {
       });
     },
   );
+
+  it("rejects an RFC 9990 aggregate document missing report_metadata.email", async () => {
+    const invalid = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">
+  <report_metadata>
+    <org_name>Synthetic Reporter</org_name>
+    <report_id>missing-email</report_id>
+    <date_range><begin>1786924800</begin><end>1787011200</end></date_range>
+  </report_metadata>
+  <policy_published><domain>fixture.example.invalid</domain><p>none</p></policy_published>
+  <record>
+    <row><source_ip>192.0.2.53</source_ip><count>1</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row>
+    <identifiers><header_from>fixture.example.invalid</header_from></identifiers>
+    <auth_results/>
+  </record>
+</feedback>`);
+
+    await expect(validateRfc9990AggregateXml(invalid)).rejects.toThrow(
+      "RFC 9990 schema validation",
+    );
+  });
 
   it("renders a direct-only failure proof that parses without warnings", async () => {
     const message = await renderWave31FailureProof({

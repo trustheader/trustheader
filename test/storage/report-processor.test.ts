@@ -58,6 +58,7 @@ it("triages a successful parser result missing report_metadata.email as an inter
       expect.stringContaining("report_metadata.email"),
     ]),
   );
+  expect(triageCommands[0]?.params).not.toContain("malformed");
   expect(failed).toHaveBeenCalledOnce();
   expect(failed.mock.calls[0]?.[0].r2Key).toContain("missing-email");
   expect(failed.mock.calls[0]?.[1]).toBe("storage");
