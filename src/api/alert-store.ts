@@ -489,9 +489,9 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     typeof row.rule_type !== "string" ||
     row.rule_type.trim() === "" ||
     !nullableString(row.subject_domain) ||
-    (row.rule_type === "no-report" &&
+    (domainScopedRuleTypes.has(row.rule_type) &&
       (row.subject_domain === null || row.subject_domain.trim() === "")) ||
-    (row.rule_type !== "no-report" && row.subject_domain !== null) ||
+    (!domainScopedRuleTypes.has(row.rule_type) && row.subject_domain !== null) ||
     typeof row.config_json !== "string" ||
     (row.is_enabled !== 0 && row.is_enabled !== 1)
   ) {
@@ -507,6 +507,14 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     config: parseAlertRuleConfig(row.config_json, severity),
   };
 }
+
+const domainScopedRuleTypes = new Set([
+  "no-report",
+  "registration-change",
+  "dependency-failure",
+  "lockdown-drift",
+  "inbound-spoof-observed",
+]);
 
 function validateNoReportMutation(
   current: AlertRuleRecord,

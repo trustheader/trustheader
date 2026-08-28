@@ -153,6 +153,31 @@ describe("alert API store", () => {
     }
   });
 
+  it("updates every registered domain-scoped rule type", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const store = apiStore(sqlite);
+      for (const ruleType of [
+        "registration-change",
+        "dependency-failure",
+        "lockdown-drift",
+        "inbound-spoof-observed",
+      ]) {
+        const ruleId = addDomainRule(sqlite, "default", ruleType, "example.invalid");
+        await expect(store.updateRule("default", ruleId, { enabled: true })).resolves.toMatchObject(
+          {
+            ruleId,
+            ruleType,
+            subjectDomain: "example.invalid",
+            enabled: true,
+          },
+        );
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("rejects removing the last channel from an enabled no-report rule", async () => {
     const sqlite = migratedDatabase();
     try {
@@ -832,6 +857,33 @@ function addNoReportRule(
        VALUES (?, 'no-report', ?, ?, ?, ?, ?)`,
     )
     .run(tenantId, subjectDomain, JSON.stringify(config), enabled ? 1 : 0, now, now);
+  return Number(result.lastInsertRowid);
+}
+
+function addDomainRule(
+  sqlite: DatabaseSync,
+  tenantId: string,
+  ruleType: string,
+  subjectDomain: string,
+): number {
+  const config = {
+    configVersion: 1,
+    delivery: "immediate",
+    scope: [subjectDomain],
+    channelIds: ["primary"],
+    threshold: 1,
+    evaluationIntervalSeconds: 3_600,
+    dedupeWindowSeconds: 86_400,
+    suppressions: [],
+    parameters: { severity: "warn" },
+  };
+  const result = sqlite
+    .prepare(
+      `INSERT INTO alert_rule
+         (tenant_id, rule_type, subject_domain, config_json, is_enabled, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?)`,
+    )
+    .run(tenantId, ruleType, subjectDomain, JSON.stringify(config), now, now);
   return Number(result.lastInsertRowid);
 }
 
