@@ -1,0 +1,213 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  assertDualResolverAbsence,
+  readHostedSpfProofConfiguration,
+  runFixtureTeardownProof,
+  runPublicationProof,
+  runUpdateAndStageExitProof,
+} from "../../scripts/dev/prove-hosted-spf-lifecycle.mjs";
+
+const TARGET = "h-0123456789abcdef01234567._spf.reports.fixture.example.invalid";
+const POLICY_DOMAIN = "customer.fixture.example.invalid";
+const INITIAL_OPERATION = "01J6Y2R7N9Q4B8C3D5F6G7H8JK";
+const UPDATE_OPERATION = "01J6Y2R7N9Q4B8C3D5F6G7H8KM";
+const ADOPTED_PARENT = `v=spf1 include:${TARGET} -all`;
+
+describe("hosted SPF live lifecycle proof harness", () => {
+  it("fails closed unless both fixture names are explicitly allowlisted", () => {
+    expect(() => readHostedSpfProofConfiguration(environment())).toThrow(
+      /PARENT_ALLOWLIST is required/u,
+    );
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({ HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN }),
+      ),
+    ).toThrow(/TARGET_ALLOWLIST is required/u);
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+          HOSTED_SPF_PROOF_TARGET_ALLOWLIST:
+            "h-ffffffffffffffffffffffff._spf.reports.fixture.example.invalid",
+          HOSTED_SPF_PROOF_TARGET_NAME: TARGET,
+        }),
+      ),
+    ).toThrow(/allowlisted fixture target/u);
+  });
+
+  it("rejects a non-fixture parent, a reused operation id, and equal source updates", () => {
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          HOSTED_SPF_PROOF_PARENT_ALLOWLIST: "customer.example.invalid",
+          HOSTED_SPF_PROOF_TARGET_ALLOWLIST: TARGET,
+        }),
+      ),
+    ).toThrow(/fixture parent/u);
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+          HOSTED_SPF_PROOF_TARGET_ALLOWLIST: TARGET,
+          HOSTED_SPF_PROOF_UPDATE_OPERATION_ID: INITIAL_OPERATION,
+        }),
+      ),
+    ).toThrow(/distinct/u);
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+          HOSTED_SPF_PROOF_TARGET_ALLOWLIST: TARGET,
+          HOSTED_SPF_PROOF_UPDATE_CIDRS: "8.8.8.0/24",
+        }),
+      ),
+    ).toThrow(/different approved source set/u);
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+          HOSTED_SPF_PROOF_TARGET_ALLOWLIST: TARGET,
+          HOSTED_SPF_PROOF_INITIAL_CIDRS: "8.8.8.0/24,1.1.1.0/24",
+          HOSTED_SPF_PROOF_UPDATE_CIDRS: "1.1.1.0/24,8.8.8.0/24",
+        }),
+      ),
+    ).toThrow(/different approved source set/u);
+  });
+
+  it("proves activation, identical replay, divergent conflict, and retained active state", async () => {
+    const config = readHostedSpfProofConfiguration(
+      environment({
+        HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+        HOSTED_SPF_PROOF_TARGET_ALLOWLIST: TARGET,
+      }),
+    );
+    const active = view({ activeRevisionId: INITIAL_OPERATION, parentSpfAfter: ADOPTED_PARENT });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(apiResponse(200, active))
+      .mockResolvedValueOnce(apiResponse(200, active))
+      .mockResolvedValueOnce(apiError(409))
+      .mockResolvedValueOnce(apiResponse(200, active));
+
+    await expect(runPublicationProof(config, { fetch })).resolves.toEqual({
+      targetName: TARGET,
+      adoptedParent: ADOPTED_PARENT,
+      activeRevisionId: INITIAL_OPERATION,
+      initialTxtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+    });
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch.mock.calls[0][1].headers).toMatchObject({
+      "cf-access-jwt-assertion": "test-token",
+    });
+    expect(fetch.mock.calls[0][1].headers.authorization).toBeUndefined();
+    const first = JSON.parse(fetch.mock.calls[0][1].body);
+    const identical = JSON.parse(fetch.mock.calls[1][1].body);
+    const divergent = JSON.parse(fetch.mock.calls[2][1].body);
+    expect(identical).toEqual(first);
+    expect(divergent).toMatchObject({
+      operationId: INITIAL_OPERATION,
+      sourceCidrs: ["1.1.1.0/24"],
+    });
+  });
+
+  it("updates only after the authorised parent include, stages portability before teardown, and checks both resolvers", async () => {
+    const config = readHostedSpfProofConfiguration(
+      environment({
+        HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+        HOSTED_SPF_PROOF_TARGET_ALLOWLIST: TARGET,
+        HOSTED_SPF_PROOF_TARGET_NAME: TARGET,
+        HOSTED_SPF_PROOF_ADOPTED_PARENT_SPF: ADOPTED_PARENT,
+      }),
+    );
+    const update = view({
+      activeRevisionId: UPDATE_OPERATION,
+      txtValue: "v=spf1 ip4:1.1.1.0/24 -all",
+      parentSpfAfter: ADOPTED_PARENT,
+    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(apiResponse(200, update))
+      .mockResolvedValueOnce(apiResponse(200, update))
+      .mockResolvedValueOnce(
+        apiResponse(200, {
+          portableRecord: "v=spf1 ip4:1.1.1.0/24 -all",
+          cleanupAfter: "2026-09-25T00:00:00.000Z",
+        }),
+      );
+
+    await expect(runUpdateAndStageExitProof(config, { fetch })).resolves.toMatchObject({
+      targetName: TARGET,
+      activeRevisionId: UPDATE_OPERATION,
+      portableRecord: "v=spf1 ip4:1.1.1.0/24 -all",
+      rollbackParent: "v=spf1 ip4:1.1.1.0/24 -all",
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    const teardownFetch = vi
+      .fn()
+      .mockResolvedValue(apiResponse(200, { result: { status: "verified" } }));
+    await expect(runFixtureTeardownProof(config, { fetch: teardownFetch })).resolves.toEqual({
+      targetName: TARGET,
+      teardownStatus: "verified",
+    });
+
+    const resolverFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 0, Answer: [] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 3 })));
+    await expect(
+      assertDualResolverAbsence(
+        { targetName: TARGET, resolverUrls: config.resolverUrls },
+        { fetch: resolverFetch },
+      ),
+    ).resolves.toEqual({ targetName: TARGET, resolverCount: 2 });
+    expect(resolverFetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+function environment(overrides = {}) {
+  return {
+    HOSTED_SPF_PROOF_API_BASE_URL: "https://dashboard.fixture.example.invalid",
+    HOSTED_SPF_PROOF_API_HOST_SUFFIX: "fixture.example.invalid",
+    HOSTED_SPF_PROOF_ACCESS_JWT: "test-token",
+    HOSTED_SPF_PROOF_POLICY_DOMAIN: POLICY_DOMAIN,
+    HOSTED_SPF_PROOF_PARENT_SPF: "v=spf1 -all",
+    HOSTED_SPF_PROOF_INITIAL_CIDRS: "8.8.8.0/24",
+    HOSTED_SPF_PROOF_UPDATE_CIDRS: "1.1.1.0/24",
+    HOSTED_SPF_PROOF_INITIAL_OPERATION_ID: INITIAL_OPERATION,
+    HOSTED_SPF_PROOF_UPDATE_OPERATION_ID: UPDATE_OPERATION,
+    HOSTED_SPF_PROOF_RESOLVER_PRIMARY_URL: "https://primary.fixture.example.invalid/resolve",
+    HOSTED_SPF_PROOF_RESOLVER_SECONDARY_URL: "https://secondary.fixture.example.invalid/resolve",
+    ...overrides,
+  };
+}
+
+function view(overrides = {}) {
+  return {
+    policyDomain: POLICY_DOMAIN,
+    targetName: TARGET,
+    status: "active",
+    failureCode: null,
+    activeRevisionId: INITIAL_OPERATION,
+    txtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+    parentSpfAfter: ADOPTED_PARENT,
+    lastVerifiedAt: "2026-08-28T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function apiResponse(status, data) {
+  return new Response(JSON.stringify({ apiVersion: "v1", status: "ok", data }), { status });
+}
+
+function apiError(status) {
+  return new Response(
+    JSON.stringify({
+      apiVersion: "v1",
+      status: "error",
+      error: { code: "invalid-request", message: "Hosted SPF publication conflicted" },
+    }),
+    { status },
+  );
+}
