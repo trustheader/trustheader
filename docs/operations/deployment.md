@@ -13,7 +13,7 @@ only one deploy runs at a time (`concurrency: dmarc-reporties-production-deploy`
 
 ### The gate job
 
-`npm run gate` composes, in order: `types:check` (generated `worker-configuration.d.ts` is current),
+`just ci` composes, in order: `gen-check` (generated `worker-configuration.d.ts` is current),
 `typecheck`, `lint`, the full test suite, `policy:check`, `db:migrate:check` (local D1 migration
 apply), `build` (client assets), and `deploy:dry-run` (a `wrangler deploy --dry-run` preflight of
 every Worker environment against the tracked, unresolved `wrangler.jsonc`). The gate job then
@@ -161,7 +161,7 @@ Upgrade a self-hosted installation from a release tag, never from an arbitrary m
 2. Back up D1 and confirm that the R2 archive is intact. Do not start an upgrade without a verified
    recovery point.
 3. Check out the target tag in a clean working tree, install its locked dependencies with `npm ci`,
-   and run `npm run gate`. Resolve the operator's private D1 and KV identifiers to a temporary
+   and run `just ci`. Resolve the operator's private D1 and KV identifiers to a temporary
    Wrangler configuration with `scripts/ci/resolve-config.mjs`; do not put those identifiers in the
    repository.
 4. Preflight each Worker against the resolved configuration:

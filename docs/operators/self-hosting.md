@@ -42,7 +42,7 @@ records the intended reporting, app and public hostnames in its generated config
 handoff, but deliberately creates no DNS records or custom-hostname routes.
 
 ```sh
-./scripts/bootstrap/bootstrap.sh \
+just bootstrap \
   --config wrangler.jsonc \
   --prefix <instance-prefix> \
   --reporting-domain <reporting-domain> \
@@ -274,7 +274,7 @@ Build the browser assets, run the repository gate, then preflight each deployabl
 resolved configuration:
 
 ```sh
-npm run gate
+just ci
 for worker_env in ingest processor report_auth_dns app public; do
   npx wrangler deploy --dry-run --config "$SELF_HOST_CONFIG" --env "$worker_env"
 done

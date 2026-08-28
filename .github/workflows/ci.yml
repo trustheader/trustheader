@@ -23,17 +23,20 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          just-version: '1.58.0'
+      - run: just setup
       - name: Install RFC schema validator
         run: sudo apt-get update && sudo apt-get install --yes libxml2-utils
-      - run: npm run gate
+      - run: just ci
         env:
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
       - name: Generate and verify exact-lockfile release evidence
         run: |
-          npm run release:evidence -- --output "$RUNNER_TEMP/release-dependency-evidence.json"
-          npm run release:evidence:check -- --evidence "$RUNNER_TEMP/release-dependency-evidence.json"
+          just release-evidence "$RUNNER_TEMP/release-dependency-evidence.json"
+          just release-evidence-check "$RUNNER_TEMP/release-dependency-evidence.json"
       - name: Preserve dated release evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

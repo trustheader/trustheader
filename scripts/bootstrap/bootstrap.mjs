@@ -74,7 +74,7 @@ function parseArguments(argumentsList) {
 
 function usage() {
   return `Usage:
-  ./scripts/bootstrap/bootstrap.sh \\
+  just bootstrap \\
     --config <private-wrangler.jsonc> \\
     --prefix <instance-prefix> \\
     --reporting-domain <reporting-domain> \\

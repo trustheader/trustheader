@@ -1,0 +1,148 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# show the task surface
+default:
+    @just --list
+
+# install npm dependencies (idempotent, safe on a clean or existing checkout)
+setup:
+    npm ci
+
+# format source in place
+[group('check')]
+fmt:
+    npm run format
+
+# verify formatting and just's own file formatting; never mutates
+[group('check')]
+[no-exit-message]
+fmt-check:
+    just --fmt --check
+    npm run format:check
+
+# static analysis (biome lint)
+[group('check')]
+[no-exit-message]
+lint:
+    npx biome lint .
+
+# type-check the app, the Worker bindings surface, and the e2e suite
+[group('check')]
+[no-exit-message]
+typecheck:
+    npm run typecheck
+    npm run test:e2e:type
+
+# regenerate the committed Worker bindings types from wrangler.jsonc
+[group('gen')]
+gen:
+    npm run types
+
+# fail if generated Worker bindings types have drifted from wrangler.jsonc
+[group('gen')]
+[no-exit-message]
+gen-check:
+    npm run types:check
+
+# reference-data and dataset policy compliance (licence, redistribution rules)
+[group('check')]
+[no-exit-message]
+policy-check:
+    node scripts/policy/check.mjs
+
+# run unit, vendor, and Workers-pool test suites (optional vitest -t filter)
+[group('check')]
+[no-exit-message]
+test filter="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n {{ quote(filter) }} ]; then
+      npx vitest run --exclude 'test/coordination/**' --exclude 'e2e/**' --exclude 'vendor/**' -t {{ quote(filter) }}
+    else
+      npm run test
+    fi
+
+# the full local PR gate: everything a change must pass before commit
+[group('check')]
+check: fmt-check lint gen-check typecheck policy-check test
+
+# build client assets (vite)
+[group('build')]
+build:
+    npm run build
+
+# validate every Worker bundle deploys against staging config, without deploying
+[group('infra')]
+[no-exit-message]
+deploy-dry-run:
+    DEPLOYMENT_ENVIRONMENT=staging npm run deploy:dry-run
+
+# validate pending D1 migrations apply cleanly against staging config
+[group('infra')]
+[no-exit-message]
+migrate-check:
+    DEPLOYMENT_ENVIRONMENT=staging npm run db:migrate:check
+
+# CI-only superset of check: also needs Cloudflare/D1 identifiers as env vars
+[group('check')]
+ci: check build migrate-check deploy-dry-run
+
+# generate dated dependency/licence release evidence for the exact lockfile
+[group('release')]
+release-evidence output="release-dependency-evidence.json":
+    npm run release:evidence -- --output {{ quote(output) }}
+
+# verify a previously generated release-evidence file
+[group('release')]
+[no-exit-message]
+release-evidence-check evidence="release-dependency-evidence.json":
+    npm run release:evidence:check -- --evidence {{ quote(evidence) }}
+
+# run the deployed-environment smoke and accessibility e2e suite (needs E2E_BASE_URL etc; CI/staging only)
+[group('release')]
+smoke:
+    npm run test:e2e:deployed
+
+# one-command bootstrap of a new self-hosted instance's wrangler config
+[group('dev')]
+[positional-arguments]
+bootstrap *args:
+    node scripts/bootstrap/bootstrap.mjs "$@"
+
+# start the local app/ingest/processor/public Workers with local-only bindings
+[group('dev')]
+run:
+    node scripts/dev/run-local.mjs
+
+# apply local migrations and load the synthetic fixture corpus against the running local harness
+[group('dev')]
+seed:
+    node scripts/dev/seed.mjs
+
+# send the reserved-domain email fixture through the running local ingest Worker
+[group('dev')]
+trigger-email:
+    node scripts/dev/trigger-email.mjs
+
+# seed the shared demo environment
+[group('dev')]
+demo-seed:
+    node scripts/demo/manage.mjs seed
+
+# tear down the shared demo environment
+[confirm('tear down the demo environment - continue?')]
+[group('dev')]
+demo-teardown:
+    node scripts/demo/manage.mjs teardown
+
+# disaster-recovery restore into fresh isolated target resources (dry-run by default)
+[confirm('this can mutate live D1/R2/KV target resources when --apply is passed - continue?')]
+[group('infra')]
+[positional-arguments]
+restore *args:
+    ./scripts/ops/restore.sh "$@"
+
+# remove local build/type-generation output that setup + build can reproduce
+[group('build')]
+clean:
+    rm -rf dist .wrangler/dx-state

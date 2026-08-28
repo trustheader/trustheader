@@ -61,7 +61,7 @@ at all. Treat a seeded-suite pass as "the rendering logic is correct for this da
 
 ## The composed gate
 
-`npm run gate` runs, in order: `types:check` (wrangler type generation matches source), `typecheck`
+`just ci` runs, in order: `gen-check` (wrangler type generation matches source), `typecheck`
 (`tsc --noEmit`), `lint` (Biome lint plus format check), `test` (unit, then vendor, then
 Workers-runtime pool, in that order), `policy:check`, `db:migrate:check` (D1 migrations apply cleanly
 against a local instance), `build`, and `deploy:dry-run` (a `wrangler deploy --dry-run` for every one
