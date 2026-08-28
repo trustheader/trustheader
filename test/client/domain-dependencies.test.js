@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import DomainDependenciesPage, {
-  dependenciesHref,
   DependencyList,
+  DependencyLoadState,
+  dependenciesHref,
   isDependencyResponse,
 } from "../../src/client/domain-dependencies.jsx";
 
@@ -36,7 +37,29 @@ describe("domain dependency section", () => {
     expect(markup).toContain("Could not reach yet");
     expect(markup).toContain("Last checked");
     expect(page).toContain('data-screen="domain-dependencies"');
+    expect(page).toContain('aria-label="Checking dependency state"');
     expect(page).not.toContain("data-wave24-stub");
+  });
+
+  it("distinguishes failed and empty reads without presenting either as healthy", () => {
+    const failed = renderToStaticMarkup(
+      createElement(DependencyLoadState, {
+        result: { state: "error", dependencies: [] },
+        onRetry: () => undefined,
+      }),
+    );
+    const empty = renderToStaticMarkup(
+      createElement(DependencyLoadState, {
+        result: { state: "ready", dependencies: [] },
+        onRetry: () => undefined,
+      }),
+    );
+
+    expect(failed).toContain('role="alert"');
+    expect(failed).toContain("Try again");
+    expect(failed).not.toContain("Healthy");
+    expect(empty).toContain('class="empty-state"');
+    expect(empty).toContain("No dependencies observed");
   });
 
   it("rejects a response whose domain or dependency provenance is invalid", () => {

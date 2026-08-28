@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { EmptyState, Panel } from "./design-system.jsx";
+import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
 export const statusCopy = {
@@ -15,11 +15,13 @@ export function dependenciesHref(domain) {
 }
 
 export default function DomainDependenciesPage({ domain, request = defaultFetch }) {
+  const [reloadToken, setReloadToken] = useState(0);
   const [result, setResult] = useState({ state: "loading", dependencies: [] });
 
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
+    setResult({ state: "loading", dependencies: [] });
     void request(dependenciesHref(domain), {
       headers: { accept: "application/json" },
       signal: controller.signal,
@@ -37,7 +39,7 @@ export default function DomainDependenciesPage({ domain, request = defaultFetch 
       cancelled = true;
       controller.abort();
     };
-  }, [domain, request]);
+  }, [domain, request, reloadToken]);
 
   return (
     <section data-screen="domain-dependencies" aria-labelledby="domain-dependencies-heading">
@@ -46,24 +48,38 @@ export default function DomainDependenciesPage({ domain, request = defaultFetch 
         Checks show the last verified state. A temporary reachability problem is not presented as a
         broken dependency.
       </p>
-      {result.state === "loading" ? <p>Checking dependency state…</p> : null}
-      {result.state === "error" ? (
-        <EmptyState
-          title="Dependency state is unavailable"
-          detail="Try again after the next scheduled check."
-        />
-      ) : null}
-      {result.state === "ready" && result.dependencies.length === 0 ? (
-        <EmptyState
-          title="No dependencies observed"
-          detail="No monitored SPF target, MTA-STS policy host, or external authorization record has been checked for this domain yet."
-        />
-      ) : null}
-      {result.state === "ready" && result.dependencies.length > 0 ? (
-        <DependencyList dependencies={result.dependencies} />
-      ) : null}
+      <DependencyLoadState
+        result={result}
+        onRetry={() => setReloadToken((current) => current + 1)}
+      />
     </section>
   );
+}
+
+export function DependencyLoadState({ result, onRetry }) {
+  if (result.state === "loading") {
+    return <LoadingState label="Checking dependency state" />;
+  }
+  if (result.state === "error") {
+    return (
+      <ErrorState
+        title="Dependency state is unavailable"
+        action={<Button onClick={onRetry}>Try again</Button>}
+      >
+        The latest dependency evidence could not be loaded. No dependency is presented as healthy or
+        failed until the read succeeds.
+      </ErrorState>
+    );
+  }
+  if (result.dependencies.length === 0) {
+    return (
+      <EmptyState title="No dependencies observed">
+        No monitored SPF target, MTA-STS policy host, or external authorization record has been
+        checked for this domain yet.
+      </EmptyState>
+    );
+  }
+  return <DependencyList dependencies={result.dependencies} />;
 }
 
 export function DependencyList({ dependencies }) {
