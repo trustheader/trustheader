@@ -425,22 +425,75 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
 }
 
 type StoredAssessmentInputs = Partial<
-  Pick<AssessmentExecutionContext, "dkimSelectorObservations" | "publicSuffixIndex">
+  Pick<
+    AssessmentExecutionContext,
+    | "dkimSelectorObservations"
+    | "observedSourceIps"
+    | "observedSourceIpsComplete"
+    | "publicSuffixIndex"
+  >
 >;
+
+const MAX_OBSERVED_SOURCE_IPS = 1_000;
+
+interface StoredSourceIpRow {
+  readonly tenant_id: string;
+  readonly source_ip: string;
+}
 
 async function loadStoredAssessmentInputs(
   env: LeaseHandlerEnvironment,
   tenantId: string,
   domain: string,
 ): Promise<StoredAssessmentInputs> {
-  const [dkimSelectorObservations, publicSuffixIndex] = await Promise.all([
+  const [dkimSelectorObservations, observedSources, publicSuffixIndex] = await Promise.all([
     listDkimSelectorObservations(createD1DkimSelectorDatabase(env.DB), tenantId, domain),
+    loadObservedSourceIps(env.DB, tenantId, domain),
     loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }).catch(() => undefined),
   ]);
   return {
     dkimSelectorObservations,
+    observedSourceIps: observedSources.addresses,
+    observedSourceIpsComplete: observedSources.complete,
     ...(publicSuffixIndex === undefined ? {} : { publicSuffixIndex }),
   };
+}
+
+async function loadObservedSourceIps(
+  database: D1Database,
+  tenantId: string,
+  domain: string,
+): Promise<{
+  readonly addresses: readonly string[];
+  readonly complete: boolean;
+}> {
+  const rows = await database
+    .prepare(
+      `SELECT report.tenant_id, row.source_ip
+       FROM report
+       INNER JOIN dmarc_row AS row
+         ON row.tenant_id = report.tenant_id
+        AND row.report_id = report.id
+       WHERE report.tenant_id = ?
+         AND report.policy_domain = ?
+         AND (report.authenticity_effective_disposition IS NULL
+           OR report.authenticity_effective_disposition = 'include')
+       GROUP BY report.tenant_id, row.source_ip
+       ORDER BY row.source_ip
+       LIMIT ?`,
+    )
+    .bind(tenantId, domain, MAX_OBSERVED_SOURCE_IPS + 1)
+    .all<StoredSourceIpRow>();
+  if (rows.results.some((row) => row.tenant_id !== tenantId)) {
+    throw new Error("Stored assessment source-address query crossed the tenant boundary.");
+  }
+  const complete = rows.results.length <= MAX_OBSERVED_SOURCE_IPS;
+  return Object.freeze({
+    addresses: Object.freeze(
+      rows.results.slice(0, MAX_OBSERVED_SOURCE_IPS).map((row) => row.source_ip),
+    ),
+    complete,
+  });
 }
 
 function settleBeforeAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {

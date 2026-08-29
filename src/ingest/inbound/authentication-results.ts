@@ -27,10 +27,18 @@ export interface AuthenticationObservation {
     readonly identifier: string;
   };
   readonly provenance: typeof AUTHENTICATION_UNVERIFIED_PROVENANCE;
+  readonly identityProperties: readonly AuthenticationIdentityProperty[];
+  /** Compatibility projection of the last valid identity property. */
   readonly identityDomain: string | null;
   readonly action: string | null;
   readonly reasonCode: string | null;
   readonly deviations: readonly AuthenticationDialectDeviation[];
+}
+
+export interface AuthenticationIdentityProperty {
+  readonly ptype: "header" | "smtp";
+  readonly property: "from" | "d" | "mailfrom" | "helo";
+  readonly identityDomain: string | null;
 }
 
 export interface ArcFailureExplanation {
@@ -85,6 +93,7 @@ const registeredResults: Readonly<Record<string, ReadonlySet<string>>> = Object.
 });
 
 interface ParsedProperties {
+  readonly identityProperties: readonly AuthenticationIdentityProperty[];
   readonly identityDomain: string | null;
   readonly action: string | null;
   readonly reasonCode: string | null;
@@ -244,6 +253,7 @@ function parseAuthenticationResultsValue(
       dialect,
       evaluatedBy: { label: AUTHENTICATION_EVALUATED_BY_LABEL, identifier: evaluatedBy },
       provenance: AUTHENTICATION_UNVERIFIED_PROVENANCE,
+      identityProperties: properties.identityProperties,
       identityDomain: properties.identityDomain,
       action: properties.action,
       reasonCode: properties.reasonCode,
@@ -281,6 +291,7 @@ function parseReceivedSpfValue(
     dialect: "rfc7208",
     evaluatedBy: { label: AUTHENTICATION_EVALUATED_BY_LABEL, identifier: receiver },
     provenance: AUTHENTICATION_UNVERIFIED_PROVENANCE,
+    identityProperties: [],
     identityDomain: null,
     action: null,
     reasonCode: null,
@@ -294,6 +305,7 @@ function parseProperties(
   microsoft: boolean,
   allowArcBareAction: boolean,
 ): ParsedProperties {
+  const identityProperties: AuthenticationIdentityProperty[] = [];
   let identityDomain: string | null = null;
   let action: string | null = null;
   let reasonCode: string | null = null;
@@ -313,12 +325,23 @@ function parseProperties(
       if (!/^[0-9]{3}$/.test(value))
         throw new AuthenticationHeaderError("malformed-compauth-reason");
       reasonCode = value;
-    } else if (["header.from", "header.d", "smtp.mailfrom", "smtp.helo"].includes(name)) {
+    } else if (isIdentityPropertyName(name)) {
       const domain = domainFromIdentity(value);
+      const [ptype, property] = name.split(".") as [
+        AuthenticationIdentityProperty["ptype"],
+        AuthenticationIdentityProperty["property"],
+      ];
+      identityProperties.push({ ptype, property, identityDomain: domain });
       if (domain !== null) identityDomain = domain;
     }
   }
-  return { identityDomain, action, reasonCode, bareAction };
+  return { identityProperties, identityDomain, action, reasonCode, bareAction };
+}
+
+function isIdentityPropertyName(
+  name: string,
+): name is "header.from" | "header.d" | "smtp.mailfrom" | "smtp.helo" {
+  return ["header.from", "header.d", "smtp.mailfrom", "smtp.helo"].includes(name);
 }
 
 function classifyResult(

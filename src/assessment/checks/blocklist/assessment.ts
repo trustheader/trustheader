@@ -205,6 +205,13 @@ const blocklistCheck = defineCheck({
     "Investigate each listed sender address and resolve provider or deployment configuration issues before treating an unavailable result as a clean result.",
   async run(value): Promise<Finding> {
     const context = narrowAssessmentContext(value);
+    if (context.observedSourceIpsComplete === false) {
+      return blocklistFinding({
+        status: "unavailable",
+        findings: Object.freeze([]),
+        reason: "source-bound-exceeded",
+      });
+    }
     const result = await assessBlocklist(context.observedSourceIps ?? [], {
       ...(context.blocklistEnabled === undefined ? {} : { enabled: context.blocklistEnabled }),
       ...(context.blocklistKey === undefined ? {} : { key: context.blocklistKey }),
@@ -217,6 +224,16 @@ const blocklistCheck = defineCheck({
 export default blocklistCheck;
 
 function blocklistFinding(result: BlocklistAssessmentResult): Finding {
+  if (result.reason === "source-bound-exceeded") {
+    return {
+      checkId: "hygiene-blocklist",
+      status: "skipped",
+      observed: "The observed sender-address set exceeded the bounded assessment window.",
+      expected: "A complete bounded sender-address set for blocklist checking",
+      detail:
+        "Blocklist checking was skipped because a truncated address set cannot prove a clean result.",
+    };
+  }
   if (result.reason === "no-observed-sources") {
     return {
       checkId: "hygiene-blocklist",

@@ -48,6 +48,12 @@ export const PROGRAMMATIC_ONLY_ROUTES = [
     reason:
       "Authenticated test harness for exercising alert-template delivery without a dashboard control.",
   },
+  {
+    method: "POST",
+    path: "/api/v1/reports/synthetic-control/resolve",
+    reason:
+      "Authenticated cleanup control used only after deployed-browser synthetic evidence, without a dashboard control.",
+  },
 ];
 
 function isSubstantiveReason(reason) {

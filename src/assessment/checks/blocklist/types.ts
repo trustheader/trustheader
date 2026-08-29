@@ -14,7 +14,8 @@ export type BlocklistUnavailableReason =
   | "dns-error"
   | "invalid-response"
   | "invalid-ip"
-  | "no-observed-sources";
+  | "no-observed-sources"
+  | "source-bound-exceeded";
 
 export interface BlocklistListing {
   readonly code: string;

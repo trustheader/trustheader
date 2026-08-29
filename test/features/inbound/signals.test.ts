@@ -37,6 +37,7 @@ function observation(
     },
     provenance: "unverified-channel",
     identityDomain: null,
+    identityProperties: [],
     action: null,
     reasonCode: null,
     deviations: [],

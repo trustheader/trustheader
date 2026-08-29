@@ -441,7 +441,7 @@ describe("TenantCoordinator dispatch invariants", () => {
     }
   }, 15_000);
 
-  it("assesses with selector evidence already stored for the domain", async () => {
+  it("assesses with stored selector and included source-address evidence for the domain", async () => {
     const database = required(env.DB);
     await database.batch([
       database.prepare(
@@ -468,6 +468,28 @@ describe("TenantCoordinator dispatch invariants", () => {
          VALUES ('default', 900001, 'stored.invalid', 'selector-a',
                  'pass', NULL)`,
       ),
+      database.prepare(
+        `INSERT INTO report
+           (id, tenant_id, report_type, reporter_org, reporter_email,
+            external_report_id, policy_domain, period_start, period_end,
+            r2_key, schema_generation, received_at, record_count,
+            authenticity_confidence_score, authenticity_flagged,
+            authenticity_excluded_by_default,
+            authenticity_effective_disposition)
+         VALUES (900002, 'default', 'dmarc-aggregate', NULL,
+                 'reporter@example.invalid', 'excluded-context',
+                 'stored.invalid', 100, 200, 'raw/test/excluded-context.xml',
+                 'rfc9990', '2026-08-18T00:00:00.000Z', 1,
+                 0, 1, 1, 'exclude')`,
+      ),
+      database.prepare(
+        `INSERT INTO dmarc_row
+           (id, tenant_id, report_id, source_ip, count, disposition,
+            dkim_evaluated, spf_evaluated, header_from,
+            envelope_from, envelope_to)
+         VALUES (900002, 'default', 900002, '192.0.2.11', 3, 'none',
+                 'pass', 'pass', 'stored.invalid', NULL, NULL)`,
+      ),
     ]);
     const fetchSpy = mockEmptyDnsResponses();
 
@@ -479,6 +501,8 @@ describe("TenantCoordinator dispatch invariants", () => {
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
         DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
         REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        BLOCKLIST_ENABLED: "true",
+        BLOCKLIST_DQS_KEY: "test-key",
         APPLICATION_BASE_URL: "https://app.example.invalid",
         EMAIL: required(env.EMAIL),
         TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
@@ -497,7 +521,7 @@ describe("TenantCoordinator dispatch invariants", () => {
              ON run.tenant_id = finding.tenant_id
             AND run.id = finding.assessment_run_id
            WHERE finding.tenant_id = ? AND run.domain = ?
-             AND finding.check_id = 'dkim-observed-selector-records'
+             AND finding.check_id IN ('dkim-observed-selector-records', 'hygiene-blocklist')
            ORDER BY finding.check_id`,
         )
         .bind("default", "stored.invalid")
@@ -507,9 +531,23 @@ describe("TenantCoordinator dispatch invariants", () => {
           observed: string | null;
           detail: string | null;
         }>();
-      expect(findings.results).toHaveLength(1);
+      expect(findings.results).toHaveLength(2);
       expect(findings.results[0]?.check_id).toBe("dkim-observed-selector-records");
       expect(findings.results[0]?.observed).toContain("selector-a");
+      expect(findings.results[1]).toMatchObject({
+        check_id: "hygiene-blocklist",
+        status: "pass",
+        observed: "No observed sender address was listed.",
+      });
+      const queriedUrls = fetchSpy.mock.calls.map(([input]) =>
+        input instanceof Request ? input.url : String(input),
+      );
+      expect(
+        queriedUrls.some((url) => url.includes("10.2.0.192.test-key.zen.dq.spamhaus.net")),
+      ).toBe(true);
+      expect(
+        queriedUrls.some((url) => url.includes("11.2.0.192.test-key.zen.dq.spamhaus.net")),
+      ).toBe(false);
     } finally {
       fetchSpy.mockRestore();
       await database.batch([
@@ -519,15 +557,106 @@ describe("TenantCoordinator dispatch invariants", () => {
         ),
         database.prepare(
           `DELETE FROM dmarc_row
-           WHERE tenant_id = 'default' AND id = 900001`,
+           WHERE tenant_id = 'default' AND id IN (900001, 900002)`,
         ),
         database.prepare(
           `DELETE FROM report
-           WHERE tenant_id = 'default' AND id = 900001`,
+           WHERE tenant_id = 'default' AND id IN (900001, 900002)`,
         ),
       ]);
     }
   });
+
+  it("skips blocklist proof without aborting when stored source addresses exceed the bound", async () => {
+    const database = required(env.DB);
+    await database.batch([
+      database.prepare(
+        `INSERT INTO report
+           (id, tenant_id, report_type, reporter_org, reporter_email,
+            external_report_id, policy_domain, period_start, period_end,
+            r2_key, schema_generation, received_at, record_count)
+         VALUES (910000, 'default', 'dmarc-aggregate', NULL,
+                 'reporter@example.invalid', 'bounded-context',
+                 'bounded.invalid', 100, 200, 'raw/test/bounded-context.xml',
+                 'rfc9990', '2026-08-18T00:00:00.000Z', 1001)`,
+      ),
+      database.prepare(
+        `WITH RECURSIVE sequence(value) AS (
+           SELECT 0
+           UNION ALL
+           SELECT value + 1 FROM sequence WHERE value < 1000
+         )
+         INSERT INTO dmarc_row
+           (id, tenant_id, report_id, source_ip, count, disposition,
+            dkim_evaluated, spf_evaluated, header_from,
+            envelope_from, envelope_to)
+         SELECT 910000 + value, 'default', 910000,
+                '198.18.' || CAST(value / 256 AS INTEGER) || '.' || (value % 256),
+                1, 'none', 'pass', 'pass', 'bounded.invalid', NULL, NULL
+         FROM sequence`,
+      ),
+    ]);
+    const fetchSpy = mockEmptyDnsResponses();
+
+    try {
+      await createLeaseKindHandlerRegistry({
+        DB: database,
+        CACHE: required(env.CACHE),
+        REFERENCE_DATA: required(env.REFERENCE_DATA),
+        DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
+        DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
+        REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        BLOCKLIST_ENABLED: "true",
+        BLOCKLIST_DQS_KEY: "test-key",
+        APPLICATION_BASE_URL: "https://app.example.invalid",
+        EMAIL: required(env.EMAIL),
+        TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
+      }).assessment.runChunk({
+        tenantId: "default",
+        leaseId: crypto.randomUUID(),
+        cursor: "bounded.invalid",
+        deadlineAt: Date.now() + 10_000,
+      });
+
+      const finding = await database
+        .prepare(
+          `SELECT finding.status, finding.observed, finding.detail
+           FROM assessment_finding AS finding
+           INNER JOIN assessment_run AS run
+             ON run.tenant_id = finding.tenant_id
+            AND run.id = finding.assessment_run_id
+           WHERE finding.tenant_id = 'default'
+             AND run.domain = 'bounded.invalid'
+             AND finding.check_id = 'hygiene-blocklist'`,
+        )
+        .first<{ status: string; observed: string; detail: string }>();
+      expect(finding).toMatchObject({
+        status: "skipped",
+        observed: "The observed sender-address set exceeded the bounded assessment window.",
+      });
+      expect(finding?.detail).toContain("cannot prove a clean result");
+      expect(fetchSpy.mock.calls.some(([input]) => String(input).includes("zen.dq"))).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+      await database.batch([
+        database.prepare(
+          `DELETE FROM assessment_finding
+           WHERE tenant_id = 'default'
+             AND assessment_run_id IN (
+               SELECT id FROM assessment_run
+               WHERE tenant_id = 'default' AND domain = 'bounded.invalid'
+             )`,
+        ),
+        database.prepare(
+          "DELETE FROM assessment_run WHERE tenant_id = 'default' AND domain = 'bounded.invalid'",
+        ),
+        database.prepare(
+          "DELETE FROM dmarc_row WHERE tenant_id = 'default' AND report_id = 910000",
+        ),
+        database.prepare("DELETE FROM report WHERE tenant_id = 'default' AND id = 910000"),
+      ]);
+    }
+  }, 20_000);
 
   it("persists a scheduled snapshot before writing assessment history", async () => {
     const database = required(env.DB);

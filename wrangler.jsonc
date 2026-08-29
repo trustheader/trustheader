@@ -40,6 +40,10 @@
           {
             "name": "INBOUND_ADMISSION_STATE",
             "class_name": "InboundAdmissionState"
+          },
+          {
+            "name": "DURABLE_INBOX",
+            "class_name": "PreQueueDurableInbox"
           }
         ]
       },
@@ -47,6 +51,10 @@
         {
           "tag": "v1",
           "new_sqlite_classes": ["InboundAdmissionState"]
+        },
+        {
+          "tag": "v2",
+          "new_sqlite_classes": ["PreQueueDurableInbox"]
         }
       ],
       "queues": {

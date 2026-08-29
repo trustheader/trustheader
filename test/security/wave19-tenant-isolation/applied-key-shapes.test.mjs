@@ -63,6 +63,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "spoof_incident_evidence",
   "spoof_incident_timeline",
   "subdomain_observation",
+  "synthetic_triage_resolution",
   "tenant",
 ];
 
@@ -131,7 +132,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(83);
+      ).toBe(84);
     } finally {
       closeAndProveTeardown(database);
     }

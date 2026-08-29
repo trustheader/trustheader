@@ -299,7 +299,8 @@ function checkResolverBypass(relativePath, source, failures) {
 }
 
 function checkTenantScoping(relativePath, source, failures) {
-  const createTable = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*;/gi;
+  const createTable =
+    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*(WITHOUT\s+ROWID\s*)?;/gi;
   for (const match of source.matchAll(createTable)) {
     if (/^migration_/i.test(match[1])) continue;
     if (match[1] === "pre_resolution_ingest_archive") {
@@ -321,7 +322,37 @@ function checkTenantScoping(relativePath, source, failures) {
       }
       continue;
     }
-    if (!/\btenant_id\s+(?:TEXT\s+)?NOT\s+NULL\b/i.test(match[2])) {
+    if (match[1] === "pre_resolution_processing_lease") {
+      const definitions = splitTopLevelSqlList(match[2]);
+      const validException =
+        definitions.length === 10 &&
+        /^r2_key\s+TEXT\s+PRIMARY\s+KEY$/iu.test(definitions[0] ?? "") &&
+        /^claim_token\s+TEXT\s+NOT\s+NULL$/iu.test(definitions[1] ?? "") &&
+        /^claim_kind\s+TEXT\s+NOT\s+NULL$/iu.test(definitions[2] ?? "") &&
+        /^claimed_at\s+INTEGER\s+NOT\s+NULL$/iu.test(definitions[3] ?? "") &&
+        /^expires_at\s+INTEGER\s+NOT\s+NULL$/iu.test(definitions[4] ?? "") &&
+        /^FOREIGN\s+KEY\s*\(\s*r2_key\s*\)\s+REFERENCES\s+pre_resolution_ingest_archive\s*\(\s*r2_key\s*\)\s+ON\s+DELETE\s+CASCADE$/iu.test(
+          definitions[5] ?? "",
+        ) &&
+        /^CHECK\s*\(\s*length\s*\(\s*claim_token\s*\)\s+BETWEEN\s+1\s+AND\s+128\s*\)$/iu.test(
+          definitions[6] ?? "",
+        ) &&
+        /^CHECK\s*\(\s*claim_kind\s+IN\s*\(\s*'processing'\s*,\s*'retention'\s*\)\s*\)$/iu.test(
+          definitions[7] ?? "",
+        ) &&
+        /^CHECK\s*\(\s*claimed_at\s*>=\s*0\s*\)$/iu.test(definitions[8] ?? "") &&
+        /^CHECK\s*\(\s*expires_at\s*>\s*claimed_at\s*\)$/iu.test(definitions[9] ?? "");
+      if (!validException) {
+        failures.push(
+          `Domain contract §2.2.1: ${relativePath} table pre_resolution_processing_lease does not match the named global pre-resolution lease exception.`,
+        );
+      }
+      continue;
+    }
+    const hasExplicitTenantNotNull = /\btenant_id\s+(?:TEXT\s+)?NOT\s+NULL\b/iu.test(match[2]);
+    const hasWithoutRowidTenantPrimaryKey =
+      match[3] !== undefined && /\btenant_id\s+TEXT\s+PRIMARY\s+KEY\b/iu.test(match[2]);
+    if (!hasExplicitTenantNotNull && !hasWithoutRowidTenantPrimaryKey) {
       failures.push(
         `Domain contract §2.2: ${relativePath} table ${match[1]} omits tenant_id TEXT NOT NULL.`,
       );

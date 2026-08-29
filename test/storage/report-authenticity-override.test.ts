@@ -33,7 +33,7 @@ describe("D1 report authenticity overrides", () => {
         ) VALUES (?, 'default', 'dmarc-aggregate', 'reports@receiver.example.invalid', ?,
           'example.invalid', ?, ?, ?, 'rfc9990', ?, 1,
           'bounce@receiver.example.invalid',
-          CASE WHEN ? IS NULL THEN NULL ELSE 'email-routing-activity' END,
+          CASE WHEN ? IS NULL THEN NULL ELSE 'arc-sealed-receipt' END,
           CASE WHEN ? IS NULL THEN NULL ELSE ? END,
           ?, 50, 0, 0, 'include')
       `);

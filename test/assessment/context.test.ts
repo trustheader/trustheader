@@ -30,6 +30,7 @@ describe("internal assessment context narrowing", () => {
         },
       ],
       observedSourceIps: ["192.0.2.1", "2001:db8::1"],
+      observedSourceIpsComplete: true,
       reportingDomain: "reports.example.invalid",
       publicSuffixIndex: {
         ruleCount: 1,
@@ -53,6 +54,7 @@ describe("internal assessment context narrowing", () => {
     expect(Object.isFrozen(context.dkimSelectorObservations)).toBe(true);
     expect(Object.isFrozen(context.dkimSelectorObservations?.[0])).toBe(true);
     expect(context.observedSourceIps).toEqual(["192.0.2.1", "2001:db8::1"]);
+    expect(context.observedSourceIpsComplete).toBe(true);
     expect(Object.isFrozen(context.observedSourceIps)).toBe(true);
     expect(context.publicSuffixIndex?.ruleCount).toBe(1);
   });
@@ -79,6 +81,7 @@ describe("internal assessment context narrowing", () => {
       ],
     },
     { domain: "example.invalid", resolver, observedSourceIps: ["192.0.2.999"] },
+    { domain: "example.invalid", resolver, observedSourceIpsComplete: "yes" },
     {
       domain: "example.invalid",
       resolver,

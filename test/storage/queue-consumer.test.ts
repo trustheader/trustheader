@@ -124,6 +124,30 @@ it("requires rawSize to be a safe nonnegative integer", () => {
   ).toBe(false);
 });
 
+it("requires a complete bounded authority stamp and its exact recipient lookup", () => {
+  const recipientIdentity = {
+    kind: "per-zone-domain" as const,
+    reportToken: null,
+    recipientDomain: "recipient.example.invalid",
+  };
+  const admissionAuthority = {
+    tenantId: "tenant-a",
+    recipientId: "per-zone-domain:recipient.example.invalid",
+    revision: `ingest-address-v1:${"a".repeat(64)}`,
+  };
+  expect(
+    isIngestMessage({ ...messageBody("authority"), recipientIdentity, admissionAuthority }),
+  ).toBe(true);
+  expect(isIngestMessage({ ...messageBody("missing-lookup"), admissionAuthority })).toBe(false);
+  expect(
+    isIngestMessage({
+      ...messageBody("malformed-revision"),
+      recipientIdentity,
+      admissionAuthority: { ...admissionAuthority, revision: "revision-1" },
+    }),
+  ).toBe(false);
+});
+
 function queueMessage(body: unknown) {
   return {
     body,

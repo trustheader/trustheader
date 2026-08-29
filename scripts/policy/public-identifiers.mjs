@@ -280,7 +280,13 @@ async function currentPaths(root) {
   const codex = (await filesBelow(root, "codex")).filter(
     (candidate) => !candidate.endsWith(".env"),
   );
-  return [...new Set([...trackedAndUntracked, ...codex])].sort();
+  const candidates = [...new Set([...trackedAndUntracked, ...codex])].sort();
+  const present = await Promise.all(
+    candidates.map(async (candidate) =>
+      (await exists(path.join(root, candidate))) ? candidate : undefined,
+    ),
+  );
+  return present.filter((candidate) => candidate !== undefined);
 }
 
 function loadBaseline(buffer) {

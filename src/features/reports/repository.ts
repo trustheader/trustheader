@@ -1206,9 +1206,8 @@ function provenanceFromRow(row: Record<string, unknown>): ReportAuthenticationPr
   if (source === null && observedAt === null && sourceEventId === null) return null;
   if (
     observedAt === null ||
-    (source !== "email-routing-activity" && source !== "operator-upload") ||
-    (source === "email-routing-activity" &&
-      (sourceEventId === null || sourceEventId.trim() === "")) ||
+    (source !== "arc-sealed-receipt" && source !== "operator-upload") ||
+    (source === "arc-sealed-receipt" && (sourceEventId === null || sourceEventId.trim() === "")) ||
     (source === "operator-upload" && sourceEventId !== null)
   ) {
     throw new Error("Report authenticity provenance is partially populated");

@@ -1303,6 +1303,40 @@
         }
       }
     },
+    "/api/v1/reports/synthetic-control/resolve": {
+      "post": {
+        "operationId": "resolveSyntheticTriageControl",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["objectKey"],
+                "properties": {
+                  "objectKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The unique archive object key returned by the deployed-browser synthetic import."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The exact synthetic-control triage pair was resolved or was already resolved consistently."
+          },
+          "400": { "$ref": "#/components/responses/ApiError" },
+          "401": { "$ref": "#/components/responses/ApiError" },
+          "403": { "$ref": "#/components/responses/ApiError" },
+          "404": { "$ref": "#/components/responses/ApiError" },
+          "500": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/reports/import": {
       "post": {
         "operationId": "importReport",

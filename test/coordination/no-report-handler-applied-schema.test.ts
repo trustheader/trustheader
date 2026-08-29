@@ -171,7 +171,7 @@ it("admits parsed SMTP aggregate arrivals independently of authenticity and enfo
       policyDomain,
       "dmarc-aggregate",
       "include",
-      "email-routing-activity",
+      "arc-sealed-receipt",
       "2026-08-22T00:00:00.000Z",
     ),
     reportInsert(
@@ -189,7 +189,7 @@ it("admits parsed SMTP aggregate arrivals independently of authenticity and enfo
       policyDomain,
       "tlsrpt",
       "include",
-      "email-routing-activity",
+      "arc-sealed-receipt",
       "2026-08-23T01:00:00.000Z",
     ),
     reportInsert(
@@ -198,7 +198,7 @@ it("admits parsed SMTP aggregate arrivals independently of authenticity and enfo
       policyDomain,
       "dmarc-failure",
       "include",
-      "email-routing-activity",
+      "arc-sealed-receipt",
       "2026-08-23T02:00:00.000Z",
     ),
     reportInsert(
@@ -207,7 +207,7 @@ it("admits parsed SMTP aggregate arrivals independently of authenticity and enfo
       policyDomain,
       "dmarc-aggregate",
       "exclude",
-      "email-routing-activity",
+      "arc-sealed-receipt",
       "2026-08-23T03:00:00.000Z",
     ),
     receiptInsert(database, 2_400_001, "2026-08-22T00:00:00.000Z"),
@@ -407,7 +407,7 @@ function reportInsert(
   policyDomain: string,
   reportType: "dmarc-aggregate" | "dmarc-failure" | "tlsrpt",
   disposition: "include" | "exclude",
-  provenance: "email-routing-activity" | "operator-upload",
+  provenance: "arc-sealed-receipt" | "operator-upload",
   receivedAt: string,
 ): D1PreparedStatement {
   return database
@@ -441,7 +441,7 @@ function reportInsert(
       receivedAt,
       provenance,
       receivedAt,
-      provenance === "email-routing-activity" ? `event-${String(id)}` : null,
+      provenance === "arc-sealed-receipt" ? `event-${String(id)}` : null,
       disposition === "exclude" ? 1 : 0,
       disposition,
     );

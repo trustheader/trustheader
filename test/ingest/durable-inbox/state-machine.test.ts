@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  type DurableInboxSignal,
+  emitCapacityShed,
+  publishDurableInboxClaim,
+} from "../../../src/ingest/durable-inbox/object";
+import {
   createDurableInboxStateMachine,
   createInMemoryDurableInboxStore,
   DURABLE_INBOX_SHED_METRIC,
@@ -102,6 +107,24 @@ async function commitAndResolve(
 }
 
 describe("pre-Queue durable inbox state machine", () => {
+  it("cancels only uncommitted reservations and keeps committed archive references", () => {
+    const inbox = inboxWith();
+    const uncommitted = "raw/unknown/2026-08-28/uncommitted-cancel.eml";
+    reserve(inbox, uncommitted);
+    expect(inbox.cancelReservation({ r2Key: uncommitted, now: 1 })).toEqual({
+      status: "cancelled",
+      r2Key: uncommitted,
+    });
+
+    const committed = "raw/unknown/2026-08-28/committed-cancel.eml";
+    reserve(inbox, committed);
+    inbox.commitArchive({ r2Key: committed, now: 1 });
+    expect(inbox.cancelReservation({ r2Key: committed, now: 2 })).toEqual({
+      status: "blocked",
+      r2Key: committed,
+    });
+    expect(inbox.observe()).toMatchObject({ objectsReserved: 1, bytesReserved: 1 });
+  });
   it("does not expose raw authority completion: the trusted adapter receives the persisted lookup", async () => {
     const directory = adapter({ status: "resolved", authority: authority("tenant-a") });
     const inbox = createDurableInboxStateMachine(
@@ -115,6 +138,27 @@ describe("pre-Queue durable inbox state machine", () => {
     await expect(inbox.resolveNextAuthority(0)).resolves.toEqual({ status: "authorised", r2Key });
     expect(directory.resolveExact).toHaveBeenCalledExactlyOnceWith(lookup());
     expect("applyAuthorityClaim" in inbox).toBe(false);
+  });
+
+  it("resolves the exact committed ingress reservation before returning to SMTP", async () => {
+    const directory = adapter({ status: "resolved", authority: authority("tenant-a") });
+    const inbox = createDurableInboxStateMachine(
+      createInMemoryDurableInboxStore(),
+      limits,
+      directory,
+    );
+    const earlier = "raw/unknown/2026-08-28/00-earlier.eml";
+    const current = "raw/unknown/2026-08-28/99-current.eml";
+    reserve(inbox, earlier);
+    reserve(inbox, current);
+    inbox.commitArchive({ r2Key: earlier, now: 0 });
+    inbox.commitArchive({ r2Key: current, now: 0 });
+
+    await expect(inbox.resolveAuthority(current, 0)).resolves.toEqual({
+      status: "authorised",
+      r2Key: current,
+    });
+    expect(directory.resolveExact).toHaveBeenCalledExactlyOnceWith(lookup());
   });
 
   it("does not publish before archive commit, then requires current authority", async () => {
@@ -185,6 +229,185 @@ describe("pre-Queue durable inbox state machine", () => {
       reason: "active-identity-capacity",
     });
     expect(identities.observe()).toMatchObject({ objectsReserved: 0 });
+  });
+
+  it("publishes bounded capacity-shed visibility through the durable signal sink", () => {
+    const inbox = createDurableInboxStateMachine(
+      createInMemoryDurableInboxStore(),
+      { ...limits, byteCapacity: 1 },
+      adapter(),
+    );
+    reserve(inbox, "raw/unknown/2026-08-28/shed-visible-a.eml");
+    const result = reserve(inbox, "raw/unknown/2026-08-28/shed-visible-b.eml");
+    const signals: DurableInboxSignal[] = [];
+
+    emitCapacityShed(result, { emit: (signal) => signals.push(signal) });
+
+    expect(signals).toEqual([
+      {
+        level: "error",
+        event: "durable-inbox-capacity-shed",
+        reason: "byte-capacity",
+        metric: DURABLE_INBOX_SHED_METRIC,
+      },
+    ]);
+  });
+
+  it("signals actual Queue success, retry scheduling, and terminal abandonment", async () => {
+    const admittedAuthority = authority(
+      "tenant-a",
+      "recipient-a",
+      `ingest-address-v1:${"a".repeat(64)}`,
+    );
+    const metadata = {
+      "envelope-from": "sender@example.invalid",
+      "envelope-to": "recipient@example.invalid",
+      "ingest-origin": "smtp",
+      "message-id": "",
+      "received-at": "2026-08-28T00:00:00.000Z",
+      "raw-size": "1",
+      sha256: "a".repeat(64),
+    };
+    const archive = { head: () => Promise.resolve({ customMetadata: metadata } as never) };
+    const successfulSignals: DurableInboxSignal[] = [];
+    const successful = inboxWith(
+      { status: "resolved", authority: admittedAuthority },
+      { status: "resolved", authority: admittedAuthority },
+    );
+    const successKey = "raw/unknown/2026-08-28/publication-success.eml";
+    reserve(successful, successKey);
+    await commitAndResolve(successful, successKey);
+    await successful.resolveNextAuthority(1);
+    const successClaim = successful.claimNextPublication(1);
+    expect(successClaim.status).toBe("publication-claimed");
+    if (successClaim.status !== "publication-claimed") throw new Error("expected claim");
+    const send = vi.fn(() => Promise.resolve());
+    await publishDurableInboxClaim({
+      machine: successful,
+      publication: successClaim,
+      archive,
+      queue: { send } as never,
+      signalSink: { emit: (signal) => successfulSignals.push(signal) },
+      now: 1,
+      clock: () => 1,
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(successfulSignals).toEqual([
+      {
+        level: "info",
+        event: "durable-inbox-queue-enqueued",
+        r2Key: successKey,
+        attempt: 1,
+      },
+    ]);
+
+    const failedSignals: DurableInboxSignal[] = [];
+    const failed = inboxWith(
+      { status: "resolved", authority: admittedAuthority },
+      { status: "resolved", authority: admittedAuthority },
+      { status: "resolved", authority: admittedAuthority },
+    );
+    const failedKey = "raw/unknown/2026-08-28/publication-failed.eml";
+    reserve(failed, failedKey);
+    await commitAndResolve(failed, failedKey);
+    await failed.resolveNextAuthority(1);
+    const first = failed.claimNextPublication(1);
+    if (first.status !== "publication-claimed") throw new Error("expected first claim");
+    const failedQueue = { send: () => Promise.reject(new Error("queue unavailable")) } as never;
+    await publishDurableInboxClaim({
+      machine: failed,
+      publication: first,
+      archive,
+      queue: failedQueue,
+      signalSink: { emit: (signal) => failedSignals.push(signal) },
+      now: 1,
+      clock: () => 1,
+    });
+    await failed.resolveNextAuthority(6);
+    const second = failed.claimNextPublication(6);
+    if (second.status !== "publication-claimed") throw new Error("expected second claim");
+    await publishDurableInboxClaim({
+      machine: failed,
+      publication: second,
+      archive,
+      queue: failedQueue,
+      signalSink: { emit: (signal) => failedSignals.push(signal) },
+      now: 6,
+      clock: () => 6,
+    });
+
+    expect(failedSignals).toEqual([
+      {
+        level: "warn",
+        event: "durable-inbox-publication-retry",
+        r2Key: failedKey,
+        attempt: 1,
+        retryAt: 6,
+      },
+      {
+        level: "error",
+        event: "durable-inbox-publication-abandoned",
+        r2Key: failedKey,
+        attempt: 2,
+      },
+    ]);
+  });
+
+  it("allows existing occupancy to drain after limits are lowered without admitting growth", async () => {
+    const store = createInMemoryDurableInboxStore();
+    const directory = adapter(
+      { status: "resolved", authority: authority("tenant-a") },
+      { status: "resolved", authority: authority("tenant-b") },
+      { status: "resolved", authority: authority("tenant-a") },
+      { status: "resolved", authority: authority("tenant-b") },
+    );
+    const beforeLowering = createDurableInboxStateMachine(store, limits, directory);
+    const first = "raw/unknown/2026-08-28/lowered-a.eml";
+    const second = "raw/unknown/2026-08-28/lowered-b.eml";
+    reserve(beforeLowering, first);
+    reserve(beforeLowering, second);
+    await commitAndResolve(beforeLowering, first);
+    await commitAndResolve(beforeLowering, second);
+    await expect(beforeLowering.resolveNextAuthority(1)).resolves.toMatchObject({
+      status: "authorised",
+      r2Key: first,
+    });
+    await expect(beforeLowering.resolveNextAuthority(1)).resolves.toMatchObject({
+      status: "authorised",
+      r2Key: second,
+    });
+
+    const lowered = createDurableInboxStateMachine(
+      store,
+      { ...limits, byteCapacity: 1, objectCapacity: 1, activeIdentityCapacity: 1 },
+      directory,
+    );
+    expect(lowered.observe()).toMatchObject({
+      bytesReserved: 2,
+      objectsReserved: 2,
+      activeIdentities: 2,
+    });
+    expect(lowered.nextActionAt(1)).toBe(1);
+    expect(reserve(lowered, "raw/unknown/2026-08-28/lowered-new.eml", 1)).toMatchObject({
+      status: "shed",
+      reason: "byte-capacity",
+    });
+
+    for (const r2Key of [first, second]) {
+      const claim = lowered.claimNextPublication(1);
+      expect(claim).toMatchObject({ status: "publication-claimed", r2Key });
+      if (claim.status !== "publication-claimed") throw new Error("expected publication claim");
+      lowered.recordPublicationAttempt({ r2Key, claimId: claim.claimId, now: 1 });
+      expect(lowered.recordPublicationSuccess({ r2Key, claimId: claim.claimId, now: 1 })).toEqual({
+        status: "published",
+        r2Key,
+      });
+    }
+    expect(lowered.observe()).toMatchObject({
+      bytesReserved: 0,
+      objectsReserved: 0,
+      activeIdentities: 0,
+    });
   });
 
   it("rejects a changed full authority tuple and does not publish it", async () => {
@@ -312,7 +535,7 @@ describe("pre-Queue durable inbox state machine", () => {
     expect(inbox.claimNextPublication(6)).toEqual({ status: "empty" });
   });
 
-  it("publishes distinct quiet-tenant payloads under sustained hostile backlog", async () => {
+  it("publishes distinct quiet-tenant payloads while hostile admission continues", async () => {
     const hostile = Array.from(
       { length: 4 },
       (_, index) => `raw/unknown/2026-08-28/hostile-${index}.eml`,
@@ -330,37 +553,38 @@ describe("pre-Queue durable inbox state machine", () => {
       limits,
       directory,
     );
-    for (const r2Key of hostile) {
-      inbox.reserve({ r2Key, rawBytes: 1, lookup: lookup("hostile.invalid"), now: 0 });
-      inbox.commitArchive({ r2Key, now: 0 });
-    }
-    for (const r2Key of quiet) {
-      inbox.reserve({ r2Key, rawBytes: 1, lookup: lookup("quiet.invalid"), now: 0 });
-      inbox.commitArchive({ r2Key, now: 0 });
-    }
-    for (let index = 0; index < 12; index += 1) {
-      await expect(inbox.resolveNextAuthority(index)).resolves.toMatchObject({
-        status: "authorised",
+    const admit = async (r2Key: string, recipientDomain: string, now: number) => {
+      inbox.reserve({ r2Key, rawBytes: 1, lookup: lookup(recipientDomain), now });
+      expect(inbox.commitArchive({ r2Key, now })).toEqual({
+        status: "archive-committed",
+        r2Key,
       });
-    }
+      await expect(inbox.resolveAuthority(r2Key, now)).resolves.toMatchObject({
+        status: "authorised",
+        r2Key,
+      });
+      await expect(inbox.resolveAuthority(r2Key, now)).resolves.toMatchObject({
+        status: "authorised",
+        r2Key,
+      });
+    };
+    for (const r2Key of hostile) await admit(r2Key, "hostile.invalid", 0);
+    for (const r2Key of quiet) await admit(r2Key, "quiet.invalid", 0);
 
     const published: string[] = [];
     for (let index = 0; index < 4; index += 1) {
-      const claim = inbox.claimNextPublication(20 + index);
+      const now = 20 + index;
+      const claim = inbox.claimNextPublication(now);
       expect(claim.status).toBe("publication-claimed");
       if (claim.status !== "publication-claimed") throw new Error("expected publication claim");
-      inbox.recordPublicationAttempt({
-        r2Key: claim.r2Key,
-        claimId: claim.claimId,
-        now: 20 + index,
-      });
-      inbox.recordPublicationSuccess({
-        r2Key: claim.r2Key,
-        claimId: claim.claimId,
-        now: 20 + index,
-      });
+      inbox.recordPublicationAttempt({ r2Key: claim.r2Key, claimId: claim.claimId, now });
+      inbox.recordPublicationSuccess({ r2Key: claim.r2Key, claimId: claim.claimId, now });
       published.push(claim.r2Key);
+
+      const continuingHostile = `raw/unknown/2026-08-28/hostile-continuing-${index}.eml`;
+      await admit(continuingHostile, "hostile.invalid", now);
     }
+
     expect(published).toContain(quiet[0]);
     expect(published).toContain(quiet[1]);
     expect(new Set(published).size).toBe(4);

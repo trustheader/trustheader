@@ -502,7 +502,7 @@ describe("TrustHeader reports screen", () => {
                   ...recordedEvidence().authenticity,
                   envelopeFrom: "private-sender@example.invalid",
                   provenance: {
-                    source: "email-routing-activity",
+                    source: "arc-sealed-receipt",
                     sourceEventId: "private-event-id",
                     observedAt: "2026-08-20T00:00:00.000Z",
                   },
@@ -591,7 +591,7 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain("rfc9990");
     expect(markup).toContain("SHA-256");
     expect(markup).toContain("missing-field");
-    expect(markup).toContain("email-routing-activity observed");
+    expect(markup).toContain("arc-sealed-receipt observed");
     expect(markup).toContain("trusted-source");
     expect(markup).not.toContain("raw/synthetic/report.xml");
     expect(markup).not.toContain("sender@example.invalid");
@@ -655,7 +655,7 @@ function recordedEvidence(overrides = {}) {
       envelopeFrom: "sender@example.invalid",
       assessedAt: "2026-08-20T00:00:01.000Z",
       provenance: {
-        source: "email-routing-activity",
+        source: "arc-sealed-receipt",
         sourceEventId: "provenance-event-1",
         observedAt: "2026-08-20T00:00:00.000Z",
       },

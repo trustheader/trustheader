@@ -136,6 +136,7 @@ describe("API v1 routing and authentication", () => {
       { method: "DELETE", path: "/api/v1/failure-reports/:reportId" },
       { method: "POST", path: "/api/v1/reports/import" },
       { method: "POST", path: "/api/v1/reports/reprocess" },
+      { method: "POST", path: "/api/v1/reports/synthetic-control/resolve" },
       { method: "POST", path: "/api/v1/assessments" },
       { method: "GET", path: "/api/v1/assessments" },
       { method: "GET", path: "/api/v1/assessments/:runId" },
@@ -239,6 +240,30 @@ describe("API v1 routing and authentication", () => {
     );
     expect(findReportEvidence).toHaveBeenCalledWith("tenant-a", 12);
     expect(queue.send).not.toHaveBeenCalled();
+  });
+
+  it("routes the bounded synthetic triage control through the tenant-scoped store", async () => {
+    const resolve = vi.fn(() =>
+      Promise.resolve({
+        status: "resolved" as const,
+        reason: "deployed-browser-synthetic-control" as const,
+        rows: [],
+      }),
+    );
+    const response = await routeApiV1Request(
+      authenticatedRequest("/api/v1/reports/synthetic-control/resolve", "POST", {
+        objectKey: "raw/dmarc-aggregate/2026-08-29/01K3VTEST00000000000000000.xml",
+      }),
+      { ...dependencies(), syntheticTriageControls: { resolve } },
+    );
+
+    expect(response.status).toBe(200);
+    expect(resolve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "tenant-a",
+        r2Key: "raw/dmarc-aggregate/2026-08-29/01K3VTEST00000000000000000.xml",
+      }),
+    );
   });
 
   it("routes a named template trigger without a recipient input", async () => {

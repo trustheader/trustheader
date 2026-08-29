@@ -54,6 +54,20 @@ async function monitoredDomainWithAssessments(page) {
   );
 }
 
+/** @param {import('@playwright/test').Page} page */
+async function globalUnresolvedPayloadCount(page) {
+  const response = await page.request.get("/api/v1/diagnostics", {
+    headers: { accept: "application/json" },
+  });
+  expect(response.ok()).toBe(true);
+  const body = await response.json();
+  const count = body?.data?.diagnostics?.totals?.activeUnresolvedPayloads?.currentWindow;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+    throw new Error("The global unresolved-payload diagnostic was invalid.");
+  }
+  return count;
+}
+
 /**
  * These cover the workflows a person could not complete before Wave 17. Each one
  * drives the deployed application the way an operator does, because every defect
@@ -181,15 +195,16 @@ test("a person reaches the report index, canonical detail and privacy-reduced re
   await expect(review).toBeFocused();
 });
 
-test("domain-keyed triage appears only on the selected domain and discloses legacy exclusion", async ({
+test("domain-keyed synthetic triage is isolated, observed, and resolved without deleting evidence", async ({
   page,
 }) => {
-  test.setTimeout(220_000);
+  test.setTimeout(420_000);
   const domains = await monitoredDomains(page);
   if (domains.length < 2) {
     throw new Error("Two monitored domains are required for cross-domain triage proof.");
   }
   const [policyDomain, otherDomain] = domains;
+  const globalUnresolvedBaseline = await globalUnresolvedPayloadCount(page);
   const triageRows = () => page.locator('li[aria-labelledby^="triage-item-"]');
   /** @param {string} domain */
   const openTriage = async (domain) => {
@@ -225,6 +240,11 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
     <record><row><source_ip>192.0.2.201</source_ip><count>1</count><policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row><identifiers><header_from>${policyDomain}</header_from></identifiers><auth_results/></record>
   </feedback>`;
   await page.getByRole("tab", { name: "Ingested reports", exact: true }).click();
+  const importResponsePromise = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/reports/import" &&
+      response.request().method() === "POST",
+  );
   await page.getByLabel("Select report files").setInputFiles({
     name: "wave22-domain-keyed.xml",
     mimeType: "application/xml",
@@ -233,20 +253,72 @@ test("domain-keyed triage appears only on the selected domain and discloses lega
   await expect(
     page.locator('[role="status"]').filter({ hasText: "Queued for parsing." }),
   ).toBeVisible({ timeout: 30_000 });
+  const importResponse = await importResponsePromise;
+  expect(importResponse.status()).toBe(202);
+  const importBody = await importResponse.json();
+  const objectKey = importBody?.data?.import?.objectKey;
+  if (typeof objectKey !== "string" || objectKey.length === 0) {
+    throw new Error("The synthetic import did not return its unique archive object key.");
+  }
 
   await expect
     .poll(
       async () => {
-        await openTriage(policyDomain);
-        return triageRows().count();
+        const response = await page.request.get(
+          `/api/v1/report-surface?policyDomain=${encodeURIComponent(policyDomain)}&limit=100`,
+          { headers: { accept: "application/json" } },
+        );
+        if (!response.ok()) return [];
+        const body = await response.json();
+        /** @type {Array<{objectKey?: unknown, errorCode?: unknown, kind?: unknown}>} */
+        const items = Array.isArray(body?.data?.triageItems) ? body.data.triageItems : [];
+        return items
+          .filter((row) => row?.objectKey === objectKey && row?.errorCode === "broken-invariant")
+          .map((row) => String(row.kind))
+          .sort();
       },
       { timeout: 120_000, intervals: [5_000] },
     )
-    .toBe(selectedBaseline + 1);
+    .toEqual(["dead-letter", "processing-failure"]);
+  await openTriage(policyDomain);
+  await expect(triageRows()).toHaveCount(selectedBaseline + 2);
   await expect(internalFailureRows()).toHaveCount(matchingBaseline + 1);
 
+  const resolutionResponse = await page.request.post("/api/v1/reports/synthetic-control/resolve", {
+    headers: { accept: "application/json", "content-type": "application/json" },
+    data: { objectKey },
+  });
+  expect(resolutionResponse.ok()).toBe(true);
+  const resolutionBody = await resolutionResponse.json();
+  expect(resolutionBody?.data?.resolution).toMatchObject({
+    status: "resolved",
+    objectKey,
+    reason: "deployed-browser-synthetic-control",
+    rows: [
+      {
+        kind: "processing-failure",
+        attachmentIndex: 0,
+        errorCode: "broken-invariant",
+        status: "resolved",
+      },
+      {
+        kind: "dead-letter",
+        attachmentIndex: -1,
+        errorCode: "broken-invariant",
+        status: "resolved",
+      },
+    ],
+  });
+
   await page.goto("about:blank");
-  await page.waitForTimeout(62_000);
+  await expect
+    .poll(() => globalUnresolvedPayloadCount(page), {
+      timeout: 120_000,
+      intervals: [5_000],
+    })
+    .toBe(globalUnresolvedBaseline);
+  await openTriage(policyDomain);
+  await expect(triageRows()).toHaveCount(selectedBaseline);
   await openTriage(otherDomain);
   await expect(triageRows()).toHaveCount(otherBaseline);
 });

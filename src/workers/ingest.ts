@@ -4,6 +4,8 @@ import {
   isValidEnvelopeAddress,
   parseIngestRecipientIdentity,
 } from "../ingest/addressing";
+import { PreQueueDurableInbox } from "../ingest/durable-inbox/object";
+import { FIXED_PRE_QUEUE_DURABLE_INBOX_ID } from "../ingest/durable-inbox/state-machine";
 import type { InboundAdmissionPolicy } from "../ingest/inbound/admission";
 import { InboundAdmissionState as InboundAdmissionStateBase } from "../ingest/inbound/admission-state";
 import { handleInboundCopyAtEdge } from "../ingest/inbound/edge";
@@ -48,6 +50,8 @@ interface IngestEnvironment extends OtlpExportEnvironment {
   };
   INGEST_RATE_LIMITER?: SmtpAdmissionLimiter;
   INBOUND_ADMISSION_STATE?: DurableObjectNamespace;
+  DURABLE_INBOX?: DurableObjectNamespace<PreQueueDurableInbox>;
+  DURABLE_INBOX_ENABLED?: string;
   INGEST_RECIPIENT_WINDOW_LIMIT?: string;
   INBOUND_ANALYSIS_ENABLED?: string;
   INBOUND_CAPTURE_MODE?: string;
@@ -65,6 +69,26 @@ export interface IngestHandlerOptions {
   keyGenerator?: (input: ArchiveKeyInput) => string;
   fixedLengthStreamFactory?: FixedLengthStreamFactory;
   logger?: ReturnType<typeof createLogger>;
+  durableInbox?: (environment: IngestEnvironment) => DurableInboxAdmissionClient | undefined;
+}
+
+export interface DurableInboxAdmissionClient {
+  reserve(input: {
+    readonly r2Key: string;
+    readonly rawBytes: number;
+    readonly lookup: NonNullable<IngestMessage["recipientIdentity"]>;
+  }): Promise<
+    | { readonly status: "reserved"; readonly r2Key: string }
+    | {
+        readonly status: "shed";
+        readonly reason: "byte-capacity" | "object-capacity" | "active-identity-capacity";
+        readonly metric: string;
+        readonly alertInput: { readonly condition: string; readonly reason: string };
+      }
+    | { readonly status: "blocked" | "conflict"; readonly r2Key: string }
+  >;
+  commitArchive(r2Key: string): Promise<{ readonly status: string; readonly r2Key?: string }>;
+  cancelReservation(r2Key: string): Promise<unknown>;
 }
 
 const defaultLogger = createLogger("ingest");
@@ -85,6 +109,7 @@ export function createIngestHandler({
   keyGenerator,
   fixedLengthStreamFactory,
   logger = defaultLogger,
+  durableInbox: durableInboxFor = configuredDurableInbox,
 }: IngestHandlerOptions = {}) {
   const resolvedKeyGenerator = keyGenerator ?? createArchiveKeyGenerator();
 
@@ -243,6 +268,36 @@ export function createIngestHandler({
         receivedAt,
         extension: "eml",
       });
+      const durableInbox = durableInboxFor(env);
+      if (durableInbox !== undefined) {
+        if (recipientIdentity === null) {
+          if (message.setReject === undefined) {
+            throw new Error("Email runtime did not provide setReject()");
+          }
+          message.setReject("report recipient identity is invalid");
+          return;
+        }
+        const reservation = await durableInbox.reserve({
+          r2Key: plannedR2Key,
+          rawBytes: message.rawSize,
+          lookup: recipientIdentity,
+        });
+        if (reservation.status === "shed") {
+          logger.warn("request-rejected", correlationFromR2Key(plannedR2Key), {
+            reportType: "unknown",
+            outcome: "rejected",
+            itemCount: 1,
+          });
+          if (message.setReject === undefined) {
+            throw new Error("Email runtime did not provide setReject()");
+          }
+          message.setReject("report inbox capacity exceeded");
+          return;
+        }
+        if (reservation.status !== "reserved") {
+          throw new Error(`durable inbox reservation returned ${reservation.status}`);
+        }
+      }
       const context = correlationFromR2Key(plannedR2Key);
       logger.info("request-received", context, {
         reportType: "unknown",
@@ -271,19 +326,32 @@ export function createIngestHandler({
             worker: "ingest",
           },
           async () => {
-            const archived = await archiveRaw({
-              bucket: env.ARCHIVE,
-              raw: message.raw,
-              reportType: "unknown",
-              receivedAt,
-              extension: "eml",
-              envelopeFrom: message.from,
-              envelopeTo: message.to,
-              messageId: message.headers.get("message-id"),
-              rawSize: message.rawSize,
-              keyGenerator: () => plannedR2Key,
-              ...(fixedLengthStreamFactory === undefined ? {} : { fixedLengthStreamFactory }),
-            });
+            let archived: Awaited<ReturnType<typeof archiveRaw>>;
+            try {
+              archived = await archiveRaw({
+                bucket: env.ARCHIVE,
+                raw: message.raw,
+                reportType: "unknown",
+                receivedAt,
+                extension: "eml",
+                envelopeFrom: message.from,
+                envelopeTo: message.to,
+                messageId: message.headers.get("message-id"),
+                rawSize: message.rawSize,
+                keyGenerator: () => plannedR2Key,
+                ...(fixedLengthStreamFactory === undefined ? {} : { fixedLengthStreamFactory }),
+              });
+            } catch (error) {
+              if (durableInbox !== undefined) {
+                try {
+                  await durableInbox.cancelReservation(plannedR2Key);
+                } catch {
+                  // The fixed inbox expires an uncommitted reservation. The
+                  // archive failure remains the authoritative SMTP failure.
+                }
+              }
+              throw error;
+            }
             logger.info("archive-written", context, {
               reportType: "unknown",
               outcome: "accepted",
@@ -314,13 +382,38 @@ export function createIngestHandler({
                 domain: message.to,
                 worker: "ingest",
               },
-              () => env.INGEST_QUEUE.send(ingestMessage),
+              async () => {
+                if (durableInbox === undefined) {
+                  await env.INGEST_QUEUE.send(ingestMessage);
+                  return;
+                }
+                const committed = await durableInbox.commitArchive(archived.r2Key);
+                if (committed.status === "shed") {
+                  if (message.setReject === undefined) {
+                    throw new Error("Email runtime did not provide setReject()");
+                  }
+                  message.setReject("report inbox authority capacity exceeded");
+                  return;
+                }
+                if (committed.status === "authority-rejected") {
+                  if (message.setReject === undefined) {
+                    throw new Error("Email runtime did not provide setReject()");
+                  }
+                  message.setReject("report recipient is not active");
+                  return;
+                }
+                if (committed.status !== "authorised") {
+                  throw new Error(`durable inbox authority returned ${committed.status}`);
+                }
+              },
             );
-            logger.info("queue-enqueued", context, {
-              reportType: "unknown",
-              outcome: "accepted",
-              itemCount: 1,
-            });
+            if (durableInbox === undefined) {
+              logger.info("queue-enqueued", context, {
+                reportType: "unknown",
+                outcome: "accepted",
+                itemCount: 1,
+              });
+            }
           },
         );
       } catch (error) {
@@ -332,6 +425,15 @@ export function createIngestHandler({
       }
     },
   };
+}
+
+function configuredDurableInbox(env: IngestEnvironment): DurableInboxAdmissionClient | undefined {
+  if (env.DURABLE_INBOX_ENABLED !== "true") return undefined;
+  const namespace = env.DURABLE_INBOX;
+  if (namespace === undefined) {
+    throw new Error("DURABLE_INBOX binding is required when durable inbox is enabled");
+  }
+  return namespace.getByName(FIXED_PRE_QUEUE_DURABLE_INBOX_ID);
 }
 
 function inboundAdmissionPolicy(env: IngestEnvironment): InboundAdmissionPolicy | undefined {
@@ -356,6 +458,16 @@ function resolveOutOfScopeDisposition(value: string | undefined): OutOfScopeMail
 }
 
 const ingestHandler = createIngestHandler();
+type GeneratedIngestEnvironment = Cloudflare.IngestEnv & { DURABLE_INBOX_ENABLED?: string };
+
+function ingestEnvironmentFromGenerated(env: GeneratedIngestEnvironment): IngestEnvironment {
+  return {
+    ...env,
+    DURABLE_INBOX: env.DURABLE_INBOX as DurableObjectNamespace<PreQueueDurableInbox>,
+  };
+}
+
+export { PreQueueDurableInbox };
 
 export default {
   email(message, env, context): Promise<void> {
@@ -368,7 +480,7 @@ export default {
         environment: env,
         context,
       },
-      () => ingestHandler.email(message, env),
+      () => ingestHandler.email(message, ingestEnvironmentFromGenerated(env)),
     );
   },
-} satisfies ExportedHandler<Cloudflare.IngestEnv>;
+} satisfies ExportedHandler<GeneratedIngestEnvironment>;

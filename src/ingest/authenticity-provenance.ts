@@ -16,15 +16,14 @@ export interface TrustedAuthenticationEvidence {
   readonly reasonCode:
     | "email-routing-receipt"
     | "email-routing-receipt-unavailable"
-    | "email-routing-activity-matched"
+    | "arc-sealed-verdict"
     | "operator-upload";
 }
 
 /**
- * The Email Routing handler exposes receipt envelope data, but no unique
- * platform activity identifier or authentication verdict. Preserve that
- * explicit absence instead of upgrading attacker-controlled MAIL FROM data to
- * trusted activity provenance. MIME headers are deliberately outside this type.
+ * Preserve unknown evidence whenever a mailed receipt cannot supply a
+ * cryptographically verified ARC verdict. Envelope and Message-ID values are
+ * correlation data only and never become trusted provenance by themselves.
  */
 export function createEmailRoutingReceiptAuthenticationEvidence(
   envelope: InboundReportEnvelope,

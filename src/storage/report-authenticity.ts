@@ -137,7 +137,7 @@ export const authenticityBaselineSql = `
         AND r.authenticity_source_event_id IS NULL
       )
       OR (
-        r.authenticity_provenance_source = 'email-routing-activity'
+        r.authenticity_provenance_source = 'arc-sealed-receipt'
         AND r.authenticity_source_event_id IS NOT NULL
         AND trim(r.authenticity_source_event_id) <> ''
       )
@@ -600,7 +600,7 @@ export function createD1ReportAuthenticityOverrideStore(
 
 function historyReportFromRow(row: Record<string, unknown>): AuthenticityHistoryReport {
   const source = requiredString(row.authenticity_provenance_source);
-  if (source !== "email-routing-activity" && source !== "operator-upload") {
+  if (source !== "arc-sealed-receipt" && source !== "operator-upload") {
     throw new Error("Stored report authenticity provenance is invalid.");
   }
   const provenance: ReportAuthenticationProvenance = {

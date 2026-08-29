@@ -78,6 +78,11 @@ import {
 } from "./scheduled-exports";
 import { handleSourceDecisionRequest, isSourceDecisionPath } from "./source-decisions";
 import {
+  handleSyntheticTriageControlRequest,
+  SYNTHETIC_TRIAGE_CONTROL_PATH,
+} from "./synthetic-triage-control";
+import type { SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
+import {
   handleTemplateTriggerRequest,
   TEMPLATE_TRIGGER_PATH,
   type TemplateTriggerDependencies,
@@ -133,6 +138,7 @@ export const API_V1_ROUTES = [
   { method: "DELETE", path: "/api/v1/failure-reports/:reportId" },
   { method: "POST", path: "/api/v1/reports/import" },
   { method: "POST", path: "/api/v1/reports/reprocess" },
+  { method: "POST", path: "/api/v1/reports/synthetic-control/resolve" },
   { method: "POST", path: "/api/v1/assessments" },
   { method: "GET", path: "/api/v1/assessments" },
   { method: "GET", path: "/api/v1/assessments/:runId" },
@@ -205,6 +211,7 @@ export interface ApiHandlerDependencies
   readonly coordinator?: ApiAssessmentCoordinator;
   readonly exports?: ExportRepository;
   readonly scheduledExports?: ScheduledExportsApiStore;
+  readonly syntheticTriageControls?: SyntheticTriageControlStore;
   readonly reportImport?: Omit<
     ReportImportDependencies,
     "accessEnvironment" | "accessVerification" | "tenantId" | "reports"
@@ -452,6 +459,16 @@ async function dispatchApiV1Request(
       tenantId: dependencies.tenantId,
       reports: dependencies.reportSurfaces,
       ...dependencies.reportImport,
+    });
+  }
+  if (pathname === SYNTHETIC_TRIAGE_CONTROL_PATH) {
+    return handleSyntheticTriageControlRequest(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      tenantId: dependencies.tenantId,
+      ...(dependencies.syntheticTriageControls === undefined
+        ? {}
+        : { triageControls: dependencies.syntheticTriageControls }),
     });
   }
   if (REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN.test(pathname)) {

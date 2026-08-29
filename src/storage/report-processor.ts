@@ -19,13 +19,11 @@ import {
   type MimeParseResult,
   unwrapPayload,
 } from "../ingest/decode";
-import {
-  type EmailRoutingActivitySource,
-  resolveEmailRoutingActivityAuthentication,
-} from "../ingest/email-routing-activity";
 import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
+import { verifyReportArcAuthentication } from "../ingest/report-arc-authentication";
 import { ExternalDependencyFailure, InternalFailure, MalformedInput } from "../shared/errors";
 import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
+import type { Resolver } from "../shared/resolver";
 import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
 import { recordDmarcAggregateArrival } from "./aggregate-arrivals";
 import type { AnalyticsWriter } from "./analytics";
@@ -78,7 +76,7 @@ export interface ArchivedReportProcessorOptions {
     readonly reportPeriodStart: string;
     readonly reportPeriodEnd: string;
   }) => Promise<void>;
-  readonly authenticationActivitySource?: EmailRoutingActivitySource;
+  readonly arcAuthenticationResolver?: Resolver;
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
   readonly telemetry?: ArchivedReportProcessorTelemetry;
@@ -106,14 +104,6 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
       const rollupBudget = options.rollupBudgetFactory();
       const ingestBudget = new ReceiptIngestBudget();
       const sourceIps = new Set<string>();
-      let authenticationEvidence: Promise<TrustedAuthenticationEvidence> | null = null;
-      const resolveAuthenticationEvidence = (): Promise<TrustedAuthenticationEvidence> => {
-        authenticationEvidence ??= resolveMessageAuthenticationEvidence(
-          message,
-          options.authenticationActivitySource,
-        );
-        return authenticationEvidence;
-      };
       let archived: Awaited<ReturnType<ArchiveReader["get"]>>;
       try {
         archived = await options.archive.get(message.r2Key);
@@ -506,7 +496,18 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           continue;
         }
         const aggregatePolicyDomain = parsed.data.policyPublished.domain;
+        const aggregateReporterEmail = parsed.data.reportMetadata.email;
         await safeTelemetry(() => options.telemetry?.parsed(message, "dmarc-aggregate"));
+        let authenticationEvidence: Promise<TrustedAuthenticationEvidence> | null = null;
+        const resolveAuthenticationEvidence = (): Promise<TrustedAuthenticationEvidence> => {
+          authenticationEvidence ??= resolveMessageAuthenticationEvidence(
+            message,
+            rawMessageBytes,
+            aggregateReporterEmail,
+            options.arcAuthenticationResolver,
+          );
+          return authenticationEvidence;
+        };
 
         let result: Awaited<ReturnType<typeof writeAggregateReport>>;
         try {
@@ -729,12 +730,14 @@ function domainFromAddress(value: string | null): string | null {
   return domain === "" || domain.length > 253 ? null : domain;
 }
 
-function resolveMessageAuthenticationEvidence(
+async function resolveMessageAuthenticationEvidence(
   message: IngestMessage,
-  activitySource?: EmailRoutingActivitySource,
+  rawMessageBytes: Uint8Array | null,
+  reporterEmail: string | null,
+  resolver?: Resolver,
 ): Promise<TrustedAuthenticationEvidence> {
   if (message.ingestOrigin === "operator-upload") {
-    return Promise.resolve(createOperatorUploadAuthenticationEvidence(message.receivedAt));
+    return createOperatorUploadAuthenticationEvidence(message.receivedAt);
   }
   const envelope = {
     envelopeFrom: message.envelopeFrom,
@@ -742,12 +745,18 @@ function resolveMessageAuthenticationEvidence(
     messageId: message.messageId,
     receivedAt: message.receivedAt,
   };
-  if (activitySource !== undefined) {
-    return resolveEmailRoutingActivityAuthentication(activitySource, envelope).then(
-      ({ evidence }) => evidence,
-    );
+  const reporterDomain = domainFromAddress(reporterEmail);
+  if (resolver !== undefined && rawMessageBytes !== null && reporterDomain !== null) {
+    return (
+      await verifyReportArcAuthentication(
+        rawMessageBytes,
+        reporterDomain,
+        message.receivedAt,
+        resolver,
+      )
+    ).evidence;
   }
-  return Promise.resolve(createEmailRoutingReceiptAuthenticationEvidence(envelope));
+  return createEmailRoutingReceiptAuthenticationEvidence(envelope);
 }
 
 async function safeTelemetry(operation: () => Promise<void> | undefined): Promise<void> {

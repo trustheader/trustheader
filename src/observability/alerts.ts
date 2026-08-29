@@ -12,6 +12,7 @@ export const DEFAULT_UNKNOWN_SPIKE_THRESHOLD = 0.05;
 export const DEFAULT_DLQ_SPIKE_THRESHOLD = 0.01;
 export const SPIKE_EVALUATION_RANGE = "5m" as const;
 export const SPIKE_FOR_DURATION = "15m" as const;
+export const DURABLE_INBOX_CAPACITY_SHED_EVENT = "durable-inbox-capacity-shed" as const;
 export const DOMAIN_KEY_TEMPLATE = "${domain_key}" as const;
 export const NO_REPORT_RANGE_TEMPLATE = "${established_interval}" as const;
 export interface AlertQuery {
@@ -172,11 +173,36 @@ export const TERMINAL_DLQ_FAILURE_ALERT: IngestAlertDefinition = {
   },
 };
 
+export const DURABLE_INBOX_CAPACITY_SHED_ALERT: IngestAlertDefinition = {
+  stack: OBSERVABILITY_STACK,
+  uid: "dmarc-ingest-inbox-capacity-shed",
+  title: "Durable inbox capacity shed",
+  severity: "critical",
+  for: "0m",
+  noDataState: "OK",
+  errorState: "Error",
+  queries: [
+    {
+      refId: "shed",
+      datasource: "logs",
+      query: `sum(count_over_time(${LOKI_STREAM_SELECTORS.ingest} | json | event=${JSON.stringify(DURABLE_INBOX_CAPACITY_SHED_EVENT)} [${SPIKE_EVALUATION_RANGE}]))`,
+    },
+  ],
+  condition: { refId: "shed", operator: "gt", threshold: 0, unit: "count" },
+  labels: { alert_family: "ingest", alert_kind: "durable-inbox-capacity-shed" },
+  annotations: {
+    summary: "The bounded durable inbox rejected an SMTP report at a configured capacity ceiling.",
+    runbook:
+      "Inspect the structured shed reason and durable inbox occupancy before changing a capacity limit.",
+  },
+};
+
 export const INGEST_ALERT_DEFINITIONS = Object.freeze([
   NO_REPORT_ALERT_TEMPLATE,
   UNKNOWN_SPIKE_ALERT,
   DLQ_SPIKE_ALERT,
   TERMINAL_DLQ_FAILURE_ALERT,
+  DURABLE_INBOX_CAPACITY_SHED_ALERT,
 ] as const);
 
 function durationForLokiRange(

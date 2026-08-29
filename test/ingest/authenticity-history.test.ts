@@ -79,14 +79,14 @@ describe("report authenticity history", () => {
     const input = currentReport({
       authenticationEvidence: {
         provenance: {
-          source: "email-routing-activity",
+          source: "arc-sealed-receipt",
           sourceEventId: "event-current",
           observedAt: RECEIVED_AT,
         },
         senderAuthentication: "fail",
         spfAligned: false,
         dkimAligned: false,
-        reasonCode: "email-routing-activity-matched",
+        reasonCode: "arc-sealed-verdict",
       },
     });
 
@@ -223,14 +223,14 @@ function currentReport(
     volume: 100,
     authenticationEvidence: {
       provenance: {
-        source: "email-routing-activity",
+        source: "arc-sealed-receipt",
         sourceEventId: "event-current",
         observedAt: RECEIVED_AT,
       },
       senderAuthentication: "pass",
       spfAligned: true,
       dkimAligned: null,
-      reasonCode: "email-routing-activity-matched",
+      reasonCode: "arc-sealed-verdict",
     },
     ...overrides,
   };
@@ -249,7 +249,7 @@ function historyReports(count: number): AuthenticityHistoryReport[] {
     receivedAt: new Date(receivedAt - (index + 1) * 86_400_000).toISOString(),
     volume: 100,
     provenance: {
-      source: "email-routing-activity",
+      source: "arc-sealed-receipt",
       sourceEventId: `event-${String(index)}`,
       observedAt: new Date(receivedAt - (index + 1) * 86_400_000).toISOString(),
     },

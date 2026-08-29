@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { IngestAddressDirectory } from "../../src/ingest/addressing";
+import type { DurableInboxDirectoryAdapter } from "../../src/ingest/durable-inbox/state-machine";
 import type { IngestMessage } from "../../src/shared/types";
 import { PermanentQueueFailure } from "../../src/storage/queue-consumer";
 import { createRecipientResolvingProcessor } from "../../src/storage/recipient-resolver";
@@ -25,6 +26,65 @@ const message: IngestMessage = {
 };
 
 describe("processor recipient resolution boundary", () => {
+  it("re-resolves and requires the exact stamped authority before processing", async () => {
+    const process = vi.fn(() => Promise.resolve());
+    const clearPreResolution = vi.fn(() => Promise.resolve());
+    const stamped = { ...message, admissionAuthority: authority("tenant-a", "a") };
+    const processor = createRecipientResolvingProcessor({
+      processor: { process },
+      directory: directory({ status: "unknown" }),
+      authorityDirectory: authorityDirectory({
+        status: "resolved",
+        authority: authority("tenant-a", "a"),
+      }),
+      reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.resolve(),
+      clearPreResolution,
+    });
+
+    await processor.process(stamped, 2);
+
+    expect(process).toHaveBeenCalledWith({ ...stamped, tenantId: "tenant-a" }, 2);
+    expect(clearPreResolution).toHaveBeenCalledWith(stamped);
+  });
+
+  it.each([
+    ["tenant moved", authority("tenant-b", "a")],
+    ["recipient moved", { ...authority("tenant-a", "a"), recipientId: "other" }],
+    ["revision moved", authority("tenant-a", "b")],
+  ])("fails closed when the stamped authority %s", async (_description, current) => {
+    const recordPreResolution = vi.fn(() => Promise.resolve());
+    const process = vi.fn();
+    const processor = createRecipientResolvingProcessor({
+      processor: { process },
+      directory: directory({ status: "unknown" }),
+      authorityDirectory: authorityDirectory({ status: "resolved", authority: current }),
+      reportingDomain: "reports.example.invalid",
+      recordPreResolution,
+      clearPreResolution: () => Promise.resolve(),
+    });
+
+    await expect(
+      processor.process({ ...message, admissionAuthority: authority("tenant-a", "a") }, 1),
+    ).rejects.toMatchObject({ code: "ingest-recipient-ambiguous" });
+    expect(recordPreResolution).toHaveBeenCalledWith(expect.anything(), "ambiguous");
+    expect(process).not.toHaveBeenCalled();
+  });
+
+  it("keeps stamped authority lookup failure on the Queue retry budget", async () => {
+    const processor = createRecipientResolvingProcessor({
+      processor: { process: vi.fn() },
+      directory: directory({ status: "unknown" }),
+      authorityDirectory: authorityDirectory({ status: "unavailable" }),
+      reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.resolve(),
+      clearPreResolution: () => Promise.resolve(),
+    });
+
+    await expect(
+      processor.process({ ...message, admissionAuthority: authority("tenant-a", "a") }, 1),
+    ).rejects.toThrow("authority re-resolution is unavailable");
+  });
   it("uses the directory tenant before processing the archived report", async () => {
     const process = vi.fn(() => Promise.resolve());
     const clearPreResolution = vi.fn(() => Promise.resolve());
@@ -45,8 +105,8 @@ describe("processor recipient resolution boundary", () => {
 
     expect(process).toHaveBeenCalledWith({ ...message, tenantId: "tenant-a" }, 2);
     expect(clearPreResolution).toHaveBeenCalledWith(message);
-    expect(clearPreResolution.mock.invocationCallOrder[0]).toBeLessThan(
-      process.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+    expect(process.mock.invocationCallOrder[0]).toBeLessThan(
+      clearPreResolution.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
     );
   });
 
@@ -105,7 +165,7 @@ describe("processor recipient resolution boundary", () => {
     expect(failure).not.toBeInstanceOf(PermanentQueueFailure);
   });
 
-  it("keeps stale-global-row cleanup failure retryable and does not process the tenant payload", async () => {
+  it("keeps post-processing stale-global-row cleanup failure retryable", async () => {
     const process = vi.fn(() => Promise.resolve());
     const processor = createRecipientResolvingProcessor({
       processor: { process },
@@ -121,7 +181,65 @@ describe("processor recipient resolution boundary", () => {
     });
 
     await expect(processor.process(message, 1)).rejects.toThrow("lifecycle unavailable");
-    expect(process).not.toHaveBeenCalled();
+    expect(process).toHaveBeenCalledOnce();
+  });
+
+  it("holds the processing lease until tenant processing commits and lifecycle cleanup completes", async () => {
+    const order: string[] = [];
+    const processor = createRecipientResolvingProcessor({
+      processor: {
+        process: () => {
+          order.push("process");
+          return Promise.resolve();
+        },
+      },
+      directory: directory({
+        status: "resolved",
+        tenantId: "tenant-a",
+        policyDomain: "policy.example.invalid",
+        ingestMode: "central",
+      }),
+      reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.resolve(),
+      claimPreResolution: () => {
+        order.push("claim");
+        return Promise.resolve({ status: "claimed", claimToken: "claim-a", expiresAt: 1_000 });
+      },
+      releasePreResolution: () => {
+        order.push("release");
+        return Promise.resolve();
+      },
+      clearPreResolution: () => {
+        order.push("clear");
+        return Promise.resolve();
+      },
+    });
+
+    await processor.process(message, 1);
+
+    expect(order).toEqual(["claim", "process", "clear"]);
+  });
+
+  it("releases a processing lease after a retryable tenant-processing failure", async () => {
+    const releasePreResolution = vi.fn(() => Promise.resolve());
+    const processor = createRecipientResolvingProcessor({
+      processor: { process: () => Promise.reject(new Error("storage unavailable")) },
+      directory: directory({
+        status: "resolved",
+        tenantId: "tenant-a",
+        policyDomain: "policy.example.invalid",
+        ingestMode: "central",
+      }),
+      reportingDomain: "reports.example.invalid",
+      recordPreResolution: () => Promise.resolve(),
+      claimPreResolution: () =>
+        Promise.resolve({ status: "claimed", claimToken: "claim-a", expiresAt: 1_000 }),
+      releasePreResolution,
+      clearPreResolution: () => Promise.resolve(),
+    });
+
+    await expect(processor.process(message, 1)).rejects.toThrow("storage unavailable");
+    expect(releasePreResolution).toHaveBeenCalledWith(message, "claim-a");
   });
 
   it("uses only the global lifecycle across the main-queue and pre-resolution DLQ boundary", async () => {
@@ -160,6 +278,20 @@ function directory(
   result: Awaited<ReturnType<IngestAddressDirectory["resolve"]>>,
 ): IngestAddressDirectory {
   return { resolve: () => Promise.resolve(result) };
+}
+
+function authority(tenantId: string, revisionSeed: string) {
+  return {
+    tenantId,
+    recipientId: `central-token:${token}`,
+    revision: `ingest-address-v1:${revisionSeed.repeat(64)}`,
+  };
+}
+
+function authorityDirectory(
+  result: Awaited<ReturnType<DurableInboxDirectoryAdapter["resolveExact"]>>,
+): DurableInboxDirectoryAdapter {
+  return { resolveExact: () => Promise.resolve(result) };
 }
 
 function queueMessage(body: unknown): Message {

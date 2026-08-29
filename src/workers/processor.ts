@@ -61,6 +61,7 @@ import {
 import { createD1IncidentRepository } from "../features/incidents";
 import { resolveSourceEntityIdentity } from "../features/sources/entities";
 import { createD1IngestAddressDirectory } from "../ingest/addressing";
+import { createD1DurableInboxAuthorityDirectory } from "../ingest/durable-inbox/authority-directory";
 import {
   createD1InboundCaptureStore,
   expireInboundCaptureRecords,
@@ -110,10 +111,12 @@ import {
   createObservedSourceEnrichmentSink,
 } from "../storage/observed-source";
 import {
+  claimPreResolutionProcessing,
   clearPreResolutionArchive,
   createD1PreResolutionArchiveDatabase,
   drainPreResolutionArchives,
   recordPreResolutionArchive,
+  releasePreResolutionProcessing,
 } from "../storage/pre-resolution-retention";
 import {
   type DeadLetterEnvelope,
@@ -975,6 +978,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           env.MAX_DECOMPRESSED_BYTES,
           "MAX_DECOMPRESSED_BYTES",
         ),
+        arcAuthenticationResolver: resolver,
         async enrichSource(source): Promise<void> {
           const [platforms, publicSuffixIndex] = await Promise.all([
             loadPlatformSourceIntelligence({ bucket: env.REFERENCE_DATA }),
@@ -1099,6 +1103,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         createRecipientResolvingProcessor({
           processor: tracedProcessor,
           directory: createD1IngestAddressDirectory(env.DB),
+          authorityDirectory: createD1DurableInboxAuthorityDirectory(env.DB),
           reportingDomain: env.REPORTING_DOMAIN,
           recordPreResolution: async (message, outcome) => {
             await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(env.DB), {
@@ -1113,6 +1118,18 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               createD1PreResolutionArchiveDatabase(env.DB),
               message.r2Key,
             );
+          },
+          claimPreResolution: async (message) =>
+            claimPreResolutionProcessing(createD1PreResolutionArchiveDatabase(env.DB), {
+              r2Key: message.r2Key,
+              now: Date.now(),
+              claimToken: crypto.randomUUID(),
+            }),
+          releasePreResolution: async (message, claimToken) => {
+            await releasePreResolutionProcessing(createD1PreResolutionArchiveDatabase(env.DB), {
+              r2Key: message.r2Key,
+              claimToken,
+            });
           },
         }),
         deadLetter,

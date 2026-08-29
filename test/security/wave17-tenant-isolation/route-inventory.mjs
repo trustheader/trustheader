@@ -164,6 +164,13 @@ export const routeInventory = [
   ),
   route("POST", "/api/v1/reports/import", "report-import", "foreign-filtered-mutation", [400]),
   route("POST", "/api/v1/reports/reprocess", "report-import", "foreign-mutation", [404]),
+  route(
+    "POST",
+    "/api/v1/reports/synthetic-control/resolve",
+    "report-import",
+    "foreign-mutation",
+    [404],
+  ),
   blocked(
     "POST",
     "/api/v1/assessments",

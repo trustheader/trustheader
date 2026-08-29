@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   createNoReportAlert,
   DLQ_SPIKE_ALERT,
+  DURABLE_INBOX_CAPACITY_SHED_ALERT,
+  DURABLE_INBOX_CAPACITY_SHED_EVENT,
   GRAFANA_DATASOURCE_REFS,
   INGEST_ALERT_DEFINITIONS,
   INGEST_DIAGNOSTICS_DASHBOARD,
@@ -71,6 +73,7 @@ describe("m7kni ingest alerts", () => {
       UNKNOWN_SPIKE_ALERT,
       DLQ_SPIKE_ALERT,
       TERMINAL_DLQ_FAILURE_ALERT,
+      DURABLE_INBOX_CAPACITY_SHED_ALERT,
     ]);
     const alertText = JSON.stringify(INGEST_ALERT_DEFINITIONS);
     expect(alertText).toContain(INGEST_METRICS.received.name);
@@ -83,6 +86,15 @@ describe("m7kni ingest alerts", () => {
     );
     expect(TERMINAL_DLQ_FAILURE_ALERT.condition).toEqual({
       refId: "failures",
+      operator: "gt",
+      threshold: 0,
+      unit: "count",
+    });
+    expect(DURABLE_INBOX_CAPACITY_SHED_ALERT.queries[0]?.query).toContain(
+      `event=${JSON.stringify(DURABLE_INBOX_CAPACITY_SHED_EVENT)}`,
+    );
+    expect(DURABLE_INBOX_CAPACITY_SHED_ALERT.condition).toEqual({
+      refId: "shed",
       operator: "gt",
       threshold: 0,
       unit: "count",

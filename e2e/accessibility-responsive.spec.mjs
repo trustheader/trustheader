@@ -166,6 +166,93 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await expect(page.getByRole("heading", { name: "Alert history" })).toBeVisible();
     await expectNoHorizontalPageOverflow(page);
   });
+
+  test("recovers settings reads in place after a repeated failure", async ({ page }) => {
+    const policyDomain = await firstMonitoredDomain(page);
+    const surfaces = [
+      {
+        path: "/roles",
+        endpoint: "/api/v1/roles",
+        retryName: "Retry loading access roles",
+        loadingName: "Loading access roles",
+        ready: page.getByRole("region", { name: "Access and roles" }),
+      },
+      {
+        path: "/registration",
+        endpoint: "/api/v1/registration",
+        retryName: "Retry loading registration data",
+        loadingName: "Loading registration state",
+        ready: page.getByRole("region", { name: "Registrations" }),
+      },
+      {
+        path: "/retention",
+        endpoint: "/api/v1/retention",
+        retryName: "Retry loading retention data",
+        loadingName: "Loading retention policy",
+        ready: page.locator('[data-screen="retention"]'),
+      },
+      {
+        path: "/usage",
+        endpoint: "/api/v1/usage",
+        retryName: "Retry loading storage and usage data",
+        loadingName: "Loading storage and usage",
+        ready: page.locator('[data-screen="usage"]'),
+      },
+      {
+        path: `/domains/${encodeURIComponent(policyDomain)}/exit`,
+        endpoint: `/api/v1/domains/${encodeURIComponent(policyDomain)}/exit`,
+        retryName: "Retry loading the delegation exit bundle",
+        loadingName: "Loading the delegation exit bundle",
+        ready: page.getByRole("heading", { name: "Exit and portability" }),
+      },
+    ];
+
+    await navigateToAppReadyState(page);
+    for (const surface of surfaces) {
+      let readCount = 0;
+      /** @type {() => void} */
+      let releaseResponse = () => {};
+      /** @type {string[]} */
+      const methods = [];
+      await page.route(`**${surface.endpoint}`, async (route) => {
+        methods.push(route.request().method());
+        readCount += 1;
+        if (readCount > 1) {
+          await new Promise((resolve) => {
+            releaseResponse = () => resolve(undefined);
+          });
+        }
+        if (readCount <= 2) {
+          await route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ status: "error", error: { message: "Temporary failure." } }),
+          });
+          return;
+        }
+        await route.fallback();
+      });
+
+      await page.goto(surface.path, { waitUntil: "domcontentloaded" });
+      const retry = page.getByRole("button", { name: surface.retryName });
+      await expect(retry).toBeVisible();
+      await retry.focus();
+      await expectVisibleFocus(retry);
+      await retry.press("Enter");
+      await expect.poll(() => readCount).toBe(2);
+      await expect(page.getByText(new RegExp(surface.loadingName, "u"))).toBeVisible();
+      releaseResponse();
+      await expect(retry).toBeVisible();
+      await retry.press("Enter");
+      await expect.poll(() => readCount).toBe(3);
+      await expect(page.getByText(new RegExp(surface.loadingName, "u"))).toBeVisible();
+      releaseResponse();
+      await expect(surface.ready).toBeVisible({ timeout: routeReadyTimeout });
+      expect(readCount).toBe(3);
+      expect(methods).toEqual(["GET", "GET", "GET"]);
+      await page.unroute(`**${surface.endpoint}`);
+    }
+  });
 });
 
 /** @param {import('@playwright/test').Page} page */

@@ -1,3 +1,4 @@
+import { isIngestRecipientIdentity } from "../ingest/addressing";
 import type { IngestMessage, ReportType } from "../shared/types";
 
 export interface QueueMessageLike<Body = unknown> {
@@ -123,7 +124,31 @@ export function isIngestMessage(value: unknown): value is IngestMessage {
     typeof value.rawSize === "number" &&
     Number.isSafeInteger(value.rawSize) &&
     value.rawSize >= 0 &&
-    typeof value.sha256 === "string"
+    typeof value.sha256 === "string" &&
+    /^[a-f0-9]{64}$/u.test(value.sha256) &&
+    (value.recipientIdentity === undefined || isIngestRecipientIdentity(value.recipientIdentity)) &&
+    (value.admissionAuthority === undefined ||
+      (value.recipientIdentity !== undefined && isAdmissionAuthority(value.admissionAuthority)))
+  );
+}
+
+function isAdmissionAuthority(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isBoundedText(value.tenantId, 256) &&
+    isBoundedText(value.recipientId, 320) &&
+    isBoundedText(value.revision, 96) &&
+    /^ingest-address-v1:[a-f0-9]{64}$/u.test(value.revision)
+  );
+}
+
+function isBoundedText(value: unknown, maximum: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maximum &&
+    value.trim() === value &&
+    !value.includes("\u0000")
   );
 }
 

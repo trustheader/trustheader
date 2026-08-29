@@ -353,14 +353,14 @@ it.each([null, "", "   "])(
         ...aggregateInput(),
         authenticationEvidence: {
           provenance: {
-            source: "email-routing-activity",
+            source: "arc-sealed-receipt",
             sourceEventId,
             observedAt: "2026-08-18T01:00:00.000Z",
           },
           senderAuthentication: "pass",
           spfAligned: true,
           dkimAligned: true,
-          reasonCode: "email-routing-activity-matched",
+          reasonCode: "arc-sealed-verdict",
         },
       }),
     ).rejects.toMatchObject({
@@ -415,14 +415,14 @@ it("returns one rollup whose count reconciles with each stored detail row", asyn
       ...aggregateInput(),
       authenticationEvidence: {
         provenance: {
-          source: "email-routing-activity",
+          source: "arc-sealed-receipt",
           sourceEventId: "activity-synthetic-report-1",
           observedAt: "2026-08-18T01:00:00.000Z",
         },
         senderAuthentication: "pass",
         spfAligned: true,
         dkimAligned: true,
-        reasonCode: "email-routing-activity-matched",
+        reasonCode: "arc-sealed-verdict",
       },
     },
     {

@@ -88,6 +88,21 @@ describe("public identifier policy", () => {
     );
   });
 
+  it("omits tracked paths deleted from the working overlay", async () => {
+    const root = createRepository();
+    git(root, ["rm", "identifier.json"]);
+
+    const result = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+
+    expect(result.coverage.currentPaths).toBe(1);
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "current", path: "identifier.json" }),
+    );
+  });
+
   it("allows only the exact historical objects and fails an overlay reintroduction", async () => {
     const root = createRepository();
     const firstPass = await scanRepository(root, {

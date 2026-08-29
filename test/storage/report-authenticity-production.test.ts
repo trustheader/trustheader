@@ -19,14 +19,14 @@ describe("production report authenticity persistence", () => {
       aggregateInput({
         authenticationEvidence: {
           provenance: {
-            source: "email-routing-activity",
+            source: "arc-sealed-receipt",
             sourceEventId: "activity-current",
             observedAt: "2026-08-20T00:00:30.000Z",
           },
           senderAuthentication: "fail",
           spfAligned: false,
           dkimAligned: false,
-          reasonCode: "email-routing-activity-matched",
+          reasonCode: "arc-sealed-verdict",
         },
       }),
       { idGenerator: sequentialIds(1800) },
@@ -44,7 +44,7 @@ describe("production report authenticity persistence", () => {
     );
     expect(reportInsert.params).toEqual(
       expect.arrayContaining([
-        "email-routing-activity",
+        "arc-sealed-receipt",
         "2026-08-20T00:00:30.000Z",
         "activity-current",
         "exclude",
@@ -100,14 +100,14 @@ describe("production report authenticity persistence", () => {
       aggregateInput({
         authenticationEvidence: {
           provenance: {
-            source: "email-routing-activity",
+            source: "arc-sealed-receipt",
             sourceEventId: "activity-current",
             observedAt: "2026-08-20T00:00:30.000Z",
           },
           senderAuthentication: "pass",
           spfAligned: true,
           dkimAligned: null,
-          reasonCode: "email-routing-activity-matched",
+          reasonCode: "arc-sealed-verdict",
         },
       }),
       { idGenerator: sequentialIds(1925) },
@@ -119,7 +119,7 @@ describe("production report authenticity persistence", () => {
     const commands = batch.mock.calls[0]?.[0] ?? [];
     const reportInsert = requiredCommand(commands, "INSERT INTO report");
     expect(reportInsert.params.slice(-7, -4)).toEqual([
-      "email-routing-activity",
+      "arc-sealed-receipt",
       "2026-08-20T00:00:30.000Z",
       "activity-current",
     ]);
@@ -205,7 +205,7 @@ function historyRows(count: number): Record<string, unknown>[] {
       Date.parse("2026-08-20T00:00:00.000Z") - (index + 1) * 86_400_000,
     ).toISOString(),
     volume: 100,
-    authenticity_provenance_source: "email-routing-activity",
+    authenticity_provenance_source: "arc-sealed-receipt",
     authenticity_provenance_observed_at: "2026-08-19T00:00:30.000Z",
     authenticity_source_event_id: `activity-${String(index)}`,
     authenticity_effective_disposition: "include",

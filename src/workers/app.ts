@@ -116,6 +116,7 @@ import { createLogger, createOperationContext, type OperationContext } from "../
 import { createResolver } from "../shared/resolver";
 import type { IngestMessage } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
+import { createD1SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
 import {
   createD1DkimKeyObservationDatabase,
   createDkimKeyObservationStore,
@@ -486,6 +487,7 @@ export async function handleAppRequest(
       accessVerification: verification,
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
+      syntheticTriageControls: createD1SyntheticTriageControlStore(env.DB as D1Database),
       audit,
       registration: createD1RegistrationStore(env.DB),
       dependencyStates: createD1DependencyStateStore(env.DB),

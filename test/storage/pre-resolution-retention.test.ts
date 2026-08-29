@@ -121,9 +121,12 @@ describe("pre-resolution archive lifecycle", () => {
       "2026-05-03T00:00:00.000Z",
       "2026-05-03T00:00:00.000Z",
       "2026-07-02T00:00:00.000Z",
+      Date.parse("2026-08-01T00:00:00.000Z"),
       33,
     ]);
-    expect(commands.slice(1)).toHaveLength(32);
+    expect(
+      commands.filter((command) => command.sql.includes("'retention'")).length,
+    ).toBeGreaterThan(32);
   });
 
   it("drains more than the reference daily expiry volume with bulk R2 and D1 work", async () => {
@@ -143,7 +146,9 @@ describe("pre-resolution archive lifecycle", () => {
         );
       },
       batch(commands) {
-        remaining -= commands.length;
+        remaining -= commands.filter((command) =>
+          command.sql.startsWith("UPDATE pre_resolution_ingest_archive"),
+        ).length;
         return Promise.resolve();
       },
     });
@@ -183,6 +188,9 @@ describe("pre-resolution archive lifecycle", () => {
           },
         ] as T[]),
       run(command) {
+        if (command.sql.includes("INSERT INTO pre_resolution_processing_lease")) {
+          return Promise.resolve({ changes: 1 });
+        }
         events.push(command.sql.startsWith("DELETE") ? "lifecycle" : "raw-marker");
         return Promise.resolve({ changes: 0 });
       },
@@ -216,6 +224,91 @@ describe("pre-resolution archive lifecycle", () => {
     expect(PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS).toBe(90);
   });
 
+  it("stops after a partial database failure and replays the same raw deletion safely", async () => {
+    const target = {
+      r2_key: "raw/unknown/2026-06-01/replay.eml",
+      received_at: "2026-06-01T00:00:00.000Z",
+      raw_present: 1,
+      action: "delete-raw" as const,
+    };
+    let remaining = true;
+    let batchAttempts = 0;
+    const remove = vi.fn<(keys: string | string[]) => Promise<void>>(() => Promise.resolve());
+    const database = stubDatabase({
+      all: <T>() => Promise.resolve((remaining ? [target] : []) as T[]),
+      batch() {
+        batchAttempts += 1;
+        if (batchAttempts === 1) return Promise.reject(new Error("temporary D1 failure"));
+        remaining = false;
+        return Promise.resolve();
+      },
+    });
+    const input = {
+      database,
+      archive: { delete: remove },
+      now: new Date("2026-08-01T00:00:00.000Z"),
+    } as const;
+
+    await expect(drainPreResolutionArchives(input)).rejects.toThrow("temporary D1 failure");
+    await expect(drainPreResolutionArchives(input)).resolves.toMatchObject({
+      rawDeleted: 1,
+      lifecycleDeleted: 0,
+      batches: 1,
+      hasMore: false,
+    });
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenNthCalledWith(1, [target.r2_key]);
+    expect(remove).toHaveBeenNthCalledWith(2, [target.r2_key]);
+  });
+
+  it("continues through an eligible arrival added between bounded batches", async () => {
+    const initial = Array.from(
+      { length: MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN + 1 },
+      (_, index) => `raw/unknown/2026-06-01/${String(index).padStart(2, "0")}.eml`,
+    );
+    const concurrentKey = "raw/unknown/2026-06-01/concurrent.eml";
+    const remaining = new Set(initial);
+    let batches = 0;
+    const database = stubDatabase({
+      all: <T>() =>
+        Promise.resolve(
+          [...remaining]
+            .sort()
+            .slice(0, MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN + 1)
+            .map((r2Key) => ({
+              r2_key: r2Key,
+              received_at: "2026-06-01T00:00:00.000Z",
+              raw_present: 1,
+              action: "delete-raw" as const,
+            })) as T[],
+        ),
+      batch(commands) {
+        batches += 1;
+        for (const command of commands) {
+          if (command.sql.startsWith("UPDATE pre_resolution_ingest_archive")) {
+            remaining.delete(String(command.params[1]));
+          }
+        }
+        if (batches === 1) remaining.add(concurrentKey);
+        return Promise.resolve();
+      },
+    });
+
+    await expect(
+      drainPreResolutionArchives({
+        database,
+        archive: { delete: () => Promise.resolve() },
+        now: new Date("2026-08-01T00:00:00.000Z"),
+      }),
+    ).resolves.toMatchObject({
+      rawDeleted: initial.length + 1,
+      lifecycleDeleted: 0,
+      batches: 2,
+      hasMore: false,
+    });
+    expect(remaining).toEqual(new Set());
+  });
+
   it("has no tenant read or counting surface", async () => {
     const commands: PreResolutionSqlCommand[] = [];
     const database = stubDatabase({
@@ -242,7 +335,12 @@ function stubDatabase(
   overrides: Partial<PreResolutionArchiveDatabase>,
 ): PreResolutionArchiveDatabase {
   return {
-    run: overrides.run ?? (() => Promise.resolve({ changes: 0 })),
+    run:
+      overrides.run ??
+      ((command) =>
+        Promise.resolve({
+          changes: command.sql.includes("INSERT INTO pre_resolution_processing_lease") ? 1 : 0,
+        })),
     all: overrides.all ?? (() => Promise.resolve([])),
     batch: overrides.batch ?? (() => Promise.resolve()),
   };

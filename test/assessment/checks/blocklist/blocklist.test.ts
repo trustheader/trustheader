@@ -169,6 +169,27 @@ describe("blocklist response classification", () => {
 });
 
 describe("blocklist finding guidance", () => {
+  it("skips rather than passing when the stored address set was truncated", async () => {
+    const query = vi.fn(() => {
+      throw new Error("A truncated population must not query or pass");
+    });
+    const finding = await blocklistPlugin.check.run({
+      domain: "example.test",
+      resolver: { query },
+      observedSourceIps: ["192.0.2.1"],
+      observedSourceIpsComplete: false,
+      blocklistEnabled: true,
+      blocklistKey: "deployment-key",
+    });
+
+    expect(finding).toMatchObject({
+      status: "skipped",
+      observed: "The observed sender-address set exceeded the bounded assessment window.",
+    });
+    expect(finding.detail).toContain("cannot prove a clean result");
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it("links every listed class to its process and remediation evidence", async () => {
     const finding = await blocklistPlugin.check.run({
       domain: "example.test",

@@ -977,7 +977,7 @@ function sanitizeEvidenceAuthenticity(value) {
   if (
     provenance !== null &&
     (typeof provenance !== "object" ||
-      (provenance.source !== "email-routing-activity" && provenance.source !== "operator-upload") ||
+      (provenance.source !== "arc-sealed-receipt" && provenance.source !== "operator-upload") ||
       !isText(provenance.observedAt))
   ) {
     return null;

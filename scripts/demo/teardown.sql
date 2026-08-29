@@ -57,6 +57,7 @@ DELETE FROM registration_state WHERE tenant_id = 'demo';
 DELETE FROM report_authenticity_override WHERE tenant_id = 'demo';
 DELETE FROM report_authenticity_reason WHERE tenant_id = 'demo';
 DELETE FROM report_authenticity_replay WHERE tenant_id = 'demo';
+DELETE FROM synthetic_triage_resolution WHERE tenant_id = 'demo';
 DELETE FROM report_warning WHERE tenant_id = 'demo';
 DELETE FROM source_decision_history WHERE tenant_id = 'demo';
 DELETE FROM source_decision WHERE tenant_id = 'demo';

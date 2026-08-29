@@ -46,11 +46,6 @@ export const UNIMPORTED_MODULE_EXCEPTIONS = [
       "Independently tested operator backfill boundary is retained; no shipping reachability is claimed.",
   },
   {
-    path: "src/ingest/durable-inbox/state-machine.ts",
-    reason:
-      "Independently tested bounded durable-inbox state-machine increment is retained pending later reviewed ingress wiring; no shipping reachability is claimed.",
-  },
-  {
     path: "src/onboarding/domain-connect.ts",
     reason:
       "Independently tested Domain Connect boundary is retained; no shipping reachability is claimed.",

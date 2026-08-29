@@ -47,13 +47,13 @@ export function assessReportAuthenticityFromHistory(
 ): AuthenticityHistoryAssessment {
   const baseline = selectBaseline(input, history);
   const currentEnvelopeDomain =
-    input.authenticationEvidence.provenance?.source !== "email-routing-activity"
+    input.authenticationEvidence.provenance?.source !== "arc-sealed-receipt"
       ? null
       : emailDomain(input.envelopeFrom);
   const priorEnvelopeDomains = new Set(
     baseline.flatMap((report) => {
       const domain =
-        report.provenance?.source !== "email-routing-activity" || report.envelopeFrom === null
+        report.provenance?.source !== "arc-sealed-receipt" || report.envelopeFrom === null
           ? null
           : emailDomain(report.envelopeFrom);
       return domain === null ? [] : [domain];
@@ -176,7 +176,7 @@ function selectBaseline(
 function isEligibleBaselineProvenance(provenance: ReportAuthenticationProvenance | null): boolean {
   if (provenance?.source === "operator-upload") return true;
   return (
-    provenance?.source === "email-routing-activity" &&
+    provenance?.source === "arc-sealed-receipt" &&
     provenance.sourceEventId !== null &&
     provenance.sourceEventId.trim() !== ""
   );

@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Avatar, ErrorState, RouteLoadingState } from "./design-system.jsx";
+import { Avatar, Button, ErrorState, RouteLoadingState } from "./design-system.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
 import { resolveAppRoute } from "./routes";
@@ -476,6 +476,7 @@ export async function loadDelegationExitBundle(domain, request = defaultFetch, s
 function DelegationExitRoute({ pathname }) {
   const domain = domainFromExitPath(pathname);
   const [state, setState] = useState({ status: "loading" });
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (domain === null) {
@@ -505,14 +506,26 @@ function DelegationExitRoute({ pathname }) {
       cancelled = true;
       controller.abort();
     };
-  }, [domain]);
+  }, [domain, retryToken]);
 
   if (state.status === "loading") {
     return <RouteLoadingState label="Loading the delegation exit bundle" />;
   }
   if (state.status === "error") {
     return (
-      <ErrorState title="Exit bundle could not load">
+      <ErrorState
+        title="Exit bundle could not load"
+        action={
+          domain === null ? null : (
+            <Button
+              aria-label="Retry loading the delegation exit bundle"
+              onClick={() => setRetryToken((current) => current + 1)}
+            >
+              Retry
+            </Button>
+          )
+        }
+      >
         <p>{state.message}</p>
       </ErrorState>
     );

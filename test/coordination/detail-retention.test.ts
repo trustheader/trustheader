@@ -225,6 +225,54 @@ describe("report-detail retention", () => {
       hasMore: false,
     });
   });
+
+  it("continues through an eligible arrival added between bounded pages", async () => {
+    const initial = Array.from(
+      { length: MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1 },
+      (_, index) => index + 1,
+    );
+    const remaining = new Set(initial);
+    const concurrentId = 99;
+    let batches = 0;
+    const database: DetailRetentionDatabase = {
+      all: <T>() =>
+        Promise.resolve(
+          [...remaining]
+            .sort((left, right) => left - right)
+            .slice(0, MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1)
+            .map((detailId) => ({
+              kind: "dmarc" as const,
+              tenant_id: detailId % 2 === 0 ? "tenant-a" : "tenant-b",
+              detail_id: detailId,
+              received_at: "2024-01-01T00:00:00.000Z",
+            })) as T[],
+        ),
+      batch: (commands) => {
+        batches += 1;
+        for (const command of commands.filter((entry) =>
+          entry.sql.startsWith("DELETE FROM dmarc_row"),
+        )) {
+          remaining.delete(Number(command.params[1]));
+        }
+        if (batches === 1) remaining.add(concurrentId);
+        return Promise.resolve();
+      },
+    };
+
+    await expect(
+      drainReportDetails({
+        database,
+        now: new Date("2026-01-01T00:00:00.000Z"),
+        retentionDays: 730,
+      }),
+    ).resolves.toEqual({
+      dmarcRowsDeleted: initial.length + 1,
+      tlsrptPoliciesDeleted: 0,
+      batches: 2,
+      hasMore: false,
+    });
+    expect(remaining).toEqual(new Set());
+  });
 });
 
 async function insertReport(

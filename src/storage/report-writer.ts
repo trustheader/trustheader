@@ -496,17 +496,17 @@ function authenticationEvidenceAllowsDefaultAnalytics(
 ): boolean {
   if (evidence.provenance?.source === "operator-upload") return true;
   return (
-    evidence.provenance?.source === "email-routing-activity" &&
+    evidence.provenance?.source === "arc-sealed-receipt" &&
     evidence.provenance.sourceEventId !== null &&
     evidence.provenance.sourceEventId.trim() !== "" &&
-    evidence.reasonCode === "email-routing-activity-matched" &&
+    evidence.reasonCode === "arc-sealed-verdict" &&
     evidence.senderAuthentication === "pass"
   );
 }
 
 function assertValidActivityProvenance(evidence: TrustedAuthenticationEvidence): void {
   if (
-    evidence.provenance?.source === "email-routing-activity" &&
+    evidence.provenance?.source === "arc-sealed-receipt" &&
     (evidence.provenance.sourceEventId === null || evidence.provenance.sourceEventId.trim() === "")
   ) {
     throw new MalformedInput(
@@ -556,8 +556,8 @@ function provenanceReasonDetail(code: TrustedAuthenticationEvidence["reasonCode"
       return "Trusted receipt provenance was unavailable, so sender authentication remains unknown.";
     case "operator-upload":
       return "The report was uploaded by an operator, so message authentication is unavailable.";
-    case "email-routing-activity-matched":
-      return "A trusted platform activity record supplied the sender-authentication result.";
+    case "arc-sealed-verdict":
+      return "A cryptographically verified receiving-platform ARC set supplied the sender-authentication result.";
   }
 }
 

@@ -47,6 +47,31 @@ describe("RFC 8601 Authentication-Results", () => {
         }),
       ]),
     );
+    expect(parsed.observations[0]?.identityProperties).toEqual([
+      { ptype: "smtp", property: "mailfrom", identityDomain: "sender.invalid" },
+    ]);
+    expect(parsed.observations[1]?.identityProperties).toEqual([
+      { ptype: "header", property: "d", identityDomain: "sender.invalid" },
+    ]);
+  });
+
+  it("retains ordered identity property names without changing the compatibility projection", () => {
+    const [observation] = parseAuthenticationEvidence(
+      {
+        authenticationResults: [
+          "receiver.invalid; dmarc=pass smtp.helo=first.invalid header.from=sender.invalid smtp.mailfrom=last.invalid header.from=invalid@",
+        ],
+      },
+      { dialect: "rfc8601" },
+    ).observations;
+
+    expect(observation?.identityProperties).toEqual([
+      { ptype: "smtp", property: "helo", identityDomain: "first.invalid" },
+      { ptype: "header", property: "from", identityDomain: "sender.invalid" },
+      { ptype: "smtp", property: "mailfrom", identityDomain: "last.invalid" },
+      { ptype: "header", property: "from", identityDomain: null },
+    ]);
+    expect(observation?.identityDomain).toBe("last.invalid");
   });
 
   it("rejects a missing authserv-id in conformant and Google modes", () => {

@@ -21,6 +21,8 @@ export interface AssessmentExecutionContext {
   readonly knownDkimSelectors?: readonly string[];
   readonly dkimSelectorObservations?: readonly DkimSelectorObservation[];
   readonly observedSourceIps?: readonly string[];
+  /** False when the stored set exceeded the bounded scheduled-query window. */
+  readonly observedSourceIpsComplete?: boolean;
   /** Deployment-owned opt-in blocklist configuration. */
   readonly blocklistEnabled?: boolean;
   readonly blocklistKey?: string;
@@ -52,6 +54,7 @@ export function narrowAssessmentContext(value: AssessmentContext): AssessmentExe
     knownDkimSelectors,
     dkimSelectorObservations,
     observedSourceIps,
+    observedSourceIpsComplete,
     blocklistEnabled,
     blocklistKey,
     reportingDomain,
@@ -75,6 +78,7 @@ export function narrowAssessmentContext(value: AssessmentContext): AssessmentExe
         !dkimSelectorObservations.every(isDkimSelectorObservation))) ||
     (observedSourceIps !== undefined &&
       (!Array.isArray(observedSourceIps) || !observedSourceIps.every(isIpAddress))) ||
+    (observedSourceIpsComplete !== undefined && typeof observedSourceIpsComplete !== "boolean") ||
     (blocklistEnabled !== undefined && typeof blocklistEnabled !== "boolean") ||
     (blocklistKey !== undefined && typeof blocklistKey !== "string") ||
     (reportingDomain !== undefined && !isDomain(reportingDomain)) ||
@@ -117,6 +121,7 @@ export function narrowAssessmentContext(value: AssessmentContext): AssessmentExe
     ...(observedSourceIps === undefined
       ? {}
       : { observedSourceIps: Object.freeze([...observedSourceIps]) }),
+    ...(observedSourceIpsComplete === undefined ? {} : { observedSourceIpsComplete }),
     ...(blocklistEnabled === undefined ? {} : { blocklistEnabled }),
     ...(blocklistKey === undefined ? {} : { blocklistKey }),
     ...(reportingDomain === undefined ? {} : { reportingDomain }),

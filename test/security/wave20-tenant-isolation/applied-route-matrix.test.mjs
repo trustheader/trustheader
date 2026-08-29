@@ -10,6 +10,8 @@ import { routeInventory, routeKey } from "../wave17-tenant-isolation/route-inven
 
 const TENANT_A = "synthetic-tenant-a";
 const TENANT_B = "synthetic-tenant-b";
+const FOREIGN_SYNTHETIC_OBJECT_KEY = "raw/unknown/2026-08-23/01K3C000000000000000000001.eml";
+const ABSENT_SYNTHETIC_OBJECT_KEY = "raw/unknown/2026-08-23/01K3C000000000000000000002.eml";
 const SHARED_DOMAIN = "shared.example.invalid";
 const FOREIGN_DOMAIN = "foreign-only.example.invalid";
 const CREATED_DOMAIN = "created.example.invalid";
@@ -92,7 +94,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(98);
+      expect(foreignProbes).toHaveLength(99);
       expect(createProbes).toHaveLength(8);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -463,6 +465,14 @@ function foreignAndCollectionProbes(ids) {
       "/api/v1/reports/reprocess",
       { reportId: ids.foreignReportId },
       { reportId: ABSENT_ID },
+    ),
+    foreignJson(
+      "POST",
+      "/api/v1/reports/synthetic-control/resolve",
+      "/api/v1/reports/synthetic-control/resolve",
+      { objectKey: FOREIGN_SYNTHETIC_OBJECT_KEY },
+      { objectKey: ABSENT_SYNTHETIC_OBJECT_KEY },
+      [FOREIGN_SYNTHETIC_OBJECT_KEY, ABSENT_SYNTHETIC_OBJECT_KEY],
     ),
     get(`/api/v1/assessments?policyDomain=${SHARED_DOMAIN}`, 200),
     foreignGet(
@@ -1088,6 +1098,7 @@ function seedTwoTenants(sqlite) {
     )
     .run(FOREIGN_CHANGE, TENANT_B, FOREIGN_DOMAIN, `_dmarc.${FOREIGN_DOMAIN}`, NOW);
   seedWave24CollectionEvidence(sqlite);
+  seedForeignSyntheticControl(sqlite);
 
   const ownReportId = seedReport(sqlite, TENANT_A, "dmarc-aggregate", SHARED_DOMAIN, "own-marker");
   const foreignReportId = seedReport(
@@ -1198,6 +1209,43 @@ function seedTwoTenants(sqlite) {
     ownRuleId,
     foreignRuleId,
   };
+}
+
+function seedForeignSyntheticControl(sqlite) {
+  sqlite
+    .prepare(
+      `INSERT INTO ingest_receipt_event (
+        tenant_id, r2_key, reporter_domain, received_at, ingest_origin
+      ) VALUES (?, ?, ?, ?, 'operator-upload')`,
+    )
+    .run(TENANT_B, FOREIGN_SYNTHETIC_OBJECT_KEY, FOREIGN_DOMAIN, NOW);
+  const insert = sqlite.prepare(
+    `INSERT INTO ingest_triage (
+      tenant_id, r2_key, kind, report_type_hint, detected_report_type,
+      requested_report_type, attachment_index, attachment_filename,
+      attachment_content_type, envelope_from, envelope_to, message_id,
+      received_at, raw_size, sha256, error_code, error_detail,
+      attempt_count, reprocess_status, first_seen_at, last_seen_at, resolved_at
+    ) VALUES (?, ?, ?, 'unknown', NULL, NULL, ?, NULL, NULL,
+      'operator@example.invalid', 'reports@example.invalid', NULL,
+      ?, 1, ?, 'broken-invariant', ?, 1, 'pending', ?, ?, NULL)`,
+  );
+  for (const [kind, attachmentIndex] of [
+    ["processing-failure", 0],
+    ["dead-letter", -1],
+  ]) {
+    insert.run(
+      TENANT_B,
+      FOREIGN_SYNTHETIC_OBJECT_KEY,
+      kind,
+      attachmentIndex,
+      NOW,
+      "f".repeat(64),
+      FOREIGN_MARKER,
+      NOW,
+      NOW,
+    );
+  }
 }
 
 function seedDomain(sqlite, tenantId, domain, marker) {

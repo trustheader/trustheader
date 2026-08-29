@@ -4,6 +4,8 @@ export const PRE_RESOLUTION_RAW_RETENTION_DAYS = 30;
 export const PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS = 90;
 export const MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN = 32;
 export const MAX_PRE_RESOLUTION_PURGE_BATCHES_PER_CYCLE = 400;
+export const PRE_RESOLUTION_PROCESSING_LEASE_MS = 15 * 60 * 1000;
+export const PRE_RESOLUTION_RETENTION_LEASE_MS = 15 * 60 * 1000;
 
 export type PreResolutionOutcome = "unknown" | "inactive" | "removed" | "ambiguous";
 
@@ -34,6 +36,10 @@ interface RetentionTargetRow {
   readonly received_at: string;
   readonly raw_present: number;
   readonly action: "delete-raw" | "delete-lifecycle";
+}
+
+interface ClaimedRetentionTarget extends RetentionTargetRow {
+  readonly claimToken: string;
 }
 
 export interface PreResolutionRetentionResult {
@@ -106,6 +112,71 @@ export async function clearPreResolutionArchive(
   return result.changes === 0 ? "absent" : "cleared";
 }
 
+export type PreResolutionProcessingClaim =
+  | { readonly status: "claimed"; readonly claimToken: string; readonly expiresAt: number }
+  | { readonly status: "absent" | "busy" };
+
+export async function claimPreResolutionProcessing(
+  database: PreResolutionArchiveDatabase,
+  input: { readonly r2Key: string; readonly now: number; readonly claimToken: string },
+): Promise<PreResolutionProcessingClaim> {
+  const now = requiredEpoch(input.now, "pre-resolution processing claim time");
+  const claimToken = requiredClaimToken(input.claimToken);
+  const expiresAt = now + PRE_RESOLUTION_PROCESSING_LEASE_MS;
+  const rows = await database.all<{ readonly claim_token: string; readonly expires_at: number }>({
+    sql: `INSERT INTO pre_resolution_processing_lease
+      (r2_key, claim_token, claim_kind, claimed_at, expires_at)
+      SELECT r2_key, ?, 'processing', ?, ?
+      FROM pre_resolution_ingest_archive
+      WHERE r2_key = ?
+      ON CONFLICT (r2_key) DO UPDATE SET
+        claim_token = excluded.claim_token,
+        claim_kind = excluded.claim_kind,
+        claimed_at = excluded.claimed_at,
+        expires_at = excluded.expires_at
+      WHERE pre_resolution_processing_lease.expires_at <= ?
+      RETURNING claim_token, expires_at`,
+    params: [claimToken, now, expiresAt, requiredRawArchiveKey(input.r2Key), now],
+  });
+  const row = rows[0];
+  if (row !== undefined) {
+    if (row.claim_token !== claimToken || row.expires_at !== expiresAt) {
+      throw new Error("pre-resolution processing claim returned inconsistent state");
+    }
+    return { status: "claimed", claimToken, expiresAt };
+  }
+  const lifecycle = await database.all<{
+    readonly lease_count: number;
+    readonly lifecycle_count: number;
+  }>({
+    sql: `SELECT
+      (SELECT COUNT(*) FROM pre_resolution_processing_lease WHERE r2_key = ?) AS lease_count,
+      (SELECT COUNT(*) FROM pre_resolution_ingest_archive WHERE r2_key = ?) AS lifecycle_count`,
+    params: [requiredRawArchiveKey(input.r2Key), requiredRawArchiveKey(input.r2Key)],
+  });
+  const counts = lifecycle[0];
+  if (
+    counts === undefined ||
+    !Number.isSafeInteger(counts.lease_count) ||
+    !Number.isSafeInteger(counts.lifecycle_count)
+  ) {
+    throw new Error("pre-resolution processing claim could not classify the lifecycle row");
+  }
+  return counts.lifecycle_count === 0 ? { status: "absent" } : { status: "busy" };
+}
+
+export async function releasePreResolutionProcessing(
+  database: PreResolutionArchiveDatabase,
+  input: { readonly r2Key: string; readonly claimToken: string },
+): Promise<boolean> {
+  const result = await database.run({
+    sql: `DELETE FROM pre_resolution_processing_lease
+      WHERE r2_key = ? AND claim_token = ?`,
+    params: [requiredRawArchiveKey(input.r2Key), requiredClaimToken(input.claimToken)],
+  });
+  return result.changes === 1;
+}
+
 export async function maintainPreResolutionArchives(input: {
   readonly database: PreResolutionArchiveDatabase;
   readonly archive: PreResolutionArchiveDeleter;
@@ -126,43 +197,114 @@ export async function maintainPreResolutionArchives(input: {
         ELSE 'delete-raw'
       END AS action
     FROM pre_resolution_ingest_archive
-    WHERE received_at <= ?
-       OR (raw_deleted_at IS NULL AND received_at <= ?)
+    WHERE (
+      received_at <= ?
+      OR (raw_deleted_at IS NULL AND received_at <= ?)
+    )
+      AND NOT EXISTS (
+        SELECT 1 FROM report
+        WHERE report.r2_key = pre_resolution_ingest_archive.r2_key
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM pre_resolution_processing_lease AS active_claim
+        WHERE active_claim.r2_key = pre_resolution_ingest_archive.r2_key
+          AND active_claim.expires_at > ?
+      )
     ORDER BY received_at, r2_key
     LIMIT ?`,
     params: [
       lifecycleCutoff,
       lifecycleCutoff,
       rawCutoff,
+      now,
       MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN + 1,
     ],
   });
 
   const selected = rows.slice(0, MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN).map(retentionTarget);
+  const claimed: ClaimedRetentionTarget[] = [];
+  for (const target of selected) {
+    const claimToken = `retention:${crypto.randomUUID()}`;
+    const result = await input.database.run({
+      sql: `INSERT INTO pre_resolution_processing_lease
+        (r2_key, claim_token, claim_kind, claimed_at, expires_at)
+        SELECT lifecycle.r2_key, ?, 'retention', ?, ?
+        FROM pre_resolution_ingest_archive AS lifecycle
+        WHERE lifecycle.r2_key = ?
+          AND (
+            lifecycle.received_at <= ?
+            OR (lifecycle.raw_deleted_at IS NULL AND lifecycle.received_at <= ?)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM report WHERE report.r2_key = lifecycle.r2_key
+          )
+        ON CONFLICT (r2_key) DO UPDATE SET
+          claim_token = excluded.claim_token,
+          claim_kind = excluded.claim_kind,
+          claimed_at = excluded.claimed_at,
+          expires_at = excluded.expires_at
+        WHERE pre_resolution_processing_lease.expires_at <= ?`,
+      params: [
+        claimToken,
+        now,
+        now + PRE_RESOLUTION_RETENTION_LEASE_MS,
+        target.r2_key,
+        lifecycleCutoff,
+        rawCutoff,
+        now,
+      ],
+    });
+    if (result.changes === 1) claimed.push({ ...target, claimToken });
+  }
   let rawDeleted = 0;
   let lifecycleDeleted = 0;
   const observedAt = new Date(now).toISOString();
 
-  const rawKeys = selected
+  const rawKeys = claimed
     .filter((target) => target.raw_present === 1)
     .map((target) => target.r2_key);
-  if (rawKeys.length > 0) await input.archive.delete(rawKeys);
+  try {
+    if (rawKeys.length > 0) await input.archive.delete(rawKeys);
+  } catch (error) {
+    await releasePreResolutionRetentionClaims(input.database, claimed);
+    throw error;
+  }
   rawDeleted = rawKeys.length;
 
-  const commands = selected.map((target): PreResolutionSqlCommand => {
+  const commands = claimed.flatMap((target): PreResolutionSqlCommand[] => {
     if (target.action === "delete-lifecycle") {
       lifecycleDeleted += 1;
-      return {
-        sql: "DELETE FROM pre_resolution_ingest_archive WHERE r2_key = ?",
-        params: [target.r2_key],
-      };
+      return [
+        {
+          sql: `DELETE FROM pre_resolution_ingest_archive
+            WHERE r2_key = ?
+              AND NOT EXISTS (SELECT 1 FROM report WHERE report.r2_key = ?)
+              AND EXISTS (
+                SELECT 1 FROM pre_resolution_processing_lease AS retention_claim
+                WHERE retention_claim.r2_key = pre_resolution_ingest_archive.r2_key
+                  AND retention_claim.claim_token = ?
+                  AND retention_claim.claim_kind = 'retention'
+              )`,
+          params: [target.r2_key, target.r2_key, target.claimToken],
+        },
+      ];
     }
-    return {
-      sql: `UPDATE pre_resolution_ingest_archive
-        SET raw_deleted_at = COALESCE(raw_deleted_at, ?)
-        WHERE r2_key = ?`,
-      params: [observedAt, target.r2_key],
-    };
+    return [
+      {
+        sql: `UPDATE pre_resolution_ingest_archive
+          SET raw_deleted_at = COALESCE(raw_deleted_at, ?)
+          WHERE r2_key = ?
+            AND NOT EXISTS (SELECT 1 FROM report WHERE report.r2_key = ?)
+            AND EXISTS (
+              SELECT 1 FROM pre_resolution_processing_lease AS retention_claim
+              WHERE retention_claim.r2_key = pre_resolution_ingest_archive.r2_key
+                AND retention_claim.claim_token = ?
+                AND retention_claim.claim_kind = 'retention'
+            )`,
+        params: [observedAt, target.r2_key, target.r2_key, target.claimToken],
+      },
+      retentionClaimReleaseCommand(target),
+    ];
   });
   if (commands.length > 0) await input.database.batch(commands);
 
@@ -180,6 +322,22 @@ export async function maintainPreResolutionArchives(input: {
         ? "pre-resolution-retention-work-deferred"
         : "pre-resolution-retention-work-complete",
     }),
+  };
+}
+
+async function releasePreResolutionRetentionClaims(
+  database: PreResolutionArchiveDatabase,
+  targets: readonly ClaimedRetentionTarget[],
+): Promise<void> {
+  if (targets.length === 0) return;
+  await database.batch(targets.map(retentionClaimReleaseCommand));
+}
+
+function retentionClaimReleaseCommand(target: ClaimedRetentionTarget): PreResolutionSqlCommand {
+  return {
+    sql: `DELETE FROM pre_resolution_processing_lease
+      WHERE r2_key = ? AND claim_token = ? AND claim_kind = 'retention'`,
+    params: [target.r2_key, target.claimToken],
   };
 }
 
@@ -252,6 +410,19 @@ function requiredRawArchiveKey(value: string): string {
 function requiredTimestamp(value: string, label: string): string {
   if (!Number.isFinite(Date.parse(value))) throw new Error(`${label} is invalid`);
   return value;
+}
+
+function requiredEpoch(value: number, label: string): number {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${label} is invalid`);
+  return value;
+}
+
+function requiredClaimToken(value: string): string {
+  const token = value.trim();
+  if (token.length < 1 || token.length > 128 || token !== value || token.includes("\u0000")) {
+    throw new Error("pre-resolution processing claim token is invalid");
+  }
+  return token;
 }
 
 function requiredOutcome(value: PreResolutionOutcome): PreResolutionOutcome {

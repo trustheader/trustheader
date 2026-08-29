@@ -27,6 +27,14 @@ export interface IngestMessage {
   /** Trusted queue producer channel. Missing legacy values are treated as SMTP. */
   ingestOrigin?: "smtp" | "operator-upload" | "http-tlsrpt";
   recipientIdentity?: IngestRecipientIdentity;
+  /** Authority sealed by the pre-Queue inbox and re-resolved before parsing. */
+  admissionAuthority?: IngestAdmissionAuthority;
+}
+
+export interface IngestAdmissionAuthority {
+  readonly tenantId: string;
+  readonly recipientId: string;
+  readonly revision: string;
 }
 
 export type IngestRecipientIdentity =
@@ -158,7 +166,7 @@ export interface ReportAuthenticity {
 }
 
 export interface ReportAuthenticationProvenance {
-  source: "email-routing-activity" | "operator-upload";
+  source: "arc-sealed-receipt" | "operator-upload";
   sourceEventId: string | null;
   observedAt: string;
 }

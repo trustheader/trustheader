@@ -176,9 +176,38 @@ export function createDurableInboxStateMachine(
       });
     },
 
+    cancelReservation(input: { readonly r2Key: string; readonly now: number }) {
+      assertKeyAndNow(input);
+      return transaction((state) => {
+        const record = recordFor(state, input.r2Key);
+        if (record === undefined) return { status: "absent" as const, r2Key: input.r2Key };
+        if (record.phase !== "reserved" || record.archiveCommitted) {
+          return { status: "blocked" as const, r2Key: input.r2Key };
+        }
+        removeRecord(state, record.r2Key);
+        return { status: "cancelled" as const, r2Key: input.r2Key };
+      });
+    },
+
     async resolveNextAuthority(now: number) {
       assertNow(now);
       const claim = transaction((state) => beginAuthorityClaim(state, now, limits));
+      if (claim === null) return { status: "empty" as const };
+      let result: DurableInboxDirectoryResult;
+      try {
+        result = await directory.resolveExact(copyLookup(claim.lookup));
+      } catch {
+        result = { status: "unavailable" };
+      }
+      return transaction((state) => applyDirectoryResult(state, claim, result, now, limits));
+    },
+
+    async resolveAuthority(r2Key: string, now: number) {
+      assertKeyAndNow({ r2Key, now });
+      const claim = transaction((state) => {
+        const record = recordFor(state, r2Key);
+        return record === undefined ? null : beginAuthorityClaimFor(state, record, now, limits);
+      });
       if (claim === null) return { status: "empty" as const };
       let result: DurableInboxDirectoryResult;
       try {
@@ -214,6 +243,7 @@ export function createDurableInboxStateMachine(
           entry: {
             r2Key: record.r2Key,
             rawBytes: record.rawBytes,
+            lookup: copyLookup(record.lookup),
             authority: copyAuthority(record.authority),
           },
         };
@@ -320,11 +350,21 @@ export function createDurableInboxStateMachine(
     observe() {
       return transaction((state) => observe(state));
     },
+
+    nextActionAt(now: number) {
+      assertNow(now);
+      return transaction((state) => nextActionAt(state, now));
+    },
   };
 }
 
 export function createInMemoryDurableInboxStore(): DurableInboxStateStore {
-  const state: DurableInboxState = {
+  const state = createEmptyDurableInboxState();
+  return { transaction: <T>(operation: (value: DurableInboxState) => T): T => operation(state) };
+}
+
+export function createEmptyDurableInboxState(): DurableInboxState {
+  return {
     version: 3,
     records: [],
     tombstones: [],
@@ -333,7 +373,20 @@ export function createInMemoryDurableInboxStore(): DurableInboxStateStore {
     nextClaimNumber: 1,
     shed: { "byte-capacity": 0, "object-capacity": 0, "active-identity-capacity": 0 },
   };
-  return { transaction: <T>(operation: (value: DurableInboxState) => T): T => operation(state) };
+}
+
+function nextActionAt(state: DurableInboxState, now: number): number | null {
+  const candidates = state.records.map((record) => {
+    if (record.claim !== null) return record.claim.expiresAt;
+    if (record.phase === "awaiting-authority") return record.authorityRetry.notBefore;
+    if (record.phase === "ready") {
+      return record.authorityCurrent
+        ? record.publicationRetry.notBefore
+        : record.authorityRetry.notBefore;
+    }
+    return record.expiresAt;
+  });
+  return candidates.length === 0 ? null : Math.max(now, Math.min(...candidates));
 }
 
 function beginAuthorityClaim(state: DurableInboxState, now: number, limits: DurableInboxLimits) {
@@ -343,8 +396,22 @@ function beginAuthorityClaim(state: DurableInboxState, now: number, limits: Dura
     )
     .sort(byR2Key)[0];
   const record = initial ?? nextReadyRecord(state, now, false, true);
-  if (record === undefined || !record.archiveCommitted || record.authorityRetry.notBefore > now)
+  return record === undefined ? null : beginAuthorityClaimFor(state, record, now, limits);
+}
+
+function beginAuthorityClaimFor(
+  state: DurableInboxState,
+  record: DurableInboxRecord,
+  now: number,
+  limits: DurableInboxLimits,
+) {
+  if (
+    !record.archiveCommitted ||
+    record.authorityRetry.notBefore > now ||
+    (record.phase !== "awaiting-authority" && (record.phase !== "ready" || record.authorityCurrent))
+  ) {
     return null;
+  }
   const previous: "awaiting-authority" | "ready" =
     record.phase === "awaiting-authority" ? "awaiting-authority" : "ready";
   const claim = makeClaim(state, "authority", previous, now, limits.claimLeaseMs);
@@ -563,8 +630,9 @@ function activeIdentityExceeds(
       .filter((record) => record.authority !== null)
       .map((record) => identity(record.authority as DurableInboxAuthority)),
   );
+  const existingCount = identities.size;
   identities.add(identity(authority));
-  return identities.size > limits.activeIdentityCapacity;
+  return identities.size > limits.activeIdentityCapacity && identities.size > existingCount;
 }
 
 function observe(state: DurableInboxState) {
@@ -774,8 +842,6 @@ function assertState(
   const activeClaimIds = new Set<string>();
   const activeClaimNumbers = new Set<number>();
   let greatestActiveClaimNumber = 0;
-  let bytes = 0;
-  const identities = new Set<string>();
   for (const record of state.records) {
     if (!isRecord(record)) fail("durable inbox state is corrupt");
     assertR2Key(record.r2Key);
@@ -789,7 +855,6 @@ function assertState(
     )
       fail("durable inbox state is corrupt");
     keys.add(record.r2Key);
-    bytes += record.rawBytes;
     assertLookup(record.lookup);
     assertNow(record.reservedAt);
     assertNow(record.expiresAt);
@@ -813,16 +878,12 @@ function assertState(
       activeClaimNumbers.add(claimNumber);
       greatestActiveClaimNumber = Math.max(greatestActiveClaimNumber, claimNumber);
     }
-    if (record.authority !== null) identities.add(identity(record.authority));
   }
   if (state.nextClaimNumber <= greatestActiveClaimNumber) fail("durable inbox state is corrupt");
-  if (
-    state.records.length > limits.objectCapacity ||
-    bytes > limits.byteCapacity ||
-    identities.size > limits.activeIdentityCapacity ||
-    state.tombstones.length > limits.tombstoneCapacity
-  )
-    fail("durable inbox state is corrupt");
+  // Runtime capacity may be lowered below persisted occupancy. That is an
+  // admission constraint, not state corruption: existing work must remain
+  // observable and drainable while every operation that would grow it sheds.
+  if (state.tombstones.length > limits.tombstoneCapacity) fail("durable inbox state is corrupt");
   for (const tombstone of state.tombstones) {
     if (!isRecord(tombstone)) fail("durable inbox state is corrupt");
     assertR2Key(tombstone.r2Key);
