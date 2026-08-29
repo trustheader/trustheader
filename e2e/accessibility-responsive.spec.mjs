@@ -241,16 +241,12 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       await expectVisibleFocus(retry);
       await retry.press("Enter");
       await firstRetryResponse.entered;
-      await expect(
-        page.getByRole("status").filter({ hasText: new RegExp(surface.loadingName, "u") }),
-      ).toBeVisible();
+      await expect(loadingStatus(page, surface.loadingName)).toBeVisible();
       firstRetryResponse.release();
       await expect(retry).toBeVisible();
       await retry.press("Enter");
       await secondRetryResponse.entered;
-      await expect(
-        page.getByRole("status").filter({ hasText: new RegExp(surface.loadingName, "u") }),
-      ).toBeVisible();
+      await expect(loadingStatus(page, surface.loadingName)).toBeVisible();
       secondRetryResponse.release();
       await expect(surface.ready).toBeVisible({ timeout: routeReadyTimeout });
       expect(readCount).toBe(3);
@@ -294,6 +290,18 @@ function createResponseGate() {
       response.resolve(undefined);
     },
   };
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {string} label
+ */
+function loadingStatus(page, label) {
+  const matcher = new RegExp(label, "u");
+  return page
+    .getByRole("status")
+    .filter({ hasText: matcher })
+    .or(page.getByRole("status", { name: matcher }));
 }
 
 /** @param {import('@playwright/test').Page} page */

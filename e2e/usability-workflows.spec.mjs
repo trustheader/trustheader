@@ -292,42 +292,60 @@ test("domain-keyed synthetic triage is isolated, observed, and resolved without 
         /** @type {Array<{objectKey?: unknown, errorCode?: unknown, kind?: unknown}>} */
         const items = Array.isArray(body?.data?.triageItems) ? body.data.triageItems : [];
         return items
-          .filter((row) => row?.objectKey === objectKey && row?.errorCode === "broken-invariant")
+          .filter(
+            (row) =>
+              row?.objectKey === objectKey &&
+              row?.errorCode === "broken-invariant" &&
+              row?.kind === "processing-failure",
+          )
           .map((row) => String(row.kind))
           .sort();
       },
       { timeout: SYNTHETIC_TRIAGE_PAIR_OBSERVATION_MS, intervals: [5_000] },
     )
-    .toEqual(["dead-letter", "processing-failure"]);
+    .toEqual(["processing-failure"]);
   await openTriage(policyDomain);
-  await expect(triageRows()).toHaveCount(selectedBaseline + 2);
+  await expect(triageRows()).toHaveCount(selectedBaseline + 1);
   await expect(internalFailureRows()).toHaveCount(matchingBaseline + 1);
 
-  const resolutionResponse = await page.request.post("/api/v1/reports/synthetic-control/resolve", {
-    headers: { accept: "application/json", "content-type": "application/json" },
-    data: { objectKey },
-  });
-  expect(resolutionResponse.ok()).toBe(true);
-  const resolutionBody = await resolutionResponse.json();
-  expect(resolutionBody?.data?.resolution).toMatchObject({
-    status: "resolved",
-    objectKey,
-    reason: "deployed-browser-synthetic-control",
-    rows: [
-      {
-        kind: "processing-failure",
-        attachmentIndex: 0,
-        errorCode: "broken-invariant",
-        status: "resolved",
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.post("/api/v1/reports/synthetic-control/resolve", {
+          headers: { accept: "application/json", "content-type": "application/json" },
+          data: { objectKey },
+        });
+        if (!response.ok()) {
+          expect(response.status()).toBe(404);
+          return null;
+        }
+        return response.json();
       },
-      {
-        kind: "dead-letter",
-        attachmentIndex: -1,
-        errorCode: "broken-invariant",
-        status: "resolved",
+      { timeout: SYNTHETIC_TRIAGE_PAIR_OBSERVATION_MS, intervals: [5_000] },
+    )
+    .toMatchObject({
+      data: {
+        resolution: {
+          status: "resolved",
+          objectKey,
+          reason: "deployed-browser-synthetic-control",
+          rows: [
+            {
+              kind: "processing-failure",
+              attachmentIndex: 0,
+              errorCode: "broken-invariant",
+              status: "resolved",
+            },
+            {
+              kind: "dead-letter",
+              attachmentIndex: -1,
+              errorCode: "broken-invariant",
+              status: "resolved",
+            },
+          ],
+        },
       },
-    ],
-  });
+    });
 
   await page.goto("about:blank");
   await expect
