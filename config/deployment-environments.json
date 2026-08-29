@@ -13,7 +13,7 @@
       "promotion": "main"
     },
     "production": {
-      "resourcePrefix": "dmarc-reporties-production",
+      "resourcePrefix": "prd-trustheader",
       "configurationSource": "protected-environment",
       "promotion": "release"
     }
