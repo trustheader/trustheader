@@ -62,9 +62,9 @@ test filter="":
       npm run test
     fi
 
-# the full local PR gate: everything a change must pass before commit
+# the full local PR gate: everything that needs only the language toolchain
 [group('check')]
-check: fmt-check lint gen-check typecheck policy-check test
+check: fmt-check lint gen-check typecheck policy-check test build
 
 # build client assets (vite)
 [group('build')]
@@ -82,10 +82,6 @@ deploy-dry-run:
 [no-exit-message]
 migrate-check:
     DEPLOYMENT_ENVIRONMENT=staging npm run db:migrate:check
-
-# CI-only superset of check: also needs Cloudflare/D1 identifiers as env vars
-[group('check')]
-ci: check build migrate-check deploy-dry-run
 
 # generate dated dependency/licence release evidence for the exact lockfile
 [group('release')]

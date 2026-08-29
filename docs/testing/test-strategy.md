@@ -59,14 +59,15 @@ seeded local or preview environment says nothing about whether the real deployed
 at all. Treat a seeded-suite pass as "the rendering logic is correct for this dataset", never as
 "the deployment works".
 
-## The composed gate
+## The gates
 
-`just ci` runs, in order: `gen-check` (wrangler type generation matches source), `typecheck`
-(`tsc --noEmit`), `lint` (Biome lint plus format check), `test` (unit, then vendor, then
-Workers-runtime pool, in that order), `policy:check`, `db:migrate:check` (D1 migrations apply cleanly
-against a local instance), `build`, and `deploy:dry-run` (a `wrangler deploy --dry-run` for every one
-of the five environments). Neither browser suite is part of this composed gate — both need a real
-running deployment or a seeded one to point at, which the gate does not stand up.
+`just check` runs, in order: `fmt-check`, `lint`, `gen-check` (wrangler type generation matches
+source), `typecheck` (`tsc --noEmit`), `policy-check`, `test` (unit, then vendor, then
+Workers-runtime pool, in that order), and `build`. The CI gate then runs `just migrate-check` (D1
+migrations against its staging-resolved configuration) and `just deploy-dry-run` (a `wrangler deploy
+--dry-run` for every Worker environment) with the required staging identifiers. Neither browser
+suite is part of these gates — both need a real running deployment or a seeded one to point at,
+which the gate does not stand up.
 
 ## Rules stricter than the norm
 

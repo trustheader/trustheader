@@ -274,7 +274,7 @@ Build the browser assets, run the repository gate, then preflight each deployabl
 resolved configuration:
 
 ```sh
-just ci
+just check
 for worker_env in ingest processor report_auth_dns app public; do
   npx wrangler deploy --dry-run --config "$SELF_HOST_CONFIG" --env "$worker_env"
 done

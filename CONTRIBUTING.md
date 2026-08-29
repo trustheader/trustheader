@@ -218,7 +218,8 @@ source attribution available.
   receiving artificial tests.
 - Run focused checks while working. Before review, run the proportionate final
   gate for the changed surface. Cross-cutting and release changes should pass
-  `just ci`; the complete CI gate runs on every repository push.
+  `just check`; the complete CI gate additionally runs staging migration and
+  bundle preflights on every repository push.
 - Discover tasks with `just --list`. The standard repository checks are
   `just typecheck`, `just lint`, `just test`, and `just deploy-dry-run`. The dry run validates all four
   Worker bundles but does not deploy or prove external DNS, mail routing,

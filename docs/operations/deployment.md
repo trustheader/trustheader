@@ -8,18 +8,19 @@ repeatable release path defined in `.github/workflows/ci.yml`.
 ## Pipeline shape
 
 Two jobs. `gate` runs on every push. `deploy` runs only on push to `main`, after `gate` succeeds, and
-only one deploy runs at a time (`concurrency: dmarc-reporties-production-deploy`,
+only one staging deploy runs at a time (`concurrency: dmarc-reporties-staging-deploy`,
 `cancel-in-progress: false` — a second push waits rather than interrupting one already deploying).
 
 ### The gate job
 
-`just ci` composes, in order: `gen-check` (generated `worker-configuration.d.ts` is current),
-`typecheck`, `lint`, the full test suite, `policy:check`, `db:migrate:check` (local D1 migration
-apply), `build` (client assets), and `deploy:dry-run` (a `wrangler deploy --dry-run` preflight of
-every Worker environment against the tracked, unresolved `wrangler.jsonc`). The gate job then
-generates and checks dependency-and-licence evidence (`npm run release:evidence` /
-`release:evidence:check`, backed by `scripts/release/dependency-evidence.mjs`) and uploads it as a
-30-day build artifact. A gate failure anywhere in this chain blocks `deploy` from running at all.
+`just check` composes, in order: `fmt-check`, `lint`, `gen-check` (generated
+`worker-configuration.d.ts` is current), `typecheck`, the full test suite, `policy-check`, and
+`build` (client assets). The gate job then runs `just migrate-check` (a local D1 migration apply)
+and `just deploy-dry-run` (a `wrangler deploy --dry-run` preflight of every Worker environment)
+against its staging-resolved configuration. It then generates and checks dependency-and-licence
+evidence through `just release-evidence` / `just release-evidence-check` (backed by
+`scripts/release/dependency-evidence.mjs`) and uploads it as a 30-day build artifact. A gate failure
+anywhere in this chain blocks `deploy` from running at all.
 
 ### Configuration resolution
 
@@ -32,7 +33,7 @@ tracked one. See [configuration](configuration.md) for exactly what else this st
 
 ### Preflight before any deploy
 
-Before touching production, the job dry-runs every one of the six Worker bundles
+Before touching staging, the job dry-runs every one of the six Worker bundles
 (`ingest`, `processor`, `report_auth_dns`, `app`, `mcp`, `public`) against the resolved configuration:
 
 ```sh
@@ -160,8 +161,8 @@ Upgrade a self-hosted installation from a release tag, never from an arbitrary m
    inventory. Keep a record of the current Worker version IDs and the current release tag.
 2. Back up D1 and confirm that the R2 archive is intact. Do not start an upgrade without a verified
    recovery point.
-3. Check out the target tag in a clean working tree, install its locked dependencies with `npm ci`,
-   and run `just ci`. Resolve the operator's private D1 and KV identifiers to a temporary
+3. Check out the target tag in a clean working tree, install its locked dependencies with `just setup`,
+   and run `just check`. Resolve the operator's private D1 and KV identifiers to a temporary
    Wrangler configuration with `scripts/ci/resolve-config.mjs`; do not put those identifiers in the
    repository.
 4. Preflight each Worker against the resolved configuration:

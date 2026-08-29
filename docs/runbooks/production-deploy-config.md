@@ -32,7 +32,7 @@ working directory must be `/tmp` locally or `$RUNNER_TEMP` in CI, and the config
 absolute repository or resolved configuration path. Do not rely on the current directory, a relative
 `wrangler.jsonc`, `--env`, or Wrangler's automatic discovery.
 
-`just ci` runs `just policy-check`, which checks the checked-in production package and
+`just check` runs `just policy-check`, which checks the checked-in production package and
 workflow invocations before the deploy dry-run. If the policy check fails, stop and inspect the
 command rather than deleting or reusing a generated configuration blindly.
 

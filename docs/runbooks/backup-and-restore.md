@@ -335,7 +335,7 @@ Keep the restored instance isolated while checking:
 - Rollups use a fresh Analytics Engine dataset. Compare one bounded D1-derived
   count with its replayed surface while respecting sampling; never assert exact
   equality from a bare Analytics Engine `COUNT(*)`.
-- Run `just ci`, authenticated HTTP smoke and the deployment-safe browser
+- Run `just check`, authenticated HTTP smoke and the deployment-safe browser
   suite against the isolated hostname. A skipped check is recorded as unproven.
 
 Enable traffic only after one operator reviews this evidence and the resolved
