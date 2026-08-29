@@ -1,10 +1,10 @@
+import type { IngestRecipientIdentity } from "../../shared/types";
 import { normalizeIngestRecipientIdentity } from "../recipient-identity";
 import type {
   DurableInboxAuthority,
   DurableInboxDirectoryAdapter,
   DurableInboxDirectoryResult,
 } from "./state-machine";
-import type { IngestRecipientIdentity } from "../../shared/types";
 
 interface AuthorityRow {
   readonly tenant_id: string;

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { INBOUND_MESSAGE_MAX_BYTES } from "../../src/ingest/inbound/admission";
 import { verifyReportArcAuthentication } from "../../src/ingest/report-arc-authentication";
 import type { Resolver } from "../../src/shared/resolver";
 
@@ -56,6 +57,17 @@ describe("report ARC authentication", () => {
     expect(result.evidence.senderAuthentication).toBe("fail");
   });
 
+  it("preserves one leading space during relaxed body canonicalization", async () => {
+    const result = await verifyReportArcAuthentication(
+      bytes(await signedMessage({ body: " \tcontent  \r\n\r\n" })),
+      "receiver.example.invalid",
+      "2026-08-20T00:00:00.000Z",
+      resolver(),
+    );
+
+    expect(result.status).toBe("verified-pass");
+  });
+
   it.each([
     ["forged AAR", async () => (await signedMessage()).replace("dmarc=pass", "dmarc=fail")],
     [
@@ -104,6 +116,60 @@ describe("report ARC authentication", () => {
       resolver(),
     );
     expect(result).toEqual(unavailable());
+  });
+
+  it("does not expand an allowed maximum-size body while parsing bounded headers", async () => {
+    const raw = new TrackingBytes(INBOUND_MESSAGE_MAX_BYTES);
+    raw.fill(0x61);
+    raw.set(bytes("From: reports@receiver.example.invalid\r\n\r\n"));
+
+    const result = await verifyReportArcAuthentication(
+      raw,
+      "receiver.example.invalid",
+      "2026-08-20T00:00:00.000Z",
+      resolver(),
+    );
+
+    expect(result).toEqual(unavailable());
+    expect(
+      raw.subarrayCalls.filter(({ end }) => end !== undefined && end > 256 * 1024 + 4),
+    ).toEqual([]);
+  });
+
+  it("verifies a maximum-size ARC body without a body-sized WebCrypto digest", async () => {
+    const empty = await signedMessage({ body: "" });
+    const raw = bytes(
+      await signedMessage({
+        body: "a".repeat(INBOUND_MESSAGE_MAX_BYTES - bytes(empty).byteLength),
+      }),
+    );
+    expect(raw.byteLength).toBe(INBOUND_MESSAGE_MAX_BYTES);
+    const boundedSubtle = new Proxy(crypto.subtle, {
+      get(target, property) {
+        if (property === "digest") {
+          return (
+            algorithm: Parameters<SubtleCrypto["digest"]>[0],
+            data: Parameters<SubtleCrypto["digest"]>[1],
+          ) => {
+            const byteLength = ArrayBuffer.isView(data) ? data.byteLength : data.byteLength;
+            if (byteLength > 256 * 1024) throw new Error("body-sized digest input");
+            return target.digest(algorithm, data);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    const result = await verifyReportArcAuthentication(
+      raw,
+      "receiver.example.invalid",
+      "2026-08-20T00:00:00.000Z",
+      resolver(),
+      { subtle: boundedSubtle },
+    );
+
+    expect(result.status).toBe("verified-pass");
   });
 
   it("does not use the sender-controlled Message-ID as identity", async () => {
@@ -178,13 +244,14 @@ async function signedMessage(
     readonly messageId?: string;
     readonly omitFromFromSignedNames?: boolean;
     readonly omitFromHeader?: boolean;
+    readonly body?: string;
   } = {},
 ): Promise<string> {
   const domain = options.signingDomain ?? "cloudflare-email.net";
   const authserv = options.authservId ?? "mx.cloudflare.net";
   const dmarc = options.dmarcResult ?? "pass";
   const messageId = options.messageId ?? "<report@receiver.example.invalid>";
-  const body = `${aggregateXml()}\r\n`;
+  const body = options.body ?? `${aggregateXml()}\r\n`;
   const ordinary = [
     "From: reports@receiver.example.invalid\r\n",
     "To: token@reports.example.invalid\r\n",
@@ -300,7 +367,20 @@ function unavailable() {
 }
 
 function bytes(value: string): Uint8Array {
-  return Uint8Array.from(value, (character) => character.charCodeAt(0));
+  return new TextEncoder().encode(value);
+}
+
+class TrackingBytes extends Uint8Array {
+  readonly subarrayCalls: { readonly begin: number; readonly end: number | undefined }[] = [];
+
+  static get [Symbol.species](): Uint8ArrayConstructor {
+    return Uint8Array;
+  }
+
+  override subarray(begin = 0, end?: number): Uint8Array<ArrayBuffer> {
+    this.subarrayCalls.push({ begin, end });
+    return super.subarray(begin, end);
+  }
 }
 
 function base64(value: Uint8Array): string {

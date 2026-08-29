@@ -1,5 +1,6 @@
 import { decodeTxtPresentation } from "../assessment/checks/txt";
 import type { Resolver } from "../shared/resolver";
+import { Sha256 } from "../storage/archive";
 import type { TrustedAuthenticationEvidence } from "./authenticity-provenance";
 import {
   AuthenticationHeaderError,
@@ -166,12 +167,10 @@ function unavailableEvidence(): TrustedAuthenticationEvidence {
 
 function parseRawMessage(raw: Uint8Array): {
   readonly headers: readonly RawHeader[];
-  readonly body: string;
+  readonly body: Uint8Array;
 } {
-  const value = binaryString(raw);
-  const boundary = value.indexOf("\r\n\r\n");
-  if (boundary < 0 || boundary > MAX_HEADER_BYTES) throw new ReportArcAuthenticationError();
-  const block = value.slice(0, boundary + 2);
+  const boundary = headerBoundary(raw);
+  const block = binaryString(raw.subarray(0, boundary + 2));
   const lines = block.split("\r\n");
   const fields: RawHeader[] = [];
   let current = "";
@@ -202,7 +201,22 @@ function parseRawMessage(raw: Uint8Array): {
   }
   push();
   if (fields.length > MAX_HEADER_FIELDS) throw new ReportArcAuthenticationError();
-  return { headers: fields, body: value.slice(boundary + 4) };
+  return { headers: fields, body: raw.subarray(boundary + 4) };
+}
+
+function headerBoundary(raw: Uint8Array): number {
+  const maximum = Math.min(raw.length - 4, MAX_HEADER_BYTES);
+  for (let index = 0; index <= maximum; index += 1) {
+    if (
+      raw[index] === 0x0d &&
+      raw[index + 1] === 0x0a &&
+      raw[index + 2] === 0x0d &&
+      raw[index + 3] === 0x0a
+    ) {
+      return index;
+    }
+  }
+  throw new ReportArcAuthenticationError();
 }
 
 function exactlyOne(headers: readonly RawHeader[], name: string): RawHeader {
@@ -278,7 +292,7 @@ function tagList(value: string | undefined): readonly string[] | null {
 }
 
 async function verifyAms(
-  message: { readonly headers: readonly RawHeader[]; readonly body: string },
+  message: { readonly headers: readonly RawHeader[]; readonly body: Uint8Array },
   ams: ArcSignature,
   key: CryptoKey,
   subtle: SubtleCrypto,
@@ -291,10 +305,8 @@ async function verifyAms(
     (bodyMode !== "simple" && bodyMode !== "relaxed")
   )
     return false;
-  const body = canonicalizeBody(message.body, bodyMode);
-  const bodyHash = await subtle.digest("SHA-256", binaryBytes(body));
-  if (!constantBytesEqual(new Uint8Array(bodyHash), base64Bytes(requiredTag(ams.tags, "bh"))))
-    return false;
+  const bodyHash = hashCanonicalizedBody(message.body, bodyMode);
+  if (!constantBytesEqual(bodyHash, base64Bytes(requiredTag(ams.tags, "bh")))) return false;
 
   const signedNames = requiredTag(ams.tags, "h")
     .split(":")
@@ -365,14 +377,78 @@ function canonicalizeHeader(header: RawHeader, mode: string): string {
   return `${header.name}:${value}\r\n`;
 }
 
-function canonicalizeBody(body: string, mode: string): string {
-  let lines = body.split("\r\n");
-  if (mode === "relaxed") {
-    lines = lines.map((line) => line.replace(/[\t ]+$/gu, "").replace(/[\t ]+/gu, " "));
+function hashCanonicalizedBody(body: Uint8Array, mode: string): Uint8Array {
+  const digest = new Sha256();
+  const crlf = new Uint8Array([0x0d, 0x0a]);
+  let pendingEmptyLines = 0;
+  let nonemptyLines = 0;
+  let lineStart = 0;
+
+  while (lineStart <= body.length) {
+    let lineEnd = lineStart;
+    while (lineEnd < body.length && !(body[lineEnd] === 0x0d && body[lineEnd + 1] === 0x0a)) {
+      lineEnd += 1;
+    }
+    const hasDelimiter = lineEnd < body.length;
+    const relaxedEnd =
+      mode === "relaxed" ? trailingWhitespaceStart(body, lineStart, lineEnd) : lineEnd;
+    const canonicalLineEnd = mode === "relaxed" ? relaxedEnd : lineEnd;
+    if (canonicalLineEnd === lineStart) {
+      pendingEmptyLines += 1;
+    } else {
+      for (let index = 0; index < pendingEmptyLines; index += 1) digest.update(crlf);
+      pendingEmptyLines = 0;
+      if (mode === "simple") digest.update(body.subarray(lineStart, lineEnd));
+      else updateRelaxedLineHash(digest, body, lineStart, relaxedEnd);
+      digest.update(crlf);
+      nonemptyLines += 1;
+    }
+    if (!hasDelimiter) break;
+    lineStart = lineEnd + 2;
   }
-  while (lines.at(-1) === "") lines.pop();
-  if (mode === "relaxed" && lines.length === 0) return "";
-  return `${lines.join("\r\n")}\r\n`;
+
+  if (nonemptyLines === 0 && mode === "simple") digest.update(crlf);
+  return hexBytes(digest.hex());
+}
+
+function trailingWhitespaceStart(body: Uint8Array, start: number, end: number): number {
+  let index = end;
+  while (index > start && (body[index - 1] === 0x09 || body[index - 1] === 0x20)) index -= 1;
+  return index;
+}
+
+function updateRelaxedLineHash(digest: Sha256, body: Uint8Array, start: number, end: number): void {
+  const chunk = new Uint8Array(16_384);
+  let chunkLength = 0;
+  let pendingWhitespace = false;
+  const emit = (byte: number): void => {
+    chunk[chunkLength] = byte;
+    chunkLength += 1;
+    if (chunkLength === chunk.length) {
+      digest.update(chunk);
+      chunkLength = 0;
+    }
+  };
+  for (let index = start; index < end; index += 1) {
+    const byte = body[index];
+    if (byte === 0x09 || byte === 0x20) {
+      pendingWhitespace = true;
+      continue;
+    }
+    if (pendingWhitespace) emit(0x20);
+    pendingWhitespace = false;
+    if (byte !== undefined) emit(byte);
+  }
+  if (chunkLength > 0) digest.update(chunk.subarray(0, chunkLength));
+}
+
+function hexBytes(value: string): Uint8Array {
+  if (!/^[0-9a-f]{64}$/u.test(value)) throw new ReportArcAuthenticationError();
+  const bytes = new Uint8Array(32);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = Number.parseInt(value.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
 }
 
 function withEmptyB(header: RawHeader): RawHeader {

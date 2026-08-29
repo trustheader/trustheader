@@ -1,6 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { decodeArchiveMetadata } from "../../storage/archive";
+import {
+  createD1PreResolutionArchiveDatabase,
+  recordPreResolutionArchive,
+} from "../../storage/pre-resolution-retention";
 import { isIngestMessage } from "../../storage/queue-consumer";
 import { createD1DurableInboxAuthorityDirectory } from "./authority-directory";
 import {
@@ -29,6 +33,10 @@ type DurableInboxMachine = ReturnType<typeof createDurableInboxStateMachine>;
 type PublicationClaim = Extract<
   ReturnType<DurableInboxMachine["claimNextPublication"]>,
   { status: "publication-claimed" }
+>;
+type DeletionClaim = Extract<
+  ReturnType<DurableInboxMachine["claimExpiredDeletion"]>,
+  { status: "deletion-claimed" }
 >;
 
 export type DurableInboxSignal =
@@ -106,6 +114,15 @@ export class PreQueueDurableInbox extends DurableObject<DurableInboxEnvironment>
   async commitArchive(r2Key: string) {
     const now = Date.now();
     const machine = this.#machine();
+    const object = await this.env.ARCHIVE.head(r2Key);
+    const metadata = decodeArchiveMetadata(object?.customMetadata);
+    if (metadata === null) throw new Error("durable inbox archive metadata is unavailable");
+    await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(this.env.DB), {
+      r2Key,
+      receivedAt: metadata.receivedAt,
+      outcome: "unknown",
+      observedAt: new Date(now).toISOString(),
+    });
     const committed = machine.commitArchive({ r2Key, now });
     const result =
       committed.status === "archive-committed"
@@ -155,8 +172,12 @@ export class PreQueueDurableInbox extends DurableObject<DurableInboxEnvironment>
       const deletion = machine.claimExpiredDeletion(now);
       if (deletion.status === "deletion-claimed") {
         try {
-          await this.env.ARCHIVE.delete(deletion.r2Key);
-          machine.finalizeDeletion({ ...deletion, now: Date.now() });
+          await finalizeExpiredDurableInboxDeletion({
+            machine,
+            deletion,
+            archive: this.env.ARCHIVE,
+            now: Date.now(),
+          });
         } catch {
           // The claim lease makes the reference eligible for a later alarm;
           // never remove the state record before raw deletion succeeds.
@@ -181,6 +202,21 @@ export class PreQueueDurableInbox extends DurableObject<DurableInboxEnvironment>
     const next = this.#machine().nextActionAt(now);
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
+}
+
+export async function finalizeExpiredDurableInboxDeletion(input: {
+  readonly machine: DurableInboxMachine;
+  readonly deletion: DeletionClaim;
+  readonly archive: Pick<R2Bucket, "delete">;
+  readonly now: number;
+}): Promise<void> {
+  if (!input.deletion.archiveCommitted) {
+    await input.archive.delete(input.deletion.r2Key);
+  }
+  // Archive-committed records have a D1 lifecycle row created before the DO
+  // commit. Only the D1 retention path may delete their raw object because it
+  // atomically checks processing leases and committed report references.
+  input.machine.finalizeDeletion({ ...input.deletion, now: input.now });
 }
 
 export async function publishDurableInboxClaim(input: {

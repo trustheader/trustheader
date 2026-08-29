@@ -239,11 +239,12 @@ function createHashingStream(raw: ReadableStream<Uint8Array>): {
   };
 }
 
-class Sha256 {
+export class Sha256 {
   readonly #hash = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]);
   readonly #buffer = new Uint8Array(64);
+  readonly #words = new Uint32Array(64);
   #bufferLength = 0;
   #bytesHashed = 0;
 
@@ -298,7 +299,7 @@ class Sha256 {
   }
 
   #processBlock(block: Uint8Array): void {
-    const words = new Uint32Array(64);
+    const words = this.#words;
     for (let index = 0; index < 16; index += 1) {
       const offset = index * 4;
       words[index] =

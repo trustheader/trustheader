@@ -8,6 +8,19 @@ const { accessHeaders } = readHarnessEnvironment();
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
+// Mirrors the deployed queue contract in wrangler.jsonc. A dead-letter row cannot exist until the
+// initial delivery has exhausted all five 30-second retries. The additional allowance covers Queue
+// scheduling, the dead-letter consumer, and the next five-second observation without weakening the
+// requirement that both exact rows appear.
+const SYNTHETIC_TRIAGE_QUEUE_MAX_RETRIES = 5;
+const SYNTHETIC_TRIAGE_QUEUE_RETRY_DELAY_MS = 30_000;
+const SYNTHETIC_TRIAGE_QUEUE_SETTLEMENT_ALLOWANCE_MS = 90_000;
+const SYNTHETIC_TRIAGE_PAIR_OBSERVATION_MS =
+  SYNTHETIC_TRIAGE_QUEUE_MAX_RETRIES * SYNTHETIC_TRIAGE_QUEUE_RETRY_DELAY_MS +
+  SYNTHETIC_TRIAGE_QUEUE_SETTLEMENT_ALLOWANCE_MS;
+const SYNTHETIC_TRIAGE_BASELINE_SETTLEMENT_MS = 120_000;
+const SYNTHETIC_TRIAGE_WORKFLOW_OVERHEAD_MS = 90_000;
+
 /** @param {import('@playwright/test').Page} page */
 async function monitoredDomains(page) {
   const response = await page.request.get("/api/v1/domains", {
@@ -198,7 +211,11 @@ test("a person reaches the report index, canonical detail and privacy-reduced re
 test("domain-keyed synthetic triage is isolated, observed, and resolved without deleting evidence", async ({
   page,
 }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(
+    SYNTHETIC_TRIAGE_PAIR_OBSERVATION_MS +
+      SYNTHETIC_TRIAGE_BASELINE_SETTLEMENT_MS +
+      SYNTHETIC_TRIAGE_WORKFLOW_OVERHEAD_MS,
+  );
   const domains = await monitoredDomains(page);
   if (domains.length < 2) {
     throw new Error("Two monitored domains are required for cross-domain triage proof.");
@@ -277,7 +294,7 @@ test("domain-keyed synthetic triage is isolated, observed, and resolved without 
           .map((row) => String(row.kind))
           .sort();
       },
-      { timeout: 120_000, intervals: [5_000] },
+      { timeout: SYNTHETIC_TRIAGE_PAIR_OBSERVATION_MS, intervals: [5_000] },
     )
     .toEqual(["dead-letter", "processing-failure"]);
   await openTriage(policyDomain);
@@ -313,7 +330,7 @@ test("domain-keyed synthetic triage is isolated, observed, and resolved without 
   await page.goto("about:blank");
   await expect
     .poll(() => globalUnresolvedPayloadCount(page), {
-      timeout: 120_000,
+      timeout: SYNTHETIC_TRIAGE_BASELINE_SETTLEMENT_MS,
       intervals: [5_000],
     })
     .toBe(globalUnresolvedBaseline);

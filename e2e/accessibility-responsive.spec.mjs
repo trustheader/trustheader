@@ -210,19 +210,20 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await navigateToAppReadyState(page);
     for (const surface of surfaces) {
       let readCount = 0;
-      /** @type {() => void} */
-      let releaseResponse = () => {};
+      const firstRetryResponse = createResponseGate();
+      const secondRetryResponse = createResponseGate();
+      const responseGates = [firstRetryResponse, secondRetryResponse];
       /** @type {string[]} */
       const methods = [];
+      /** @type {number[]} */
+      const injectedStatuses = [];
       await page.route(`**${surface.endpoint}`, async (route) => {
         methods.push(route.request().method());
         readCount += 1;
-        if (readCount > 1) {
-          await new Promise((resolve) => {
-            releaseResponse = () => resolve(undefined);
-          });
-        }
+        const responseGate = responseGates[readCount - 2];
+        if (responseGate !== undefined) await responseGate.hold();
         if (readCount <= 2) {
+          injectedStatuses.push(503);
           await route.fulfill({
             status: 503,
             contentType: "application/json",
@@ -239,17 +240,22 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       await retry.focus();
       await expectVisibleFocus(retry);
       await retry.press("Enter");
-      await expect.poll(() => readCount).toBe(2);
-      await expect(page.getByText(new RegExp(surface.loadingName, "u"))).toBeVisible();
-      releaseResponse();
+      await firstRetryResponse.entered;
+      await expect(
+        page.getByRole("status", { name: new RegExp(surface.loadingName, "u") }),
+      ).toBeVisible();
+      firstRetryResponse.release();
       await expect(retry).toBeVisible();
       await retry.press("Enter");
-      await expect.poll(() => readCount).toBe(3);
-      await expect(page.getByText(new RegExp(surface.loadingName, "u"))).toBeVisible();
-      releaseResponse();
+      await secondRetryResponse.entered;
+      await expect(
+        page.getByRole("status", { name: new RegExp(surface.loadingName, "u") }),
+      ).toBeVisible();
+      secondRetryResponse.release();
       await expect(surface.ready).toBeVisible({ timeout: routeReadyTimeout });
       expect(readCount).toBe(3);
       expect(methods).toEqual(["GET", "GET", "GET"]);
+      expect(injectedStatuses).toEqual([503, 503]);
       await page.unroute(`**${surface.endpoint}`);
     }
   });
@@ -273,6 +279,21 @@ async function firstMonitoredDomain(page) {
     throw new Error("The live tenant has no monitored domain for screen proof.");
   }
   return first.domain;
+}
+
+function createResponseGate() {
+  const entered = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  return {
+    entered: entered.promise,
+    hold() {
+      entered.resolve(undefined);
+      return response.promise;
+    },
+    release() {
+      response.resolve(undefined);
+    },
+  };
 }
 
 /** @param {import('@playwright/test').Page} page */

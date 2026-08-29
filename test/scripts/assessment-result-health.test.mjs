@@ -111,11 +111,14 @@ describe("assessment result health gate", () => {
     expect(analyzeAssessmentResultHealth(rows).defects).toEqual([]);
   });
 
-  it("exits non-zero when a deliberately regressed check produces no real result", async () => {
+  it("exits non-zero for a deliberate mixed fail-and-absent regression", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "assessment-result-health-"));
     const input = path.join(directory, "d1.json");
     const rows = healthyRows(3);
-    replace(rows, "spf-record", [row("spf-record", "skipped", "deliberate regression", 3)]);
+    replace(rows, "spf-record", [
+      row("spf-record", "fail", "deliberate regression", 2),
+      row("spf-record", null, null, 1),
+    ]);
     await writeFile(input, JSON.stringify([{ results: rows }]), "utf8");
 
     const result = spawnSync(
@@ -125,7 +128,9 @@ describe("assessment result health gate", () => {
     );
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("spf-record");
-    expect(result.stdout).toContain("defect=all-skipped");
+    expect(result.stdout).toContain("fail=2");
+    expect(result.stdout).toContain("absent=1");
+    expect(result.stdout).toContain("defect=all-failed");
   });
 
   it("does not turn an empty deployed window into a pass", async () => {

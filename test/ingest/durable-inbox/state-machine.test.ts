@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type DurableInboxSignal,
   emitCapacityShed,
+  finalizeExpiredDurableInboxDeletion,
   publishDurableInboxClaim,
 } from "../../../src/ingest/durable-inbox/object";
 import {
@@ -603,7 +604,43 @@ describe("pre-Queue durable inbox state machine", () => {
     expect(inbox.claimExpiredDeletion(PRE_ADMISSION_LIFECYCLE_MS)).toMatchObject({
       status: "deletion-claimed",
       r2Key,
+      archiveCommitted: true,
     });
+  });
+
+  it("hands an ambiguously accepted publication to reference-aware D1 retention", async () => {
+    const store = createInMemoryDurableInboxStore();
+    const directory = adapter(
+      { status: "resolved", authority: authority("tenant-a") },
+      { status: "resolved", authority: authority("tenant-a") },
+      { status: "resolved", authority: authority("tenant-a") },
+    );
+    const inbox = createDurableInboxStateMachine(store, limits, directory);
+    const r2Key = "raw/unknown/2026-08-28/accepted-before-crash.eml";
+    reserve(inbox, r2Key);
+    await commitAndResolve(inbox, r2Key);
+
+    for (const now of [1, 16]) {
+      await inbox.resolveNextAuthority(now);
+      const claim = inbox.claimNextPublication(now);
+      if (claim.status !== "publication-claimed") throw new Error("expected publication claim");
+      inbox.recordPublicationAttempt({ r2Key, claimId: claim.claimId, now });
+      inbox.recover(now + limits.claimLeaseMs);
+    }
+
+    const deletion = inbox.claimExpiredDeletion(PRE_ADMISSION_LIFECYCLE_MS);
+    if (deletion.status !== "deletion-claimed") throw new Error("expected deletion claim");
+    expect(deletion.archiveCommitted).toBe(true);
+    const remove = vi.fn(() => Promise.resolve());
+    await finalizeExpiredDurableInboxDeletion({
+      machine: inbox,
+      deletion,
+      archive: { delete: remove },
+      now: PRE_ADMISSION_LIFECYCLE_MS,
+    });
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(inbox.observe()).toMatchObject({ objectsReserved: 0 });
   });
 
   it("safely reclaims an expired pre-commit reservation through a deletion claim", () => {
@@ -612,7 +649,7 @@ describe("pre-Queue durable inbox state machine", () => {
     reserve(inbox, r2Key);
     expect(inbox.claimExpiredDeletion(PRE_ADMISSION_LIFECYCLE_MS - 1)).toEqual({ status: "empty" });
     const deletion = inbox.claimExpiredDeletion(PRE_ADMISSION_LIFECYCLE_MS);
-    expect(deletion).toMatchObject({ status: "deletion-claimed", r2Key });
+    expect(deletion).toMatchObject({ status: "deletion-claimed", r2Key, archiveCommitted: false });
     if (deletion.status !== "deletion-claimed") throw new Error("expected deletion claim");
     expect(inbox.commitArchive({ r2Key, now: PRE_ADMISSION_LIFECYCLE_MS })).toEqual({
       status: "blocked",

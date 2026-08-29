@@ -320,7 +320,12 @@ export function createDurableInboxStateMachine(
         const claim = makeClaim(state, "deletion", previous, now, limits.claimLeaseMs);
         record.phase = "deletion-claimed";
         record.claim = claim;
-        return { status: "deletion-claimed" as const, r2Key: record.r2Key, claimId: claim.id };
+        return {
+          status: "deletion-claimed" as const,
+          r2Key: record.r2Key,
+          claimId: claim.id,
+          archiveCommitted: record.archiveCommitted,
+        };
       });
     },
 
