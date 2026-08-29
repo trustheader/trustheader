@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.7.0](https://github.com/m7kni/dmarc-reporties/compare/v0.6.0...v0.7.0) (2026-08-28)
+
+
+### Features
+
+* harden assessment and retention operations ([cf859fd](https://github.com/m7kni/dmarc-reporties/commit/cf859fd2ab4e5a8daca2fa22845ce2b3ceadb5bc))
+
+
+### Bug Fixes
+
+* accept unquoted SPF TXT records ([88041b2](https://github.com/m7kni/dmarc-reporties/commit/88041b2447f50646daf4e5e63f812f82af6301f1))
+
+
+### Documentation
+
+* **backlog:** sync fan-out protocol — success criteria vs write authority ([825a9d9](https://github.com/m7kni/dmarc-reporties/commit/825a9d9bc78b59f5536192e192bc9f6759ae7586))
+* reconcile Wave 33 live controls ([94310c8](https://github.com/m7kni/dmarc-reporties/commit/94310c8b50fbf7c27e336f36812ef371b83d697a))
+* record Wave 33 evidence and blockers ([ee41747](https://github.com/m7kni/dmarc-reporties/commit/ee417478407d090ae6aaf72afb3cea2b936ed30f))
+
+
+### Build & CI
+
+* adopt the just task surface ([a972ef3](https://github.com/m7kni/dmarc-reporties/commit/a972ef385eb08a951ba58adc31d3730986971e19))
+
+
+### Miscellaneous
+
+* complete the just task surface migration ([d32cae9](https://github.com/m7kni/dmarc-reporties/commit/d32cae9ac6a02be3b340fb789170d802ce8dd90e))
+* reconcile Wave 33 task evidence ([e3634d9](https://github.com/m7kni/dmarc-reporties/commit/e3634d9ced2cddc245e974c14ad46059293298f8))
+* refresh identifier baseline ([57ec7aa](https://github.com/m7kni/dmarc-reporties/commit/57ec7aa27149559fd2e003b2bb3e2e296ac8934d))
+* refresh public identifier fingerprints ([8e9c66d](https://github.com/m7kni/dmarc-reporties/commit/8e9c66d3c5e252fa87a1bcdad45623247a68920c))
+* refresh public identifier fingerprints ([c867261](https://github.com/m7kni/dmarc-reporties/commit/c867261cc95215f2891842a9e4ae7ad8814dfa72))
+
 ## [0.6.0](https://github.com/m7kni/dmarc-reporties/compare/v0.5.1...v0.6.0) (2026-08-28)
 
 
