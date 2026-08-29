@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.8.0](https://github.com/m7kni/dmarc-reporties/compare/v0.7.0...v0.8.0) (2026-08-29)
+
+
+### Features
+
+* harden report ingestion and diagnostics ([02acc27](https://github.com/m7kni/dmarc-reporties/commit/02acc27fa681ed28dd7f0dc8d59f166ddc0d5999))
+
+
+### Bug Fixes
+
+* harden report authentication and inbox retention ([58931c3](https://github.com/m7kni/dmarc-reporties/commit/58931c33ae7f7ebdc4f1bb265cc0ecb0788f1cb9))
+
+
+### Miscellaneous
+
+* **backlog:** name the whole gate in definition_of_done ([b75fdcf](https://github.com/m7kni/dmarc-reporties/commit/b75fdcfad8fe61585210b0da800bd1df3957f4d9))
+* **backlog:** ratify ci as the sanctioned superset of check ([73fdcac](https://github.com/m7kni/dmarc-reporties/commit/73fdcacb9ffa41c27778ada5fb16708ca2216828))
+* **backlog:** reconcile Wave 34 browser evidence ([e7c3e43](https://github.com/m7kni/dmarc-reporties/commit/e7c3e433b2ac4a0c1b929902fcfb767c407de852))
+* **backlog:** wire the fleet migration ordering into this task ([3d3f323](https://github.com/m7kni/dmarc-reporties/commit/3d3f323596f38b8950004727fa88aa83e1edfb94))
+* reconcile Just task surface ([cd86949](https://github.com/m7kni/dmarc-reporties/commit/cd86949104351b719641e1a9777c1f4b7b14f75d))
+* refresh identifier history baseline ([a963655](https://github.com/m7kni/dmarc-reporties/commit/a9636552066d963849a8e2ef3a8b411e8597ae5a))
+* refresh identifier history baseline ([740ac6f](https://github.com/m7kni/dmarc-reporties/commit/740ac6f06458f01d4ddc9fefd32b5703918b2527))
+* refresh identifier history baseline ([943b2d6](https://github.com/m7kni/dmarc-reporties/commit/943b2d6ab409cdd9609a0ed1d70ca4cd275ce187))
+* refresh identifier history baseline ([189b714](https://github.com/m7kni/dmarc-reporties/commit/189b7146e468c2f7f562be14b544a093f0d908cb))
+
 ## [0.7.0](https://github.com/m7kni/dmarc-reporties/compare/v0.6.0...v0.7.0) (2026-08-28)
 
 
