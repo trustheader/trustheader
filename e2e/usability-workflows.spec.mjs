@@ -14,7 +14,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 // requirement that both exact rows appear.
 const SYNTHETIC_TRIAGE_QUEUE_MAX_RETRIES = 5;
 const SYNTHETIC_TRIAGE_QUEUE_RETRY_DELAY_MS = 30_000;
-const SYNTHETIC_TRIAGE_QUEUE_SETTLEMENT_ALLOWANCE_MS = 90_000;
+// Run 33268859872 proved that 90 seconds of scheduling allowance was insufficient: the processing
+// failure was visible, but the DLQ consumer had not recorded its paired row after 240 seconds.
+const SYNTHETIC_TRIAGE_QUEUE_SETTLEMENT_ALLOWANCE_MS = 270_000;
 const SYNTHETIC_TRIAGE_PAIR_OBSERVATION_MS =
   SYNTHETIC_TRIAGE_QUEUE_MAX_RETRIES * SYNTHETIC_TRIAGE_QUEUE_RETRY_DELAY_MS +
   SYNTHETIC_TRIAGE_QUEUE_SETTLEMENT_ALLOWANCE_MS;

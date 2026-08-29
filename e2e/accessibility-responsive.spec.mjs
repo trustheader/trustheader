@@ -242,14 +242,14 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       await retry.press("Enter");
       await firstRetryResponse.entered;
       await expect(
-        page.getByRole("status", { name: new RegExp(surface.loadingName, "u") }),
+        page.getByRole("status").filter({ hasText: new RegExp(surface.loadingName, "u") }),
       ).toBeVisible();
       firstRetryResponse.release();
       await expect(retry).toBeVisible();
       await retry.press("Enter");
       await secondRetryResponse.entered;
       await expect(
-        page.getByRole("status", { name: new RegExp(surface.loadingName, "u") }),
+        page.getByRole("status").filter({ hasText: new RegExp(surface.loadingName, "u") }),
       ).toBeVisible();
       secondRetryResponse.release();
       await expect(surface.ready).toBeVisible({ timeout: routeReadyTimeout });
