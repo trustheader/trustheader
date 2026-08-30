@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.2](https://github.com/m7kni/dmarc-reporties/compare/v0.11.1...v0.11.2) (2026-08-30)
+
+
+### Bug Fixes
+
+* accept zone-scoped DNS readback ([0a853dc](https://github.com/m7kni/dmarc-reporties/commit/0a853dc35bba2c6dcf8bc2eb568a942fe6534cf8))
+
+
+### Miscellaneous
+
+* refresh DNS verifier identifier history ([f0bfa92](https://github.com/m7kni/dmarc-reporties/commit/f0bfa9264de47d2b1bd45f5a0743fdc19d4b5b90))
+
 ## [0.11.1](https://github.com/m7kni/dmarc-reporties/compare/v0.11.0...v0.11.1) (2026-08-30)
 
 
