@@ -321,7 +321,7 @@ jobs:
             upload_exit=$?
             set -e
             if [[ $upload_exit -ne 0 ]]; then
-              if [[ "$upload_output" != *"[code: 10211]"* ]]; then
+              if [[ "$upload_output" != *"[code: 10211]"* && "$upload_output" != *'You cannot upload a new version of a Worker that does not yet exist.'* ]]; then
                 printf '%s\n' "$upload_output"
                 exit "$upload_exit"
               fi
@@ -356,7 +356,7 @@ jobs:
           app_exit=$?
           set -e
           if [[ $app_exit -ne 0 ]]; then
-            if [[ "$app_output" != *"[code: 10211]"* ]]; then
+            if [[ "$app_output" != *"[code: 10211]"* && "$app_output" != *'You cannot upload a new version of a Worker that does not yet exist.'* ]]; then
               printf '%s\n' "$app_output"
               exit "$app_exit"
             fi
@@ -372,7 +372,7 @@ jobs:
           mcp_exit=$?
           set -e
           if [[ $mcp_exit -ne 0 ]]; then
-            if [[ "$mcp_output" != *"[code: 10211]"* ]]; then
+            if [[ "$mcp_output" != *"[code: 10211]"* && "$mcp_output" != *'You cannot upload a new version of a Worker that does not yet exist.'* ]]; then
               printf '%s\n' "$mcp_output"
               exit "$mcp_exit"
             fi
