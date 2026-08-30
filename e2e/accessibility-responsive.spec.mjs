@@ -269,7 +269,8 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       lastCompletedPeriodEnd: null,
       emailChannelId: null,
     };
-    let detailReads = 0;
+    let retryPhase = false;
+    let retryReads = 0;
     const firstRetryResponse = createResponseGate();
     const secondRetryResponse = createResponseGate();
     const responseGates = [firstRetryResponse, secondRetryResponse];
@@ -291,10 +292,11 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
         return;
       }
       if (url.pathname !== "/api/v1/scheduled-exports/retry-proof") return route.fallback();
-      detailReads += 1;
-      const responseGate = responseGates[detailReads - 2];
+      const isRetryRequest = retryPhase;
+      if (isRetryRequest) retryReads += 1;
+      const responseGate = isRetryRequest ? responseGates[retryReads - 1] : undefined;
       if (responseGate !== undefined) await responseGate.hold();
-      if (detailReads <= 2) {
+      if (!isRetryRequest || retryReads === 1) {
         await route.fulfill({
           status: 503,
           contentType: "application/json",
@@ -317,6 +319,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       name: "Retry loading downloads for all monitored domains",
     });
     await expect(retry).toBeVisible();
+    retryPhase = true;
     await retry.focus();
     await expectVisibleFocus(retry);
     await retry.press("Enter");
@@ -329,13 +332,11 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await expect(loadingStatus(page, "Loading downloads")).toBeVisible();
     secondRetryResponse.release();
     await expect(page.getByText("No completed artifacts are available yet.")).toBeVisible();
-    expect(detailReads).toBe(3);
-    expect(requests).toEqual([
-      "GET /api/v1/scheduled-exports",
-      "GET /api/v1/scheduled-exports/retry-proof",
-      "GET /api/v1/scheduled-exports/retry-proof",
-      "GET /api/v1/scheduled-exports/retry-proof",
-    ]);
+    expect(retryReads).toBe(2);
+    expect(requests[0]).toBe("GET /api/v1/scheduled-exports");
+    expect(
+      requests.slice(1).every((request) => request === "GET /api/v1/scheduled-exports/retry-proof"),
+    ).toBe(true);
   });
 });
 

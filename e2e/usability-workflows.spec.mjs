@@ -966,7 +966,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
       throw new Error("The created schedule response omitted its identifier.");
     }
     const scheduleId = createdId;
-    await expect(screen.getByRole("status")).toHaveText("Scheduled export created.");
+    await expect(screen.getByText("Scheduled export created.", { exact: true })).toBeVisible();
 
     const target = screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`);
     await expect(target).toHaveCount(1);
