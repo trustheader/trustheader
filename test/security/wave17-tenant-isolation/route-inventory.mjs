@@ -133,6 +133,12 @@ export const routeInventory = [
     "proof-dns",
     "This admin-only proof route tears down only an independently allowlisted reporting-zone fixture through the isolated DNS RPC. It is not a tenant-resource lookup and requires a non-mutating RPC double.",
   ),
+  blocked(
+    "POST",
+    "/api/v1/proof-dns/hosted-spf-fixture-teardown",
+    "proof-dns",
+    "This fixture-only teardown derives its target from the caller tenant's durable hosted-SPF state.",
+  ),
   route("GET", "/api/v1/instance", "instance", "tenant-collection"),
   route("GET", "/api/v1/overview", "overview", "tenant-collection"),
   route("GET", "/api/v1/reports", "reports", "tenant-collection"),

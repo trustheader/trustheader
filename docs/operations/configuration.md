@@ -15,6 +15,7 @@ the key — a declared key with no reader is a fact worth knowing, not a detail 
 | `NOTIFICATION_FROM_ADDRESS` | ingest, processor, app, public                  | `alerts@<reporting-domain>` | Sender address for outbound notification email. Declared on `ingest` and `public` but only read where outbound email is actually sent (`processor`, `app`).         | <span class="status-implemented">Implemented</span> |
 | `DEFAULT_TENANT_ID`         | ingest, processor, app, public                  | `default`                   | Single-tenant scope constant. `report_auth_dns` does not declare it and instead receives the tenant ID as a static `props` value on its service binding from `app`. | <span class="status-implemented">Implemented</span> |
 | `DNS_PROOF_ALLOWLIST`       | report_auth_dns                                 | Empty                       | Exact normalized fixture names allowed for proof-only DNS RPCs during a bounded live-proof window. Empty denies every proof mutation target.                       | <span class="status-implemented">Implemented</span> |
+| `HOSTED_SPF_PROOF_PARENT_ALLOWLIST` | report_auth_dns                         | Empty                       | One exact fixture parent whose durable hosted-SPF target may be removed during a bounded lifecycle proof. Empty denies the teardown.                               | <span class="status-implemented">Implemented</span> |
 | `APPLICATION_BASE_URL`      | processor, app                                  | `<app-host>` HTTPS origin   | Canonical origin used to build links in notification email and scheduled-export downloads.                                                                          | <span class="status-implemented">Implemented</span> |
 
 ### Ingest limits
@@ -45,14 +46,13 @@ See [ingest hardening](../ingest/hostile-input.md) for the hardening rationale b
 
 | Key                    | Environments | Default      | What it gates                                                                                                                                                                                                                                                | Status                                                   |
 | ---------------------- | ------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `BLOCKLIST_ENABLED`    | processor    | `false`      | Passes `blocklistEnabled` into the assessment orchestrator (`src/coordination/handlers.ts:342`), which gates the blocklist check in `src/assessment/checks/blocklist/assessment.ts`.                         | <span class="status-disabled">Disabled by default</span> |
+| `BLOCKLIST_ENABLED`    | processor    | `false`      | Passes `blocklistEnabled` into the assessment orchestrator, which gates the blocklist check. | <span class="status-implemented">Enabled in this configured deployment; opt-in by default for self-hosters</span> |
 | `LOOKALIKE_ENABLED`    | processor    | `true`       | Gates certificate-transparency lookalike-domain observation (`src/coordination/lookalike.ts:64`). Tracked on by default in this deployment; an operator can set it to a falsy value to turn it off.          | <span class="status-implemented">Implemented</span>      |
 | `INBOUND_CAPTURE_MODE` | ingest       | Absent (off) | A root-only, tenant-bound structural-capture window in the exact form `tenant=<tenant-id>;issued=<RFC3339 UTC Z instant>;expires=<RFC3339 UTC Z instant>`. It is accepted only when it matches the resolved tenant, the current time is inside the interval, and the interval is no longer than 60 minutes. | <span class="status-disabled">Disabled by default</span> |
 
-`BLOCKLIST_ENABLED=true` alone is not sufficient. The blocklist check also reads `BLOCKLIST_DQS_KEY`,
-which is not declared anywhere in `wrangler.jsonc`, `worker-configuration.d.ts` or
-`.dev.vars.example` — it is a deployment-supplied secret an operator must add out of band before the
-check can run meaningfully.
+`BLOCKLIST_ENABLED=true` alone is not sufficient. The configured processor resolves `BLOCKLIST_DQS_KEY`
+from `BLOCKLIST_DQS_KEY_STORE` first, with a direct secret fallback for self-hosters. If neither is
+configured, the check remains absent from the registry rather than reporting misleading skipped coverage.
 
 `INBOUND_CAPTURE_MODE` is deliberately absent from tracked deployment configuration. It is not a
 feature rollout and must never be made persistent: see the [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md).
@@ -118,9 +118,8 @@ configuration error rather than falling through to a stale or absent direct valu
 | `REPORT_AUTH_ZONE_ID`          | `REPORT_AUTH_ZONE_ID_STORE`          | report_auth_dns                                 | Yes, for external DMARC authorisation publication      | Identifies the reporting zone the token above may write to.                                                                                                                                                                                            |
 | `OUT_OF_SCOPE_MAIL_FORWARD_TO` | none — plain secret only             | ingest                                          | Only when `OUT_OF_SCOPE_MAIL_DISPOSITION` is `forward` | Verified forwarding destination for mail outside `REPORTING_DOMAIN`. Declared under `secrets.required` in `wrangler.jsonc`, not Secrets Store, because it is a real mailbox address bound directly on the Worker rather than shared through the store. |
 | `OTLP_EXPORT_AUTHORIZATION`    | none — plain Worker secret only      | ingest, processor, report_auth_dns, app, public, mcp | No — direct OTLP stays off without it                  | Complete collector `Authorization` header value. Pair it with `OTLP_EXPORT_ENDPOINT`; never put it in tracked config or diagnostics.                                                                                                                   |
+| `BLOCKLIST_DQS_KEY`            | `BLOCKLIST_DQS_KEY_STORE`            | processor                                         | Only when blocklist checking is enabled               | Provider DNS-query key, resolved from Secrets Store first; self-hosters may use a direct secret when no store binding exists.                                                                                                                        |
 
-`BLOCKLIST_DQS_KEY` is a further deployment secret the blocklist check reads but which is not
-declared in `wrangler.jsonc` at all — see the feature-flag section above.
 
 ## Values deliberately not in the repository
 

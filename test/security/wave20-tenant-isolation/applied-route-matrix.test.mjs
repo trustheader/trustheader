@@ -49,6 +49,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       readBack: vi.fn(() => Promise.resolve({ status: "verified", values: [] })),
       proofScratchWrite: vi.fn(() => Promise.resolve({ status: "verified" })),
       proofTeardown: vi.fn(() => Promise.resolve({ status: "verified" })),
+      proofHostedSpfFixtureTeardown: vi.fn(() => Promise.resolve({ status: "verified" })),
     };
     const identifiers = seedTwoTenants(sqlite);
     await archive.put("foreign-object", "foreign archive object");
@@ -95,7 +96,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
       expect(foreignProbes).toHaveLength(99);
-      expect(createProbes).toHaveLength(8);
+      expect(createProbes).toHaveLength(9);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
       );
@@ -162,7 +163,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
         alert_rule: 9,
-        audit_event: 8,
+        audit_event: 9,
         dkim_key_observation: 6,
         domain_dns_snapshot: 1,
         domain_dns_snapshot_record: 18,
@@ -179,6 +180,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       expect(reportAuthDns.applyExactValue).not.toHaveBeenCalled();
       expect(reportAuthDns.proofScratchWrite).toHaveBeenCalledOnce();
       expect(reportAuthDns.proofTeardown).toHaveBeenCalledOnce();
+      expect(reportAuthDns.proofHostedSpfFixtureTeardown).toHaveBeenCalledOnce();
       expect(createdScheduleIds).toHaveLength(1);
 
       teardownSyntheticState(sqlite, archive, referenceData, queue, coordinators);
@@ -653,6 +655,12 @@ function createOnlyProbes() {
         "POST",
         "/api/v1/proof-dns/teardown",
         { name: "fixture.reports.example.invalid", type: "TXT" },
+        200,
+      ),
+      jsonProbe(
+        "POST",
+        "/api/v1/proof-dns/hosted-spf-fixture-teardown",
+        { policyDomain: "fixture.reports.example.invalid" },
         200,
       ),
     ],

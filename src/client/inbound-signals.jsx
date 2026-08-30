@@ -2,10 +2,22 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
-import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Panel,
+  StatusPill,
+} from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
 export const inboundSignalsPath = "/api/v1/inbound/signals";
+
+export function retryInboundSignals(setState, setRetryToken) {
+  setState({ status: "loading" });
+  setRetryToken((current) => current + 1);
+}
 
 const labels = {
   "self-spoof": "Self-spoof observed",
@@ -18,6 +30,7 @@ const labels = {
 
 export default function InboundSignalsPage({ request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let cancelled = false;
     void request(inboundSignalsPath, { headers: { accept: "application/json" } })
@@ -38,7 +51,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
     return () => {
       cancelled = true;
     };
-  }, [request]);
+  }, [request, retryToken]);
   return (
     <section data-screen="inbound-signals" aria-labelledby="inbound-signals-heading">
       <p className="eyebrow">Inbound analysis</p>
@@ -47,12 +60,10 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
         Signals are derived from retained header metadata. A signal is not proof of sender intent.
       </p>
       <InboundCoverageDisclosure />
-      {state.status === "loading" ? (
-        <LoadingState label="Loading inbound signals" count={3} />
-      ) : null}
-      {state.status === "error" ? (
-        <ErrorState title="Inbound signals are unavailable">{state.detail}</ErrorState>
-      ) : null}
+      <InboundSignalsState
+        state={state}
+        onRetry={() => retryInboundSignals(setState, setRetryToken)}
+      />
       {state.status === "ready" ? <InboundVerdictQualityBanner quality={state.quality} /> : null}
       {state.status === "ready" && state.signals.length === 0 ? (
         <EmptyState title="No inbound signals">
@@ -64,6 +75,27 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
       ) : null}
     </section>
   );
+}
+
+export function InboundSignalsState({ state, onRetry }) {
+  if (state.status === "loading") {
+    return <LoadingState label="Loading inbound signals" count={3} />;
+  }
+  if (state.status === "error") {
+    return (
+      <ErrorState
+        title="Inbound signals are unavailable"
+        action={
+          <Button aria-label="Retry loading inbound signals" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      >
+        {state.detail}
+      </ErrorState>
+    );
+  }
+  return null;
 }
 
 export function SignalList({ signals }) {

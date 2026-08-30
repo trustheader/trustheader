@@ -30,6 +30,7 @@ interface ReportAuthorizationDnsEnvironment extends OtlpExportEnvironment {
   REPORT_AUTH_DNS_TOKEN_STORE?: SecretStoreBinding;
   REPORT_AUTH_ZONE_ID_STORE?: SecretStoreBinding;
   DNS_PROOF_ALLOWLIST?: string;
+  HOSTED_SPF_PROOF_PARENT_ALLOWLIST?: string;
   DNS_RESOLVER_PRIMARY?: string;
   DNS_RESOLVER_SECONDARY?: string;
   ALLOW_INSECURE_LOCAL_RESOLVER?: string;
@@ -62,6 +63,9 @@ export interface ProofScratchWriteInput {
 export interface ProofTeardownInput {
   readonly name: string;
   readonly type: string;
+}
+export interface ProofHostedSpfFixtureTeardownInput {
+  readonly policyDomain: string;
 }
 
 /**
@@ -190,6 +194,25 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
       () => proofTeardown(this.env, this.ctx.props, input),
     );
   }
+
+  /**
+   * Fixture-only hosted-SPF cleanup. The policy domain is an exact configured
+   * fixture parent; the target is loaded from durable tenant state and is never
+   * accepted from the caller.
+   */
+  async proofHostedSpfFixtureTeardown(input: unknown): Promise<ExactValueDnsResult> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "rpc",
+        correlationId: operation.correlationId,
+        environment: this.env,
+        context: this.ctx,
+      },
+      () => proofHostedSpfFixtureTeardown(this.env, this.ctx.props, input),
+    );
+  }
 }
 
 export interface ExactValueDnsRuntime {
@@ -228,6 +251,152 @@ export async function proofTeardown(
 ): Promise<ExactValueDnsResult> {
   if (!isProofTeardownInput(input)) return denyProofTarget(env, props);
   return applyProofOperation(env, props, input.name, input.type, [], runtime);
+}
+
+/**
+ * Removes only the target already bound to an exact configured fixture parent.
+ * The parent must have been restored to the durable portable value first, so a
+ * caller cannot use this proof path to withdraw a still-referenced target.
+ */
+export async function proofHostedSpfFixtureTeardown(
+  env: ReportAuthorizationDnsEnvironment,
+  props: ReportAuthorizationDnsProps,
+  input: unknown,
+  runtime: ExactValueDnsRuntime = {},
+): Promise<ExactValueDnsResult> {
+  if (!isProofHostedSpfFixtureTeardownInput(input)) return denyProofTarget(env, props);
+  const tenantId = props.tenantId?.trim() ?? "";
+  const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
+  const policyDomain = normalizeDnsName(input.policyDomain);
+  if (
+    env.DB === undefined ||
+    tenantId === "" ||
+    reportingDomain === null ||
+    policyDomain === null ||
+    !insideZone(policyDomain, reportingDomain) ||
+    !exactFixtureParentAllowed(env.HOSTED_SPF_PROOF_PARENT_ALLOWLIST, policyDomain)
+  ) {
+    return denyProofTarget(env, props);
+  }
+  if (validatedResolverEndpoints(env) === null) return { status: "unavailable" };
+
+  try {
+    const target = await durableHostedSpfFixtureTarget(
+      env.DB,
+      tenantId,
+      policyDomain,
+      reportingDomain,
+    );
+    if (target === null) return { status: "unavailable" };
+    const [tokenValue, zoneValue] = await Promise.all([
+      resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
+        secretName: "REPORT_AUTH_DNS_TOKEN",
+        validate: nonBlankStoreValue,
+      }),
+      resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID, {
+        secretName: "REPORT_AUTH_ZONE_ID",
+        validate: nonBlankStoreValue,
+      }),
+    ]);
+    const token = tokenValue?.trim() ?? "";
+    const zoneId = zoneValue?.trim() ?? "";
+    if (token === "" || zoneId === "") return { status: "unavailable" };
+    const publisher =
+      runtime.createPublisher?.(token, zoneId) ??
+      createExactValueDnsPublisher({ apiToken: token, zoneId });
+    const parentValues = canonicalValues(await publisher.read(policyDomain, "TXT"));
+    if (!sameValues(parentValues, [target.portableRecord])) return { status: "stale-current" };
+
+    return applyExactValueInternal(
+      env,
+      props,
+      {
+        operationId: proofOperationId(),
+        tenantId,
+        name: target.targetName,
+        type: "TXT",
+        expectedCurrent: [target.activeValue],
+        proposed: [],
+      },
+      runtime,
+      true,
+    );
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+function isProofHostedSpfFixtureTeardownInput(
+  value: unknown,
+): value is ProofHostedSpfFixtureTeardownInput {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value.policyDomain === "string" &&
+    value.policyDomain.trim().length > 0 &&
+    value.policyDomain.length <= 253
+  );
+}
+
+function exactFixtureParentAllowed(rawValue: string | undefined, policyDomain: string): boolean {
+  if (typeof rawValue !== "string" || rawValue.includes(",")) return false;
+  return normalizeDnsName(rawValue) === policyDomain;
+}
+
+async function durableHostedSpfFixtureTarget(
+  database: D1Database,
+  tenantId: string,
+  policyDomain: string,
+  reportingDomain: string,
+): Promise<{
+  readonly targetName: string;
+  readonly activeValue: string;
+  readonly portableRecord: string;
+} | null> {
+  const rows = (await database
+    .prepare(
+      `SELECT target.target_id, revision.txt_value, bundle.portable_record
+         FROM hosted_spf_target AS target
+         INNER JOIN hosted_spf_revision AS revision
+           ON revision.tenant_id = target.tenant_id
+          AND revision.target_id = target.target_id
+          AND revision.revision_id = target.active_revision_id
+         INNER JOIN hosted_spf_portability_bundle AS bundle
+           ON bundle.tenant_id = target.tenant_id
+          AND bundle.target_id = target.target_id
+        WHERE target.tenant_id = ?
+          AND target.policy_domain = ?
+          AND target.status = 'active'
+          AND target.active_revision_id IS NOT NULL
+          AND bundle.cleaned_at IS NULL
+        LIMIT 2`,
+    )
+    .bind(tenantId, policyDomain)
+    .all()) as { readonly results: readonly unknown[] };
+  if (rows.results.length !== 1) return null;
+  const row = rows.results[0];
+  if (typeof row !== "object" || row === null || Array.isArray(row)) return null;
+  const values = row as Record<string, unknown>;
+  const targetName = values.target_id;
+  const activeValue = values.txt_value;
+  const portableRecord = values.portable_record;
+  if (
+    typeof targetName !== "string" ||
+    !isHostedSpfTarget(targetName, reportingDomain) ||
+    typeof activeValue !== "string" ||
+    activeValue === "" ||
+    typeof portableRecord !== "string" ||
+    portableRecord === "" ||
+    activeValue !== portableRecord
+  ) {
+    return null;
+  }
+  return { targetName, activeValue, portableRecord };
+}
+
+function isHostedSpfTarget(name: string, reportingDomain: string): boolean {
+  const suffix = reportingDomain.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`^h-[0-9a-f]{24}\\._spf\\.${suffix}$`, "u").test(name);
 }
 
 async function applyProofOperation(

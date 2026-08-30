@@ -4,6 +4,7 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const scratchPath = "/api/v1/proof-dns/scratch";
 const teardownPath = "/api/v1/proof-dns/teardown";
+const hostedSpfFixtureTeardownPath = "/api/v1/proof-dns/hosted-spf-fixture-teardown";
 const MAXIMUM_BODY_BYTES = 4_608;
 
 type ProofDnsResult = {
@@ -23,11 +24,13 @@ export interface ProofDnsApi {
     readonly value: string;
   }): Promise<ProofDnsResult>;
   proofTeardown(input: { readonly name: string; readonly type: "TXT" }): Promise<ProofDnsResult>;
+  proofHostedSpfFixtureTeardown(input: { readonly policyDomain: string }): Promise<ProofDnsResult>;
 }
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "POST", path: "/api/v1/proof-dns/scratch" },
   { method: "POST", path: "/api/v1/proof-dns/teardown" },
+  { method: "POST", path: "/api/v1/proof-dns/hosted-spf-fixture-teardown" },
 ];
 
 export async function handle(
@@ -35,7 +38,13 @@ export async function handle(
   context: ApiHandlerDependencies,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (url.pathname !== scratchPath && url.pathname !== teardownPath) return null;
+  if (
+    url.pathname !== scratchPath &&
+    url.pathname !== teardownPath &&
+    url.pathname !== hostedSpfFixtureTeardownPath
+  ) {
+    return null;
+  }
   try {
     await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
   } catch (error) {
@@ -49,11 +58,19 @@ export async function handle(
   if (proofDns === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
+  if (
+    url.pathname === hostedSpfFixtureTeardownPath &&
+    typeof (proofDns as Partial<ProofDnsApi>).proofHostedSpfFixtureTeardown !== "function"
+  ) {
+    return apiError(500, "configuration-error", "Internal configuration error");
+  }
   try {
     const result =
       url.pathname === scratchPath
         ? await proofDns.proofScratchWrite(input as ScratchInput)
-        : await proofDns.proofTeardown(input);
+        : url.pathname === teardownPath
+          ? await proofDns.proofTeardown(input as TeardownInput)
+          : await proofDns.proofHostedSpfFixtureTeardown(input as HostedSpfFixtureTeardownInput);
     if (result.status === "denied") return apiError(403, "access-denied", "Access denied");
     if (result.status === "conflict" || result.status === "stale-current") {
       return apiSuccess({ result }, 409);
@@ -76,10 +93,22 @@ interface ScratchInput extends TeardownInput {
   readonly value: string;
 }
 
+interface HostedSpfFixtureTeardownInput {
+  readonly policyDomain: string;
+}
+
 function proofInput(
   pathname: string,
   body: Record<string, unknown>,
-): ScratchInput | TeardownInput | null {
+): ScratchInput | TeardownInput | HostedSpfFixtureTeardownInput | null {
+  if (pathname === hostedSpfFixtureTeardownPath) {
+    return Object.keys(body).length === 1 &&
+      typeof body.policyDomain === "string" &&
+      body.policyDomain.trim().length > 0 &&
+      body.policyDomain.length <= 253
+      ? { policyDomain: body.policyDomain }
+      : null;
+  }
   const expectedKeys = pathname === scratchPath ? ["name", "type", "value"] : ["name", "type"];
   const keys = Object.keys(body);
   if (keys.length !== expectedKeys.length || keys.some((key) => !expectedKeys.includes(key))) {

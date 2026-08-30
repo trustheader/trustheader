@@ -44,6 +44,12 @@ export const PROGRAMMATIC_ONLY_ROUTES = [
   },
   {
     method: "POST",
+    path: "/api/v1/proof-dns/hosted-spf-fixture-teardown",
+    reason:
+      "Fail-closed admin proof-window cleanup whose target is derived from durable hosted-SPF state.",
+  },
+  {
+    method: "POST",
     path: "/api/v1/alerts/template-trigger",
     reason:
       "Authenticated test harness for exercising alert-template delivery without a dashboard control.",

@@ -1090,6 +1090,33 @@
         }
       }
     },
+    "/api/v1/proof-dns/hosted-spf-fixture-teardown": {
+      "post": {
+        "operationId": "teardownHostedSpfProofFixture",
+        "description": "Admin-only hosted-SPF fixture teardown. The target is derived from the caller tenant's durable hosted-SPF state, and the isolated DNS Worker independently enforces the reporting zone and parent allowlist.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["policyDomain"],
+                "properties": {
+                  "policyDomain": { "$ref": "#/components/schemas/Domain" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The durable hosted-SPF fixture target is absent and independently read back."
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/rollout": {
       "get": {
         "operationId": "getRolloutAssessments",

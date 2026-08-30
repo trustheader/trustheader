@@ -211,6 +211,15 @@ interface ExactValueDnsRpc {
       | "stale-current"
       | "unavailable";
   }>;
+  proofHostedSpfFixtureTeardown(input: { readonly policyDomain: string }): Promise<{
+    readonly status:
+      | "verified"
+      | "already-verified"
+      | "denied"
+      | "conflict"
+      | "stale-current"
+      | "unavailable";
+  }>;
 }
 
 function managedRecordPublishers(

@@ -8,8 +8,9 @@ const CONFIRMATION = "RUN_HOSTED_SPF_FIXTURE_LIFECYCLE";
 
 /**
  * Reads a deliberately narrow live-proof configuration. The runner never discovers a DNS name,
- * accepts a caller-selected production name, or emits its Access JWT. Both fixture names must
- * be supplied in independently configured exact allowlists before an HTTP request is possible.
+ * accepts a caller-selected production name, or emits its Access JWT. The fixture parent is
+ * exact-configured; its server-random hosted target is read from the authenticated control-plane
+ * projection and is never a proof-authority input.
  *
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} environment
  */
@@ -22,21 +23,10 @@ export function readHostedSpfProofConfiguration(environment) {
     );
   }
   const policyDomain = requiredDomain(environment, "HOSTED_SPF_PROOF_POLICY_DOMAIN");
+  const reportingDomain = requiredDomain(environment, "HOSTED_SPF_PROOF_REPORTING_DOMAIN");
   const parentAllowlist = requiredNameList(environment, "HOSTED_SPF_PROOF_PARENT_ALLOWLIST");
   if (!isFixtureParent(policyDomain) || !parentAllowlist.includes(policyDomain)) {
     throw new Error("Hosted SPF proof policy domain must be an allowlisted fixture parent.");
-  }
-  const targetAllowlist = requiredNameList(
-    environment,
-    "HOSTED_SPF_PROOF_TARGET_ALLOWLIST",
-    optionalTargetName,
-  );
-  const targetName = optionalTargetName(environment.HOSTED_SPF_PROOF_TARGET_NAME);
-  if (
-    targetName !== null &&
-    (!HOSTED_TARGET_PATTERN.test(targetName) || !targetAllowlist.includes(targetName))
-  ) {
-    throw new Error("Hosted SPF proof target must be an allowlisted fixture target.");
   }
   const parentSpfBefore = required(environment, "HOSTED_SPF_PROOF_PARENT_SPF");
   if (parentSpfBefore !== "v=spf1 -all") {
@@ -60,23 +50,12 @@ export function readHostedSpfProofConfiguration(environment) {
   if (initialOperationId === updateOperationId) {
     throw new Error("Hosted SPF proof operation ids must be distinct.");
   }
-  const adoptedParent = optional(environment, "HOSTED_SPF_PROOF_ADOPTED_PARENT_SPF");
-  if (
-    adoptedParent !== null &&
-    (targetName === null || adoptedParent !== `v=spf1 include:${targetName} -all`)
-  ) {
-    throw new Error(
-      "Hosted SPF adopted fixture parent must contain exactly the allowlisted hosted target.",
-    );
-  }
   return Object.freeze({
     baseUrl,
     accessJwt: required(environment, "HOSTED_SPF_PROOF_ACCESS_JWT"),
     policyDomain,
-    targetAllowlist,
-    targetName,
+    reportingDomain,
     parentSpfBefore,
-    adoptedParent,
     initialCidrs,
     updateCidrs,
     initialOperationId,
@@ -98,7 +77,7 @@ export async function runPublicationProof(config, runtime = {}) {
     runtime,
   );
   const initialView = activeView(initial, config.initialOperationId);
-  const targetName = allowedTarget(config, initialView.targetName);
+  const targetName = derivedTarget(config, initialView.targetName);
   const adoptedParent = requiredString(
     initialView.parentSpfAfter,
     "Hosted SPF publication did not return a parent adoption proposal.",
@@ -106,6 +85,15 @@ export async function runPublicationProof(config, runtime = {}) {
   if (adoptedParent !== `v=spf1 include:${targetName} -all`) {
     throw new Error("Hosted SPF publication returned an unsafe fixture parent proposal.");
   }
+  await writeFixtureParent(config, adoptedParent, runtime);
+  const parentReadBack = await assertDualResolverExactTxt(
+    {
+      targetName: config.policyDomain,
+      expectedValue: adoptedParent,
+      resolverUrls: config.resolverUrls,
+    },
+    runtime,
+  );
 
   const replay = await publish(
     config,
@@ -127,24 +115,30 @@ export async function runPublicationProof(config, runtime = {}) {
   if (!sameActiveView(initialView, replayProjection)) {
     throw new Error("Hosted SPF projection read-back changed after an identical replay.");
   }
-
   const divergent = await publishRaw(
     config,
     {
       operationId: config.initialOperationId,
       sourceCidrs: config.updateCidrs,
-      parentSpfRecords: [config.parentSpfBefore],
-      graphNodes: [{ domain: config.policyDomain, records: [config.parentSpfBefore] }],
+      parentSpfRecords: [adoptedParent],
+      graphNodes: [
+        { domain: config.policyDomain, records: [adoptedParent] },
+        { domain: targetName, records: [initialView.txtValue] },
+      ],
     },
     runtime,
   );
   if (divergent.response.status !== 409 || divergent.body?.status !== "error") {
     throw new Error("Divergent hosted SPF replay was not refused with a conflict.");
   }
-  const retained = activeView(await loadView(config, runtime), config.initialOperationId);
-  if (!sameActiveView(initialView, retained)) {
+  const divergentProjection = activeView(
+    await loadView(config, runtime),
+    config.initialOperationId,
+  );
+  if (!sameActiveView(initialView, divergentProjection)) {
     throw new Error("Divergent hosted SPF replay changed the active projection.");
   }
+
   return Object.freeze({
     targetName,
     adoptedParent,
@@ -153,15 +147,19 @@ export async function runPublicationProof(config, runtime = {}) {
     activation: transcriptView(initialView),
     identicalReplay: transcriptView(replayView),
     projectionReadBack: transcriptView(replayProjection),
+    divergentConflict: { status: divergent.response.status },
+    divergentProjection: transcriptView(divergentProjection),
+    parentReadBack,
   });
 }
 
 /** @param {ReturnType<typeof readHostedSpfProofConfiguration>} config */
 export async function runUpdateAndStageExitProof(config, runtime = {}) {
-  const targetName = requiredTarget(config);
+  const initial = activeView(await loadView(config, runtime), config.initialOperationId);
+  const targetName = derivedTarget(config, initial.targetName);
   const adoptedParent = requiredString(
-    config.adoptedParent,
-    "Hosted SPF update requires the audited adopted fixture parent.",
+    initial.parentSpfAfter,
+    "Hosted SPF update requires adoption.",
   );
   const parentReadBack = await assertDualResolverExactTxt(
     {
@@ -180,7 +178,7 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
         parentSpfRecords: [adoptedParent],
         graphNodes: [
           { domain: config.policyDomain, records: [adoptedParent] },
-          { domain: targetName, records: ["proof-placeholder"] },
+          { domain: targetName, records: [initial.txtValue] },
         ],
       },
       runtime,
@@ -193,6 +191,29 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
   const retained = activeView(await loadView(config, runtime), config.updateOperationId);
   if (!sameActiveView(update, retained)) {
     throw new Error("Approved-source update did not retain its active verified projection.");
+  }
+  const replay = activeView(
+    await publish(
+      config,
+      {
+        operationId: config.updateOperationId,
+        sourceCidrs: config.updateCidrs,
+        parentSpfRecords: [adoptedParent],
+        graphNodes: [
+          { domain: config.policyDomain, records: [adoptedParent] },
+          { domain: targetName, records: [update.txtValue] },
+        ],
+      },
+      runtime,
+    ),
+    config.updateOperationId,
+  );
+  if (!sameActiveView(update, replay)) {
+    throw new Error("Identical approved-source update replay changed the active projection.");
+  }
+  const replayProjection = activeView(await loadView(config, runtime), config.updateOperationId);
+  if (!sameActiveView(update, replayProjection)) {
+    throw new Error("Hosted SPF projection changed after identical approved-source update replay.");
   }
   const exit = await requestApi(
     config,
@@ -215,6 +236,15 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
   if (portableRecord !== update.txtValue) {
     throw new Error("Hosted SPF exit portable record does not equal the active record.");
   }
+  await writeFixtureParent(config, portableRecord, runtime);
+  const portableParentReadBack = await assertDualResolverExactTxt(
+    {
+      targetName: config.policyDomain,
+      expectedValue: portableRecord,
+      resolverUrls: config.resolverUrls,
+    },
+    runtime,
+  );
   return Object.freeze({
     targetName,
     activeRevisionId: config.updateOperationId,
@@ -222,17 +252,21 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
     rollbackParent: portableRecord,
     cleanupAfter,
     parentReadBack,
+    identicalReplay: transcriptView(replay),
+    replayProjection: transcriptView(replayProjection),
+    portableParentReadBack,
   });
 }
 
 /** @param {ReturnType<typeof readHostedSpfProofConfiguration>} config */
 export async function runFixtureTeardownProof(config, runtime = {}) {
-  const targetName = requiredTarget(config);
+  const before = activeView(await loadView(config, runtime), config.updateOperationId);
+  const targetName = derivedTarget(config, before.targetName);
   const result = await requestApi(
     config,
-    "/api/v1/proof-dns/teardown",
+    "/api/v1/proof-dns/hosted-spf-fixture-teardown",
     "POST",
-    { name: targetName, type: "TXT" },
+    { policyDomain: config.policyDomain },
     runtime,
   );
   const teardownStatus = result.body?.data?.result?.status;
@@ -260,6 +294,20 @@ export async function assertDualResolverAbsence(input, runtime = {}) {
     }
   }
   return Object.freeze({ targetName: input.targetName, resolverCount: input.resolverUrls.length });
+}
+
+async function writeFixtureParent(config, value, runtime) {
+  const result = await requestApi(
+    config,
+    "/api/v1/proof-dns/scratch",
+    "POST",
+    { name: config.policyDomain, type: "TXT", value },
+    runtime,
+  );
+  const status = result.body?.data?.result?.status;
+  if (result.response.status !== 200 || !["verified", "already-verified"].includes(status)) {
+    throw new Error("Hosted SPF fixture parent write did not verify.");
+  }
 }
 
 export async function assertDualResolverExactTxt(input, runtime = {}) {
@@ -363,25 +411,16 @@ function sameActiveView(left, right) {
   );
 }
 
-function allowedTarget(config, targetName) {
+function derivedTarget(config, targetName) {
   const normalized = optionalTargetName(targetName);
   if (
     normalized === null ||
     !HOSTED_TARGET_PATTERN.test(normalized) ||
-    !config.targetAllowlist.includes(normalized)
+    !normalized.endsWith(`._spf.${config.reportingDomain}`)
   ) {
-    throw new Error("Hosted SPF response target is not an allowlisted fixture target.");
-  }
-  if (config.targetName !== null && config.targetName !== normalized) {
-    throw new Error("Hosted SPF response target differs from the configured fixture target.");
+    throw new Error("Hosted SPF response target is not the configured reporting-domain target.");
   }
   return normalized;
-}
-
-function requiredTarget(config) {
-  if (config.targetName === null)
-    throw new Error("Hosted SPF teardown requires HOSTED_SPF_PROOF_TARGET_NAME.");
-  return allowedTarget(config, config.targetName);
 }
 
 function hasTxtAnswer(answers) {
@@ -400,11 +439,6 @@ function required(environment, name) {
   const value = environment[name]?.trim();
   if (value === undefined || value === "") throw new Error(`${name} is required.`);
   return value;
-}
-
-function optional(environment, name) {
-  const value = environment[name]?.trim();
-  return value === undefined || value === "" ? null : value;
 }
 
 function requiredDomain(environment, name) {
@@ -544,7 +578,8 @@ async function main() {
 }
 
 async function runAbsenceWithRetries(config) {
-  const targetName = requiredTarget(config);
+  const view = activeView(await loadView(config), config.updateOperationId);
+  const targetName = derivedTarget(config, view.targetName);
   let lastError;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {

@@ -8,7 +8,11 @@ describe("proof DNS API", () => {
     const proofScratchWrite = vi.fn(() => Promise.resolve({ status: "verified" as const }));
     const response = await handle(
       request("scratch", { name: "fixture.reports.example.invalid", type: "TXT", value: "proof" }),
-      dependencies({ proofScratchWrite, proofTeardown: vi.fn() }),
+      dependencies({
+        proofScratchWrite,
+        proofTeardown: vi.fn(),
+        proofHostedSpfFixtureTeardown: vi.fn(),
+      }),
     );
 
     expect(response?.status).toBe(200);
@@ -24,7 +28,11 @@ describe("proof DNS API", () => {
 
   it("rejects malformed input before RPC access", async () => {
     const proofScratchWrite = vi.fn();
-    const context = dependencies({ proofScratchWrite, proofTeardown: vi.fn() });
+    const context = dependencies({
+      proofScratchWrite,
+      proofTeardown: vi.fn(),
+      proofHostedSpfFixtureTeardown: vi.fn(),
+    });
     const extra = await handle(
       request("scratch", {
         name: "fixture.reports.example.invalid",
@@ -55,7 +63,11 @@ describe("proof DNS API", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: "fixture.reports.example.invalid", type: "TXT" }),
       }),
-      dependencies({ proofScratchWrite: vi.fn(), proofTeardown: vi.fn() }),
+      dependencies({
+        proofScratchWrite: vi.fn(),
+        proofTeardown: vi.fn(),
+        proofHostedSpfFixtureTeardown: vi.fn(),
+      }),
     );
     const unavailable = await handle(
       request("teardown", { name: "fixture.reports.example.invalid", type: "TXT" }),
@@ -64,6 +76,38 @@ describe("proof DNS API", () => {
 
     expect(unauthenticated?.status).toBe(401);
     expect(unavailable?.status).toBe(500);
+  });
+
+  it("forwards only a fixture policy domain for durable-target-derived teardown", async () => {
+    const proofHostedSpfFixtureTeardown = vi.fn(() =>
+      Promise.resolve({ status: "verified" as const }),
+    );
+    const response = await handle(
+      request("hosted-spf-fixture-teardown", { policyDomain: "fixture.reports.example.invalid" }),
+      dependencies({
+        proofScratchWrite: vi.fn(),
+        proofTeardown: vi.fn(),
+        proofHostedSpfFixtureTeardown,
+      }),
+    );
+
+    expect(response?.status).toBe(200);
+    expect(proofHostedSpfFixtureTeardown).toHaveBeenCalledWith({
+      policyDomain: "fixture.reports.example.invalid",
+    });
+  });
+
+  it("fails closed when a deployed legacy proof binding lacks the new RPC method", async () => {
+    const legacyBinding = {
+      proofScratchWrite: vi.fn(),
+      proofTeardown: vi.fn(),
+    } as unknown as ProofDnsApi;
+    const response = await handle(
+      request("hosted-spf-fixture-teardown", { policyDomain: "fixture.reports.example.invalid" }),
+      dependencies(legacyBinding),
+    );
+
+    expect(response?.status).toBe(500);
   });
 });
 
@@ -82,7 +126,10 @@ function dependencies(proofDns: ProofDnsApi | undefined): ApiHandlerDependencies
   } as ApiHandlerDependencies;
 }
 
-function request(action: "scratch" | "teardown", body: unknown): Request {
+function request(
+  action: "scratch" | "teardown" | "hosted-spf-fixture-teardown",
+  body: unknown,
+): Request {
   return new Request(url(action), {
     method: "POST",
     headers: {
@@ -93,6 +140,6 @@ function request(action: "scratch" | "teardown", body: unknown): Request {
   });
 }
 
-function url(action: "scratch" | "teardown"): string {
+function url(action: "scratch" | "teardown" | "hosted-spf-fixture-teardown"): string {
   return `https://dashboard.example.invalid/api/v1/proof-dns/${action}`;
 }

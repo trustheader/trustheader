@@ -15,19 +15,26 @@ describe("API authorization-denial audit", () => {
     ["viewer", "teardown"],
     ["operator", "scratch"],
     ["operator", "teardown"],
+    ["operator", "hosted-spf-fixture-teardown"],
   ] as const)("audits a denied %s proof DNS %s request without dispatch", async (role, action) => {
     const proofScratchWrite = vi.fn();
     const proofTeardown = vi.fn();
+    const proofHostedSpfFixtureTeardown = vi.fn();
     const auditAppend = vi.fn(() => Promise.resolve());
 
     const response = await routeApiV1Request(
       request(action),
-      dependencies(role, auditAppend, { proofScratchWrite, proofTeardown }),
+      dependencies(role, auditAppend, {
+        proofScratchWrite,
+        proofTeardown,
+        proofHostedSpfFixtureTeardown,
+      }),
     );
 
     expect(response.status).toBe(403);
     expect(proofScratchWrite).not.toHaveBeenCalled();
     expect(proofTeardown).not.toHaveBeenCalled();
+    expect(proofHostedSpfFixtureTeardown).not.toHaveBeenCalled();
     expect(auditAppend).toHaveBeenCalledOnce();
     expect(auditAppend).toHaveBeenCalledWith(
       "tenant-a",
@@ -45,17 +52,23 @@ describe("API authorization-denial audit", () => {
   it("stays denied and does not dispatch when denial audit persistence fails", async () => {
     const proofScratchWrite = vi.fn();
     const proofTeardown = vi.fn();
+    const proofHostedSpfFixtureTeardown = vi.fn();
     const auditAppend = vi.fn(() => Promise.reject(new Error("unavailable")));
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const response = await routeApiV1Request(
       request("scratch"),
-      dependencies("viewer", auditAppend, { proofScratchWrite, proofTeardown }),
+      dependencies("viewer", auditAppend, {
+        proofScratchWrite,
+        proofTeardown,
+        proofHostedSpfFixtureTeardown,
+      }),
     );
 
     expect(response.status).toBe(403);
     expect(proofScratchWrite).not.toHaveBeenCalled();
     expect(proofTeardown).not.toHaveBeenCalled();
+    expect(proofHostedSpfFixtureTeardown).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith(
       JSON.stringify({
         event: "audit-record-failed",
@@ -77,6 +90,7 @@ describe("API authorization-denial audit", () => {
       dependencies("viewer", auditAppend, {
         proofScratchWrite: vi.fn(),
         proofTeardown: vi.fn(),
+        proofHostedSpfFixtureTeardown: vi.fn(),
       }),
     );
 
@@ -97,6 +111,7 @@ describe("API authorization-denial audit", () => {
       dependencies("viewer", auditAppend, {
         proofScratchWrite: vi.fn(),
         proofTeardown: vi.fn(),
+        proofHostedSpfFixtureTeardown: vi.fn(),
       }),
     );
 
@@ -112,7 +127,7 @@ describe("API authorization-denial audit", () => {
   });
 });
 
-function request(action: "scratch" | "teardown"): Request {
+function request(action: "scratch" | "teardown" | "hosted-spf-fixture-teardown"): Request {
   return new Request(`https://dashboard.example.invalid/api/v1/proof-dns/${action}`, {
     method: "POST",
     headers: {
@@ -122,7 +137,9 @@ function request(action: "scratch" | "teardown"): Request {
     body: JSON.stringify(
       action === "scratch"
         ? { name: "fixture.example.invalid", type: "TXT", value: "proof" }
-        : { name: "fixture.example.invalid", type: "TXT" },
+        : action === "teardown"
+          ? { name: "fixture.example.invalid", type: "TXT" }
+          : { policyDomain: "fixture.example.invalid" },
     ),
   });
 }
@@ -133,6 +150,7 @@ function dependencies(
   proofDns: {
     proofScratchWrite: ReturnType<typeof vi.fn>;
     proofTeardown: ReturnType<typeof vi.fn>;
+    proofHostedSpfFixtureTeardown: ReturnType<typeof vi.fn>;
   },
 ): ApiHandlerDependencies {
   const identityKey = `${role}@example.invalid`;

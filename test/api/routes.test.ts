@@ -117,6 +117,7 @@ describe("API v1 routing and authentication", () => {
       { method: "POST", path: "/api/v1/pending-changes/:changeId/decline" },
       { method: "POST", path: "/api/v1/proof-dns/scratch" },
       { method: "POST", path: "/api/v1/proof-dns/teardown" },
+      { method: "POST", path: "/api/v1/proof-dns/hosted-spf-fixture-teardown" },
       { method: "GET", path: "/api/v1/instance" },
       { method: "GET", path: "/api/v1/overview" },
       { method: "GET", path: "/api/v1/reports" },

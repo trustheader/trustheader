@@ -120,8 +120,8 @@ describe("production configuration preparation", () => {
     const { bootstrap, production, summary } = prepareProductionConfigs(fixture);
 
     expect(summary).toEqual({
-      distinctSecretNames: 7,
-      secretBindingOccurrences: 10,
+      distinctSecretNames: 8,
+      secretBindingOccurrences: 11,
       workerCount: 6,
     });
     expect(Object.keys(production.env)).toEqual([

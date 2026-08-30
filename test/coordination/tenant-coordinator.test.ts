@@ -17,6 +17,9 @@ beforeAll(async () => {
   await adminSecretsStore(required(env.ALERT_CHANNEL_APPROVED_HOSTS_STORE)).create(
     '["hooks.example.com"]',
   );
+  await adminSecretsStore(required(env.BLOCKLIST_DQS_KEY_STORE)).create(
+    "worker-pool-test-blocklist-key",
+  );
 });
 
 beforeEach(async () => {

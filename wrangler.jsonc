@@ -224,6 +224,11 @@
           "binding": "ALERT_CHANNEL_APPROVED_HOSTS_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
+        },
+        {
+          "binding": "BLOCKLIST_DQS_KEY_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "BLOCKLIST_DQS_KEY"
         }
       ],
       "secrets": {
@@ -242,9 +247,9 @@
         "FAILURE_REPORT_RETENTION_DAYS": "7",
         "MAX_RAW_REPORT_BYTES": "26214400",
         "MAX_DECOMPRESSED_BYTES": "26214400",
-        // Blocklist checking is deliberately disabled until a deployment
-        // supplies its own provider key as a deployment secret.
-        "BLOCKLIST_ENABLED": "false",
+        // Blocklist checking is enabled here; the provider key is supplied
+        // through the processor's Secrets Store binding.
+        "BLOCKLIST_ENABLED": "true",
         // CT observation is cron-only. The budget stays below the provider's
         // free hourly allowance when several domains share one invocation.
         "LOOKALIKE_ENABLED": "true",
@@ -469,6 +474,9 @@
         // Proof RPCs fail closed unless root temporarily narrows this to the
         // fixture name during an authorized live-proof window.
         "DNS_PROOF_ALLOWLIST": "",
+        // Hosted-SPF fixture cleanup derives its random target from D1 and
+        // fails closed unless this exact parent is set for the proof window.
+        "HOSTED_SPF_PROOF_PARENT_ALLOWLIST": "",
         // Exact-value DNS writes verify the published RRset through two
         // independent public resolvers before recording a successful ledger.
         "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",

@@ -2,15 +2,28 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
-import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Panel,
+  StatusPill,
+} from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
 export function inboundCorrespondentPath(domain) {
   return `/api/v1/inbound/correspondents/${encodeURIComponent(domain)}`;
 }
 
+export function retryInboundCorrespondent(setState, setRetryToken) {
+  setState({ status: "loading" });
+  setRetryToken((current) => current + 1);
+}
+
 export default function InboundCorrespondentPage({ domain, request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let cancelled = false;
     void request(inboundCorrespondentPath(domain), { headers: { accept: "application/json" } })
@@ -34,7 +47,7 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
     return () => {
       cancelled = true;
     };
-  }, [domain, request]);
+  }, [domain, request, retryToken]);
 
   return (
     <section data-screen="inbound-correspondent" aria-labelledby="inbound-correspondent-heading">
@@ -45,12 +58,10 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
         of this domain.
       </p>
       <InboundCoverageDisclosure />
-      {state.status === "loading" ? (
-        <LoadingState label="Loading correspondent evidence" count={3} />
-      ) : null}
-      {state.status === "error" ? (
-        <ErrorState title="Correspondent evidence is unavailable">{state.detail}</ErrorState>
-      ) : null}
+      <InboundCorrespondentState
+        state={state}
+        onRetry={() => retryInboundCorrespondent(setState, setRetryToken)}
+      />
       {state.status === "ready" ? (
         <CorrespondentEvidence
           correspondent={state.data.correspondent}
@@ -59,6 +70,27 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
       ) : null}
     </section>
   );
+}
+
+export function InboundCorrespondentState({ state, onRetry }) {
+  if (state.status === "loading") {
+    return <LoadingState label="Loading correspondent evidence" count={3} />;
+  }
+  if (state.status === "error") {
+    return (
+      <ErrorState
+        title="Correspondent evidence is unavailable"
+        action={
+          <Button aria-label="Retry loading correspondent evidence" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      >
+        {state.detail}
+      </ErrorState>
+    );
+  }
+  return null;
 }
 
 export function CorrespondentEvidence({ correspondent, quality }) {

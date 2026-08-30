@@ -113,8 +113,8 @@ function validateSecretMap(tracked, resolved, protectedConfig) {
       distinctNames.add(expectedName);
     }
   }
-  if (occurrences !== 10 || distinctNames.size !== 7) {
-    fail("production requires exactly ten secret binding occurrences and seven stored names");
+  if (occurrences !== 11 || distinctNames.size !== 8) {
+    fail("production requires exactly eleven secret binding occurrences and eight stored names");
   }
   return { distinctSecretNames: distinctNames.size, secretBindingOccurrences: occurrences };
 }

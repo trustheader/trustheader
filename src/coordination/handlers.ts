@@ -85,6 +85,7 @@ export interface LeaseHandlerEnvironment {
   readonly REPORTING_DOMAIN: string;
   readonly BLOCKLIST_ENABLED?: string;
   readonly BLOCKLIST_DQS_KEY?: string;
+  readonly BLOCKLIST_DQS_KEY_STORE?: SecretStoreBinding;
 }
 
 interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
@@ -354,6 +355,11 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           await createD1DomainSnapshotStore(env.DB).persist(snapshot);
           await persistDkimKeyObservations(env.DB, snapshot);
         }
+        const blocklistKey = await resolveStoreFirstSecret(
+          env.BLOCKLIST_DQS_KEY_STORE,
+          env.BLOCKLIST_DQS_KEY,
+          { secretName: "BLOCKLIST_DQS_KEY" },
+        );
         const result = await createAssessmentOrchestrator(
           deadlineBoundRegistry(assessmentRegistry, deadline.signal),
         ).runScheduled({
@@ -362,7 +368,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           fetcher,
           reportingDomain: env.REPORTING_DOMAIN,
           blocklistEnabled: isEnabledConfig(env.BLOCKLIST_ENABLED),
-          ...(env.BLOCKLIST_DQS_KEY === undefined ? {} : { blocklistKey: env.BLOCKLIST_DQS_KEY }),
+          ...(blocklistKey === undefined ? {} : { blocklistKey }),
           ...assessmentInputs,
         });
         if (deadline.signal.aborted) {

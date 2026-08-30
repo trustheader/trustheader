@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import InboundPage, {
   CorrespondentList,
@@ -9,10 +9,16 @@ import InboundPage, {
 } from "../../src/client/inbound.jsx";
 import InboundCorrespondentPage, {
   CorrespondentEvidence,
+  InboundCorrespondentState,
+  retryInboundCorrespondent,
 } from "../../src/client/inbound-correspondent.jsx";
 import { InboundVerdictQualityBanner } from "../../src/client/inbound-coverage.jsx";
 import InboundSetupPage, { loadInboundSetup } from "../../src/client/inbound-setup.jsx";
-import InboundSignalsPage, { SignalList } from "../../src/client/inbound-signals.jsx";
+import InboundSignalsPage, {
+  InboundSignalsState,
+  retryInboundSignals,
+  SignalList,
+} from "../../src/client/inbound-signals.jsx";
 
 describe("inbound read surfaces", () => {
   it("discloses incomplete, policy-biased coverage on setup and every rendered evidence surface", () => {
@@ -75,6 +81,50 @@ describe("inbound read surfaces", () => {
       loadInboundSetup(async () => new Response(JSON.stringify({ status: "ok", data: {} }))),
     ).rejects.toThrow("Inbound setup could not be loaded.");
   });
+
+  it.each([
+    [
+      "signals",
+      InboundSignalsState,
+      retryInboundSignals,
+      "Retry loading inbound signals",
+      "Loading inbound signals",
+    ],
+    [
+      "correspondent evidence",
+      InboundCorrespondentState,
+      retryInboundCorrespondent,
+      "Retry loading correspondent evidence",
+      "Loading correspondent evidence",
+    ],
+  ])(
+    "keeps %s failure recoverable with one scoped native retry",
+    (name, State, retryHandler, retryLabel, loadingLabel) => {
+      const retry = vi.fn();
+      const setState = vi.fn();
+      const setRetryToken = vi.fn();
+      const stateElement = State({
+        state: { status: "error", detail: `${name} failed` },
+        onRetry: retry,
+      });
+      const failed = renderToStaticMarkup(stateElement);
+      expect(failed).toContain(`aria-label="${retryLabel}"`);
+      expect(failed).toContain(`${name} failed`);
+      stateElement.props.action.props.onClick();
+      expect(retry).toHaveBeenCalledTimes(1);
+      retryHandler(setState, setRetryToken);
+      expect(setState).toHaveBeenCalledWith({ status: "loading" });
+      expect(setRetryToken).toHaveBeenCalledTimes(1);
+      expect(
+        renderToStaticMarkup(
+          createElement(State, { state: { status: "loading" }, onRetry: retry }),
+        ),
+      ).toContain(loadingLabel);
+      expect(
+        renderToStaticMarkup(createElement(State, { state: { status: "ready" }, onRetry: retry })),
+      ).toBe("");
+    },
+  );
 
   it("renders a tenant quality banner wherever a verdict count is shown", () => {
     const markup = renderToStaticMarkup(

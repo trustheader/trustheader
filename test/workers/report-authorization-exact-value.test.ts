@@ -7,6 +7,7 @@ import type { ExactValueDnsPublisher } from "../../src/dns/exact-value-publisher
 import {
   applyExactValue,
   type ExactValueDnsOperation,
+  proofHostedSpfFixtureTeardown,
   proofScratchWrite,
   proofTeardown,
 } from "../../src/workers/report-authorization-dns";
@@ -149,6 +150,114 @@ describe("report-authorization exact-value state machine", () => {
       globalThis.fetch = originalFetch;
       sqlite.close();
     }
+  });
+
+  it("derives a staged fixture target from durable state and removes only its exact active RR", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const policyDomain = `fixture.${reportingDomain}`;
+    const targetName = `h-${"a".repeat(24)}._spf.${reportingDomain}`;
+    const portableRecord = "v=spf1 ip4:8.8.8.0/24 -all";
+    seedHostedSpfFixture(sqlite, { policyDomain, targetName, portableRecord });
+    let currentTarget = [portableRecord];
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (name, _type, expected, proposed) => {
+        if (name !== targetName || !same(expected, currentTarget) || proposed.length !== 0)
+          return "stale-current";
+        currentTarget = [];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({
+        read: async (name: string) => (name === policyDomain ? [portableRecord] : currentTarget),
+        replace,
+      })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: currentTarget })),
+    };
+
+    await expect(
+      proofHostedSpfFixtureTeardown(
+        {
+          ...environment(database),
+          HOSTED_SPF_PROOF_PARENT_ALLOWLIST: policyDomain,
+        } as never,
+        { tenantId },
+        { policyDomain },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "verified" });
+
+    expect(replace).toHaveBeenCalledWith(
+      targetName,
+      "TXT",
+      [portableRecord],
+      [],
+      expect.anything(),
+    );
+    expect(runtime.readBack).toHaveBeenCalledTimes(1);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT COUNT(*) AS count FROM hosted_spf_target WHERE tenant_id = ? AND target_id = ?",
+        )
+        .get(tenantId, targetName),
+    ).toEqual({ count: 1 });
+    expect(
+      sqlite
+        .prepare(
+          "SELECT COUNT(*) AS count FROM hosted_spf_portability_bundle WHERE tenant_id = ? AND target_id = ?",
+        )
+        .get(tenantId, targetName),
+    ).toEqual({ count: 1 });
+    expect(
+      sqlite
+        .prepare(
+          "SELECT expected_current_json, proposed_json, state FROM dns_operation WHERE name = ?",
+        )
+        .get(targetName),
+    ).toEqual({
+      expected_current_json: JSON.stringify([portableRecord]),
+      proposed_json: JSON.stringify([]),
+      state: "read-back-ok",
+    });
+    sqlite.close();
+  });
+
+  it("fails closed when the configured fixture parent or its provider value is not exact", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const policyDomain = `fixture.${reportingDomain}`;
+    const targetName = `h-${"b".repeat(24)}._spf.${reportingDomain}`;
+    const portableRecord = "v=spf1 ip4:8.8.8.0/24 -all";
+    seedHostedSpfFixture(sqlite, { policyDomain, targetName, portableRecord });
+    const replace = vi.fn();
+    const runtime = {
+      createPublisher: vi.fn(() => ({
+        read: async () => ["v=spf1 include:still-referenced.example.invalid -all"],
+        replace,
+      })),
+      readBack: vi.fn(),
+    };
+    const env = {
+      ...environment(database),
+      HOSTED_SPF_PROOF_PARENT_ALLOWLIST: `other.${reportingDomain}`,
+    };
+
+    await expect(
+      proofHostedSpfFixtureTeardown(env as never, { tenantId }, { policyDomain }, runtime),
+    ).resolves.toEqual({ status: "denied" });
+    await expect(
+      proofHostedSpfFixtureTeardown(
+        { ...env, HOSTED_SPF_PROOF_PARENT_ALLOWLIST: policyDomain } as never,
+        { tenantId },
+        { policyDomain },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "stale-current" });
+    expect(replace).not.toHaveBeenCalled();
+    expect(runtime.readBack).not.toHaveBeenCalled();
+    sqlite.close();
   });
 
   it("continues read-back when a concurrent caller has already marked the operation published", async () => {
@@ -785,10 +894,41 @@ function schema(): DatabaseSync {
   sqlite.exec(readFileSync("migrations/0048_dns_operation_reservation.sql", "utf8"));
   sqlite.exec(readFileSync("migrations/0054_inbound_capture.sql", "utf8"));
   sqlite.exec(readFileSync("migrations/0055_inbound_capture_shape.sql", "utf8"));
+  sqlite.exec(readFileSync("migrations/0049_hosted_spf_state.sql", "utf8"));
   sqlite
     .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
     .run(tenantId, "Synthetic tenant", "2026-08-26T00:00:00.000Z");
   return sqlite;
+}
+
+function seedHostedSpfFixture(
+  sqlite: DatabaseSync,
+  input: { policyDomain: string; targetName: string; portableRecord: string },
+) {
+  const at = "2026-08-30T00:00:00.000Z";
+  const revisionId = "01K3C0000000000000000000HS";
+  sqlite.exec(
+    `INSERT INTO monitored_domain
+       (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+     VALUES ('tenant-a', '${input.policyDomain}', '${at}', 'central', 'fixture-token', 1);
+     INSERT INTO hosted_spf_target
+       (tenant_id, target_id, policy_domain, desired_revision_id, active_revision_id,
+        status, created_at, updated_at, last_verified_at, stale_at, failure_code)
+     VALUES ('tenant-a', '${input.targetName}', '${input.policyDomain}', '${revisionId}', '${revisionId}',
+             'active', '${at}', '${at}', '${at}', NULL, NULL);
+     INSERT INTO hosted_spf_revision
+       (tenant_id, revision_id, target_id, source_cidrs_json, txt_value, txt_sha256, ttl,
+        parent_spf_before, parent_spf_after, graph_proof_sha256, graph_lookup_count_before,
+        graph_lookup_count_after, graph_void_lookup_count, previous_active_revision_id,
+        requested_at, requested_by, activated_at)
+     VALUES ('tenant-a', '${revisionId}', '${input.targetName}', '["8.8.8.0/24"]', '${input.portableRecord}',
+             'fixture-sha', 300, 'v=spf1 -all', 'v=spf1 include:${input.targetName} -all',
+             'fixture-graph', 0, 1, 0, NULL, '${at}', 'fixture-actor', '${at}');
+     INSERT INTO hosted_spf_portability_bundle
+       (tenant_id, target_id, portable_record, staged_at, cleanup_after, customer_confirmed_at, cleaned_at)
+     VALUES ('tenant-a', '${input.targetName}', '${input.portableRecord}', '${at}',
+             '2026-09-29T00:00:00.000Z', NULL, NULL);`,
+  );
 }
 
 function environment(database: D1Database) {

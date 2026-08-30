@@ -35,6 +35,7 @@ const productionValues = {
       "processor.TELEMETRY_SUBJECT_KEY_SECRET_STORE": "store-processor-telemetry",
       "processor.WEBHOOK_SIGNING_SECRET_STORE": "store-processor-webhook",
       "processor.ALERT_CHANNEL_APPROVED_HOSTS_STORE": "store-processor-hosts",
+      "processor.BLOCKLIST_DQS_KEY_STORE": "store-processor-blocklist",
       "app.ACCESS_TEAM_DOMAIN_STORE": "store-app-access-domain",
       "app.ACCESS_POLICY_AUD_STORE": "store-app-access-aud",
       "app.WEBHOOK_SIGNING_SECRET_STORE": "store-app-webhook",
@@ -50,6 +51,7 @@ const productionValues = {
         TELEMETRY_SUBJECT_KEY_SECRET_STORE: "PRODUCTION_TELEMETRY_SUBJECT_KEY_SECRET",
         WEBHOOK_SIGNING_SECRET_STORE: "PRODUCTION_WEBHOOK_SIGNING_SECRET",
         ALERT_CHANNEL_APPROVED_HOSTS_STORE: "PRODUCTION_ALERT_CHANNEL_APPROVED_HOSTS",
+        BLOCKLIST_DQS_KEY_STORE: "PRODUCTION_BLOCKLIST_DQS_KEY",
       },
       app: {
         ACCESS_TEAM_DOMAIN_STORE: "PRODUCTION_ACCESS_TEAM_DOMAIN",
