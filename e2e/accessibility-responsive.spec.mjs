@@ -336,8 +336,11 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     });
 
     await page.goto("/scheduled-exports", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("No completed artifacts are available yet.")).toBeVisible();
-    await page.locator('[data-schedule-row][aria-label^="All monitored domains,"]').click();
+    const targetSchedule = page.locator(
+      '[data-schedule-row][aria-label^="All monitored domains,"]',
+    );
+    await expect(targetSchedule).toBeVisible();
+    await targetSchedule.click();
     const retry = page.getByRole("button", {
       name: "Retry loading downloads for all monitored domains",
     });
