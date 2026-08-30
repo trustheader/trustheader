@@ -6,6 +6,7 @@ export const MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN = 32;
 export const MAX_PRE_RESOLUTION_PURGE_BATCHES_PER_CYCLE = 400;
 export const PRE_RESOLUTION_PROCESSING_LEASE_MS = 15 * 60 * 1000;
 export const PRE_RESOLUTION_RETENTION_LEASE_MS = 15 * 60 * 1000;
+export const PRE_ADMISSION_RAW_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export type PreResolutionOutcome = "unknown" | "inactive" | "removed" | "ambiguous";
 
@@ -60,6 +61,11 @@ export interface PreResolutionRetentionBacklog {
   readonly eligible: number;
   readonly oldestEligibleAt: string | null;
 }
+
+export type PreAdmissionArchiveExpiryResult =
+  | { readonly status: "deleted" }
+  | { readonly status: "retained" }
+  | { readonly status: "busy" };
 
 export function createD1PreResolutionArchiveDatabase(
   database: D1Database,
@@ -180,6 +186,143 @@ export async function releasePreResolutionProcessing(
     params: [requiredRawArchiveKey(input.r2Key), requiredClaimToken(input.claimToken)],
   });
   return result.changes === 1;
+}
+
+/**
+ * Expires one durable-inbox archive at the stricter anonymous 24-hour boundary.
+ *
+ * The existing pre-resolution lifecycle remains for deduplicated evidence, but
+ * its 30-day raw-retention window must not extend the bounded pre-admission R2
+ * store. The shared lease row serialises this deletion against processing, and
+ * a committed report reference always wins.
+ */
+export async function expirePreAdmissionArchive(input: {
+  readonly database: PreResolutionArchiveDatabase;
+  readonly archive: PreResolutionArchiveDeleter;
+  readonly r2Key: string;
+  readonly now: Date;
+}): Promise<PreAdmissionArchiveExpiryResult> {
+  const now = input.now.getTime();
+  if (!Number.isFinite(now)) throw new Error("now must be a valid date");
+  const r2Key = requiredRawArchiveKey(input.r2Key);
+  const cutoffAt = new Date(now - PRE_ADMISSION_RAW_RETENTION_MS).toISOString();
+  const claimToken = `retention:${crypto.randomUUID()}`;
+  const claim = await input.database.run({
+    sql: `INSERT INTO pre_resolution_processing_lease
+      (r2_key, claim_token, claim_kind, claimed_at, expires_at)
+      SELECT lifecycle.r2_key, ?, 'retention', ?, ?
+      FROM pre_resolution_ingest_archive AS lifecycle
+      WHERE lifecycle.r2_key = ?
+        AND lifecycle.received_at <= ?
+        AND lifecycle.raw_deleted_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM report WHERE report.r2_key = lifecycle.r2_key
+        )
+      ON CONFLICT (r2_key) DO UPDATE SET
+        claim_token = excluded.claim_token,
+        claim_kind = excluded.claim_kind,
+        claimed_at = excluded.claimed_at,
+        expires_at = excluded.expires_at
+      WHERE pre_resolution_processing_lease.expires_at <= ?`,
+    params: [claimToken, now, now + PRE_RESOLUTION_RETENTION_LEASE_MS, r2Key, cutoffAt, now],
+  });
+
+  if (claim.changes !== 1) {
+    return classifyPreAdmissionExpiryBlock(input.database, r2Key);
+  }
+
+  const eligible = await input.database.all<{ readonly r2_key: string }>({
+    sql: `SELECT lifecycle.r2_key
+      FROM pre_resolution_ingest_archive AS lifecycle
+      INNER JOIN pre_resolution_processing_lease AS retention_claim
+        ON retention_claim.r2_key = lifecycle.r2_key
+       AND retention_claim.claim_token = ?
+       AND retention_claim.claim_kind = 'retention'
+      WHERE lifecycle.r2_key = ?
+        AND lifecycle.received_at <= ?
+        AND lifecycle.raw_deleted_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM report WHERE report.r2_key = lifecycle.r2_key
+        )`,
+    params: [claimToken, r2Key, cutoffAt],
+  });
+  if (eligible.length !== 1 || eligible[0]?.r2_key !== r2Key) {
+    await input.database.run({
+      sql: `DELETE FROM pre_resolution_processing_lease
+        WHERE r2_key = ? AND claim_token = ? AND claim_kind = 'retention'`,
+      params: [r2Key, claimToken],
+    });
+    return classifyPreAdmissionExpiryBlock(input.database, r2Key);
+  }
+
+  try {
+    await input.archive.delete(r2Key);
+  } catch (error) {
+    await input.database.run({
+      sql: `DELETE FROM pre_resolution_processing_lease
+        WHERE r2_key = ? AND claim_token = ? AND claim_kind = 'retention'`,
+      params: [r2Key, claimToken],
+    });
+    throw error;
+  }
+
+  await input.database.batch([
+    {
+      sql: `UPDATE pre_resolution_ingest_archive
+        SET raw_deleted_at = COALESCE(raw_deleted_at, ?)
+        WHERE r2_key = ?
+          AND NOT EXISTS (SELECT 1 FROM report WHERE report.r2_key = ?)
+          AND EXISTS (
+            SELECT 1 FROM pre_resolution_processing_lease AS retention_claim
+            WHERE retention_claim.r2_key = pre_resolution_ingest_archive.r2_key
+              AND retention_claim.claim_token = ?
+              AND retention_claim.claim_kind = 'retention'
+          )`,
+      params: [new Date(now).toISOString(), r2Key, r2Key, claimToken],
+    },
+    {
+      sql: `DELETE FROM pre_resolution_processing_lease
+        WHERE r2_key = ? AND claim_token = ? AND claim_kind = 'retention'`,
+      params: [r2Key, claimToken],
+    },
+  ]);
+  return { status: "deleted" };
+}
+
+async function classifyPreAdmissionExpiryBlock(
+  database: PreResolutionArchiveDatabase,
+  r2Key: string,
+): Promise<PreAdmissionArchiveExpiryResult> {
+  const rows = await database.all<{
+    readonly lifecycle_count: number;
+    readonly report_count: number;
+    readonly raw_present: number;
+  }>({
+    sql: `SELECT
+      (SELECT COUNT(*) FROM pre_resolution_ingest_archive WHERE r2_key = ?) AS lifecycle_count,
+      (SELECT COUNT(*) FROM report WHERE r2_key = ?) AS report_count,
+      (SELECT COUNT(*) FROM pre_resolution_ingest_archive
+        WHERE r2_key = ? AND raw_deleted_at IS NULL) AS raw_present`,
+    params: [r2Key, r2Key, r2Key],
+  });
+  const row = rows[0];
+  if (
+    row === undefined ||
+    !Number.isSafeInteger(row.lifecycle_count) ||
+    !Number.isSafeInteger(row.report_count) ||
+    !Number.isSafeInteger(row.raw_present) ||
+    row.lifecycle_count < 0 ||
+    row.report_count < 0 ||
+    row.raw_present < 0
+  ) {
+    throw new Error("pre-admission archive expiry could not classify its reference state");
+  }
+  if (row.report_count > 0) return { status: "retained" };
+  if (row.lifecycle_count === 1 && row.raw_present === 0) return { status: "deleted" };
+  if (row.lifecycle_count !== 1 || row.raw_present !== 1) {
+    throw new Error("pre-admission archive expiry lost its lifecycle reference");
+  }
+  return { status: "busy" };
 }
 
 export async function maintainPreResolutionArchives(input: {

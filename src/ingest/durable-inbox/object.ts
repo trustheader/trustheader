@@ -3,6 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import { decodeArchiveMetadata } from "../../storage/archive";
 import {
   createD1PreResolutionArchiveDatabase,
+  expirePreAdmissionArchive,
   recordPreResolutionArchive,
 } from "../../storage/pre-resolution-retention";
 import { isIngestMessage } from "../../storage/queue-consumer";
@@ -146,47 +147,13 @@ export class PreQueueDurableInbox extends DurableObject<DurableInboxEnvironment>
 
   async alarm(): Promise<void> {
     const machine = this.#machine();
-    let now = Date.now();
-    machine.recover(now);
-    for (let index = 0; index < MAX_ACTIONS_PER_ALARM; index += 1) {
-      const authority = await machine.resolveNextAuthority(now);
-      if (authority.status !== "empty") {
-        now = Date.now();
-        continue;
-      }
-
-      const publication = machine.claimNextPublication(now);
-      if (publication.status === "publication-claimed") {
-        await publishDurableInboxClaim({
-          machine,
-          publication,
-          archive: this.env.ARCHIVE,
-          queue: this.env.INGEST_QUEUE,
-          signalSink: consoleSignalSink,
-          now,
-        });
-        now = Date.now();
-        continue;
-      }
-
-      const deletion = machine.claimExpiredDeletion(now);
-      if (deletion.status === "deletion-claimed") {
-        try {
-          await finalizeExpiredDurableInboxDeletion({
-            machine,
-            deletion,
-            archive: this.env.ARCHIVE,
-            now: Date.now(),
-          });
-        } catch {
-          // The claim lease makes the reference eligible for a later alarm;
-          // never remove the state record before raw deletion succeeds.
-        }
-        now = Date.now();
-        continue;
-      }
-      break;
-    }
+    await runDurableInboxAlarmActions({
+      machine,
+      archive: this.env.ARCHIVE,
+      queue: this.env.INGEST_QUEUE,
+      database: createD1PreResolutionArchiveDatabase(this.env.DB),
+      signalSink: consoleSignalSink,
+    });
     await this.#schedule(Date.now());
   }
 
@@ -204,18 +171,92 @@ export class PreQueueDurableInbox extends DurableObject<DurableInboxEnvironment>
   }
 }
 
+export async function runDurableInboxAlarmActions(input: {
+  readonly machine: DurableInboxMachine;
+  readonly archive: Pick<R2Bucket, "head" | "delete">;
+  readonly queue: Pick<Queue, "send">;
+  readonly database: ReturnType<typeof createD1PreResolutionArchiveDatabase>;
+  readonly signalSink: DurableInboxSignalSink;
+  readonly clock?: () => number;
+  readonly maxActions?: number;
+}): Promise<void> {
+  const clock = input.clock ?? Date.now;
+  const maximum = input.maxActions ?? MAX_ACTIONS_PER_ALARM;
+  let now = clock();
+  input.machine.recover(now);
+  for (let index = 0; index < maximum; index += 1) {
+    // Publication gets the first opportunity on every turn. Resolving an
+    // unbounded hostile authority backlog ahead of already-ready work would
+    // consume the whole alarm budget without making Queue progress.
+    const publication = input.machine.claimNextPublication(now);
+    if (publication.status === "publication-claimed") {
+      await publishDurableInboxClaim({
+        machine: input.machine,
+        publication,
+        archive: input.archive,
+        queue: input.queue,
+        signalSink: input.signalSink,
+        now,
+        clock,
+      });
+      now = clock();
+      continue;
+    }
+
+    const authority = await input.machine.resolveNextAuthority(now);
+    if (authority.status !== "empty") {
+      now = clock();
+      // A first exact lookup stamps authority but deliberately does not make it
+      // publication-current. Revalidate that same record immediately instead
+      // of letting the next hostile lookup consume another alarm turn.
+      if (authority.status === "authorised") {
+        await input.machine.resolveAuthority(authority.r2Key, now);
+        now = clock();
+      }
+      continue;
+    }
+
+    const deletion = input.machine.claimExpiredDeletion(now);
+    if (deletion.status === "deletion-claimed") {
+      try {
+        await finalizeExpiredDurableInboxDeletion({
+          machine: input.machine,
+          deletion,
+          archive: input.archive,
+          database: input.database,
+          now: clock(),
+        });
+      } catch {
+        // The claim lease makes the reference eligible for a later alarm;
+        // never remove the state record before raw deletion succeeds.
+      }
+      now = clock();
+      continue;
+    }
+    break;
+  }
+}
+
 export async function finalizeExpiredDurableInboxDeletion(input: {
   readonly machine: DurableInboxMachine;
   readonly deletion: DeletionClaim;
   readonly archive: Pick<R2Bucket, "delete">;
+  readonly database: ReturnType<typeof createD1PreResolutionArchiveDatabase>;
   readonly now: number;
 }): Promise<void> {
   if (!input.deletion.archiveCommitted) {
     await input.archive.delete(input.deletion.r2Key);
+  } else {
+    const expiry = await expirePreAdmissionArchive({
+      database: input.database,
+      archive: input.archive,
+      r2Key: input.deletion.r2Key,
+      now: new Date(input.now),
+    });
+    if (expiry.status === "busy") {
+      throw new Error("pre-admission archive expiry is blocked by a live reference");
+    }
   }
-  // Archive-committed records have a D1 lifecycle row created before the DO
-  // commit. Only the D1 retention path may delete their raw object because it
-  // atomically checks processing leases and committed report references.
   input.machine.finalizeDeletion({ ...input.deletion, now: input.now });
 }
 

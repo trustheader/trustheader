@@ -1,8 +1,15 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Panel,
+  StatusPill,
+} from "./design-system.jsx";
 import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
-import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
 export const inboundCorrespondentsPath = "/api/v1/inbound/correspondents";
@@ -15,14 +22,12 @@ export function inboundCorrespondentsResponse(value) {
 
 export default function InboundPage({ request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    void request(inboundCorrespondentsPath, { headers: { accept: "application/json" } })
-      .then(async (response) => {
-        const body = await response.json().catch(() => null);
-        const data = inboundCorrespondentsResponse(body);
-        if (!response.ok || data === null)
-          throw new Error(body?.error?.message ?? "Inbound correspondents are unavailable.");
+    setState({ status: "loading" });
+    void loadInboundCorrespondents(request)
+      .then((data) => {
         if (!cancelled) setState({ status: "ready", data });
       })
       .catch((error) => {
@@ -36,7 +41,7 @@ export default function InboundPage({ request = defaultFetch }) {
     return () => {
       cancelled = true;
     };
-  }, [request]);
+  }, [request, retryToken]);
 
   return (
     <section data-screen="inbound-correspondents" aria-labelledby="inbound-correspondents-heading">
@@ -48,7 +53,19 @@ export default function InboundPage({ request = defaultFetch }) {
         <LoadingState label="Loading inbound correspondents" count={4} />
       ) : null}
       {state.status === "error" ? (
-        <ErrorState title="Inbound correspondents are unavailable">{state.detail}</ErrorState>
+        <ErrorState
+          title="Inbound correspondents are unavailable"
+          action={
+            <Button
+              aria-label="Retry loading inbound correspondents"
+              onClick={() => setRetryToken((current) => current + 1)}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {state.detail}
+        </ErrorState>
       ) : null}
       {state.status === "ready" && state.data.correspondents.length === 0 ? (
         <EmptyState title="No inbound correspondence yet">
@@ -64,6 +81,17 @@ export default function InboundPage({ request = defaultFetch }) {
       ) : null}
     </section>
   );
+}
+
+export async function loadInboundCorrespondents(request = defaultFetch) {
+  const response = await request(inboundCorrespondentsPath, {
+    headers: { accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  const data = inboundCorrespondentsResponse(body);
+  if (!response.ok || data === null)
+    throw new Error(body?.error?.message ?? "Inbound correspondents are unavailable.");
+  return data;
 }
 
 function isInboundQuality(value) {

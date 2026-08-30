@@ -14,7 +14,6 @@ const EXPECTED_PREREQUISITES = {
   "dnssec-algorithm": ["dnssec-records"],
   "dnssec-chain-broken": ["dnssec-records"],
   "dnssec-records": [],
-  "hygiene-blocklist": [],
   "hygiene-bulk-sender": ["spf-record", "dmarc-policy"],
   "mx-hygiene": [],
   "mx-null": ["mx-hygiene"],
@@ -38,6 +37,10 @@ describe("default assessment registry", () => {
 
   it("exports one registry instance for all consumers", () => {
     expect(registry).toBe(assessmentRegistry);
+  });
+
+  it("does not advertise the optional blocklist check while its deployment seam is absent", () => {
+    expect(assessmentRegistry.checks.map(({ id }) => id)).not.toContain("hygiene-blocklist");
   });
 
   it("has at least one implementation for every declared check category", () => {

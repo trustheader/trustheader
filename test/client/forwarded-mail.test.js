@@ -77,6 +77,21 @@ describe("forwarded-mail operator guidance", () => {
     expect(presentation.action).toContain("Do not classify this as forwarding or spoofing yet");
   });
 
+  it("does not use a stale entity decision when attribution evidence is unavailable", () => {
+    const presentation = forwardedMailPresentation(
+      forwarding({
+        label: "likely-unauthorised",
+        likelyUnauthorisedMessages: 61,
+      }),
+      entity({ decision: "unauthorized" }),
+      false,
+    );
+
+    expect(presentation.kind).toBe("unresolved");
+    expect(presentation.evidence.join(" ")).toContain("Source-entity evidence is unavailable");
+    expect(presentation.evidence.join(" ")).not.toContain("operator classified this source entity");
+  });
+
   it("does not let a minority mixed pattern override an inconclusive assessment", () => {
     const presentation = forwardedMailPresentation(
       forwarding({

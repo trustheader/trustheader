@@ -2,16 +2,17 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import InboundCorrespondentPage, {
-  CorrespondentEvidence,
-} from "../../src/client/inbound-correspondent.jsx";
-import InboundSetupPage from "../../src/client/inbound-setup.jsx";
-import InboundSignalsPage, { SignalList } from "../../src/client/inbound-signals.jsx";
 import InboundPage, {
   CorrespondentList,
   inboundCorrespondentsResponse,
+  loadInboundCorrespondents,
 } from "../../src/client/inbound.jsx";
+import InboundCorrespondentPage, {
+  CorrespondentEvidence,
+} from "../../src/client/inbound-correspondent.jsx";
 import { InboundVerdictQualityBanner } from "../../src/client/inbound-coverage.jsx";
+import InboundSetupPage, { loadInboundSetup } from "../../src/client/inbound-setup.jsx";
+import InboundSignalsPage, { SignalList } from "../../src/client/inbound-signals.jsx";
 
 describe("inbound read surfaces", () => {
   it("discloses incomplete, policy-biased coverage on setup and every rendered evidence surface", () => {
@@ -62,6 +63,17 @@ describe("inbound read surfaces", () => {
         data: { correspondents: [{ ...correspondent("sender.invalid"), volume: 1.5 }] },
       }),
     ).toBeNull();
+  });
+
+  it("keeps invalid inbound payloads as failed reads", async () => {
+    await expect(
+      loadInboundCorrespondents(
+        async () => new Response(JSON.stringify({ status: "ok", data: {} })),
+      ),
+    ).rejects.toThrow("Inbound correspondents are unavailable.");
+    await expect(
+      loadInboundSetup(async () => new Response(JSON.stringify({ status: "ok", data: {} }))),
+    ).rejects.toThrow("Inbound setup could not be loaded.");
   });
 
   it("renders a tenant quality banner wherever a verdict count is shown", () => {

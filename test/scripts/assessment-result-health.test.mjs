@@ -9,15 +9,10 @@ import {
   buildAssessmentResultHealthSql,
   EXPECTED_CHECK_IDS,
 } from "../../scripts/ops/assessment-result-health.mjs";
-import { assessmentRegistry } from "../../src/assessment/index.ts";
 
 describe("assessment result health gate", () => {
-  it("keeps the operational expected-check list equal to the shipping registry", () => {
-    expect(EXPECTED_CHECK_IDS).toEqual(
-      assessmentRegistry.checks
-        .map(({ id }) => id)
-        .sort((left, right) => left.localeCompare(right)),
-    );
+  it("omits the unconfigured opt-in blocklist check from the default active set", () => {
+    expect(EXPECTED_CHECK_IDS).not.toContain("hygiene-blocklist");
   });
 
   it("reports every status separately and distinguishes unproven observations", () => {
@@ -64,6 +59,24 @@ describe("assessment result health gate", () => {
       { checkId: "spf-policy-strength", defect: "all-unproven" },
       { checkId: "spf-record", defect: "all-skipped" },
     ]);
+  });
+
+  it("signals a mixed failed, errored, skipped, and absent population with no real result", () => {
+    const rows = healthyRows(4);
+    replace(rows, "spf-record", [
+      row("spf-record", "fail", "deliberate failure", 1),
+      row("spf-record", "error", "deliberate error", 1),
+      row("spf-record", "skipped", "deliberate skip", 1),
+      row("spf-record", null, null, 1),
+    ]);
+
+    expect(
+      analyzeAssessmentResultHealth(rows).defects.find(({ checkId }) => checkId === "spf-record"),
+    ).toMatchObject({
+      checkId: "spf-record",
+      distribution: { pass: 0, fail: 1, warn: 0, info: 0, skipped: 1, error: 1, absent: 1 },
+      defect: "all-failed",
+    });
   });
 
   it("accepts BIMI absence as a real info result and the explicit legitimate skips", () => {
@@ -157,10 +170,44 @@ describe("assessment result health gate", () => {
     expect(sql).toContain("run.finished_at IS NOT NULL");
     expect(sql).toContain("CROSS JOIN recent_run");
   });
+
+  it("includes the opt-in check only when the active set explicitly contains it", () => {
+    const activeCheckIds = [...EXPECTED_CHECK_IDS, "hygiene-blocklist"];
+    const sql = buildAssessmentResultHealthSql(17, activeCheckIds);
+    expect(sql).toContain("('hygiene-blocklist')");
+
+    const rows = healthyRows(2, activeCheckIds);
+    expect(analyzeAssessmentResultHealth(rows, activeCheckIds).checks).toHaveLength(
+      activeCheckIds.length,
+    );
+  });
+
+  it("requires an explicit no-secret CLI opt-in before querying the optional check", () => {
+    const defaultResult = spawnSync(
+      process.execPath,
+      ["scripts/ops/assessment-result-health.mjs", "--print-sql"],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+    const enabledResult = spawnSync(
+      process.execPath,
+      [
+        "scripts/ops/assessment-result-health.mjs",
+        "--include-check",
+        "hygiene-blocklist",
+        "--print-sql",
+      ],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+
+    expect(defaultResult.status).toBe(0);
+    expect(defaultResult.stdout).not.toContain("('hygiene-blocklist')");
+    expect(enabledResult.status).toBe(0);
+    expect(enabledResult.stdout).toContain("('hygiene-blocklist')");
+  });
 });
 
-function healthyRows(count) {
-  return EXPECTED_CHECK_IDS.map((checkId) => row(checkId, "pass", null, count));
+function healthyRows(count, checkIds = EXPECTED_CHECK_IDS) {
+  return checkIds.map((checkId) => row(checkId, "pass", null, count));
 }
 
 function replace(rows, checkId, replacements) {

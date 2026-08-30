@@ -199,6 +199,20 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
         ready: page.locator('[data-screen="usage"]'),
       },
       {
+        path: "/inbound",
+        endpoint: "/api/v1/inbound/correspondents",
+        retryName: "Retry loading inbound correspondents",
+        loadingName: "Loading inbound correspondents",
+        ready: page.locator('[data-screen="inbound-correspondents"]'),
+      },
+      {
+        path: "/inbound/setup",
+        endpoint: "/api/v1/inbound/setup",
+        retryName: "Retry loading inbound setup",
+        loadingName: "Loading inbound setup",
+        ready: page.locator('[data-screen="inbound-setup"]'),
+      },
+      {
         path: `/domains/${encodeURIComponent(policyDomain)}/exit`,
         endpoint: `/api/v1/domains/${encodeURIComponent(policyDomain)}/exit`,
         retryName: "Retry loading the delegation exit bundle",

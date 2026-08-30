@@ -7,6 +7,7 @@ export {
   BLOCKLIST_SOURCE_DECISIONS,
   checkBlocklistIps,
   classifyBlocklistResponse,
+  isBlocklistCheckConfigured,
   runBlocklistCheck,
 } from "./assessment";
 export {

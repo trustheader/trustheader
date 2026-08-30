@@ -98,7 +98,6 @@ export function createD1HostedSpfService(options: {
       const policyDomain = requiredDomain(input.policyDomain);
       const operationId = requiredOperationId(input.operationId);
       const actor = requiredActor(input.actor);
-      const targetName = await targetNameFor(tenantId, policyDomain, reportingDomain);
       const packed = packHostedSpfCidrs(input.sourceCidrs);
       const monitored = await options.database
         .prepare(
@@ -114,9 +113,15 @@ export function createD1HostedSpfService(options: {
         )
         .bind(tenantId, policyDomain)
         .first<{ target_id: string }>();
-      if (persistedTarget !== null && persistedTarget.target_id !== targetName) {
+      if (
+        persistedTarget !== null &&
+        !isHostedTargetName(persistedTarget.target_id, reportingDomain)
+      ) {
         throw new HostedSpfPublicationError("target-boundary");
       }
+      const targetName =
+        persistedTarget?.target_id ??
+        (await reserveTargetName(options.database, tenantId, policyDomain, reportingDomain));
       const activeBeforeRequest = await activeRevision(options.database, tenantId, policyDomain);
       const proposal = proposalForCurrentParent(
         input.parentSpfRecords,
@@ -548,13 +553,53 @@ async function markPublicationFailure(
   ]);
 }
 
-async function targetNameFor(
+function randomTargetName(reportingDomain: string): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const label = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `h-${label}._spf.${reportingDomain}`;
+}
+
+async function reserveTargetName(
+  database: D1Database,
   tenantId: string,
   policyDomain: string,
   reportingDomain: string,
 ): Promise<string> {
-  const digest = await sha256(`${tenantId}\u0000${policyDomain}`);
-  return `h-${digest.slice(0, 24)}._spf.${reportingDomain}`;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const candidate = randomTargetName(reportingDomain);
+    const now = new Date().toISOString();
+    await database
+      .prepare(
+        `INSERT INTO hosted_spf_target
+           (tenant_id, target_id, policy_domain, desired_revision_id, active_revision_id,
+            status, created_at, updated_at, last_verified_at, stale_at, failure_code)
+         VALUES (?, ?, ?, NULL, NULL, 'pending', ?, ?, NULL, NULL, NULL)
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(tenantId, candidate, policyDomain, now, now)
+      .run();
+    const reserved = await database
+      .prepare("SELECT target_id FROM hosted_spf_target WHERE tenant_id = ? AND policy_domain = ?")
+      .bind(tenantId, policyDomain)
+      .first<{ target_id: string }>();
+    if (reserved !== null) {
+      if (!isHostedTargetName(reserved.target_id, reportingDomain)) {
+        throw new HostedSpfPublicationError("target-boundary");
+      }
+      return reserved.target_id;
+    }
+  }
+  throw new HostedSpfPublicationError("target-allocation-conflict");
+}
+
+function isHostedTargetName(targetName: string, reportingDomain: string): boolean {
+  return new RegExp(`^h-[0-9a-f]{24}\\._spf\\.${escapeRegExp(reportingDomain)}$`, "u").test(
+    targetName,
+  );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 async function sha256(value: string): Promise<string> {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -75,6 +76,49 @@ describe("D1 hosted SPF service", () => {
         .get(),
     ).toEqual(beforeReplay);
     expect(sqlite.prepare("SELECT COUNT(*) AS count FROM hosted_spf_change").get().count).toBe(2);
+  });
+
+  it("allocates a server-random opaque target once and reuses the durable target", async () => {
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher: exactPublisher(vi.fn().mockResolvedValue({ status: "verified" })),
+    });
+
+    const first = await service.publish(publishInput(FIRST_OPERATION));
+    const deterministicTarget = `h-${createHash("sha256")
+      .update("tenant-a\u0000example.invalid")
+      .digest("hex")
+      .slice(0, 24)}._spf.reports.example.invalid`;
+    const replay = await service.publish(publishInput(FIRST_OPERATION));
+
+    expect(first.targetName).toMatch(/^h-[0-9a-f]{24}\._spf\.reports\.example\.invalid$/u);
+    expect(first.targetName).not.toBe(deterministicTarget);
+    expect(replay.targetName).toBe(first.targetName);
+    expect(
+      sqlite.prepare("SELECT target_id FROM hosted_spf_target WHERE tenant_id = 'tenant-a'").get(),
+    ).toEqual({ target_id: first.targetName });
+  });
+
+  it("durably reserves the random target before fallible proposal validation", async () => {
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher: exactPublisher(vi.fn().mockResolvedValue({ status: "verified" })),
+    });
+
+    await expect(
+      service.publish(publishInput(FIRST_OPERATION, ["8.8.8.0/24"], { graphNodes: [] })),
+    ).rejects.toThrow();
+    const reserved = sqlite
+      .prepare("SELECT target_id FROM hosted_spf_target WHERE tenant_id = 'tenant-a'")
+      .get();
+
+    expect(reserved?.target_id).toMatch(/^h-[0-9a-f]{24}\._spf\.reports\.example\.invalid$/u);
+    await expect(service.publish(publishInput(FIRST_OPERATION))).resolves.toMatchObject({
+      targetName: reserved?.target_id,
+      status: "active",
+    });
   });
 
   it("preserves the active revision when exact-current publication rejects stale state", async () => {

@@ -5,6 +5,7 @@ import {
   emitCapacityShed,
   finalizeExpiredDurableInboxDeletion,
   publishDurableInboxClaim,
+  runDurableInboxAlarmActions,
 } from "../../../src/ingest/durable-inbox/object";
 import {
   createDurableInboxStateMachine,
@@ -471,6 +472,69 @@ describe("pre-Queue durable inbox state machine", () => {
     });
   });
 
+  it("publishes ready quiet work before a hostile authority backlog can consume the alarm", async () => {
+    const stableRevision = `ingest-address-v1:${"a".repeat(64)}`;
+    const directory: DurableInboxDirectoryAdapter = {
+      async resolveExact(value) {
+        return {
+          status: "resolved",
+          authority:
+            value.recipientDomain === "quiet.invalid"
+              ? authority("tenant-quiet", "quiet", stableRevision)
+              : authority("tenant-hostile", "hostile", stableRevision),
+        };
+      },
+    };
+    const inbox = createDurableInboxStateMachine(
+      createInMemoryDurableInboxStore(),
+      { ...limits, byteCapacity: 200, objectCapacity: 200 },
+      directory,
+    );
+    for (let index = 0; index < 80; index += 1) {
+      const r2Key = `raw/unknown/2026-08-28/hostile-backlog-${String(index).padStart(3, "0")}.eml`;
+      inbox.reserve({ r2Key, rawBytes: 1, lookup: lookup("hostile.invalid"), now: 0 });
+      inbox.commitArchive({ r2Key, now: 0 });
+      await inbox.resolveAuthority(r2Key, 0);
+    }
+    const quiet = "raw/unknown/2026-08-28/quiet-ready.eml";
+    inbox.reserve({ r2Key: quiet, rawBytes: 1, lookup: lookup("quiet.invalid"), now: 0 });
+    inbox.commitArchive({ r2Key: quiet, now: 0 });
+    await inbox.resolveAuthority(quiet, 0);
+    await inbox.resolveAuthority(quiet, 0);
+
+    const send = vi.fn(() => Promise.resolve());
+    await runDurableInboxAlarmActions({
+      machine: inbox,
+      archive: {
+        head: () =>
+          Promise.resolve({
+            customMetadata: {
+              "envelope-from": "sender@example.invalid",
+              "envelope-to": "quiet.invalid",
+              "ingest-origin": "smtp",
+              "message-id": "",
+              "received-at": "2026-08-28T00:00:00.000Z",
+              "raw-size": "1",
+              sha256: "a".repeat(64),
+            },
+          } as never),
+        delete: () => Promise.resolve(),
+      },
+      queue: { send } as never,
+      database: {
+        run: () => Promise.resolve({ changes: 0 }),
+        all: () => Promise.resolve([]),
+        batch: () => Promise.resolve(),
+      },
+      signalSink: { emit: () => undefined },
+      clock: () => 1,
+      maxActions: 1,
+    });
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ r2Key: quiet }));
+  });
+
   it("recovers a crashed publication attempt with bounded backoff and releases capacity on success", async () => {
     const store = createInMemoryDurableInboxStore();
     const directory = adapter(
@@ -657,6 +721,12 @@ describe("pre-Queue durable inbox state machine", () => {
       machine: inbox,
       deletion,
       archive: { delete: remove },
+      database: {
+        run: () => Promise.resolve({ changes: 0 }),
+        all: <T>() =>
+          Promise.resolve([{ lifecycle_count: 0, report_count: 1, raw_present: 0 }] as T[]),
+        batch: () => Promise.resolve(),
+      },
       now: PRE_ADMISSION_LIFECYCLE_MS,
     });
 

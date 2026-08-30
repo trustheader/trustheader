@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCopyMechanismGuidance, InboundCoverageDisclosure } from "./inbound-coverage.jsx";
 import { Button, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
+import { InboundCopyMechanismGuidance, InboundCoverageDisclosure } from "./inbound-coverage.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
 
@@ -23,35 +23,45 @@ export function inboundSetupResponse(value) {
 
 export default function InboundSetupPage({ request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
+  const [retryToken, setRetryToken] = useState(0);
   const [providerPath, setProviderPath] = useState("microsoft-365");
   const [busy, setBusy] = useState(false);
+  const [enableError, setEnableError] = useState(null);
 
   useEffect(() => {
-    void loadSetup(request).then(
-      (setup) => setState({ status: "ready", setup }),
+    let active = true;
+    setState({ status: "loading" });
+    void loadInboundSetup(request).then(
+      (setup) => {
+        if (active) setState({ status: "ready", setup });
+      },
       (error) =>
+        active &&
         setState({
           status: "error",
           detail: error instanceof Error ? error.message : "Inbound setup could not be loaded.",
         }),
     );
-  }, [request]);
+    return () => {
+      active = false;
+    };
+  }, [request, retryToken]);
 
   async function enable(event) {
     event.preventDefault();
     setBusy(true);
+    setEnableError(null);
     try {
-      const setup = await loadSetup(request, {
+      const setup = await loadInboundSetup(request, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ providerPath }),
       });
       setState({ status: "ready", setup });
     } catch (error) {
-      setState({
-        status: "error",
-        detail: error instanceof Error ? error.message : "Inbound setup could not be enabled.",
-      });
+      setEnableError(
+        error instanceof Error ? error.message : "Inbound setup could not be enabled.",
+      );
     } finally {
       setBusy(false);
     }
@@ -66,7 +76,19 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       <InboundCoverageDisclosure />
       {state.status === "loading" ? <LoadingState label="Loading inbound setup" count={3} /> : null}
       {state.status === "error" ? (
-        <ErrorState title="Inbound setup could not load">{state.detail}</ErrorState>
+        <ErrorState
+          title="Inbound setup could not load"
+          action={
+            <Button
+              aria-label="Retry loading inbound setup"
+              onClick={() => setRetryToken((current) => current + 1)}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {state.detail}
+        </ErrorState>
       ) : null}
       {state.status === "ready" && !state.setup.enabled ? (
         <EnableForm
@@ -74,6 +96,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           onChange={setProviderPath}
           onSubmit={enable}
           busy={busy}
+          error={enableError}
         />
       ) : null}
       {state.status === "ready" && state.setup.enabled ? <SetupGuide setup={state.setup} /> : null}
@@ -98,7 +121,7 @@ export function PrivacyBoundary() {
   );
 }
 
-function EnableForm({ providerPath, onChange, onSubmit, busy }) {
+function EnableForm({ providerPath, onChange, onSubmit, busy, error }) {
   return (
     <Panel aria-label="Enable inbound analysis">
       <h2>Choose a provider setup path</h2>
@@ -107,6 +130,7 @@ function EnableForm({ providerPath, onChange, onSubmit, busy }) {
         survival.
       </p>
       <form onSubmit={onSubmit}>
+        {error === null ? null : <p role="alert">{error}</p>}
         <label className="field" htmlFor="inbound-provider-path">
           <span>Provider</span>
           <select
@@ -192,7 +216,7 @@ const providerGuidance = {
   },
 };
 
-async function loadSetup(request, init = {}) {
+export async function loadInboundSetup(request = defaultFetch, init = {}) {
   const headers = new Headers(init.headers);
   if (!headers.has("accept")) headers.set("accept", "application/json");
   const response = await request(setupPath, { ...init, headers });

@@ -209,10 +209,13 @@ has a different privacy profile.
 | Log loss after platform submission | Persist attempt before binding call; retain `uncertain` evidence and require human resolution rather than claiming delivery or retrying blindly                                                                   |
 | Binding/configuration failure      | Fail closed before send. A missing binding, secret-store error, D1 error, rate-limiter error, or policy ambiguity is an explicit unavailable/configuration response, never a permit.                              |
 
-The platform's automatic DKIM and ARC signing, managed keys, and delivery/bounce
-response are delivery features, not authorisation. The relay continues to
-enforce From, managed-envelope, recipient, rate, and tenant policy before it
-uses them.
+The binding's successful `messageId` response is not evidence of DKIM or ARC
+signing, receiver delivery, or DMARC alignment. Before any signing claim, an
+ordinary authorised relay submission must be inspected at the receiving hop:
+its preserved headers must show the relevant signing result for the exact
+onboarded From domain. That delivery evidence is separate from the relay's
+authorisation controls. The relay continues to enforce From, managed-envelope,
+recipient, rate, and tenant policy before it invokes the binding.
 
 ## Send-log and aggregate-report join
 
@@ -255,7 +258,7 @@ domain-level authentication and policy context only.
 - [Recipient examples](https://developers.cloudflare.com/email-service/examples/email-sending/recipients/): the combined `to`/`cc`/`bcc` limit is 50 recipients.
 - [Send-binding configuration](https://developers.cloudflare.com/email-service/configuration/send-bindings/): bindings can restrict allowed sender and recipient addresses; all senders must use onboarded Email Service domains.
 - [SMTP prerequisites](https://developers.cloudflare.com/email-service/examples/email-sending/smtp/): SMTP uses an `Email Sending: Edit` API token and a sending domain on the same account; the token can send from any onboarded domain. This is why it is excluded from the product-facing design.
-- [Email authentication](https://developers.cloudflare.com/email-service/concepts/email-authentication/): platform-managed email authentication records and signing context.
+- [Email authentication](https://developers.cloudflare.com/email-service/concepts/email-authentication/): platform-managed email authentication records and signing context. It does not, by itself, prove that a particular binding submission was signed or delivered; preserve receiving-hop headers from an ordinary authorised submission before claiming that result.
 
 ## Follow-up implementation tasks
 

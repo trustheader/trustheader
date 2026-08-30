@@ -7,9 +7,10 @@ import { pathToFileURL } from "node:url";
 
 export const DEFAULT_WINDOW_RUNS_PER_DOMAIN = 30;
 
-// This is deliberately explicit. The registry parity test makes adding a check
-// without adding it to the operational detector fail the ordinary test gate.
-export const EXPECTED_CHECK_IDS = Object.freeze([
+// This is deliberately explicit. Tests cover the default active set and the
+// opt-in extension so a newly registered check cannot silently bypass the
+// operational detector.
+const REGISTERED_CHECK_IDS = Object.freeze([
   "bimi-certificate",
   "bimi-record-logo",
   "dkim-observed-selector-records",
@@ -33,6 +34,17 @@ export const EXPECTED_CHECK_IDS = Object.freeze([
   "tls-reporting",
 ]);
 
+const OPTIONAL_CHECK_IDS = Object.freeze(["hygiene-blocklist"]);
+
+/**
+ * The default is the currently advertised deployment set. An optional check
+ * is included only when the caller has independently established that the
+ * deployment is configured to run it; this command never receives a key.
+ */
+export const EXPECTED_CHECK_IDS = Object.freeze(
+  REGISTERED_CHECK_IDS.filter((checkId) => !OPTIONAL_CHECK_IDS.includes(checkId)),
+);
+
 const statuses = Object.freeze(["pass", "fail", "warn", "info", "skipped", "error"]);
 
 const legitimateSkippedReasons = Object.freeze({
@@ -52,13 +64,14 @@ const legitimateSkippedReasons = Object.freeze({
 
 export function buildAssessmentResultHealthSql(
   windowRunsPerDomain = DEFAULT_WINDOW_RUNS_PER_DOMAIN,
+  checkIds = EXPECTED_CHECK_IDS,
 ) {
   if (!Number.isSafeInteger(windowRunsPerDomain) || windowRunsPerDomain < 1) {
     throw new Error("windowRunsPerDomain must be a positive integer");
   }
-  const expectedChecks = EXPECTED_CHECK_IDS.map(
-    (checkId) => `('${checkId.replaceAll("'", "''")}')`,
-  ).join(",\n    ");
+  const expectedChecks = validateExpectedCheckIds(checkIds)
+    .map((checkId) => `('${checkId.replaceAll("'", "''")}')`)
+    .join(",\n    ");
   return `WITH
   expected_check(check_id) AS (
     VALUES
@@ -100,9 +113,10 @@ GROUP BY expected.check_id, finding.status, finding.detail
 ORDER BY expected.check_id, finding.status, finding.detail;`;
 }
 
-export function analyzeAssessmentResultHealth(rows) {
+export function analyzeAssessmentResultHealth(rows, checkIds = EXPECTED_CHECK_IDS) {
   if (!Array.isArray(rows)) throw new Error("query rows must be an array");
-  const byCheck = new Map(EXPECTED_CHECK_IDS.map((checkId) => [checkId, []]));
+  const expectedCheckIds = validateExpectedCheckIds(checkIds);
+  const byCheck = new Map(expectedCheckIds.map((checkId) => [checkId, []]));
   for (const row of rows) {
     if (!isRecord(row) || typeof row.check_id !== "string") {
       throw new Error("query row has no check_id");
@@ -123,7 +137,7 @@ export function analyzeAssessmentResultHealth(rows) {
     });
   }
 
-  const checks = EXPECTED_CHECK_IDS.map((checkId) => {
+  const checks = expectedCheckIds.map((checkId) => {
     const distribution = {
       pass: 0,
       fail: 0,
@@ -220,18 +234,64 @@ function unwrapWranglerRows(value) {
 }
 
 async function main(argumentsList) {
-  if (argumentsList.length === 1 && argumentsList[0] === "--print-sql") {
-    process.stdout.write(`${buildAssessmentResultHealthSql()}\n`);
+  const options = parseCommandArguments(argumentsList);
+  if (options.mode === "print-sql") {
+    process.stdout.write(
+      `${buildAssessmentResultHealthSql(DEFAULT_WINDOW_RUNS_PER_DOMAIN, options.checkIds)}\n`,
+    );
     return 0;
   }
-  if (argumentsList.length !== 2 || argumentsList[0] !== "--input") {
-    throw new Error("usage: assessment-result-health.mjs --print-sql | --input <wrangler-json>");
-  }
-  const value = JSON.parse(await readFile(argumentsList[1], "utf8"));
-  const analysis = analyzeAssessmentResultHealth(unwrapWranglerRows(value));
+  const value = JSON.parse(await readFile(options.input, "utf8"));
+  const analysis = analyzeAssessmentResultHealth(unwrapWranglerRows(value), options.checkIds);
   process.stdout.write(renderAssessmentResultHealth(analysis));
   if (analysis.totalObservations === 0) return 2;
   return analysis.defects.length === 0 ? 0 : 1;
+}
+
+function parseCommandArguments(argumentsList) {
+  const argumentsCopy = [...argumentsList];
+  const includeChecks = [];
+  while (argumentsCopy[0] === "--include-check") {
+    argumentsCopy.shift();
+    const checkId = argumentsCopy.shift();
+    if (checkId === undefined) {
+      throw new Error("--include-check requires a check ID");
+    }
+    if (!OPTIONAL_CHECK_IDS.includes(checkId)) {
+      throw new Error(`--include-check is not allowed for ${checkId}`);
+    }
+    includeChecks.push(checkId);
+  }
+  const checkIds = Object.freeze(
+    [...new Set([...EXPECTED_CHECK_IDS, ...includeChecks])].sort((left, right) =>
+      left.localeCompare(right),
+    ),
+  );
+  if (argumentsCopy.length === 1 && argumentsCopy[0] === "--print-sql") {
+    return { mode: "print-sql", checkIds };
+  }
+  if (argumentsCopy.length === 2 && argumentsCopy[0] === "--input") {
+    return { mode: "input", input: argumentsCopy[1], checkIds };
+  }
+  throw new Error(
+    "usage: assessment-result-health.mjs [--include-check hygiene-blocklist] --print-sql | --input <wrangler-json>",
+  );
+}
+
+function validateExpectedCheckIds(checkIds) {
+  if (!Array.isArray(checkIds) || checkIds.length === 0) {
+    throw new Error("expected check IDs must be a non-empty array");
+  }
+  const unique = new Set(checkIds);
+  if (
+    unique.size !== checkIds.length ||
+    !checkIds.every(
+      (checkId) => typeof checkId === "string" && REGISTERED_CHECK_IDS.includes(checkId),
+    )
+  ) {
+    throw new Error("expected check IDs must be unique registered check IDs");
+  }
+  return Object.freeze([...checkIds]);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

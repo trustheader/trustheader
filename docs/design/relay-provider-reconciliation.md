@@ -97,7 +97,11 @@ non-production conformance exercise demonstrate all of the following:
 
 Evidence layer for this document: design plus current primary documentation
 retrieval. It is not live provider reconciliation evidence, and it does not
-close the sent-mail acceptance criterion.
+close the sent-mail acceptance criterion. In particular, the documented
+successful `messageId` result does not establish DKIM or ARC signing, receiver
+delivery, or the domain-and-period aggregate-report join. Those require a
+separately authorised ordinary submission and preserved receiving-hop and
+stored-projection evidence.
 
 ## Historical-attempt decision procedure
 

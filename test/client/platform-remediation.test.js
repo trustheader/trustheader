@@ -102,6 +102,16 @@ describe("platform-specific source remediation", () => {
     expect(hasRetainedDmarcFailure([{ dkimEvaluated: "fail", spfEvaluated: "fail" }])).toBe(true);
   });
 
+  it("does not treat unknown or missing evaluated outcomes as retained failures", () => {
+    expect(
+      hasRetainedDmarcFailure([
+        { dkimEvaluated: "unknown", spfEvaluated: "fail" },
+        { dkimEvaluated: "fail" },
+        { dkimEvaluated: null, spfEvaluated: "unavailable" },
+      ]),
+    ).toBe(false);
+  });
+
   it("gives a failing unknown source generic investigation steps without inventing a platform", () => {
     const markup = renderToStaticMarkup(
       createElement(PlatformRemediationPanel, {

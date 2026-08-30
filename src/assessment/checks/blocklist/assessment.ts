@@ -54,6 +54,19 @@ export interface BlocklistAssessmentResult {
   readonly reason: BlocklistUnavailableReason | null;
 }
 
+/**
+ * The registry and catalogue use this deployment-shape predicate before they
+ * advertise the opt-in check. It intentionally receives binding presence,
+ * rather than the provider key, so configuration can be decided without
+ * exposing secret material to a product surface.
+ */
+export function isBlocklistCheckConfigured(configuration: {
+  readonly enabled: boolean | undefined;
+  readonly hasKeyBinding: boolean;
+}): boolean {
+  return configuration.enabled === true && configuration.hasKeyBinding === true;
+}
+
 export function classifyBlocklistResponse(
   ip: string,
   response: BlocklistDnsResponse,

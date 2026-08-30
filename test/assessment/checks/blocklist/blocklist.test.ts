@@ -6,8 +6,21 @@ import {
   checkBlocklistIps,
   classifyBlocklistResponse,
   createDohBlocklistResolver,
+  isBlocklistCheckConfigured,
 } from "../../../../src/assessment/checks/blocklist";
 import blocklistPlugin from "../../../../src/assessment/checks/blocklist/assessment";
+
+describe("blocklist deployment readiness", () => {
+  it.each([
+    [{ enabled: true, hasKeyBinding: true }, true],
+    [{ enabled: false, hasKeyBinding: true }, false],
+    [{ enabled: undefined, hasKeyBinding: true }, false],
+    [{ enabled: true, hasKeyBinding: false }, false],
+    [{ enabled: false, hasKeyBinding: false }, false],
+  ] as const)("requires explicit enablement and a key binding", (configuration, expected) => {
+    expect(isBlocklistCheckConfigured(configuration)).toBe(expected);
+  });
+});
 
 describe("blocklist response classification", () => {
   it("has immutable guidance for every emitted reputation class", () => {

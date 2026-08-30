@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   clearPreResolutionArchive,
   drainPreResolutionArchives,
+  expirePreAdmissionArchive,
   MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN,
   maintainPreResolutionArchives,
   measurePreResolutionRetentionBacklog,
+  PRE_ADMISSION_RAW_RETENTION_MS,
   PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS,
   PRE_RESOLUTION_RAW_RETENTION_DAYS,
   type PreResolutionArchiveDatabase,
@@ -92,6 +94,63 @@ describe("pre-resolution archive lifecycle", () => {
         params: ["raw/unknown/2026-05-01/01SYNTHETIC.eml"],
       },
     ]);
+  });
+
+  it("expires a durable-inbox raw object at 24 hours under an exact retention lease", async () => {
+    const key = "raw/unknown/2026-05-01/01PRE-ADMISSION.eml";
+    const commands: PreResolutionSqlCommand[] = [];
+    const database = stubDatabase({
+      run(command) {
+        commands.push(command);
+        return Promise.resolve({ changes: 1 });
+      },
+      all<T>(command: PreResolutionSqlCommand) {
+        commands.push(command);
+        return Promise.resolve([{ r2_key: key }] as T[]);
+      },
+      batch(batch) {
+        commands.push(...batch);
+        return Promise.resolve();
+      },
+    });
+    const remove = vi.fn<(keys: string | string[]) => Promise<void>>(() => Promise.resolve());
+
+    await expect(
+      expirePreAdmissionArchive({
+        database,
+        archive: { delete: remove },
+        r2Key: key,
+        now: new Date("2026-05-02T00:00:00.000Z"),
+      }),
+    ).resolves.toEqual({ status: "deleted" });
+
+    expect(PRE_ADMISSION_RAW_RETENTION_MS).toBe(24 * 60 * 60 * 1000);
+    expect(commands[0]?.params).toContain("2026-05-01T00:00:00.000Z");
+    expect(remove).toHaveBeenCalledExactlyOnceWith(key);
+    expect(commands.at(-2)?.sql).toContain("raw_deleted_at");
+    expect(commands.at(-1)?.sql).toContain("claim_token = ?");
+  });
+
+  it.each([
+    ["committed report", { lifecycle_count: 0, report_count: 1, raw_present: 0 }, "retained"],
+    ["live processing lease", { lifecycle_count: 1, report_count: 0, raw_present: 1 }, "busy"],
+    ["prior expiry", { lifecycle_count: 1, report_count: 0, raw_present: 0 }, "deleted"],
+  ] as const)("does not delete through a %s reference", async (_label, classification, status) => {
+    const remove = vi.fn<(keys: string | string[]) => Promise<void>>(() => Promise.resolve());
+    const database = stubDatabase({
+      run: () => Promise.resolve({ changes: 0 }),
+      all: <T>() => Promise.resolve([classification] as T[]),
+    });
+
+    await expect(
+      expirePreAdmissionArchive({
+        database,
+        archive: { delete: remove },
+        r2Key: "raw/unknown/2026-05-01/01REFERENCE.eml",
+        now: new Date("2026-05-02T00:00:00.000Z"),
+      }),
+    ).resolves.toEqual({ status });
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("bounds a run to 32 identities and explicitly defers the remainder", async () => {

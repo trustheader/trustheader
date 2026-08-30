@@ -413,8 +413,8 @@ export function sourceEntityForIp(entities, sourceIp) {
 export function hasRetainedDmarcFailure(history) {
   return history.some(
     (point) =>
-      String(point.dkimEvaluated).toLowerCase() !== "pass" &&
-      String(point.spfEvaluated).toLowerCase() !== "pass",
+      String(point.dkimEvaluated).toLowerCase() === "fail" &&
+      String(point.spfEvaluated).toLowerCase() === "fail",
   );
 }
 
@@ -491,9 +491,10 @@ export function PlatformRemediationPanel({
 export function forwardedMailPresentation(forwarding, entity, entityEvidenceAvailable = true) {
   const forwardedMessages = nonnegativeCount(forwarding?.likelyForwardedMessages);
   const unauthorisedMessages = nonnegativeCount(forwarding?.likelyUnauthorisedMessages);
-  const entityDecision = entity?.decision ?? "uncategorized";
+  const availableEntity = entityEvidenceAvailable ? (entity ?? null) : null;
+  const entityDecision = availableEntity?.decision ?? "uncategorized";
   const entityMarksForwarder =
-    entityDecision === "forwarder" || entity?.proposedDecision === "forwarder";
+    entityDecision === "forwarder" || availableEntity?.proposedDecision === "forwarder";
   const entityMarksUnauthorised =
     entityDecision === "unauthorized" || entityDecision === "suspicious";
   const forwardedPattern = forwarding?.label === "likely-forwarded";
@@ -514,10 +515,10 @@ export function forwardedMailPresentation(forwarding, entity, entityEvidenceAvai
     evidence.push(
       "Source-entity evidence is unavailable, so this explanation uses authentication evidence only.",
     );
-  } else if (entity === null) {
+  } else if (availableEntity === null) {
     evidence.push("No matching source-entity attribution or operator decision is recorded.");
   } else {
-    evidence.push(entityEvidence(entity));
+    evidence.push(entityEvidence(availableEntity));
   }
 
   if (entityMarksUnauthorised && bothFailedPattern) {
