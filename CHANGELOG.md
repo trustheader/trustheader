@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/m7kni/dmarc-reporties/compare/v0.10.0...v0.10.1) (2026-08-30)
+
+
+### Bug Fixes
+
+* **ci:** use supported remote D1 quick check ([5bd5a61](https://github.com/m7kni/dmarc-reporties/commit/5bd5a612b18d8f505a72a1ee2d88c163000cc773))
+
 ## [0.10.0](https://github.com/m7kni/dmarc-reporties/compare/v0.9.0...v0.10.0) (2026-08-30)
 
 
