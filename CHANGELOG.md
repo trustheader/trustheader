@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.11.0](https://github.com/m7kni/dmarc-reporties/compare/v0.10.4...v0.11.0) (2026-08-30)
+
+
+### Features
+
+* complete wave 37 production proof seams ([0277c73](https://github.com/m7kni/dmarc-reporties/commit/0277c739c9d502d3ec83507699a5e0deb581329b))
+
+
+### Bug Fixes
+
+* await production custom domain readiness ([2350456](https://github.com/m7kni/dmarc-reporties/commit/23504566ae3ffb3145fbe31d37b9c56c37f0c499))
+
+
+### Miscellaneous
+
+* refresh identifier history baseline ([ee86988](https://github.com/m7kni/dmarc-reporties/commit/ee869885d1b6eb9602039d194250d8b9175c665a))
+* refresh readiness identifier history ([31aa433](https://github.com/m7kni/dmarc-reporties/commit/31aa433051253a32144ee825f7305585348c9371))
+
 ## [0.10.4](https://github.com/m7kni/dmarc-reporties/compare/v0.10.3...v0.10.4) (2026-08-30)
 
 
