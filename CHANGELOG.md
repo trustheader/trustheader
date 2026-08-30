@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/m7kni/dmarc-reporties/compare/v0.9.0...v0.10.0) (2026-08-30)
+
+
+### Features
+
+* automate release-only production deployment ([06d632b](https://github.com/m7kni/dmarc-reporties/commit/06d632b5332adbfcd1f17ce1535ee14d9466eac8))
+
 ## [0.9.0](https://github.com/m7kni/dmarc-reporties/compare/v0.8.0...v0.9.0) (2026-08-30)
 
 
