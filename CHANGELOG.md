@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.2](https://github.com/m7kni/dmarc-reporties/compare/v0.10.1...v0.10.2) (2026-08-30)
+
+
+### Bug Fixes
+
+* bootstrap text-only missing worker uploads ([0c15911](https://github.com/m7kni/dmarc-reporties/commit/0c159115d0138bfe472aa3f92fe972899528e368))
+
 ## [0.10.1](https://github.com/m7kni/dmarc-reporties/compare/v0.10.0...v0.10.1) (2026-08-30)
 
 
