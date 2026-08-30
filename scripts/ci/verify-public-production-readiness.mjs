@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 const API_ORIGIN = "https://api.cloudflare.com/client/v4";
 const PUBLIC_RESOLVER_ORIGIN = "https://dns.google/resolve";
-const POLICY_PATH = "/.well-known/mta-sts.txt";
+const PUBLIC_PROBE_PATH = "/v1/tls";
 const MAX_ATTEMPTS = 24;
 const DEADLINE_MS = 180_000;
 const RETRY_DELAY_MS = 5_000;
@@ -24,7 +24,7 @@ function requiredEnvironment(name) {
   return value;
 }
 
-function exactPublicTarget(config, publicBaseUrl) {
+export function exactPublicTarget(config, publicBaseUrl) {
   const worker = config.env?.public;
   if (!worker || typeof worker.name !== "string") fail("public Worker config is missing");
   const domains = (worker.routes ?? []).filter((route) => route.custom_domain === true);
@@ -44,7 +44,11 @@ function exactPublicTarget(config, publicBaseUrl) {
   if (worker.vars?.PUBLIC_HOSTED_ASSET_ORIGIN !== origin.origin) {
     fail("PUBLIC_BASE_URL differs from the resolved public Worker origin");
   }
-  return { hostname: origin.hostname, service: worker.name, url: origin.origin + POLICY_PATH };
+  return {
+    hostname: origin.hostname,
+    service: worker.name,
+    url: origin.origin + PUBLIC_PROBE_PATH,
+  };
 }
 
 export function validateControlPlane({ dnsRecords, domainRecords, hostname, service }) {
@@ -171,6 +175,17 @@ async function httpsStatus(url, timeoutMs) {
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (response.url !== url) fail("public HTTPS response came from a different URL");
+  return validatePublicHttpsResponse(response);
+}
+
+export function validatePublicHttpsResponse(response) {
+  if (
+    response.status !== 405 ||
+    response.headers.get("allow") !== "POST" ||
+    response.headers.get("cache-control") !== "no-store"
+  ) {
+    fail("public HTTPS probe returned an unexpected response contract");
+  }
   return response.status;
 }
 
@@ -235,7 +250,7 @@ export async function waitForReadiness({
       authoritative.status === "fulfilled" &&
       publicResolution.status === "fulfilled" &&
       https.status === "fulfilled" &&
-      https.value === 200
+      https.value === 405
     ) {
       return lastState;
     }

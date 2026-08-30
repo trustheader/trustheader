@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  exactPublicTarget,
   validateControlPlane,
+  validatePublicHttpsResponse,
   waitForReadiness,
 } from "../../scripts/ci/verify-public-production-readiness.mjs";
 
@@ -19,6 +21,46 @@ const dnsRecord = {
 };
 
 describe("public production readiness", () => {
+  it("probes the public Worker's deterministic non-mutating TLS report contract", () => {
+    expect(
+      exactPublicTarget(
+        {
+          env: {
+            public: {
+              name: domain.service,
+              routes: [{ custom_domain: true, pattern: domain.hostname }],
+              vars: { PUBLIC_HOSTED_ASSET_ORIGIN: `https://${domain.hostname}` },
+            },
+          },
+        },
+        `https://${domain.hostname}`,
+      ),
+    ).toEqual({
+      hostname: domain.hostname,
+      service: domain.service,
+      url: `https://${domain.hostname}/v1/tls`,
+    });
+  });
+
+  it("accepts only the TLS report method contract from the public Worker", () => {
+    expect(
+      validatePublicHttpsResponse(
+        new Response(null, {
+          status: 405,
+          headers: { allow: "POST", "cache-control": "no-store" },
+        }),
+      ),
+    ).toBe(405);
+    expect(() =>
+      validatePublicHttpsResponse(
+        new Response(null, {
+          status: 405,
+          headers: { allow: "GET", "cache-control": "no-store" },
+        }),
+      ),
+    ).toThrow("unexpected response contract");
+  });
+
   it("accepts only the exact Worker association and managed originless DNS record", () => {
     expect(
       validateControlPlane({
@@ -47,14 +89,14 @@ describe("public production readiness", () => {
     ).toThrow("proxied AAAA 100::");
   });
 
-  it("retries DNS and HTTPS together and succeeds only on an exact HTTP 200", async () => {
+  it("retries DNS and HTTPS together and succeeds only on the exact HTTP 405 contract", async () => {
     let clock = 0;
     const authoritativeProbe = vi
       .fn()
       .mockRejectedValueOnce(new Error("not propagated"))
       .mockResolvedValue(["192.0.2.1"]);
     const publicProbe = vi.fn().mockResolvedValue(["192.0.2.2"]);
-    const httpsProbe = vi.fn().mockResolvedValueOnce(503).mockResolvedValue(200);
+    const httpsProbe = vi.fn().mockResolvedValueOnce(503).mockResolvedValue(405);
     const result = await waitForReadiness({
       authoritativeProbe,
       deadlineMs: 20_000,
@@ -68,7 +110,7 @@ describe("public production readiness", () => {
       retryDelayMs: 5_000,
     });
 
-    expect(result).toMatchObject({ attempt: 2, https: "status=200" });
+    expect(result).toMatchObject({ attempt: 2, https: "status=405" });
     expect(authoritativeProbe).toHaveBeenCalledTimes(2);
     expect(publicProbe).toHaveBeenCalledTimes(2);
     expect(httpsProbe).toHaveBeenCalledTimes(2);
