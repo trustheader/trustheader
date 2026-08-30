@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { navigateToAppReadyState } from "./app-ready.mjs";
+import { installAccessHeaders, navigateToAppReadyState } from "./app-ready.mjs";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const narrowViewport = { width: 390, height: 844 };
@@ -281,6 +281,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     const responseGates = [firstRetryResponse, secondRetryResponse];
     /** @type {string[]} */
     const requests = [];
+    await installAccessHeaders(page);
     await page.route("**/api/v1/scheduled-exports**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -346,6 +347,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     });
     await expect(retry).toBeVisible();
     retryPhase = true;
+    await page.keyboard.press("Tab");
     await retry.focus();
     await expectVisibleFocus(retry);
     await retry.press("Enter");
