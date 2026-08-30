@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import registry, { assessmentRegistry } from "../../src/assessment/index";
+import registry, { assessmentRegistry, createAssessmentRegistry } from "../../src/assessment/index";
 import { CHECK_CATEGORIES } from "../../src/assessment/registry";
 
 const EXPECTED_PREREQUISITES = {
@@ -41,6 +41,21 @@ describe("default assessment registry", () => {
 
   it("does not advertise the optional blocklist check while its deployment seam is absent", () => {
     expect(assessmentRegistry.checks.map(({ id }) => id)).not.toContain("hygiene-blocklist");
+  });
+
+  it("registers the optional blocklist check only for a configured runtime", () => {
+    const configured = createAssessmentRegistry({
+      blocklistEnabled: true,
+      hasBlocklistKeyBinding: true,
+    });
+
+    expect(configured.checks.map(({ id }) => id)).toContain("hygiene-blocklist");
+    expect(
+      createAssessmentRegistry({
+        blocklistEnabled: true,
+        hasBlocklistKeyBinding: false,
+      }).checks.map(({ id }) => id),
+    ).not.toContain("hygiene-blocklist");
   });
 
   it("has at least one implementation for every declared check category", () => {

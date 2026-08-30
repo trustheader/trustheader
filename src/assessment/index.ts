@@ -24,12 +24,7 @@ import tlsDane from "./checks/tls/dane";
 import tlsReporting from "./checks/tlsrpt/record";
 import { createCheckRegistry } from "./registry";
 
-const optionalChecks = isBlocklistCheckConfigured({ enabled: false, hasKeyBinding: false })
-  ? { "./checks/blocklist/assessment": { default: hygieneBlocklist } }
-  : {};
-
-export const assessmentRegistry = createCheckRegistry({
-  ...optionalChecks,
+const requiredChecks = {
   "./checks/bimi/certificate": { default: bimiCertificate },
   "./checks/bimi/record": { default: bimiRecordLogo },
   "./checks/dmarc/discovery": { default: dmarcOrganisationalDomain },
@@ -52,6 +47,24 @@ export const assessmentRegistry = createCheckRegistry({
   "./checks/spf/secondary-limits": { default: spfPolicyStrength },
   "./checks/tls/dane": { default: tlsDane },
   "./checks/tlsrpt/record": { default: tlsReporting },
-});
+} as const;
+
+export function createAssessmentRegistry(configuration?: {
+  readonly blocklistEnabled?: boolean;
+  readonly hasBlocklistKeyBinding?: boolean;
+}) {
+  const optionalChecks = isBlocklistCheckConfigured({
+    enabled: configuration?.blocklistEnabled,
+    hasKeyBinding: configuration?.hasBlocklistKeyBinding === true,
+  })
+    ? { "./checks/blocklist/assessment": { default: hygieneBlocklist } }
+    : {};
+  return createCheckRegistry({
+    ...optionalChecks,
+    ...requiredChecks,
+  });
+}
+
+export const assessmentRegistry = createAssessmentRegistry();
 
 export default assessmentRegistry;

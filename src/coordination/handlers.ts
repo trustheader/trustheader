@@ -51,7 +51,7 @@ import { createAlertRepository, createD1AlertDatabase } from "../alerting/reposi
 import { createCachedResolver } from "../assessment/cache";
 import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
 import type { AssessmentExecutionContext } from "../assessment/context";
-import assessmentRegistry from "../assessment/index";
+import { createAssessmentRegistry } from "../assessment/index";
 import { createAssessmentOrchestrator } from "../assessment/orchestrator";
 import type { CheckRegistry } from "../assessment/registry";
 import { scoreFindings } from "../assessment/scoring";
@@ -360,21 +360,28 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           env.BLOCKLIST_DQS_KEY,
           { secretName: "BLOCKLIST_DQS_KEY" },
         );
+        const blocklistEnabled = isEnabledConfig(env.BLOCKLIST_ENABLED);
+        const runtimeAssessmentRegistry = createAssessmentRegistry({
+          blocklistEnabled,
+          hasBlocklistKeyBinding: blocklistKey !== undefined,
+        });
         const result = await createAssessmentOrchestrator(
-          deadlineBoundRegistry(assessmentRegistry, deadline.signal),
+          deadlineBoundRegistry(runtimeAssessmentRegistry, deadline.signal),
         ).runScheduled({
           domain: ctx.cursor,
           resolver,
           fetcher,
           reportingDomain: env.REPORTING_DOMAIN,
-          blocklistEnabled: isEnabledConfig(env.BLOCKLIST_ENABLED),
+          blocklistEnabled,
           ...(blocklistKey === undefined ? {} : { blocklistKey }),
           ...assessmentInputs,
         });
         if (deadline.signal.aborted) {
           throw new Error("Assessment execution was aborted.");
         }
-        const checksById = new Map(assessmentRegistry.checks.map((check) => [check.id, check]));
+        const checksById = new Map(
+          runtimeAssessmentRegistry.checks.map((check) => [check.id, check]),
+        );
         const weightedFindings = result.findings.map((finding) => {
           const check = checksById.get(finding.checkId);
           if (check === undefined) {

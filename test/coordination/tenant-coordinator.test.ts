@@ -444,7 +444,7 @@ describe("TenantCoordinator dispatch invariants", () => {
     }
   }, 15_000);
 
-  it("assesses stored selector evidence without advertising the unconfigured blocklist", async () => {
+  it("assesses stored selector evidence and only included source addresses", async () => {
     const database = required(env.DB);
     await database.batch([
       database.prepare(
@@ -534,14 +534,24 @@ describe("TenantCoordinator dispatch invariants", () => {
           observed: string | null;
           detail: string | null;
         }>();
-      expect(findings.results).toHaveLength(1);
-      expect(findings.results[0]?.check_id).toBe("dkim-observed-selector-records");
+      expect(findings.results).toHaveLength(2);
+      expect(findings.results[0]).toMatchObject({
+        check_id: "dkim-observed-selector-records",
+      });
       expect(findings.results[0]?.observed).toContain("selector-a");
+      expect(findings.results[1]).toMatchObject({
+        check_id: "hygiene-blocklist",
+        status: "pass",
+        observed: "No observed sender address was listed.",
+      });
       const queriedUrls = fetchSpy.mock.calls.map(([input]) =>
         input instanceof Request ? input.url : String(input),
       );
       expect(
         queriedUrls.some((url) => url.includes("10.2.0.192.test-key.zen.dq.spamhaus.net")),
+      ).toBe(true);
+      expect(
+        queriedUrls.some((url) => url.includes("11.2.0.192.test-key.zen.dq.spamhaus.net")),
       ).toBe(false);
     } finally {
       fetchSpy.mockRestore();
@@ -562,7 +572,7 @@ describe("TenantCoordinator dispatch invariants", () => {
     }
   });
 
-  it("does not materialise an unconfigured blocklist finding for a bounded source set", async () => {
+  it("materialises the configured blocklist source-bound finding", async () => {
     const database = required(env.DB);
     await database.batch([
       database.prepare(
@@ -625,7 +635,11 @@ describe("TenantCoordinator dispatch invariants", () => {
              AND finding.check_id = 'hygiene-blocklist'`,
         )
         .first<{ status: string; observed: string; detail: string }>();
-      expect(finding).toBeNull();
+      expect(finding).toMatchObject({
+        status: "skipped",
+        observed: "The observed sender-address set exceeded the bounded assessment window.",
+      });
+      expect(finding?.detail).toContain("truncated address set");
       expect(fetchSpy.mock.calls.some(([input]) => String(input).includes("zen.dq"))).toBe(false);
     } finally {
       fetchSpy.mockRestore();
