@@ -385,9 +385,7 @@ function nextActionAt(state: DurableInboxState, now: number): number | null {
     if (record.claim !== null) return record.claim.expiresAt;
     if (record.phase === "awaiting-authority") return record.authorityRetry.notBefore;
     if (record.phase === "ready") {
-      return record.authorityCurrent
-        ? record.publicationRetry.notBefore
-        : record.authorityRetry.notBefore;
+      return Math.max(record.authorityRetry.notBefore, record.publicationRetry.notBefore);
     }
     return record.expiresAt;
   });

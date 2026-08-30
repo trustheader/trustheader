@@ -159,12 +159,17 @@ export async function extractInboundHeaders(
   let nonMessagePartBytes = 0;
   const outerHeaderNames: string[] = [];
   let embeddedHeaderNames: string[] | null = null;
+  let captureStructureComplete = true;
 
   const captureHeaderName = (name: string): void => {
     if (!options.captureStructure) return;
     const safeName = captureHeaderNames.has(name) ? name : INBOUND_CAPTURE_OTHER_HEADER;
     const target = state === "embedded" ? embeddedHeaderNames : outerHeaderNames;
-    if (target === null || target.length >= MAX_CAPTURE_HEADER_NAMES) return;
+    if (target === null) return;
+    if (target.length >= MAX_CAPTURE_HEADER_NAMES) {
+      captureStructureComplete = false;
+      return;
+    }
     target.push(safeName);
   };
 
@@ -174,7 +179,7 @@ export async function extractInboundHeaders(
   ): ExtractedInboundCopy => ({
     outer: outerHeaders,
     embedded: embeddedHeaders,
-    ...(options.captureStructure
+    ...(options.captureStructure && captureStructureComplete
       ? {
           structure: {
             outerHeaderNames,

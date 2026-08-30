@@ -85,6 +85,64 @@ describe("append-only audit recorder", () => {
     expect("delete" in store).toBe(false);
   });
 
+  it.each(["/integrations/slack", "/integrations/teams"] as const)(
+    "admits the frozen chat callback route %s through the runtime validator",
+    async (routePath) => {
+      const run = vi.fn(async () => ({}));
+      const database = {
+        prepare() {
+          return {
+            bind() {
+              return this;
+            },
+            run,
+            first: async () => null,
+            all: async () => ({ results: [] }),
+          };
+        },
+      };
+
+      await createD1AuditStore(database).append("tenant-a", {
+        actor: "chat:slack:installation-synthetic:user-synthetic",
+        method: "POST",
+        routePath,
+        pathParams: { reason: "authorized-action" },
+        outcome: 202,
+        at: "2026-08-24T22:00:00.000Z",
+      });
+
+      expect(run).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("rejects an integration route outside the frozen callback pair", async () => {
+    const run = vi.fn(async () => ({}));
+    const database = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          run,
+          first: async () => null,
+          all: async () => ({ results: [] }),
+        };
+      },
+    };
+
+    await expect(
+      createD1AuditStore(database).append("tenant-a", {
+        actor: "chat-security:unauthenticated",
+        method: "POST",
+        routePath: "/integrations/other",
+        pathParams: { reason: "invalid-request" },
+        outcome: 400,
+        at: "2026-08-24T22:00:00.000Z",
+      }),
+    ).rejects.toThrow("audit route path is invalid");
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("fails closed if a list query returns a foreign tenant row", async () => {
     const database = {
       prepare() {

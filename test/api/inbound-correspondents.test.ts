@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/inbound-correspondents";
 import type { ApiHandlerDependencies } from "../../src/api/routes";
+import type { InboundAssessabilityState } from "../../src/features/inbound/verdict-quality";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -21,6 +22,11 @@ describe("inbound correspondents API module", () => {
       status: "ok",
       data: {
         coverage: coverageDisclosure,
+        quality: {
+          status: "not-assessable",
+          qualityState: "not-assessable",
+          exclusion: { fromScores: true, fromRates: true, visible: true },
+        },
         correspondents: [
           { domain: "second.invalid", volume: 1, firstContact: true },
           { domain: "first.invalid", volume: 1, firstContact: true },
@@ -32,10 +38,62 @@ describe("inbound correspondents API module", () => {
       status: "ok",
       data: {
         coverage: coverageDisclosure,
+        quality: {
+          status: "not-assessable",
+          qualityState: "not-assessable",
+          exclusion: { fromScores: true, fromRates: true, visible: true },
+        },
         correspondent: { domain: "second.invalid", volume: 1 },
       },
     });
     expect(all).toHaveBeenCalledWith(expect.objectContaining({ params: ["tenant-a"] }));
+  });
+
+  it("returns an explicit unavailable quality state when no inbound assessment has been recorded", async () => {
+    const response = await handle(
+      request("/api/v1/inbound/correspondents"),
+      dependencies({
+        sourceSurfaces: { all: async () => rows() } as never,
+        inboundSignals: {
+          listSignals: async () => [],
+          loadAssessability: async () => null,
+        },
+      }),
+    );
+
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        quality: {
+          status: "unavailable",
+          qualityState: "unavailable",
+          exclusion: { fromScores: true, fromRates: true, visible: true },
+        },
+      },
+    });
+  });
+
+  it("retains correspondents when the independent quality read is unavailable", async () => {
+    const response = await handle(
+      request("/api/v1/inbound/correspondents"),
+      dependencies({
+        sourceSurfaces: { all: async () => rows() } as never,
+        inboundSignals: {
+          listSignals: async () => [],
+          loadAssessability: async () => Promise.reject(new Error("quality store unavailable")),
+        },
+      }),
+    );
+
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        correspondents: [{ domain: "second.invalid" }, { domain: "first.invalid" }],
+        quality: {
+          status: "unavailable",
+          exclusion: { fromScores: true, fromRates: true, visible: true },
+        },
+      },
+    });
   });
 
   it("rejects malformed request input before reading the source surfaces", async () => {
@@ -102,9 +160,21 @@ function dependencies(overrides: Partial<ApiHandlerDependencies> = {}): ApiHandl
       listReports: () => Promise.resolve([]),
       findReport: () => Promise.resolve(null),
     },
+    inboundSignals: {
+      listSignals: async () => [],
+      loadAssessability: async () => assessability,
+    },
     ...overrides,
   } as ApiHandlerDependencies;
 }
+
+const assessability: InboundAssessabilityState = {
+  tenantId: "tenant-a",
+  status: "not-assessable",
+  assessedAt: "2026-08-26T12:00:00.000Z",
+  reason: "forwarded-re-evaluation",
+  remediation: "Assess the original receiving hop separately.",
+};
 
 function rows() {
   return [

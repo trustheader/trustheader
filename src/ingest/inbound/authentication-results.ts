@@ -55,11 +55,22 @@ export interface ParsedAuthenticationEvidence {
   readonly arcExplanation: ArcFailureExplanation | null;
 }
 
+/**
+ * An internal attestation produced only after RFC 8617 signature validation
+ * and local trust-anchor policy. Header fields cannot create this value.
+ */
+export interface ArcValidationAttestation {
+  readonly status: "pass" | "fail";
+  readonly cryptographicallyVerified: true;
+  readonly trustAnchor: string;
+}
+
 export interface AuthenticationEvidenceInput {
   readonly authenticationResults: readonly string[];
   readonly receivedSpf?: readonly string[];
   readonly arcAuthenticationResults?: readonly string[];
   readonly arcSeals?: readonly string[];
+  readonly arcValidation?: ArcValidationAttestation;
 }
 
 export interface AuthenticationHeaderLimits {
@@ -83,13 +94,53 @@ export class AuthenticationHeaderError extends Error {
   }
 }
 
+// IANA Email Authentication Result Names, checked 2026-08-30 against the
+// registry updated 2026-05-22. Deprecated entries remain registered entries;
+// callers may decide separately whether they are useful.
 const registeredResults: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
   arc: new Set(["none", "pass", "fail"]),
   auth: new Set(["none", "pass", "fail", "temperror", "permerror"]),
   dkim: new Set(["none", "pass", "fail", "policy", "neutral", "temperror", "permerror"]),
+  "dkim-adsp": new Set([
+    "discard",
+    "fail",
+    "none",
+    "nxdomain",
+    "pass",
+    "permerror",
+    "temperror",
+    "unknown",
+  ]),
+  "dkim-atps": new Set(["fail", "none", "pass", "permerror", "temperror"]),
   dmarc: new Set(["none", "pass", "fail", "temperror", "permerror"]),
+  dnswl: new Set(["none", "pass", "permerror", "temperror"]),
+  domainkeys: new Set(["neutral", "none", "pass", "permerror", "policy", "temperror"]),
   iprev: new Set(["pass", "fail", "temperror", "permerror"]),
-  spf: new Set(["none", "neutral", "pass", "fail", "softfail", "temperror", "permerror"]),
+  rrvs: new Set(["fail", "none", "pass", "permerror", "temperror", "unknown"]),
+  "sender-id": new Set([
+    "fail",
+    "hardfail",
+    "neutral",
+    "none",
+    "pass",
+    "permerror",
+    "policy",
+    "softfail",
+    "temperror",
+  ]),
+  smime: new Set(["fail", "neutral", "none", "pass", "permerror", "policy", "temperror"]),
+  spf: new Set([
+    "none",
+    "neutral",
+    "pass",
+    "fail",
+    "hardfail",
+    "softfail",
+    "policy",
+    "temperror",
+    "permerror",
+  ]),
+  vbr: new Set(["fail", "none", "pass", "permerror", "temperror"]),
 });
 
 interface ParsedProperties {
@@ -170,7 +221,7 @@ export function parseAuthenticationEvidence(
 
   return {
     observations,
-    arcExplanation: parseArcExplanation(arcSeals, limits),
+    arcExplanation: parseArcExplanation(arcSeals, input.arcValidation, limits),
   };
 }
 
@@ -352,28 +403,43 @@ function classifyResult(
 ): AuthenticationObservation["resultClass"] {
   if (registeredResults[method]?.has(result) === true) return "registered";
   if (dialect === "microsoft-365-provisional") {
-    if (method === "compauth") deviations.push("receiver-extension-method");
-    else deviations.push("receiver-extension-result");
-    return "receiver-extension";
+    if (method === "compauth" && ["none", "pass", "fail", "softpass"].includes(result)) {
+      deviations.push("receiver-extension-method");
+      return "receiver-extension";
+    }
+    if (method === "dmarc" && result === "bestguesspass") {
+      deviations.push("receiver-extension-result");
+      return "receiver-extension";
+    }
   }
   return "unregistered-extension";
 }
 
 function parseArcExplanation(
   values: readonly string[],
+  validation: ArcValidationAttestation | undefined,
   limits: AuthenticationHeaderLimits,
 ): ArcFailureExplanation | null {
   if (values.length === 0) return null;
   if (values.length > 50) throw new AuthenticationHeaderError("arc-set-count-exceeded");
+  const allowedTags = new Set(["i", "a", "b", "d", "s", "t", "cv"]);
+  const requiredTags = ["i", "a", "b", "d", "s", "cv"] as const;
   const seals = values.map((value) => {
     const tags = new Map<string, string>();
     for (const segment of splitStructured(value, limits.commentDepth)) {
       const match = /^([a-z][a-z0-9-]*)\s*=\s*(.+)$/i.exec(segment);
-      if (match !== null) tags.set(match[1]?.toLowerCase() ?? "", unquote(match[2]?.trim() ?? ""));
+      const name = match?.[1]?.toLowerCase();
+      if (match === null || name === undefined || !allowedTags.has(name) || tags.has(name)) {
+        throw new AuthenticationHeaderError("malformed-arc-seal");
+      }
+      tags.set(name, unquote(match[2]?.trim() ?? ""));
+    }
+    if (requiredTags.some((name) => !tags.has(name))) {
+      throw new AuthenticationHeaderError("malformed-arc-seal");
     }
     const instance = Number(tags.get("i"));
     const cv = tags.get("cv")?.toLowerCase();
-    const domain = tags.get("d");
+    const domain = requiredDomain(tags.get("d") ?? "", "malformed-arc-seal");
     if (
       !Number.isSafeInteger(instance) ||
       instance < 1 ||
@@ -384,17 +450,25 @@ function parseArcExplanation(
     }
     return { instance, cv: cv as "none" | "pass" | "fail", domain };
   });
+  // RFC 8617 section 5.2: a failed chain is handled as no ARC chain.
+  if (seals.some((seal) => seal.cv === "fail")) return null;
   seals.sort((left, right) => left.instance - right.instance);
   for (let index = 0; index < seals.length; index += 1) {
     if (seals[index]?.instance !== index + 1)
       throw new AuthenticationHeaderError("malformed-arc-chain");
+    const expectedCv = index === 0 ? "none" : "pass";
+    if (seals[index]?.cv !== expectedCv) throw new AuthenticationHeaderError("malformed-arc-chain");
   }
-  if (seals.some((seal) => seal.cv === "fail")) return null;
+  if (validation === undefined || validation.status === "fail") return null;
   const highest = seals.at(-1);
-  if (highest === undefined || highest.cv !== "pass" || highest.domain === undefined) return null;
+  if (highest === undefined) return null;
+  const trustAnchor = requiredDomain(validation.trustAnchor, "malformed-arc-trust-anchor");
+  if (trustAnchor !== highest.domain) {
+    throw new AuthenticationHeaderError("arc-trust-anchor-mismatch");
+  }
   return {
     kind: "advisory-failure-explanation",
-    sealingDomain: requiredDomain(highest.domain, "malformed-arc-seal"),
+    sealingDomain: highest.domain,
     instance: highest.instance,
     provenance: AUTHENTICATION_UNVERIFIED_PROVENANCE,
     trustEffect: "none",

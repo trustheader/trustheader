@@ -37,6 +37,16 @@ export interface HighVolumeCorrespondent {
   readonly volume?: number;
 }
 
+/**
+ * A registration date obtained from an authoritative RDAP lookup. The lookup
+ * boundary owns fetch, cache and response-size controls; signal generation
+ * only accepts this bounded projection.
+ */
+export interface InboundRdapRegistration {
+  readonly source: "rdap";
+  readonly registeredAt: string | null;
+}
+
 export interface InboundSignalInput {
   readonly subjectCorrespondentDomain?: string;
   readonly correspondentDomain?: string;
@@ -48,6 +58,7 @@ export interface InboundSignalInput {
   readonly headers: Partial<BoundedInboundHeaders>;
   readonly authentication?: ParsedAuthenticationEvidence | null;
   readonly quality?: InboundQualityAssessment | null;
+  readonly registration?: InboundRdapRegistration | null;
   /** Undefined means the header was not retained by the current ingest seam. */
   readonly replyToDomain?: string | null;
   readonly replyToState?: "not-retained" | "available";
@@ -107,6 +118,7 @@ const MAX_MONITORED_DOMAINS = 16;
 const MAX_HIGH_VOLUME_DOMAINS = 32;
 const MAX_PERMUTATION_CANDIDATES = 256;
 const MAX_TECHNIQUES = 4;
+const NEWLY_REGISTERED_MAX_AGE_DAYS = 30;
 const DOMAIN_PATTERN =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
 const TOKEN_PATTERN = /^[a-z][a-z0-9._-]{0,31}$/u;
@@ -132,6 +144,7 @@ export function detectInboundSignalSet(input: InboundSignalInput): InboundSignal
     });
   }
   const receiverObservations = receiverEnrichmentObservations(input.authentication);
+  const registration = newlyRegisteredEvidence(input.registration, input.observedAt);
   const quality = input.quality;
   if (quality === undefined || quality === null || quality.status !== "assessable") {
     const status = quality?.status ?? "unavailable";
@@ -149,6 +162,9 @@ export function detectInboundSignalSet(input: InboundSignalInput): InboundSignal
           excludedFromRates: true,
           receiverObservations,
         }),
+        ...(registration === null
+          ? []
+          : [signal(input, "newly-registered", subjectDomain, registration)]),
       ]),
       deferred: Object.freeze([]),
       receiverObservations,
@@ -204,10 +220,37 @@ export function detectInboundSignalSet(input: InboundSignalInput): InboundSignal
     deferred.push(replyTo);
   }
 
+  if (registration !== null) {
+    signals.push(signal(input, "newly-registered", subjectDomain, registration));
+  }
+
   return Object.freeze({
     signals: Object.freeze(signals),
     deferred: Object.freeze(deferred),
     receiverObservations,
+  });
+}
+
+function newlyRegisteredEvidence(
+  registration: InboundRdapRegistration | null | undefined,
+  observedAt: string | undefined,
+): Readonly<Record<string, unknown>> | null {
+  if (registration?.source !== "rdap" || registration.registeredAt === null) return null;
+  const registeredAt = new Date(registration.registeredAt);
+  const observed = observedAt === undefined ? null : new Date(observedAt);
+  if (
+    !Number.isFinite(registeredAt.getTime()) ||
+    observed === null ||
+    !Number.isFinite(observed.getTime())
+  ) {
+    return null;
+  }
+  const ageDays = Math.floor((observed.getTime() - registeredAt.getTime()) / 86_400_000);
+  if (ageDays < 0 || ageDays > NEWLY_REGISTERED_MAX_AGE_DAYS) return null;
+  return Object.freeze({
+    registrationDate: registeredAt.toISOString(),
+    registrationAgeDays: ageDays,
+    source: "rdap",
   });
 }
 

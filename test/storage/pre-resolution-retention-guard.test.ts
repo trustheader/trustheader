@@ -60,6 +60,46 @@ it("holds an atomic deletion claim across R2 deletion so processing cannot acqui
   expect(state.currentLease()).toBeNull();
 });
 
+it("rechecks committed report ownership after claiming and before deleting from R2", async () => {
+  let committed = false;
+  const remove = vi.fn();
+  const target = {
+    r2_key: retainedKey,
+    received_at: "2026-06-01T00:00:00.000Z",
+    raw_present: 1,
+    action: "delete-raw" as const,
+  };
+  const database: PreResolutionArchiveDatabase = {
+    async all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
+      if (command.sql.startsWith("SELECT\n      r2_key")) return [target] as T[];
+      if (command.sql.includes("WITH claimed_retention")) {
+        return (committed ? [] : [{ r2_key: retainedKey }]) as T[];
+      }
+      throw new Error(`unexpected all command: ${command.sql}`);
+    },
+    async run(command) {
+      if (command.sql.includes("'retention'")) {
+        committed = true;
+        return { changes: 1 };
+      }
+      throw new Error(`unexpected run command: ${command.sql}`);
+    },
+    async batch(commands) {
+      expect(commands).toHaveLength(1);
+      expect(commands[0]?.sql).toContain("DELETE FROM pre_resolution_processing_lease");
+    },
+  };
+
+  await expect(
+    maintainPreResolutionArchives({
+      database,
+      archive: { delete: remove },
+      now: new Date("2026-08-01T00:00:00.000Z"),
+    }),
+  ).resolves.toMatchObject({ rawDeleted: 0, lifecycleDeleted: 0 });
+  expect(remove).not.toHaveBeenCalled();
+});
+
 it("recovers an expired deletion claim without allowing processing to steal it", async () => {
   const now = Date.parse("2026-08-01T00:00:00.000Z");
   const state = raceDatabase({ token: "stale-retention", kind: "retention", expiresAt: now - 1 });
@@ -121,6 +161,9 @@ function raceDatabase(initialLease: TestLease | null = null) {
   const binding: PreResolutionArchiveDatabase = {
     async all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
       if (command.sql.startsWith("SELECT\n      r2_key")) return [target] as T[];
+      if (command.sql.startsWith("WITH claimed_retention")) {
+        return lease?.kind === "retention" ? ([{ r2_key: retainedKey }] as T[]) : ([] as T[]);
+      }
       if (command.sql.includes("INSERT INTO pre_resolution_processing_lease")) {
         const token = String(command.params[0]);
         const expiresAt = Number(command.params[2]);

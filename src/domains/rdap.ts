@@ -41,6 +41,8 @@ export interface RdapCache {
 }
 
 export interface RegistrationState {
+  /** Additive for callers with pre-registration-date test doubles. The live client always returns it. */
+  readonly registeredAt?: string | null;
   readonly expiryAt: string | null;
   readonly lockCodes: readonly string[];
   readonly nameservers: readonly string[];
@@ -243,6 +245,7 @@ function parseRegistrationState(value: unknown, rdapUrl: string): RegistrationSt
   );
   const secureDns = isRecord(value.secureDNS) ? value.secureDNS : null;
   return {
+    registeredAt: registrationDate(value.events),
     expiryAt: expiryDate(value.events),
     lockCodes: status.filter((item) => EPP_LOCK_CODES.has(item)).sort(),
     nameservers,
@@ -258,6 +261,20 @@ function parseRegistrationState(value: unknown, rdapUrl: string): RegistrationSt
         : null,
     rdapUrl,
   };
+}
+
+function registrationDate(value: unknown): string | null {
+  for (const event of array(value)) {
+    if (
+      !isRecord(event) ||
+      event.eventAction !== "registration" ||
+      typeof event.eventDate !== "string"
+    )
+      continue;
+    if (Number.isFinite(Date.parse(event.eventDate)))
+      return new Date(event.eventDate).toISOString();
+  }
+  return null;
 }
 
 function expiryDate(value: unknown): string | null {
@@ -365,6 +382,9 @@ async function cachePut(
 function parseCachedState(value: unknown, endpoint: string): RegistrationState {
   if (!isRecord(value)) throw new Error("RDAP cache entry is invalid");
   if (
+    (value.registeredAt !== undefined &&
+      value.registeredAt !== null &&
+      typeof value.registeredAt !== "string") ||
     (value.expiryAt !== null && typeof value.expiryAt !== "string") ||
     !isStringArray(value.lockCodes) ||
     !isStringArray(value.nameservers) ||
@@ -373,6 +393,10 @@ function parseCachedState(value: unknown, endpoint: string): RegistrationState {
   ) {
     throw new Error("RDAP cache entry is invalid");
   }
+  const registeredAt =
+    value.registeredAt === null || typeof value.registeredAt === "string"
+      ? value.registeredAt
+      : null;
   const expiryAt =
     value.expiryAt === null || typeof value.expiryAt === "string" ? value.expiryAt : null;
   const registrantHandle =
@@ -384,6 +408,7 @@ function parseCachedState(value: unknown, endpoint: string): RegistrationState {
       ? value.delegationSigned
       : null;
   return {
+    registeredAt,
     expiryAt,
     lockCodes: stringArray(value.lockCodes)
       .map(normalizeStatus)

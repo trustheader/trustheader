@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCoverageDisclosure } from "./inbound-coverage.jsx";
+import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
 import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
@@ -52,16 +52,20 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
         <ErrorState title="Correspondent evidence is unavailable">{state.detail}</ErrorState>
       ) : null}
       {state.status === "ready" ? (
-        <CorrespondentEvidence correspondent={state.data.correspondent} />
+        <CorrespondentEvidence
+          correspondent={state.data.correspondent}
+          quality={state.data.quality}
+        />
       ) : null}
     </section>
   );
 }
 
-export function CorrespondentEvidence({ correspondent }) {
+export function CorrespondentEvidence({ correspondent, quality }) {
   const arcEvidence = Array.isArray(correspondent.arcEvidence) ? correspondent.arcEvidence : [];
   return (
     <>
+      <InboundVerdictQualityBanner quality={quality} />
       <Panel aria-label="Correspondent verdict quality">
         <h2>Verdict quality</h2>
         <VerdictMix verdictMix={correspondent.verdictMix} />

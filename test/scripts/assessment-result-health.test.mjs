@@ -66,8 +66,11 @@ describe("assessment result health gate", () => {
     ]);
   });
 
-  it("does not signal the three explicit legitimate per-domain skip reasons", () => {
+  it("accepts BIMI absence as a real info result and the explicit legitimate skips", () => {
     const rows = healthyRows(3);
+    replace(rows, "bimi-record-logo", [
+      row("bimi-record-logo", "info", "BIMI is optional and no assertion is published.", 3),
+    ]);
     replace(rows, "bimi-certificate", [
       row(
         "bimi-certificate",

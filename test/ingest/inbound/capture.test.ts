@@ -4,6 +4,7 @@ import {
   assertInboundCaptureRequest,
   buildInboundCaptureRequest,
   createD1InboundCaptureStore,
+  MAX_CAPTURE_APPROVED_HEADERS,
   MAX_CAPTURE_CLEANUP_BATCH,
   MAX_CAPTURE_WINDOW_MS,
   readInboundCaptureMode,
@@ -99,6 +100,25 @@ describe("inbound structure capture", () => {
         approvedHeaderOrder: ["authentication-results", "arc-authentication-results"],
       },
     });
+  });
+
+  it("does not persist a partial approved-header order when its ceiling is exceeded", () => {
+    const saturatedStructure = {
+      outerHeaderNames: Array.from(
+        { length: MAX_CAPTURE_APPROVED_HEADERS + 1 },
+        () => "authentication-results",
+      ),
+      embeddedHeaderNames: null,
+      wrapper: "direct" as const,
+    };
+
+    expect(
+      buildInboundCaptureRequest(
+        { expiresAt: "2026-08-24T12:30:00.000Z" },
+        saturatedStructure,
+        "dual-delivery",
+      ),
+    ).toBeUndefined();
   });
 
   it("rejects invalid capture shape, boundary, approved names, and cardinality", () => {

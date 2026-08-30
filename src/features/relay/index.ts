@@ -49,6 +49,7 @@ export interface RelayCredentialStore {
     outcome: "delivered" | "delivery-failed",
     reason: "delivered" | RelayDeliveryFailureReason,
     at: string,
+    providerMessageId: string | null,
   ): Promise<void>;
 }
 
@@ -68,12 +69,13 @@ export interface RelaySendAttempt {
 export interface RelayMailer {
   /** The fixed platform sender identity; submissions cannot choose its local part. */
   readonly fromAddress: string;
+  /** Provider acceptance identifier; not a delivery result or idempotency key. */
   send(input: {
     readonly from: string;
     readonly to: string;
     readonly subject: string;
     readonly text: string;
-  }): Promise<void>;
+  }): Promise<{ readonly messageId: string }>;
 }
 
 export interface IssuedRelayCredential {
@@ -204,13 +206,18 @@ export async function submitRelayMessage(input: {
     rateLimitPerMinute: credential.rateLimitPerMinute,
   });
   if (!reserved) return rejected("rejected-rate-limit", "credential-rate-limit-exhausted");
+  let providerMessageId: string;
   try {
-    await input.mailer.send({
+    const result = await input.mailer.send({
       from: `${configuredSender.localPart}@${configuredSender.domain}`,
       to: input.to.trim().toLowerCase(),
       subject: input.subject,
       text: input.text,
     });
+    if (typeof result.messageId !== "string" || result.messageId.trim() === "") {
+      return { outcome: "delivery-uncertain", sendId };
+    }
+    providerMessageId = result.messageId;
   } catch (error) {
     const failureReason = relayDeliveryFailureReason(error);
     if (!isDefinitivePreAcceptanceFailure(failureReason)) {
@@ -223,6 +230,7 @@ export async function submitRelayMessage(input: {
         "delivery-failed",
         failureReason,
         now().toISOString(),
+        null,
       );
     } catch {
       return { outcome: "delivery-uncertain", sendId };
@@ -236,6 +244,7 @@ export async function submitRelayMessage(input: {
       "delivered",
       "delivered",
       now().toISOString(),
+      providerMessageId,
     );
   } catch {
     return { outcome: "delivery-uncertain", sendId };

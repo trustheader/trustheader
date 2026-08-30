@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   extractVerdicts,
   isInboundCopyMessage,
+  parseInboundAuthenticationEvidence,
   persistInboundCopyMessage,
 } from "../../../src/ingest/inbound/queue";
 import type { InboundCopyMessage } from "../../../src/ingest/inbound/types";
@@ -127,6 +128,26 @@ describe("inbound metadata queue processing", () => {
     ]);
   });
 
+  it("retains valid plain verdict groups when a sibling group is malformed", () => {
+    expect(
+      extractVerdicts({
+        ...message,
+        headers: {
+          ...message.headers,
+          authenticationResults: [
+            "receiver.invalid; dkim=pass header.d=source.invalid",
+            "receiver.invalid; spf=",
+          ],
+          receivedSpf: ["pass; client-ip=192.0.2.10"],
+        },
+      }),
+    ).toEqual([
+      { method: "dkim", result: "pass", provenance: "unverified-channel" },
+      { method: "spf", result: "pass", provenance: "unverified-channel" },
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ]);
+  });
+
   it("parses RFC 8617 AAR through RFC 8601 without enabling a provider dialect", () => {
     expect(
       extractVerdicts({
@@ -220,6 +241,47 @@ describe("inbound metadata queue processing", () => {
       result: "malformed",
       provenance: "unverified-channel",
     });
+  });
+
+  it("shares header count, byte and result budgets while isolating malformed values", () => {
+    const manyResults = (count: number) =>
+      `receiver.invalid; ${Array.from({ length: count }, () => "dkim=pass header.d=source.invalid").join("; ")}`;
+    const resultBound = parseInboundAuthenticationEvidence({
+      ...message,
+      headers: {
+        ...message.headers,
+        authenticationResults: [manyResults(70), manyResults(70)],
+      },
+    });
+    expect(resultBound.evidence.observations).toHaveLength(70);
+    expect(resultBound.malformedCount).toBe(1);
+
+    const countBound = parseInboundAuthenticationEvidence({
+      ...message,
+      headers: {
+        ...message.headers,
+        authenticationResults: Array.from(
+          { length: 65 },
+          () => "receiver.invalid; dkim=pass header.d=source.invalid",
+        ),
+      },
+    });
+    expect(countBound.evidence.observations).toHaveLength(64);
+    expect(countBound.malformedCount).toBe(1);
+
+    const largeComment = "x".repeat(140 * 1024);
+    const byteBound = parseInboundAuthenticationEvidence({
+      ...message,
+      headers: {
+        ...message.headers,
+        authenticationResults: [
+          `receiver.invalid (${largeComment}); dkim=pass header.d=source.invalid`,
+          `receiver.invalid (${largeComment}); dkim=pass header.d=source.invalid`,
+        ],
+      },
+    });
+    expect(byteBound.evidence.observations).toHaveLength(1);
+    expect(byteBound.malformedCount).toBe(1);
   });
 
   it("records an unsupported RFC 8601 authserv version as malformed", () => {

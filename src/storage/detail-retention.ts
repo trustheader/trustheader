@@ -26,6 +26,11 @@ export interface DetailRetentionCycleResult extends DetailRetentionResult {
   readonly batches: number;
 }
 
+export interface DetailRetentionBacklog {
+  readonly eligible: number;
+  readonly oldestEligibleAt: string | null;
+}
+
 export function createD1DetailRetentionDatabase(database: D1Database): DetailRetentionDatabase {
   return {
     async all<T>(command: SqlCommand): Promise<readonly T[]> {
@@ -60,15 +65,7 @@ export async function expireReportDetails(input: {
   readonly now: Date;
   readonly retentionDays: number;
 }): Promise<DetailRetentionResult> {
-  const now = input.now.getTime();
-  if (!Number.isFinite(now)) throw new Error("now must be a valid date");
-  if (!Number.isSafeInteger(input.retentionDays) || input.retentionDays < 1) {
-    throw new Error("retentionDays must be a positive safe integer");
-  }
-  const cutoff = new Date(now - input.retentionDays * 24 * 60 * 60 * 1000);
-  if (!Number.isFinite(cutoff.getTime())) {
-    throw new Error("detail retention cutoff is outside the supported date range");
-  }
+  const cutoff = detailRetentionCutoff(input.now, input.retentionDays);
 
   const rows = await input.database.all<DetailRetentionTargetRow>({
     sql: `SELECT kind, tenant_id, detail_id, received_at
@@ -97,7 +94,7 @@ export async function expireReportDetails(input: {
       )
       ORDER BY received_at, kind, tenant_id, detail_id
       LIMIT ?`,
-    params: [cutoff.toISOString(), cutoff.toISOString(), MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1],
+    params: [cutoff, cutoff, MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1],
   });
   const targets = rows.slice(0, MAX_DETAIL_RETENTION_TARGETS_PER_RUN).map(detailRetentionTarget);
   const commands = targets.flatMap(deletionCommands);
@@ -108,6 +105,46 @@ export async function expireReportDetails(input: {
     tlsrptPoliciesDeleted: targets.filter((target) => target.kind === "tlsrpt").length,
     hasMore: rows.length > MAX_DETAIL_RETENTION_TARGETS_PER_RUN,
   };
+}
+
+export async function measureReportDetailRetentionBacklog(input: {
+  readonly database: DetailRetentionDatabase;
+  readonly now: Date;
+  readonly retentionDays: number;
+}): Promise<DetailRetentionBacklog> {
+  const cutoff = detailRetentionCutoff(input.now, input.retentionDays);
+  const rows = await input.database.all<{
+    readonly eligible_count: number;
+    readonly oldest_received_at: string | null;
+  }>({
+    sql: `SELECT COUNT(*) AS eligible_count, MIN(received_at) AS oldest_received_at
+      FROM (
+        SELECT report.received_at AS received_at
+        FROM dmarc_row AS detail
+        INNER JOIN report
+          ON report.tenant_id = detail.tenant_id
+         AND report.id = detail.report_id
+        WHERE report.received_at < ?
+        UNION ALL
+        SELECT report.received_at AS received_at
+        FROM tlsrpt_policy AS detail
+        INNER JOIN report
+          ON report.tenant_id = detail.tenant_id
+         AND report.id = detail.report_id
+        WHERE report.received_at < ?
+      )`,
+    params: [cutoff, cutoff],
+  });
+  const row = rows[0];
+  if (
+    row === undefined ||
+    !Number.isSafeInteger(row.eligible_count) ||
+    row.eligible_count < 0 ||
+    (row.oldest_received_at !== null && !Number.isFinite(Date.parse(row.oldest_received_at)))
+  ) {
+    throw new Error("detail retention backlog measurement is invalid");
+  }
+  return { eligible: row.eligible_count, oldestEligibleAt: row.oldest_received_at };
 }
 
 export async function drainReportDetails(input: {
@@ -180,4 +217,17 @@ function detailRetentionTarget(row: DetailRetentionTargetRow): DetailRetentionTa
     throw new Error("detail retention target is invalid");
   }
   return row;
+}
+
+function detailRetentionCutoff(now: Date, retentionDays: number): string {
+  const epoch = now.getTime();
+  if (!Number.isFinite(epoch)) throw new Error("now must be a valid date");
+  if (!Number.isSafeInteger(retentionDays) || retentionDays < 1) {
+    throw new Error("retentionDays must be a positive safe integer");
+  }
+  const cutoff = new Date(epoch - retentionDays * 24 * 60 * 60 * 1000);
+  if (!Number.isFinite(cutoff.getTime())) {
+    throw new Error("detail retention cutoff is outside the supported date range");
+  }
+  return cutoff.toISOString();
 }

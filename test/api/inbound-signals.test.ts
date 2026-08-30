@@ -22,6 +22,18 @@ const signal: InboundSignal = {
   observedAt: "2026-08-26T00:00:00.000Z",
 };
 
+const newlyRegisteredSignal: InboundSignal = {
+  id: "receipt-2:newly-registered:sender.invalid",
+  kind: "newly-registered",
+  subjectCorrespondentDomain: "sender.invalid",
+  evidence: {
+    registrationDate: "2026-08-01T00:00:00.000Z",
+    registrationAgeDays: 25,
+    source: "rdap",
+  },
+  observedAt: "2026-08-26T00:00:00.000Z",
+};
+
 const assessability: InboundAssessabilityState = {
   tenantId: "tenant-a",
   status: "not-assessable",
@@ -71,6 +83,30 @@ describe("inbound signals API", () => {
           exclusion: { fromScores: true, fromRates: true },
         },
         signals: [],
+      },
+    });
+  });
+
+  it("returns a bounded newly-registered observation without treating it as a platform verdict", async () => {
+    const repository: InboundSignalsRepository = {
+      listSignals: vi.fn(() => Promise.resolve([newlyRegisteredSignal])),
+      loadAssessability: vi.fn(() => Promise.resolve(assessability)),
+    };
+    const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
+
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        signals: [
+          {
+            kind: "newly-registered",
+            subjectCorrespondentDomain: "sender.invalid",
+            evidence: {
+              registrationDate: "2026-08-01T00:00:00.000Z",
+              registrationAgeDays: 25,
+              source: "rdap",
+            },
+          },
+        ],
       },
     });
   });

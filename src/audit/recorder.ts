@@ -123,7 +123,12 @@ function auditInput(event: AuditEventInput): AuditEventInput {
     throw new Error("audit method is invalid");
   }
   const routePath = requiredString(event.routePath, "audit route path", 512);
-  if (routePath !== "/api/v1" && !routePath.startsWith("/api/v1/")) {
+  if (
+    routePath !== "/api/v1" &&
+    !routePath.startsWith("/api/v1/") &&
+    routePath !== "/integrations/slack" &&
+    routePath !== "/integrations/teams"
+  ) {
     throw new Error("audit route path is invalid");
   }
   if (!Number.isInteger(event.outcome) || event.outcome < 100 || event.outcome > 599) {

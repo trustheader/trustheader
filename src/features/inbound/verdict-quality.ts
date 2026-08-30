@@ -135,12 +135,16 @@ export function assessInboundEvidence(input: InboundQualityInput): InboundQualit
     headerPresent(name, headers, authentication),
   );
   const gatewayPatternHosts = hosts.filter(looksLikeGatewayHost);
-  const gatewaySkipListed = hosts.some((host) =>
+  const mailboxHosts = hosts.filter((host) =>
+    expectedMailboxDomains.some((expected) => sameOrSubdomain(host, expected)),
+  );
+  const nonMailboxHosts = hosts.filter((host) => !mailboxHosts.includes(host));
+  const skipListedHosts = nonMailboxHosts.filter((host) =>
     skipListedGatewayDomains.some((listed) => sameOrSubdomain(host, listed)),
   );
-  const directMailboxTarget = expectedMailboxDomains.some((expected) =>
-    hosts.some((host) => sameOrSubdomain(host, expected)),
-  );
+  const gatewaySkipListed =
+    nonMailboxHosts.length > 0 && skipListedHosts.length === nonMailboxHosts.length;
+  const directMailboxTarget = mailboxHosts.length > 0;
   const evaluatorMatchesExpected = evaluatorDomains.some((evaluator) =>
     expectedMailboxDomains.some((expected) => sameOrSubdomain(evaluator, expected)),
   );
@@ -151,6 +155,9 @@ export function assessInboundEvidence(input: InboundQualityInput): InboundQualit
     gatewayPatternHosts.length > 0 ||
     evaluatorDiffersFromMx ||
     (expectedMailboxDomains.length > 0 && evaluatorMatchesExpected && !directMailboxTarget);
+  const expectedMailboxPathMismatch =
+    expectedMailboxDomains.length > 0 &&
+    nonMailboxHosts.some((host) => !skipListedHosts.includes(host));
 
   const evidence = boundedEvidence({
     mxHosts: hosts,
@@ -205,7 +212,7 @@ export function assessInboundEvidence(input: InboundQualityInput): InboundQualit
     );
   }
 
-  if (!gatewaySkipListed && !directMailboxTarget && gatewayEvidencePattern) {
+  if (!gatewaySkipListed && (expectedMailboxPathMismatch || gatewayEvidencePattern)) {
     return quality(
       "not-assessable",
       "gateway-in-path",
@@ -217,7 +224,7 @@ export function assessInboundEvidence(input: InboundQualityInput): InboundQualit
   if (
     authentication !== undefined &&
     authentication !== null &&
-    authentication.observations.length === 0
+    !hasEvaluableObservation(authentication)
   ) {
     return quality(
       "not-assessable",
@@ -391,12 +398,25 @@ function headerPresent(
   switch (name) {
     case "authentication-results":
       return (
-        present(headers.authenticationResults) || (authentication?.observations.length ?? 0) > 0
+        present(headers.authenticationResults) ||
+        authentication?.observations.some(
+          (observation) => observation.sourceHeader === "authentication-results",
+        ) === true
       );
     case "received-spf":
-      return present(headers.receivedSpf);
+      return (
+        present(headers.receivedSpf) ||
+        authentication?.observations.some(
+          (observation) => observation.sourceHeader === "received-spf",
+        ) === true
+      );
     case "arc-authentication-results":
-      return present(headers.arcAuthenticationResults);
+      return (
+        present(headers.arcAuthenticationResults) ||
+        authentication?.observations.some(
+          (observation) => observation.sourceHeader === "arc-authentication-results",
+        ) === true
+      );
     case "arc-seal":
       return present(headers.arcSeals);
   }
@@ -410,7 +430,18 @@ function hasForwardingEvidence(
     (Array.isArray(headers.arcAuthenticationResults) &&
       headers.arcAuthenticationResults.length > 0) ||
     (Array.isArray(headers.arcSeals) && headers.arcSeals.length > 0) ||
+    authentication?.observations.some(
+      (observation) => observation.sourceHeader === "arc-authentication-results",
+    ) === true ||
     (authentication?.arcExplanation !== null && authentication?.arcExplanation !== undefined)
+  );
+}
+
+function hasEvaluableObservation(authentication: ParsedAuthenticationEvidence): boolean {
+  return authentication.observations.some(
+    (observation) =>
+      observation.sourceHeader !== "arc-authentication-results" &&
+      observation.resultClass === "registered",
   );
 }
 

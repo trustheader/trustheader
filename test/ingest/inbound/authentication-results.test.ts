@@ -81,6 +81,19 @@ describe("RFC 8601 Authentication-Results", () => {
       ).toThrow(AuthenticationHeaderError);
     }
   });
+
+  it("classifies the RFC 8601 SPF policy result as registered", () => {
+    const [observation] = parseAuthenticationEvidence(
+      { authenticationResults: ["receiver.invalid; spf=policy smtp.mailfrom=sender.invalid"] },
+      { dialect: "rfc8601" },
+    ).observations;
+
+    expect(observation).toMatchObject({
+      method: "spf",
+      result: "policy",
+      resultClass: "registered",
+    });
+  });
 });
 
 describe("named provisional receiver dialects", () => {
@@ -119,6 +132,35 @@ describe("named provisional receiver dialects", () => {
         }),
       ]),
     );
+  });
+
+  it("does not label an arbitrary unknown method as a documented receiver extension", () => {
+    const [observation] = parseAuthenticationEvidence(
+      { authenticationResults: ["receiver.invalid; invented=pass"] },
+      { dialect: "microsoft-365-provisional" },
+    ).observations;
+
+    expect(observation).toMatchObject({
+      method: "invented",
+      result: "pass",
+      resultClass: "unregistered-extension",
+      deviations: [],
+    });
+  });
+
+  it("retains the documented composite soft-pass as a receiver extension", () => {
+    const [observation] = parseAuthenticationEvidence(
+      { authenticationResults: ["receiver.invalid; compauth=softpass reason=000"] },
+      { dialect: "microsoft-365-provisional" },
+    ).observations;
+
+    expect(observation).toMatchObject({
+      method: "compauth",
+      result: "softpass",
+      resultClass: "receiver-extension",
+      reasonCode: "000",
+      deviations: ["receiver-extension-method"],
+    });
   });
 
   it("does not silently accept the Microsoft deviations in RFC mode", () => {
@@ -182,15 +224,31 @@ describe("RFC 7208 Received-SPF", () => {
 });
 
 describe("RFC 8617 ARC advisory evidence", () => {
-  it("names the highest passing sealing domain as an explanation without upgrading trust", () => {
+  it("requires cryptographic trust-anchor validation before naming a sealing domain", () => {
+    const input = {
+      authenticationResults: [],
+      arcAuthenticationResults: ["i=1; relay.invalid; dkim=pass header.d=sender.invalid"],
+      arcSeals: [
+        "i=1; a=rsa-sha256; cv=none; d=first-relay.invalid; s=arc; b=synthetic",
+        "i=2; a=rsa-sha256; cv=pass; d=relay.invalid; s=arc; b=synthetic",
+      ],
+    };
+
+    expect(
+      parseAuthenticationEvidence(input, {
+        dialect: "rfc8601",
+        arcAuthenticationResults: "rfc8617",
+      }).arcExplanation,
+    ).toBeNull();
+
     const parsed = parseAuthenticationEvidence(
       {
-        authenticationResults: [],
-        arcAuthenticationResults: ["i=1; relay.invalid; dkim=pass header.d=sender.invalid"],
-        arcSeals: [
-          "i=1; a=rsa-sha256; cv=none; d=first-relay.invalid; s=arc; b=synthetic",
-          "i=2; a=rsa-sha256; cv=pass; d=relay.invalid; s=arc; b=synthetic",
-        ],
+        ...input,
+        arcValidation: {
+          status: "pass",
+          cryptographicallyVerified: true,
+          trustAnchor: "relay.invalid",
+        },
       },
       { dialect: "rfc8601", arcAuthenticationResults: "rfc8617" },
     );
@@ -207,6 +265,49 @@ describe("RFC 8617 ARC advisory evidence", () => {
         provenance: AUTHENTICATION_UNVERIFIED_PROVENANCE,
       }),
     );
+  });
+
+  it("accepts a cryptographically validated single-set chain whose first cv is none", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [],
+        arcSeals: ["i=1; a=rsa-sha256; cv=none; d=relay.invalid; s=arc; b=synthetic"],
+        arcValidation: {
+          status: "pass",
+          cryptographicallyVerified: true,
+          trustAnchor: "relay.invalid",
+        },
+      },
+      { dialect: "rfc8601" },
+    );
+
+    expect(parsed.arcExplanation).toMatchObject({
+      sealingDomain: "relay.invalid",
+      instance: 1,
+      trustEffect: "none",
+    });
+  });
+
+  it("rejects invalid cv sequencing, duplicate seal tags and trust-anchor mismatch", () => {
+    const parse = (arcSeals: readonly string[], trustAnchor = "relay.invalid") =>
+      parseAuthenticationEvidence(
+        {
+          authenticationResults: [],
+          arcSeals,
+          arcValidation: { status: "pass", cryptographicallyVerified: true, trustAnchor },
+        },
+        { dialect: "rfc8601" },
+      );
+
+    expect(() =>
+      parse(["i=1; a=rsa-sha256; cv=pass; d=relay.invalid; s=arc; b=synthetic"]),
+    ).toThrow(/malformed-arc-chain/);
+    expect(() =>
+      parse(["i=1; a=rsa-sha256; cv=none; cv=pass; d=relay.invalid; s=arc; b=synthetic"]),
+    ).toThrow(/malformed-arc-seal/);
+    expect(() =>
+      parse(["i=1; a=rsa-sha256; cv=none; d=relay.invalid; s=arc; b=synthetic"], "other.invalid"),
+    ).toThrow(/arc-trust-anchor-mismatch/);
   });
 
   it("treats reported cv fail as no usable chain", () => {

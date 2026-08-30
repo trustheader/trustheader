@@ -19,7 +19,10 @@ describe("RDAP client", () => {
           status: ["clientTransferProhibited", "serverUpdateProhibited"],
           nameservers: [{ ldhName: "NS2.EXAMPLE.INVALID." }, { ldhName: "ns1.example.invalid" }],
           secureDNS: { delegationSigned: true },
-          events: [{ eventAction: "expiration", eventDate: "2030-01-01T00:00:00Z" }],
+          events: [
+            { eventAction: "registration", eventDate: "2026-07-15T12:30:00Z" },
+            { eventAction: "expiration", eventDate: "2030-01-01T00:00:00Z" },
+          ],
           entities: [{ roles: ["registrant"], handle: "opaque-handle" }],
         }),
       );
@@ -29,6 +32,7 @@ describe("RDAP client", () => {
       "https://registry.example.invalid/rdap/domain/www.example.com",
     );
     expect(state).toEqual({
+      registeredAt: "2026-07-15T12:30:00.000Z",
       expiryAt: "2030-01-01T00:00:00.000Z",
       lockCodes: ["client transfer prohibited", "server update prohibited"],
       nameservers: ["ns1.example.invalid", "ns2.example.invalid"],

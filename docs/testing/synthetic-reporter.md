@@ -107,3 +107,53 @@ Three, selectable per run, because they test different things:
 - **Direct delivery** — no third party in the path. This is the route for adversarial payloads: a
   commercial relay decompresses and scans attachments itself, so a compression bomb can choke its
   scanners, and being flagged for that is an operational problem rather than a moral one.
+
+## Exact route-matrix completion protocol
+
+Direct delivery is already a distinct proven transport. It is not
+authenticated submission and it is not a third-party relay. The route
+criterion remains open until both missing transports are independently named,
+configured, selected, and proved as the route they actually are.
+
+Before root changes the external rig, a durable owner-controlled source must
+name, for each missing transport:
+
+- the authorised service and endpoint;
+- the TLS mode and the server identity that must be verified;
+- the credential location, by location only and never by value;
+- the independent revocation procedure;
+- the permitted destination and payload handling rules; and
+- which route is the deployed default and which route selector chooses it.
+
+No provider, endpoint, TLS identity, credential source, or revocation path may
+be inferred from this repository. If any item is absent, park only that route.
+Do not copy a credential into the repository, tracker, command transcript, or
+rig evidence.
+
+The deployed dispatcher must expose a closed route choice with three honest
+identities: `direct`, `authenticated-submission`, and `third-party-relay`.
+Selecting one route must not silently fall back to another. A value-redacted
+read-back must prove the selected route and actual transport configuration
+before a message is sent. The default must be read from deployed state, not
+from this design document.
+
+For each missing route, root then performs exactly one ordinary,
+non-adversarial, repeatable report submission with a fresh opaque run
+correlation. Completion evidence must join all of the following without
+publishing real identifiers:
+
+1. the requested and deployed route identity;
+2. successful TLS/authentication or relay acceptance according to that
+   route's authorised contract;
+3. receipt by the Email Routing Worker; and
+4. one newly stored report row with mailed provenance for the same opaque run.
+
+A timeout, ambiguous acceptance, route fallback, absent Worker receipt, or
+absent storage row is unproven and is not retried automatically. Provider-side
+acceptance alone does not prove Worker receipt or storage. Worker receipt does
+not prove the requested transport was used. Both new route rows must be
+complete before MSS-0173's selectable-route criterion can close.
+
+Adversarial payloads are permanently excluded from authenticated submission
+and third-party relay. They use direct delivery only, even after another route
+becomes the default.

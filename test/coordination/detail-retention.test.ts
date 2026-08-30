@@ -9,7 +9,9 @@ import {
   drainReportDetails,
   expireReportDetails,
   MAX_DETAIL_RETENTION_TARGETS_PER_RUN,
+  measureReportDetailRetentionBacklog,
 } from "../../src/storage/detail-retention";
+import type { SqlCommand } from "../../src/storage/report-writer";
 import { expireScheduledReportDetails } from "../../src/workers/processor";
 
 declare module "cloudflare:test" {
@@ -22,6 +24,28 @@ declare module "cloudflare:test" {
 beforeAll(async () => applyD1Migrations(database(), env.TEST_MIGRATIONS));
 
 describe("report-detail retention", () => {
+  it("measures the complete eligible backlog before bounded deletion begins", async () => {
+    const database: DetailRetentionDatabase = {
+      all: <T>(command: SqlCommand) => {
+        expect(command.sql).toContain("COUNT(*) AS eligible_count");
+        expect(command.sql).toContain("MIN(received_at) AS oldest_received_at");
+        expect(command.params).toEqual(["2024-01-02T00:00:00.000Z", "2024-01-02T00:00:00.000Z"]);
+        return Promise.resolve([
+          { eligible_count: 12_801, oldest_received_at: "2024-01-01T00:00:00.000Z" },
+        ] as T[]);
+      },
+      batch: () => Promise.resolve(),
+    };
+
+    await expect(
+      measureReportDetailRetentionBacklog({
+        database,
+        now: new Date("2026-01-01T00:00:00.000Z"),
+        retentionDays: 730,
+      }),
+    ).resolves.toEqual({ eligible: 12_801, oldestEligibleAt: "2024-01-01T00:00:00.000Z" });
+  });
+
   it("uses DETAIL_RETENTION_DAYS for the scheduled cutoff", async () => {
     const bindings: unknown[][] = [];
     const statement = {
@@ -153,6 +177,41 @@ describe("report-detail retention", () => {
     expect(batch.mock.calls[0]?.[0].some((command) => command.params.includes(33))).toBe(false);
   });
 
+  it("drains applied D1 detail rows for multiple tenants without crossing their ownership", async () => {
+    const tenantIds = ["tenant-detail-retention-a", "tenant-detail-retention-b"];
+    for (const tenantId of tenantIds) {
+      await database()
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .bind(tenantId, `Detail retention ${tenantId}`, "2024-01-01T00:00:00.000Z")
+        .run();
+      for (let index = 0; index <= MAX_DETAIL_RETENTION_TARGETS_PER_RUN; index += 1) {
+        const reportId = await insertReport(
+          tenantId,
+          `applied-${tenantId}-${String(index)}`,
+          "dmarc-aggregate",
+          "2024-01-01T00:00:00.000Z",
+        );
+        await insertDmarcDetail(tenantId, reportId, false);
+      }
+    }
+
+    await expect(
+      drainReportDetails({
+        database: createD1DetailRetentionDatabase(database()),
+        now: new Date("2026-01-01T00:00:00.000Z"),
+        retentionDays: 730,
+      }),
+    ).resolves.toEqual({
+      dmarcRowsDeleted: 66,
+      tlsrptPoliciesDeleted: 0,
+      batches: 3,
+      hasMore: false,
+    });
+    await expect(
+      Promise.all(tenantIds.map((tenantId) => count(tenantId, "dmarc_row"))),
+    ).resolves.toEqual([0, 0]);
+  });
+
   it("drains more than the reference daily expiry volume across bounded pages", async () => {
     const targetCount = 10_240;
     let remaining = targetCount;
@@ -187,6 +246,42 @@ describe("report-detail retention", () => {
       hasMore: false,
     });
     expect(remaining).toBe(0);
+  });
+
+  it("reports a non-draining backlog at the exact 12,801-item cycle boundary", async () => {
+    const targetCount = 12_801;
+    let remaining = targetCount;
+    const database: DetailRetentionDatabase = {
+      all: <T>() => {
+        const count = Math.min(remaining, MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1);
+        return Promise.resolve(
+          Array.from({ length: count }, (_, index) => ({
+            kind: "dmarc" as const,
+            tenant_id: index % 2 === 0 ? "tenant-a" : "tenant-b",
+            detail_id: targetCount - remaining + index + 1,
+            received_at: "2024-01-01T00:00:00.000Z",
+          })) as T[],
+        );
+      },
+      batch: (commands) => {
+        remaining -= commands.length / 4;
+        return Promise.resolve();
+      },
+    };
+
+    await expect(
+      drainReportDetails({
+        database,
+        now: new Date("2026-01-01T00:00:00.000Z"),
+        retentionDays: 730,
+      }),
+    ).resolves.toEqual({
+      dmarcRowsDeleted: 12_800,
+      tlsrptPoliciesDeleted: 0,
+      batches: 400,
+      hasMore: true,
+    });
+    expect(remaining).toBe(1);
   });
 
   it("stops on a partial failure and replays the remaining detail page idempotently", async () => {

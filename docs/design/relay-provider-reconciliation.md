@@ -13,6 +13,13 @@ uncertainty: an ambiguous binding error leaves the attempt `accepted` in D1
 and returns `delivery-uncertain`; it does not rewrite it to a terminal
 failure. That is the correct at-most-once posture.
 
+Migration `0063` preserves the documented provider `messageId` for future
+successful binding calls. It is nullable by design, so every pre-migration row
+and every attempt without a successful terminal completion remains `NULL`.
+This closes only a future evidence-loss gap. A provider message identifier is
+not a caller-supplied idempotency key, and adding the column creates neither a
+lookup operation nor historical evidence.
+
 ## What the current provider interface proves
 
 The documented Email Sending Workers binding resolves `send()` with a
@@ -91,6 +98,33 @@ non-production conformance exercise demonstrate all of the following:
 Evidence layer for this document: design plus current primary documentation
 retrieval. It is not live provider reconciliation evidence, and it does not
 close the sent-mail acceptance criterion.
+
+## Historical-attempt decision procedure
+
+The old attempt has no provider message identifier, provider correlation
+identifier, idempotency-key digest, or immutable-payload digest. That absence
+is decisive. Root must not search by time window, sender, recipient shape,
+destination hash, mailbox visibility, bounce visibility, or aggregate-report
+rows and then treat a non-match as non-acceptance.
+
+Use this closed decision table if a provider later offers reconciliation:
+
+| Provider evidence | Product decision |
+| --- | --- |
+| Authenticated exact-invocation `accepted` | Persist the attestation; no resend |
+| Authenticated exact-invocation `not-accepted`, joined by a correlation identifier already stored for that invocation | Persist the attestation; a separately authorised new-send decision may be considered, but no automatic retry |
+| `unknown`, unavailable, timeout, malformed, or not durably persisted | Keep `delivery-uncertain`; no resend |
+| Time-window, address, destination-hash, delivery, bounce, mailbox, or aggregate-report inference | Insufficient evidence; no resend |
+
+For the historical attempt, the required stored correlation identifier does
+not exist. Unless the provider can authenticate and join the exact old
+invocation without an invented product-side key, the only valid result is
+permanent `delivery-uncertain`. No current root query or send can change that.
+
+Future reconciliation work needs a separately reviewed provider contract and
+a reserved migration identifier before it adds a submission key, immutable
+payload digest, attestation, or lookup state. Do not overload
+`provider_message_id` with any of those meanings.
 
 ## Sources consulted
 

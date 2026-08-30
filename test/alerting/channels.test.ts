@@ -53,7 +53,7 @@ describe("alert channel delivery", () => {
         subject: "Relay proof",
         text: "Bounded message",
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ messageId: "relay-message" });
     await expect(
       mailer.send({
         from: "attacker@example.invalid",

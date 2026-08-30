@@ -536,6 +536,27 @@ describe("pre-Queue durable inbox state machine", () => {
     expect(inbox.claimNextPublication(6)).toEqual({ status: "empty" });
   });
 
+  it("schedules a failed publication at its durable retry deadline", async () => {
+    const r2Key = "raw/unknown/2026-08-28/publication-backoff.eml";
+    const inbox = inboxWith(
+      { status: "resolved", authority: authority("tenant-a") },
+      { status: "resolved", authority: authority("tenant-a") },
+    );
+    reserve(inbox, r2Key);
+    await commitAndResolve(inbox, r2Key);
+    await expect(inbox.resolveNextAuthority(1)).resolves.toEqual({ status: "authorised", r2Key });
+    const claim = inbox.claimNextPublication(1);
+    expect(claim.status).toBe("publication-claimed");
+    if (claim.status !== "publication-claimed") throw new Error("expected publication claim");
+    expect(inbox.recordPublicationFailure({ r2Key, claimId: claim.claimId, now: 1 })).toEqual({
+      status: "publication-deferred",
+      r2Key,
+      retryAt: 6,
+    });
+
+    expect(inbox.nextActionAt(1)).toBe(6);
+  });
+
   it("publishes distinct quiet-tenant payloads while hostile admission continues", async () => {
     const hostile = Array.from(
       { length: 4 },

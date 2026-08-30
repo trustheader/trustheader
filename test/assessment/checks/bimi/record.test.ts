@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import recordPlugin from "../../../../src/assessment/checks/bimi/record";
+import { scoreFindings } from "../../../../src/assessment/scoring";
 import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
 
 function txtResponse(...records: string[]): DnsResponse {
@@ -33,8 +34,62 @@ function bimiResolver(): Resolver {
 }
 
 describe("BIMI record and logo check", () => {
-  it("reports the DMARC enforcement prerequisite before querying BIMI", async () => {
-    const query = vi.fn<Resolver["query"]>(() => Promise.resolve(txtResponse("v=DMARC1; p=none")));
+  it("reports an absent optional BIMI assertion as informational without grading DMARC", async () => {
+    const query = vi.fn<Resolver["query"]>((name) =>
+      Promise.resolve(name.startsWith("_dmarc.") ? txtResponse("v=DMARC1; p=none") : txtResponse()),
+    );
+    const fetcher = vi.fn<typeof fetch>();
+
+    const finding = await recordPlugin.check.run({
+      domain: "example.test",
+      resolver: { query },
+      fetcher,
+    });
+
+    expect(finding).toMatchObject({
+      checkId: "bimi-record-logo",
+      status: "info",
+      observed: "No BIMI assertion at the default selector",
+    });
+    expect(scoreFindings([{ finding, severity: recordPlugin.check.severity }])).toMatchObject({
+      score: 100,
+      earnedWeight: 5,
+      availableWeight: 5,
+    });
+    expect(query).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledWith("default._bimi.example.test", "TXT");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("does not treat an unrelated TXT record as a malformed BIMI assertion", async () => {
+    const query = vi.fn<Resolver["query"]>((name) =>
+      Promise.resolve(
+        name.startsWith("_dmarc.")
+          ? txtResponse("v=DMARC1; p=none")
+          : txtResponse("site-verification=unrelated"),
+      ),
+    );
+
+    await expect(
+      recordPlugin.check.run({ domain: "example.test", resolver: { query } }),
+    ).resolves.toMatchObject({
+      status: "info",
+      observed: "No BIMI assertion at the default selector",
+    });
+    expect(query).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledWith("default._bimi.example.test", "TXT");
+  });
+
+  it("fails a published BIMI assertion whose DMARC enforcement prerequisite is unmet", async () => {
+    const query = vi.fn<Resolver["query"]>((name) =>
+      Promise.resolve(
+        txtResponse(
+          name.startsWith("_dmarc.")
+            ? "v=DMARC1; p=none"
+            : "v=BIMI1; l=https://assets.example/logo.svg; a=",
+        ),
+      ),
+    );
     const fetcher = vi.fn<typeof fetch>();
 
     await expect(
@@ -48,8 +103,8 @@ describe("BIMI record and logo check", () => {
       status: "fail",
       observed: "DMARC policy p=none; pct=100",
     });
-    expect(query).toHaveBeenCalledOnce();
-    expect(query).toHaveBeenCalledWith("_dmarc.example.test", "TXT");
+    expect(query).toHaveBeenNthCalledWith(1, "default._bimi.example.test", "TXT");
+    expect(query).toHaveBeenNthCalledWith(2, "_dmarc.example.test", "TXT");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -71,7 +126,8 @@ describe("BIMI record and logo check", () => {
       status: "pass",
       observed: "Valid explicit no-logo declaration at the default selector",
     });
-    expect(query).toHaveBeenNthCalledWith(2, "default._bimi.example.test", "TXT");
+    expect(query).toHaveBeenNthCalledWith(1, "default._bimi.example.test", "TXT");
+    expect(query).toHaveBeenNthCalledWith(2, "_dmarc.example.test", "TXT");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -139,7 +195,8 @@ describe("BIMI record and logo check", () => {
         fetcher,
       }),
     ).resolves.toMatchObject({ status: "fail" });
-    expect(query).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenNthCalledWith(1, "default._bimi.example.test", "TXT");
+    expect(query).toHaveBeenNthCalledWith(2, "_dmarc.example.test", "TXT");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -168,6 +225,19 @@ describe("BIMI record and logo check", () => {
       observed: "No single valid BIMI assertion at the default selector",
     });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("fails a published BIMI assertion whose logo is unretrievable", async () => {
+    const finding = await recordPlugin.check.run({
+      domain: "example.test",
+      resolver: bimiResolver(),
+      fetcher: () => Promise.reject(new Error("network unavailable")),
+    });
+
+    expect(finding).toMatchObject({
+      status: "fail",
+      observed: "Logo retrieval failed.",
+    });
   });
 
   it("fetches and validates a Tiny Portable/Secure logo", async () => {

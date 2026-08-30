@@ -282,7 +282,7 @@ describe("header-only extraction", () => {
     expect(serialized).not.toContain("invalid-header-name");
   });
 
-  it("caps structural capture header cardinality without changing normal header limits", async () => {
+  it("makes a structurally truncated capture non-assessable without changing normal header limits", async () => {
     const fields = Array.from({ length: MAX_CAPTURE_HEADER_NAMES + 8 }, (_, index) => {
       return `X-Shape-${String(index)}: retained nowhere`;
     }).join("\r\n");
@@ -294,8 +294,9 @@ describe("header-only extraction", () => {
       },
     );
 
-    expect(result.structure?.outerHeaderNames).toHaveLength(MAX_CAPTURE_HEADER_NAMES);
-    expect(JSON.stringify(result.structure)).not.toContain("retained nowhere");
+    expect(result.structure).toBeUndefined();
+    expect(result.outer).toEqual(emptyHeaders);
+    expect(JSON.stringify(result)).not.toContain("retained nowhere");
   });
 
   it("retains a List-Id domain without retaining its display text or any local-part", async () => {

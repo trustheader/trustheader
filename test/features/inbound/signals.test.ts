@@ -156,6 +156,77 @@ describe("inbound header-only signals", () => {
     });
   });
 
+  it("carries a bounded RDAP registration date as a newly-registered observation", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: directHeaders(),
+    });
+    const signals = detectInboundSignals({
+      subjectCorrespondentDomain: "new.invalid",
+      receiptId: "receipt-new-domain",
+      observedAt: "2026-08-26T00:00:00.000Z",
+      monitoredDomains: [],
+      headers: { senderDomain: "new.invalid" },
+      quality,
+      registration: {
+        source: "rdap",
+        registeredAt: "2026-08-01T00:00:00.000Z",
+      },
+    });
+
+    expect(signals).toEqual([
+      expect.objectContaining({
+        kind: "newly-registered",
+        subjectCorrespondentDomain: "new.invalid",
+        evidence: {
+          registrationDate: "2026-08-01T00:00:00.000Z",
+          registrationAgeDays: 25,
+          source: "rdap",
+        },
+      }),
+    ]);
+  });
+
+  it("does not manufacture a newly-registered signal when RDAP has no usable registration date", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: directHeaders(),
+    });
+    const signals = detectInboundSignals({
+      subjectCorrespondentDomain: "unknown.invalid",
+      observedAt: "2026-08-26T00:00:00.000Z",
+      monitoredDomains: [],
+      headers: { senderDomain: "unknown.invalid" },
+      quality,
+      registration: { source: "rdap", registeredAt: null },
+    });
+
+    expect(signals).toEqual([]);
+  });
+
+  it("retains independent RDAP evidence when header verdict quality is unavailable", () => {
+    const result = detectInboundSignalSet({
+      subjectCorrespondentDomain: "new.invalid",
+      receiptId: "receipt-new-domain-unavailable-headers",
+      observedAt: "2026-08-26T00:00:00.000Z",
+      monitoredDomains: [],
+      headers: { senderDomain: "new.invalid" },
+      quality: assessInboundEvidence({
+        mxObservation: { status: "unavailable", hosts: [] },
+        headers: { senderDomain: "new.invalid" },
+      }),
+      registration: {
+        source: "rdap",
+        registeredAt: "2026-08-01T00:00:00.000Z",
+      },
+    });
+
+    expect(result.signals.map((signal) => signal.kind)).toEqual([
+      "not-assessable",
+      "newly-registered",
+    ]);
+  });
+
   it("keeps Reply-To missingness explicit and detects mismatch only after the seam is available", () => {
     expect(detectReplyToMismatch({ fromDomain: "sender.invalid" })).toMatchObject({
       status: "not-assessable",

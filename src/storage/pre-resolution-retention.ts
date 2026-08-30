@@ -56,6 +56,11 @@ export interface PreResolutionRetentionCycleResult {
   readonly decision: IngestBudgetDecision;
 }
 
+export interface PreResolutionRetentionBacklog {
+  readonly eligible: number;
+  readonly oldestEligibleAt: string | null;
+}
+
 export function createD1PreResolutionArchiveDatabase(
   database: D1Database,
 ): PreResolutionArchiveDatabase {
@@ -256,22 +261,26 @@ export async function maintainPreResolutionArchives(input: {
     });
     if (result.changes === 1) claimed.push({ ...target, claimToken });
   }
+  const retained = await revalidateRetentionClaims(input.database, claimed);
+  const rejected = claimed.filter((target) => !retained.includes(target));
+  await releasePreResolutionRetentionClaims(input.database, rejected);
+
   let rawDeleted = 0;
   let lifecycleDeleted = 0;
   const observedAt = new Date(now).toISOString();
 
-  const rawKeys = claimed
+  const rawKeys = retained
     .filter((target) => target.raw_present === 1)
     .map((target) => target.r2_key);
   try {
     if (rawKeys.length > 0) await input.archive.delete(rawKeys);
   } catch (error) {
-    await releasePreResolutionRetentionClaims(input.database, claimed);
+    await releasePreResolutionRetentionClaims(input.database, retained);
     throw error;
   }
   rawDeleted = rawKeys.length;
 
-  const commands = claimed.flatMap((target): PreResolutionSqlCommand[] => {
+  const commands = retained.flatMap((target): PreResolutionSqlCommand[] => {
     if (target.action === "delete-lifecycle") {
       lifecycleDeleted += 1;
       return [
@@ -323,6 +332,75 @@ export async function maintainPreResolutionArchives(input: {
         : "pre-resolution-retention-work-complete",
     }),
   };
+}
+
+export async function measurePreResolutionRetentionBacklog(input: {
+  readonly database: PreResolutionArchiveDatabase;
+  readonly now: Date;
+}): Promise<PreResolutionRetentionBacklog> {
+  const now = input.now.getTime();
+  if (!Number.isFinite(now)) throw new Error("now must be a valid date");
+  const rawCutoff = cutoff(now, PRE_RESOLUTION_RAW_RETENTION_DAYS);
+  const lifecycleCutoff = cutoff(now, PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS);
+  const rows = await input.database.all<{
+    readonly eligible_count: number;
+    readonly oldest_received_at: string | null;
+  }>({
+    sql: `SELECT COUNT(*) AS eligible_count, MIN(received_at) AS oldest_received_at
+      FROM pre_resolution_ingest_archive
+      WHERE (
+        received_at <= ?
+        OR (raw_deleted_at IS NULL AND received_at <= ?)
+      )
+        AND NOT EXISTS (
+          SELECT 1 FROM report
+          WHERE report.r2_key = pre_resolution_ingest_archive.r2_key
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM pre_resolution_processing_lease AS active_claim
+          WHERE active_claim.r2_key = pre_resolution_ingest_archive.r2_key
+            AND active_claim.expires_at > ?
+        )`,
+    params: [lifecycleCutoff, rawCutoff, now],
+  });
+  const row = rows[0];
+  if (
+    row === undefined ||
+    !Number.isSafeInteger(row.eligible_count) ||
+    row.eligible_count < 0 ||
+    (row.oldest_received_at !== null && !Number.isFinite(Date.parse(row.oldest_received_at)))
+  ) {
+    throw new Error("pre-resolution retention backlog measurement is invalid");
+  }
+  return { eligible: row.eligible_count, oldestEligibleAt: row.oldest_received_at };
+}
+
+async function revalidateRetentionClaims(
+  database: PreResolutionArchiveDatabase,
+  targets: readonly ClaimedRetentionTarget[],
+): Promise<readonly ClaimedRetentionTarget[]> {
+  const rawTargets = targets.filter((target) => target.raw_present === 1);
+  if (rawTargets.length === 0) return targets;
+  const rows = await database.all<{ readonly r2_key: string }>({
+    sql: `WITH claimed_retention (r2_key, claim_token) AS (
+      VALUES ${rawTargets.map(() => "(?, ?)").join(", ")}
+    )
+    SELECT lifecycle.r2_key
+    FROM pre_resolution_ingest_archive AS lifecycle
+    INNER JOIN claimed_retention AS claimed
+      ON claimed.r2_key = lifecycle.r2_key
+    INNER JOIN pre_resolution_processing_lease AS retention_claim
+      ON retention_claim.r2_key = lifecycle.r2_key
+     AND retention_claim.claim_token = claimed.claim_token
+     AND retention_claim.claim_kind = 'retention'
+    WHERE lifecycle.raw_deleted_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM report WHERE report.r2_key = lifecycle.r2_key
+      )`,
+    params: rawTargets.flatMap((target) => [target.r2_key, target.claimToken]),
+  });
+  const eligibleKeys = new Set(rows.map((row) => requiredArchiveKey(row.r2_key)));
+  return targets.filter((target) => target.raw_present === 0 || eligibleKeys.has(target.r2_key));
 }
 
 async function releasePreResolutionRetentionClaims(

@@ -13,6 +13,9 @@ export const DEFAULT_DLQ_SPIKE_THRESHOLD = 0.01;
 export const SPIKE_EVALUATION_RANGE = "5m" as const;
 export const SPIKE_FOR_DURATION = "15m" as const;
 export const DURABLE_INBOX_CAPACITY_SHED_EVENT = "durable-inbox-capacity-shed" as const;
+export const REPORT_DETAIL_RETENTION_BACKLOG_EVENT = "report-detail-retention-backlog" as const;
+export const PRE_RESOLUTION_RETENTION_BACKLOG_EVENT = "pre-resolution-retention-backlog" as const;
+export const RETENTION_BACKLOG_EVALUATION_RANGE = "48h" as const;
 export const DOMAIN_KEY_TEMPLATE = "${domain_key}" as const;
 export const NO_REPORT_RANGE_TEMPLATE = "${established_interval}" as const;
 export interface AlertQuery {
@@ -197,12 +200,60 @@ export const DURABLE_INBOX_CAPACITY_SHED_ALERT: IngestAlertDefinition = {
   },
 };
 
+function retentionBacklogAlert(input: {
+  readonly uid: string;
+  readonly title: string;
+  readonly event: string;
+  readonly runbook: string;
+}): IngestAlertDefinition {
+  return {
+    stack: OBSERVABILITY_STACK,
+    uid: input.uid,
+    title: input.title,
+    severity: "critical",
+    for: "15m",
+    noDataState: "OK",
+    errorState: "Error",
+    queries: [
+      {
+        refId: "backlog",
+        datasource: "logs",
+        query: `sum(count_over_time(${LOKI_STREAM_SELECTORS.processor} | json | event=${JSON.stringify(input.event)} [${RETENTION_BACKLOG_EVALUATION_RANGE}]))`,
+      },
+    ],
+    condition: { refId: "backlog", operator: "gt", threshold: 0, unit: "count" },
+    labels: { alert_family: "retention", alert_kind: input.event },
+    annotations: {
+      summary: `${input.title} remained after a bounded scheduled maintenance cycle.`,
+      runbook: input.runbook,
+    },
+  };
+}
+
+export const REPORT_DETAIL_RETENTION_BACKLOG_ALERT = retentionBacklogAlert({
+  uid: "dmarc-retention-report-detail-backlog",
+  title: "Report-detail retention backlog",
+  event: REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
+  runbook:
+    "Inspect eligibleBefore, eligibleAfter, oldestEligibleAt, deleted counts, batches and hasMore; compare the daily eligible and delete rates before changing a bound.",
+});
+
+export const PRE_RESOLUTION_RETENTION_BACKLOG_ALERT = retentionBacklogAlert({
+  uid: "dmarc-retention-pre-resolution-backlog",
+  title: "Pre-resolution retention backlog",
+  event: PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+  runbook:
+    "Inspect eligibleBefore, eligibleAfter, oldestEligibleAt, rawDeleted, lifecycleDeleted, batches and hasMore; confirm report and processing-lease vetoes before changing a bound.",
+});
+
 export const INGEST_ALERT_DEFINITIONS = Object.freeze([
   NO_REPORT_ALERT_TEMPLATE,
   UNKNOWN_SPIKE_ALERT,
   DLQ_SPIKE_ALERT,
   TERMINAL_DLQ_FAILURE_ALERT,
   DURABLE_INBOX_CAPACITY_SHED_ALERT,
+  REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
+  PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
 ] as const);
 
 function durationForLokiRange(

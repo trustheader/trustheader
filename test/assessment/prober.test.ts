@@ -7,6 +7,7 @@ import {
   isSmtpProbeRequestV1,
   isSmtpProbeResultV1,
   runSmtpProbeCheck,
+  type SmtpProbeAuthorizer,
   type SmtpProbeRequestV1,
   type SmtpProbeResultV1,
 } from "../../src/assessment/prober";
@@ -17,6 +18,8 @@ it("returns skipped without evaluating when no prober client is configured", asy
   const finding = await runSmtpProbeCheck({
     checkId: "tls-live-starttls",
     client: null,
+    tenantId: "tenant-one",
+    authorizer: null,
     request: request(),
     evaluate,
   });
@@ -46,6 +49,8 @@ it("passes structured STARTTLS, certificate and TLSA evidence to a check", async
   const finding = await runSmtpProbeCheck({
     checkId: "tls-live-starttls",
     client: { probe: () => Promise.resolve(result) },
+    tenantId: "tenant-one",
+    authorizer: authorizer(),
     request: request(),
     evaluate,
   });
@@ -67,6 +72,8 @@ it("rejects TLSA match indexes outside the request record list", async () => {
             tlsa: { ...result.tlsa, matchedRecordIndexes: [1] },
           }),
       },
+      tenantId: "tenant-one",
+      authorizer: authorizer(),
       request: request(),
       evaluate: () =>
         Promise.resolve({
@@ -78,6 +85,64 @@ it("rejects TLSA match indexes outside the request record list", async () => {
         }),
     }),
   ).rejects.toThrow("SMTP probe result does not match its request");
+});
+
+it("does not invoke the prober when the tenant does not own the policy domain", async () => {
+  const probe = vi.fn(() => Promise.resolve(probeResult()));
+  const evaluate = vi.fn();
+  const authorize = vi.fn(() => Promise.resolve({ status: "denied" }));
+
+  const finding = await runSmtpProbeCheck({
+    checkId: "tls-dane",
+    client: { probe },
+    tenantId: "tenant-one",
+    authorizer: { authorize },
+    request: request(),
+    evaluate,
+  });
+
+  expect(authorize).toHaveBeenCalledWith({
+    tenantId: "tenant-one",
+    policyDomain: "example.invalid",
+  });
+  expect(probe).not.toHaveBeenCalled();
+  expect(evaluate).not.toHaveBeenCalled();
+  expect(finding).toMatchObject({ checkId: "tls-dane", status: "skipped" });
+});
+
+it("rejects an authorization decision for another tenant before probing", async () => {
+  const probe = vi.fn(() => Promise.resolve(probeResult()));
+
+  const finding = await runSmtpProbeCheck({
+    checkId: "tls-dane",
+    client: { probe },
+    tenantId: "tenant-one",
+    authorizer: authorizer({ tenantId: "tenant-two" }),
+    request: request(),
+    evaluate: vi.fn(),
+  });
+
+  expect(probe).not.toHaveBeenCalled();
+  expect(finding).toMatchObject({ checkId: "tls-dane", status: "skipped" });
+});
+
+it("keeps ownership-authority failure skipped and never invokes the prober", async () => {
+  const probe = vi.fn(() => Promise.resolve(probeResult()));
+
+  const finding = await runSmtpProbeCheck({
+    checkId: "tls-dane",
+    client: { probe },
+    tenantId: "tenant-one",
+    authorizer: {
+      authorize: () => Promise.reject(new Error("synthetic ownership lookup outage")),
+    },
+    request: request(),
+    evaluate: vi.fn(),
+  });
+
+  expect(probe).not.toHaveBeenCalled();
+  expect(finding).toMatchObject({ checkId: "tls-dane", status: "skipped" });
+  expect(finding.detail).toContain("ownership authorization is unavailable");
 });
 
 it("accepts only the frozen versioned port-25 request and result shapes", () => {
@@ -241,5 +306,18 @@ function probeResult(): SmtpProbeResultV1 {
       detail: null,
     },
     error: null,
+  };
+}
+
+function authorizer(
+  overrides: Partial<{ tenantId: string; policyDomain: string }> = {},
+): SmtpProbeAuthorizer {
+  return {
+    authorize: () =>
+      Promise.resolve({
+        status: "authorized",
+        tenantId: overrides.tenantId ?? "tenant-one",
+        policyDomain: overrides.policyDomain ?? request().target.policyDomain,
+      }),
   };
 }

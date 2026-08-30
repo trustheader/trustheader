@@ -11,6 +11,7 @@ import InboundPage, {
   CorrespondentList,
   inboundCorrespondentsResponse,
 } from "../../src/client/inbound.jsx";
+import { InboundVerdictQualityBanner } from "../../src/client/inbound-coverage.jsx";
 
 describe("inbound read surfaces", () => {
   it("discloses incomplete, policy-biased coverage on setup and every rendered evidence surface", () => {
@@ -50,6 +51,7 @@ describe("inbound read surfaces", () => {
       status: "ok",
       data: {
         correspondents: [correspondent("sender.invalid")],
+        quality: quality("not-assessable"),
       },
     };
 
@@ -60,6 +62,16 @@ describe("inbound read surfaces", () => {
         data: { correspondents: [{ ...correspondent("sender.invalid"), volume: 1.5 }] },
       }),
     ).toBeNull();
+  });
+
+  it("renders a tenant quality banner wherever a verdict count is shown", () => {
+    const markup = renderToStaticMarkup(
+      createElement(InboundVerdictQualityBanner, { quality: quality("not-assessable") }),
+    );
+
+    expect(markup).toContain('data-inbound-verdict-quality="not-assessable"');
+    expect(markup).toContain("excluded from scores and rates");
+    expect(markup).toContain("Assess the original receiving hop separately.");
   });
 
   it("renders inventory counts, first contact and separated forwarding/list populations", () => {
@@ -117,9 +129,32 @@ describe("inbound read surfaces", () => {
     expect(markup).toContain('data-inbound-signal="not-assessable"');
     expect(markup).toContain("Not assessable");
     expect(markup).toContain("sender.invalid");
-    expect(markup).toContain("This evidence is not counted as pass or fail.");
+    expect(markup).toContain("This evidence is excluded from inbound scores and rates.");
     expect(markup).not.toContain("message body");
     expect(markup).not.toContain("subject");
+  });
+
+  it("labels a newly-registered domain as an RDAP observation rather than a platform verdict", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SignalList, {
+        signals: [
+          {
+            id: "synthetic:newly-registered:sender.invalid",
+            kind: "newly-registered",
+            subjectCorrespondentDomain: "sender.invalid",
+            evidence: {
+              registrationDate: "2026-08-01T00:00:00.000Z",
+              registrationAgeDays: 25,
+              source: "rdap",
+            },
+            observedAt: "2026-08-26T10:00:00.000Z",
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain("Newly registered sender domain");
+    expect(markup).toContain("RDAP observation carried as data, not this service&#x27;s verdict.");
   });
 });
 
@@ -141,5 +176,20 @@ function correspondent(domain) {
         listIdDomains: [],
       },
     ],
+  };
+}
+
+function quality(status) {
+  return {
+    status,
+    qualityState: status,
+    assessedAt: "2026-08-26T10:00:00.000Z",
+    reason: "forwarded-re-evaluation",
+    remediation: "Assess the original receiving hop separately.",
+    exclusion: {
+      fromScores: status !== "assessable",
+      fromRates: status !== "assessable",
+      visible: true,
+    },
   };
 }

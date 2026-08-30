@@ -100,8 +100,9 @@ export async function handle(
 }
 
 /**
- * The root-owned entrypoint invokes this only for a relay capability bearer
- * before the Access gate. Control-plane actions never reach this function.
+ * Reserved for the separate root-owned relay Worker entrypoint. The Access-
+ * protected app Worker must never bypass its Access gate to invoke this path;
+ * control-plane actions never reach this function.
  */
 export async function handleSubmission(
   request: Request,

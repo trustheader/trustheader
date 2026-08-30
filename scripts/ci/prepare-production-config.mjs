@@ -1,0 +1,288 @@
+#!/usr/bin/env node
+/* global console */
+
+import { readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+
+import ts from "typescript";
+
+const WORKER_ENVIRONMENTS = ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"];
+const TRACKED_PREFIX = "dmarc-reporties";
+const PRODUCTION_PREFIX = "prd-trustheader";
+const REMOVED_OPTIONAL_SECRET = "OTLP_EXPORT_AUTHORIZATION";
+const REMOVED_FORWARD_SECRET = "OUT_OF_SCOPE_MAIL_FORWARD_TO";
+const APP_SECRET = "ACCESS_ADMIN_IDENTITIES";
+const MCP_SECRET = "MCP_AUTH_TOKEN";
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function object(value, label) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    fail(`${label} must be an object`);
+  }
+  return value;
+}
+
+function exactKeys(value, expected, label) {
+  const actual = Object.keys(object(value, label)).sort();
+  const wanted = [...expected].sort();
+  if (actual.length !== wanted.length || actual.some((key, index) => key !== wanted[index])) {
+    fail(`${label} must contain exactly the frozen keys`);
+  }
+}
+
+function parseJson(text, label) {
+  try {
+    return object(JSON.parse(text), label);
+  } catch {
+    fail(`${label} is invalid JSON`);
+  }
+}
+
+function parseJsonc(fileName, text) {
+  const result = ts.parseConfigFileTextToJson(fileName, text);
+  if (result.error !== undefined || result.config === undefined) {
+    fail("tracked configuration is invalid JSONC");
+  }
+  return object(result.config, "tracked configuration");
+}
+
+function assertPrefixResolution(tracked, resolved, label = "configuration") {
+  if (typeof tracked === "string") {
+    if (tracked.startsWith(TRACKED_PREFIX)) {
+      const expected = `${PRODUCTION_PREFIX}${tracked.slice(TRACKED_PREFIX.length)}`;
+      if (resolved !== expected)
+        fail(`${label} does not use the frozen production resource prefix`);
+    }
+    return;
+  }
+  if (Array.isArray(tracked)) {
+    if (!Array.isArray(resolved)) return;
+    for (let index = 0; index < tracked.length; index += 1) {
+      assertPrefixResolution(tracked[index], resolved[index], `${label}[${index}]`);
+    }
+    return;
+  }
+  if (tracked === null || typeof tracked !== "object") return;
+  if (resolved === null || typeof resolved !== "object") return;
+  for (const [key, value] of Object.entries(tracked)) {
+    assertPrefixResolution(value, resolved[key], `${label}.${key}`);
+  }
+}
+
+function validateSecretMap(tracked, resolved, protectedConfig) {
+  const trackedWorkers = object(tracked.env, "tracked Worker environments");
+  const resolvedWorkers = object(resolved.env, "resolved Worker environments");
+  const secretNames = object(
+    object(object(protectedConfig, "protected configuration").identifiers, "protected identifiers")
+      .secretNames,
+    "protected secretNames",
+  );
+  const expectedWorkers = WORKER_ENVIRONMENTS.filter(
+    (workerName) => (trackedWorkers[workerName].secrets_store_secrets ?? []).length > 0,
+  );
+  exactKeys(secretNames, expectedWorkers, "protected secretNames");
+
+  let occurrences = 0;
+  const distinctNames = new Set();
+  for (const workerName of expectedWorkers) {
+    const trackedSecrets = trackedWorkers[workerName].secrets_store_secrets ?? [];
+    const resolvedSecrets = resolvedWorkers[workerName].secrets_store_secrets ?? [];
+    const expectedBindings = trackedSecrets.map((secret) => secret.binding);
+    exactKeys(secretNames[workerName], expectedBindings, `protected secretNames.${workerName}`);
+    if (resolvedSecrets.length !== trackedSecrets.length) {
+      fail(`${workerName} must retain every frozen Secrets Store binding occurrence`);
+    }
+    for (const [index, trackedSecret] of trackedSecrets.entries()) {
+      const expectedName = `PRODUCTION_${trackedSecret.secret_name}`;
+      if (secretNames[workerName][trackedSecret.binding] !== expectedName) {
+        fail(`protected secretNames.${workerName}.${trackedSecret.binding} is mismatched`);
+      }
+      const resolvedSecret = resolvedSecrets[index];
+      if (
+        resolvedSecret?.binding !== trackedSecret.binding ||
+        resolvedSecret?.secret_name !== expectedName
+      ) {
+        fail(`${workerName}.${trackedSecret.binding} resolved to the wrong secret binding`);
+      }
+      occurrences += 1;
+      distinctNames.add(expectedName);
+    }
+  }
+  if (occurrences !== 10 || distinctNames.size !== 7) {
+    fail("production requires exactly ten secret binding occurrences and seven stored names");
+  }
+  return { distinctSecretNames: distinctNames.size, secretBindingOccurrences: occurrences };
+}
+
+function validateWorkerShape(tracked, resolved) {
+  exactKeys(tracked.env, WORKER_ENVIRONMENTS, "tracked Worker environments");
+  exactKeys(resolved.env, WORKER_ENVIRONMENTS, "resolved Worker environments");
+  for (const workerName of WORKER_ENVIRONMENTS) {
+    const expectedName = `${PRODUCTION_PREFIX}${tracked.env[workerName].name.slice(TRACKED_PREFIX.length)}`;
+    if (
+      !tracked.env[workerName].name.startsWith(TRACKED_PREFIX) ||
+      resolved.env[workerName].name !== expectedName
+    ) {
+      fail(`${workerName} does not use the frozen production resource prefix`);
+    }
+  }
+  const workflows = resolved.env.app.workflows ?? [];
+  const pending = workflows.filter((workflow) => workflow.binding === "PENDING_CHANGES_WORKFLOW");
+  if (
+    pending.length !== 1 ||
+    pending[0].name !== `${PRODUCTION_PREFIX}-pending-changes` ||
+    pending[0].class_name !== "PendingChangeWorkflow"
+  ) {
+    fail("pending-changes must remain the prefixed Workflow binding, not a Worker environment");
+  }
+  assertPrefixResolution(tracked, resolved);
+}
+
+function preparePlainSecrets(production) {
+  for (const workerName of WORKER_ENVIRONMENTS) {
+    const worker = production.env[workerName];
+    const required = [...(worker.secrets?.required ?? [])];
+    for (const secretName of required) {
+      const removable =
+        secretName === REMOVED_OPTIONAL_SECRET ||
+        (workerName === "ingest" && secretName === REMOVED_FORWARD_SECRET) ||
+        (workerName === "mcp" && secretName === MCP_SECRET);
+      if (!removable) {
+        fail(`${workerName} declares an unassigned plain Worker secret ${secretName}`);
+      }
+    }
+    worker.secrets = {
+      ...(worker.secrets ?? {}),
+      required: workerName === "app" ? [APP_SECRET] : workerName === "mcp" ? [MCP_SECRET] : [],
+    };
+    if (worker.vars !== undefined) delete worker.vars.OTLP_EXPORT_ENDPOINT;
+  }
+
+  const ingest = production.env.ingest;
+  ingest.vars.OUT_OF_SCOPE_MAIL_DISPOSITION = "reject";
+  delete ingest.vars.OUT_OF_SCOPE_MAIL_FORWARD_TO;
+  if (
+    ingest.vars.OUT_OF_SCOPE_MAIL_DISPOSITION !== "reject" ||
+    ingest.secrets.required.includes(REMOVED_FORWARD_SECRET)
+  ) {
+    fail("production ingest must reject out-of-scope mail before archive or queue work");
+  }
+}
+
+function validateExposureBoundary(production) {
+  const app = production.env.app;
+  if (app.workers_dev !== false || app.preview_urls !== false) {
+    fail("authenticated app workers_dev and preview_urls must be disabled");
+  }
+  const appRoutes = (app.routes ?? []).map((route) => route.pattern);
+  const publicRoutes = (production.env.public.routes ?? []).map((route) => route.pattern);
+  if (
+    appRoutes.length === 0 ||
+    publicRoutes.length === 0 ||
+    appRoutes.some((route) => publicRoutes.includes(route))
+  ) {
+    fail("authenticated and public Worker routes must remain disjoint");
+  }
+}
+
+/** Prepare the final and no-exposure Durable Object bootstrap configurations. */
+export function prepareProductionConfigs({ tracked, resolved, protectedConfig }) {
+  validateWorkerShape(tracked, resolved);
+  const secretSummary = validateSecretMap(tracked, resolved, protectedConfig);
+  const production = structuredClone(resolved);
+  preparePlainSecrets(production);
+  validateExposureBoundary(production);
+
+  const bootstrap = structuredClone(production);
+  for (const worker of Object.values(bootstrap.env)) {
+    worker.workers_dev = false;
+    worker.preview_urls = false;
+    delete worker.routes;
+    delete worker.triggers;
+  }
+  return {
+    bootstrap,
+    production,
+    summary: { ...secretSummary, workerCount: WORKER_ENVIRONMENTS.length },
+  };
+}
+
+function parseArguments(argumentsList) {
+  const allowed = new Set(["--tracked", "--resolved", "--output", "--bootstrap-output"]);
+  const options = {};
+  for (let index = 0; index < argumentsList.length; index += 2) {
+    const argument = argumentsList[index];
+    const value = argumentsList[index + 1];
+    if (!allowed.has(argument) || value === undefined || value.startsWith("--")) {
+      fail("invalid production configuration preparation arguments");
+    }
+    const key = argument.slice(2).replaceAll("-", "_");
+    if (options[key] !== undefined) fail(`${argument} must be declared exactly once`);
+    options[key] = value;
+  }
+  for (const argument of allowed) {
+    const key = argument.slice(2).replaceAll("-", "_");
+    if (options[key] === undefined) fail(`${argument} is required`);
+  }
+  return options;
+}
+
+async function main() {
+  const options = parseArguments(process.argv.slice(2));
+  const trackedPath = path.resolve(options.tracked);
+  const resolvedPath = path.resolve(options.resolved);
+  const protectedConfig = parseJson(
+    process.env.DEPLOYMENT_PROTECTED_CONFIG ?? "",
+    "protected deployment configuration",
+  );
+  const prepared = prepareProductionConfigs({
+    protectedConfig,
+    resolved: parseJson(await readFile(resolvedPath, "utf8"), "resolved configuration"),
+    tracked: parseJsonc(trackedPath, await readFile(trackedPath, "utf8")),
+  });
+  const outputPath = path.resolve(options.output);
+  const bootstrapOutputPath = path.resolve(options.bootstrap_output);
+  const runnerTemp = process.env.RUNNER_TEMP;
+  if (typeof runnerTemp !== "string" || !path.isAbsolute(runnerTemp)) {
+    fail("RUNNER_TEMP must be an absolute path");
+  }
+  const runnerTempPath = path.resolve(runnerTemp);
+  if (
+    path.dirname(resolvedPath) !== runnerTempPath ||
+    path.dirname(outputPath) !== runnerTempPath ||
+    path.dirname(bootstrapOutputPath) !== runnerTempPath ||
+    new Set([resolvedPath, outputPath, bootstrapOutputPath]).size !== 3
+  ) {
+    fail("resolved and prepared configurations must be separate direct children of RUNNER_TEMP");
+  }
+  try {
+    await writeFile(outputPath, `${JSON.stringify(prepared.production, null, 2)}\n`, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
+    await writeFile(bootstrapOutputPath, `${JSON.stringify(prepared.bootstrap, null, 2)}\n`, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
+  } catch (error) {
+    await Promise.all([rm(outputPath, { force: true }), rm(bootstrapOutputPath, { force: true })]);
+    throw error;
+  }
+  console.log(
+    `Production configuration prepared: ${prepared.summary.workerCount} Workers, ${prepared.summary.secretBindingOccurrences} secret bindings, ${prepared.summary.distinctSecretNames} stored names.`,
+  );
+}
+
+if (
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
+  await main();
+}

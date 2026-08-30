@@ -27,7 +27,7 @@ import {
   createDependencyMonitor,
   type DependencyState,
 } from "../dns/dependencies";
-import { createRdapClient, type RdapCache } from "../domains/rdap";
+import { createRdapClient, type RdapCache, type RdapClient } from "../domains/rdap";
 import { lookupAsn, refreshAsnIndex } from "../enrichment/asn-index";
 import { enrichObservedSource } from "../enrichment/observed-source";
 import {
@@ -53,7 +53,11 @@ import {
   createD1CorrespondentPostureRepository,
   createRegistryCorrespondentPostureCheckRunner,
 } from "../features/inbound/posture";
-import { createD1InboundSignalStore, detectInboundSignals } from "../features/inbound/signals";
+import {
+  createD1InboundSignalStore,
+  detectInboundSignalSet,
+  type InboundRdapRegistration,
+} from "../features/inbound/signals";
 import {
   createD1InboundAssessabilityStore,
   persistInboundQuality,
@@ -85,6 +89,8 @@ import {
   emitTerminalDeadLetterFailure,
   INGEST_SPANS,
   observeDirectOtlp,
+  PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+  REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
   type WorkerTracing,
 } from "../observability";
 import {
@@ -100,6 +106,7 @@ import {
   type DetailRetentionCycleResult,
   detailRetentionDays,
   drainReportDetails,
+  measureReportDetailRetentionBacklog,
 } from "../storage/detail-retention";
 import {
   createD1FailureRetentionDatabase,
@@ -115,6 +122,7 @@ import {
   clearPreResolutionArchive,
   createD1PreResolutionArchiveDatabase,
   drainPreResolutionArchives,
+  measurePreResolutionRetentionBacklog,
   recordPreResolutionArchive,
   releasePreResolutionProcessing,
 } from "../storage/pre-resolution-retention";
@@ -643,17 +651,44 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
-        const result = await expireScheduledReportDetails(env, new Date());
+        const now = new Date();
+        const database = createD1DetailRetentionDatabase(env.DB);
+        const retentionDays = detailRetentionDays(env.DETAIL_RETENTION_DAYS);
+        const before = await measureReportDetailRetentionBacklog({
+          database,
+          now,
+          retentionDays,
+        });
+        const result = await drainReportDetails({ database, now, retentionDays });
+        const after = await measureReportDetailRetentionBacklog({ database, now, retentionDays });
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
             level: result.hasMore ? "error" : "info",
             event: "report-detail-retention-completed",
             worker: "processor",
+            eligibleBefore: before.eligible,
+            eligibleAfter: after.eligible,
+            oldestEligibleAt: after.oldestEligibleAt,
+            deleted: result.dmarcRowsDeleted + result.tlsrptPoliciesDeleted,
             ...result,
           }),
         );
-        if (result.hasMore) {
+        if (result.hasMore || after.eligible > 0) {
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              event: REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
+              worker: "processor",
+              eligibleBefore: before.eligible,
+              eligibleAfter: after.eligible,
+              oldestEligibleAt: after.oldestEligibleAt,
+              deleted: result.dmarcRowsDeleted + result.tlsrptPoliciesDeleted,
+              batches: result.batches,
+              hasMore: result.hasMore,
+            }),
+          );
           throw new Error("report-detail retention remained backlogged after the bounded cycle");
         }
       } catch (error: unknown) {
@@ -771,17 +806,24 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       }
       try {
+        const now = new Date();
+        const database = createD1PreResolutionArchiveDatabase(env.DB);
+        const before = await measurePreResolutionRetentionBacklog({ database, now });
         const result = await drainPreResolutionArchives({
-          database: createD1PreResolutionArchiveDatabase(env.DB),
+          database,
           archive: env.ARCHIVE,
-          now: new Date(),
+          now,
         });
+        const after = await measurePreResolutionRetentionBacklog({ database, now });
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
             level: result.hasMore ? "error" : "info",
             event: "pre-resolution-retention-completed",
             worker: "processor",
+            eligibleBefore: before.eligible,
+            eligibleAfter: after.eligible,
+            oldestEligibleAt: after.oldestEligibleAt,
             rawDeleted: result.rawDeleted,
             lifecycleDeleted: result.lifecycleDeleted,
             batches: result.batches,
@@ -789,7 +831,22 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             disposition: result.decision.disposition,
           }),
         );
-        if (result.hasMore) {
+        if (result.hasMore || after.eligible > 0) {
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              event: PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+              worker: "processor",
+              eligibleBefore: before.eligible,
+              eligibleAfter: after.eligible,
+              oldestEligibleAt: after.oldestEligibleAt,
+              rawDeleted: result.rawDeleted,
+              lifecycleDeleted: result.lifecycleDeleted,
+              batches: result.batches,
+              hasMore: result.hasMore,
+            }),
+          );
           throw new Error("pre-resolution retention remained backlogged after the bounded cycle");
         }
       } catch (error: unknown) {
@@ -873,6 +930,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       });
       const triage = createD1TriageDatabase(env.DB);
       const receiptEvents = createD1ReceiptEventDatabase(env.DB);
+      const inboundRdap = createRdapClient({ cache: createRdapKvCache(env.CACHE) });
       if (batch.queue.endsWith("-dlq")) {
         const reportDeadLetters: Message[] = [];
         for (const message of batch.messages) {
@@ -881,7 +939,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             continue;
           }
           try {
-            await persistInboundMessageAnalysis(env.DB, message.body);
+            await persistInboundMessageAnalysis(env.DB, message.body, inboundRdap);
             message.ack();
           } catch (error: unknown) {
             if (message.attempts === 6) {
@@ -1090,7 +1148,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           continue;
         }
         try {
-          await persistInboundMessageAnalysis(env.DB, message.body);
+          await persistInboundMessageAnalysis(env.DB, message.body, inboundRdap);
           message.ack();
         } catch {
           // The queue contains metadata only. Exhausted retries move the same
@@ -1519,6 +1577,7 @@ function sourceNetwork(address: string): string {
 async function persistInboundMessageAnalysis(
   database: D1Database,
   message: InboundCopyMessage,
+  rdap: Pick<RdapClient, "lookup">,
 ): Promise<void> {
   const parsedAuthentication = parseInboundAuthenticationEvidence(message);
   await persistInboundCopyMessage(
@@ -1550,7 +1609,11 @@ async function persistInboundMessageAnalysis(
       message.headers.arcSeals.length === 0,
   });
   const store = createD1InboundSignalStore(database);
-  const signals = detectInboundSignals({
+  const registration = await resolveInboundRdapRegistration(
+    rdap,
+    message.correspondent.senderDomain,
+  );
+  const detection = detectInboundSignalSet({
     subjectCorrespondentDomain: message.correspondent.senderDomain,
     receiptId: message.receiptId,
     observedAt: message.receivedAt,
@@ -1558,9 +1621,24 @@ async function persistInboundMessageAnalysis(
     headers: message.headers,
     authentication: parsedAuthentication.evidence,
     quality,
+    registration,
     replyToState: "not-retained",
   });
-  for (const signal of signals) await store.save(message.tenantId, signal, signal.id);
+  for (const signal of detection.signals) await store.save(message.tenantId, signal, signal.id);
+}
+
+export async function resolveInboundRdapRegistration(
+  rdap: Pick<RdapClient, "lookup">,
+  domain: string,
+): Promise<InboundRdapRegistration | null> {
+  try {
+    const state = await rdap.lookup(domain);
+    return { source: "rdap", registeredAt: state.registeredAt ?? null };
+  } catch {
+    // Registration is enrichment. A registry or cache outage must not consume
+    // the inbound Queue message's processing retry budget.
+    return null;
+  }
 }
 
 const processorHandler = createProcessorHandler();

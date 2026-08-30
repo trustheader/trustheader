@@ -6,6 +6,7 @@ import {
   persistInboundQuality,
   summariseInboundVerdicts,
 } from "../../../src/features/inbound/verdict-quality";
+import { parseAuthenticationEvidence } from "../../../src/ingest/inbound/authentication-results";
 
 const directMx = {
   status: "available" as const,
@@ -70,6 +71,41 @@ describe("inbound verdict quality", () => {
     expect(approved.status).toBe("assessable");
   });
 
+  it("detects an unlisted gateway even when its hostname has no gateway-like label", () => {
+    const assessment = assessInboundEvidence({
+      mxObservation: {
+        status: "available",
+        hosts: ["edge.example.invalid"],
+        expectedMailboxDomains: ["mx.mailbox.invalid"],
+      },
+      headers: { authenticationResults: ["edge.example.invalid; dmarc=pass"] },
+    });
+
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      reason: "gateway-in-path",
+      scoreable: false,
+    });
+  });
+
+  it("does not let one approved MX hide another unapproved path", () => {
+    const assessment = assessInboundEvidence({
+      mxObservation: {
+        status: "available",
+        hosts: ["approved.gateway.invalid", "unapproved.example.invalid"],
+        expectedMailboxDomains: ["mx.mailbox.invalid"],
+        skipListedGatewayDomains: ["approved.gateway.invalid"],
+      },
+      headers: { authenticationResults: ["mx.mailbox.invalid; dmarc=pass"] },
+    });
+
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      reason: "gateway-in-path",
+      scoreable: false,
+    });
+  });
+
   it.each([
     ["forwarded-re-evaluation", { forwardedReevaluation: true }],
     ["wrapper-only-evidence", { wrapperOnly: true }],
@@ -104,6 +140,45 @@ describe("inbound verdict quality", () => {
     expect(assessment).toMatchObject({
       status: "unavailable",
       reason: "mx-observation-unavailable",
+      scoreable: false,
+    });
+  });
+
+  it("does not let a parsed Received-SPF observation stand in for Authentication-Results", () => {
+    const authentication = parseAuthenticationEvidence(
+      {
+        authenticationResults: [],
+        receivedSpf: ["pass receiver=mx.mailbox.invalid"],
+      },
+      { dialect: "rfc8601" },
+    );
+    const assessment = assessInboundEvidence({
+      mxObservation: directMx,
+      authentication,
+    });
+
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      reason: "missing-expected-headers",
+      scoreable: false,
+    });
+  });
+
+  it("keeps extension-only observations visible but non-evaluable", () => {
+    const authentication = parseAuthenticationEvidence(
+      { authenticationResults: ["mx.mailbox.invalid; invented=pass"] },
+      { dialect: "rfc8601" },
+    );
+    const assessment = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: { authenticationResults: ["mx.mailbox.invalid; invented=pass"] },
+      authentication,
+    });
+
+    expect(authentication.observations[0]?.resultClass).toBe("unregistered-extension");
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      reason: "no-evaluable-evidence",
       scoreable: false,
     });
   });

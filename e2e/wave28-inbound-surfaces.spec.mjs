@@ -28,6 +28,9 @@ test.describe("Wave 28 inbound read surfaces (seeded fallback)", () => {
     await expect(card).toContainText("Forwarded");
     await expect(card).toContainText("List traffic");
     await expect(card).toContainText("1 pass, 0 fail, 0 none, and 1 not assessable");
+    await expect(screen.locator('[data-inbound-verdict-quality="not-assessable"]')).toContainText(
+      "excluded from scores and rates",
+    );
     await expect(card).toContainText("First contact");
     await expect(card).not.toContainText("message body");
     await expect(card).not.toContainText("subject");
@@ -47,6 +50,9 @@ test.describe("Wave 28 inbound read surfaces (seeded fallback)", () => {
 
     const quality = screen.getByRole("region", { name: "Correspondent verdict quality" });
     await expect(quality).toContainText("Includes not-assessable evidence");
+    await expect(screen.locator('[data-inbound-verdict-quality="not-assessable"]')).toContainText(
+      "excluded from scores and rates",
+    );
     await expect(screen.getByRole("region", { name: "Header-derived evidence" })).toContainText(
       "Authentication-result entries",
     );
@@ -67,7 +73,10 @@ test.describe("Wave 28 inbound read surfaces (seeded fallback)", () => {
     await expect(signal).toBeVisible();
     await expect(signal).toContainText("Not assessable");
     await expect(signal).toContainText("sender.invalid");
-    await expect(signal).toContainText("This evidence is not counted as pass or fail.");
+    await expect(signal).toContainText("This evidence is excluded from inbound scores and rates.");
+    await expect(screen.locator('[data-inbound-verdict-quality="not-assessable"]')).toContainText(
+      "excluded from scores and rates",
+    );
     await expect(signal).not.toContainText("message body");
     await expect(signal).not.toContainText("subject");
   });
@@ -87,14 +96,28 @@ async function installSyntheticCorrespondentRoutes(page) {
       const parsed = new URL(route.request().url());
       const data =
         parsed.pathname === "/api/v1/inbound/correspondents"
-          ? { correspondents: [correspondent("sender.invalid"), correspondent("first.invalid")] }
-          : { correspondent: correspondent("sender.invalid") };
+          ? {
+              correspondents: [correspondent("sender.invalid"), correspondent("first.invalid")],
+              quality: quality(),
+            }
+          : { correspondent: correspondent("sender.invalid"), quality: quality() };
       await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({ status: "ok", data }),
       });
     },
   );
+}
+
+function quality() {
+  return {
+    status: "not-assessable",
+    qualityState: "not-assessable",
+    assessedAt: "2026-08-26T10:00:00.000Z",
+    reason: "forwarded-re-evaluation",
+    remediation: "Assess the original receiving hop separately.",
+    exclusion: { fromScores: true, fromRates: true, visible: true },
+  };
 }
 
 /** @param {import('@playwright/test').Page} page */

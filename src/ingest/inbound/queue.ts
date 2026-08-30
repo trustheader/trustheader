@@ -1,5 +1,6 @@
 import {
   AuthenticationHeaderError,
+  DEFAULT_AUTHENTICATION_HEADER_LIMITS,
   type ParsedAuthenticationEvidence,
   parseAuthenticationEvidence,
 } from "./authentication-results";
@@ -87,13 +88,40 @@ export function parseInboundAuthenticationEvidence(
   const observations: ParsedAuthenticationEvidence["observations"][number][] = [];
   let arcExplanation: ParsedAuthenticationEvidence["arcExplanation"] = null;
   let malformedCount = 0;
+  let headerCount = 0;
+  let headerBytes = 0;
+  let resultCount = 0;
+  const encoder = new TextEncoder();
+
+  const admitHeader = (value: string): boolean => {
+    const bytes = encoder.encode(value).byteLength;
+    if (
+      headerCount + 1 > DEFAULT_AUTHENTICATION_HEADER_LIMITS.headerCount ||
+      headerBytes + bytes > DEFAULT_AUTHENTICATION_HEADER_LIMITS.headerBytes
+    ) {
+      malformedCount += 1;
+      return false;
+    }
+    headerCount += 1;
+    headerBytes += bytes;
+    return true;
+  };
 
   const parse = (
     input: Parameters<typeof parseAuthenticationEvidence>[0],
     options: Parameters<typeof parseAuthenticationEvidence>[1],
   ): ParsedAuthenticationEvidence | null => {
     try {
-      return parseAuthenticationEvidence(input, options);
+      const parsed = parseAuthenticationEvidence(input, options);
+      if (
+        resultCount + parsed.observations.length >
+        DEFAULT_AUTHENTICATION_HEADER_LIMITS.resultCount
+      ) {
+        malformedCount += 1;
+        return null;
+      }
+      resultCount += parsed.observations.length;
+      return parsed;
     } catch (error: unknown) {
       if (!(error instanceof AuthenticationHeaderError)) throw error;
       malformedCount += 1;
@@ -101,19 +129,23 @@ export function parseInboundAuthenticationEvidence(
     }
   };
 
-  const standard =
-    message.headers.authenticationResults.length > 0 || message.headers.receivedSpf.length > 0
-      ? parse(
-          {
-            authenticationResults: message.headers.authenticationResults,
-            receivedSpf: message.headers.receivedSpf,
-          },
-          { dialect: "rfc8601" },
-        )
-      : null;
-  if (standard !== null) observations.push(...standard.observations);
+  for (const value of message.headers.authenticationResults) {
+    if (!admitHeader(value)) continue;
+    const standard = parse({ authenticationResults: [value] }, { dialect: "rfc8601" });
+    if (standard !== null) observations.push(...standard.observations);
+  }
+
+  for (const value of message.headers.receivedSpf) {
+    if (!admitHeader(value)) continue;
+    const receivedSpf = parse(
+      { authenticationResults: [], receivedSpf: [value] },
+      { dialect: "rfc8601" },
+    );
+    if (receivedSpf !== null) observations.push(...receivedSpf.observations);
+  }
 
   for (const value of message.headers.arcAuthenticationResults) {
+    if (!admitHeader(value)) continue;
     const arc = parse(
       { authenticationResults: [], arcAuthenticationResults: [value] },
       {
@@ -132,12 +164,13 @@ export function parseInboundAuthenticationEvidence(
     }
   }
 
-  if (message.headers.arcSeals.length > 0) {
+  const admittedArcSeals = message.headers.arcSeals.filter(admitHeader);
+  if (admittedArcSeals.length > 0 && admittedArcSeals.length === message.headers.arcSeals.length) {
     const seals = parse(
       {
         authenticationResults: [],
         arcAuthenticationResults: [],
-        arcSeals: message.headers.arcSeals,
+        arcSeals: admittedArcSeals,
       },
       { dialect: "rfc8601" },
     );

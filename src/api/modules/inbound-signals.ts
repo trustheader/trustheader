@@ -62,7 +62,7 @@ export async function handle(
     const signals = await listSignals(context.tenantId, MAX_SIGNAL_ROWS);
     const state = await loadAssessability(context.tenantId);
     return apiSuccess({
-      quality: qualityResponse(state),
+      quality: inboundQualityResponse(state),
       signals: signals.slice(0, MAX_SIGNAL_ROWS).map(signalResponse),
       coverage: INBOUND_EVIDENCE_COVERAGE,
     });
@@ -132,7 +132,7 @@ export function createD1InboundSignalsRepository(
   };
 }
 
-function qualityResponse(state: InboundAssessabilityState | null) {
+export function inboundQualityResponse(state: InboundAssessabilityState | null) {
   const status = state?.status ?? "unavailable";
   const reason = state?.reason ?? "mx-observation-unavailable";
   const remediation =
@@ -175,6 +175,7 @@ function signalFromRow(row: unknown, tenantId: string): InboundSignal {
     kind !== "lookalike" &&
     kind !== "reply-to-mismatch" &&
     kind !== "first-contact-surge" &&
+    kind !== "newly-registered" &&
     kind !== "not-assessable"
   ) {
     throw new Error("inbound signal kind is invalid");

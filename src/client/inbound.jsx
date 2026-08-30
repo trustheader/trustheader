@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCoverageDisclosure } from "./inbound-coverage.jsx";
+import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
 import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
@@ -10,7 +10,7 @@ export const inboundCorrespondentsPath = "/api/v1/inbound/correspondents";
 export function inboundCorrespondentsResponse(value) {
   const data = value?.status === "ok" ? value.data : null;
   if (data === null || typeof data !== "object" || !Array.isArray(data.correspondents)) return null;
-  return data.correspondents.every(isCorrespondent) ? data : null;
+  return data.correspondents.every(isCorrespondent) && isInboundQuality(data.quality) ? data : null;
 }
 
 export default function InboundPage({ request = defaultFetch }) {
@@ -56,10 +56,27 @@ export default function InboundPage({ request = defaultFetch }) {
           channel waits.
         </EmptyState>
       ) : null}
+      {state.status === "ready" ? (
+        <InboundVerdictQualityBanner quality={state.data.quality} />
+      ) : null}
       {state.status === "ready" && state.data.correspondents.length > 0 ? (
         <CorrespondentList correspondents={state.data.correspondents} />
       ) : null}
     </section>
+  );
+}
+
+function isInboundQuality(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    ["assessable", "not-assessable", "unavailable"].includes(value.status) &&
+    value.qualityState === value.status &&
+    value.exclusion !== null &&
+    typeof value.exclusion === "object" &&
+    typeof value.exclusion.fromScores === "boolean" &&
+    typeof value.exclusion.fromRates === "boolean" &&
+    value.exclusion.visible === true
   );
 }
 

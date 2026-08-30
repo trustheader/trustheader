@@ -115,7 +115,7 @@ const check: Check = {
     }
     findings.push("All MX hosts have recommended, DNSSEC-validated TLSA records.");
     findings.push("Live certificate matching cannot be performed from this runtime.");
-    return result("pass", findings.join(" "));
+    return result("skipped", findings.join(" "));
   },
 };
 

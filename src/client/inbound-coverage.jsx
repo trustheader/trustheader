@@ -23,6 +23,29 @@ export function InboundCoverageDisclosure() {
   );
 }
 
+export function InboundVerdictQualityBanner({ quality }) {
+  const status = validQualityStatus(quality?.qualityState) ? quality.qualityState : "unavailable";
+  const excluded = quality?.exclusion?.fromScores === true || status !== "assessable";
+  const remediation = typeof quality?.remediation === "string" ? quality.remediation : null;
+  return (
+    <Panel
+      variant={excluded ? "warning" : "default"}
+      aria-label="Inbound verdict quality"
+      data-inbound-verdict-quality={status}
+    >
+      <h2>Verdict quality</h2>
+      <p>
+        {status === "assessable"
+          ? "This receiving path is assessable. Only pass and fail verdicts are eligible for inbound scores and rates."
+          : status === "not-assessable"
+            ? "This receiving path is not assessable. Its observed verdict counts are excluded from scores and rates."
+            : "Inbound evidence quality is unavailable. Its observed verdict counts are excluded from scores and rates."}
+      </p>
+      {remediation === null ? null : <p>{remediation}</p>}
+    </Panel>
+  );
+}
+
 export function InboundCopyMechanismGuidance() {
   return (
     <Panel aria-label="Inbound copy mechanism guidance" data-inbound-copy-mechanisms="explained">
@@ -47,4 +70,8 @@ export function InboundCopyMechanismGuidance() {
       </p>
     </Panel>
   );
+}
+
+function validQualityStatus(value) {
+  return value === "assessable" || value === "not-assessable" || value === "unavailable";
 }

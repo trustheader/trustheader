@@ -6,8 +6,9 @@ route. Leave `INBOUND_ANALYSIS_ENABLED=true`; do not issue, revoke, or reconfigu
 
 ## Preconditions
 
-- The intended code revision and migration `0054_inbound_capture.sql` have passed their exact-head
-  gate and are deployed to ingest and processor.
+- The intended code revision and migrations `0054_inbound_capture.sql` and
+  `0055_inbound_capture_shape.sql` have passed their exact-head gate and are deployed to ingest and
+  processor.
 - A security review covers the ingestion, queue, persistence, retention, and fixture-derivation
   path. Repeat it after any change to that path.
 - The tenant is already opted in and its provider route is active. Do not use a setup endpoint as a
@@ -26,7 +27,10 @@ route. Leave `INBOUND_ANALYSIS_ENABLED=true`; do not issue, revoke, or reconfigu
 3. Add the processor's `* * * * *` expiry trigger for this window only and read the deployed set
    back. The handler logs successful passes only when it deletes rows. Never leave this temporary
    trigger in the steady-state configuration.
-4. Wait for the operator-coordinated traffic authorized for the window. Do not replay existing mail.
+4. Send only the operator-coordinated traffic authorized for the window. Do not replay existing mail.
+   A re-sent-original proof needs a sender mechanism that survives the forwarding hop. Origin SPF
+   alone cannot authorize that hop; preflight a surviving mechanism such as DKIM before opening the
+   window. A copy rejected before the Worker is loss evidence, not a direct-shape capture.
 5. Read back only `captured_at`, `expires_at`, wrapper, selected boundary, outer/embedded header
    names, and approved-header order. Non-approved names are stored only as the fixed `other-header`
    sentinel. Use count-only telemetry for cleanup. Never query, print, or
@@ -43,6 +47,9 @@ fixture, source, test, tracker, documentation, commit text, or report.
 
 The fixture proves header survival and shape only. It does not prove verdict quality, correspondent
 mix, impersonation signals, authentication trust, or a provider's forwarding semantics.
+If either the structural-header or approved-header cardinality ceiling is exceeded, the Worker omits
+the capture instead of persisting a truncated sequence. Treat that outcome as non-assessable; it is
+not evidence that a header was absent.
 
 ## Disable and prove cleanup
 

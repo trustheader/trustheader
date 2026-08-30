@@ -13,6 +13,10 @@ import {
   NO_REPORT_ALERT_TEMPLATE,
   OBSERVABILITY_STACK,
   opaqueSubjectKey,
+  PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
+  PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+  REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
+  REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
   TEMPO_WORKER_QUERIES,
   TERMINAL_DLQ_FAILURE_ALERT,
   UNKNOWN_SPIKE_ALERT,
@@ -74,6 +78,8 @@ describe("m7kni ingest alerts", () => {
       DLQ_SPIKE_ALERT,
       TERMINAL_DLQ_FAILURE_ALERT,
       DURABLE_INBOX_CAPACITY_SHED_ALERT,
+      REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
+      PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
     ]);
     const alertText = JSON.stringify(INGEST_ALERT_DEFINITIONS);
     expect(alertText).toContain(INGEST_METRICS.received.name);
@@ -99,6 +105,20 @@ describe("m7kni ingest alerts", () => {
       threshold: 0,
       unit: "count",
     });
+    for (const [definition, event] of [
+      [REPORT_DETAIL_RETENTION_BACKLOG_ALERT, REPORT_DETAIL_RETENTION_BACKLOG_EVENT],
+      [PRE_RESOLUTION_RETENTION_BACKLOG_ALERT, PRE_RESOLUTION_RETENTION_BACKLOG_EVENT],
+    ] as const) {
+      expect(definition.queries[0]?.query).toContain(`event=${JSON.stringify(event)}`);
+      expect(definition.for).toBe("15m");
+      expect(definition.condition).toEqual({
+        refId: "backlog",
+        operator: "gt",
+        threshold: 0,
+        unit: "count",
+      });
+      expect(definition.annotations.runbook).toContain("oldestEligibleAt");
+    }
   });
 
   it("renders a per-domain no-report rule only from an opaque key", async () => {

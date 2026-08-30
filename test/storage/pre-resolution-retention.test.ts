@@ -5,6 +5,7 @@ import {
   drainPreResolutionArchives,
   MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN,
   maintainPreResolutionArchives,
+  measurePreResolutionRetentionBacklog,
   PRE_RESOLUTION_LIFECYCLE_RETENTION_DAYS,
   PRE_RESOLUTION_RAW_RETENTION_DAYS,
   type PreResolutionArchiveDatabase,
@@ -13,6 +14,30 @@ import {
 } from "../../src/storage/pre-resolution-retention";
 
 describe("pre-resolution archive lifecycle", () => {
+  it("measures eligible global lifecycle identities before bounded deletion begins", async () => {
+    const database = stubDatabase({
+      all<T>(command: PreResolutionSqlCommand) {
+        expect(command.sql).toContain("COUNT(*) AS eligible_count");
+        expect(command.sql).toContain("MIN(received_at) AS oldest_received_at");
+        expect(command.params).toEqual([
+          "2026-05-03T00:00:00.000Z",
+          "2026-07-02T00:00:00.000Z",
+          Date.parse("2026-08-01T00:00:00.000Z"),
+        ]);
+        return Promise.resolve([
+          { eligible_count: 10_240, oldest_received_at: "2026-06-01T00:00:00.000Z" },
+        ] as T[]);
+      },
+    });
+
+    await expect(
+      measurePreResolutionRetentionBacklog({
+        database,
+        now: new Date("2026-08-01T00:00:00.000Z"),
+      }),
+    ).resolves.toEqual({ eligible: 10_240, oldestEligibleAt: "2026-06-01T00:00:00.000Z" });
+  });
+
   it("accounts for one global receipt identity per r2_key", async () => {
     const commands: PreResolutionSqlCommand[] = [];
     let inserted = false;

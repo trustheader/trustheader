@@ -10,6 +10,7 @@ import {
   loadScheduledExport,
   loadScheduledExports,
   ScheduledExportsGuidance,
+  ScheduledExportDownloadState,
   SelectedScheduleActions,
   scheduledExportApiRequest,
 } from "../../src/client/scheduled-exports.jsx";
@@ -30,6 +31,18 @@ describe("scheduled export client contract", () => {
     expect(markup).toContain("Creating a schedule establishes its first reporting boundary");
     expect(markup).toContain("Removing a schedule is permanent");
     expect(markup).toContain('aria-controls="scheduled-exports-guidance-content"');
+  });
+
+  it("announces an operation-specific loading state while retrying downloads", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ScheduledExportDownloadState, {
+        schedule: schedule(),
+        detailState: { status: "loading" },
+      }),
+    );
+
+    expect(markup).toContain('role="status"');
+    expect(markup).toContain("Loading downloads");
   });
 
   it("places schedule actions in a named region and describes removal consequences", () => {

@@ -78,12 +78,13 @@ export function buildInboundCaptureRequest(
     (name): name is InboundApprovedCaptureHeader =>
       approvedHeaders.has(name as InboundApprovedCaptureHeader),
   );
+  if (approvedHeaderOrder.length > MAX_CAPTURE_APPROVED_HEADERS) return undefined;
   const capture: InboundCaptureRequest = {
     expiresAt: mode.expiresAt,
     structure: {
       ...structure,
       selectedHeaderBoundary,
-      approvedHeaderOrder: approvedHeaderOrder.slice(0, MAX_CAPTURE_APPROVED_HEADERS),
+      approvedHeaderOrder,
     },
   };
   if (captureStructureByteLength(capture.structure) > MAX_CAPTURE_STRUCTURE_BYTES) return undefined;

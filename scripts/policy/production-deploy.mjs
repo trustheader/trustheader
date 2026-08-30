@@ -17,6 +17,10 @@ const SAFE_CONFIG_VARIABLES = new Set([
   "${RUNNER_TEMP}/wrangler.dry-run.resolved.json",
   "$RUNNER_TEMP/wrangler.triggers.json",
   "${RUNNER_TEMP}/wrangler.triggers.json",
+  "$RUNNER_TEMP/wrangler.production.json",
+  "${RUNNER_TEMP}/wrangler.production.json",
+  "$RUNNER_TEMP/wrangler.bootstrap.json",
+  "${RUNNER_TEMP}/wrangler.bootstrap.json",
 ]);
 const SAFE_CONFIG_BASENAMES = new Set([
   "wrangler.jsonc",
@@ -24,7 +28,14 @@ const SAFE_CONFIG_BASENAMES = new Set([
   "wrangler.migrate.resolved.json",
   "wrangler.dry-run.resolved.json",
   "wrangler.triggers.json",
+  "wrangler.production.json",
+  "wrangler.bootstrap.json",
 ]);
+const RELEASE_WORKFLOW = ".github/workflows/release.yml";
+const EXPLICIT_PRODUCTION_TARGET =
+  /(?:DEPLOYMENT_ENVIRONMENT\s*[:=]\s*["']?production\b|--deployment-environment(?:\s+|=)["']?production\b|wrangler\.(?:production|bootstrap)\.json\b|\bprd-trustheader\b|\bPRODUCTION_[A-Z0-9_]+\b)/u;
+const RELEASE_CREDENTIAL_BOUNDARY =
+  /(?:environment\s*:\s*release\b|(?:secrets|vars)\.PRODUCTION_[A-Z0-9_]+)/u;
 
 function flagValues(command, flag) {
   const occurrences = [...command.matchAll(FLAG_OCCURRENCE(flag))];
@@ -91,6 +102,143 @@ function productionCommandsFromWorkflow(source, fileName) {
     }));
 }
 
+function hostedMutationLines(source) {
+  const lines = source.split(/\r?\n/u);
+  const mutations = [];
+  for (const [index, rawLine] of lines.entries()) {
+    const line = rawLine.trim();
+    if (line.length === 0 || line.startsWith("#")) continue;
+    const deploy = /\b(?:npx\s+)?wrangler\s+deploy\b/u.test(line) && !/--dry-run\b/u.test(line);
+    const versions = /\b(?:npx\s+)?wrangler\s+versions\s+(?:upload|deploy)\b/u.test(line);
+    const triggers = /\b(?:npx\s+)?wrangler\s+triggers\s+deploy\b/u.test(line);
+    const remoteMigration =
+      /\b(?:npx\s+)?wrangler\s+d1\s+migrations\s+apply\b/u.test(line) &&
+      /--remote\b/u.test(line) &&
+      !/--local\b/u.test(line);
+    const resourceMutation =
+      /\b(?:npx\s+)?wrangler\s+(?:d1\s+(?:create|delete)|r2\s+(?:bucket|object)\s+(?:create|delete|put)|kv\s+namespace\s+(?:create|delete)|queues\s+(?:create|delete|consumer\s+(?:add|remove))|secret\s+(?:put|bulk|delete))\b/u.test(
+        line,
+      );
+    if (deploy || versions || triggers || remoteMigration || resourceMutation) {
+      mutations.push(index + 1);
+    }
+  }
+  if (
+    /api\.cloudflare\.com/u.test(source) &&
+    /\bcurl\b[\s\S]{0,500}(?:-X|--request)\s+(?:POST|PUT|PATCH|DELETE)\b/u.test(source)
+  ) {
+    mutations.push("Cloudflare API");
+  }
+  return mutations;
+}
+
+/** Reject a hosted production mutation or production credential boundary outside release.yml. */
+export function validateProductionMutationSurface(relativePath, source) {
+  if (relativePath === RELEASE_WORKFLOW) return [];
+  const failures = [];
+  if (RELEASE_CREDENTIAL_BOUNDARY.test(source)) {
+    failures.push(
+      `Production deploy policy (${relativePath}): production credentials belong only to ${RELEASE_WORKFLOW}.`,
+    );
+  }
+  const mutations = hostedMutationLines(source);
+  if (EXPLICIT_PRODUCTION_TARGET.test(source) && mutations.length > 0) {
+    failures.push(
+      `Production deploy policy (${relativePath}): hosted production mutation is permitted only in ${RELEASE_WORKFLOW}.`,
+    );
+  }
+  return failures;
+}
+
+function requireSource(source, expression, label, failures) {
+  if (!expression.test(source)) {
+    failures.push(`Production deploy policy (release workflow): missing ${label}.`);
+  }
+}
+
+/** Validate the static authority and secret-handling boundary of release.yml. */
+export function validateProductionWorkflowSource(source) {
+  const failures = [];
+  requireSource(source, /\bworkflow_run\s*:/u, "workflow_run staging-canary trigger", failures);
+  requireSource(
+    source,
+    /\bworkflows\s*:\s*(?:\[\s*["']?CI["']?\s*\]|[\s\S]*?-\s*["']?CI["']?)/u,
+    "CI workflow_run source",
+    failures,
+  );
+  requireSource(
+    source,
+    /\btypes\s*:\s*(?:\[\s*completed\s*\]|[\s\S]*?-\s*completed\b)/u,
+    "completed workflow_run type",
+    failures,
+  );
+  if (/\bworkflow_dispatch\s*:/u.test(source)) {
+    failures.push(
+      "Production deploy policy (release workflow): workflow_dispatch bypasses workflow_run authority.",
+    );
+  }
+  requireSource(source, /release_created\s*:/u, "release_created job output", failures);
+  requireSource(source, /tag_name\s*:/u, "released tag job output", failures);
+  requireSource(source, /\bsha\s*:/u, "released SHA job output", failures);
+  requireSource(
+    source,
+    /if\s*:\s*[^\n]*needs\.release-please\.outputs\.release_created\s*==\s*["']true["']/u,
+    "release_created production-job gate",
+    failures,
+  );
+  requireSource(source, /environment\s*:\s*release\b/u, "release GitHub environment", failures);
+  requireSource(
+    source,
+    /DEPLOYMENT_ENVIRONMENT\s*:\s*production\b/u,
+    "production deployment target",
+    failures,
+  );
+  requireSource(
+    source,
+    /node\s+scripts\/ci\/verify-production-authority\.mjs\b/u,
+    "verify-production-authority exact-SHA gate",
+    failures,
+  );
+  requireSource(
+    source,
+    /node\s+scripts\/ci\/prepare-production-config\.mjs\b/u,
+    "prepare-production-config fail-closed gate",
+    failures,
+  );
+  requireSource(
+    source,
+    /node\s+scripts\/ci\/write-production-secret-files\.mjs\b/u,
+    "write-production-secret-files upload boundary",
+    failures,
+  );
+  requireSource(
+    source,
+    /wrangler\s+versions\s+upload[^\n]*--strict\b[^\n]*--env\s+app\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/app-secrets\.json["']?/u,
+    "strict upload with the app secret file",
+    failures,
+  );
+  requireSource(
+    source,
+    /wrangler\s+versions\s+upload[^\n]*--strict\b[^\n]*--env\s+mcp\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/mcp-secrets\.json["']?/u,
+    "strict upload with the MCP secret file",
+    failures,
+  );
+  requireSource(source, /\btrap\s+[^\n]*\bEXIT\b/u, "secret-file cleanup trap", failures);
+  requireSource(
+    source,
+    /node\s+scripts\/ci\/verify-deployed-triggers\.mjs\b/u,
+    "deployed route and trigger readback",
+    failures,
+  );
+  requireSource(source, /final-production-deployment-status/u, "final deployment status", failures);
+  if (hostedMutationLines(source).length === 0) {
+    failures.push(
+      "Production deploy policy (release workflow): no hosted production mutation found.",
+    );
+  }
+  return failures;
+}
+
 async function filesBelow(directory) {
   try {
     await stat(directory);
@@ -104,6 +252,25 @@ async function filesBelow(directory) {
     const candidate = path.join(directory, entry.name);
     if (entry.isDirectory()) result.push(...(await filesBelow(candidate)));
     else if (entry.isFile() && /\.ya?ml$/u.test(entry.name)) result.push(candidate);
+  }
+  return result;
+}
+
+async function executableFilesBelow(directory) {
+  try {
+    await stat(directory);
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") return [];
+    throw error;
+  }
+
+  const result = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const candidate = path.join(directory, entry.name);
+    if (entry.isDirectory()) result.push(...(await executableFilesBelow(candidate)));
+    else if (entry.isFile() && /\.(?:[cm]?js|ts|sh|ya?ml)$/u.test(entry.name)) {
+      result.push(candidate);
+    }
   }
   return result;
 }
@@ -145,6 +312,7 @@ export async function validateProductionDeployInvocations(root) {
   for (const workflowPath of workflowPaths) {
     const relativePath = path.relative(root, workflowPath);
     const source = await readFile(workflowPath, "utf8");
+    failures.push(...validateProductionMutationSurface(relativePath, source));
     for (const { command, label } of productionCommandsFromWorkflow(source, relativePath)) {
       workflowInvocationCount += 1;
       failures.push(...validateProductionDeployCommand(command, label));
@@ -154,6 +322,40 @@ export async function validateProductionDeployInvocations(root) {
     failures.push(
       "Production deploy policy: no production Wrangler invocation found under .github/workflows/.",
     );
+  }
+
+  const releasePath = path.join(root, RELEASE_WORKFLOW);
+  try {
+    const releaseSource = await readFile(releasePath, "utf8");
+    if (
+      EXPLICIT_PRODUCTION_TARGET.test(releaseSource) ||
+      hostedMutationLines(releaseSource).length > 0
+    ) {
+      failures.push(...validateProductionWorkflowSource(releaseSource));
+    }
+  } catch (error) {
+    failures.push(`Production deploy policy: unable to read ${RELEASE_WORKFLOW}: ${error.message}`);
+  }
+
+  for (const relativePath of ["package.json", "justfile"]) {
+    try {
+      failures.push(
+        ...validateProductionMutationSurface(
+          relativePath,
+          await readFile(path.join(root, relativePath), "utf8"),
+        ),
+      );
+    } catch (error) {
+      if (!(error && typeof error === "object" && error.code === "ENOENT")) throw error;
+    }
+  }
+  for (const executableRoot of [path.join(root, "scripts"), path.join(root, ".github/actions")]) {
+    for (const scriptPath of await executableFilesBelow(executableRoot)) {
+      const relativePath = path.relative(root, scriptPath);
+      failures.push(
+        ...validateProductionMutationSurface(relativePath, await readFile(scriptPath, "utf8")),
+      );
+    }
   }
 
   return failures;

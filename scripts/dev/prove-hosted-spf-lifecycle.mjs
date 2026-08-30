@@ -81,10 +81,7 @@ export function readHostedSpfProofConfiguration(environment) {
     updateCidrs,
     initialOperationId,
     updateOperationId,
-    resolverUrls: Object.freeze([
-      requiredUrl(environment, "HOSTED_SPF_PROOF_RESOLVER_PRIMARY_URL"),
-      requiredUrl(environment, "HOSTED_SPF_PROOF_RESOLVER_SECONDARY_URL"),
-    ]),
+    resolverUrls: resolverUrls(environment),
   });
 }
 
@@ -126,6 +123,10 @@ export async function runPublicationProof(config, runtime = {}) {
       "Identical hosted SPF replay did not name the existing active revision unchanged.",
     );
   }
+  const replayProjection = activeView(await loadView(config, runtime), config.initialOperationId);
+  if (!sameActiveView(initialView, replayProjection)) {
+    throw new Error("Hosted SPF projection read-back changed after an identical replay.");
+  }
 
   const divergent = await publishRaw(
     config,
@@ -149,6 +150,9 @@ export async function runPublicationProof(config, runtime = {}) {
     adoptedParent,
     activeRevisionId: config.initialOperationId,
     initialTxtValue: initialView.txtValue,
+    activation: transcriptView(initialView),
+    identicalReplay: transcriptView(replayView),
+    projectionReadBack: transcriptView(replayProjection),
   });
 }
 
@@ -158,6 +162,14 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
   const adoptedParent = requiredString(
     config.adoptedParent,
     "Hosted SPF update requires the audited adopted fixture parent.",
+  );
+  const parentReadBack = await assertDualResolverExactTxt(
+    {
+      targetName: config.policyDomain,
+      expectedValue: adoptedParent,
+      resolverUrls: config.resolverUrls,
+    },
+    runtime,
   );
   const update = activeView(
     await publish(
@@ -209,6 +221,7 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
     portableRecord,
     rollbackParent: portableRecord,
     cleanupAfter,
+    parentReadBack,
   });
 }
 
@@ -244,6 +257,27 @@ export async function assertDualResolverAbsence(input, runtime = {}) {
     const message = await response.json();
     if (!message || ![0, 3].includes(message.Status) || hasTxtAnswer(message.Answer)) {
       throw new Error("DNS absence resolver still reports a TXT answer for the fixture target.");
+    }
+  }
+  return Object.freeze({ targetName: input.targetName, resolverCount: input.resolverUrls.length });
+}
+
+export async function assertDualResolverExactTxt(input, runtime = {}) {
+  const fetcher = runtime.fetch ?? fetch;
+  for (const resolverUrl of input.resolverUrls) {
+    const url = new URL(resolverUrl);
+    url.searchParams.set("name", input.targetName);
+    url.searchParams.set("type", "TXT");
+    url.searchParams.set("do", "1");
+    const response = await fetcher(url, { headers: { accept: "application/dns-json" } });
+    if (!response.ok) throw new Error("DNS parent resolver returned an unsuccessful HTTP status.");
+    const message = await response.json();
+    if (
+      !message ||
+      message.Status !== 0 ||
+      !hasExactTxtAnswer(message.Answer, input.expectedValue)
+    ) {
+      throw new Error("DNS parent resolver did not return the exact adopted fixture record.");
     }
   }
   return Object.freeze({ targetName: input.targetName, resolverCount: input.resolverUrls.length });
@@ -354,6 +388,14 @@ function hasTxtAnswer(answers) {
   return Array.isArray(answers) && answers.some((answer) => answer?.type === 16);
 }
 
+function hasExactTxtAnswer(answers, expectedValue) {
+  const txtAnswers = Array.isArray(answers) ? answers.filter((answer) => answer?.type === 16) : [];
+  return (
+    txtAnswers.length === 1 &&
+    (txtAnswers[0]?.data === expectedValue || txtAnswers[0]?.data === JSON.stringify(expectedValue))
+  );
+}
+
 function required(environment, name) {
   const value = environment[name]?.trim();
   if (value === undefined || value === "") throw new Error(`${name} is required.`);
@@ -431,6 +473,18 @@ function requiredUrl(environment, name) {
   return value;
 }
 
+function resolverUrls(environment) {
+  const primary = requiredUrl(environment, "HOSTED_SPF_PROOF_RESOLVER_PRIMARY_URL");
+  const secondary = requiredUrl(environment, "HOSTED_SPF_PROOF_RESOLVER_SECONDARY_URL");
+  if (primary.protocol !== "https:" || secondary.protocol !== "https:") {
+    throw new Error("Hosted SPF proof resolvers must use HTTPS.");
+  }
+  if (primary.hostname === secondary.hostname) {
+    throw new Error("Hosted SPF proof resolvers must use distinct hosts.");
+  }
+  return Object.freeze([primary, secondary]);
+}
+
 function isFixtureParent(value) {
   return value.split(".").includes("fixture");
 }
@@ -446,6 +500,15 @@ function sameValueSet(left, right) {
 function requiredString(value, message) {
   if (typeof value !== "string" || value === "") throw new Error(message);
   return value;
+}
+
+function transcriptView(value) {
+  return Object.freeze({
+    status: value.status,
+    activeRevisionId: value.activeRevisionId,
+    failureCode: value.failureCode,
+    lastVerifiedAt: value.lastVerifiedAt,
+  });
 }
 
 function phaseFromArguments(argv) {

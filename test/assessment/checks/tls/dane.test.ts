@@ -95,6 +95,24 @@ describe("DANE structural check", () => {
     expect(finding.detail).toContain("invalid");
     expect(finding.detail).not.toContain("partial");
   });
+
+  it("keeps DNS-only TLSA evidence skipped instead of counting it as a pass", async () => {
+    const resolver = jsonResolver((name, type) => {
+      if (name === "example.invalid" && type === "MX") {
+        return message([{ name, type: 15, TTL: 60, data: "10 mx.invalid." }], true);
+      }
+      return message([{ name, type: 52, TTL: 60, data: `3 1 1 ${"ab".repeat(32)}` }], true);
+    });
+
+    const finding = await dane.check.run({
+      domain: "example.invalid",
+      resolver,
+    });
+
+    expect(finding.status).toBe("skipped");
+    expect(finding.detail).toContain("recommended, DNSSEC-validated TLSA records");
+    expect(finding.detail).toContain("Live certificate matching");
+  });
 });
 
 function jsonResolver(

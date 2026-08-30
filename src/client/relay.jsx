@@ -98,6 +98,11 @@ export default function RelayPage({ request = defaultFetch }) {
         rate limit. A newly issued credential is shown once; save it in the application’s secret
         store before leaving this page.
       </p>
+      <p>
+        A provider hand-off can remain delivery-uncertain. Never retry an uncertain submission
+        unless an authenticated provider lookup proves that exact invocation was not accepted, the
+        evidence is recorded, and a separate new send is authorised.
+      </p>
       {state.status === "loading" ? <LoadingState label="Loading relay credentials" /> : null}
       {state.status === "error" ? (
         <ErrorState

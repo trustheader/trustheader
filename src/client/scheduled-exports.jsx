@@ -338,7 +338,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
 export function ScheduledExportDownloadState({ schedule, detailState, onRetry = undefined }) {
   if (schedule === undefined || detailState === undefined || detailState.status === "loading") {
-    return <p>Loading artifacts…</p>;
+    return <p role="status">Loading downloads…</p>;
   }
   if (detailState.status === "error") {
     return (

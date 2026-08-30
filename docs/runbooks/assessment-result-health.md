@@ -9,12 +9,13 @@ sum of skipped, error and absent observations. An empty run population exits non
 passing.
 
 The detector signals any check with no `pass`, `warn` or `info` result. That includes an entirely
-absent check, only failed findings, mixed failed-and-absent findings such as `bimi-record-logo`, and
-populations containing errors or unrecognised skips. The only exemption is a population made up of
-absent findings plus recognised per-domain skips: `bimi-certificate` may lack an evidence location
-or have an explicit no-logo declaration, `tls-dane` may lack an assessable MX or TLSA lookup, and
-`mx-null` may still be waiting for report-volume evidence. A new legitimate skip reason needs a
-focused test before it is exempted.
+absent check, only failed findings, mixed failed-and-absent findings, and populations containing
+errors or unrecognised skips. BIMI absence is a real `info` result for `bimi-record-logo`, not an
+exemption: optional non-publication must remain visible without becoming a posture penalty. The only
+exemption is a population made up of absent findings plus recognised per-domain skips:
+`bimi-certificate` may lack an evidence location or have an explicit no-logo declaration, `tls-dane`
+may lack an assessable MX or TLSA lookup, and `mx-null` may still be waiting for report-volume
+evidence. A new legitimate skip reason needs a focused test before it is exempted.
 
 ## Run against a deployed D1 database
 

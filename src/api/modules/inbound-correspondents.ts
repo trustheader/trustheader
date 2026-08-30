@@ -3,6 +3,7 @@ import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
+import { type InboundSignalsRepository, inboundQualityResponse } from "./inbound-signals";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/inbound/correspondents" },
@@ -11,10 +12,19 @@ export const routes: readonly ApiRouteDescriptor[] = [
 
 const collectionPath = "/api/v1/inbound/correspondents";
 
+interface InboundCorrespondentQualityDependencies {
+  readonly inboundSignals?: Pick<
+    InboundSignalsRepository,
+    "loadAssessability" | "getAssessability"
+  >;
+}
+
 export async function handle(
   request: Request,
   context: ApiHandlerDependencies,
 ): Promise<Response | null> {
+  const contextWithQuality = context as ApiHandlerDependencies &
+    InboundCorrespondentQualityDependencies;
   const url = new URL(request.url);
   if (url.pathname !== collectionPath && !url.pathname.startsWith(`${collectionPath}/`))
     return null;
@@ -38,15 +48,30 @@ export async function handle(
   if (url.pathname !== collectionPath && domain === null) return invalidRequest();
   try {
     const correspondents = await loadCorrespondents(context.sourceSurfaces, context.tenantId);
+    const quality = await loadInboundQuality(contextWithQuality, context.tenantId);
     if (url.pathname === collectionPath) {
-      return apiSuccess({ correspondents, coverage: INBOUND_EVIDENCE_COVERAGE });
+      return apiSuccess({ correspondents, quality, coverage: INBOUND_EVIDENCE_COVERAGE });
     }
     const correspondent = correspondents.find((item) => item.domain === domain);
     return correspondent === undefined
       ? apiError(404, "resource-not-found", "Correspondent not found")
-      : apiSuccess({ correspondent, coverage: INBOUND_EVIDENCE_COVERAGE });
+      : apiSuccess({ correspondent, quality, coverage: INBOUND_EVIDENCE_COVERAGE });
   } catch {
     return apiError(500, "internal-error", "Internal server error");
+  }
+}
+
+async function loadInboundQuality(
+  context: InboundCorrespondentQualityDependencies,
+  tenantId: string,
+) {
+  const repository = context.inboundSignals;
+  const load = repository?.loadAssessability ?? repository?.getAssessability;
+  if (load === undefined) return inboundQualityResponse(null);
+  try {
+    return inboundQualityResponse(await load(tenantId));
+  } catch {
+    return inboundQualityResponse(null);
   }
 }
 

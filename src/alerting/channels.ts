@@ -226,7 +226,7 @@ export function createAlertChannelRelayMailer(options: {
       readonly to: string;
       readonly subject: string;
       readonly text: string;
-    }): Promise<void> {
+    }): Promise<{ readonly messageId: string }> {
       if (input.from.trim().toLowerCase() !== emailFrom) {
         throw new Error("Relay sender is outside the configured sending identity.");
       }
@@ -234,7 +234,7 @@ export function createAlertChannelRelayMailer(options: {
       if (!isApprovedAlertChannelTarget("email", to, new Set())) {
         throw new Error("Relay destination is invalid.");
       }
-      await options.email.send({
+      return options.email.send({
         from: emailFrom,
         to,
         subject: input.subject,

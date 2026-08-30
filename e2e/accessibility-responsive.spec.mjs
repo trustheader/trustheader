@@ -255,6 +255,88 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       await page.unroute(`**${surface.endpoint}`);
     }
   });
+
+  test("retries scheduled-export downloads without repeating a mutation or download", async ({
+    page,
+  }) => {
+    const schedule = {
+      scheduleId: "retry-proof",
+      tenantId: "tenant-synthetic",
+      scope: { kind: "all-domains" },
+      cadence: { unit: "day", interval: 1, atUtc: "07:00" },
+      anchorAt: "2026-08-20T07:00:00.000Z",
+      enabled: true,
+      lastCompletedPeriodEnd: null,
+      emailChannelId: null,
+    };
+    let detailReads = 0;
+    const firstRetryResponse = createResponseGate();
+    const secondRetryResponse = createResponseGate();
+    const responseGates = [firstRetryResponse, secondRetryResponse];
+    /** @type {string[]} */
+    const requests = [];
+    await page.route("**/api/v1/scheduled-exports**", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      requests.push(`${request.method()} ${url.pathname}${url.search}`);
+      if (url.pathname === "/api/v1/scheduled-exports") {
+        await route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            apiVersion: "v1",
+            status: "ok",
+            data: { schedules: [schedule], nextCursor: null },
+          }),
+        });
+        return;
+      }
+      if (url.pathname !== "/api/v1/scheduled-exports/retry-proof") return route.fallback();
+      detailReads += 1;
+      const responseGate = responseGates[detailReads - 2];
+      if (responseGate !== undefined) await responseGate.hold();
+      if (detailReads <= 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "error", error: { message: "Temporary failure." } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          apiVersion: "v1",
+          status: "ok",
+          data: { schedule, runs: [], artifacts: [], nextCursor: null },
+        }),
+      });
+    });
+
+    await page.goto("/scheduled-exports", { waitUntil: "domcontentloaded" });
+    const retry = page.getByRole("button", {
+      name: "Retry loading downloads for all monitored domains",
+    });
+    await expect(retry).toBeVisible();
+    await retry.focus();
+    await expectVisibleFocus(retry);
+    await retry.press("Enter");
+    await firstRetryResponse.entered;
+    await expect(loadingStatus(page, "Loading downloads")).toBeVisible();
+    firstRetryResponse.release();
+    await expect(retry).toBeVisible();
+    await retry.press("Enter");
+    await secondRetryResponse.entered;
+    await expect(loadingStatus(page, "Loading downloads")).toBeVisible();
+    secondRetryResponse.release();
+    await expect(page.getByText("No completed artifacts are available yet.")).toBeVisible();
+    expect(detailReads).toBe(3);
+    expect(requests).toEqual([
+      "GET /api/v1/scheduled-exports",
+      "GET /api/v1/scheduled-exports/retry-proof",
+      "GET /api/v1/scheduled-exports/retry-proof",
+      "GET /api/v1/scheduled-exports/retry-proof",
+    ]);
+  });
 });
 
 /** @param {import('@playwright/test').Page} page */

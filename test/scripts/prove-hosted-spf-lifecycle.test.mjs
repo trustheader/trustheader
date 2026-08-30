@@ -75,6 +75,30 @@ describe("hosted SPF live lifecycle proof harness", () => {
     ).toThrow(/different approved source set/u);
   });
 
+  it("requires two distinct HTTPS resolver hosts for the absence proof", () => {
+    const requiredAllowlists = {
+      HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+      HOSTED_SPF_PROOF_TARGET_ALLOWLIST: TARGET,
+    };
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          ...requiredAllowlists,
+          HOSTED_SPF_PROOF_RESOLVER_SECONDARY_URL:
+            "http://secondary.fixture.example.invalid/resolve",
+        }),
+      ),
+    ).toThrow(/HTTPS/u);
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          ...requiredAllowlists,
+          HOSTED_SPF_PROOF_RESOLVER_SECONDARY_URL: "https://primary.fixture.example.invalid/other",
+        }),
+      ),
+    ).toThrow(/distinct hosts/u);
+  });
+
   it("proves activation, identical replay, divergent conflict, and retained active state", async () => {
     const config = readHostedSpfProofConfiguration(
       environment({
@@ -87,6 +111,7 @@ describe("hosted SPF live lifecycle proof harness", () => {
       .fn()
       .mockResolvedValueOnce(apiResponse(200, active))
       .mockResolvedValueOnce(apiResponse(200, active))
+      .mockResolvedValueOnce(apiResponse(200, active))
       .mockResolvedValueOnce(apiError(409))
       .mockResolvedValueOnce(apiResponse(200, active));
 
@@ -95,16 +120,36 @@ describe("hosted SPF live lifecycle proof harness", () => {
       adoptedParent: ADOPTED_PARENT,
       activeRevisionId: INITIAL_OPERATION,
       initialTxtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+      activation: {
+        status: "active",
+        activeRevisionId: INITIAL_OPERATION,
+        failureCode: null,
+        lastVerifiedAt: "2026-08-28T00:00:00.000Z",
+      },
+      identicalReplay: {
+        status: "active",
+        activeRevisionId: INITIAL_OPERATION,
+        failureCode: null,
+        lastVerifiedAt: "2026-08-28T00:00:00.000Z",
+      },
+      projectionReadBack: {
+        status: "active",
+        activeRevisionId: INITIAL_OPERATION,
+        failureCode: null,
+        lastVerifiedAt: "2026-08-28T00:00:00.000Z",
+      },
     });
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(5);
     expect(fetch.mock.calls[0][1].headers).toMatchObject({
       "cf-access-jwt-assertion": "test-token",
     });
     expect(fetch.mock.calls[0][1].headers.authorization).toBeUndefined();
     const first = JSON.parse(fetch.mock.calls[0][1].body);
     const identical = JSON.parse(fetch.mock.calls[1][1].body);
-    const divergent = JSON.parse(fetch.mock.calls[2][1].body);
+    const divergent = JSON.parse(fetch.mock.calls[3][1].body);
     expect(identical).toEqual(first);
+    expect(fetch.mock.calls[2][1].method).toBe("GET");
+    expect(fetch.mock.calls[3][1].method).toBe("PUT");
     expect(divergent).toMatchObject({
       operationId: INITIAL_OPERATION,
       sourceCidrs: ["1.1.1.0/24"],
@@ -127,6 +172,8 @@ describe("hosted SPF live lifecycle proof harness", () => {
     });
     const fetch = vi
       .fn()
+      .mockResolvedValueOnce(dnsTxtResponse(ADOPTED_PARENT))
+      .mockResolvedValueOnce(dnsTxtResponse(ADOPTED_PARENT))
       .mockResolvedValueOnce(apiResponse(200, update))
       .mockResolvedValueOnce(apiResponse(200, update))
       .mockResolvedValueOnce(
@@ -141,8 +188,9 @@ describe("hosted SPF live lifecycle proof harness", () => {
       activeRevisionId: UPDATE_OPERATION,
       portableRecord: "v=spf1 ip4:1.1.1.0/24 -all",
       rollbackParent: "v=spf1 ip4:1.1.1.0/24 -all",
+      parentReadBack: { targetName: POLICY_DOMAIN, resolverCount: 2 },
     });
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(5);
 
     const teardownFetch = vi
       .fn()
@@ -209,5 +257,11 @@ function apiError(status) {
       error: { code: "invalid-request", message: "Hosted SPF publication conflicted" },
     }),
     { status },
+  );
+}
+
+function dnsTxtResponse(value) {
+  return new Response(
+    JSON.stringify({ Status: 0, Answer: [{ type: 16, data: JSON.stringify(value) }] }),
   );
 }

@@ -16,6 +16,12 @@ describe("relay and probe migrations", () => {
       readFileSync(new URL("../../migrations/0051_probe_address.sql", import.meta.url), "utf8"),
     );
     database.exec(
+      readFileSync(
+        new URL("../../migrations/0063_relay_provider_message_id.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    database.exec(
       "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-a', 'A', '2026-01-01T00:00:00.000Z')",
     );
     database.exec(
@@ -37,6 +43,15 @@ describe("relay and probe migrations", () => {
     expect(database.prepare("SELECT secret_hash FROM relay_credential").get()).toEqual({
       secret_hash: "a".repeat(64),
     });
+    expect(
+      database.prepare("SELECT provider_message_id FROM relay_send WHERE send_id = 'send'").get(),
+    ).toEqual({ provider_message_id: null });
+    database.exec(
+      "UPDATE relay_send SET provider_message_id = 'provider-message-id' WHERE send_id = 'send'",
+    );
+    expect(
+      database.prepare("SELECT provider_message_id FROM relay_send WHERE send_id = 'send'").get(),
+    ).toEqual({ provider_message_id: "provider-message-id" });
     database.exec("DELETE FROM relay_credential WHERE credential_id = 'credential'");
     expect(database.prepare("SELECT tenant_id, credential_id FROM relay_send").get()).toEqual({
       tenant_id: "tenant-a",

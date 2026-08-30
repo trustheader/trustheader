@@ -40,6 +40,7 @@ test("relay exposes scoped credential state without rendering a credential value
     timeout: 30_000,
   });
   await expect(screen).toContainText("exact envelope recipient allowlist");
+  await expect(screen).toContainText("Never retry an uncertain submission");
   await expect(screen).toContainText("sender.example.invalid");
   await expect(screen.getByRole("button", { name: "Revoke" })).toBeVisible();
   await expect(screen).not.toContainText("relay.");

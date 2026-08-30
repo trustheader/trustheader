@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCoverageDisclosure } from "./inbound-coverage.jsx";
+import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
 import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
@@ -12,6 +12,7 @@ const labels = {
   lookalike: "Lookalike observed",
   "reply-to-mismatch": "Reply-To mismatch",
   "first-contact-surge": "First-contact surge",
+  "newly-registered": "Newly registered sender domain",
   "not-assessable": "Not assessable",
 };
 
@@ -24,7 +25,8 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
         const body = await response.json().catch(() => null);
         if (!response.ok || body?.status !== "ok" || !Array.isArray(body.data?.signals))
           throw new Error(body?.error?.message ?? "Inbound signals are unavailable.");
-        if (!cancelled) setState({ status: "ready", signals: body.data.signals });
+        if (!cancelled)
+          setState({ status: "ready", signals: body.data.signals, quality: body.data.quality });
       })
       .catch((error) => {
         if (!cancelled)
@@ -51,6 +53,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
       {state.status === "error" ? (
         <ErrorState title="Inbound signals are unavailable">{state.detail}</ErrorState>
       ) : null}
+      {state.status === "ready" ? <InboundVerdictQualityBanner quality={state.quality} /> : null}
       {state.status === "ready" && state.signals.length === 0 ? (
         <EmptyState title="No inbound signals">
           No signal has been derived from retained evidence.
@@ -81,7 +84,12 @@ export function SignalList({ signals }) {
                 : "Observation time unavailable."}
             </p>
             {signal.kind === "not-assessable" ? (
-              <p>This evidence is not counted as pass or fail.</p>
+              <p>This evidence is excluded from inbound scores and rates.</p>
+            ) : signal.kind === "newly-registered" ? (
+              <p>
+                The registration date is an RDAP observation carried as data, not this service's
+                verdict.
+              </p>
             ) : (
               <p>
                 Evidence is headers-derived only; this view does not display message bodies or

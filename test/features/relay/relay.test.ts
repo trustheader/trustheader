@@ -24,7 +24,10 @@ describe("relay credentials", () => {
       store,
       mailer: {
         fromAddress: `alerts@${fromDomain}`,
-        send: async (message) => void sent.push(message),
+        send: async (message) => {
+          sent.push(message);
+          return { messageId: "provider-message-id" };
+        },
       },
       presentedCredential: issued.presentedCredential,
       from: `relay@${fromDomain}`,
@@ -65,7 +68,10 @@ describe("relay credentials", () => {
       store,
       mailer: {
         fromAddress: `alerts@${fromDomain}`,
-        send: async () => void sent.push("sent"),
+        send: async () => {
+          sent.push("sent");
+          return { messageId: "provider-message-id" };
+        },
       },
       presentedCredential: issued.presentedCredential,
       from: `relay@${fromDomain}`,
@@ -109,6 +115,7 @@ describe("relay credentials", () => {
     const store = memoryStore();
     const issued = await issue(store);
     const sent: Array<{ from: string }> = [];
+    const completeSend = vi.spyOn(store, "completeSend");
     const configuredSender = `alerts@${fromDomain}`;
     const result = await submitRelayMessage({
       store,
@@ -119,6 +126,7 @@ describe("relay credentials", () => {
             throw new Error("Relay sender is outside the configured sending identity.");
           }
           sent.push({ from: message.from });
+          return { messageId: "provider-message-id" };
         },
       },
       presentedCredential: issued.presentedCredential,
@@ -130,6 +138,14 @@ describe("relay credentials", () => {
 
     expect(result.outcome).toBe("delivered");
     expect(sent).toEqual([{ from: configuredSender }]);
+    expect(completeSend).toHaveBeenCalledWith(
+      tenantId,
+      expect.any(String),
+      "delivered",
+      "delivered",
+      expect.any(String),
+      "provider-message-id",
+    );
   });
 
   it("rejects a configured sender outside the credential domain before reservation", async () => {
@@ -221,7 +237,10 @@ describe("relay credentials", () => {
       store,
       mailer: {
         fromAddress: `alerts@${fromDomain}`,
-        send: async () => void sent.push("sent"),
+        send: async () => {
+          sent.push("sent");
+          return { messageId: "provider-message-id" };
+        },
       },
       presentedCredential: issued.presentedCredential,
       from: `application@${fromDomain}`,
@@ -235,6 +254,27 @@ describe("relay credentials", () => {
     expect(store.attempts.at(-1)).toMatchObject({ outcome: "accepted", reason: "admitted" });
   });
 
+  it("keeps a successful send with a missing provider message identifier uncertain", async () => {
+    const store = memoryStore();
+    const issued = await issue(store);
+
+    const result = await submitRelayMessage({
+      store,
+      mailer: {
+        fromAddress: `alerts@${fromDomain}`,
+        send: async () => ({ messageId: "" }),
+      },
+      presentedCredential: issued.presentedCredential,
+      from: `application@${fromDomain}`,
+      to: recipient,
+      subject: "status",
+      text: "message",
+    });
+
+    expect(result).toMatchObject({ outcome: "delivery-uncertain" });
+    expect(store.attempts.at(-1)).toMatchObject({ outcome: "accepted", reason: "admitted" });
+  });
+
   it("rejects a D1 completion update that changed no accepted row", async () => {
     const run = vi.fn(() => Promise.resolve({ meta: { changes: 0 } }));
     const bind = vi.fn(() => ({ run }));
@@ -242,8 +282,58 @@ describe("relay credentials", () => {
     const store = createD1RelayCredentialStore({ prepare } as never);
 
     await expect(
-      store.completeSend(tenantId, "send-id", "delivered", "delivered", "2026-01-01T00:00:01.000Z"),
+      store.completeSend(
+        tenantId,
+        "send-id",
+        "delivered",
+        "delivered",
+        "2026-01-01T00:00:01.000Z",
+        "provider-message-id",
+      ),
     ).rejects.toThrow("relay send completion was not persisted");
+  });
+
+  it("persists a provider message identifier only with successful completion", async () => {
+    const run = vi.fn(() => Promise.resolve({ meta: { changes: 1 } }));
+    const bind = vi.fn(() => ({ run }));
+    const prepare = vi.fn(() => ({ bind }));
+    const store = createD1RelayCredentialStore({ prepare } as never);
+
+    await store.completeSend(
+      tenantId,
+      "send-id",
+      "delivered",
+      "delivered",
+      "2026-01-01T00:00:01.000Z",
+      "provider-message-id",
+    );
+
+    expect(prepare).toHaveBeenCalledWith(expect.stringContaining("provider_message_id = ?"));
+    expect(bind).toHaveBeenCalledWith(
+      "delivered",
+      "delivered",
+      "2026-01-01T00:00:01.000Z",
+      "provider-message-id",
+      tenantId,
+      "send-id",
+    );
+
+    await store.completeSend(
+      tenantId,
+      "failed-send-id",
+      "delivery-failed",
+      "email-rate-limited",
+      "2026-01-01T00:00:02.000Z",
+      "must-not-be-persisted",
+    );
+    expect(bind).toHaveBeenLastCalledWith(
+      "delivery-failed",
+      "email-rate-limited",
+      null,
+      null,
+      tenantId,
+      "failed-send-id",
+    );
   });
 });
 
@@ -305,6 +395,7 @@ class MemoryStore implements RelayCredentialStore {
     outcome: "delivered" | "delivery-failed",
     reason: "delivered" | RelayDeliveryFailureReason,
     at: string,
+    _providerMessageId: string | null,
   ): Promise<void> {
     if (outcome === "delivered" && this.failDeliveredCompletion) {
       throw new Error("completion persistence failed");

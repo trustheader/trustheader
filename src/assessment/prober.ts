@@ -119,6 +119,28 @@ export interface SmtpProberClient {
   probe(request: SmtpProbeRequestV1): Promise<SmtpProbeResultV1>;
 }
 
+export interface SmtpProbeAuthorizationRequest {
+  readonly tenantId: string;
+  readonly policyDomain: string;
+}
+
+export type SmtpProbeAuthorizationDecision =
+  | {
+      readonly status: "authorized";
+      readonly tenantId: string;
+      readonly policyDomain: string;
+    }
+  | { readonly status: "denied" | "unavailable" };
+
+/**
+ * Resolves ownership from a trusted tenant-scoped source before any external
+ * probe can perform DNS or network activity. The result remains unknown until
+ * validated because repository adapters and remote authorities are fallible.
+ */
+export interface SmtpProbeAuthorizer {
+  authorize(request: SmtpProbeAuthorizationRequest): Promise<unknown>;
+}
+
 export function smtpProbeUnavailableFinding(checkId: string): Finding {
   return {
     checkId,
@@ -129,9 +151,27 @@ export function smtpProbeUnavailableFinding(checkId: string): Finding {
   };
 }
 
+function smtpProbeAuthorizationFinding(
+  checkId: string,
+  availability: "denied" | "unavailable",
+): Finding {
+  return {
+    checkId,
+    status: "skipped",
+    observed: null,
+    expected: "Verified tenant ownership of the target policy domain",
+    detail:
+      availability === "denied"
+        ? "Target ownership was not authorized; the live SMTP probe was not run."
+        : "Target ownership authorization is unavailable; the live SMTP probe was not run.",
+  };
+}
+
 export async function runSmtpProbeCheck(input: {
   readonly checkId: string;
   readonly client: SmtpProberClient | null;
+  readonly tenantId: string;
+  readonly authorizer: SmtpProbeAuthorizer | null;
   readonly request: SmtpProbeRequestV1;
   readonly evaluate: (result: SmtpProbeResultV1) => Promise<Finding>;
 }): Promise<Finding> {
@@ -140,6 +180,32 @@ export async function runSmtpProbeCheck(input: {
   }
   if (!isSmtpProbeRequestV1(input.request)) {
     throw new Error("SMTP probe request does not match the frozen contract");
+  }
+  if (!isNonEmptyString(input.tenantId)) {
+    throw new Error("SMTP probe tenant identity is missing or invalid");
+  }
+  if (input.authorizer === null) {
+    return smtpProbeAuthorizationFinding(input.checkId, "unavailable");
+  }
+  const authorizationRequest = Object.freeze({
+    tenantId: input.tenantId,
+    policyDomain: input.request.target.policyDomain,
+  });
+  let authorization: unknown;
+  try {
+    authorization = await input.authorizer.authorize(authorizationRequest);
+  } catch {
+    return smtpProbeAuthorizationFinding(input.checkId, "unavailable");
+  }
+  if (!isSmtpProbeAuthorizationDecision(authorization)) {
+    return smtpProbeAuthorizationFinding(input.checkId, "unavailable");
+  }
+  if (
+    authorization.status !== "authorized" ||
+    authorization.tenantId !== input.tenantId ||
+    authorization.policyDomain.toLowerCase() !== input.request.target.policyDomain.toLowerCase()
+  ) {
+    return smtpProbeAuthorizationFinding(input.checkId, "denied");
   }
   const result: unknown = await input.client.probe(input.request);
   if (!isSmtpProbeResultV1(result)) {
@@ -158,6 +224,16 @@ export async function runSmtpProbeCheck(input: {
     throw new Error("SMTP probe check returned a finding for another check");
   }
   return finding;
+}
+
+function isSmtpProbeAuthorizationDecision(value: unknown): value is SmtpProbeAuthorizationDecision {
+  if (!isRecord(value)) return false;
+  if (value.status === "denied" || value.status === "unavailable") return true;
+  return (
+    value.status === "authorized" &&
+    isNonEmptyString(value.tenantId) &&
+    isHostname(value.policyDomain)
+  );
 }
 
 export function isSmtpProbeRequestV1(value: unknown): value is SmtpProbeRequestV1 {
@@ -314,6 +390,10 @@ function isHostname(value: unknown): value is string {
     value.length <= 253 &&
     /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/u.test(value)
   );
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
 }
 
 function isRequestId(value: unknown): value is string {

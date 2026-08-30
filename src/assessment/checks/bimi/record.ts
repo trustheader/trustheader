@@ -1,6 +1,6 @@
 import { defaultFetch } from "../../../shared/fetcher";
-import { defineCheck } from "../../registry";
 import { narrowAssessmentContext } from "../../context";
+import { defineCheck } from "../../registry";
 import { lookupTxt } from "../dmarc/dns";
 import { assessDmarcRecords } from "../dmarc/record";
 import { fetchAndValidateLogo } from "./media";
@@ -18,6 +18,41 @@ const plugin = defineCheck(
     remediation: "Publish a valid BIMI assertion only after DMARC is fully enforced.",
     async run(value) {
       const context = narrowAssessmentContext(value);
+      const bimiResponse = await context.resolver.query(`default._bimi.${context.domain}`, "TXT");
+      if (bimiResponse.transport !== "json") {
+        throw new Error("BIMI checks require structured DNS responses.");
+      }
+      if (bimiResponse.message.Status !== 0 && bimiResponse.message.Status !== 3) {
+        throw new Error(
+          `BIMI TXT lookup returned response code ${String(bimiResponse.message.Status)}.`,
+        );
+      }
+
+      const records = txtRecords(bimiResponse);
+      const attemptedAssertions = records.filter((record) => /^\s*v\s*=\s*BIMI/i.test(record));
+      if (attemptedAssertions.length === 0) {
+        return {
+          checkId: CHECK_ID,
+          status: "info",
+          observed: "No BIMI assertion at the default selector",
+          expected: "No BIMI assertion is required",
+          detail:
+            "BIMI is optional. DMARC enforcement was not evaluated as a BIMI prerequisite because there is no published assertion to validate.",
+        };
+      }
+
+      const assertion =
+        attemptedAssertions.length === 1 ? parseBimiAssertion(attemptedAssertions[0] ?? "") : null;
+      if (assertion === null) {
+        return {
+          checkId: CHECK_ID,
+          status: "fail",
+          observed: "No single valid BIMI assertion at the default selector",
+          expected: "One syntactically valid v=BIMI1 assertion",
+          detail: "A TXT record was published at the default BIMI selector but is not valid.",
+        };
+      }
+
       const lookup = await lookupTxt(context.resolver, `_dmarc.${context.domain}`);
       const assessment = assessDmarcRecords(lookup.records);
       const record = assessment.records[0];
@@ -40,22 +75,7 @@ const plugin = defineCheck(
                 (record?.tags.t === "y" ? "; test mode y" : ""),
           expected: "DMARC policy p=quarantine or p=reject with full coverage",
           detail:
-            "DMARC enforcement is the first BIMI prerequisite; logo retrieval was not attempted.",
-        };
-      }
-
-      const bimiResponse = await context.resolver.query(`default._bimi.${context.domain}`, "TXT");
-      const assertions = txtRecords(bimiResponse).filter((record) =>
-        /^\s*v\s*=\s*BIMI1(?:\s*;|\s*$)/.test(record),
-      );
-      const assertion = assertions.length === 1 ? parseBimiAssertion(assertions[0] ?? "") : null;
-      if (assertion === null) {
-        return {
-          checkId: CHECK_ID,
-          status: "fail",
-          observed: "No single valid BIMI assertion at the default selector",
-          expected: "One syntactically valid v=BIMI1 assertion",
-          detail: "The default selector was queried after DMARC enforcement passed.",
+            "A BIMI assertion is published, but its DMARC enforcement prerequisite is unmet; logo retrieval was not attempted.",
         };
       }
 

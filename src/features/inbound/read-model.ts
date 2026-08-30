@@ -53,6 +53,7 @@ export interface InboundSignal {
     | "lookalike"
     | "reply-to-mismatch"
     | "first-contact-surge"
+    | "newly-registered"
     | "not-assessable";
   readonly subjectCorrespondentDomain: string;
   readonly evidence: Readonly<Record<string, unknown>>;

@@ -358,7 +358,7 @@ describe("deployment configuration resolver", () => {
     const resolved = JSON.parse(readFileSync(output, "utf8"));
 
     expect(result).toMatchObject({ error: "", output: "", status: 0 });
-    expect(resolved.env.app.name).toBe("dmarc-reporties-production-app");
+    expect(resolved.env.app.name).toBe("prd-trustheader-app");
     expect(resolved.env.app.routes[0].pattern).toBe(productionValues.hostnames.routes.app[0]);
     expect(resolved.env.app.d1_databases[0].database_id).toBe(
       productionValues.identifiers.d1DatabaseId,
