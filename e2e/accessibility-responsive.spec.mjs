@@ -269,6 +269,11 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       lastCompletedPeriodEnd: null,
       emailChannelId: null,
     };
+    const bootstrapSchedule = {
+      ...schedule,
+      scheduleId: "retry-bootstrap",
+      scope: { kind: "policy-domain", policyDomain: "bootstrap.example.invalid" },
+    };
     let retryPhase = false;
     let retryReads = 0;
     const firstRetryResponse = createResponseGate();
@@ -286,7 +291,23 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
           body: JSON.stringify({
             apiVersion: "v1",
             status: "ok",
-            data: { schedules: [schedule], nextCursor: null },
+            data: { schedules: [bootstrapSchedule, schedule], nextCursor: null },
+          }),
+        });
+        return;
+      }
+      if (url.pathname === "/api/v1/scheduled-exports/retry-bootstrap") {
+        await route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            apiVersion: "v1",
+            status: "ok",
+            data: {
+              schedule: bootstrapSchedule,
+              runs: [],
+              artifacts: [],
+              nextCursor: null,
+            },
           }),
         });
         return;
@@ -315,6 +336,8 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     });
 
     await page.goto("/scheduled-exports", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("No completed artifacts are available yet.")).toBeVisible();
+    await page.locator('[data-schedule-row][aria-label^="All monitored domains,"]').click();
     const retry = page.getByRole("button", {
       name: "Retry loading downloads for all monitored domains",
     });
@@ -335,8 +358,10 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     expect(retryReads).toBe(2);
     expect(requests[0]).toBe("GET /api/v1/scheduled-exports");
     expect(
-      requests.slice(1).every((request) => request === "GET /api/v1/scheduled-exports/retry-proof"),
-    ).toBe(true);
+      requests.filter((request) => request === "GET /api/v1/scheduled-exports/retry-proof").length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
+    expect(requests.filter((request) => request.includes("/artifacts/")).length).toBe(0);
   });
 });
 

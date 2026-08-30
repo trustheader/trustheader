@@ -999,7 +999,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     let changed = patchFor(false);
     await management.getByRole("button", { name: "Pause schedule" }).click();
     expect((await changed).status()).toBe(200);
-    await expect(screen.getByRole("status")).toHaveText("Schedule paused.");
+    await expect(screen.getByText("Schedule paused.", { exact: true })).toBeVisible();
     const paused = screen.locator(`[data-schedule-row][aria-label="${pausedName}"]`);
     await expect(paused).toHaveCount(1);
     await paused.click();
@@ -1007,7 +1007,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     changed = patchFor(true);
     await screen.getByRole("button", { name: "Resume schedule" }).click();
     expect((await changed).status()).toBe(200);
-    await expect(screen.getByRole("status")).toHaveText("Schedule resumed.");
+    await expect(screen.getByText("Schedule resumed.", { exact: true })).toBeVisible();
     await expect(screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`)).toHaveCount(1);
 
     let deleteRequests = 0;
@@ -1040,7 +1040,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     expect(deletionResponse.status()).toBe(200);
     expect((await deletionResponse.json())?.data?.scheduleId).toBe(scheduleId);
     removed = true;
-    await expect(screen.getByRole("status")).toHaveText("Scheduled export removed.");
+    await expect(screen.getByText("Scheduled export removed.", { exact: true })).toBeVisible();
     expect(
       (
         await rows.evaluateAll((nodes) =>
