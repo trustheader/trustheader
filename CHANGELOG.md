@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.3](https://github.com/m7kni/dmarc-reporties/compare/v0.11.2...v0.11.3) (2026-08-30)
+
+
+### Bug Fixes
+
+* probe deterministic public contract ([af4a4c3](https://github.com/m7kni/dmarc-reporties/commit/af4a4c38a4663ceaea9a3ea2d1b1df5442d0e952))
+
+
+### Miscellaneous
+
+* refresh public probe identifier history ([2917cd7](https://github.com/m7kni/dmarc-reporties/commit/2917cd7276eb3eefb3ad025f04359d35117970f1))
+
 ## [0.11.2](https://github.com/m7kni/dmarc-reporties/compare/v0.11.1...v0.11.2) (2026-08-30)
 
 
