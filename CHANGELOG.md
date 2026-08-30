@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0](https://github.com/m7kni/dmarc-reporties/compare/v0.8.0...v0.9.0) (2026-08-30)
+
+
+### Features
+
+* harden inbound and production boundaries ([9ddc1b5](https://github.com/m7kni/dmarc-reporties/commit/9ddc1b5c8de718650953087768cfff0892af1877))
+
+
+### Documentation
+
+* record wave 35 lane evidence ([91f1ab5](https://github.com/m7kni/dmarc-reporties/commit/91f1ab5905513f3dbbd034550a1aab2b36e18ab1))
+
+
+### Miscellaneous
+
+* refresh identifier history baseline ([fb58cd3](https://github.com/m7kni/dmarc-reporties/commit/fb58cd3476b79db65418b57ad746af1f583f76e0))
+
 ## [0.8.0](https://github.com/m7kni/dmarc-reporties/compare/v0.7.0...v0.8.0) (2026-08-29)
 
 
