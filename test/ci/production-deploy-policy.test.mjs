@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -39,6 +40,16 @@ jobs:
 `;
 
 describe("release-only production mutation policy", () => {
+  it("uses the D1-supported quick check remotely while retaining full local restore integrity", () => {
+    const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+
+    expect(releaseWorkflow.match(/--command 'PRAGMA quick_check'/gu)).toHaveLength(2);
+    expect(releaseWorkflow).not.toContain("--command 'PRAGMA integrity_check'");
+    expect(releaseWorkflow).toContain(
+      `sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" 'PRAGMA integrity_check'`,
+    );
+  });
+
   it("accepts the self-contained release-created production boundary", () => {
     expect(validateProductionWorkflowSource(productionWorkflow)).toEqual([]);
     expect(

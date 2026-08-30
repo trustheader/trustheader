@@ -253,9 +253,9 @@ jobs:
             > "$RUNNER_TEMP/pending-before.txt"
           npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
-            --command 'PRAGMA integrity_check' --json > "$RUNNER_TEMP/integrity-before.json"
-          jq -e 'all(.[]; .success == true and .results[0].integrity_check == "ok")' \
-            "$RUNNER_TEMP/integrity-before.json" > /dev/null
+            --command 'PRAGMA quick_check' --json > "$RUNNER_TEMP/quick-check-before.json"
+          jq -e 'all(.[]; .success == true and .results[0].quick_check == "ok")' \
+            "$RUNNER_TEMP/quick-check-before.json" > /dev/null
           npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
             --command 'PRAGMA foreign_key_check' --json > "$RUNNER_TEMP/foreign-keys-before.json"
@@ -291,9 +291,9 @@ jobs:
           fi
           npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
-            --command 'PRAGMA integrity_check' --json > "$RUNNER_TEMP/integrity-after.json"
-          jq -e 'all(.[]; .success == true and .results[0].integrity_check == "ok")' \
-            "$RUNNER_TEMP/integrity-after.json" > /dev/null
+            --command 'PRAGMA quick_check' --json > "$RUNNER_TEMP/quick-check-after.json"
+          jq -e 'all(.[]; .success == true and .results[0].quick_check == "ok")' \
+            "$RUNNER_TEMP/quick-check-after.json" > /dev/null
           npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
             --command 'PRAGMA foreign_key_check' --json > "$RUNNER_TEMP/foreign-keys-after.json"
