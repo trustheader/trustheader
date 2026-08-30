@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.1](https://github.com/m7kni/dmarc-reporties/compare/v0.11.0...v0.11.1) (2026-08-30)
+
+
+### Bug Fixes
+
+* unblock production release validation ([f134f09](https://github.com/m7kni/dmarc-reporties/commit/f134f09b5d2a1964b803a45af94a4ff8fd910f36))
+
+
+### Miscellaneous
+
+* refresh release repair identifier history ([9511579](https://github.com/m7kni/dmarc-reporties/commit/95115795aa9b37cde1d6496d5322928ccfcaf7e0))
+
 ## [0.11.0](https://github.com/m7kni/dmarc-reporties/compare/v0.10.4...v0.11.0) (2026-08-30)
 
 
