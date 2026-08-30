@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.4](https://github.com/m7kni/dmarc-reporties/compare/v0.10.3...v0.10.4) (2026-08-30)
+
+
+### Documentation
+
+* freeze inbound sender evidence seam ([16179d5](https://github.com/m7kni/dmarc-reporties/commit/16179d5844830b4e18357213d0b78e7f1f553cbf))
+
 ## [0.10.3](https://github.com/m7kni/dmarc-reporties/compare/v0.10.2...v0.10.3) (2026-08-30)
 
 
