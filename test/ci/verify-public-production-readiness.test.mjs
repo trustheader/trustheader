@@ -16,7 +16,6 @@ const dnsRecord = {
   name: "public.example.invalid",
   proxied: true,
   type: "AAAA",
-  zone_id: "zone-id",
 };
 
 describe("public production readiness", () => {

@@ -67,7 +67,6 @@ export function validateControlPlane({ dnsRecords, domainRecords, hostname, serv
   }
   const record = dnsRecords[0];
   if (
-    record?.zone_id !== domain.zone_id ||
     record?.name !== hostname ||
     record?.type !== "AAAA" ||
     record?.content !== "100::" ||
