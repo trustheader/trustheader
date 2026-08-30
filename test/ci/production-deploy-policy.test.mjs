@@ -26,10 +26,12 @@ jobs:
     steps:
       - run: node scripts/ci/verify-production-authority.mjs
       - run: node scripts/ci/prepare-production-config.mjs
-      - run: node scripts/ci/write-production-secret-files.mjs
-      - run: npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"
-      - run: npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"
-      - run: trap cleanup EXIT
+      - run: |
+          cleanup() { rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"; }
+          trap cleanup EXIT
+          node scripts/ci/write-production-secret-files.mjs
+          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"
+          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"
       - run: npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
       - run: npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app
       - run: node scripts/ci/verify-deployed-triggers.mjs
@@ -68,6 +70,40 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
     expect(validateProductionMutationSurface("package.json", source)).toEqual([]);
   });
 
+  it("rejects secret-file creation, upload and cleanup split across steps", () => {
+    const separated = productionWorkflow.replace(
+      `      - run: |\n          cleanup() { rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"; }\n          trap cleanup EXIT\n          node scripts/ci/write-production-secret-files.mjs\n          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"\n          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"`,
+      `      - run: node scripts/ci/write-production-secret-files.mjs\n      - run: npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"\n      - run: npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"\n      - run: trap cleanup EXIT`,
+    );
+
+    expect(validateProductionWorkflowSource(separated).join("\n")).toContain(
+      "must share one run lifecycle",
+    );
+  });
+
+  it("rejects production gates and mutations placed in sibling jobs", () => {
+    const splitJob = productionWorkflow.replace(
+      "      - run: node scripts/ci/verify-production-authority.mjs",
+      "  authority-bypass:\n    steps:\n      - run: node scripts/ci/verify-production-authority.mjs",
+    );
+
+    expect(validateProductionWorkflowSource(splitJob).join("\n")).toContain(
+      "verify-production-authority",
+    );
+  });
+
+  it("rejects an additional hosted mutation in a sibling release job", () => {
+    const siblingMutation = `${productionWorkflow}
+  production-bypass:
+    steps:
+      - run: npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
+`;
+
+    expect(validateProductionWorkflowSource(siblingMutation).join("\n")).toContain(
+      "every hosted mutation must remain inside",
+    );
+  });
+
   it.each([
     ["workflow_dispatch: {}", "workflow_run"],
     ["if: always()", "release_created"],
@@ -101,7 +137,10 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
         "app secret file": '"$RUNNER_TEMP/app-secrets.json"',
         "final deployment status": "final-production-deployment-status",
       };
-      source = productionWorkflow.replace(markers[expected], replacement);
+      source =
+        expected === "app secret file"
+          ? productionWorkflow.replaceAll(markers[expected], replacement)
+          : productionWorkflow.replace(markers[expected], replacement);
     }
     expect(validateProductionWorkflowSource(source).join("\n")).toContain(expected);
   });

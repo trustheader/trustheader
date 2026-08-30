@@ -156,6 +156,50 @@ function requireSource(source, expression, label, failures) {
   }
 }
 
+function productionJobSource(source) {
+  const lines = source.split(/\r?\n/u);
+  const jobsLine = lines.findIndex((line) => /^jobs:\s*$/u.test(line));
+  if (jobsLine < 0) return "";
+  const start = lines.findIndex(
+    (line, index) => index > jobsLine && /^ {2}production-deploy:\s*$/u.test(line),
+  );
+  if (start < 0) return "";
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^ {2}[A-Za-z0-9_-]+:\s*$/u.test(lines[index])) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start, end).join("\n");
+}
+
+function runBlocks(source) {
+  const lines = source.split(/\r?\n/u);
+  const blocks = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^(\s*)(?:-\s+)?run:\s*(.*)$/u.exec(lines[index]);
+    if (match === null) continue;
+    const indentation = match[1].length;
+    const content = [match[2]];
+    for (index += 1; index < lines.length; index += 1) {
+      const line = lines[index];
+      if (line.trim().length === 0) {
+        content.push(line);
+        continue;
+      }
+      const nextIndentation = /^\s*/u.exec(line)?.[0].length ?? 0;
+      if (nextIndentation <= indentation) {
+        index -= 1;
+        break;
+      }
+      content.push(line);
+    }
+    blocks.push(content.join("\n"));
+  }
+  return blocks;
+}
+
 /** Validate the static authority and secret-handling boundary of release.yml. */
 export function validateProductionWorkflowSource(source) {
   const failures = [];
@@ -180,58 +224,84 @@ export function validateProductionWorkflowSource(source) {
   requireSource(source, /release_created\s*:/u, "release_created job output", failures);
   requireSource(source, /tag_name\s*:/u, "released tag job output", failures);
   requireSource(source, /\bsha\s*:/u, "released SHA job output", failures);
+  const job = productionJobSource(source);
+  if (job.length === 0) {
+    failures.push("Production deploy policy (release workflow): missing production-deploy job.");
+    return failures;
+  }
+  const outsideProductionJob = source.replace(job, "");
+  if (hostedMutationLines(outsideProductionJob).length > 0) {
+    failures.push(
+      "Production deploy policy (release workflow): every hosted mutation must remain inside the gated production-deploy job.",
+    );
+  }
   requireSource(
-    source,
+    job,
     /if\s*:\s*[^\n]*needs\.release-please\.outputs\.release_created\s*==\s*["']true["']/u,
     "release_created production-job gate",
     failures,
   );
-  requireSource(source, /environment\s*:\s*release\b/u, "release GitHub environment", failures);
+  requireSource(job, /environment\s*:\s*release\b/u, "release GitHub environment", failures);
   requireSource(
-    source,
+    job,
     /DEPLOYMENT_ENVIRONMENT\s*:\s*production\b/u,
     "production deployment target",
     failures,
   );
   requireSource(
-    source,
+    job,
     /node\s+scripts\/ci\/verify-production-authority\.mjs\b/u,
     "verify-production-authority exact-SHA gate",
     failures,
   );
   requireSource(
-    source,
+    job,
     /node\s+scripts\/ci\/prepare-production-config\.mjs\b/u,
     "prepare-production-config fail-closed gate",
     failures,
   );
   requireSource(
-    source,
+    job,
     /node\s+scripts\/ci\/write-production-secret-files\.mjs\b/u,
     "write-production-secret-files upload boundary",
     failures,
   );
   requireSource(
-    source,
+    job,
     /wrangler\s+versions\s+upload[^\n]*--strict\b[^\n]*--env\s+app\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/app-secrets\.json["']?/u,
     "strict upload with the app secret file",
     failures,
   );
   requireSource(
-    source,
+    job,
     /wrangler\s+versions\s+upload[^\n]*--strict\b[^\n]*--env\s+mcp\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/mcp-secrets\.json["']?/u,
     "strict upload with the MCP secret file",
     failures,
   );
-  requireSource(source, /\btrap\s+[^\n]*\bEXIT\b/u, "secret-file cleanup trap", failures);
+  const secretLifecycle = runBlocks(job).find(
+    (block) =>
+      /node\s+scripts\/ci\/write-production-secret-files\.mjs\b/u.test(block) &&
+      /wrangler\s+versions\s+upload[^\n]*--env\s+app\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/app-secrets\.json["']?/u.test(
+        block,
+      ) &&
+      /wrangler\s+versions\s+upload[^\n]*--env\s+mcp\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/mcp-secrets\.json["']?/u.test(
+        block,
+      ) &&
+      /\btrap\s+[^\n]*\bEXIT\b/u.test(block),
+  );
+  if (secretLifecycle === undefined) {
+    failures.push(
+      "Production deploy policy (release workflow): secret-file creation, both uploads and the EXIT cleanup trap must share one run lifecycle.",
+    );
+  }
   requireSource(
-    source,
+    job,
     /node\s+scripts\/ci\/verify-deployed-triggers\.mjs\b/u,
     "deployed route and trigger readback",
     failures,
   );
-  requireSource(source, /final-production-deployment-status/u, "final deployment status", failures);
-  if (hostedMutationLines(source).length === 0) {
+  requireSource(job, /final-production-deployment-status/u, "final deployment status", failures);
+  if (hostedMutationLines(job).length === 0) {
     failures.push(
       "Production deploy policy (release workflow): no hosted production mutation found.",
     );
