@@ -50,6 +50,23 @@ describe("release-only production mutation policy", () => {
     );
   });
 
+  it("bootstraps every missing Worker for both structured and text-only Wrangler errors", () => {
+    const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+    const missingWorkerMessage =
+      "You cannot upload a new version of a Worker that does not yet exist.";
+    const bootstrapGuards = releaseWorkflow
+      .split("\n")
+      .filter((line) => line.includes("[code: 10211]"));
+
+    expect(bootstrapGuards).toHaveLength(3);
+    expect(bootstrapGuards.every((line) => line.includes(missingWorkerMessage))).toBe(true);
+
+    const codeOnlyWorkflow = releaseWorkflow.replace(missingWorkerMessage, "unrelated error");
+    expect(validateProductionWorkflowSource(codeOnlyWorkflow).join("\n")).toContain(
+      "text-only missing-Worker upload error",
+    );
+  });
+
   it("accepts the self-contained release-created production boundary", () => {
     expect(validateProductionWorkflowSource(productionWorkflow)).toEqual([]);
     expect(

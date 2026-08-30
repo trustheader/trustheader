@@ -278,6 +278,16 @@ export function validateProductionWorkflowSource(source) {
     "strict upload with the MCP secret file",
     failures,
   );
+  const missingWorkerMessage =
+    "You cannot upload a new version of a Worker that does not yet exist.";
+  const structuredMissingWorkerGuards = job
+    .split("\n")
+    .filter((line) => line.includes("[code: 10211]"));
+  if (structuredMissingWorkerGuards.some((line) => !line.includes(missingWorkerMessage))) {
+    failures.push(
+      "Production deploy policy (release workflow): every bootstrap branch must recognize the text-only missing-Worker upload error.",
+    );
+  }
   const secretLifecycle = runBlocks(job).find(
     (block) =>
       /node\s+scripts\/ci\/write-production-secret-files\.mjs\b/u.test(block) &&
