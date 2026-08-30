@@ -9,6 +9,7 @@ import process from "node:process";
 
 const BASELINE_RELATIVE_PATH = "scripts/policy/public-identifiers-baseline.json";
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+const HISTORY_BLOB_BATCH_SIZE = 16;
 const FICTIONAL_DOMAINS = new Set(["example.com", "example.net", "example.org", "localhost"]);
 const FICTIONAL_SUFFIXES = [".example", ".invalid", ".test", ".localhost"];
 const FILE_EXTENSIONS = new Set([
@@ -140,7 +141,7 @@ function historyBlobs(root, objects) {
   if (objects.length === 0) return [];
   const descriptions = runGit(
     root,
-    ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+    ["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
     `${objects.join("\n")}\n`,
   )
     .toString("utf8")
@@ -150,27 +151,41 @@ function historyBlobs(root, objects) {
   const blobObjects = descriptions
     .map((line) => line.split(" "))
     .filter(([, type]) => type === "blob")
-    .map(([object]) => object);
+    .map(([object, , sizeText]) => ({ object, size: Number(sizeText) }));
   if (blobObjects.length === 0) return [];
 
-  const output = runGit(root, ["cat-file", "--batch"], `${blobObjects.join("\n")}\n`);
-  const result = [];
-  let offset = 0;
-  while (offset < output.length) {
-    const lineEnd = output.indexOf(0x0a, offset);
-    if (lineEnd === -1) throw new Error("git cat-file batch output ended before its header");
-    const [object, type, sizeText] = output.subarray(offset, lineEnd).toString("utf8").split(" ");
-    const size = Number(sizeText);
-    if (type !== "blob" || !Number.isSafeInteger(size) || size < 0) {
-      throw new Error("git cat-file batch returned an invalid blob header");
+  const result = blobObjects
+    .filter(({ size }) => size > MAX_TEXT_BYTES)
+    .map(({ object }) => ({ object, content: Buffer.alloc(0) }));
+  const scannableObjects = blobObjects.filter(({ size }) => size <= MAX_TEXT_BYTES);
+  for (
+    let batchStart = 0;
+    batchStart < scannableObjects.length;
+    batchStart += HISTORY_BLOB_BATCH_SIZE
+  ) {
+    const batch = scannableObjects.slice(batchStart, batchStart + HISTORY_BLOB_BATCH_SIZE);
+    const output = runGit(
+      root,
+      ["cat-file", "--batch"],
+      `${batch.map(({ object }) => object).join("\n")}\n`,
+    );
+    let offset = 0;
+    while (offset < output.length) {
+      const lineEnd = output.indexOf(0x0a, offset);
+      if (lineEnd === -1) throw new Error("git cat-file batch output ended before its header");
+      const [object, type, sizeText] = output.subarray(offset, lineEnd).toString("utf8").split(" ");
+      const size = Number(sizeText);
+      if (type !== "blob" || !Number.isSafeInteger(size) || size < 0) {
+        throw new Error("git cat-file batch returned an invalid blob header");
+      }
+      const contentStart = lineEnd + 1;
+      const contentEnd = contentStart + size;
+      if (contentEnd >= output.length || output[contentEnd] !== 0x0a) {
+        throw new Error("git cat-file batch output ended before a blob completed");
+      }
+      result.push({ object, content: output.subarray(contentStart, contentEnd) });
+      offset = contentEnd + 1;
     }
-    const contentStart = lineEnd + 1;
-    const contentEnd = contentStart + size;
-    if (contentEnd >= output.length || output[contentEnd] !== 0x0a) {
-      throw new Error("git cat-file batch output ended before a blob completed");
-    }
-    result.push({ object, content: output.subarray(contentStart, contentEnd) });
-    offset = contentEnd + 1;
   }
   return result;
 }

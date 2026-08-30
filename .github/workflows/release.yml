@@ -234,7 +234,7 @@ jobs:
           printf 'E2E_BASE_URL=%s\nE2E_ALLOWED_ORIGIN=%s\nPUBLIC_BASE_URL=%s\n' \
             "$app_origin" "$app_origin" "$public_origin" >> "$GITHUB_ENV"
 
-          jq -e '[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 7' \
+          jq -e '[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 8' \
             "$RUNNER_TEMP/wrangler.production.json" > /dev/null
       - name: Preflight all six released-SHA Worker bundles before Cloudflare access
         run: |

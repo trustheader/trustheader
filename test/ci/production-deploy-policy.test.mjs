@@ -61,6 +61,14 @@ describe("release-only production mutation policy", () => {
     expect(releaseWorkflow).toContain("CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}");
   });
 
+  it("requires every distinct production Secrets Store entry", () => {
+    const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+
+    expect(releaseWorkflow).toContain(
+      "[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 8",
+    );
+  });
+
   it("bootstraps every missing Worker for both structured and text-only Wrangler errors", () => {
     const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
     const missingWorkerMessage =
