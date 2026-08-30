@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.3](https://github.com/m7kni/dmarc-reporties/compare/v0.10.2...v0.10.3) (2026-08-30)
+
+
+### Documentation
+
+* record Wave 36 evidence ([d6fedda](https://github.com/m7kni/dmarc-reporties/commit/d6fedda33c40e81b2fe69efb334828b92e8222d8))
+
 ## [0.10.2](https://github.com/m7kni/dmarc-reporties/compare/v0.10.1...v0.10.2) (2026-08-30)
 
 
