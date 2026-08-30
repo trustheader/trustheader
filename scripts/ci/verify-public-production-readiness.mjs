@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+/* global AbortSignal, console, fetch */
+
+import { Resolver, resolve4, resolveNs } from "node:dns/promises";
+import { readFile } from "node:fs/promises";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+
+const API_ORIGIN = "https://api.cloudflare.com/client/v4";
+const PUBLIC_RESOLVER_ORIGIN = "https://dns.google/resolve";
+const POLICY_PATH = "/.well-known/mta-sts.txt";
+const MAX_ATTEMPTS = 24;
+const DEADLINE_MS = 180_000;
+const RETRY_DELAY_MS = 5_000;
+const PROBE_TIMEOUT_MS = 30_000;
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function requiredEnvironment(name) {
+  const value = process.env[name]?.trim();
+  if (!value) fail("required environment variable " + name + " is missing");
+  return value;
+}
+
+function exactPublicTarget(config, publicBaseUrl) {
+  const worker = config.env?.public;
+  if (!worker || typeof worker.name !== "string") fail("public Worker config is missing");
+  const domains = (worker.routes ?? []).filter((route) => route.custom_domain === true);
+  if (domains.length !== 1 || typeof domains[0].pattern !== "string") {
+    fail("public Worker must declare exactly one custom domain");
+  }
+  const origin = new URL(publicBaseUrl);
+  if (
+    origin.protocol !== "https:" ||
+    origin.pathname !== "/" ||
+    origin.search !== "" ||
+    origin.hash !== "" ||
+    origin.hostname !== domains[0].pattern
+  ) {
+    fail("PUBLIC_BASE_URL must be the exact configured public custom-domain origin");
+  }
+  if (worker.vars?.PUBLIC_HOSTED_ASSET_ORIGIN !== origin.origin) {
+    fail("PUBLIC_BASE_URL differs from the resolved public Worker origin");
+  }
+  return { hostname: origin.hostname, service: worker.name, url: origin.origin + POLICY_PATH };
+}
+
+export function validateControlPlane({ dnsRecords, domainRecords, hostname, service }) {
+  if (!Array.isArray(domainRecords) || domainRecords.length !== 1) {
+    fail("public custom-domain read-back must contain exactly one matching record");
+  }
+  const domain = domainRecords[0];
+  if (
+    domain?.hostname !== hostname ||
+    domain?.service !== service ||
+    typeof domain?.zone_id !== "string" ||
+    domain.zone_id.length === 0 ||
+    typeof domain?.zone_name !== "string" ||
+    (hostname !== domain.zone_name && !hostname.endsWith("." + domain.zone_name))
+  ) {
+    fail("public custom domain is attached to the wrong Worker, environment, hostname, or zone");
+  }
+  if (!Array.isArray(dnsRecords) || dnsRecords.length !== 1) {
+    fail("public custom-domain DNS read-back must contain exactly one matching record");
+  }
+  const record = dnsRecords[0];
+  if (
+    record?.zone_id !== domain.zone_id ||
+    record?.name !== hostname ||
+    record?.type !== "AAAA" ||
+    record?.content !== "100::" ||
+    record?.proxied !== true
+  ) {
+    fail("public custom-domain DNS record is not the exact proxied AAAA 100:: record");
+  }
+  return { zoneId: domain.zone_id, zoneName: domain.zone_name };
+}
+
+async function cloudflareApi(path, token) {
+  const response = await fetch(API_ORIGIN + path, {
+    headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  });
+  if (!response.ok) fail("Cloudflare read-back failed with HTTP " + response.status);
+  const body = await response.json();
+  if (body?.success !== true) fail("Cloudflare read-back returned an unsuccessful result");
+  return body.result;
+}
+
+async function readControlPlane({ accountId, hostname, service, token }) {
+  const domainQuery = new URLSearchParams({
+    environment: "production",
+    hostname,
+    service,
+  });
+  const domainRecords = await cloudflareApi(
+    "/accounts/" + encodeURIComponent(accountId) + "/workers/domains?" + domainQuery.toString(),
+    token,
+  );
+  if (!Array.isArray(domainRecords) || domainRecords.length !== 1) {
+    fail("public custom-domain read-back must contain exactly one matching record");
+  }
+  const zoneId = domainRecords[0]?.zone_id;
+  if (typeof zoneId !== "string" || zoneId.length === 0) {
+    fail("public custom-domain read-back omitted its zone");
+  }
+  const dnsQuery = new URLSearchParams({ "name.exact": hostname, per_page: "100" });
+  const dnsRecords = await cloudflareApi(
+    "/zones/" + encodeURIComponent(zoneId) + "/dns_records?" + dnsQuery.toString(),
+    token,
+  );
+  return validateControlPlane({ dnsRecords, domainRecords, hostname, service });
+}
+
+async function settledAddresses(tasks) {
+  const results = await Promise.allSettled(tasks);
+  return [
+    ...new Set(results.flatMap((result) => (result.status === "fulfilled" ? result.value : []))),
+  ];
+}
+
+async function authoritativeAddresses(hostname, zoneName) {
+  const nameservers = await resolveNs(zoneName);
+  if (nameservers.length === 0) fail("zone has no authoritative nameservers");
+  const serverAddresses = await settledAddresses(
+    nameservers.map((nameserver) => resolve4(nameserver)),
+  );
+  if (serverAddresses.length === 0) fail("authoritative nameserver addresses did not resolve");
+  const resolver = new Resolver({ timeout: 5_000, tries: 1 });
+  resolver.setServers(serverAddresses);
+  const addresses = await settledAddresses([
+    resolver.resolve4(hostname),
+    resolver.resolve6(hostname),
+  ]);
+  if (addresses.length === 0) fail("authoritative DNS returned no public address");
+  return addresses;
+}
+
+async function publicResolverAddresses(hostname) {
+  const responses = await Promise.all(
+    ["A", "AAAA"].map(async (type) => {
+      const query = new URLSearchParams({ name: hostname, type });
+      const response = await fetch(PUBLIC_RESOLVER_ORIGIN + "?" + query.toString(), {
+        headers: { Accept: "application/dns-json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+      if (!response.ok) fail("public DNS resolver returned HTTP " + response.status);
+      return response.json();
+    }),
+  );
+  const addresses = [
+    ...new Set(
+      responses.flatMap((body) => {
+        if (body?.Status !== 0) return [];
+        return (body.Answer ?? [])
+          .filter((answer) => answer?.type === 1 || answer?.type === 28)
+          .map((answer) => answer.data);
+      }),
+    ),
+  ];
+  if (addresses.length === 0) fail("independent public DNS resolver returned no public address");
+  return addresses;
+}
+
+async function httpsStatus(url, timeoutMs) {
+  const response = await fetch(url, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (response.url !== url) fail("public HTTPS response came from a different URL");
+  return response.status;
+}
+
+function errorState(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function waitForReadiness({
+  authoritativeProbe,
+  deadlineMs = DEADLINE_MS,
+  delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  httpsProbe,
+  maxAttempts = MAX_ATTEMPTS,
+  now = Date.now,
+  publicProbe,
+  retryDelayMs = RETRY_DELAY_MS,
+}) {
+  const deadline = now() + deadlineMs;
+  let lastState = {};
+  for (let attempt = 1; attempt <= maxAttempts && now() < deadline; attempt += 1) {
+    const remaining = deadline - now();
+    let deadlineTimer;
+    const batch = Promise.allSettled([
+      authoritativeProbe(),
+      publicProbe(),
+      httpsProbe(Math.max(1, Math.min(PROBE_TIMEOUT_MS, remaining))),
+    ]);
+    const results = await Promise.race([
+      batch,
+      new Promise((resolve) => {
+        deadlineTimer = setTimeout(() => resolve(undefined), remaining);
+      }),
+    ]);
+    clearTimeout(deadlineTimer);
+    if (results === undefined) {
+      lastState = {
+        attempt,
+        authoritative: "deadline exceeded",
+        public: "deadline exceeded",
+        https: "deadline exceeded",
+      };
+      break;
+    }
+    const [authoritative, publicResolution, https] = results;
+    lastState = {
+      attempt,
+      authoritative:
+        authoritative.status === "fulfilled"
+          ? "addresses=" + authoritative.value.length
+          : "error=" + errorState(authoritative.reason),
+      public:
+        publicResolution.status === "fulfilled"
+          ? "addresses=" + publicResolution.value.length
+          : "error=" + errorState(publicResolution.reason),
+      https:
+        https.status === "fulfilled"
+          ? "status=" + https.value
+          : "error=" + errorState(https.reason),
+    };
+    if (
+      now() < deadline &&
+      authoritative.status === "fulfilled" &&
+      publicResolution.status === "fulfilled" &&
+      https.status === "fulfilled" &&
+      https.value === 200
+    ) {
+      return lastState;
+    }
+    const sleepMs = Math.min(retryDelayMs, deadline - now());
+    if (attempt < maxAttempts && sleepMs > 0) await delay(sleepMs);
+  }
+  fail("public production readiness timed out; last state: " + JSON.stringify(lastState));
+}
+
+async function main() {
+  const argumentsList = process.argv.slice(2);
+  if (argumentsList.length !== 2 || argumentsList[0] !== "--config") {
+    fail(
+      "usage: verify-public-production-readiness.mjs --config <resolved-production-config.json>",
+    );
+  }
+  const config = JSON.parse(await readFile(argumentsList[1], "utf8"));
+  const target = exactPublicTarget(config, requiredEnvironment("PUBLIC_BASE_URL"));
+  const accountId = requiredEnvironment("CLOUDFLARE_ACCOUNT_ID");
+  const token = requiredEnvironment("CLOUDFLARE_API_TOKEN");
+  const { zoneName } = await readControlPlane({ ...target, accountId, token });
+  const ready = await waitForReadiness({
+    authoritativeProbe: () => authoritativeAddresses(target.hostname, zoneName),
+    httpsProbe: (timeoutMs) => httpsStatus(target.url, timeoutMs),
+    publicProbe: () => publicResolverAddresses(target.hostname),
+  });
+  console.log(JSON.stringify({ hostname: target.hostname, zoneName, ...ready }));
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  await main();
+}

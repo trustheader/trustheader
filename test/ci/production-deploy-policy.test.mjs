@@ -50,6 +50,17 @@ describe("release-only production mutation policy", () => {
     );
   });
 
+  it("waits for the released public custom domain through the bounded readiness verifier", () => {
+    const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+
+    expect(releaseWorkflow).toContain("node scripts/ci/verify-public-production-readiness.mjs");
+    expect(releaseWorkflow).toContain('--config "$RUNNER_TEMP/wrangler.production.json"');
+    expect(releaseWorkflow).toContain(
+      "CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}",
+    );
+    expect(releaseWorkflow).toContain("CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}");
+  });
+
   it("bootstraps every missing Worker for both structured and text-only Wrangler errors", () => {
     const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
     const missingWorkerMessage =
