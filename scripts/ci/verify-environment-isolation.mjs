@@ -45,6 +45,9 @@ export async function verifyEnvironmentIsolation(options = {}) {
       );
     }
     const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (contentType.includes("text/html")) {
+      return { status: "not-found" };
+    }
     if (!contentType.includes("application/json")) {
       throw new Error("environment isolation endpoint did not return JSON");
     }

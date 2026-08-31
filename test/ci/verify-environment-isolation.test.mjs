@@ -76,6 +76,41 @@ describe("environment isolation workflow verifier", () => {
     ).rejects.toThrow("required state");
   });
 
+  it("recognises the authenticated SPA fallback as a not-yet-deployed proof route", async () => {
+    const fallback = vi.fn(() =>
+      Promise.resolve(
+        new Response("<!doctype html><title>Dashboard</title>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      ),
+    );
+
+    await expect(
+      verifyEnvironmentIsolation({
+        arguments: ["not-found-or-present", staging],
+        environment,
+        fetchImpl: fallback,
+      }),
+    ).resolves.toEqual({ status: "not-found" });
+
+    const unexpected = vi.fn(() =>
+      Promise.resolve(
+        new Response("unexpected", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        }),
+      ),
+    );
+    await expect(
+      verifyEnvironmentIsolation({
+        arguments: ["not-found-or-present", staging],
+        environment,
+        fetchImpl: unexpected,
+      }),
+    ).rejects.toThrow("did not return JSON");
+  });
+
   it("fails closed on malformed markers, unsafe origins and incomplete state", async () => {
     await expect(
       verifyEnvironmentIsolation({ arguments: ["present", "not-a-marker"], environment }),
