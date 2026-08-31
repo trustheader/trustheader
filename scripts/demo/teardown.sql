@@ -86,7 +86,6 @@ DELETE FROM relay_send WHERE tenant_id = 'demo';
 DELETE FROM relay_credential WHERE tenant_id = 'demo';
 DELETE FROM inbound_channel WHERE tenant_id = 'demo';
 DELETE FROM monitored_domain WHERE tenant_id = 'demo';
-DELETE FROM environment_isolation_proof WHERE tenant_id = 'demo';
 DELETE FROM tenant WHERE tenant_id = 'demo';
 
 COMMIT;
