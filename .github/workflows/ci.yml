@@ -190,7 +190,7 @@ jobs:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          ISOLATION_PROOF_MARKER: ${{ github.sha }}-staging
+          ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
         run: node scripts/ci/verify-environment-isolation.mjs create "$ISOLATION_PROOF_MARKER"
       - name: Exercise deployed application as an authenticated person
         env:

@@ -482,9 +482,10 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
+          STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
         run: |
           node scripts/ci/verify-environment-isolation.mjs create "$RELEASE_SHA-production"
-          node scripts/ci/verify-environment-isolation.mjs absent "$RELEASE_SHA-staging"
+          node scripts/ci/verify-environment-isolation.mjs absent "$STAGING_ISOLATION_PROOF_MARKER"
       - name: Publish final-production-deployment-status only after every gate passes
         env:
           GH_TOKEN: ${{ github.token }}
