@@ -9,7 +9,7 @@ const FULL_COMMIT_ID = /^[0-9a-f]{40}$/u;
 const REQUIRED_ARGUMENTS = [
   "checkout-sha",
   "event-name",
-  "release-created",
+  "release-authorized",
   "release-sha",
   "release-target-sha",
   "staging-branch",
@@ -57,7 +57,7 @@ function parseArguments(argumentsList) {
  * passes only their commit IDs here; this helper never polls or mutates GitHub.
  */
 export function verifyReleaseAuthority(values) {
-  if (values.releaseCreated !== "true") fail("release_created must be true");
+  if (values.releaseAuthorized !== "true") fail("release_authorized must be true");
   if (values.eventName !== "workflow_run") {
     fail("production promotion must follow a completed staging workflow_run");
   }

@@ -156,13 +156,13 @@ function requireSource(source, expression, label, failures) {
   }
 }
 
-function productionJobSource(source) {
+function workflowJobSource(source, jobName) {
   const lines = source.split(/\r?\n/u);
   const jobsLine = lines.findIndex((line) => /^jobs:\s*$/u.test(line));
   if (jobsLine < 0) return "";
-  const start = lines.findIndex(
-    (line, index) => index > jobsLine && /^ {2}production-deploy:\s*$/u.test(line),
-  );
+  const escapedName = jobName.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const jobExpression = new RegExp(`^ {2}${escapedName}:\\s*$`, "u");
+  const start = lines.findIndex((line, index) => index > jobsLine && jobExpression.test(line));
   if (start < 0) return "";
   let end = lines.length;
   for (let index = start + 1; index < lines.length; index += 1) {
@@ -172,6 +172,33 @@ function productionJobSource(source) {
     }
   }
   return lines.slice(start, end).join("\n");
+}
+
+function workflowJobSteps(job) {
+  const lines = job.split(/\r?\n/u);
+  const stepsLine = lines.findIndex((line) => /^ {4}steps:\s*$/u.test(line));
+  if (stepsLine < 0) return [];
+  const steps = [];
+  for (let index = stepsLine + 1; index < lines.length; index += 1) {
+    if (!/^ {6}-\s/u.test(lines[index])) continue;
+    const block = [lines[index]];
+    for (index += 1; index < lines.length; index += 1) {
+      if (/^ {6}-\s/u.test(lines[index])) {
+        index -= 1;
+        break;
+      }
+      if (lines[index].trim().length > 0 && !/^ {8,}/u.test(lines[index])) {
+        index -= 1;
+        break;
+      }
+      block.push(lines[index]);
+    }
+    const source = block.join("\n");
+    const activeSource = block.filter((line) => !/^\s*#/u.test(line)).join("\n");
+    const name = /^ {6}-\s+name:\s*(.+)$/mu.exec(source)?.[1]?.trim();
+    steps.push({ activeSource, name, source });
+  }
+  return steps;
 }
 
 function runBlocks(source) {
@@ -216,15 +243,116 @@ export function validateProductionWorkflowSource(source) {
     "completed workflow_run type",
     failures,
   );
+  const jobsBoundary = source.indexOf("\njobs:");
+  if (jobsBoundary >= 0 && /\nconcurrency\s*:/u.test(source.slice(0, jobsBoundary))) {
+    failures.push(
+      "Production deploy policy (release workflow): top-level concurrency can discard an exact-SHA authority event.",
+    );
+  }
+  if (/\bcontinue-on-error\s*:/u.test(source)) {
+    failures.push(
+      "Production deploy policy (release workflow): release authority steps must not use continue-on-error.",
+    );
+  }
   if (/\bworkflow_dispatch\s*:/u.test(source)) {
     failures.push(
       "Production deploy policy (release workflow): workflow_dispatch bypasses workflow_run authority.",
     );
   }
-  requireSource(source, /release_created\s*:/u, "release_created job output", failures);
-  requireSource(source, /tag_name\s*:/u, "released tag job output", failures);
-  requireSource(source, /\bsha\s*:/u, "released SHA job output", failures);
-  const job = productionJobSource(source);
+  const immutableJob = workflowJobSource(source, "immutable-release");
+  if (immutableJob.length === 0) {
+    failures.push("Production deploy policy (release workflow): missing immutable-release job.");
+  } else {
+    requireSource(
+      immutableJob,
+      /concurrency\s*:[\s\S]*?group\s*:\s*immutable-release-\$\{\{\s*github\.event\.workflow_run\.head_sha\s*\}\}[\s\S]*?queue\s*:\s*max\b/u,
+      "queued per-SHA immutable-release concurrency",
+      failures,
+    );
+    requireSource(
+      immutableJob,
+      /release_authorized\s*:\s*\$\{\{\s*steps\.release\.outputs\.release_authorized\s*\}\}/u,
+      "release_authorized immutable-release output",
+      failures,
+    );
+    requireSource(immutableJob, /tag_name\s*:/u, "released tag job output", failures);
+    requireSource(immutableJob, /\bsha\s*:/u, "released SHA job output", failures);
+    const steps = workflowJobSteps(immutableJob);
+    const checkout = steps.findIndex(
+      (step) =>
+        /uses:\s*actions\/checkout@/u.test(step.activeSource) &&
+        /ref:\s*\$\{\{\s*github\.event\.workflow_run\.head_sha\s*\}\}/u.test(step.activeSource),
+    );
+    const creation = steps.findIndex((step) =>
+      /run:\s*node\s+scripts\/ci\/create-immutable-release\.mjs\b/u.test(step.activeSource),
+    );
+    const inventory = steps.findIndex(
+      (step) => step.name === "Append migration inventory to the GitHub Release",
+    );
+    if (checkout < 0) {
+      failures.push(
+        "Production deploy policy (release workflow): immutable-release must check out workflow_run.head_sha.",
+      );
+    }
+    if (creation < 0) {
+      failures.push(
+        "Production deploy policy (release workflow): immutable-release must run create-immutable-release.mjs.",
+      );
+    }
+    if (inventory < 0) {
+      failures.push(
+        "Production deploy policy (release workflow): immutable-release must append the migration inventory.",
+      );
+    }
+    if (
+      checkout >= 0 &&
+      creation >= 0 &&
+      inventory >= 0 &&
+      !(checkout < creation && creation < inventory)
+    ) {
+      failures.push(
+        "Production deploy policy (release workflow): exact-SHA checkout and release readback must precede migration inventory.",
+      );
+    }
+    if (/googleapis\/release-please-action@/u.test(immutableJob)) {
+      failures.push(
+        "Production deploy policy (release workflow): release-please must not create the immutable release.",
+      );
+    }
+  }
+
+  const maintenanceJob = workflowJobSource(source, "release-please");
+  const maintenanceSteps = workflowJobSteps(maintenanceJob);
+  const releasePleaseSteps = maintenanceSteps.filter((step) =>
+    /uses:\s*googleapis\/release-please-action@/u.test(step.activeSource),
+  );
+  if (releasePleaseSteps.length !== 1) {
+    failures.push(
+      "Production deploy policy (release workflow): release-please maintenance must contain exactly one release-please action step.",
+    );
+  } else {
+    const releasePleaseStep = releasePleaseSteps[0].activeSource;
+    requireSource(
+      releasePleaseStep,
+      /^ {10}skip-github-release:\s*true\s*$/mu,
+      "literal skip-github-release action input",
+      failures,
+    );
+    requireSource(
+      releasePleaseStep,
+      /^ {10}config-file:\s*release-please-config\.json\s*$/mu,
+      "exact release-please config action input",
+      failures,
+    );
+    requireSource(
+      releasePleaseStep,
+      /^ {10}manifest-file:\s*\.release-please-manifest\.json\s*$/mu,
+      "exact release-please manifest action input",
+      failures,
+    );
+  }
+
+  const job = workflowJobSource(source, "production-deploy");
   if (job.length === 0) {
     failures.push("Production deploy policy (release workflow): missing production-deploy job.");
     return failures;
@@ -237,8 +365,20 @@ export function validateProductionWorkflowSource(source) {
   }
   requireSource(
     job,
-    /if\s*:\s*[^\n]*needs\.release-please\.outputs\.release_created\s*==\s*["']true["']/u,
-    "release_created production-job gate",
+    /needs\s*:\s*immutable-release\b/u,
+    "immutable-release production dependency",
+    failures,
+  );
+  requireSource(
+    job,
+    /if\s*:\s*[^\n]*needs\.immutable-release\.outputs\.release_authorized\s*==\s*["']true["']/u,
+    "release_authorized production-job gate",
+    failures,
+  );
+  requireSource(
+    job,
+    /concurrency\s*:[\s\S]*?group\s*:\s*dmarc-reporties-production-deploy\b[\s\S]*?queue\s*:\s*max\b/u,
+    "queued production deployment concurrency",
     failures,
   );
   requireSource(job, /environment\s*:\s*release\b/u, "release GitHub environment", failures);
@@ -317,6 +457,18 @@ export function validateProductionWorkflowSource(source) {
     );
   }
   return failures;
+}
+
+export function validateReleasePleaseConfig(config) {
+  if (
+    config === null ||
+    typeof config !== "object" ||
+    Array.isArray(config) ||
+    config["skip-github-release"] !== true
+  ) {
+    return ["Production deploy policy (release-please config): skip-github-release must be true."];
+  }
+  return [];
 }
 
 async function filesBelow(directory) {
@@ -415,6 +567,17 @@ export async function validateProductionDeployInvocations(root) {
     }
   } catch (error) {
     failures.push(`Production deploy policy: unable to read ${RELEASE_WORKFLOW}: ${error.message}`);
+  }
+
+  try {
+    const releasePleaseConfig = JSON.parse(
+      await readFile(path.join(root, "release-please-config.json"), "utf8"),
+    );
+    failures.push(...validateReleasePleaseConfig(releasePleaseConfig));
+  } catch (error) {
+    failures.push(
+      `Production deploy policy: unable to read release-please-config.json: ${error.message}`,
+    );
   }
 
   for (const relativePath of ["package.json", "justfile"]) {

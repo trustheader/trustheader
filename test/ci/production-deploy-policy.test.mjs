@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   validateProductionMutationSurface,
   validateProductionWorkflowSource,
+  validateReleasePleaseConfig,
 } from "../../scripts/policy/production-deploy.mjs";
 
 const productionWorkflow = `
@@ -13,17 +14,42 @@ on:
     workflows: [CI]
     types: [completed]
 jobs:
-  release-please:
+  immutable-release:
+    concurrency:
+      group: immutable-release-\${{ github.event.workflow_run.head_sha }}
+      queue: max
     outputs:
+      release_authorized: \${{ steps.release.outputs.release_authorized }}
       release_created: \${{ steps.release.outputs.release_created }}
       sha: \${{ steps.release.outputs.sha }}
       tag_name: \${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Check out the exact tested workflow SHA
+        uses: actions/checkout@immutable
+        with:
+          ref: \${{ github.event.workflow_run.head_sha }}
+      - name: Create and read back the immutable GitHub release
+        id: release
+        run: node scripts/ci/create-immutable-release.mjs
+      - name: Append migration inventory to the GitHub Release
+        run: append-migration-inventory
+  release-please:
+    steps:
+      - name: Maintain release pull request
+        uses: googleapis/release-please-action@immutable
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
   production-deploy:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: immutable-release
+    if: needs.immutable-release.outputs.release_authorized == 'true'
     environment: release
     env:
       DEPLOYMENT_ENVIRONMENT: production
+    concurrency:
+      group: dmarc-reporties-production-deploy
+      queue: max
     steps:
       - run: node scripts/ci/verify-production-authority.mjs
       - run: node scripts/ci/prepare-production-config.mjs
@@ -86,11 +112,91 @@ describe("release-only production mutation policy", () => {
     );
   });
 
-  it("accepts the self-contained release-created production boundary", () => {
+  it("accepts the self-contained immutable-release production boundary", () => {
     expect(validateProductionWorkflowSource(productionWorkflow)).toEqual([]);
     expect(
       validateProductionMutationSurface(".github/workflows/release.yml", productionWorkflow),
     ).toEqual([]);
+  });
+
+  it("rejects top-level concurrency that can replace an exact-SHA authority event", () => {
+    const lossyQueue = productionWorkflow.replace(
+      "jobs:",
+      "concurrency:\n  group: release-main\n  cancel-in-progress: false\njobs:",
+    );
+
+    expect(validateProductionWorkflowSource(lossyQueue).join("\n")).toContain("discard");
+  });
+
+  it("rejects a commented-out creator followed by a successful no-op", () => {
+    const disabled = productionWorkflow.replace(
+      "        run: node scripts/ci/create-immutable-release.mjs",
+      "        run: |\n          # node scripts/ci/create-immutable-release.mjs\n          true",
+    );
+
+    expect(validateProductionWorkflowSource(disabled).join("\n")).toContain(
+      "create-immutable-release.mjs",
+    );
+  });
+
+  it("rejects continue-on-error on an authority step", () => {
+    const ignoredFailure = productionWorkflow.replace(
+      "        id: release",
+      "        id: release\n        continue-on-error: true",
+    );
+
+    expect(validateProductionWorkflowSource(ignoredFailure).join("\n")).toContain(
+      "continue-on-error",
+    );
+  });
+
+  it("rejects release inventory before immutable creation and readback", () => {
+    const creation = `      - name: Create and read back the immutable GitHub release\n        id: release\n        run: node scripts/ci/create-immutable-release.mjs\n`;
+    const inventory = `      - name: Append migration inventory to the GitHub Release\n        run: append-migration-inventory\n`;
+    const reordered = productionWorkflow.replace(
+      `${creation}${inventory}`,
+      `${inventory}${creation}`,
+    );
+
+    expect(validateProductionWorkflowSource(reordered).join("\n")).toContain("must precede");
+  });
+
+  it("rejects checkout target drift away from workflow_run.head_sha", () => {
+    const drifted = productionWorkflow.replace(
+      "ref: ${{ github.event.workflow_run.head_sha }}",
+      "ref: main",
+    );
+
+    expect(validateProductionWorkflowSource(drifted).join("\n")).toContain("workflow_run.head_sha");
+  });
+
+  it("rejects release-please action drift into immutable release creation", () => {
+    const drifted = productionWorkflow.replace(
+      "run: node scripts/ci/create-immutable-release.mjs",
+      "uses: googleapis/release-please-action@immutable",
+    );
+
+    expect(validateProductionWorkflowSource(drifted).join("\n")).toContain(
+      "release-please must not create",
+    );
+  });
+
+  it("requires release-please to remain PR-maintenance-only", () => {
+    expect(validateReleasePleaseConfig({ "skip-github-release": true })).toEqual([]);
+    expect(validateReleasePleaseConfig({ "skip-github-release": false }).join("\n")).toContain(
+      "skip-github-release",
+    );
+  });
+
+  it.each([
+    ["          skip-github-release: true\n", "skip-github-release"],
+    ["skip-github-release: true", "skip-github-release: false"],
+    ["config-file: release-please-config.json", "config-file: alternate.json"],
+    ["manifest-file: .release-please-manifest.json", "manifest-file: alternate.json"],
+  ])("rejects release-please action input drift from %s", (current, replacement) => {
+    const drifted = productionWorkflow.replace(current, replacement);
+
+    expect(validateProductionWorkflowSource(drifted)).not.toEqual([]);
   });
 
   it("rejects an explicit production mutation in any other workflow", () => {
@@ -153,7 +259,7 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
 
   it.each([
     ["workflow_dispatch: {}", "workflow_run"],
-    ["if: always()", "release_created"],
+    ["if: always()", "release_authorized"],
     ["environment: production", "release GitHub environment"],
     ["run: echo skipped", "verify-production-authority"],
     ["run: echo skipped", "prepare-production-config"],
@@ -165,7 +271,7 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
     const mutations = {
       "environment: production": productionWorkflow.replace("environment: release", replacement),
       "if: always()": productionWorkflow.replace(
-        "if: needs.release-please.outputs.release_created == 'true'",
+        "if: needs.immutable-release.outputs.release_authorized == 'true'",
         replacement,
       ),
       "run: echo skipped": undefined,

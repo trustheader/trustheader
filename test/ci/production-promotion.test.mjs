@@ -72,7 +72,7 @@ describe("released-SHA production authority", () => {
     return {
       checkoutSha: releasedSha,
       eventName: "workflow_run",
-      releaseCreated: "true",
+      releaseAuthorized: "true",
       releaseSha: releasedSha,
       releaseTargetSha: releasedSha,
       stagingBranch: "main",
@@ -91,7 +91,7 @@ describe("released-SHA production authority", () => {
   });
 
   it.each([
-    ["releaseCreated", "false"],
+    ["releaseAuthorized", "false"],
     ["eventName", "push"],
     ["stagingWorkflow", "Other"],
     ["stagingStatus", "in_progress"],

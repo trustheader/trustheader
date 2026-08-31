@@ -9,24 +9,22 @@ on:
 # repository secret is used for release authentication.
 permissions: {}
 
-concurrency:
-  group: release-please-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
-
 jobs:
-  release-please:
-    name: Maintain release PR and create release
+  immutable-release:
+    name: Create or verify immutable release
     if: >-
       ${{ github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.event == 'push' &&
           github.event.workflow_run.head_branch == 'main' }}
     runs-on: arc-arm64
     timeout-minutes: 15
+    concurrency:
+      group: immutable-release-${{ github.event.workflow_run.head_sha }}
+      queue: max
     permissions:
-      contents: write
-      pull-requests: write
       id-token: write
     outputs:
+      release_authorized: ${{ steps.release.outputs.release_authorized }}
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       sha: ${{ steps.release.outputs.sha }}
@@ -42,21 +40,29 @@ jobs:
           join-tailnet: "false"
           resolve-via: openbao.tailscale.svc.cluster.local
 
-      # No checkout or reusable workflow is needed: release-please reads and
-      # writes the repository through the scoped installation token.
-      - name: Run release-please
-        id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - name: Check out the exact tested workflow SHA
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           token: ${{ steps.bao.outputs.token }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+
+      - name: Create and read back the immutable GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{ steps.bao.outputs.token }}
+          STAGING_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/ci/create-immutable-release.mjs
 
       # Release-please generates the changelog and release body from commits.
       # Add the changed immutable migration files to the GitHub Release so an
       # operator can compare the release note with D1's pending-migration list.
       - name: Append migration inventory to the GitHub Release
-        if: ${{ steps.release.outputs.release_created == 'true' }}
+        if: ${{ steps.release.outputs.release_authorized == 'true' }}
         env:
           GH_TOKEN: ${{ steps.bao.outputs.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
@@ -127,10 +133,46 @@ jobs:
             -d @"$scratch_dir/patch.json" \
             "$api/repos/$repo/releases/$release_id" > /dev/null
 
+  release-please:
+    name: Maintain release PR only
+    needs: immutable-release
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main' }}
+    runs-on: arc-arm64
+    timeout-minutes: 15
+    concurrency:
+      group: release-please-maintenance
+      queue: max
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - name: Mint a scoped release-maintenance token
+        id: bao
+        uses: rknightion/.github/.github/actions/broker-token@bc58399e49a8d8131a379f530fffe8c9659667f9 # v1.9.4
+        with:
+          permission-set: dmarc-reporties-release-write
+          role: dmarc-reporties-release-write
+          join-tailnet: "false"
+          resolve-via: openbao.tailscale.svc.cluster.local
+
+      # release-please updates the version/changelog PR, but the checked-in
+      # skip-github-release policy prevents it from creating a movable-HEAD tag.
+      - name: Maintain release pull request
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.bao.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
+
   production-deploy:
     name: Deploy released version to production
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: immutable-release
+    if: needs.immutable-release.outputs.release_authorized == 'true'
     runs-on: arc-arm64
     timeout-minutes: 60
     environment: release
@@ -138,14 +180,14 @@ jobs:
       DEPLOYMENT_ENVIRONMENT: production
     concurrency:
       group: dmarc-reporties-production-deploy
-      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       deployments: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
         with:
-          ref: ${{ needs.release-please.outputs.sha }}
+          ref: ${{ needs.immutable-release.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
@@ -157,9 +199,9 @@ jobs:
       - name: Verify immutable release and exact-SHA staging authority
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
-          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
-          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          RELEASE_AUTHORIZED: ${{ needs.immutable-release.outputs.release_authorized }}
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
+          RELEASE_TAG: ${{ needs.immutable-release.outputs.tag_name }}
           STAGING_BRANCH: ${{ github.event.workflow_run.head_branch }}
           STAGING_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           STAGING_EVENT: ${{ github.event.workflow_run.event }}
@@ -191,7 +233,7 @@ jobs:
           node scripts/ci/verify-production-authority.mjs \
             --checkout-sha "$checkout_sha" \
             --event-name "$GITHUB_EVENT_NAME" \
-            --release-created "$RELEASE_CREATED" \
+            --release-authorized "$RELEASE_AUTHORIZED" \
             --release-sha "$RELEASE_SHA" \
             --release-target-sha "$release_target_sha" \
             --staging-branch "$STAGING_BRANCH" \
@@ -313,7 +355,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
         run: |
           for worker_env in ingest processor report_auth_dns public; do
             set +e
@@ -341,7 +383,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PRODUCTION_ACCESS_ADMIN_IDENTITIES: ${{ secrets.PRODUCTION_ACCESS_ADMIN_IDENTITIES }}
           PRODUCTION_MCP_AUTH_TOKEN: ${{ secrets.PRODUCTION_MCP_AUTH_TOKEN }}
-          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
         run: |
           cleanup() {
             rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"
@@ -420,7 +462,7 @@ jobs:
       - name: Publish final-production-deployment-status only after every gate passes
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
         run: |
           api="https://api.github.com/repos/$GITHUB_REPOSITORY"
           deployment_id="$(curl --fail --silent --show-error -X POST \
