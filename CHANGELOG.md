@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.5](https://github.com/m7kni/dmarc-reporties/compare/v0.11.4...v0.11.5) (2026-08-31)
+
+
+### Bug Fixes
+
+* pin releases to tested commits ([17d3f47](https://github.com/m7kni/dmarc-reporties/commit/17d3f477a3a278e5e8d48a6e19f2fcecfad4b389))
+
+
+### Miscellaneous
+
+* refresh release identifier history ([a578b32](https://github.com/m7kni/dmarc-reporties/commit/a578b32fb846c8795735b2a2b951381512d2ab96))
+
 ## [0.11.4](https://github.com/m7kni/dmarc-reporties/compare/v0.11.3...v0.11.4) (2026-08-31)
 
 
