@@ -19,6 +19,13 @@ const dnsRecord = {
   proxied: true,
   type: "AAAA",
 };
+const mailRecord = {
+  content: "mail.example.invalid",
+  name: "public.example.invalid",
+  priority: 10,
+  proxied: false,
+  type: "MX",
+};
 
 describe("public production readiness", () => {
   it("probes the public Worker's deterministic non-mutating TLS report contract", () => {
@@ -64,7 +71,7 @@ describe("public production readiness", () => {
   it("accepts only the exact Worker association and managed originless DNS record", () => {
     expect(
       validateControlPlane({
-        dnsRecords: [dnsRecord],
+        dnsRecords: [dnsRecord, mailRecord],
         domainRecords: [domain],
         hostname: domain.hostname,
         service: domain.service,
@@ -73,7 +80,7 @@ describe("public production readiness", () => {
 
     expect(() =>
       validateControlPlane({
-        dnsRecords: [dnsRecord, dnsRecord],
+        dnsRecords: [dnsRecord, dnsRecord, mailRecord],
         domainRecords: [domain],
         hostname: domain.hostname,
         service: domain.service,

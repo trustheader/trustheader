@@ -66,10 +66,14 @@ export function validateControlPlane({ dnsRecords, domainRecords, hostname, serv
   ) {
     fail("public custom domain is attached to the wrong Worker, environment, hostname, or zone");
   }
-  if (!Array.isArray(dnsRecords) || dnsRecords.length !== 1) {
+  if (!Array.isArray(dnsRecords)) {
     fail("public custom-domain DNS read-back must contain exactly one matching record");
   }
-  const record = dnsRecords[0];
+  const addressRecords = dnsRecords.filter((record) => record?.type === "AAAA");
+  if (addressRecords.length !== 1) {
+    fail("public custom-domain DNS read-back must contain exactly one matching record");
+  }
+  const record = addressRecords[0];
   if (
     record?.name !== hostname ||
     record?.type !== "AAAA" ||
