@@ -51,8 +51,13 @@ export async function verifyEnvironmentIsolation(options = {}) {
     if (!contentType.includes("application/json")) {
       throw new Error("environment isolation endpoint did not return JSON");
     }
-    assertState(await response.json(), marker, true);
-    return { status: "present" };
+    const body = await response.json();
+    const present = body?.data?.state?.database;
+    if (typeof present !== "boolean" || body?.data?.state?.storage !== present) {
+      throw new Error("environment isolation response did not match the required state");
+    }
+    assertState(body, marker, present);
+    return { status: present ? "present" : "absent" };
   }
   if (command === "create") {
     assertState(await requestJson(fetchImpl, origin, marker, "POST", headers), marker, true);

@@ -56,7 +56,7 @@ describe("environment isolation workflow verifier", () => {
     ).rejects.toThrow("returned 403, expected 404");
   });
 
-  it("allows an exact existing marker only for an idempotent release retry", async () => {
+  it("allows an exact marker state from a previously deployed proof route", async () => {
     const present = vi.fn(() => Promise.resolve(jsonResponse(staging, true)));
     await expect(
       verifyEnvironmentIsolation({
@@ -72,6 +72,25 @@ describe("environment isolation workflow verifier", () => {
         arguments: ["not-found-or-present", staging],
         environment,
         fetchImpl: absent,
+      }),
+    ).resolves.toEqual({ status: "absent" });
+
+    const inconsistent = vi.fn(() =>
+      Promise.resolve(
+        Response.json({
+          data: {
+            marker: staging,
+            state: { database: true, storage: false },
+            secrets: { sameEnvironment: "readable", oppositeEnvironment: "unbound" },
+          },
+        }),
+      ),
+    );
+    await expect(
+      verifyEnvironmentIsolation({
+        arguments: ["not-found-or-present", staging],
+        environment,
+        fetchImpl: inconsistent,
       }),
     ).rejects.toThrow("required state");
   });
