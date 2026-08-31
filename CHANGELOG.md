@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.1](https://github.com/m7kni/dmarc-reporties/compare/v0.13.0...v0.13.1) (2026-08-31)
+
+
+### Bug Fixes
+
+* accept authenticated isolation route fallback ([a2c3b0a](https://github.com/m7kni/dmarc-reporties/commit/a2c3b0a6750dd771d685ebb682d9e358f0237556))
+* complete immutable release lifecycle ([b0694d4](https://github.com/m7kni/dmarc-reporties/commit/b0694d4fe25975d5e9c47a1f5b797d7428bbbc66))
+
+
+### Miscellaneous
+
+* baseline immutable release identifiers ([b76f8a4](https://github.com/m7kni/dmarc-reporties/commit/b76f8a4b5674a52a1d7059a93a73dc832bea664c))
+
 ## [0.13.0](https://github.com/m7kni/dmarc-reporties/compare/v0.12.0...v0.13.0) (2026-08-31)
 
 
