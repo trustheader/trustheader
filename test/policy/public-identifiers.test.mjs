@@ -39,7 +39,7 @@ function createRepository() {
 }
 
 function emptyBaseline() {
-  return { schemaVersion: 1, history: [], commits: [], current: [] };
+  return { schemaVersion: 1, history: [], commits: [], current: [], packageLockHistory: [] };
 }
 
 function writePackageLock(
@@ -200,6 +200,32 @@ describe("public identifier policy", () => {
     writePackageLock(root, { version: "1.0.1" });
     commitAll(root, "release 1.0.1");
     const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
+  });
+
+  it("inherits approved package-lock history in a depth-one release checkout", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    git(root, ["checkout", "-b", "release"]);
+    writePackageLock(root, { version: "1.0.1" });
+    commitAll(root, "release 1.0.1");
+
+    const shallowRoot = mkdtempSync(path.join(tmpdir(), "dmarc-reporties-identifiers-shallow-"));
+    temporaryRoots.push(shallowRoot);
+    rmSync(shallowRoot, { recursive: true });
+    execFileSync(
+      "git",
+      ["clone", "--depth", "1", "--branch", "release", `file://${root}`, shallowRoot],
+      { encoding: "utf8" },
+    );
+    const result = await scanRepository(shallowRoot, {
       baseline,
       includeFictional: true,
     });

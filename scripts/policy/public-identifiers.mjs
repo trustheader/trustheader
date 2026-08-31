@@ -313,6 +313,9 @@ function loadBaseline(buffer) {
       throw new Error(`identifier baseline ${section} must be an array`);
     }
   }
+  if (baseline.packageLockHistory !== undefined && !Array.isArray(baseline.packageLockHistory)) {
+    throw new Error("identifier baseline packageLockHistory must be an array");
+  }
   return baseline;
 }
 
@@ -429,8 +432,9 @@ export async function scanRepository(root, options = {}) {
   const allowedHistory = baselineSet(baseline.history, "object");
   const allowedCommits = baselineSet(baseline.commits, "commit");
   const allowedCurrent = baselineSet(baseline.current, "path");
+  const allowedCanonicalHistory = baselineSet(baseline.packageLockHistory ?? [], "identity");
   const findings = [];
-  const proposed = { history: [], commits: [], current: [] };
+  const proposed = { history: [], commits: [], current: [], packageLockHistory: [] };
   const coverage = {
     historyBlobs: 0,
     historyTextBlobs: 0,
@@ -448,7 +452,6 @@ export async function scanRepository(root, options = {}) {
   const objects = [...new Set(objectLines.map((line) => line.split(" ", 1)[0]))];
   const blobs = historyBlobs(absoluteRoot, objects);
   const blobContents = new Map(blobs.map(({ object, content }) => [object, content]));
-  const allowedCanonicalHistory = new Set();
   for (const { object, content } of blobs) {
     const pathnames = historyPaths.get(object);
     const identity = historicalIdentity(pathnames, object, content);
@@ -468,6 +471,9 @@ export async function scanRepository(root, options = {}) {
     if (texts.length > 0) coverage.historyTextBlobs += 1;
     for (const finding of detected) {
       proposed.history.push(proposedRecord("object", object, finding));
+      if (identity !== object) {
+        proposed.packageLockHistory.push(proposedRecord("identity", identity, finding));
+      }
       if (
         !allowedHistory.has(`${object}:${baselineKey(finding)}`) &&
         !allowedCanonicalHistory.has(`${identity}:${baselineKey(finding)}`)
@@ -544,6 +550,7 @@ export function createBaseline(proposed) {
     history: deduplicate(proposed.history, "object"),
     commits: deduplicate(proposed.commits, "commit"),
     current: deduplicate(proposed.current, "path"),
+    packageLockHistory: deduplicate(proposed.packageLockHistory ?? [], "identity"),
   };
 }
 
@@ -566,7 +573,13 @@ function parseArguments(args) {
 
 async function main() {
   const options = parseArguments(process.argv.slice(2));
-  const provisional = { schemaVersion: 1, history: [], commits: [], current: [] };
+  const provisional = {
+    schemaVersion: 1,
+    history: [],
+    commits: [],
+    current: [],
+    packageLockHistory: [],
+  };
   const baselinePath = options.writeBaseline ?? BASELINE_RELATIVE_PATH;
   const result = await scanRepository(
     options.root,
