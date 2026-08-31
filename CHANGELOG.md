@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.2](https://github.com/m7kni/dmarc-reporties/compare/v0.13.1...v0.13.2) (2026-08-31)
+
+
+### Bug Fixes
+
+* tolerate mail records on public hostname ([82e211c](https://github.com/m7kni/dmarc-reporties/commit/82e211ce856b4c9b92e7bd246c7afee7e34dfd84))
+
+
+### Miscellaneous
+
+* baseline public readiness identifiers ([2a29b51](https://github.com/m7kni/dmarc-reporties/commit/2a29b515679f9322de47aca0ad3153990348c205))
+
 ## [0.13.1](https://github.com/m7kni/dmarc-reporties/compare/v0.13.0...v0.13.1) (2026-08-31)
 
 
