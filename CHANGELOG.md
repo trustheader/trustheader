@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.4](https://github.com/m7kni/dmarc-reporties/compare/v0.11.3...v0.11.4) (2026-08-31)
+
+
+### Bug Fixes
+
+* register configured blocklist assessment ([9a075ec](https://github.com/m7kni/dmarc-reporties/commit/9a075ec036dc07b88bab22d7cd29ab1cb2413259))
+
+
+### Miscellaneous
+
+* refresh blocklist identifier history ([093ca02](https://github.com/m7kni/dmarc-reporties/commit/093ca02100c2f1690dd0fa3ae834dfc12e13f603))
+
 ## [0.11.3](https://github.com/m7kni/dmarc-reporties/compare/v0.11.2...v0.11.3) (2026-08-30)
 
 
