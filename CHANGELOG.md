@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.12.0](https://github.com/m7kni/dmarc-reporties/compare/v0.11.5...v0.12.0) (2026-08-31)
+
+
+### Features
+
+* introduce isolation proof and sender evidence ([0e61f8c](https://github.com/m7kni/dmarc-reporties/commit/0e61f8c9676afa6ec6a99979ee6a89626172207d))
+
+
+### Documentation
+
+* close blocklist live proof ([cd0bdbb](https://github.com/m7kni/dmarc-reporties/commit/cd0bdbb2490823bc3e149dfabdbf41e3f6b6dd1c))
+* freeze dual sender identity evidence ([3e7a9da](https://github.com/m7kni/dmarc-reporties/commit/3e7a9dab854cae1aeb9e223fab1ab50adb895aff))
+* reconcile production release evidence ([4f1c8c6](https://github.com/m7kni/dmarc-reporties/commit/4f1c8c664eeda544b7500e773e3d39859a703f6c))
+
+
+### Miscellaneous
+
+* refresh identifier history ([fe07031](https://github.com/m7kni/dmarc-reporties/commit/fe07031a0816d04840fa8c4df95e21e8f0d4e110))
+
 ## [0.11.5](https://github.com/m7kni/dmarc-reporties/compare/v0.11.4...v0.11.5) (2026-08-31)
 
 
