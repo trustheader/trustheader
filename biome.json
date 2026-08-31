@@ -10,6 +10,7 @@
       "**",
       "!!backlog",
       "!!codex",
+      "!!design/console-v2",
       "!!docs/design/trustheader",
       "!!src/generated",
       "!!vendor/postal-mime",
