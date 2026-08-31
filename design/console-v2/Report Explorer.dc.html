@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/tokens/tokens.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<script src="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/_ds_bundle.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<style>
+  body { margin: 0; background: var(--color-bg-canvas); color: var(--color-fg-default); font-family: var(--font-family-sans); font-size: var(--font-size-md); }
+  a { color: var(--color-bg-accent); text-decoration: none; }
+  a:hover { color: var(--color-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+  i.ph { line-height: 0; }
+</style>
+</helmet>
+
+<div style="display:flex;flex-direction:column;gap:40px;padding:48px;background:oklch(0.93 0.006 227);font-family:var(--font-family-sans)">
+  <div style="display:flex;align-items:baseline;gap:12px">
+    <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">05 - Report explorer</span>
+    <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Aggregate reports for one policy domain: date range, alignment split by semantic colour, source breakdown by the derived palette, then the report table.</span>
+  </div>
+
+  <div style="display:flex;gap:32px">
+    <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+        <div data-theme="{{ frame.theme }}" data-screen-label="Report explorer {{ frame.label }}" style="width:1440px;height:920px;display:flex;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+
+          <aside style="width:200px;flex-shrink:0;display:flex;flex-direction:column;background:var(--color-bg-surface);border-right:1px solid var(--color-border-default)">
+            <div style="display:flex;align-items:center;gap:8px;padding:12px 16px">
+              <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+              <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+              <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">2.14.0</span>
+            </div>
+            <nav aria-label="Primary navigation" style="flex:1;min-height:0;overflow-y:auto;padding:8px 0">
+              <sc-for list="{{ nav }}" as="group" hint-placeholder-count="5">
+                <div style="margin-bottom:8px">
+                  <div style="display:flex;align-items:center;gap:6px;padding:0 16px 4px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">
+                    <i class="ph ph-caret-down" style="font-size:9px" aria-hidden="true"></i><span>{{ group.label }}</span>
+                  </div>
+                  <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+                    <a href="#" aria-current="{{ item.current }}" style="{{ item.style }}" style-hover="background:var(--color-bg-hover)">
+                      <i class="ph {{ item.icon }}" style="font-size:15px" aria-hidden="true"></i>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.label }}</span>
+                      <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;font-variant-numeric:tabular-nums;color:var(--color-fg-muted)">{{ item.count }}</span>
+                    </a>
+                  </sc-for>
+                </div>
+              </sc-for>
+            </nav>
+            <div style="border-top:1px solid var(--color-border-default);padding:8px 16px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">Last report 14m ago</div>
+          </aside>
+
+          <div style="display:flex;flex-direction:column;flex:1;min-width:0">
+            <header style="display:flex;align-items:center;gap:12px;padding:12px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <h1 style="margin:0;font-size:15px;font-weight:600">Reports</h1>
+              <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">northbeam.co.uk &middot; 02 Aug to 31 Aug 2026</span>
+              <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+                <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-size:12.5px;font-weight:500;cursor:pointer" style-hover="background:var(--color-bg-hover)"><i class="ph ph-download-simple" style="font-size:14px" aria-hidden="true"></i>Export CSV</button>
+                <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-size:12.5px;font-weight:500;cursor:pointer"><i class="ph ph-upload-simple" style="font-size:14px" aria-hidden="true"></i>Import reports</button>
+              </div>
+            </header>
+
+            <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <sc-for list="{{ stats }}" as="stat" hint-placeholder-count="4">
+                <a href="#" style="{{ stat.style }}" style-hover="background:var(--color-bg-hover)">
+                  <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ stat.label }}</div>
+                  <div style="font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2">{{ stat.value }}</div>
+                  <div style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">{{ stat.note }}</div>
+                </a>
+              </sc-for>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:10px;padding:8px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--color-fg-muted)">
+                <span>Domain scope</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-default)">northbeam.co.uk<i class="ph ph-caret-down" style="font-size:10px;color:var(--color-fg-muted)" aria-hidden="true"></i></span>
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--color-fg-muted)">
+                <span>Period</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-default)"><i class="ph ph-calendar-blank" style="font-size:12px;color:var(--color-fg-muted)" aria-hidden="true"></i>2026-08-02 to 2026-08-31</span>
+              </label>
+              <div style="display:inline-flex;align-items:center;gap:1px;padding:3px;border-radius:var(--radius-control);background:var(--color-bg-hover)">
+                <sc-for list="{{ typeSegments }}" as="seg" hint-placeholder-count="4">
+                  <button type="button" style="{{ seg.style }}">{{ seg.label }}</button>
+                </sc-for>
+              </div>
+              <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">Showing 1-8 of 214</span>
+            </div>
+
+            <div style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--color-border-default);border-bottom:1px solid var(--color-border-default)">
+                <section style="background:var(--color-bg-surface)">
+                  <div style="display:flex;align-items:baseline;gap:8px;padding:12px 20px 0">
+                    <h2 style="margin:0;font-size:13.5px;font-weight:600">Alignment</h2>
+                    <span style="font-size:12.5px;color:var(--color-fg-muted)">Count weighted. Outcome series use the semantic ramp, not the chart palette.</span>
+                  </div>
+                  <div id="align-{{ frame.key }}" style="height:170px;margin:4px 8px 0"></div>
+                  <div style="display:flex;flex-wrap:wrap;gap:12px;padding:0 20px 12px">
+                    <sc-for list="{{ alignLegend }}" as="leg" hint-placeholder-count="4">
+                      <span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--color-fg-soft)">
+                        <span aria-hidden="true" style="{{ leg.swatch }}"></span>{{ leg.label }}
+                        <span style="font-family:var(--font-family-mono);color:var(--color-fg-muted)">{{ leg.value }}</span>
+                      </span>
+                    </sc-for>
+                  </div>
+                </section>
+
+                <section style="background:var(--color-bg-surface)">
+                  <div style="display:flex;align-items:baseline;gap:8px;padding:12px 20px 0">
+                    <h2 style="margin:0;font-size:13.5px;font-weight:600">Sending sources</h2>
+                    <span style="font-size:12.5px;color:var(--color-fg-muted)">Identity series, petrol-derived palette.</span>
+                    <a href="#" style="margin-left:auto;font-size:12.5px">All 38 sources</a>
+                  </div>
+                  <div id="sources-{{ frame.key }}" style="height:170px;margin:4px 8px 0"></div>
+                  <div style="padding:0 20px 12px;font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">Aggregate reports do not include message headers. An unaligned source is evidence to investigate, not proof of intent.</div>
+                </section>
+              </div>
+
+              <section style="background:var(--color-bg-surface)">
+                <div style="display:flex;align-items:baseline;gap:8px;padding:12px 24px 8px;border-bottom:1px solid var(--color-border-default)">
+                  <h2 style="margin:0;font-size:13.5px;font-weight:600">Report browser</h2>
+                  <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">newest first &middot; row opens the report</span>
+                </div>
+                <table style="width:100%;border-collapse:collapse;font-size:12.5px">
+                  <thead>
+                    <tr style="border-bottom:1px solid var(--color-border-default)">
+                      <th style="height:32px;padding:0 8px 0 24px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Reporter</th>
+                      <th style="height:32px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Range</th>
+                      <th style="height:32px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Type</th>
+                      <th style="height:32px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Records</th>
+                      <th style="height:32px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Unaligned</th>
+                      <th style="height:32px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Authenticity</th>
+                      <th style="height:32px;padding:0 24px 0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <sc-for list="{{ reports }}" as="rep" hint-placeholder-count="8">
+                      <tr style="{{ rep.rowStyle }}" style-hover="background:var(--color-bg-hover)">
+                        <td style="padding:0 8px 0 24px;font-family:var(--font-family-mono);font-size:12.5px;font-weight:500;white-space:nowrap">{{ rep.reporter }}</td>
+                        <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted);white-space:nowrap">{{ rep.range }}</td>
+                        <td style="padding:0 8px;font-size:12.5px;white-space:nowrap">{{ rep.type }}</td>
+                        <td style="padding:0 8px;text-align:right;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums">{{ rep.records }}</td>
+                        <td style="padding:0 8px;text-align:right;white-space:nowrap">
+                          <span style="{{ rep.meterWrap }}">
+                            <span aria-hidden="true" style="{{ rep.trackStyle }}"><span style="{{ rep.fillStyle }}"></span></span>
+                            <span style="{{ rep.countStyle }}">{{ rep.unaligned }}</span>
+                          </span>
+                        </td>
+                        <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft);white-space:nowrap">{{ rep.authenticity }}</td>
+                        <td style="padding:0 24px 0 8px;white-space:nowrap">
+                          <span style="display:inline-flex;align-items:baseline;gap:8px">
+                            <span style="{{ rep.statusStyle }}">{{ rep.statusWord }}</span>
+                            <span style="font-size:11px;color:var(--color-fg-muted)">{{ rep.statusNote }}</span>
+                          </span>
+                        </td>
+                      </tr>
+                    </sc-for>
+                  </tbody>
+                </table>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="display:flex;align-items:baseline;gap:12px">
+    <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">05b - Single report, drill-in and raw view</span>
+    <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Detail archetype at report scale. The raw payload is a mono block with a gutter, syntax carried by weight and ink level rather than a colour scheme.</span>
+  </div>
+
+  <div style="display:flex;gap:32px">
+    <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+        <div data-theme="{{ frame.theme }}" data-screen-label="Report detail {{ frame.label }}" style="width:1440px;height:720px;display:flex;flex-direction:column;overflow:hidden;background:var(--color-bg-surface);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+          <header style="display:flex;align-items:center;gap:12px;padding:10px 24px;border-bottom:1px solid var(--color-border-default)">
+            <a href="#" style="display:grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-control);color:var(--color-fg-muted)" aria-label="Back to reports" style-hover="background:var(--color-bg-hover)"><i class="ph ph-arrow-left" style="font-size:15px" aria-hidden="true"></i></a>
+            <h1 style="margin:0;font-family:var(--font-family-mono);font-size:15px;font-weight:600">report 41892</h1>
+            <span style="display:inline-flex;align-items:baseline;gap:8px">
+              <span style="font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:.04em;color:var(--color-status-warn)">&#9670; WARN</span>
+              <span style="font-size:11px;color:var(--color-fg-muted)">1 parse warning, 4 unaligned records</span>
+            </span>
+            <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+              <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-size:12.5px;font-weight:500;cursor:pointer"><i class="ph ph-download-simple" style="font-size:14px" aria-hidden="true"></i>Download payload</button>
+              <button type="button" aria-label="More report actions" style="display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-soft);cursor:pointer" style-hover="background:var(--color-bg-hover)"><i class="ph ph-dots-three" style="font-size:15px" aria-hidden="true"></i></button>
+            </div>
+          </header>
+
+          <div style="display:flex;border-bottom:1px solid var(--color-border-default)">
+            <sc-for list="{{ reportFacts }}" as="fact" hint-placeholder-count="6">
+              <div style="{{ fact.style }}">
+                <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ fact.label }}</div>
+                <div style="margin-top:2px;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ fact.value }}</div>
+              </div>
+            </sc-for>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:4px;padding:6px 24px;border-bottom:1px solid var(--color-border-default)">
+            <sc-for list="{{ reportTabs }}" as="tab" hint-placeholder-count="4">
+              <button type="button" style="{{ tab.style }}">{{ tab.label }}</button>
+            </sc-for>
+          </div>
+
+          <div style="flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--color-border-default)">
+            <div style="background:var(--color-bg-surface);display:flex;flex-direction:column;min-height:0">
+              <div style="padding:10px 20px 6px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Records, 6 rows</div>
+              <div style="flex:1;min-height:0;overflow-y:auto">
+                <table style="width:100%;border-collapse:collapse;font-size:12.5px">
+                  <thead>
+                    <tr style="border-bottom:1px solid var(--color-border-default)">
+                      <th style="height:28px;padding:0 8px 0 20px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Source</th>
+                      <th style="height:28px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Count</th>
+                      <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">SPF</th>
+                      <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">DKIM</th>
+                      <th style="height:28px;padding:0 20px 0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Disposition</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <sc-for list="{{ records }}" as="rec" hint-placeholder-count="6">
+                      <tr style="height:36px;border-bottom:1px solid var(--color-border-default)" style-hover="background:var(--color-bg-hover)">
+                        <td style="padding:0 8px 0 20px;font-family:var(--font-family-mono);font-size:12.5px">
+                          <div style="display:flex;flex-direction:column;gap:1px">
+                            <span>{{ rec.ip }}</span>
+                            <span style="font-size:10px;color:var(--color-fg-muted)">{{ rec.host }}</span>
+                          </div>
+                        </td>
+                        <td style="padding:0 8px;text-align:right;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums">{{ rec.count }}</td>
+                        <td style="padding:0 8px"><span style="{{ rec.spfStyle }}">{{ rec.spf }}</span></td>
+                        <td style="padding:0 8px"><span style="{{ rec.dkimStyle }}">{{ rec.dkim }}</span></td>
+                        <td style="padding:0 20px 0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft)">{{ rec.disposition }}</td>
+                      </tr>
+                    </sc-for>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div style="background:var(--color-bg-surface);display:flex;flex-direction:column;min-height:0">
+              <div style="display:flex;align-items:center;gap:8px;padding:10px 20px 6px">
+                <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Raw payload</span>
+                <span style="font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">sha256 4f1c8c66&hellip;</span>
+                <button type="button" style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-soft);font-size:11px;cursor:pointer" style-hover="background:var(--color-bg-hover)"><i class="ph ph-copy" style="font-size:12px" aria-hidden="true"></i>Copy</button>
+              </div>
+              <div style="flex:1;min-height:0;margin:0 20px 16px;border:1px solid var(--color-border-default);background:var(--color-bg-canvas);overflow:auto">
+                <sc-for list="{{ raw }}" as="line" hint-placeholder-count="24">
+                  <div style="display:flex;font-family:var(--font-family-mono);font-size:11px;line-height:1.65">
+                    <span style="flex-shrink:0;width:34px;padding-right:8px;text-align:right;color:var(--color-fg-faint);background:var(--color-bg-surface);border-right:1px solid var(--color-border-default);font-variant-numeric:tabular-nums">{{ line.n }}</span>
+                    <span style="{{ line.style }}">{{ line.text }}</span>
+                  </div>
+                </sc-for>
+              </div>
+              <div role="alert" style="display:grid;grid-template-columns:auto 1fr;gap:2px 8px;margin:0 20px 16px;padding:8px 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);color:var(--color-status-warn)">
+                <i class="ph ph-warning" style="font-size:15px;grid-row:span 2;transform:translateY(2px)" aria-hidden="true"></i>
+                <span style="font-size:12.5px;font-weight:500">1 parse warning was recorded, not discarded</span>
+                <span style="font-size:12.5px;color:var(--color-fg-muted)"><span style="font-family:var(--font-family-mono);font-size:11px">unknown-extension</span> at <span style="font-family:var(--font-family-mono);font-size:11px">feedback/record/2/extension</span>. The record was still stored.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:3040,&quot;height&quot;:1780}}">
+const SHAPES = { ok: "\u25A0", warn: "\u25C6", fail: "\u25CF" };
+const WORDS = { ok: "OK", warn: "WARN", fail: "FAIL" };
+const STATUS_COLOUR = {
+  ok: "var(--color-status-ok)",
+  warn: "var(--color-status-warn)",
+  fail: "var(--color-status-fail)",
+};
+const statusWord = (s) => SHAPES[s] + " " + WORDS[s];
+const statusStyle = (s) =>
+  "font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:0.04em;white-space:nowrap;color:" +
+  STATUS_COLOUR[s];
+const TRACK = "color-mix(in oklab, var(--color-fg-default) 14%, var(--color-bg-surface))";
+
+const SERIES_LIGHT = ["#00484d", "#14536d", "#435b86", "#6b6394", "#906d97", "#b07992"];
+const SERIES_DARK = ["#3b888d", "#5892af", "#7f9ac8", "#a9a2d6", "#d0abd8", "#f2b7d0"];
+
+const NAV = [
+  {
+    label: "Monitoring",
+    items: [
+      ["ph-squares-four", "Overview", null],
+      ["ph-tree-structure", "Domains", "7"],
+      ["ph-file-text", "Reports", null, true],
+      ["ph-stethoscope", "Assessments", "4"],
+      ["ph-hard-drives", "Sources", "38"],
+      ["ph-lock-key", "TLS delivery", null],
+      ["ph-siren", "Spoof incidents", "2"],
+      ["ph-identification-card", "Registrations", null],
+      ["ph-tray-arrow-down", "Inbound analysis", null],
+    ],
+  },
+  {
+    label: "Policy",
+    items: [
+      ["ph-paper-plane-tilt", "Rollout \u0026 enforcement", null],
+      ["ph-seal-check", "Compliance evidence", null],
+    ],
+  },
+  {
+    label: "Automation",
+    items: [
+      ["ph-bell", "Alerts \u0026 notifications", null],
+      ["ph-calendar-dot", "Scheduled exports", null],
+      ["ph-download-simple", "Data export", null],
+      ["ph-arrows-left-right", "Relay", null],
+    ],
+  },
+  {
+    label: "Tools",
+    items: [
+      ["ph-shield-check", "Spam check", null],
+      ["ph-pulse", "Diagnostics", null],
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      ["ph-users-three", "Access and roles", null],
+      ["ph-list-magnifying-glass", "Audit log", null],
+      ["ph-database", "Storage and usage", null],
+      ["ph-clock-counter-clockwise", "Retention", null],
+      ["ph-git-pull-request", "Pending changes", "1"],
+    ],
+  },
+];
+
+const DAYS = ["25 Aug", "26 Aug", "27 Aug", "28 Aug", "29 Aug", "30 Aug", "31 Aug"];
+const ALIGN = {
+  both: [31204, 32880, 33410, 34002, 34880, 35120, 36004],
+  spf: [2104, 1980, 1902, 1840, 1760, 1712, 1604],
+  dkim: [1420, 1388, 1290, 1204, 1180, 1102, 1044],
+  neither: [412, 388, 344, 302, 288, 240, 212],
+};
+
+const SOURCES = [
+  ["203.0.113.12", 812441],
+  ["198.51.100.20", 504118],
+  ["sendgrid.net", 288902],
+  ["203.0.113.88", 141660],
+  ["198.51.100.203", 88204],
+  ["203.0.113.44", 47154],
+];
+
+const RAW = [
+  ["<?xml version=\"1.0\" encoding=\"UTF-8\" ?>", "tag"],
+  ["<feedback>", "tag"],
+  ["  <report_metadata>", "tag"],
+  ["    <org_name>google.com</org_name>", "value"],
+  ["    <email>noreply-dmarc-support@google.com</email>", "value"],
+  ["    <report_id>41892176004821553</report_id>", "value"],
+  ["    <date_range>", "tag"],
+  ["      <begin>1756252800</begin>", "value"],
+  ["      <end>1756339199</end>", "value"],
+  ["    </date_range>", "tag"],
+  ["  </report_metadata>", "tag"],
+  ["  <policy_published>", "tag"],
+  ["    <domain>northbeam.co.uk</domain>", "value"],
+  ["    <adkim>r</adkim>", "value"],
+  ["    <aspf>r</aspf>", "value"],
+  ["    <p>reject</p>", "value"],
+  ["    <pct>100</pct>", "value"],
+  ["  </policy_published>", "tag"],
+  ["  <record>", "tag"],
+  ["    <row>", "tag"],
+  ["      <source_ip>203.0.113.12</source_ip>", "value"],
+  ["      <count>36004</count>", "value"],
+  ["      <policy_evaluated>", "tag"],
+  ["        <disposition>none</disposition>", "value"],
+  ["        <dkim>pass</dkim>", "value"],
+  ["        <spf>pass</spf>", "value"],
+  ["      </policy_evaluated>", "tag"],
+  ["    </row>", "tag"],
+  ["  </record>", "tag"],
+  ["  <!-- 5 further records omitted from this view -->", "comment"],
+  ["</feedback>", "tag"],
+];
+
+class Component extends DCLogic {
+  componentDidMount() {
+    this.charts = [];
+    this.tries = 0;
+    this.draw();
+  }
+
+  componentWillUnmount() {
+    (this.charts || []).forEach((c) => c.dispose());
+  }
+
+  draw = () => {
+    if (!window.echarts) {
+      if (this.tries++ < 60) setTimeout(this.draw, 100);
+      return;
+    }
+    [["light", SERIES_LIGHT], ["dark", SERIES_DARK]].forEach(([key, palette]) => {
+      const alignEl = document.getElementById("align-" + key);
+      const srcEl = document.getElementById("sources-" + key);
+      if (!alignEl || !srcEl) {
+        if (this.tries++ < 60) setTimeout(this.draw, 100);
+        return;
+      }
+      const s = getComputedStyle(alignEl);
+      const g = (n) => s.getPropertyValue(n).trim();
+      const ink = g("--color-fg-muted");
+      const border = g("--color-border-default");
+      const mono = g("--font-family-mono");
+      const sans = g("--font-family-sans");
+      const base = {
+        backgroundColor: "transparent",
+        animation: false,
+        textStyle: { color: ink, fontFamily: sans, fontSize: 11 },
+        tooltip: {
+          trigger: "axis",
+          backgroundColor: g("--color-bg-surface"),
+          borderColor: border,
+          textStyle: { color: g("--color-fg-default"), fontFamily: mono, fontSize: 11 },
+        },
+      };
+
+      const a = window.echarts.init(alignEl, null, { renderer: "svg" });
+      a.setOption({
+        ...base,
+        aria: { enabled: true, description: "Daily alignment outcome split for the last 7 days" },
+        legend: { show: false },
+        grid: { top: 12, right: 12, bottom: 22, left: 44 },
+        xAxis: {
+          type: "category",
+          data: DAYS,
+          axisLine: { lineStyle: { color: border } },
+          axisTick: { show: false },
+          axisLabel: { color: ink, fontFamily: mono, fontSize: 10 },
+        },
+        yAxis: {
+          type: "value",
+          splitLine: { lineStyle: { color: border } },
+          axisLabel: { color: ink, fontFamily: mono, fontSize: 10, formatter: (v) => v / 1000 + "k" },
+        },
+        series: [
+          { name: "SPF and DKIM aligned", type: "bar", stack: "a", barWidth: 18, data: ALIGN.both, itemStyle: { color: g("--color-status-ok") } },
+          { name: "SPF only", type: "bar", stack: "a", data: ALIGN.spf, itemStyle: { color: g("--color-status-warn") } },
+          { name: "DKIM only", type: "bar", stack: "a", data: ALIGN.dkim, itemStyle: { color: g("--color-bg-accent") } },
+          { name: "Neither aligned", type: "bar", stack: "a", data: ALIGN.neither, itemStyle: { color: g("--color-status-fail") } },
+        ],
+      });
+
+      const b = window.echarts.init(srcEl, null, { renderer: "svg" });
+      b.setOption({
+        ...base,
+        tooltip: { ...base.tooltip, trigger: "item" },
+        aria: { enabled: true, description: "Message volume by sending source" },
+        grid: { top: 8, right: 12, bottom: 22, left: 96 },
+        xAxis: {
+          type: "value",
+          splitLine: { lineStyle: { color: border } },
+          axisLabel: { color: ink, fontFamily: mono, fontSize: 10, formatter: (v) => v / 1000 + "k" },
+        },
+        yAxis: {
+          type: "category",
+          inverse: true,
+          data: SOURCES.map((r) => r[0]),
+          axisLine: { lineStyle: { color: border } },
+          axisTick: { show: false },
+          axisLabel: { color: ink, fontFamily: mono, fontSize: 10 },
+        },
+        series: [
+          {
+            type: "bar",
+            barWidth: 10,
+            data: SOURCES.map((r, i) => ({ value: r[1], itemStyle: { color: palette[i] } })),
+          },
+        ],
+      });
+      this.charts.push(a, b);
+    });
+  };
+
+  renderVals() {
+    const segBase =
+      "border:1px solid transparent;border-radius:var(--radius-control);padding:0 8px;height:22px;font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;";
+    const activeSeg =
+      "background:var(--color-bg-canvas);color:var(--color-fg-default);box-shadow:0 1px 2px color-mix(in oklab, var(--color-fg-default) 8%, transparent);";
+    const idleSeg = "background:transparent;color:var(--color-fg-muted);";
+    const verdict = (v) =>
+      "font-family:var(--font-family-mono);font-size:11px;font-weight:600;color:" +
+      (v === "pass" ? "var(--color-status-ok)" : v === "fail" ? "var(--color-status-fail)" : "var(--color-fg-muted)");
+
+    const REPORTS = [
+      ["google.com", "30 Aug to 31 Aug", "DMARC aggregate", "36,004", 212, 40000, "high", "ok", ""],
+      ["Enterprise Outlook", "30 Aug to 31 Aug", "DMARC aggregate", "18,442", 88, 40000, "high", "ok", ""],
+      ["Yahoo Inc", "30 Aug to 31 Aug", "DMARC aggregate", "9,204", 1204, 40000, "high", "warn", "4 unaligned sources"],
+      ["mimecast.com", "29 Aug to 30 Aug", "DMARC aggregate", "5,118", 0, 40000, "high", "ok", ""],
+      ["AMAZON-SES", "29 Aug to 30 Aug", "SMTP TLS", "412", 0, 40000, "medium", "warn", "1 parse warning"],
+      ["Unknown reporter", "29 Aug to 30 Aug", "Unknown", "0", 0, 40000, "low", "fail", "format not recognised"],
+      ["Fastmail Pty Ltd", "28 Aug to 29 Aug", "DMARC failure", "1", 1, 40000, "high", "warn", "expires in 4 days"],
+      ["google.com", "28 Aug to 29 Aug", "DMARC aggregate", "34,880", 288, 40000, "high", "ok", ""],
+    ];
+
+    return {
+      themes: [
+        { theme: "", label: "Light", key: "light" },
+        { theme: "dark", label: "Dark", key: "dark" },
+      ],
+
+      nav: NAV.map((group) => ({
+        label: group.label,
+        items: group.items.map(([icon, label, count, active]) => ({
+          icon,
+          label,
+          count: count ?? "",
+          current: active ? "page" : undefined,
+          style:
+            "display:flex;align-items:center;gap:8px;padding:6px 16px;font-size:12.5px;text-decoration:none;" +
+            (active
+              ? "border-left:2px solid var(--color-bg-accent);background:var(--color-bg-selected);color:var(--color-fg-default);font-weight:500;"
+              : "border-left:2px solid transparent;color:var(--color-fg-soft);"),
+        })),
+      })),
+
+      stats: [
+        ["Report files", "214", "196 aggregate \u00B7 12 TLS \u00B7 6 failure"],
+        ["Records processed", "1,284,902", "across all shown files"],
+        ["Unaligned records", "7,709", "0.6% of processed"],
+        ["Unresolved items", "3", "2 unknown format \u00B7 1 authenticity"],
+      ].map(([label, value, note], i) => ({
+        label,
+        value,
+        note,
+        style:
+          "flex:1;padding:12px 24px;text-decoration:none;color:inherit;display:block;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+      })),
+
+      typeSegments: [
+        ["All types", true],
+        ["Aggregate", false],
+        ["Failure", false],
+        ["SMTP TLS", false],
+      ].map(([label, active]) => ({ label, style: segBase + (active ? activeSeg : idleSeg) })),
+
+      alignLegend: [
+        ["SPF and DKIM aligned", "1,841,059", "var(--color-status-ok)"],
+        ["SPF only", "12,902", "var(--color-status-warn)"],
+        ["DKIM only", "8,628", "var(--color-bg-accent)"],
+        ["Neither aligned", "2,186", "var(--color-status-fail)"],
+      ].map(([label, value, colour]) => ({
+        label,
+        value,
+        swatch: "display:inline-block;width:8px;height:8px;background:" + colour,
+      })),
+
+      reports: REPORTS.map(
+        ([reporter, range, type, records, unaligned, max, authenticity, status, note]) => {
+          const pct = Math.min(100, Math.round((unaligned / max) * 100));
+          const failed = unaligned >= Math.ceil(max * 0.6);
+          const colour = failed ? "var(--color-status-fail)" : "var(--color-status-warn)";
+          return {
+            reporter,
+            range,
+            type,
+            records,
+            authenticity,
+            unaligned: unaligned === 0 ? "0" : unaligned.toLocaleString("en-GB"),
+            statusWord: statusWord(status),
+            statusStyle: statusStyle(status),
+            statusNote: note,
+            rowStyle: "height:36px;border-bottom:1px solid var(--color-border-default);",
+            meterWrap:
+              unaligned === 0
+                ? "font-variant-numeric:tabular-nums;color:var(--color-fg-muted)"
+                : "display:inline-flex;align-items:center;justify-content:flex-end;gap:8px",
+            trackStyle:
+              unaligned === 0
+                ? "display:none"
+                : "display:inline-block;height:4px;width:52px;overflow:hidden;border-radius:var(--radius-full);background:" +
+                  TRACK,
+            fillStyle: "display:block;height:100%;width:" + Math.max(pct, 3) + "%;background:" + colour,
+            countStyle:
+              unaligned === 0
+                ? ""
+                : "font-family:var(--font-family-mono);font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;color:" +
+                  colour,
+          };
+        },
+      ),
+
+      reportFacts: [
+        ["Report ID", "41892176004821553"],
+        ["Reporter", "google.com"],
+        ["Period", "2026-08-30 to 2026-08-31"],
+        ["Records", "6"],
+        ["Received", "2026-08-31 04:12 UTC"],
+        ["Stored bytes", "3,204"],
+      ].map(([label, value], i) => ({
+        label,
+        value,
+        style:
+          "flex:1;min-width:0;padding:10px 20px;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+      })),
+
+      reportTabs: [
+        ["Records", true],
+        ["Receipt evidence", false],
+        ["Parse warnings", false],
+        ["Raw payload", false],
+      ].map(([label, active]) => ({
+        label,
+        style:
+          "height:26px;padding:0 8px;border:1px solid transparent;border-radius:var(--radius-control);background:transparent;font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer;" +
+          (active
+            ? "color:var(--color-fg-default);box-shadow:inset 0 -2px 0 var(--color-fg-default);"
+            : "color:var(--color-fg-muted);"),
+      })),
+
+      records: [
+        ["203.0.113.12", "mail-out-01.northbeam.co.uk", "36,004", "pass", "pass", "none"],
+        ["198.51.100.20", "smtp.enterprise-outlook.example", "18,442", "pass", "pass", "none"],
+        ["198.51.100.203", "relay.sendgrid.net", "1,204", "fail", "pass", "none"],
+        ["203.0.113.88", "mx-eu-02.northbeam.co.uk", "612", "pass", "fail", "none"],
+        ["203.0.113.44", "Unavailable", "212", "fail", "fail", "reject"],
+        ["198.51.100.77", "fwd.example.invalid", "88", "fail", "pass", "none"],
+      ].map(([ip, host, count, spf, dkim, disposition]) => ({
+        ip,
+        host,
+        count,
+        spf,
+        dkim,
+        disposition,
+        spfStyle: verdict(spf),
+        dkimStyle: verdict(dkim),
+      })),
+
+      raw: RAW.map(([text, kind], i) => ({
+        n: String(i + 1),
+        text,
+        style:
+          "padding:0 10px;white-space:pre;" +
+          (kind === "comment"
+            ? "color:var(--color-fg-faint);font-style:italic;"
+            : kind === "value"
+              ? "color:var(--color-fg-default);font-weight:500;"
+              : "color:var(--color-fg-muted);"),
+      })),
+    };
+  }
+}
+
+</script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/tokens/tokens.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<script src="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/_ds_bundle.js"></script>
+<style>
+  body { margin: 0; background: var(--color-bg-canvas); color: var(--color-fg-default); font-family: var(--font-family-sans); font-size: var(--font-size-md); }
+  a { color: var(--color-bg-accent); text-decoration: none; }
+  a:hover { color: var(--color-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+  i.ph { line-height: 0; }
+</style>
+</helmet>
+
+<div style="display:flex;flex-direction:column;gap:40px;padding:48px;background:oklch(0.93 0.006 227);font-family:var(--font-family-sans)">
+  <div style="display:flex;align-items:baseline;gap:12px">
+    <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">09 - Sign in</span>
+    <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">The app verifies its access token in code on every request, so this screen is a handoff to the identity provider, not a credential form. No marketing, no hero.</span>
+  </div>
+
+  <div style="display:flex;gap:32px">
+    <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+        <div data-theme="{{ frame.theme }}" data-screen-label="Sign in {{ frame.label }}" style="width:1440px;height:760px;display:flex;flex-direction:column;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+
+          <header style="display:flex;align-items:center;gap:8px;padding:12px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+            <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+            <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+            <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">2.14.0</span>
+          </header>
+
+          <div style="flex:1;min-height:0;display:grid;place-items:center;padding:32px">
+            <div style="width:420px;display:flex;flex-direction:column;gap:0;border:1px solid var(--color-border-default);background:var(--color-bg-surface)">
+
+              <div style="display:flex;flex-direction:column;gap:6px;padding:20px 24px 16px;border-bottom:1px solid var(--color-border-default)">
+                <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Operator console</span>
+                <h1 style="margin:0;font-size:18px;font-weight:600">Sign in to continue</h1>
+                <p style="margin:0;font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">This console is reachable only with a valid access token. Sign in with your organisation identity provider.</p>
+              </div>
+
+              <div style="padding:16px 24px;display:flex;flex-direction:column;gap:12px">
+                <button type="button" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;padding:0 12px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-family:var(--font-family-sans);font-size:13.5px;font-weight:500;cursor:pointer">
+                  <i class="ph ph-sign-in" style="font-size:16px" aria-hidden="true"></i>Continue with Access
+                </button>
+                <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted);text-align:center">redirects to identity.northbeam.co.uk</span>
+              </div>
+
+              <div style="padding:0 24px 16px">
+                <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 8px;padding:9px 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:var(--color-bg-canvas)">
+                  <i class="ph ph-info" style="font-size:15px;grid-row:span 2;transform:translateY(2px);color:var(--color-fg-muted)" aria-hidden="true"></i>
+                  <span style="font-size:12.5px;font-weight:500">Report endpoints are separate</span>
+                  <span style="font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">Report receiving and hosted policy files are served anonymously by a different Worker. They keep working while you are signed out.</span>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:6px;padding:14px 24px;border-top:1px solid var(--color-border-default)">
+                <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">First time here</span>
+                <p style="margin:0;font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">After signing in you will add a monitored domain, publish the DNS records it generates, then wait for reports. Receiver schedules vary, so first data can take several days.</p>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:12px;padding:10px 24px;border-top:1px solid var(--color-border-default)">
+                <a href="#" style="font-size:12.5px">Source availability</a>
+                <a href="#" style="font-size:12.5px">Status</a>
+                <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">AGPL-3.0</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="display:flex;align-items:baseline;gap:12px">
+    <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">09b - Entry states</span>
+    <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Signing in, token rejected, and the demo-mode banner the app shows when DEMO_MODE is set. The rejected state names the fix and never shows raw API text.</span>
+  </div>
+
+  <div style="display:flex;gap:32px">
+    <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+      <div style="display:flex;gap:16px">
+        <sc-for list="{{ states }}" as="st" hint-placeholder-count="3">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }} &middot; {{ st.tag }}</span>
+            <div data-theme="{{ frame.theme }}" data-screen-label="Entry {{ st.tag }} {{ frame.label }}" style="width:462px;height:400px;display:flex;flex-direction:column;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+              <header style="display:flex;align-items:center;gap:8px;padding:10px 16px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="18" height="18" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+                <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+              </header>
+              <div style="{{ st.bannerStyle }}">
+                <strong style="font-size:12.5px;font-weight:600">{{ st.bannerTitle }}</strong>
+                <span style="font-size:12.5px">{{ st.bannerBody }}</span>
+              </div>
+              <div style="flex:1;min-height:0;display:grid;place-items:center;padding:20px">
+                <div style="width:340px;display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid var(--color-border-default);background:var(--color-bg-surface)">
+                  <h2 style="margin:0;font-size:15px;font-weight:600">{{ st.title }}</h2>
+                  <p style="margin:0;font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">{{ st.body }}</p>
+                  <div style="{{ st.errorStyle }}">
+                    <i class="ph ph-warning-circle" style="font-size:15px;transform:translateY(2px)" aria-hidden="true"></i>
+                    <span style="font-size:12.5px;text-wrap:pretty">{{ st.errorText }}</span>
+                  </div>
+                  <button type="button" style="{{ st.buttonStyle }}">
+                    <i class="ph {{ st.buttonIcon }}" style="font-size:15px" aria-hidden="true"></i>{{ st.buttonLabel }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:3040,&quot;height&quot;:1320}}">
+class Component extends DCLogic {
+  renderVals() {
+    const primaryBtn =
+      "display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;padding:0 12px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-family:var(--font-family-sans);font-size:13.5px;font-weight:500;cursor:pointer";
+    const outlineBtn =
+      "display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;padding:0 12px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-sans);font-size:13.5px;font-weight:500;cursor:pointer";
+    const busyBtn =
+      "display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;padding:0 12px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-family:var(--font-family-sans);font-size:13.5px;font-weight:500;opacity:.6;cursor:progress";
+
+    return {
+      themes: [
+        { theme: "", label: "Light" },
+        { theme: "dark", label: "Dark" },
+      ],
+
+      states: [
+        {
+          tag: "signing in",
+          bannerStyle: "display:none",
+          bannerTitle: "",
+          bannerBody: "",
+          title: "Signing in",
+          body: "Waiting for your identity provider. This usually takes a moment.",
+          errorStyle: "display:none",
+          errorText: "",
+          buttonStyle: busyBtn,
+          buttonIcon: "ph-circle-notch",
+          buttonLabel: "Signing in",
+        },
+        {
+          tag: "token rejected",
+          bannerStyle: "display:none",
+          bannerTitle: "",
+          bannerBody: "",
+          title: "Sign in did not complete",
+          body: "Your identity provider returned a token this console could not accept.",
+          errorStyle:
+            "display:flex;align-items:flex-start;gap:6px;color:var(--color-status-fail)",
+          errorText:
+            "The access token was not valid for this console. Nothing was changed. Try again, and if it keeps failing ask a tenant administrator to check the issuer and audience configuration.",
+          buttonStyle: outlineBtn,
+          buttonIcon: "ph-arrow-clockwise",
+          buttonLabel: "Try again",
+        },
+        {
+          tag: "demo mode",
+          bannerStyle:
+            "display:flex;flex-direction:column;gap:2px;padding:8px 16px;background:color-mix(in oklab, var(--color-status-warn) 14%, var(--color-bg-surface));color:var(--color-status-warn);border-bottom:1px solid var(--color-border-default)",
+          bannerTitle: "Demo mode",
+          bannerBody:
+            "Fictional evaluation data only. Do not use this instance for real reports.",
+          title: "Sign in to continue",
+          body: "This instance serves the demo tenant. Every domain, source and report in it is fictional.",
+          errorStyle: "display:none",
+          errorText: "",
+          buttonStyle: primaryBtn,
+          buttonIcon: "ph-sign-in",
+          buttonLabel: "Continue with Access",
+        },
+      ],
+    };
+  }
+}
+
+</script>
+</body>
+</html>

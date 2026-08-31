@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/tokens/tokens.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<script src="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/_ds_bundle.js"></script>
+<style>
+  body { margin: 0; background: var(--color-bg-canvas); color: var(--color-fg-default); font-family: var(--font-family-sans); font-size: var(--font-size-md); }
+  a { color: var(--color-bg-accent); text-decoration: none; }
+  a:hover { color: var(--color-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+  i.ph { line-height: 0; }
+  @keyframes shimmer { 0%, 100% { opacity: 1 } 50% { opacity: .5 } }
+</style>
+</helmet>
+
+<div style="display:flex;flex-direction:column;gap:64px;padding:48px;background:oklch(0.93 0.006 227);font-family:var(--font-family-sans)">
+
+  <section style="display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;align-items:baseline;gap:12px">
+      <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">01 - App shell and navigation</span>
+      <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Fixed sidebar 200px, one-row top bar, content region is the only thing that scrolls. Content shown is the domain list archetype.</span>
+    </div>
+    <div style="display:flex;gap:32px">
+      <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+          <div data-theme="{{ frame.theme }}" data-screen-label="Shell {{ frame.label }}" style="width:1440px;height:900px;display:flex;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+
+            <aside style="width:200px;flex-shrink:0;display:flex;flex-direction:column;background:var(--color-bg-surface);border-right:1px solid var(--color-border-default)">
+              <div style="display:flex;align-items:center;gap:8px;padding:12px 16px">
+                <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+                <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+                <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">2.14.0</span>
+              </div>
+              <nav aria-label="Primary navigation" style="flex:1;min-height:0;overflow-y:auto;padding:8px 0">
+                <sc-for list="{{ nav }}" as="group" hint-placeholder-count="5">
+                  <div style="margin-bottom:8px">
+                    <div style="display:flex;align-items:center;gap:6px;padding:0 16px 4px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">
+                      <i class="ph ph-caret-down" style="font-size:9px" aria-hidden="true"></i>
+                      <span>{{ group.label }}</span>
+                    </div>
+                    <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+                      <a href="#" aria-current="{{ item.current }}" style="{{ item.style }}" style-hover="background:var(--color-bg-hover)">
+                        <i class="ph {{ item.icon }}" style="font-size:15px" aria-hidden="true"></i>
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.label }}</span>
+                        <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;font-variant-numeric:tabular-nums;color:var(--color-fg-muted)">{{ item.count }}</span>
+                      </a>
+                    </sc-for>
+                  </div>
+                </sc-for>
+                <div style="padding:8px 16px 4px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Saved views</div>
+                <a href="#" style="display:block;border-left:2px solid transparent;padding:6px 16px;font-size:12.5px;color:var(--color-fg-soft)" style-hover="background:var(--color-bg-hover)">Enforcing at reject</a>
+                <a href="#" style="display:block;border-left:2px solid transparent;padding:6px 16px;font-size:12.5px;color:var(--color-fg-soft)" style-hover="background:var(--color-bg-hover)">Alignment below 95%</a>
+                <a href="#" style="display:block;border-left:2px solid transparent;padding:6px 16px;font-size:12.5px;color:var(--color-fg-soft)" style-hover="background:var(--color-bg-hover)">Checks older than 24h</a>
+              </nav>
+              <div style="border-top:1px solid var(--color-border-default);padding:8px 16px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted);display:flex;flex-direction:column;gap:2px">
+                <span>Last report 14m ago</span>
+                <span>Queue 0 &middot; DLQ 0</span>
+              </div>
+            </aside>
+
+            <div style="display:flex;flex-direction:column;flex:1;min-width:0">
+              <header style="display:flex;align-items:center;gap:12px;padding:12px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <h1 style="margin:0;font-size:15px;font-weight:600">Domains</h1>
+                <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">tenant northbeam &middot; 7 monitored</span>
+                <div style="margin-left:auto;display:flex;align-items:center;gap:12px">
+                  <label style="position:relative;display:flex;align-items:center;width:236px">
+                    <i class="ph ph-magnifying-glass" style="position:absolute;left:8px;font-size:14px;color:var(--color-fg-faint)" aria-hidden="true"></i>
+                    <input type="search" placeholder="Search domains, sources, reports" style="height:28px;width:100%;padding:0 30px 0 28px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-mono);font-size:11px">
+                    <kbd style="position:absolute;right:6px;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint);border:1px solid var(--color-border-default);border-radius:var(--radius-control);padding:0 4px">/</kbd>
+                  </label>
+                  <div style="display:flex;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);overflow:hidden">
+                    <span style="{{ frame.lightSeg }}"><i class="ph ph-sun" style="font-size:14px" aria-hidden="true"></i></span>
+                    <span style="{{ frame.darkSeg }}"><i class="ph ph-moon" style="font-size:14px" aria-hidden="true"></i></span>
+                  </div>
+                  <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 4px;border:1px solid transparent;border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-sans);font-size:12.5px;cursor:pointer" style-hover="background:var(--color-bg-hover)">
+                    <span style="display:inline-grid;place-items:center;width:20px;height:20px;border-radius:var(--radius-full);background:var(--color-bg-accent-soft);color:var(--color-bg-accent);font-family:var(--font-family-mono);font-size:9px;font-weight:600">RK</span>
+                    <span>r.knight</span>
+                    <i class="ph ph-caret-down" style="font-size:10px;color:var(--color-fg-muted)" aria-hidden="true"></i>
+                  </button>
+                  <button type="button" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer">
+                    <i class="ph ph-plus" style="font-size:14px" aria-hidden="true"></i>Add domain
+                  </button>
+                </div>
+              </header>
+
+              <div style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column">
+                <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                  <sc-for list="{{ stats }}" as="stat" hint-placeholder-count="4">
+                    <a href="#" style="{{ stat.style }}" style-hover="background:var(--color-bg-hover)">
+                      <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ stat.label }}</div>
+                      <div style="font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--color-fg-default);line-height:1.2">{{ stat.value }}</div>
+                      <div style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">{{ stat.note }}</div>
+                    </a>
+                  </sc-for>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:12px;padding:8px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                  <label style="position:relative;display:flex;align-items:center;width:220px">
+                    <i class="ph ph-magnifying-glass" style="position:absolute;left:8px;font-size:14px;color:var(--color-fg-faint)" aria-hidden="true"></i>
+                    <input placeholder="Filter policy domains" style="height:28px;width:100%;padding:0 8px 0 28px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-mono);font-size:11px">
+                  </label>
+                  <div style="display:inline-flex;align-items:center;gap:1px;padding:3px;border-radius:var(--radius-control);background:var(--color-bg-hover)">
+                    <sc-for list="{{ segments }}" as="seg" hint-placeholder-count="4">
+                      <button type="button" style="{{ seg.style }}">{{ seg.label }}</button>
+                    </sc-for>
+                  </div>
+                  <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">7 domains &middot; checked 14m ago</span>
+                </div>
+
+                <table style="width:100%;border-collapse:collapse;font-size:12.5px;background:var(--color-bg-surface)">
+                  <thead>
+                    <tr style="border-bottom:1px solid var(--color-border-default)">
+                      <th style="width:36px;height:32px;padding:0 8px 0 24px;text-align:left"><span style="display:inline-block;width:16px;height:16px;border:1px solid var(--color-border-strong);border-radius:4px"></span></th>
+                      <th style="height:32px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted);white-space:nowrap">Policy domain</th>
+                      <th style="height:32px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted);white-space:nowrap">Policy</th>
+                      <th style="height:32px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted);white-space:nowrap">Aligned pass</th>
+                      <th style="height:32px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted);white-space:nowrap">Messages 30d</th>
+                      <th style="height:32px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted);white-space:nowrap">Last check</th>
+                      <th style="height:32px;padding:0 24px 0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted);white-space:nowrap">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <sc-for list="{{ domains }}" as="row" hint-placeholder-count="7">
+                      <tr style="height:36px;border-bottom:1px solid var(--color-border-default)" style-hover="background:var(--color-bg-hover)">
+                        <td style="padding:0 8px 0 24px"><span style="display:inline-block;width:16px;height:16px;border:1px solid var(--color-border-strong);border-radius:4px;vertical-align:middle"></span></td>
+                        <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:12.5px;font-weight:500;white-space:nowrap">
+                          <span aria-hidden="true" style="{{ row.dotStyle }}"></span>{{ row.domain }}
+                        </td>
+                        <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft);white-space:nowrap">{{ row.policy }}</td>
+                        <td style="padding:0 8px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap">{{ row.aligned }}</td>
+                        <td style="padding:0 8px;text-align:right;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap">{{ row.messages }}</td>
+                        <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted);white-space:nowrap">{{ row.checked }}</td>
+                        <td style="padding:0 24px 0 8px;white-space:nowrap">
+                          <span style="display:inline-flex;align-items:baseline;gap:8px">
+                            <span style="{{ row.statusStyle }}">{{ row.statusWord }}</span>
+                            <span style="font-size:11px;color:var(--color-fg-muted)">{{ row.statusNote }}</span>
+                          </span>
+                        </td>
+                      </tr>
+                    </sc-for>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;align-items:baseline;gap:12px">
+      <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">01b - Narrow shell, 1024px icon rail</span>
+      <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Sidebar collapses to a 48px icon rail below 1200px. Labels move to tooltips; group labels and counts drop; saved views move behind the rail's last icon.</span>
+    </div>
+    <div style="display:flex;gap:32px">
+      <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }} &middot; 1024 &times; 720</span>
+          <div data-theme="{{ frame.theme }}" data-screen-label="Rail 1024 {{ frame.label }}" style="width:1024px;height:720px;display:flex;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+            <aside style="width:48px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;background:var(--color-bg-surface);border-right:1px solid var(--color-border-default)">
+              <div style="height:44px;display:grid;place-items:center;color:var(--color-bg-accent)"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></div>
+              <div style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0">
+                <sc-for list="{{ rail }}" as="item" hint-placeholder-count="12">
+                  <span title="{{ item.label }}" style="{{ item.style }}"><i class="ph {{ item.icon }}" style="font-size:16px" aria-hidden="true"></i></span>
+                </sc-for>
+              </div>
+              <div style="height:40px;display:grid;place-items:center;border-top:1px solid var(--color-border-default);width:100%;color:var(--color-status-ok)" title="Last report 14m ago"><i class="ph ph-circle-notch" style="font-size:14px" aria-hidden="true"></i></div>
+            </aside>
+            <div style="display:flex;flex-direction:column;flex:1;min-width:0">
+              <header style="display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <h1 style="margin:0;font-size:15px;font-weight:600">Domains</h1>
+                <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">7 monitored</span>
+                <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+                  <span style="display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);color:var(--color-fg-soft)"><i class="ph ph-magnifying-glass" style="font-size:14px" aria-hidden="true"></i></span>
+                  <span style="display:inline-grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-full);background:var(--color-bg-accent-soft);color:var(--color-bg-accent);font-family:var(--font-family-mono);font-size:9px;font-weight:600">RK</span>
+                  <button type="button" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer"><i class="ph ph-plus" style="font-size:14px" aria-hidden="true"></i>Add domain</button>
+                </div>
+              </header>
+              <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <sc-for list="{{ statsNarrow }}" as="stat" hint-placeholder-count="3">
+                  <a href="#" style="{{ stat.style }}" style-hover="background:var(--color-bg-hover)">
+                    <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ stat.label }}</div>
+                    <div style="font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2">{{ stat.value }}</div>
+                    <div style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">{{ stat.note }}</div>
+                  </a>
+                </sc-for>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;padding:8px 16px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <div style="display:inline-flex;align-items:center;gap:1px;padding:3px;border-radius:var(--radius-control);background:var(--color-bg-hover)">
+                  <sc-for list="{{ segments }}" as="seg" hint-placeholder-count="4">
+                    <button type="button" style="{{ seg.style }}">{{ seg.label }}</button>
+                  </sc-for>
+                </div>
+                <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">7 domains</span>
+              </div>
+              <table style="width:100%;border-collapse:collapse;font-size:12.5px;background:var(--color-bg-surface)">
+                <thead>
+                  <tr style="border-bottom:1px solid var(--color-border-default)">
+                    <th style="height:32px;padding:0 8px 0 16px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Policy domain</th>
+                    <th style="height:32px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Aligned pass</th>
+                    <th style="height:32px;padding:0 16px 0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <sc-for list="{{ domains }}" as="row" hint-placeholder-count="7">
+                    <tr style="height:36px;border-bottom:1px solid var(--color-border-default)" style-hover="background:var(--color-bg-hover)">
+                      <td style="padding:0 8px 0 16px;font-family:var(--font-family-mono);font-size:12.5px;font-weight:500;white-space:nowrap"><span aria-hidden="true" style="{{ row.dotStyle }}"></span>{{ row.domain }}</td>
+                      <td style="padding:0 8px;text-align:right;font-variant-numeric:tabular-nums">{{ row.aligned }}</td>
+                      <td style="padding:0 16px 0 8px;white-space:nowrap">
+                        <span style="display:inline-flex;align-items:baseline;gap:6px">
+                          <span style="{{ row.statusStyle }}">{{ row.statusWord }}</span>
+                          <span style="font-size:11px;color:var(--color-fg-muted)">{{ row.statusNote }}</span>
+                        </span>
+                      </td>
+                    </tr>
+                  </sc-for>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;align-items:baseline;gap:12px">
+      <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">01c - Narrow shell, 390px drawer</span>
+      <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Below 768px the sidebar becomes an overlay drawer opened from the top bar. Full grouped nav returns inside the drawer; the table becomes a stacked row list.</span>
+    </div>
+    <div style="display:flex;gap:32px">
+      <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+        <div style="display:flex;gap:16px">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }} &middot; closed</span>
+            <div data-theme="{{ frame.theme }}" data-screen-label="Phone 390 {{ frame.label }}" style="width:390px;height:760px;display:flex;flex-direction:column;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+              <header style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <span style="display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control)"><i class="ph ph-list" style="font-size:16px" aria-hidden="true"></i></span>
+                <h1 style="margin:0;font-size:15px;font-weight:600">Domains</h1>
+                <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+                  <span style="display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);color:var(--color-fg-soft)"><i class="ph ph-magnifying-glass" style="font-size:14px" aria-hidden="true"></i></span>
+                  <span style="display:inline-grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-full);background:var(--color-bg-accent-soft);color:var(--color-bg-accent);font-family:var(--font-family-mono);font-size:9px;font-weight:600">RK</span>
+                </div>
+              </header>
+              <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <sc-for list="{{ statsPhone }}" as="stat" hint-placeholder-count="2">
+                  <div style="{{ stat.style }}">
+                    <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ stat.label }}</div>
+                    <div style="font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2">{{ stat.value }}</div>
+                  </div>
+                </sc-for>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default);overflow-x:auto">
+                <div style="display:inline-flex;align-items:center;gap:1px;padding:3px;border-radius:var(--radius-control);background:var(--color-bg-hover);flex-shrink:0">
+                  <sc-for list="{{ segments }}" as="seg" hint-placeholder-count="4">
+                    <button type="button" style="{{ seg.style }}">{{ seg.label }}</button>
+                  </sc-for>
+                </div>
+              </div>
+              <div style="flex:1;min-height:0;overflow-y:auto;background:var(--color-bg-surface)">
+                <sc-for list="{{ domains }}" as="row" hint-placeholder-count="7">
+                  <div style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-bottom:1px solid var(--color-border-default)">
+                    <div style="display:flex;align-items:baseline;gap:8px">
+                      <span style="font-family:var(--font-family-mono);font-size:12.5px;font-weight:500"><span aria-hidden="true" style="{{ row.dotStyle }}"></span>{{ row.domain }}</span>
+                      <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft)">{{ row.policy }}</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px">
+                      <span style="font-size:12.5px;font-variant-numeric:tabular-nums">{{ row.aligned }} aligned</span>
+                      <span style="margin-left:auto;display:inline-flex;align-items:baseline;gap:6px">
+                        <span style="{{ row.statusStyle }}">{{ row.statusWord }}</span>
+                        <span style="font-size:11px;color:var(--color-fg-muted)">{{ row.statusNote }}</span>
+                      </span>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }} &middot; drawer open</span>
+            <div data-theme="{{ frame.theme }}" data-screen-label="Phone drawer {{ frame.label }}" style="width:390px;height:760px;position:relative;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+              <div style="position:absolute;inset:0;background:color-mix(in oklab, var(--color-bg-inverse) 20%, transparent);backdrop-filter:blur(2px)"></div>
+              <aside style="position:absolute;top:0;left:0;bottom:0;width:264px;display:flex;flex-direction:column;background:var(--color-bg-surface);border-right:1px solid var(--color-border-default);box-shadow:2px 0 16px color-mix(in oklab, var(--color-bg-inverse) 14%, transparent)">
+                <div style="display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--color-border-default)">
+                  <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+                  <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+                  <span style="margin-left:auto;display:grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-control);color:var(--color-fg-muted)"><i class="ph ph-x" style="font-size:14px" aria-hidden="true"></i></span>
+                </div>
+                <nav style="flex:1;min-height:0;overflow-y:auto;padding:8px 0">
+                  <sc-for list="{{ nav }}" as="group" hint-placeholder-count="5">
+                    <div style="margin-bottom:6px">
+                      <div style="display:flex;align-items:center;gap:6px;padding:0 16px 4px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">
+                        <i class="ph ph-caret-down" style="font-size:9px" aria-hidden="true"></i><span>{{ group.label }}</span>
+                      </div>
+                      <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+                        <a href="#" aria-current="{{ item.current }}" style="{{ item.drawerStyle }}">
+                          <i class="ph {{ item.icon }}" style="font-size:15px" aria-hidden="true"></i>
+                          <span>{{ item.label }}</span>
+                          <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;font-variant-numeric:tabular-nums;color:var(--color-fg-muted)">{{ item.count }}</span>
+                        </a>
+                      </sc-for>
+                    </div>
+                  </sc-for>
+                </nav>
+                <div style="border-top:1px solid var(--color-border-default);padding:10px 16px;display:flex;align-items:center;gap:8px">
+                  <span style="display:inline-grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-full);background:var(--color-bg-accent-soft);color:var(--color-bg-accent);font-family:var(--font-family-mono);font-size:9px;font-weight:600">RK</span>
+                  <div style="display:flex;flex-direction:column">
+                    <span style="font-size:12.5px">r.knight</span>
+                    <span style="font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-muted)">Signed in via Access</span>
+                  </div>
+                  <span style="margin-left:auto;color:var(--color-fg-muted)"><i class="ph ph-sign-out" style="font-size:15px" aria-hidden="true"></i></span>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;align-items:baseline;gap:12px">
+      <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">10 - System states</span>
+      <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Skeletons for first load, spinners for actions, written empty and error states, permission denied, and the two toasts. Each panel is the content region only.</span>
+    </div>
+    <div style="display:flex;gap:32px">
+      <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+          <div data-theme="{{ frame.theme }}" data-screen-label="States {{ frame.label }}" style="width:1440px;display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--color-border-default);border:1px solid oklch(0.78 0.012 227);color:var(--color-fg-default);font-size:var(--font-size-md)">
+
+            <div style="background:var(--color-bg-surface);padding:0">
+              <div style="padding:10px 20px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">First load &middot; skeleton rows</div>
+              <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+                <sc-for list="{{ skeletonStats }}" as="cell" hint-placeholder-count="4">
+                  <div style="{{ cell.style }}">
+                    <div style="width:64px;height:8px;border-radius:var(--radius-control);background:var(--color-bg-hover);animation:shimmer 1.5s ease-in-out infinite"></div>
+                    <div style="width:44px;height:20px;border-radius:var(--radius-control);background:var(--color-bg-hover);animation:shimmer 1.5s ease-in-out infinite"></div>
+                  </div>
+                </sc-for>
+              </div>
+              <sc-for list="{{ skeletonRows }}" as="row" hint-placeholder-count="6">
+                <div style="display:flex;align-items:center;gap:16px;height:36px;padding:0 20px;border-bottom:1px solid var(--color-border-default)">
+                  <div style="width:13px;height:13px;border-radius:var(--radius-control);background:var(--color-bg-hover);animation:shimmer 1.5s ease-in-out infinite"></div>
+                  <div style="{{ row.a }}"></div>
+                  <div style="{{ row.b }}"></div>
+                  <div style="margin-left:auto;width:54px;height:8px;border-radius:var(--radius-control);background:var(--color-bg-hover);animation:shimmer 1.5s ease-in-out infinite"></div>
+                </div>
+              </sc-for>
+              <div style="padding:10px 20px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">loading&hellip;</div>
+            </div>
+
+            <div style="background:var(--color-bg-surface)">
+              <div style="padding:10px 20px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Refresh &middot; content stays</div>
+              <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default);opacity:.6">
+                <sc-for list="{{ statsNarrow }}" as="stat" hint-placeholder-count="3">
+                  <div style="{{ stat.style }}">
+                    <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ stat.label }}</div>
+                    <div style="font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2">{{ stat.value }}</div>
+                  </div>
+                </sc-for>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;padding:8px 20px;border-bottom:1px solid var(--color-border-default)">
+                <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">7 domains &middot; refreshing&hellip;</span>
+                <span style="display:inline-flex;color:var(--color-bg-accent)"><i class="ph ph-circle-notch" style="font-size:13px" aria-hidden="true"></i></span>
+              </div>
+              <sc-for list="{{ domains }}" as="row" hint-placeholder-count="7">
+                <div style="display:flex;align-items:center;gap:12px;height:36px;padding:0 20px;border-bottom:1px solid var(--color-border-default)">
+                  <span style="font-family:var(--font-family-mono);font-size:12.5px;font-weight:500"><span aria-hidden="true" style="{{ row.dotStyle }}"></span>{{ row.domain }}</span>
+                  <span style="margin-left:auto;display:inline-flex;align-items:baseline;gap:6px">
+                    <span style="{{ row.statusStyle }}">{{ row.statusWord }}</span>
+                    <span style="font-size:11px;color:var(--color-fg-muted)">{{ row.statusNote }}</span>
+                  </span>
+                </div>
+              </sc-for>
+            </div>
+
+            <div style="background:var(--color-bg-surface);display:flex;flex-direction:column">
+              <div style="padding:10px 20px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Empty</div>
+              <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:56px 24px;text-align:center">
+                <p style="margin:0;max-width:44ch;font-size:13.5px;color:var(--color-fg-muted);text-wrap:pretty">No domains match your filters. Clear the filters, or add a monitored domain to start receiving reports.</p>
+                <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer" style-hover="background:var(--color-bg-hover)">Clear filters</button>
+              </div>
+            </div>
+
+            <div style="background:var(--color-bg-surface);display:flex;flex-direction:column">
+              <div style="padding:10px 20px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Error, inline in the region that failed</div>
+              <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:56px 24px">
+                <div role="alert" style="display:grid;grid-template-columns:auto 1fr;gap:4px 8px;width:100%;max-width:520px;padding:8px 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:var(--color-bg-raised);color:var(--color-status-fail)">
+                  <i class="ph ph-warning-circle" style="font-size:16px;grid-row:span 2;transform:translateY(2px)" aria-hidden="true"></i>
+                  <div style="font-size:12.5px;font-weight:500">The domain list could not be loaded.</div>
+                  <div style="font-size:12.5px;color:var(--color-fg-muted)">Nothing was changed. Try again, or check the diagnostics view if it keeps failing.</div>
+                  <div style="grid-column:2;margin-top:6px"><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer" style-hover="background:var(--color-bg-hover)">Try again</button></div>
+                </div>
+              </div>
+            </div>
+
+            <div style="background:var(--color-bg-surface);display:flex;flex-direction:column">
+              <div style="padding:10px 20px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Permission denied</div>
+              <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:56px 24px;text-align:center">
+                <p style="margin:0;max-width:52ch;font-size:13.5px;color:var(--color-fg-muted);text-wrap:pretty">Your role does not include hosted record editing for <span style="font-family:var(--font-family-mono);font-size:12.5px;color:var(--color-fg-soft)">northbeam.co.uk</span>. Reading reports and assessments is unaffected. Ask a tenant administrator for the editor role.</p>
+                <div style="display:flex;gap:8px">
+                  <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer" style-hover="background:var(--color-bg-hover)">Back to domain</button>
+                  <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer" style-hover="background:var(--color-bg-hover)">View access and roles</button>
+                </div>
+              </div>
+            </div>
+
+            <div style="background:var(--color-bg-surface);display:flex;flex-direction:column">
+              <div style="padding:10px 20px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Toasts &middot; bottom right, 4s, dismissible</div>
+              <div style="flex:1;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-end;gap:8px;padding:24px;min-height:220px">
+                <div role="status" style="display:flex;align-items:flex-start;gap:8px;width:340px;padding:10px 12px;border:1px solid var(--color-border-default);border-radius:var(--radius-overlay);background:var(--color-bg-raised);box-shadow:0 0 0 1px color-mix(in oklab, var(--color-fg-default) 10%, transparent), 0 4px 12px color-mix(in oklab, var(--color-bg-inverse) 12%, transparent)">
+                  <i class="ph ph-check-circle" style="font-size:16px;color:var(--color-status-ok);transform:translateY(1px)" aria-hidden="true"></i>
+                  <div style="flex:1;display:flex;flex-direction:column;gap:2px">
+                    <span style="font-size:12.5px;font-weight:500">MTA-STS policy published</span>
+                    <span style="font-size:12.5px;color:var(--color-fg-muted)">Version <span style="font-family:var(--font-family-mono);font-size:11px">20260831T0940</span> is serving in testing mode.</span>
+                  </div>
+                  <i class="ph ph-x" style="font-size:12px;color:var(--color-fg-muted);transform:translateY(3px)" aria-hidden="true"></i>
+                </div>
+                <div role="status" style="display:flex;align-items:flex-start;gap:8px;width:340px;padding:10px 12px;border:1px solid var(--color-border-default);border-radius:var(--radius-overlay);background:var(--color-bg-raised);box-shadow:0 0 0 1px color-mix(in oklab, var(--color-fg-default) 10%, transparent), 0 4px 12px color-mix(in oklab, var(--color-bg-inverse) 12%, transparent)">
+                  <i class="ph ph-x-circle" style="font-size:16px;color:var(--color-status-fail);transform:translateY(1px)" aria-hidden="true"></i>
+                  <div style="flex:1;display:flex;flex-direction:column;gap:4px">
+                    <span style="font-size:12.5px;font-weight:500">Scheduled export did not run</span>
+                    <span style="font-size:12.5px;color:var(--color-fg-muted)">The weekly aggregate export failed on its third attempt. Nothing was delivered.</span>
+                    <a href="#" style="font-size:12.5px;font-weight:500">Open scheduled exports</a>
+                  </div>
+                  <i class="ph ph-x" style="font-size:12px;color:var(--color-fg-muted);transform:translateY(3px)" aria-hidden="true"></i>
+                </div>
+                <p style="margin:8px 0 0;width:340px;font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">A failure toast is only for an action that failed away from the current view. An error the operator has to act on stays inline in the region that failed.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:3040,&quot;height&quot;:2600}}">
+const MONO = "var(--font-family-mono)";
+
+const SHAPES = { ok: "\u25A0", warn: "\u25C6", fail: "\u25CF" };
+const WORDS = { ok: "OK", warn: "WARN", fail: "FAIL" };
+const STATUS_COLOUR = {
+  ok: "var(--color-status-ok)",
+  warn: "var(--color-status-warn)",
+  fail: "var(--color-status-fail)",
+};
+
+function statusWord(status) {
+  return SHAPES[status] + " " + WORDS[status];
+}
+
+function statusStyle(status) {
+  return (
+    "font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:0.04em;white-space:nowrap;color:" +
+    STATUS_COLOUR[status]
+  );
+}
+
+const NAV = [
+  {
+    label: "Monitoring",
+    items: [
+      ["ph-squares-four", "Overview", null],
+      ["ph-tree-structure", "Domains", "7", true],
+      ["ph-file-text", "Reports", null],
+      ["ph-stethoscope", "Assessments", "4"],
+      ["ph-hard-drives", "Sources", "38"],
+      ["ph-lock-key", "TLS delivery", null],
+      ["ph-siren", "Spoof incidents", "2"],
+      ["ph-identification-card", "Registrations", null],
+      ["ph-tray-arrow-down", "Inbound analysis", null],
+    ],
+  },
+  {
+    label: "Policy",
+    items: [
+      ["ph-paper-plane-tilt", "Rollout \u0026 enforcement", null],
+      ["ph-seal-check", "Compliance evidence", null],
+    ],
+  },
+  {
+    label: "Automation",
+    items: [
+      ["ph-bell", "Alerts \u0026 notifications", null],
+      ["ph-calendar-dot", "Scheduled exports", null],
+      ["ph-download-simple", "Data export", null],
+      ["ph-arrows-left-right", "Relay", null],
+    ],
+  },
+  {
+    label: "Tools",
+    items: [
+      ["ph-shield-check", "Spam check", null],
+      ["ph-pulse", "Diagnostics", null],
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      ["ph-users-three", "Access and roles", null],
+      ["ph-list-magnifying-glass", "Audit log", null],
+      ["ph-database", "Storage and usage", null],
+      ["ph-clock-counter-clockwise", "Retention", null],
+      ["ph-git-pull-request", "Pending changes", "1"],
+    ],
+  },
+];
+
+const DOMAINS = [
+  ["northbeam.co.uk", "p=reject \u00B7 pct=100", "99.4%", "1,284,902", "12m ago", "ok", "", true],
+  ["mail.northbeam.co.uk", "p=reject \u00B7 sp=reject", "99.1%", "402,118", "12m ago", "ok", "", true],
+  ["northbeamgroup.com", "p=quarantine \u00B7 pct=50", "94.2%", "88,340", "14m ago", "warn", "2 sources unaligned", true],
+  ["go.northbeam.co.uk", "p=none", "71.8%", "56,207", "14m ago", "warn", "policy still none", true],
+  ["nb-invoices.co.uk", "no DMARC record", "Unavailable", "9,412", "14m ago", "fail", "DMARC record missing", true],
+  ["northbeam.de", "p=reject \u00B7 pct=100", "Unavailable", "0", "3d 04h ago", "warn", "check could not run", false],
+  ["careers.northbeam.co.uk", "p=none", "Unavailable", "0", "Not checked", "warn", "no DNS snapshot yet", false],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    const segStyleBase =
+      "border:1px solid transparent;border-radius:var(--radius-control);padding:0 8px;height:22px;font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;";
+
+    return {
+      themes: [
+        {
+          theme: "",
+          label: "Light",
+          lightSeg:
+            "display:grid;place-items:center;width:28px;height:26px;background:var(--color-bg-selected);color:var(--color-fg-default)",
+          darkSeg:
+            "display:grid;place-items:center;width:28px;height:26px;background:transparent;color:var(--color-fg-muted);border-left:1px solid var(--color-border-default)",
+        },
+        {
+          theme: "dark",
+          label: "Dark",
+          lightSeg:
+            "display:grid;place-items:center;width:28px;height:26px;background:transparent;color:var(--color-fg-muted)",
+          darkSeg:
+            "display:grid;place-items:center;width:28px;height:26px;background:var(--color-bg-selected);color:var(--color-fg-default);border-left:1px solid var(--color-border-default)",
+        },
+      ],
+
+      nav: NAV.map((group) => ({
+        label: group.label,
+        items: group.items.map(([icon, label, count, active]) => ({
+          icon,
+          label,
+          count: count ?? "",
+          current: active ? "page" : undefined,
+          style:
+            "display:flex;align-items:center;gap:8px;padding:6px 16px;font-size:12.5px;text-decoration:none;" +
+            (active
+              ? "border-left:2px solid var(--color-bg-accent);background:var(--color-bg-selected);color:var(--color-fg-default);font-weight:500;"
+              : "border-left:2px solid transparent;color:var(--color-fg-soft);"),
+          drawerStyle:
+            "display:flex;align-items:center;gap:10px;padding:8px 16px;font-size:13.5px;text-decoration:none;" +
+            (active
+              ? "border-left:2px solid var(--color-bg-accent);background:var(--color-bg-selected);color:var(--color-fg-default);font-weight:500;"
+              : "border-left:2px solid transparent;color:var(--color-fg-soft);"),
+        })),
+      })),
+
+      rail: NAV.flatMap((group) => group.items).map(([icon, label, , active]) => ({
+        icon,
+        label,
+        style:
+          "display:grid;place-items:center;width:32px;height:30px;border-radius:var(--radius-control);" +
+          (active
+            ? "background:var(--color-bg-selected);color:var(--color-bg-accent);box-shadow:inset 2px 0 0 var(--color-bg-accent);"
+            : "color:var(--color-fg-muted);"),
+      })),
+
+      stats: [
+        ["Monitored domains", "7", "5 sending \u00B7 2 parked"],
+        ["Aligned pass, 30d", "97.8%", "1,841,059 of 1,882,479"],
+        ["Needs attention", "3", "1 fail \u00B7 2 warn"],
+        ["Sending sources, 30d", "38", "4 new this week"],
+      ].map(([label, value, note], i) => ({
+        label,
+        value,
+        note,
+        style:
+          "flex:1;padding:12px 24px;text-decoration:none;color:inherit;display:block;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+      })),
+
+      statsNarrow: [
+        ["Monitored domains", "7", "5 sending"],
+        ["Aligned pass, 30d", "97.8%", "count weighted"],
+        ["Needs attention", "3", "1 fail \u00B7 2 warn"],
+      ].map(([label, value, note], i) => ({
+        label,
+        value,
+        note,
+        style:
+          "flex:1;padding:12px 16px;text-decoration:none;color:inherit;display:block;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+      })),
+
+      statsPhone: [
+        ["Aligned pass, 30d", "97.8%"],
+        ["Needs attention", "3"],
+      ].map(([label, value], i) => ({
+        label,
+        value,
+        style:
+          "flex:1;padding:10px 12px;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+      })),
+
+      segments: [
+        ["All", true],
+        ["Sending", false],
+        ["Parked", false],
+        ["Issues", false],
+      ].map(([label, active]) => ({
+        label,
+        style:
+          segStyleBase +
+          (active
+            ? "background:var(--color-bg-canvas);color:var(--color-fg-default);box-shadow:0 1px 2px color-mix(in oklab, var(--color-fg-default) 8%, transparent);"
+            : "background:transparent;color:var(--color-fg-muted);"),
+      })),
+
+      domains: DOMAINS.map(([domain, policy, aligned, messages, checked, status, note, live]) => ({
+        domain,
+        policy,
+        aligned,
+        messages,
+        checked,
+        statusWord: statusWord(status),
+        statusStyle: statusStyle(status),
+        statusNote: note,
+        dotStyle:
+          "display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:var(--radius-full);vertical-align:middle;background:" +
+          (live ? "var(--color-status-ok)" : "var(--color-border-strong)"),
+      })),
+
+      skeletonStats: [0, 1, 2, 3].map((i) => ({
+        style:
+          "flex:1;padding:12px 20px;display:flex;flex-direction:column;gap:8px;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+      })),
+
+      skeletonRows: [180, 150, 200, 130, 170, 145].map((w) => ({
+        a:
+          "width:" +
+          w +
+          "px;height:8px;border-radius:var(--radius-control);background:var(--color-bg-hover);animation:shimmer 1.5s ease-in-out infinite",
+        b: "width:90px;height:8px;border-radius:var(--radius-control);background:var(--color-bg-hover);animation:shimmer 1.5s ease-in-out infinite",
+      })),
+    };
+  }
+}
+
+</script>
+</body>
+</html>
