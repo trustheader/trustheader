@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.3](https://github.com/m7kni/dmarc-reporties/compare/v0.13.2...v0.13.3) (2026-08-31)
+
+
+### Bug Fixes
+
+* accept prior isolation proof state ([a8b085d](https://github.com/m7kni/dmarc-reporties/commit/a8b085d51d204fdd12fb3d70238ad06280fa5aad))
+
+
+### Documentation
+
+* record failed isolation release preflight ([6a5af8f](https://github.com/m7kni/dmarc-reporties/commit/6a5af8feeebabecca8cd81b0345467827dcfb20c))
+
 ## [0.13.2](https://github.com/m7kni/dmarc-reporties/compare/v0.13.1...v0.13.2) (2026-08-31)
 
 
