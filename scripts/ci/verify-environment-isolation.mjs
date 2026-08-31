@@ -10,6 +10,7 @@ const commands = new Set([
   "present",
   "absent",
   "remove",
+  "teardown",
   "not-found",
   "not-found-or-present",
 ]);
@@ -17,10 +18,24 @@ const commands = new Set([
 export async function verifyEnvironmentIsolation(options = {}) {
   const environment = options.environment ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const [command, marker] = options.arguments ?? process.argv.slice(2);
-  if (!commands.has(command) || typeof marker !== "string" || !markerPattern.test(marker)) {
+  const args = options.arguments ?? process.argv.slice(2);
+  const [command, marker, oppositeMarker] = args;
+  const teardownArgumentsValid =
+    command === "teardown" &&
+    args.length === 3 &&
+    typeof marker === "string" &&
+    markerPattern.test(marker) &&
+    typeof oppositeMarker === "string" &&
+    markerPattern.test(oppositeMarker) &&
+    marker.endsWith("-staging") !== oppositeMarker.endsWith("-staging");
+  const singleMarkerArgumentsValid =
+    command !== "teardown" &&
+    args.length === 2 &&
+    typeof marker === "string" &&
+    markerPattern.test(marker);
+  if (!commands.has(command) || (!teardownArgumentsValid && !singleMarkerArgumentsValid)) {
     throw new Error(
-      "usage: verify-environment-isolation.mjs <create|present|absent|remove|not-found|not-found-or-present> <40-hex-sha>-<staging|production>",
+      "usage: verify-environment-isolation.mjs <create|present|absent|remove|not-found|not-found-or-present> <marker> | teardown <local-marker> <opposite-marker>",
     );
   }
   const origin = safeOrigin(required(environment, "E2E_BASE_URL"));
@@ -28,6 +43,31 @@ export async function verifyEnvironmentIsolation(options = {}) {
     "CF-Access-Client-Id": required(environment, "CF_ACCESS_CLIENT_ID"),
     "CF-Access-Client-Secret": required(environment, "CF_ACCESS_CLIENT_SECRET"),
   };
+
+  if (command === "teardown") {
+    const response = await request(fetchImpl, origin, marker, "GET", headers);
+    if (response.status !== 200) {
+      throw new Error(`environment isolation endpoint returned ${response.status}, expected 200`);
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!contentType.includes("application/json")) {
+      throw new Error("environment isolation endpoint did not return JSON");
+    }
+    const body = await response.json();
+    const present = body?.data?.state?.database;
+    if (typeof present !== "boolean" || body?.data?.state?.storage !== present) {
+      throw new Error("environment isolation response did not match the required state");
+    }
+    assertState(body, marker, present);
+    assertState(
+      await requestJson(fetchImpl, origin, oppositeMarker, "GET", headers),
+      oppositeMarker,
+      false,
+    );
+    assertState(await requestJson(fetchImpl, origin, marker, "DELETE", headers), marker, false);
+    assertState(await requestJson(fetchImpl, origin, marker, "GET", headers), marker, false);
+    return { status: "removed" };
+  }
 
   if (command === "not-found") {
     const response = await request(fetchImpl, origin, marker, "GET", headers);

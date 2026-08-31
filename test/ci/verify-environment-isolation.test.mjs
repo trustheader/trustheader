@@ -36,6 +36,56 @@ describe("environment isolation workflow verifier", () => {
     expect(fetchImpl.mock.calls.map((call) => call[1].method)).toEqual(["DELETE", "GET"]);
   });
 
+  it("tears down only after confirming both environment markers", async () => {
+    const production = `${"b".repeat(40)}-production`;
+    const firstRun = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(staging, true))
+      .mockResolvedValueOnce(jsonResponse(production, false))
+      .mockResolvedValueOnce(jsonResponse(staging, false))
+      .mockResolvedValueOnce(jsonResponse(staging, false));
+
+    await expect(
+      verifyEnvironmentIsolation({
+        arguments: ["teardown", staging, production],
+        environment,
+        fetchImpl: firstRun,
+      }),
+    ).resolves.toEqual({ status: "removed" });
+    expect(firstRun.mock.calls.map((call) => call[1].method)).toEqual([
+      "GET",
+      "GET",
+      "DELETE",
+      "GET",
+    ]);
+
+    const retired = vi.fn(() => Promise.resolve(new Response("Not found", { status: 404 })));
+    await expect(
+      verifyEnvironmentIsolation({
+        arguments: ["teardown", staging, production],
+        environment,
+        fetchImpl: retired,
+      }),
+    ).rejects.toThrow("returned 404, expected 200");
+    expect(retired).toHaveBeenCalledOnce();
+
+    const fallback = vi.fn(() =>
+      Promise.resolve(
+        new Response("<!doctype html><title>Dashboard</title>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      ),
+    );
+    await expect(
+      verifyEnvironmentIsolation({
+        arguments: ["teardown", staging, production],
+        environment,
+        fetchImpl: fallback,
+      }),
+    ).rejects.toThrow("did not return JSON");
+  });
+
   it("proves a pre-deployment 404 without accepting authentication failures", async () => {
     const found = vi.fn(() => Promise.resolve(new Response("Not found", { status: 404 })));
     await expect(
@@ -133,6 +183,9 @@ describe("environment isolation workflow verifier", () => {
   it("fails closed on malformed markers, unsafe origins and incomplete state", async () => {
     await expect(
       verifyEnvironmentIsolation({ arguments: ["present", "not-a-marker"], environment }),
+    ).rejects.toThrow("usage:");
+    await expect(
+      verifyEnvironmentIsolation({ arguments: ["present", staging, staging], environment }),
     ).rejects.toThrow("usage:");
     await expect(
       verifyEnvironmentIsolation({

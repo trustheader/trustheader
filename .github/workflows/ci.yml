@@ -110,9 +110,13 @@ jobs:
           STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
           OPPOSITE_ISOLATION_PROOF_MARKER: 06a48aaca4f2b2badca83479fc4f32c5bb296ddd-production
         run: |
-          node scripts/ci/verify-environment-isolation.mjs absent "$OPPOSITE_ISOLATION_PROOF_MARKER"
-          node scripts/ci/verify-environment-isolation.mjs present "$STAGING_ISOLATION_PROOF_MARKER"
-          node scripts/ci/verify-environment-isolation.mjs remove "$STAGING_ISOLATION_PROOF_MARKER"
+          isolation_state="$(node scripts/ci/verify-environment-isolation.mjs not-found-or-present "$STAGING_ISOLATION_PROOF_MARKER")"
+          if [[ "$isolation_state" == '{"status":"not-found"}' ]]; then
+            echo "The staging proof route was already retired by a completed teardown deployment."
+          else
+            node scripts/ci/verify-environment-isolation.mjs teardown \
+              "$STAGING_ISOLATION_PROOF_MARKER" "$OPPOSITE_ISOLATION_PROOF_MARKER"
+          fi
       - name: Apply database migrations
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

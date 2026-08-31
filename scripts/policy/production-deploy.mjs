@@ -452,12 +452,6 @@ export function validateProductionWorkflowSource(source) {
   );
   requireSource(
     job,
-    /verify-environment-isolation\.mjs\s+absent\b[\s\S]*?verify-environment-isolation\.mjs\s+present\b[\s\S]*?verify-environment-isolation\.mjs\s+remove\b/u,
-    "bidirectional production marker teardown",
-    failures,
-  );
-  requireSource(
-    job,
     /verify-environment-isolation\.mjs\s+not-found\b/u,
     "retired production isolation-route absence proof",
     failures,
@@ -482,6 +476,14 @@ export function validateProductionWorkflowSource(source) {
     (step) =>
       step.name === "Publish final-production-deployment-status only after every gate passes",
   );
+  if (isolationRemoval >= 0) {
+    requireSource(
+      productionSteps[isolationRemoval].activeSource,
+      /verify-environment-isolation\.mjs\s+teardown\b/u,
+      "bidirectional production marker teardown in the named isolation-removal step",
+      failures,
+    );
+  }
   if (
     isolationRemoval < 0 ||
     restoreBoundary < 0 ||

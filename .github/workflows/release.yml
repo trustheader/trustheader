@@ -297,9 +297,13 @@ jobs:
           STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
           PRODUCTION_ISOLATION_PROOF_MARKER: 06a48aaca4f2b2badca83479fc4f32c5bb296ddd-production
         run: |
-          node scripts/ci/verify-environment-isolation.mjs absent "$STAGING_ISOLATION_PROOF_MARKER"
-          node scripts/ci/verify-environment-isolation.mjs present "$PRODUCTION_ISOLATION_PROOF_MARKER"
-          node scripts/ci/verify-environment-isolation.mjs remove "$PRODUCTION_ISOLATION_PROOF_MARKER"
+          isolation_state="$(node scripts/ci/verify-environment-isolation.mjs not-found-or-present "$PRODUCTION_ISOLATION_PROOF_MARKER")"
+          if [[ "$isolation_state" == '{"status":"not-found"}' ]]; then
+            echo "The production proof route was already retired by a completed teardown deployment."
+          else
+            node scripts/ci/verify-environment-isolation.mjs teardown \
+              "$PRODUCTION_ISOLATION_PROOF_MARKER" "$STAGING_ISOLATION_PROOF_MARKER"
+          fi
       - name: Preflight all six released-SHA Worker bundles before Cloudflare access
         run: |
           for worker_env in ingest processor report_auth_dns app mcp public; do

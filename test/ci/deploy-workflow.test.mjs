@@ -26,9 +26,7 @@ describe("production deployment workflow", () => {
 
   it("removes both singleton markers before migration and proves the retired route is 404", () => {
     const productionIsolationMarker = "06a48aaca4f2b2badca83479fc4f32c5bb296ddd-production";
-    const stagingRemoval = workflow.indexOf(
-      'verify-environment-isolation.mjs remove "$STAGING_ISOLATION_PROOF_MARKER"',
-    );
+    const stagingRemoval = workflow.indexOf("verify-environment-isolation.mjs teardown");
     const stagingMigration = workflow.indexOf("- name: Apply database migrations");
     const stagingReadiness = workflow.indexOf(
       "- name: Wait for the deployed origin to serve this build",
@@ -36,9 +34,7 @@ describe("production deployment workflow", () => {
     const stagingRouteProof = workflow.indexOf(
       'verify-environment-isolation.mjs not-found "$STAGING_ISOLATION_PROOF_MARKER"',
     );
-    const productionRemoval = releaseWorkflow.indexOf(
-      'verify-environment-isolation.mjs remove "$PRODUCTION_ISOLATION_PROOF_MARKER"',
-    );
+    const productionRemoval = releaseWorkflow.indexOf("verify-environment-isolation.mjs teardown");
     const productionMigration = releaseWorkflow.indexOf(
       "- name: Record and prove a restorable pre-migration database boundary",
     );
@@ -53,12 +49,18 @@ describe("production deployment workflow", () => {
     expect(workflow).toContain(`OPPOSITE_ISOLATION_PROOF_MARKER: ${productionIsolationMarker}`);
     expect(stagingRemoval).toBeGreaterThan(0);
     expect(stagingRemoval).toBeLessThan(stagingMigration);
+    expect(workflow.slice(stagingRemoval, stagingMigration)).toContain(
+      '"$STAGING_ISOLATION_PROOF_MARKER" "$OPPOSITE_ISOLATION_PROOF_MARKER"',
+    );
     expect(stagingRouteProof).toBeGreaterThan(stagingReadiness);
     expect(releaseWorkflow).toContain(
       `PRODUCTION_ISOLATION_PROOF_MARKER: ${productionIsolationMarker}`,
     );
     expect(productionRemoval).toBeGreaterThan(0);
     expect(productionRemoval).toBeLessThan(productionMigration);
+    expect(releaseWorkflow.slice(productionRemoval, productionMigration)).toContain(
+      '"$PRODUCTION_ISOLATION_PROOF_MARKER" "$STAGING_ISOLATION_PROOF_MARKER"',
+    );
     expect(productionRouteProof).toBeGreaterThan(productionReadiness);
     expect(workflow).toContain(
       'verify-environment-isolation.mjs not-found "$STAGING_ISOLATION_PROOF_MARKER"',
