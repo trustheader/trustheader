@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.14.0](https://github.com/m7kni/dmarc-reporties/compare/v0.13.3...v0.14.0) (2026-08-31)
+
+
+### Features
+
+* remove temporary isolation proof surface ([739dd33](https://github.com/m7kni/dmarc-reporties/commit/739dd333d6475ac64a0bcd551ff72f65105de289))
+
+
+### Miscellaneous
+
+* baseline isolation teardown identifiers ([244d7af](https://github.com/m7kni/dmarc-reporties/commit/244d7af3063bc3c5c26959982d423a44f977bdc4))
+
 ## [0.13.3](https://github.com/m7kni/dmarc-reporties/compare/v0.13.2...v0.13.3) (2026-08-31)
 
 
