@@ -113,10 +113,10 @@ async function verifyExactReleaseState(api, tagName, expectedSha) {
   return { exists: true, matchesExpected: tagSha === expectedSha };
 }
 
-async function isReleaseCommit(api, sha, version) {
+async function releasePullRequest(api, sha, version) {
   const commit = await responseJson(await api.request(`/commits/${sha}`), `${sha} commit readback`);
   if (commit.sha !== sha || !Array.isArray(commit.parents) || commit.parents.length !== 2) {
-    return false;
+    return undefined;
   }
   const changedFiles = new Set(
     Array.isArray(commit.files) ? commit.files.map((file) => file?.filename) : [],
@@ -126,7 +126,7 @@ async function isReleaseCommit(api, sha, version) {
       changedFiles.has(file),
     )
   ) {
-    return false;
+    return undefined;
   }
 
   const pullRequests = await responseArray(
@@ -134,7 +134,7 @@ async function isReleaseCommit(api, sha, version) {
     `${sha} associated pull requests`,
   );
   const title = `chore(main): release ${version}`;
-  return pullRequests.some(
+  const pullRequest = pullRequests.find(
     (pullRequest) =>
       pullRequest !== null &&
       typeof pullRequest === "object" &&
@@ -145,6 +145,63 @@ async function isReleaseCommit(api, sha, version) {
       typeof pullRequest.merged_at === "string" &&
       pullRequest.title === title,
   );
+  if (pullRequest === undefined) return undefined;
+  if (!Number.isSafeInteger(pullRequest.number) || pullRequest.number <= 0) {
+    throw new Error(`${sha} release pull request has a malformed number`);
+  }
+  if (!Array.isArray(pullRequest.labels)) {
+    throw new Error(`${sha} release pull request has malformed labels`);
+  }
+  return pullRequest;
+}
+
+function pullRequestLabelNames(pullRequest) {
+  const labelNames = new Set();
+  for (const label of pullRequest.labels) {
+    if (label === null || typeof label !== "object" || typeof label.name !== "string") {
+      throw new Error(`release pull request ${pullRequest.number} has malformed labels`);
+    }
+    labelNames.add(label.name);
+  }
+  return labelNames;
+}
+
+async function reconcileReleasePullRequestLifecycle(api, pullRequest) {
+  const labelNames = pullRequestLabelNames(pullRequest);
+  if (!labelNames.has("autorelease: tagged")) {
+    await responseArray(
+      await api.request(`/issues/${pullRequest.number}/labels`, {
+        body: JSON.stringify({ labels: ["autorelease: tagged"] }),
+        method: "POST",
+      }),
+      `release pull request ${pullRequest.number} tagged-label addition`,
+    );
+  }
+  if (labelNames.has("autorelease: pending")) {
+    const removal = await api.request(
+      `/issues/${pullRequest.number}/labels/${encodeURIComponent("autorelease: pending")}`,
+      { method: "DELETE" },
+    );
+    if (removal.status === 404) {
+      const readback = await responseJson(
+        await api.request(`/pulls/${pullRequest.number}`),
+        `release pull request ${pullRequest.number} label readback`,
+      );
+      if (
+        readback.number !== pullRequest.number ||
+        pullRequestLabelNames(readback).has("autorelease: pending")
+      ) {
+        throw new Error(
+          `release pull request ${pullRequest.number} pending label remains after deletion`,
+        );
+      }
+    } else {
+      await responseArray(
+        removal,
+        `release pull request ${pullRequest.number} pending-label removal`,
+      );
+    }
+  }
 }
 
 export async function createOrVerifyImmutableRelease({
@@ -193,11 +250,11 @@ export async function createOrVerifyImmutableRelease({
       tagName,
     };
   }
-  const releaseCommit = await isReleaseCommit(api, sha, version);
-  if (initial.exists && !releaseCommit) {
+  const pullRequest = await releasePullRequest(api, sha, version);
+  if (initial.exists && pullRequest === undefined) {
     throw new Error(`${tagName} matches the tested SHA but is not a proved release pull request`);
   }
-  if (!initial.exists && !releaseCommit) {
+  if (!initial.exists && pullRequest === undefined) {
     return {
       releaseAuthorized: false,
       releaseCreated: false,
@@ -231,6 +288,7 @@ export async function createOrVerifyImmutableRelease({
       throw new Error(`${tagName} did not resolve to the exact tested SHA after creation`);
     }
   }
+  await reconcileReleasePullRequestLifecycle(api, pullRequest);
 
   return { releaseAuthorized: true, releaseCreated, sha, tagName };
 }

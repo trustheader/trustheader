@@ -29,6 +29,8 @@ function response(status, body = {}) {
 function releaseState({
   changedFiles = [".release-please-manifest.json", "package.json", "CHANGELOG.md"],
   existing = false,
+  pendingDeleteStatus = 200,
+  pullRequestLabels = ["autorelease: tagged"],
   pullRequests,
   tagSha = sha,
   targetSha = sha,
@@ -52,8 +54,10 @@ function releaseState({
           {
             base: { ref: "main" },
             head: { ref: "release-please--branches--main--components--dmarc-reporties" },
+            labels: pullRequestLabels.map((name) => ({ name })),
             merge_commit_sha: sha,
             merged_at: "2026-08-31T00:00:00Z",
+            number: 26,
             title: "chore(main): release 1.2.3",
           },
         ],
@@ -72,6 +76,20 @@ function releaseState({
     if (path.endsWith(`/repos/${repository}/releases`) && options.method === "POST") {
       created = true;
       return response(201, { id: 123, tag_name: "v1.2.3", target_commitish: sha });
+    }
+    if (path.endsWith("/issues/26/labels") && options.method === "POST") {
+      return response(200, [{ name: "autorelease: pending" }, { name: "autorelease: tagged" }]);
+    }
+    if (
+      path.endsWith("/issues/26/labels/autorelease%3A%20pending") &&
+      options.method === "DELETE"
+    ) {
+      return pendingDeleteStatus === 404
+        ? response(404, { message: "Label does not exist" })
+        : response(200, [{ name: "autorelease: tagged" }]);
+    }
+    if (path.endsWith("/pulls/26")) {
+      return response(200, { labels: [{ name: "autorelease: tagged" }], number: 26 });
     }
     throw new Error(`unexpected API call: ${options.method ?? "GET"} ${path}`);
   });
@@ -128,6 +146,50 @@ describe("immutable GitHub release creation", () => {
       tagName: "v1.2.3",
     });
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("marks the immutable release pull request tagged before authorizing production", async () => {
+    const state = releaseState({ pullRequestLabels: ["autorelease: pending"] });
+
+    await expect(
+      createOrVerifyImmutableRelease(options({ fetcher: state.fetcher })),
+    ).resolves.toMatchObject({ releaseAuthorized: true, releaseCreated: true });
+    expect(state.calls.filter((call) => call.path.includes("/issues/26/labels"))).toEqual([
+      {
+        body: JSON.stringify({ labels: ["autorelease: tagged"] }),
+        method: "POST",
+        path: `/repos/${repository}/issues/26/labels`,
+      },
+      {
+        body: undefined,
+        method: "DELETE",
+        path: `/repos/${repository}/issues/26/labels/autorelease%3A%20pending`,
+      },
+    ]);
+  });
+
+  it("accepts a raced pending-label deletion only after exact PR label readback", async () => {
+    const state = releaseState({
+      existing: true,
+      pendingDeleteStatus: 404,
+      pullRequestLabels: ["autorelease: pending"],
+    });
+
+    await expect(
+      createOrVerifyImmutableRelease(options({ fetcher: state.fetcher })),
+    ).resolves.toMatchObject({ releaseAuthorized: true, releaseCreated: false });
+    expect(state.calls.slice(-2)).toEqual([
+      {
+        body: undefined,
+        method: "DELETE",
+        path: `/repos/${repository}/issues/26/labels/autorelease%3A%20pending`,
+      },
+      {
+        body: undefined,
+        method: "GET",
+        path: `/repos/${repository}/pulls/26`,
+      },
+    ]);
   });
 
   it("rejects an existing matching release that lacks release-PR identity", async () => {
