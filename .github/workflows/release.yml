@@ -290,12 +290,16 @@ jobs:
             exit 1
           fi
           test ! -s "$RUNNER_TEMP/opposite-environment.json"
-      - name: Prove the default-branch isolation surface has not reached production
+      - name: Remove the production isolation marker after proving the staging marker absent
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          ISOLATION_PROOF_MARKER: ${{ needs.immutable-release.outputs.sha }}-production
-        run: node scripts/ci/verify-environment-isolation.mjs not-found-or-present "$ISOLATION_PROOF_MARKER"
+          STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
+          PRODUCTION_ISOLATION_PROOF_MARKER: 06a48aaca4f2b2badca83479fc4f32c5bb296ddd-production
+        run: |
+          node scripts/ci/verify-environment-isolation.mjs absent "$STAGING_ISOLATION_PROOF_MARKER"
+          node scripts/ci/verify-environment-isolation.mjs present "$PRODUCTION_ISOLATION_PROOF_MARKER"
+          node scripts/ci/verify-environment-isolation.mjs remove "$PRODUCTION_ISOLATION_PROOF_MARKER"
       - name: Preflight all six released-SHA Worker bundles before Cloudflare access
         run: |
           for worker_env in ingest processor report_auth_dns app mcp public; do
@@ -477,15 +481,12 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/ci/await-deployed-assets.mjs
-      - name: Prove production isolation from the staging marker
+      - name: Prove the retired production isolation route is absent
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
-          STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
-        run: |
-          node scripts/ci/verify-environment-isolation.mjs create "$RELEASE_SHA-production"
-          node scripts/ci/verify-environment-isolation.mjs absent "$STAGING_ISOLATION_PROOF_MARKER"
+          PRODUCTION_ISOLATION_PROOF_MARKER: 06a48aaca4f2b2badca83479fc4f32c5bb296ddd-production
+        run: node scripts/ci/verify-environment-isolation.mjs not-found "$PRODUCTION_ISOLATION_PROOF_MARKER"
       - name: Publish final-production-deployment-status only after every gate passes
         env:
           GH_TOKEN: ${{ github.token }}

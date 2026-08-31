@@ -53,7 +53,13 @@ jobs:
     steps:
       - run: node scripts/ci/verify-production-authority.mjs
       - run: node scripts/ci/prepare-production-config.mjs
-      - run: node scripts/ci/verify-environment-isolation.mjs not-found-or-present "$RELEASE_SHA-production"
+      - name: Remove the production isolation marker after proving the staging marker absent
+        run: |
+          node scripts/ci/verify-environment-isolation.mjs absent "$STAGING_ISOLATION_PROOF_MARKER"
+          node scripts/ci/verify-environment-isolation.mjs present "$PRODUCTION_ISOLATION_PROOF_MARKER"
+          node scripts/ci/verify-environment-isolation.mjs remove "$PRODUCTION_ISOLATION_PROOF_MARKER"
+      - name: Record and prove a restorable pre-migration database boundary
+        run: restorable-boundary
       - run: |
           cleanup() { rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"; }
           trap cleanup EXIT
@@ -63,10 +69,10 @@ jobs:
       - run: npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
       - run: npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app
       - run: node scripts/ci/verify-deployed-triggers.mjs
-      - name: Prove production isolation from the staging marker
-        run: |
-          node scripts/ci/verify-environment-isolation.mjs create "$RELEASE_SHA-production"
-          node scripts/ci/verify-environment-isolation.mjs absent "$RELEASE_SHA-staging"
+      - name: Wait for the deployed origin to serve this released build
+        run: await-deployed-assets
+      - name: Prove the retired production isolation route is absent
+        run: node scripts/ci/verify-environment-isolation.mjs not-found "$PRODUCTION_ISOLATION_PROOF_MARKER"
       - name: Publish final-production-deployment-status only after every gate passes
         run: final-production-deployment-status
 `;

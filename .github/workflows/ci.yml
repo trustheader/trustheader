@@ -102,6 +102,17 @@ jobs:
           for worker_env in ingest processor report_auth_dns app mcp public; do
             npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
           done
+      - name: Remove the staging isolation marker after proving the production marker absent
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
+          OPPOSITE_ISOLATION_PROOF_MARKER: 06a48aaca4f2b2badca83479fc4f32c5bb296ddd-production
+        run: |
+          node scripts/ci/verify-environment-isolation.mjs absent "$OPPOSITE_ISOLATION_PROOF_MARKER"
+          node scripts/ci/verify-environment-isolation.mjs present "$STAGING_ISOLATION_PROOF_MARKER"
+          node scripts/ci/verify-environment-isolation.mjs remove "$STAGING_ISOLATION_PROOF_MARKER"
       - name: Apply database migrations
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -185,13 +196,13 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/ci/await-deployed-assets.mjs
-      - name: Establish the staging environment isolation marker
+      - name: Prove the retired staging isolation route is absent
         env:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
-        run: node scripts/ci/verify-environment-isolation.mjs create "$ISOLATION_PROOF_MARKER"
+          STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
+        run: node scripts/ci/verify-environment-isolation.mjs not-found "$STAGING_ISOLATION_PROOF_MARKER"
       - name: Exercise deployed application as an authenticated person
         env:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}

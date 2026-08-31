@@ -452,28 +452,48 @@ export function validateProductionWorkflowSource(source) {
   );
   requireSource(
     job,
-    /verify-environment-isolation\.mjs\s+not-found-or-present\b/u,
-    "pre-deploy production isolation-surface absence proof",
+    /verify-environment-isolation\.mjs\s+absent\b[\s\S]*?verify-environment-isolation\.mjs\s+present\b[\s\S]*?verify-environment-isolation\.mjs\s+remove\b/u,
+    "bidirectional production marker teardown",
     failures,
   );
   requireSource(
     job,
-    /verify-environment-isolation\.mjs\s+create\b[\s\S]*?verify-environment-isolation\.mjs\s+absent\b/u,
-    "bidirectional production isolation proof",
+    /verify-environment-isolation\.mjs\s+not-found\b/u,
+    "retired production isolation-route absence proof",
     failures,
   );
   requireSource(job, /final-production-deployment-status/u, "final deployment status", failures);
   const productionSteps = workflowJobSteps(job);
-  const isolationProof = productionSteps.findIndex(
-    (step) => step.name === "Prove production isolation from the staging marker",
+  const isolationRemoval = productionSteps.findIndex(
+    (step) =>
+      step.name ===
+      "Remove the production isolation marker after proving the staging marker absent",
+  );
+  const restoreBoundary = productionSteps.findIndex(
+    (step) => step.name === "Record and prove a restorable pre-migration database boundary",
+  );
+  const retiredRouteProof = productionSteps.findIndex(
+    (step) => step.name === "Prove the retired production isolation route is absent",
+  );
+  const deployedOriginWait = productionSteps.findIndex(
+    (step) => step.name === "Wait for the deployed origin to serve this released build",
   );
   const finalStatus = productionSteps.findIndex(
     (step) =>
       step.name === "Publish final-production-deployment-status only after every gate passes",
   );
-  if (isolationProof < 0 || finalStatus < 0 || isolationProof >= finalStatus) {
+  if (
+    isolationRemoval < 0 ||
+    restoreBoundary < 0 ||
+    isolationRemoval >= restoreBoundary ||
+    retiredRouteProof < 0 ||
+    deployedOriginWait < 0 ||
+    retiredRouteProof <= deployedOriginWait ||
+    finalStatus < 0 ||
+    retiredRouteProof >= finalStatus
+  ) {
     failures.push(
-      "Production deploy policy (release workflow): bidirectional isolation proof must precede final deployment status.",
+      "Production deploy policy (release workflow): marker removal must precede the restorable migration boundary, and retired-route proof must follow deployed-origin readiness and precede final deployment status.",
     );
   }
   if (hostedMutationLines(job).length === 0) {

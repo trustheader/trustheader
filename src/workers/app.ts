@@ -24,7 +24,6 @@ import {
 } from "../api/alert-store";
 import type { DelegationExitRecordInput } from "../api/domains";
 import { apiError } from "../api/http";
-import { handle as handleEnvironmentIsolationProof } from "../api/modules/environment-isolation-proof";
 import { createD1InboundSignalsRepository } from "../api/modules/inbound-signals";
 import { isDemoModeEnabled } from "../api/modules/instance";
 import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
@@ -306,7 +305,6 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   PENDING_CHANGES_WORKFLOW?: Workflow;
   PUBLIC_HOSTED_ASSET_ORIGIN?: string;
   RELAY_ENABLED?: string;
-  ENVIRONMENT_ISOLATION_OPPOSITE_ACCESS_POLICY_AUD_STORE?: SecretStoreBinding;
 }
 
 export interface AppScheduledDependencies {
@@ -402,23 +400,6 @@ export async function handleAppRequest(
 ): Promise<Response> {
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
-
-  const environmentIsolationProof = await handleEnvironmentIsolationProof(request, {
-    accessEnvironment: env,
-    accessVerification: verification,
-    tenantId: resolveDefaultTenantId(env.DEFAULT_TENANT_ID),
-    ...(env.DB === undefined ? {} : { database: env.DB }),
-    ...(env.HOSTED_ASSETS === undefined ? {} : { storage: env.HOSTED_ASSETS }),
-    ...(env.ACCESS_POLICY_AUD_STORE === undefined
-      ? {}
-      : { sameEnvironmentSecret: env.ACCESS_POLICY_AUD_STORE }),
-    ...(env.ENVIRONMENT_ISOLATION_OPPOSITE_ACCESS_POLICY_AUD_STORE === undefined
-      ? {}
-      : {
-          oppositeEnvironmentSecret: env.ENVIRONMENT_ISOLATION_OPPOSITE_ACCESS_POLICY_AUD_STORE,
-        }),
-  });
-  if (environmentIsolationProof !== null) return environmentIsolationProof;
 
   if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
     let identity;
@@ -694,6 +675,17 @@ export async function handleAppRequest(
     });
     return new Response("Access denied", {
       status,
+      headers: { "x-correlation-id": context.correlationId },
+    });
+  }
+
+  if (url.pathname === "/__proof/environment-isolation") {
+    logger.info("request-rejected", context, {
+      outcome: "rejected",
+      httpStatus: 404,
+    });
+    return new Response("Not found", {
+      status: 404,
       headers: { "x-correlation-id": context.correlationId },
     });
   }

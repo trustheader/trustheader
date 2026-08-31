@@ -16,6 +16,35 @@ function allowRateLimiter(): AuthenticatedApiRateLimiterNamespace {
 }
 
 describe("application API integration", () => {
+  it("keeps the retired environment-isolation proof path at authenticated 404", async () => {
+    const asset = vi.fn(() => Promise.resolve(new Response("fallback", { status: 200 })));
+    const issuer = "https://example-team.cloudflareaccess.com";
+    const audience = "a".repeat(32);
+
+    const response = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/__proof/environment-isolation", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        ASSETS: { fetch: asset },
+      },
+      {
+        verifyToken: () =>
+          Promise.resolve({
+            aud: audience,
+            iss: issuer,
+            exp: Math.floor(Date.now() / 1000) + 60,
+            sub: "operator",
+          }),
+      },
+    );
+
+    expect(response.status).toBe(404);
+    expect(asset).not.toHaveBeenCalled();
+  });
+
   it("injects the exact demo hint into HTML only when demo mode is explicitly enabled", async () => {
     const asset = vi.fn(() =>
       Promise.resolve(

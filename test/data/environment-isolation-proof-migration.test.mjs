@@ -83,6 +83,22 @@ describe("environment isolation proof migration 0065", () => {
       database.close();
     }
   });
+
+  it("removes the temporary proof table in migration 0066", () => {
+    const database = databaseThrough("0066_remove_environment_isolation_proof.sql");
+    try {
+      expect(
+        database
+          .prepare(
+            "SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'environment_isolation_proof'",
+          )
+          .get(),
+      ).toEqual({ count: 0 });
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
 });
 
 function databaseThrough(lastMigration) {
