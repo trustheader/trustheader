@@ -1,7 +1,7 @@
 /* global process */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -40,6 +40,50 @@ function createRepository() {
 
 function emptyBaseline() {
   return { schemaVersion: 1, history: [], commits: [], current: [] };
+}
+
+function writePackageLock(
+  root,
+  { version, dependencyVersion = "1.0.0", identifier = "approved.release-history.invalid" },
+) {
+  writeFileSync(
+    path.join(root, "package-lock.json"),
+    `${JSON.stringify(
+      {
+        name: "policy-test",
+        version,
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          "": { name: "policy-test", version },
+          "node_modules/policy-dependency": {
+            version: dependencyVersion,
+            funding: { url: `https://${identifier}/support` },
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+function commitAll(root, message) {
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", message]);
+}
+
+async function packageLockBaseline(root) {
+  writePackageLock(root, { version: "1.0.0" });
+  commitAll(root, "add generated lockfile");
+  return createBaseline(
+    (
+      await scanRepository(root, {
+        baseline: emptyBaseline(),
+        includeFictional: true,
+      })
+    ).proposed,
+  );
 }
 
 afterEach(() => {
@@ -124,6 +168,122 @@ describe("public identifier policy", () => {
       expect.objectContaining({ scope: "current", path: "reintroduced.txt" }),
     );
     expect(output).not.toContain("history@sweep-synthetic-customer.invalid");
+  });
+
+  it("keeps ordinary historical allowances scoped to the exact object", async () => {
+    const root = createRepository();
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = createBaseline(firstPass.proposed);
+
+    writeFileSync(
+      path.join(root, "historical-copy.json"),
+      JSON.stringify({
+        report: "mailto:history@sweep-synthetic-customer.invalid",
+        copied: true,
+      }),
+    );
+    commitAll(root, "copy approved identifier to another historical object");
+    const result = await scanRepository(root, { baseline, includeFictional: true });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "history", path: "historical-copy.json" }),
+    );
+  });
+
+  it("inherits approved package-lock history across only root version changes", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writePackageLock(root, { version: "1.0.1" });
+    commitAll(root, "release 1.0.1");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
+  });
+
+  it("rejects a new package-lock identifier without returning its value", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+    const identifier = "new.release-history.invalid";
+
+    writePackageLock(root, { version: "1.0.1", identifier });
+    commitAll(root, "release with changed dependency metadata");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+    const output = JSON.stringify(result.findings);
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        scope: "history",
+        path: "package-lock.json",
+        fingerprint: identifierFingerprint("domain-or-hostname", identifier),
+      }),
+    );
+    expect(output).not.toContain(identifier);
+  });
+
+  it("does not inherit package-lock history after a dependency change", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writePackageLock(root, { version: "1.0.1", dependencyVersion: "1.0.1" });
+    commitAll(root, "change dependency content");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
+  });
+
+  it("does not extend package-lock approval to another current path", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writeFileSync(
+      path.join(root, "copied-lock.json"),
+      execFileSync("git", ["show", "HEAD:package-lock.json"], { cwd: root }),
+    );
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "current", path: "copied-lock.json" }),
+    );
+  });
+
+  it("does not canonicalise a lockfile blob reachable at another historical path", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writePackageLock(root, { version: "1.0.1" });
+    writeFileSync(
+      path.join(root, "z-historical-lock-copy.json"),
+      readFileSync(path.join(root, "package-lock.json")),
+    );
+    commitAll(root, "reuse changed lockfile blob at another path");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
   });
 
   it("keeps CLI failures shape-only", () => {

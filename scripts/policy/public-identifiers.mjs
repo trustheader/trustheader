@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 
 const BASELINE_RELATIVE_PATH = "scripts/policy/public-identifiers-baseline.json";
+const PACKAGE_LOCK_PATH = "package-lock.json";
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const HISTORY_BLOB_BATCH_SIZE = 16;
 const FICTIONAL_DOMAINS = new Set(["example.com", "example.net", "example.org", "localhost"]);
@@ -319,6 +320,86 @@ function baselineKey(record) {
   return `${record.identifierClass}:${record.fingerprint}`;
 }
 
+function canonicalPackageLockHistoryIdentity(content) {
+  let parsed;
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content));
+  } catch {
+    return null;
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    typeof parsed.version !== "string" ||
+    typeof parsed.packages !== "object" ||
+    parsed.packages === null ||
+    Array.isArray(parsed.packages) ||
+    typeof parsed.packages[""] !== "object" ||
+    parsed.packages[""] === null ||
+    Array.isArray(parsed.packages[""]) ||
+    typeof parsed.packages[""].version !== "string"
+  ) {
+    return null;
+  }
+  delete parsed.version;
+  delete parsed.packages[""].version;
+  return createHash("sha256")
+    .update(`${PACKAGE_LOCK_PATH}\u0000${JSON.stringify(parsed)}`)
+    .digest("hex");
+}
+
+function historicalIdentity(pathnames, object, content) {
+  if (pathnames?.size !== 1 || !pathnames.has(PACKAGE_LOCK_PATH)) return object;
+  const canonical = canonicalPackageLockHistoryIdentity(content);
+  return canonical === null ? object : `package-lock-root-version-neutral:${canonical}`;
+}
+
+function historicalObjectPaths(root, objectLines) {
+  const paths = new Map();
+  const rawHistory = runGit(root, [
+    "log",
+    "--all",
+    "--root",
+    "--raw",
+    "--no-renames",
+    "--abbrev=40",
+    "-z",
+    "--format=",
+  ])
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean);
+  for (let index = 0; index < rawHistory.length; index += 2) {
+    const metadata = rawHistory[index];
+    const pathname = rawHistory[index + 1];
+    if (metadata === undefined || pathname === undefined || !metadata.startsWith(":")) continue;
+    const fields = metadata.slice(1).trim().split(/\s+/u);
+    if (fields.length < 5) continue;
+    for (const object of fields.slice(2, 4)) {
+      if (/^[0-9a-f]{40}$/u.test(object) && !/^0+$/u.test(object)) {
+        const objectPaths = paths.get(object) ?? new Set();
+        objectPaths.add(pathname);
+        paths.set(object, objectPaths);
+      }
+    }
+  }
+  for (const line of objectLines) {
+    const separator = line.indexOf(" ");
+    if (separator === -1) continue;
+    const object = line.slice(0, separator);
+    const objectPaths = paths.get(object) ?? new Set();
+    objectPaths.add(line.slice(separator + 1));
+    paths.set(object, objectPaths);
+  }
+  return paths;
+}
+
+function historicalDisplayPath(pathnames, object) {
+  if (pathnames?.has(PACKAGE_LOCK_PATH)) return PACKAGE_LOCK_PATH;
+  return pathnames === undefined ? `git-object:${object.slice(0, 12)}` : [...pathnames].sort()[0];
+}
+
 function baselineSet(records, sourceKey) {
   return new Set(records.map((record) => `${record[sourceKey]}:${baselineKey(record)}`));
 }
@@ -363,25 +444,37 @@ export async function scanRepository(root, options = {}) {
     .toString("utf8")
     .split("\n")
     .filter(Boolean);
-  const historyPaths = new Map();
-  for (const line of objectLines) {
-    const separator = line.indexOf(" ");
-    if (separator !== -1) historyPaths.set(line.slice(0, separator), line.slice(separator + 1));
-  }
+  const historyPaths = historicalObjectPaths(absoluteRoot, objectLines);
   const objects = [...new Set(objectLines.map((line) => line.split(" ", 1)[0]))];
   const blobs = historyBlobs(absoluteRoot, objects);
   const blobContents = new Map(blobs.map(({ object, content }) => [object, content]));
+  const allowedCanonicalHistory = new Set();
+  for (const { object, content } of blobs) {
+    const pathnames = historyPaths.get(object);
+    const identity = historicalIdentity(pathnames, object, content);
+    if (identity === object) continue;
+    for (const finding of scanTextValues(decodedText(content), options)) {
+      if (allowedHistory.has(`${object}:${baselineKey(finding)}`)) {
+        allowedCanonicalHistory.add(`${identity}:${baselineKey(finding)}`);
+      }
+    }
+  }
   for (const { object, content } of blobs) {
     coverage.historyBlobs += 1;
     const texts = decodedText(content);
     const detected = scanTextValues(texts, options);
+    const pathnames = historyPaths.get(object);
+    const identity = historicalIdentity(pathnames, object, content);
     if (texts.length > 0) coverage.historyTextBlobs += 1;
     for (const finding of detected) {
       proposed.history.push(proposedRecord("object", object, finding));
-      if (!allowedHistory.has(`${object}:${baselineKey(finding)}`)) {
+      if (
+        !allowedHistory.has(`${object}:${baselineKey(finding)}`) &&
+        !allowedCanonicalHistory.has(`${identity}:${baselineKey(finding)}`)
+      ) {
         findings.push({
           scope: "history",
-          path: historyPaths.get(object) ?? `git-object:${object.slice(0, 12)}`,
+          path: historicalDisplayPath(pathnames, object),
           ...finding,
         });
       }
