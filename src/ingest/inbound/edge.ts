@@ -6,7 +6,8 @@ import {
 } from "./admission";
 import { buildInboundCaptureRequest, readInboundCaptureMode } from "./capture";
 import { classifyInboundCopy } from "./classify";
-import { extractInboundHeaders } from "./headers";
+import { extractInboundHeaders, takeExtractedInboundSender } from "./headers";
+import { classifyDisplayNameMismatch, inboundSenderHmac } from "./sender-evidence";
 import {
   INBOUND_COPY_KIND,
   type InboundAuthenticationEvidencePolicy,
@@ -14,6 +15,7 @@ import {
 } from "./types";
 
 export interface InboundEdgeEmail {
+  readonly from?: string;
   readonly to: string;
   readonly raw: ReadableStream<Uint8Array>;
   readonly rawSize: number;
@@ -29,6 +31,8 @@ export interface InboundEdgeEnvironment extends InboundAdmissionConfigEnvironmen
   /** Absent by default; a validated operator-scoped, short-lived capture window. */
   readonly INBOUND_CAPTURE_MODE?: string;
   readonly REPORTING_DOMAIN: string;
+  readonly TELEMETRY_SUBJECT_KEY_SECRET?: string;
+  readonly TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
 }
 
 export async function handleInboundCopyAtEdge(input: {
@@ -85,6 +89,7 @@ export async function handleInboundCopyAtEdge(input: {
     extractInboundHeaders(input.message.raw, undefined, { captureStructure: captureMode !== null }),
     loadTenantDomains(database, resolution.tenantId),
   ]);
+  const headerSender = takeExtractedInboundSender(extracted);
   const classified = classifyInboundCopy(
     extracted,
     tenantDomains,
@@ -102,12 +107,21 @@ export async function handleInboundCopyAtEdge(input: {
     extracted.structure,
     classified.classification,
   );
+  const envelopeSender = input.message.from?.trim();
+  const senderHmacs =
+    headerSender === null || envelopeSender === undefined || envelopeSender === ""
+      ? undefined
+      : await pairedSenderHmacs(envelopeSender, headerSender.address, input.env);
 
   await input.env.INGEST_QUEUE.send({
     kind: INBOUND_COPY_KIND,
     receiptId: input.receiptId?.() ?? crypto.randomUUID(),
     tenantId: resolution.tenantId,
-    correspondent: { senderDomain: classified.evidence.senderDomain },
+    correspondent: {
+      senderDomain: classified.evidence.senderDomain,
+      ...(senderHmacs === undefined ? {} : senderHmacs),
+    },
+    displayNameMismatch: classifyDisplayNameMismatch(headerSender),
     receivedAt: input.receivedAt,
     classification: classified.classification,
     headers: classified.evidence,
@@ -116,6 +130,28 @@ export async function handleInboundCopyAtEdge(input: {
     verdictProvenance: classified.verdictProvenance,
   });
   return true;
+}
+
+async function pairedSenderHmacs(
+  envelopeSender: string,
+  headerFrom: string,
+  env: InboundEdgeEnvironment,
+): Promise<{ readonly envelopeSenderHmac: string; readonly headerFromHmac: string }> {
+  const hmacSecret = await inboundSenderHmacSecret(env);
+  const [envelopeSenderHmac, headerFromHmac] = await Promise.all([
+    inboundSenderHmac(envelopeSender, hmacSecret),
+    inboundSenderHmac(headerFrom, hmacSecret),
+  ]);
+  return { envelopeSenderHmac, headerFromHmac };
+}
+
+async function inboundSenderHmacSecret(env: InboundEdgeEnvironment): Promise<string> {
+  const value = await (env.TELEMETRY_SUBJECT_KEY_SECRET_STORE?.get() ??
+    env.TELEMETRY_SUBJECT_KEY_SECRET);
+  if (value === undefined || value.length === 0) {
+    throw new Error("inbound-sender-hmac-key-unavailable");
+  }
+  return value;
 }
 
 async function rejectAndDiscard(message: InboundEdgeEmail, reason: string): Promise<void> {

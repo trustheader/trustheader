@@ -1,11 +1,16 @@
-import type { FailureReportsRepository } from "../features/reports/models";
 import { normalizeMonitoredDomain } from "../domains/records";
-import { MAX_FAILURE_PURGE_TARGETS_PER_PAGE } from "../storage/failure-retention";
+import type { FailureReportsRepository } from "../features/reports/models";
 import {
-  authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
+import {
+  accessAuthorizationFromPayload,
+  resolveAccessAuthorization,
+  roleResolutionEnvironment,
+} from "../security/roles";
+import { MAX_FAILURE_PURGE_TARGETS_PER_PAGE } from "../storage/failure-retention";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export const FAILURE_REPORTS_PATH = "/api/v1/failure-reports";
@@ -39,14 +44,28 @@ export async function handleFailureReportsRequest(
   request: Request,
   dependencies: FailureReportHandlerDependencies,
 ): Promise<Response> {
+  let identity;
   try {
-    await authenticateAccessRequest(
+    identity = await authenticateAccessRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
     );
   } catch (error) {
     return apiAccessErrorResponse(error);
+  }
+
+  const roleEnvironment = roleResolutionEnvironment(dependencies.accessEnvironment);
+  if (roleEnvironment === null) return configurationError();
+  try {
+    const authorization =
+      accessAuthorizationFromPayload(identity) ??
+      (await resolveAccessAuthorization(identity, roleEnvironment));
+    if (authorization.role !== "admin") {
+      return apiError(403, "access-denied", "Access denied");
+    }
+  } catch {
+    return internalError();
   }
 
   const url = new URL(request.url);

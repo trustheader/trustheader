@@ -3,6 +3,9 @@
 Use this workflow when a DMARC failure report is available and you need its privacy-reduced detail,
 or when one report and its stored payload must be removed.
 
+Only an authenticated administrator can open or delete failure-report data. Operator and viewer
+roles cannot access the detail or purge endpoints.
+
 ## Open the detail
 
 1. Open **Monitoring → Reports** and choose the policy domain.

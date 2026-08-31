@@ -213,11 +213,39 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
         ready: page.locator('[data-screen="inbound-setup"]'),
       },
       {
+        path: `/domains/${encodeURIComponent(policyDomain)}`,
+        endpoint: `/api/v1/domains/${encodeURIComponent(policyDomain)}`,
+        retryName: "Try again",
+        retryWithin: page
+          .getByRole("heading", { name: "The monitored domain could not load" })
+          .locator(".."),
+        loading: page.getByText("Loading domain…", { exact: true }),
+        ready: page.getByRole("heading", { name: policyDomain, exact: true }),
+      },
+      {
         path: `/domains/${encodeURIComponent(policyDomain)}/exit`,
         endpoint: `/api/v1/domains/${encodeURIComponent(policyDomain)}/exit`,
         retryName: "Retry loading the delegation exit bundle",
         loadingName: "Loading the delegation exit bundle",
         ready: page.getByRole("heading", { name: "Exit and portability" }),
+      },
+      {
+        path: "/relay",
+        endpoint: "/api/v1/relay",
+        retryName: "Retry loading relay credentials",
+        loadingName: "Loading relay credentials",
+        ready: page
+          .getByRole("heading", { name: "No relay credentials" })
+          .or(page.getByRole("region", { name: "Relay credentials" })),
+      },
+      {
+        path: "/pending-changes",
+        endpoint: "/api/v1/pending-changes",
+        retryName: "Retry loading pending changes",
+        loadingName: "Loading pending changes",
+        ready: page
+          .getByRole("heading", { name: "No pending changes" })
+          .or(page.locator("[data-pending-change]").first()),
       },
     ];
 
@@ -249,18 +277,20 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       });
 
       await page.goto(surface.path, { waitUntil: "domcontentloaded" });
-      const retry = page.getByRole("button", { name: surface.retryName });
+      const retry = (surface.retryWithin ?? page).getByRole("button", {
+        name: surface.retryName,
+      });
       await expect(retry).toBeVisible();
       await retry.focus();
       await expectVisibleFocus(retry);
       await retry.press("Enter");
       await firstRetryResponse.entered;
-      await expect(loadingStatus(page, surface.loadingName)).toBeVisible();
+      await expect(surface.loading ?? loadingStatus(page, surface.loadingName)).toBeVisible();
       firstRetryResponse.release();
       await expect(retry).toBeVisible();
       await retry.press("Enter");
       await secondRetryResponse.entered;
-      await expect(loadingStatus(page, surface.loadingName)).toBeVisible();
+      await expect(surface.loading ?? loadingStatus(page, surface.loadingName)).toBeVisible();
       secondRetryResponse.release();
       await expect(surface.ready).toBeVisible({ timeout: routeReadyTimeout });
       expect(readCount).toBe(3);
@@ -382,6 +412,135 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
     expect(requests.filter((request) => request.includes("/artifacts/")).length).toBe(0);
   });
+
+  test("retries a selected assessment run without discarding loaded posture", async ({ page }) => {
+    const { policyDomain, runId } = await firstAssessmentRun(page);
+    const endpoint = `/api/v1/assessments/${String(runId)}`;
+    let detailReads = 0;
+    const firstRetryResponse = createResponseGate();
+    const secondRetryResponse = createResponseGate();
+    const responseGates = [firstRetryResponse, secondRetryResponse];
+    /** @type {string[]} */
+    const assessmentMethods = [];
+
+    await installAccessHeaders(page);
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/v1/assessments")) {
+        assessmentMethods.push(request.method());
+      }
+    });
+    await page.route(`**${endpoint}`, async (route) => {
+      detailReads += 1;
+      const responseGate = responseGates[detailReads - 2];
+      if (responseGate !== undefined) await responseGate.hold();
+      if (detailReads <= 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "error", error: { message: "Temporary failure." } }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await page.goto(
+      `/assessments?policyDomain=${encodeURIComponent(policyDomain)}&runId=${String(runId)}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    const posture = page.locator('[data-screen="assessments"]');
+    await expect(posture).toBeVisible({ timeout: routeReadyTimeout });
+    await expect(posture.getByRole("heading", { name: "Assessment history" })).toBeVisible();
+    const retry = page.getByRole("button", {
+      name: "Retry loading selected assessment run",
+    });
+    await expect(retry).toBeVisible();
+    await retry.focus();
+    await expectVisibleFocus(retry);
+
+    await retry.press("Enter");
+    await firstRetryResponse.entered;
+    await expect(loadingStatus(page, "Loading the selected assessment run")).toBeVisible();
+    await expect(posture.getByRole("heading", { name: "Assessment history" })).toBeVisible();
+    firstRetryResponse.release();
+    await expect(retry).toBeVisible();
+
+    await retry.press("Enter");
+    await secondRetryResponse.entered;
+    await expect(loadingStatus(page, "Loading the selected assessment run")).toBeVisible();
+    await expect(posture.getByRole("heading", { name: "Assessment history" })).toBeVisible();
+    secondRetryResponse.release();
+    await expect(retry).toHaveCount(0);
+    await expect(posture.getByRole("heading", { name: "Assessment history" })).toBeVisible();
+
+    expect(detailReads).toBe(3);
+    expect(assessmentMethods.length).toBeGreaterThanOrEqual(4);
+    expect(assessmentMethods.every((method) => method === "GET")).toBe(true);
+  });
+
+  test("retries the report archive index without discarding loaded report rows", async ({
+    page,
+  }) => {
+    const policyDomain = await firstDomainWithReports(page);
+    let indexReads = 0;
+    const firstRetryResponse = createResponseGate();
+    const secondRetryResponse = createResponseGate();
+    const responseGates = [firstRetryResponse, secondRetryResponse];
+    /** @type {string[]} */
+    const methods = [];
+
+    await installAccessHeaders(page);
+    await page.route("**/api/v1/reports**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname !== "/api/v1/reports") {
+        await route.fallback();
+        return;
+      }
+      methods.push(route.request().method());
+      indexReads += 1;
+      const responseGate = responseGates[indexReads - 2];
+      if (responseGate !== undefined) await responseGate.hold();
+      if (indexReads <= 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "error", error: { message: "Temporary failure." } }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await page.goto(`/reports?policyDomain=${encodeURIComponent(policyDomain)}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const reportRows = page.locator('[data-screen="reports"] tbody tr[data-report-row]');
+    await expect(reportRows.first()).toBeVisible({ timeout: routeReadyTimeout });
+    const mountedRowCount = await reportRows.count();
+    expect(mountedRowCount).toBeGreaterThan(0);
+    const retry = page.getByRole("button", { name: "Retry loading report archive index" });
+    await expect(retry).toBeVisible();
+    await retry.focus();
+    await expectVisibleFocus(retry);
+
+    await retry.press("Enter");
+    await firstRetryResponse.entered;
+    await expect(loadingStatus(page, "Loading report archive index")).toBeVisible();
+    await expect(reportRows).toHaveCount(mountedRowCount);
+    firstRetryResponse.release();
+    await expect(retry).toBeVisible();
+
+    await retry.press("Enter");
+    await secondRetryResponse.entered;
+    await expect(loadingStatus(page, "Loading report archive index")).toBeVisible();
+    await expect(reportRows).toHaveCount(mountedRowCount);
+    secondRetryResponse.release();
+    await expect(page.getByLabel("Report archive index coverage")).toBeVisible();
+    await expect(reportRows).toHaveCount(mountedRowCount);
+
+    expect(indexReads).toBe(3);
+    expect(methods).toEqual(["GET", "GET", "GET"]);
+  });
 });
 
 /** @param {import('@playwright/test').Page} page */
@@ -402,6 +561,60 @@ async function firstMonitoredDomain(page) {
     throw new Error("The live tenant has no monitored domain for screen proof.");
   }
   return first.domain;
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function firstAssessmentRun(page) {
+  const environment = readHarnessEnvironment();
+  const domainsResponse = await page.request.get("/api/v1/domains", {
+    headers: { accept: "application/json", ...environment.accessHeaders },
+  });
+  expect(domainsResponse.ok()).toBe(true);
+  const domainsBody = await domainsResponse.json();
+  const domains = Array.isArray(domainsBody?.data?.domains) ? domainsBody.data.domains : [];
+  for (const candidate of domains) {
+    if (!isRecord(candidate) || typeof candidate.domain !== "string" || candidate.domain === "") {
+      continue;
+    }
+    const response = await page.request.get(
+      `/api/v1/assessments?policyDomain=${encodeURIComponent(candidate.domain)}&limit=1`,
+      { headers: { accept: "application/json", ...environment.accessHeaders } },
+    );
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    const run = Array.isArray(body?.data?.assessments) ? body.data.assessments[0] : undefined;
+    const runId = isRecord(run) ? Reflect.get(run, "id") : undefined;
+    if (typeof runId === "number" && Number.isSafeInteger(runId) && runId > 0) {
+      return { policyDomain: candidate.domain, runId };
+    }
+  }
+  throw new Error("No monitored domain carries a completed assessment for retry proof.");
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function firstDomainWithReports(page) {
+  const environment = readHarnessEnvironment();
+  const domainsResponse = await page.request.get("/api/v1/domains", {
+    headers: { accept: "application/json", ...environment.accessHeaders },
+  });
+  expect(domainsResponse.ok()).toBe(true);
+  const domainsBody = await domainsResponse.json();
+  const domains = Array.isArray(domainsBody?.data?.domains) ? domainsBody.data.domains : [];
+  for (const candidate of domains) {
+    if (!isRecord(candidate) || typeof candidate.domain !== "string" || candidate.domain === "") {
+      continue;
+    }
+    const response = await page.request.get(
+      `/api/v1/reports?policyDomain=${encodeURIComponent(candidate.domain)}&limit=1`,
+      { headers: { accept: "application/json", ...environment.accessHeaders } },
+    );
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    if (Array.isArray(body?.data?.reports) && body.data.reports.length > 0) {
+      return candidate.domain;
+    }
+  }
+  throw new Error("No monitored domain carries a report for retry proof.");
 }
 
 function createResponseGate() {

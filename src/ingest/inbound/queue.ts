@@ -6,6 +6,7 @@ import {
 } from "./authentication-results";
 import { assertInboundCaptureRequest } from "./capture";
 import { type InboundEvidenceDatabase, writeInboundEvidence } from "./repository";
+import { isInboundSenderHmac } from "./sender-evidence";
 import {
   INBOUND_COPY_KIND,
   INBOUND_VERDICT_PROVENANCE,
@@ -22,6 +23,15 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
     typeof value.receiptId === "string" &&
     typeof value.tenantId === "string" &&
     typeof value.correspondent.senderDomain === "string" &&
+    ((value.correspondent.envelopeSenderHmac === undefined &&
+      value.correspondent.headerFromHmac === undefined) ||
+      (isInboundSenderHmac(value.correspondent.envelopeSenderHmac) &&
+        isInboundSenderHmac(value.correspondent.headerFromHmac))) &&
+    (value.displayNameMismatch === undefined ||
+      value.displayNameMismatch === "match" ||
+      value.displayNameMismatch === "mismatch" ||
+      value.displayNameMismatch === "no-display-name" ||
+      value.displayNameMismatch === "unassessable") &&
     typeof value.receivedAt === "string" &&
     (value.classification === "journal-wrapper" || value.classification === "dual-delivery") &&
     value.verdictProvenance === INBOUND_VERDICT_PROVENANCE &&

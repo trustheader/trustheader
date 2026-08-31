@@ -5,10 +5,12 @@ import {
   type InboundAdmissionPolicy,
 } from "../../../src/ingest/inbound/admission";
 import { handleInboundCopyAtEdge } from "../../../src/ingest/inbound/edge";
+import { inboundSenderHmac } from "../../../src/ingest/inbound/sender-evidence";
 
 const token = "a".repeat(48);
 const receivedAt = "2026-08-24T12:00:00.000Z";
 const admissionConfig = {
+  TELEMETRY_SUBJECT_KEY_SECRET: "fictional-inbound-sender-evidence-key",
   INBOUND_COPY_TENANT_QUOTA_BYTES_PER_DAY: String(
     INBOUND_COPY_ADMISSION_DEFAULTS.tenantQuotaBytesPerDay,
   ),
@@ -21,6 +23,83 @@ const admissionConfig = {
 };
 
 describe("inbound edge integration", () => {
+  it("derives both identities at ingest and queues only their HMACs", async () => {
+    const queued: unknown[] = [];
+    await handleInboundCopyAtEdge({
+      message: {
+        from: "relay@forwarder.invalid",
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream(
+          'From: "executive@tenant.invalid" <person@origin.invalid>\r\nTo: user@tenant.invalid\r\n\r\nSECRET',
+        ).raw,
+        rawSize: 160,
+        setReject: vi.fn(),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send: async (message) => void queued.push(message) },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+      receiptId: () => "receipt-dual-identity",
+    });
+
+    const envelopeSenderHmac = await inboundSenderHmac(
+      "relay@forwarder.invalid",
+      admissionConfig.TELEMETRY_SUBJECT_KEY_SECRET,
+    );
+    const headerFromHmac = await inboundSenderHmac(
+      "person@origin.invalid",
+      admissionConfig.TELEMETRY_SUBJECT_KEY_SECRET,
+    );
+    expect(queued).toEqual([
+      expect.objectContaining({
+        correspondent: {
+          senderDomain: "origin.invalid",
+          envelopeSenderHmac,
+          headerFromHmac,
+        },
+        displayNameMismatch: "mismatch",
+      }),
+    ]);
+    const serialized = JSON.stringify(queued);
+    for (const forbidden of ["relay@", "person@", "executive@", "SECRET"]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+  });
+
+  it("keeps both HMACs absent when the envelope sender is not observed", async () => {
+    const queued: unknown[] = [];
+    await handleInboundCopyAtEdge({
+      message: {
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream("From: person@origin.invalid\r\nTo: user@tenant.invalid\r\n\r\nSECRET").raw,
+        rawSize: 128,
+        setReject: vi.fn(),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send: async (message) => void queued.push(message) },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+      receiptId: () => "receipt-missing-envelope",
+    });
+
+    expect(queued).toEqual([
+      expect.objectContaining({
+        correspondent: { senderDomain: "origin.invalid" },
+        displayNameMismatch: "no-display-name",
+      }),
+    ]);
+  });
+
   it.each([
     ["disabled", undefined, []],
     ["unknown", "true", []],

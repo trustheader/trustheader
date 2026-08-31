@@ -88,6 +88,7 @@ describe("inbound correspondent read model", () => {
           received_at: null,
           dimensions_json: null,
           verdicts_json: null,
+          first_contact: null,
         },
       ]),
       "tenant-a",
@@ -142,10 +143,11 @@ function evidence(
   arc: readonly string[],
   listIdDomains: readonly string[] = [],
 ) {
+  const firstSeenAt = senderDomain === "sender.invalid" ? "2026-08-26T10:00:00.000Z" : receivedAt;
   return {
     tenant_id: "tenant-a",
     sender_domain: senderDomain,
-    first_seen_at: senderDomain === "sender.invalid" ? "2026-08-26T10:00:00.000Z" : receivedAt,
+    first_seen_at: firstSeenAt,
     last_seen_at: senderDomain === "sender.invalid" ? "2026-08-26T10:02:00.000Z" : receivedAt,
     evidence_id: crypto.randomUUID(),
     received_at: receivedAt,
@@ -155,5 +157,6 @@ function evidence(
       listIdDomains,
     }),
     verdicts_json: JSON.stringify(verdicts),
+    first_contact: receivedAt === firstSeenAt ? 1 : 0,
   };
 }

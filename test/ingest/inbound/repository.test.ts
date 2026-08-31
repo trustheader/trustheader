@@ -26,7 +26,12 @@ describe("inbound evidence repository", () => {
       kind: INBOUND_COPY_KIND,
       receiptId: "receipt-synthetic",
       tenantId: "tenant-a",
-      correspondent: { senderDomain: "source.invalid" },
+      correspondent: {
+        senderDomain: "source.invalid",
+        envelopeSenderHmac: "a".repeat(64),
+        headerFromHmac: "b".repeat(64),
+      },
+      displayNameMismatch: "mismatch",
       receivedAt: "2026-08-24T12:00:00.000Z",
       classification: "dual-delivery",
       headers: {
@@ -50,6 +55,10 @@ describe("inbound evidence repository", () => {
     expect(serialized).toContain("source.invalid");
     expect(serialized).toContain("newsletter.example.invalid");
     expect(serialized).toContain("unverified-channel");
+    expect(serialized).toContain("envelope_sender_hmac");
+    expect(serialized).toContain("header_from_hmac");
+    expect(serialized).toContain("display_name_mismatch");
+    expect(serialized).toContain("first_contact");
     expect(serialized).not.toContain("forged.invalid");
     expect(serialized).toContain("ON CONFLICT (tenant_id, evidence_id) DO NOTHING");
     expect(serialized).toContain("WHERE NOT EXISTS");

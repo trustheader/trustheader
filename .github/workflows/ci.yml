@@ -80,6 +80,21 @@ jobs:
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
           DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
         run: node scripts/ci/resolve-config.mjs --input wrangler.jsonc --output "$RUNNER_TEMP/wrangler.resolved.json" --deployment-environment "$DEPLOYMENT_ENVIRONMENT"
+      - name: Prove staging authority cannot resolve production configuration
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
+          OPPOSITE_ENV: production
+        run: |
+          if node scripts/ci/resolve-config.mjs \
+            --input wrangler.jsonc \
+            --output "$RUNNER_TEMP/opposite-environment.json" \
+            --deployment-environment "$OPPOSITE_ENV" > /dev/null 2>&1; then
+            echo "Staging authority unexpectedly resolved production configuration" >&2
+            exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/opposite-environment.json"
       # Cross-Worker deploys are not atomic. Validate every local bundle first so
       # a config or build failure in a later Worker cannot follow earlier deploys.
       - name: Preflight all Worker bundles
@@ -170,6 +185,13 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/ci/await-deployed-assets.mjs
+      - name: Establish the staging environment isolation marker
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          ISOLATION_PROOF_MARKER: ${{ github.sha }}-staging
+        run: node scripts/ci/verify-environment-isolation.mjs create "$ISOLATION_PROOF_MARKER"
       - name: Exercise deployed application as an authenticated person
         env:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}

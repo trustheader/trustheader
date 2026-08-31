@@ -23,12 +23,27 @@ export interface BoundedInboundHeaders {
   readonly listIdDomains: readonly string[];
 }
 
+export type DisplayNameMismatch = "match" | "mismatch" | "no-display-name" | "unassessable";
+
+/** Ephemeral ingest-only identity. It must never cross the Queue boundary. */
+export interface InboundSenderIdentity {
+  readonly address: string;
+  readonly displayName: string | null;
+}
+
 /** Metadata-only queue payload. Raw messages, bodies, subjects and address local parts are excluded. */
 export interface InboundCopyMessage {
   readonly kind: typeof INBOUND_COPY_KIND;
   readonly receiptId: string;
   readonly tenantId: string;
-  readonly correspondent: { readonly senderDomain: string };
+  readonly correspondent: {
+    readonly senderDomain: string;
+    /** Absent only on pre-0064 Queue messages during the additive cutover. */
+    readonly envelopeSenderHmac?: string;
+    readonly headerFromHmac?: string;
+  };
+  /** Absent only on pre-0064 Queue messages during the additive cutover. */
+  readonly displayNameMismatch?: DisplayNameMismatch;
   readonly receivedAt: string;
   readonly classification: "journal-wrapper" | "dual-delivery";
   readonly headers: BoundedInboundHeaders;

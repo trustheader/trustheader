@@ -11,6 +11,7 @@ interface EvidenceRow {
   readonly received_at: string | null;
   readonly dimensions_json: string | null;
   readonly verdicts_json: string | null;
+  readonly first_contact: number | null;
 }
 
 interface EvidenceDimensions {
@@ -31,7 +32,7 @@ export async function loadCorrespondents(
       SELECT correspondent.tenant_id, correspondent.sender_domain,
              correspondent.first_seen_at, correspondent.last_seen_at,
              evidence.evidence_id, evidence.received_at,
-             evidence.dimensions_json, evidence.verdicts_json
+             evidence.dimensions_json, evidence.verdicts_json, evidence.first_contact
       FROM correspondent
       LEFT JOIN inbound_evidence AS evidence
         ON evidence.tenant_id = correspondent.tenant_id
@@ -67,10 +68,16 @@ function correspondentFromRows(rows: readonly EvidenceRow[]): Correspondent {
   let forwardedVolume = 0;
   let listVolume = 0;
   const arcEvidence: ArcEvidence[] = [];
+  let latestFirstContact = false;
+  let hasFirstContactEvidence = false;
 
   for (const row of rows) {
     if (row.evidence_id === null || row.received_at === null) continue;
     volume += 1;
+    if (row.first_contact === 0 || row.first_contact === 1) {
+      hasFirstContactEvidence = true;
+      latestFirstContact = row.first_contact === 1;
+    }
     const dimensions = parseDimensions(row.dimensions_json);
     const forwarded =
       dimensions.arcAuthenticationResults.length > 0 || dimensions.arcSeals.length > 0;
@@ -99,7 +106,7 @@ function correspondentFromRows(rows: readonly EvidenceRow[]): Correspondent {
     verdictMix: Object.freeze(verdictMix),
     forwardedVolume,
     listVolume,
-    firstContact: volume === 1,
+    firstContact: hasFirstContactEvidence ? latestFirstContact : volume === 1,
     arcEvidence: Object.freeze(arcEvidence),
   });
 }

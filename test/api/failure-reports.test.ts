@@ -2,13 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   FAILURE_REPORTS_PATH,
-  handleFailureReportsRequest,
   type FailureReportHandlerDependencies,
+  handleFailureReportsRequest,
 } from "../../src/api/failure-reports";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
   ACCESS_POLICY_AUD: "a".repeat(32),
+  ACCESS_ADMIN_IDENTITIES: "admin@example.invalid",
+  DB: roleDatabase("viewer"),
 };
 
 function request(path: string, method = "GET", authenticated = true): Request {
@@ -22,7 +24,7 @@ function dependencies(): FailureReportHandlerDependencies {
   return {
     accessEnvironment,
     accessVerification: {
-      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
+      verifyToken: vi.fn(() => Promise.resolve({ email: "admin@example.invalid" })),
     },
     tenantId: "tenant-a",
     failureReports: {
@@ -59,6 +61,49 @@ describe("failure-report detail and manual purge API", () => {
     expect(body).toMatchObject({
       data: { failureReport: { id: 7 } },
     });
+  });
+
+  it.each(["operator", "viewer"] as const)(
+    "denies a %s before reading or deleting sensitive failure-report data",
+    async (role) => {
+      const deps: FailureReportHandlerDependencies = {
+        ...dependencies(),
+        accessEnvironment: {
+          ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+          ACCESS_POLICY_AUD: "a".repeat(32),
+          DB: roleDatabase(role),
+        },
+        accessVerification: {
+          verifyToken: vi.fn(() => Promise.resolve({ email: `${role}@example.invalid` })),
+        },
+      };
+
+      const detail = await handleFailureReportsRequest(request(`${FAILURE_REPORTS_PATH}/7`), deps);
+      const purge = await handleFailureReportsRequest(
+        request(`${FAILURE_REPORTS_PATH}/7`, "DELETE"),
+        deps,
+      );
+
+      expect(detail.status).toBe(403);
+      expect(purge.status).toBe(403);
+      expect(deps.failureReports?.findFailureReport).not.toHaveBeenCalled();
+      expect(deps.purgeReport).not.toHaveBeenCalled();
+    },
+  );
+
+  it("fails closed when role resolution is not configured", async () => {
+    const deps: FailureReportHandlerDependencies = {
+      ...dependencies(),
+      accessEnvironment: {
+        ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+        ACCESS_POLICY_AUD: "a".repeat(32),
+      },
+    };
+
+    const response = await handleFailureReportsRequest(request(`${FAILURE_REPORTS_PATH}/7`), deps);
+
+    expect(response.status).toBe(500);
+    expect(deps.failureReports?.findFailureReport).not.toHaveBeenCalled();
   });
 
   it("purges one report or a bounded domain selection", async () => {
@@ -145,3 +190,13 @@ describe("failure-report detail and manual purge API", () => {
     expect(response.headers.get("allow")).toBe("GET, DELETE");
   });
 });
+
+function roleDatabase(role: "admin" | "operator" | "viewer"): D1Database {
+  return {
+    prepare: vi.fn(() => ({
+      bind: vi.fn(() => ({
+        first: vi.fn(() => Promise.resolve({ role, assignment_count: 1 })),
+      })),
+    })),
+  } as unknown as D1Database;
+}

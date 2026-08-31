@@ -22,12 +22,14 @@ its derived rows: seven days by default, or the valid 1–365 day value configur
 with `FAILURE_REPORT_RETENTION_DAYS`. Restrict access to the archive and keep the
 retention period as short as the investigation permits.
 
-The authenticated **Reports → Needs triage** view can open only the minimized fields that survived
-that parse-time privacy boundary. It never reconstructs body, subject, unnamed headers, or mailbox
-local-parts from the raw message. Per-report deletion is a complete purge: it removes the report row,
-minimized detail, warnings, authenticity evidence, override history, replay state, triage rows for
-the same archived object, and the raw archived object. Only a content-free purge tombstone remains;
-other reports and archive objects are outside that operation's blast radius.
+The authenticated **Reports → Needs triage** view is restricted to administrators and can open only
+the minimized fields that survived that parse-time privacy boundary. Operator and viewer roles
+cannot access failure-report detail or purge endpoints. The view never reconstructs body, subject,
+unnamed headers, or mailbox local-parts from the raw message. Per-report deletion is a complete
+purge: it removes the report row, minimized detail, warnings, authenticity evidence, override
+history, replay state, triage rows for the same archived object, and the raw archived object. Only a
+content-free purge tombstone remains; other reports and archive objects are outside that operation's
+blast radius.
 
 The separate domain purge uses the same deletion consequence for at most 16 reports in one request.
 It requires confirmation, never crosses the selected policy domain, and reports whether more remain;

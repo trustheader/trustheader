@@ -450,7 +450,32 @@ export function validateProductionWorkflowSource(source) {
     "deployed route and trigger readback",
     failures,
   );
+  requireSource(
+    job,
+    /verify-environment-isolation\.mjs\s+not-found-or-present\b/u,
+    "pre-deploy production isolation-surface absence proof",
+    failures,
+  );
+  requireSource(
+    job,
+    /verify-environment-isolation\.mjs\s+create\b[\s\S]*?verify-environment-isolation\.mjs\s+absent\b/u,
+    "bidirectional production isolation proof",
+    failures,
+  );
   requireSource(job, /final-production-deployment-status/u, "final deployment status", failures);
+  const productionSteps = workflowJobSteps(job);
+  const isolationProof = productionSteps.findIndex(
+    (step) => step.name === "Prove production isolation from the staging marker",
+  );
+  const finalStatus = productionSteps.findIndex(
+    (step) =>
+      step.name === "Publish final-production-deployment-status only after every gate passes",
+  );
+  if (isolationProof < 0 || finalStatus < 0 || isolationProof >= finalStatus) {
+    failures.push(
+      "Production deploy policy (release workflow): bidirectional isolation proof must precede final deployment status.",
+    );
+  }
   if (hostedMutationLines(job).length === 0) {
     failures.push(
       "Production deploy policy (release workflow): no hosted production mutation found.",

@@ -1,8 +1,10 @@
 import { ReceiptIngestBudget } from "../budget";
+import { parseHeaderFromIdentity } from "./sender-evidence";
 import {
   type BoundedInboundHeaders,
   type ExtractedInboundCopy,
   INBOUND_CAPTURE_OTHER_HEADER,
+  type InboundSenderIdentity,
 } from "./types";
 
 export const MAX_HEADER_BYTES = 256 * 1024;
@@ -19,6 +21,19 @@ const captureHeaderNames = new Set([
   "arc-seal",
   "list-id",
 ]);
+const extractedSenderIdentities = new WeakMap<
+  ExtractedInboundCopy,
+  { readonly outer: InboundSenderIdentity | null; readonly embedded: InboundSenderIdentity | null }
+>();
+
+/** One-shot ingest-only handoff. Raw identities are never enumerable or serializable. */
+export function takeExtractedInboundSender(
+  extracted: ExtractedInboundCopy,
+): InboundSenderIdentity | null {
+  const identities = extractedSenderIdentities.get(extracted);
+  extractedSenderIdentities.delete(extracted);
+  return identities?.embedded ?? identities?.outer ?? null;
+}
 
 const retainedNames = new Set([
   "from",
@@ -66,15 +81,22 @@ function domains(values: readonly string[]): string[] {
   return [...result].slice(0, MAX_VALUES_PER_HEADER);
 }
 
-function freezeHeaders(headers: MutableHeaders): BoundedInboundHeaders {
+function freezeHeaders(headers: MutableHeaders): {
+  readonly bounded: BoundedInboundHeaders;
+  readonly sender: ReturnType<typeof parseHeaderFromIdentity>;
+} {
+  const sender = headers.from.length === 1 ? parseHeaderFromIdentity(headers.from[0]) : null;
   return {
-    senderDomain: domains(headers.from)[0] ?? null,
-    recipientDomains: domains([...headers.to, ...headers.cc]),
-    authenticationResults: headers.authenticationResults,
-    receivedSpf: headers.receivedSpf,
-    arcAuthenticationResults: headers.arcAuthenticationResults,
-    arcSeals: headers.arcSeals,
-    listIdDomains: listIdDomains(headers.listIds),
+    bounded: {
+      senderDomain: sender?.address.slice(sender.address.lastIndexOf("@") + 1) ?? null,
+      recipientDomains: domains([...headers.to, ...headers.cc]),
+      authenticationResults: headers.authenticationResults,
+      receivedSpf: headers.receivedSpf,
+      arcAuthenticationResults: headers.arcAuthenticationResults,
+      arcSeals: headers.arcSeals,
+      listIdDomains: listIdDomains(headers.listIds),
+    },
+    sender,
   };
 }
 
@@ -151,7 +173,7 @@ export async function extractInboundHeaders(
   let headerBytes = 0;
   let state: "outer" | "parts" | "part-headers" | "embedded" = "outer";
   let current = emptyHeaders();
-  let outer: BoundedInboundHeaders | null = null;
+  let outer: ReturnType<typeof freezeHeaders> | null = null;
   let lastName: string | null = null;
   let partIsMessage = false;
   let multipartBoundary: string | null = null;
@@ -174,21 +196,28 @@ export async function extractInboundHeaders(
   };
 
   const result = (
-    outerHeaders: BoundedInboundHeaders,
-    embeddedHeaders: BoundedInboundHeaders | null,
-  ): ExtractedInboundCopy => ({
-    outer: outerHeaders,
-    embedded: embeddedHeaders,
-    ...(options.captureStructure && captureStructureComplete
-      ? {
-          structure: {
-            outerHeaderNames,
-            embeddedHeaderNames,
-            wrapper: embeddedHeaders === null ? "direct" : "multipart-message-rfc822",
-          },
-        }
-      : {}),
-  });
+    outerHeaders: ReturnType<typeof freezeHeaders>,
+    embeddedHeaders: ReturnType<typeof freezeHeaders> | null,
+  ): ExtractedInboundCopy => {
+    const extracted: ExtractedInboundCopy = {
+      outer: outerHeaders.bounded,
+      embedded: embeddedHeaders?.bounded ?? null,
+      ...(options.captureStructure && captureStructureComplete
+        ? {
+            structure: {
+              outerHeaderNames,
+              embeddedHeaderNames,
+              wrapper: embeddedHeaders === null ? "direct" : "multipart-message-rfc822",
+            },
+          }
+        : {}),
+    };
+    extractedSenderIdentities.set(extracted, {
+      outer: outerHeaders.sender,
+      embedded: embeddedHeaders?.sender ?? null,
+    });
+    return extracted;
+  };
 
   const updateOuterContentType = (value: string, continuation: boolean): void => {
     const normalized = value.trim();

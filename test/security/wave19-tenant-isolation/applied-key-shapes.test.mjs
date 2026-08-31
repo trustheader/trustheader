@@ -25,6 +25,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "domain_change",
   "domain_dns_snapshot",
   "domain_dns_snapshot_record",
+  "environment_isolation_proof",
   "export_artifact",
   "export_run",
   "export_schedule",
@@ -132,7 +133,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(84);
+      ).toBe(85);
     } finally {
       closeAndProveTeardown(database);
     }

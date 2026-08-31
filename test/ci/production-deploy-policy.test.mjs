@@ -53,6 +53,7 @@ jobs:
     steps:
       - run: node scripts/ci/verify-production-authority.mjs
       - run: node scripts/ci/prepare-production-config.mjs
+      - run: node scripts/ci/verify-environment-isolation.mjs not-found-or-present "$RELEASE_SHA-production"
       - run: |
           cleanup() { rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"; }
           trap cleanup EXIT
@@ -62,7 +63,12 @@ jobs:
       - run: npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
       - run: npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app
       - run: node scripts/ci/verify-deployed-triggers.mjs
-      - run: final-production-deployment-status
+      - name: Prove production isolation from the staging marker
+        run: |
+          node scripts/ci/verify-environment-isolation.mjs create "$RELEASE_SHA-production"
+          node scripts/ci/verify-environment-isolation.mjs absent "$RELEASE_SHA-staging"
+      - name: Publish final-production-deployment-status only after every gate passes
+        run: final-production-deployment-status
 `;
 
 describe("release-only production mutation policy", () => {

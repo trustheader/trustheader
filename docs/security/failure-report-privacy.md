@@ -83,7 +83,9 @@ later scheduled pass; expiry is not a claim of an instantaneous global purge.
 
 ## Operator purge
 
-For one report, use the authenticated failure-report review workflow:
+Failure-report detail and purge are restricted to the authenticated `admin` role. The API resolves
+the role before reading or deleting any failure-report data and fails closed when role resolution is
+unavailable. For one report, use the failure-report review workflow:
 
 1. Open the failure-report detail.
 2. Choose **Delete failure report** and confirm the destructive action.
