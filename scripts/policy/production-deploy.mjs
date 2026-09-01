@@ -450,24 +450,10 @@ export function validateProductionWorkflowSource(source) {
     "deployed route and trigger readback",
     failures,
   );
-  requireSource(
-    job,
-    /verify-environment-isolation\.mjs\s+not-found\b/u,
-    "retired production isolation-route absence proof",
-    failures,
-  );
   requireSource(job, /final-production-deployment-status/u, "final deployment status", failures);
   const productionSteps = workflowJobSteps(job);
-  const isolationRemoval = productionSteps.findIndex(
-    (step) =>
-      step.name ===
-      "Remove the production isolation marker after proving the staging marker absent",
-  );
   const restoreBoundary = productionSteps.findIndex(
     (step) => step.name === "Record and prove a restorable pre-migration database boundary",
-  );
-  const retiredRouteProof = productionSteps.findIndex(
-    (step) => step.name === "Prove the retired production isolation route is absent",
   );
   const deployedOriginWait = productionSteps.findIndex(
     (step) => step.name === "Wait for the deployed origin to serve this released build",
@@ -476,26 +462,15 @@ export function validateProductionWorkflowSource(source) {
     (step) =>
       step.name === "Publish final-production-deployment-status only after every gate passes",
   );
-  if (isolationRemoval >= 0) {
-    requireSource(
-      productionSteps[isolationRemoval].activeSource,
-      /verify-environment-isolation\.mjs\s+teardown\b/u,
-      "bidirectional production marker teardown in the named isolation-removal step",
-      failures,
-    );
-  }
   if (
-    isolationRemoval < 0 ||
     restoreBoundary < 0 ||
-    isolationRemoval >= restoreBoundary ||
-    retiredRouteProof < 0 ||
     deployedOriginWait < 0 ||
-    retiredRouteProof <= deployedOriginWait ||
     finalStatus < 0 ||
-    retiredRouteProof >= finalStatus
+    restoreBoundary >= finalStatus ||
+    deployedOriginWait >= finalStatus
   ) {
     failures.push(
-      "Production deploy policy (release workflow): marker removal must precede the restorable migration boundary, and retired-route proof must follow deployed-origin readiness and precede final deployment status.",
+      "Production deploy policy (release workflow): the restorable migration boundary and deployed-origin readiness must precede final deployment status.",
     );
   }
   if (hostedMutationLines(job).length === 0) {

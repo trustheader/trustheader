@@ -102,21 +102,6 @@ jobs:
           for worker_env in ingest processor report_auth_dns app mcp public; do
             npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
           done
-      - name: Remove the staging isolation marker after proving the production marker absent
-        env:
-          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
-          OPPOSITE_ISOLATION_PROOF_MARKER: 06a48aaca4f2b2badca83479fc4f32c5bb296ddd-production
-        run: |
-          isolation_state="$(node scripts/ci/verify-environment-isolation.mjs not-found-or-present "$STAGING_ISOLATION_PROOF_MARKER")"
-          if [[ "$isolation_state" == '{"status":"not-found"}' ]]; then
-            echo "The staging proof route was already retired by a completed teardown deployment."
-          else
-            node scripts/ci/verify-environment-isolation.mjs teardown \
-              "$STAGING_ISOLATION_PROOF_MARKER" "$OPPOSITE_ISOLATION_PROOF_MARKER"
-          fi
       - name: Apply database migrations
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -200,13 +185,6 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/ci/await-deployed-assets.mjs
-      - name: Prove the retired staging isolation route is absent
-        env:
-          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          STAGING_ISOLATION_PROOF_MARKER: fe07031a0816d04840fa8c4df95e21e8f0d4e110-staging
-        run: node scripts/ci/verify-environment-isolation.mjs not-found "$STAGING_ISOLATION_PROOF_MARKER"
       - name: Exercise deployed application as an authenticated person
         env:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}

@@ -53,8 +53,6 @@ jobs:
     steps:
       - run: node scripts/ci/verify-production-authority.mjs
       - run: node scripts/ci/prepare-production-config.mjs
-      - name: Remove the production isolation marker after proving the staging marker absent
-        run: node scripts/ci/verify-environment-isolation.mjs teardown "$PRODUCTION_ISOLATION_PROOF_MARKER" "$STAGING_ISOLATION_PROOF_MARKER"
       - name: Record and prove a restorable pre-migration database boundary
         run: restorable-boundary
       - run: |
@@ -68,8 +66,6 @@ jobs:
       - run: node scripts/ci/verify-deployed-triggers.mjs
       - name: Wait for the deployed origin to serve this released build
         run: await-deployed-assets
-      - name: Prove the retired production isolation route is absent
-        run: node scripts/ci/verify-environment-isolation.mjs not-found "$PRODUCTION_ISOLATION_PROOF_MARKER"
       - name: Publish final-production-deployment-status only after every gate passes
         run: final-production-deployment-status
 `;
@@ -251,22 +247,6 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
 
     expect(validateProductionWorkflowSource(splitJob).join("\n")).toContain(
       "verify-production-authority",
-    );
-  });
-
-  it("requires teardown in the named isolation-removal step", () => {
-    const misplaced = productionWorkflow
-      .replace(
-        'run: node scripts/ci/verify-environment-isolation.mjs teardown "$PRODUCTION_ISOLATION_PROOF_MARKER" "$STAGING_ISOLATION_PROOF_MARKER"',
-        "run: true",
-      )
-      .replace(
-        "      - run: node scripts/ci/verify-deployed-triggers.mjs",
-        "      - run: node scripts/ci/verify-environment-isolation.mjs teardown ignored ignored\n      - run: node scripts/ci/verify-deployed-triggers.mjs",
-      );
-
-    expect(validateProductionWorkflowSource(misplaced).join("\n")).toContain(
-      "bidirectional production marker teardown",
     );
   });
 

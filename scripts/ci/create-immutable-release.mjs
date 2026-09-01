@@ -4,65 +4,6 @@ import { pathToFileURL } from "node:url";
 
 const FULL_SHA = /^[0-9a-f]{40}$/u;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
-const DESCENDANT_RECOVERY = Object.freeze({
-  mergeSha: "28b8c1f61a62248735ee476eb32e1235d3c90d61",
-  version: "0.14.0",
-  commits: Object.freeze([
-    Object.freeze({
-      files: Object.freeze([
-        ".github/workflows/ci.yml",
-        ".github/workflows/release.yml",
-        "scripts/ci/verify-environment-isolation.mjs",
-        "scripts/policy/production-deploy.mjs",
-        "test/ci/deploy-workflow.test.mjs",
-        "test/ci/production-deploy-policy.test.mjs",
-        "test/ci/verify-environment-isolation.test.mjs",
-      ]),
-      sha: "61f4430ffcdcb8901a6ff05d7f467762c47e2f1e",
-      subject: "fix: make isolation teardown retries idempotent",
-    }),
-    Object.freeze({
-      files: Object.freeze(["scripts/policy/public-identifiers-baseline.json"]),
-      sha: "76724e96322b60a05a347590fa6c225db5ebc4d5",
-      subject: "chore: refresh identifier baseline",
-    }),
-    Object.freeze({
-      files: Object.freeze([
-        "backlog/tasks/mss-0351 - Automate-production-promotion-so-every-deployment-happens-in-CI-and-none-by-hand.md",
-        "scripts/ci/create-immutable-release.mjs",
-        "test/ci/immutable-release.test.mjs",
-      ]),
-      sha: "9d6a85126b5f066c392b275e6af48fac7ea0d61b",
-      subject: "fix: recover immutable release at tested descendant",
-    }),
-    Object.freeze({
-      files: Object.freeze(["scripts/policy/public-identifiers-baseline.json"]),
-      sha: "7c3f06aa6b668d955c99e9c1d43d71707b5633aa",
-      subject: "chore: refresh identifier baseline",
-    }),
-    Object.freeze({
-      files: Object.freeze([
-        "backlog/tasks/mss-0360 - Make-operator-timestamp-month-abbreviation-deterministic-across-runtimes.md",
-        "src/client/presentation.jsx",
-        "test/client/presentation-consistency.test.js",
-      ]),
-      sha: "309b31d87880d585f844945c60361fc602752c84",
-      subject: "fix: stabilize operator timestamp months",
-    }),
-    Object.freeze({
-      files: Object.freeze([
-        "scripts/ci/create-immutable-release.mjs",
-        "test/ci/immutable-release.test.mjs",
-      ]),
-      subject: "fix: extend immutable release recovery to green head",
-    }),
-    Object.freeze({
-      files: Object.freeze(["scripts/policy/public-identifiers-baseline.json"]),
-      subject: "chore: refresh identifier baseline",
-    }),
-  ]),
-});
-
 function object(value, label) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${label} must be a JSON object`);
@@ -226,89 +167,6 @@ function pullRequestLabelNames(pullRequest) {
   return labelNames;
 }
 
-function exactFiles(commit, expectedFiles) {
-  if (!Array.isArray(commit.files)) return false;
-  const actual = commit.files.map((file) => file?.filename);
-  return (
-    actual.every((file) => typeof file === "string") &&
-    actual.length === expectedFiles.length &&
-    new Set(actual).size === actual.length &&
-    expectedFiles.every((file) => actual.includes(file))
-  );
-}
-
-function exactCommit(commit, sha, expected) {
-  if (
-    commit.sha !== sha ||
-    !Array.isArray(commit.parents) ||
-    commit.parents.length !== 1 ||
-    !FULL_SHA.test(commit.parents[0]?.sha ?? "") ||
-    typeof commit.commit?.message !== "string"
-  ) {
-    return false;
-  }
-  const subject = commit.commit.message.split("\n", 1)[0];
-  return (
-    subject === expected.subject &&
-    (expected.sha === undefined || expected.sha === sha) &&
-    exactFiles(commit, expected.files)
-  );
-}
-
-async function descendantRecoveryPullRequest(api, sha, version, releaseExists) {
-  if (version !== DESCENDANT_RECOVERY.version || sha === DESCENDANT_RECOVERY.mergeSha) {
-    return undefined;
-  }
-
-  const observed = [];
-  let cursor = sha;
-  for (let index = 0; index < DESCENDANT_RECOVERY.commits.length; index += 1) {
-    const commit = await responseJson(
-      await api.request(`/commits/${cursor}`),
-      `${cursor} descendant recovery commit readback`,
-    );
-    observed.unshift({ commit, sha: cursor });
-    const parent = commit.parents?.[0]?.sha;
-    if (!FULL_SHA.test(parent ?? "")) return undefined;
-    cursor = parent;
-  }
-  if (cursor !== DESCENDANT_RECOVERY.mergeSha) return undefined;
-  if (
-    !observed.every(({ commit, sha: commitSha }, index) =>
-      exactCommit(commit, commitSha, DESCENDANT_RECOVERY.commits[index]),
-    )
-  ) {
-    return undefined;
-  }
-
-  const mergeCommit = await responseJson(
-    await api.request(`/commits/${DESCENDANT_RECOVERY.mergeSha}`),
-    `${DESCENDANT_RECOVERY.mergeSha} recovery release merge readback`,
-  );
-  if (
-    mergeCommit.sha !== DESCENDANT_RECOVERY.mergeSha ||
-    !Array.isArray(mergeCommit.parents) ||
-    mergeCommit.parents.length !== 2 ||
-    !mergeCommit.parents.every((parent) => FULL_SHA.test(parent?.sha ?? "")) ||
-    !exactFiles(mergeCommit, [
-      ".release-please-manifest.json",
-      "CHANGELOG.md",
-      "package-lock.json",
-      "package.json",
-    ])
-  ) {
-    return undefined;
-  }
-
-  const pullRequest = await releasePullRequest(api, DESCENDANT_RECOVERY.mergeSha, version);
-  if (pullRequest === undefined) return undefined;
-  const labels = pullRequestLabelNames(pullRequest);
-  const expectedLifecycle = releaseExists
-    ? labels.has("autorelease: tagged") || labels.has("autorelease: pending")
-    : labels.has("autorelease: pending") && !labels.has("autorelease: tagged");
-  return expectedLifecycle ? pullRequest : undefined;
-}
-
 async function reconcileReleasePullRequestLifecycle(api, pullRequest) {
   const labelNames = pullRequestLabelNames(pullRequest);
   if (!labelNames.has("autorelease: tagged")) {
@@ -409,9 +267,7 @@ export async function createOrVerifyImmutableRelease({
       tagName,
     };
   }
-  const directPullRequest = await releasePullRequest(api, sha, version);
-  const pullRequest =
-    directPullRequest ?? (await descendantRecoveryPullRequest(api, sha, version, initial.exists));
+  const pullRequest = await releasePullRequest(api, sha, version);
   if (initial.exists && pullRequest === undefined) {
     throw new Error(`${tagName} matches the tested SHA but is not a proved release pull request`);
   }
