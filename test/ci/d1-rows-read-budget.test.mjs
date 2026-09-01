@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   D1_ROWS_READ_BUDGET_STATUS,
-  D1_ROWS_READ_BUDGETS,
   evaluateRowsReadBudget,
 } from "../../scripts/ci/d1-rows-read-budget.mjs";
 
@@ -47,7 +46,7 @@ describe("D1 rows-read budget", () => {
       ),
     ).toEqual([
       {
-        budget: D1_ROWS_READ_BUDGETS["app.assessment.selector-pass-rate"],
+        budget: 500,
         operation: "app.assessment.selector-pass-rate",
         rowsRead: 42,
       },

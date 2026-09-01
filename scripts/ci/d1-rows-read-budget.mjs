@@ -5,12 +5,14 @@ import process from "node:process";
 
 // These are per logical read operation, not an account-wide allowance. They
 // were calibrated from same-harness D1 result metadata after the Wave 32 query
-// changes and intentionally leave only narrow planner variance headroom.
+// changes. Wave 39 remeasured live growth at 488, 74,409, and 6,038 rows for
+// the first three operations; these ceilings retain finite per-operation guards
+// while allowing the bounded 101-message durable-inbox observation.
 export const D1_ROWS_READ_BUDGET_STATUS = "calibrated";
 export const D1_ROWS_READ_BUDGETS = Object.freeze({
-  "app.assessment.selector-pass-rate": 500,
-  "app.assessment.selector-snapshot-history": 75_000,
-  "app.diagnostics.totals-30d": 6_000,
+  "app.assessment.selector-pass-rate": 750,
+  "app.assessment.selector-snapshot-history": 80_000,
+  "app.diagnostics.totals-30d": 7_000,
   "scheduled-export.latest-findings": 35_000,
 });
 

@@ -104,6 +104,7 @@
         "DURABLE_INBOX_BYTE_CAPACITY": "268435456",
         "DURABLE_INBOX_OBJECT_CAPACITY": "128",
         "DURABLE_INBOX_ACTIVE_IDENTITY_CAPACITY": "32",
+        "DURABLE_INBOX_ENABLED": "true",
         // Owner decision 2026-08-26: inbound analysis is enabled for real use.
         // RELAY_ENABLED and PROBE_ENABLED remain intentionally absent until
         // their bounded live-proof windows.
