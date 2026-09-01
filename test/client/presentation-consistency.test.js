@@ -29,6 +29,7 @@ const assessmentSource = readFileSync(
 describe("operator presentation contracts", () => {
   it("uses one minute-precision absolute UTC timestamp presentation", () => {
     expect(formatOperatorTimestamp("2026-08-24T21:07:33.123Z")).toBe("24 Aug 2026, 21:07 UTC");
+    expect(formatOperatorTimestamp("2026-09-01T12:01:33.123Z")).toBe("01 Sep 2026, 12:01 UTC");
     expect(formatOperatorTimestamp("not-a-timestamp")).toBe("not-a-timestamp");
 
     const markup = renderToStaticMarkup(
