@@ -8,6 +8,7 @@ import process from "node:process";
 import ts from "typescript";
 
 const PROTECTED_CONFIG_ENVIRONMENT = "DEPLOYMENT_PROTECTED_CONFIG";
+const TRACKED_RESOURCE_PREFIX = "sta-trustheader";
 const HOST_VARIABLE_NAMES = new Set([
   "REPORTING_DOMAIN",
   "NOTIFICATION_FROM_ADDRESS",
@@ -330,7 +331,7 @@ async function main() {
     repositoryRoot,
   );
   if (protectedConfig !== undefined) {
-    prefixResourceNames(config, "dmarc-reporties", deployment.resourcePrefix);
+    prefixResourceNames(config, TRACKED_RESOURCE_PREFIX, deployment.resourcePrefix);
     resolveProtectedValues(config, protectedConfig);
   } else {
     validateStagingSecretNames(config);

@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const WORKER_ENVIRONMENTS = ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"];
-const TRACKED_PREFIX = "dmarc-reporties";
+const TRACKED_PREFIX = "sta-trustheader";
 const PRODUCTION_PREFIX = "prd-trustheader";
 const REMOVED_OPTIONAL_SECRET = "OTLP_EXPORT_AUTHORIZATION";
 const REMOVED_FORWARD_SECRET = "OUT_OF_SCOPE_MAIL_FORWARD_TO";

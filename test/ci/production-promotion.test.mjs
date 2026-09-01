@@ -24,26 +24,34 @@ function trackedConfig() {
   return ts.parseConfigFileTextToJson(fileName, readFileSync(fileName, "utf8")).config;
 }
 
+function replacePrefix(value, from, to) {
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      if (typeof item === "string" && item.startsWith(from)) {
+        value[index] = `${to}${item.slice(from.length)}`;
+      } else {
+        replacePrefix(item, from, to);
+      }
+    }
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  for (const [key, nested] of Object.entries(value)) {
+    if (typeof nested === "string" && nested.startsWith(from)) {
+      value[key] = `${to}${nested.slice(from.length)}`;
+    } else {
+      replacePrefix(nested, from, to);
+    }
+  }
+}
+
 function productionFixture() {
   const tracked = trackedConfig();
+  replacePrefix(tracked, "dmarc-reporties", "sta-trustheader");
   const resolved = structuredClone(tracked);
   const secretNames = {};
 
-  const replacePrefix = (value) => {
-    if (Array.isArray(value)) {
-      for (const item of value) replacePrefix(item);
-      return;
-    }
-    if (value === null || typeof value !== "object") return;
-    for (const [key, nested] of Object.entries(value)) {
-      if (typeof nested === "string" && nested.startsWith("dmarc-reporties")) {
-        value[key] = `prd-trustheader${nested.slice("dmarc-reporties".length)}`;
-      } else {
-        replacePrefix(nested);
-      }
-    }
-  };
-  replacePrefix(resolved);
+  replacePrefix(resolved, "sta-trustheader", "prd-trustheader");
 
   for (const [workerName, worker] of Object.entries(resolved.env)) {
     const workerNames = {};
@@ -114,6 +122,20 @@ describe("released-SHA production authority", () => {
 });
 
 describe("production configuration preparation", () => {
+  it("renames direct string array elements as well as nested resource fields", () => {
+    const value = {
+      direct: ["sta-trustheader-a", "unrelated"],
+      nested: [{ name: "sta-trustheader-b" }],
+    };
+
+    replacePrefix(value, "sta-trustheader", "prd-trustheader");
+
+    expect(value).toEqual({
+      direct: ["prd-trustheader-a", "unrelated"],
+      nested: [{ name: "prd-trustheader-b" }],
+    });
+  });
+
   it("enforces six Workers while retaining the Workflow as a nested binding", () => {
     const fixture = productionFixture();
 
