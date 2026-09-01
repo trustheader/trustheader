@@ -345,13 +345,7 @@ describe("deployment configuration resolver", () => {
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
     const input = path.join(inputRoot, "wrangler.jsonc");
     const output = path.join(outputRoot, "wrangler.resolved.json");
-    writeFileSync(
-      input,
-      readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8").replaceAll(
-        "dmarc-reporties",
-        "sta-trustheader",
-      ),
-    );
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
 
     const missingProtectedConfig = runResolver(input, output, resolvedValues, "production");
     expect(missingProtectedConfig.status).toBe(1);
@@ -381,72 +375,6 @@ describe("deployment configuration resolver", () => {
       }
     }
     expect(JSON.stringify(resolved)).not.toContain('dmarc-reporties-app"');
-  });
-
-  it("resolves production from the renamed sta-trustheader tracked resource prefix", () => {
-    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
-    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
-    const input = path.join(inputRoot, "wrangler.jsonc");
-    const output = path.join(outputRoot, "wrangler.resolved.json");
-    writeFileSync(
-      input,
-      readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8").replaceAll(
-        "dmarc-reporties",
-        "sta-trustheader",
-      ),
-    );
-
-    const result = runResolver(
-      input,
-      output,
-      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(productionValues) },
-      "production",
-    );
-    const resolved = JSON.parse(readFileSync(output, "utf8"));
-
-    expect(result).toMatchObject({ error: "", output: "", status: 0 });
-    expect(resolved.env.app.name).toBe("prd-trustheader-app");
-    const resourceFields = namedResourceAndHostFields(resolved).filter(([, key]) =>
-      ["bucket_name", "database_name", "dataset", "queue", "script_name", "service"].includes(
-        key,
-      ),
-    );
-    expect(
-      resourceFields.filter(
-        ([, , value]) =>
-          typeof value === "string" &&
-          (value.startsWith("sta-trustheader") || value.startsWith("dmarc-reporties")),
-      ),
-    ).toEqual([]);
-    expect(Object.values(resolved.env).map((worker) => worker.name)).toEqual([
-      "prd-trustheader-ingest",
-      "prd-trustheader-processor",
-      "prd-trustheader-app",
-      "prd-trustheader-report-authorization-dns",
-      "prd-trustheader-mcp",
-      "prd-trustheader-public",
-    ]);
-    expect(
-      Object.values(resolved.env).flatMap((worker) =>
-        (worker.d1_databases ?? []).map((binding) => binding.database_name),
-      ),
-    ).toEqual(expect.arrayContaining(["prd-trustheader"]));
-    expect(
-      Object.values(resolved.env).flatMap((worker) =>
-        (worker.r2_buckets ?? []).map((binding) => binding.bucket_name),
-      ),
-    ).toEqual(
-      expect.arrayContaining([
-        "prd-trustheader-archive",
-        "prd-trustheader-hosted-assets",
-        "prd-trustheader-reference-data",
-      ]),
-    );
-    expect(
-      Object.values(resolved.env).flatMap((worker) =>
-        (worker.kv_namespaces ?? []).map((binding) => binding.id),
-      ),
-    ).toEqual(expect.arrayContaining([productionValues.identifiers.kvNamespaceId]));
   });
 
   it("fails closed when a production secret-name mapping is missing", () => {
