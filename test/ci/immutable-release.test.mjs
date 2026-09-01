@@ -3,6 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createOrVerifyImmutableRelease } from "../../scripts/ci/create-immutable-release.mjs";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
+const releaseMergeSha = "28b8c1f61a62248735ee476eb32e1235d3c90d61";
+const isolationFixSha = "61f4430ffcdcb8901a6ff05d7f467762c47e2f1e";
+const isolationBaselineSha = "76724e96322b60a05a347590fa6c225db5ebc4d5";
+const recoveryFixSha = "1234567890abcdef1234567890abcdef12345678";
+const recoveryBaselineSha = "abcdef0123456789abcdef0123456789abcdef01";
 const repository = "m7kni/dmarc-reporties";
 const files = {
   ".release-please-manifest.json": JSON.stringify({ ".": "1.2.3" }),
@@ -19,10 +24,10 @@ const files = {
 `,
 };
 
-function response(status, body = {}) {
+function response(status, body = {}, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
   });
 }
 
@@ -108,6 +113,138 @@ function options(overrides = {}) {
   };
 }
 
+const recoveryCommits = {
+  [recoveryBaselineSha]: {
+    commit: { message: "chore: refresh identifier baseline" },
+    files: [{ filename: "scripts/policy/public-identifiers-baseline.json" }],
+    parents: [{ sha: recoveryFixSha }],
+    sha: recoveryBaselineSha,
+  },
+  [recoveryFixSha]: {
+    commit: { message: "fix: recover immutable release at tested descendant" },
+    files: [
+      { filename: "scripts/ci/create-immutable-release.mjs" },
+      { filename: "test/ci/immutable-release.test.mjs" },
+    ],
+    parents: [{ sha: isolationBaselineSha }],
+    sha: recoveryFixSha,
+  },
+  [isolationBaselineSha]: {
+    commit: { message: "chore: refresh identifier baseline" },
+    files: [{ filename: "scripts/policy/public-identifiers-baseline.json" }],
+    parents: [{ sha: isolationFixSha }],
+    sha: isolationBaselineSha,
+  },
+  [isolationFixSha]: {
+    commit: { message: "fix: make isolation teardown retries idempotent" },
+    files: [
+      { filename: ".github/workflows/ci.yml" },
+      { filename: ".github/workflows/release.yml" },
+      { filename: "scripts/ci/verify-environment-isolation.mjs" },
+      { filename: "scripts/policy/production-deploy.mjs" },
+      { filename: "test/ci/deploy-workflow.test.mjs" },
+      { filename: "test/ci/production-deploy-policy.test.mjs" },
+      { filename: "test/ci/verify-environment-isolation.test.mjs" },
+    ],
+    parents: [{ sha: releaseMergeSha }],
+    sha: isolationFixSha,
+  },
+  [releaseMergeSha]: {
+    commit: { message: "Merge pull request #30" },
+    files: [
+      { filename: ".release-please-manifest.json" },
+      { filename: "CHANGELOG.md" },
+      { filename: "package-lock.json" },
+      { filename: "package.json" },
+    ],
+    parents: [{ sha: "a".repeat(40) }, { sha: "b".repeat(40) }],
+    sha: releaseMergeSha,
+  },
+};
+
+function descendantRecoveryState({
+  associatedPullRequestHeaders = {},
+  commits = recoveryCommits,
+  existing = false,
+  finalPullRequestLabels = ["autorelease: tagged"],
+  pullRequestLabels = ["autorelease: pending"],
+  pullRequests,
+  workflowSha = recoveryBaselineSha,
+} = {}) {
+  let created = existing;
+  const calls = [];
+  const fetcher = vi.fn(async (url, requestOptions = {}) => {
+    const path = new URL(url).pathname;
+    calls.push({ body: requestOptions.body, method: requestOptions.method ?? "GET", path });
+    const commitMatch = path.match(/\/commits\/([0-9a-f]{40})$/u);
+    if (commitMatch !== null) {
+      const commit = commits[commitMatch[1]];
+      return commit === undefined ? response(404, { message: "Not Found" }) : response(200, commit);
+    }
+    if (path.endsWith(`/commits/${releaseMergeSha}/pulls`)) {
+      return response(
+        200,
+        pullRequests ?? [
+          {
+            base: { ref: "main" },
+            head: { ref: "release-please--branches--main--components--dmarc-reporties" },
+            labels: pullRequestLabels.map((name) => ({ name })),
+            merge_commit_sha: releaseMergeSha,
+            merged_at: "2026-08-31T19:03:16Z",
+            number: 30,
+            title: "chore(main): release 0.14.0",
+          },
+        ],
+        associatedPullRequestHeaders,
+      );
+    }
+    if (path.endsWith("/git/ref/tags/v0.14.0")) {
+      return created
+        ? response(200, { object: { sha: workflowSha, type: "commit" } })
+        : response(404, { message: "Not Found" });
+    }
+    if (path.endsWith("/releases/tags/v0.14.0")) {
+      return created
+        ? response(200, { id: 140, tag_name: "v0.14.0", target_commitish: workflowSha })
+        : response(404, { message: "Not Found" });
+    }
+    if (path.endsWith(`/repos/${repository}/releases`) && requestOptions.method === "POST") {
+      created = true;
+      return response(201, { id: 140, tag_name: "v0.14.0", target_commitish: workflowSha });
+    }
+    if (path.endsWith("/issues/30/labels") && requestOptions.method === "POST") {
+      return response(200, [{ name: "autorelease: pending" }, { name: "autorelease: tagged" }]);
+    }
+    if (
+      path.endsWith("/issues/30/labels/autorelease%3A%20pending") &&
+      requestOptions.method === "DELETE"
+    ) {
+      return response(200, [{ name: "autorelease: tagged" }]);
+    }
+    if (path.endsWith("/pulls/30")) {
+      return response(200, {
+        labels: finalPullRequestLabels.map((name) => ({ name })),
+        number: 30,
+      });
+    }
+    throw new Error(`unexpected API call: ${requestOptions.method ?? "GET"} ${path}`);
+  });
+  return { calls, fetcher };
+}
+
+const recoveryFiles = {
+  ".release-please-manifest.json": JSON.stringify({ ".": "0.14.0" }),
+  "package.json": JSON.stringify({ version: "0.14.0" }),
+  "CHANGELOG.md": `# Changelog
+
+## [0.14.0](https://example.invalid/compare/v0.13.3...v0.14.0) (2026-08-31)
+
+### Bug Fixes
+
+* remove the temporary isolation proof surface
+`,
+};
+
 describe("immutable GitHub release creation", () => {
   it("creates the tag and release explicitly at the tested workflow SHA", async () => {
     const state = releaseState();
@@ -128,7 +265,7 @@ describe("immutable GitHub release creation", () => {
       tag_name: "v1.2.3",
       target_commitish: sha,
     });
-    expect(state.calls.slice(-2).map((call) => call.path)).toEqual([
+    expect(state.calls.slice(-3, -1).map((call) => call.path)).toEqual([
       `/repos/${repository}/git/ref/tags/v1.2.3`,
       `/repos/${repository}/releases/tags/v1.2.3`,
     ]);
@@ -178,7 +315,7 @@ describe("immutable GitHub release creation", () => {
     await expect(
       createOrVerifyImmutableRelease(options({ fetcher: state.fetcher })),
     ).resolves.toMatchObject({ releaseAuthorized: true, releaseCreated: false });
-    expect(state.calls.slice(-2)).toEqual([
+    expect(state.calls.slice(-3, -1)).toEqual([
       {
         body: undefined,
         method: "DELETE",
@@ -268,5 +405,200 @@ describe("immutable GitHub release creation", () => {
       tagName: "v1.2.3",
     });
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("recovers the one proved untagged release merge only at its terminal-green descendant", async () => {
+    const state = descendantRecoveryState();
+
+    await expect(
+      createOrVerifyImmutableRelease(
+        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+      ),
+    ).resolves.toEqual({
+      releaseAuthorized: true,
+      releaseCreated: true,
+      sha: recoveryBaselineSha,
+      tagName: "v0.14.0",
+    });
+    expect(
+      JSON.parse(
+        state.calls.find((call) => call.method === "POST" && call.path.endsWith("/releases")).body,
+      ),
+    ).toMatchObject({ target_commitish: recoveryBaselineSha });
+    expect(state.calls.slice(-3, -1).map((call) => call.path)).toEqual([
+      `/repos/${repository}/issues/30/labels`,
+      `/repos/${repository}/issues/30/labels/autorelease%3A%20pending`,
+    ]);
+  });
+
+  it("authorizes an idempotent retry of the recovered release only after tagged lifecycle readback", async () => {
+    const state = descendantRecoveryState({
+      existing: true,
+      pullRequestLabels: ["autorelease: tagged"],
+    });
+
+    await expect(
+      createOrVerifyImmutableRelease(
+        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+      ),
+    ).resolves.toEqual({
+      releaseAuthorized: true,
+      releaseCreated: false,
+      sha: recoveryBaselineSha,
+      tagName: "v0.14.0",
+    });
+    expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+    expect(state.calls.some((call) => call.method === "DELETE")).toBe(false);
+  });
+
+  it.each([
+    ["release creation before lifecycle mutation", ["autorelease: pending"]],
+    [
+      "tagged-label addition before pending-label deletion",
+      ["autorelease: pending", "autorelease: tagged"],
+    ],
+  ])(
+    "recovers an exact existing release interrupted after %s",
+    async (_label, pullRequestLabels) => {
+      const state = descendantRecoveryState({ existing: true, pullRequestLabels });
+
+      await expect(
+        createOrVerifyImmutableRelease(
+          options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        ),
+      ).resolves.toEqual({
+        releaseAuthorized: true,
+        releaseCreated: false,
+        sha: recoveryBaselineSha,
+        tagName: "v0.14.0",
+      });
+      expect(state.calls.at(-1).path).toBe(`/repos/${repository}/pulls/30`);
+    },
+  );
+
+  it.each([
+    [
+      "an intervening merge",
+      {
+        [recoveryFixSha]: {
+          ...recoveryCommits[recoveryFixSha],
+          parents: [{ sha: isolationBaselineSha }, { sha: "c".repeat(40) }],
+        },
+      },
+    ],
+    [
+      "an unrelated file",
+      {
+        [recoveryFixSha]: {
+          ...recoveryCommits[recoveryFixSha],
+          files: [...recoveryCommits[recoveryFixSha].files, { filename: "src/index.ts" }],
+        },
+      },
+    ],
+    [
+      "release-artifact drift",
+      {
+        [recoveryFixSha]: {
+          ...recoveryCommits[recoveryFixSha],
+          files: [...recoveryCommits[recoveryFixSha].files, { filename: "CHANGELOG.md" }],
+        },
+      },
+    ],
+    [
+      "another release merge",
+      {
+        [recoveryFixSha]: {
+          ...recoveryCommits[recoveryFixSha],
+          commit: { message: "chore(main): release 0.14.1" },
+        },
+      },
+    ],
+  ])("refuses descendant recovery with %s", async (_label, replacements) => {
+    const state = descendantRecoveryState({ commits: { ...recoveryCommits, ...replacements } });
+
+    await expect(
+      createOrVerifyImmutableRelease(
+        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+      ),
+    ).resolves.toMatchObject({ releaseAuthorized: false, releaseCreated: false });
+    expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it.each([
+    ["missing pending label", []],
+    ["conflicting tagged label", ["autorelease: pending", "autorelease: tagged"]],
+  ])("refuses descendant recovery with %s", async (_label, pullRequestLabels) => {
+    const state = descendantRecoveryState({ pullRequestLabels });
+
+    await expect(
+      createOrVerifyImmutableRelease(
+        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+      ),
+    ).resolves.toMatchObject({ releaseAuthorized: false, releaseCreated: false });
+    expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("refuses descendant recovery when multiple release pull requests claim the merge", async () => {
+    const duplicate = {
+      base: { ref: "main" },
+      head: { ref: "release-please--branches--main--components--duplicate" },
+      labels: [{ name: "autorelease: pending" }],
+      merge_commit_sha: releaseMergeSha,
+      merged_at: "2026-08-31T19:03:17Z",
+      number: 31,
+      title: "chore(main): release 0.14.0",
+    };
+    const state = descendantRecoveryState({
+      pullRequests: [
+        {
+          ...duplicate,
+          head: { ref: "release-please--branches--main--components--dmarc-reporties" },
+          merged_at: "2026-08-31T19:03:16Z",
+          number: 30,
+        },
+        duplicate,
+      ],
+    });
+
+    await expect(
+      createOrVerifyImmutableRelease(
+        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+      ),
+    ).resolves.toMatchObject({ releaseAuthorized: false, releaseCreated: false });
+    expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("fails closed when associated release pull requests exceed one API page", async () => {
+    const state = descendantRecoveryState({
+      associatedPullRequestHeaders: {
+        link: '<https://example.invalid/pulls?page=2>; rel="next"',
+      },
+    });
+
+    await expect(
+      createOrVerifyImmutableRelease(
+        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+      ),
+    ).rejects.toThrow("exceed one API page");
+    expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it.each([
+    ["tagged is missing", ["autorelease: pending"]],
+    ["pending remains", ["autorelease: pending", "autorelease: tagged"]],
+  ])("refuses authorization when final lifecycle readback shows %s", async (_label, labels) => {
+    const state = descendantRecoveryState({
+      existing: true,
+      finalPullRequestLabels: labels,
+      pullRequestLabels: ["autorelease: tagged"],
+    });
+
+    await expect(
+      createOrVerifyImmutableRelease(
+        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+      ),
+    ).rejects.toThrow("did not reconcile to tagged-only");
+    expect(state.calls.some((call) => call.method === "POST")).toBe(false);
+    expect(state.calls.some((call) => call.method === "DELETE")).toBe(false);
   });
 });
