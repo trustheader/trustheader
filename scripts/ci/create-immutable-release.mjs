@@ -28,10 +28,33 @@ const DESCENDANT_RECOVERY = Object.freeze({
     }),
     Object.freeze({
       files: Object.freeze([
+        "backlog/tasks/mss-0351 - Automate-production-promotion-so-every-deployment-happens-in-CI-and-none-by-hand.md",
         "scripts/ci/create-immutable-release.mjs",
         "test/ci/immutable-release.test.mjs",
       ]),
+      sha: "9d6a85126b5f066c392b275e6af48fac7ea0d61b",
       subject: "fix: recover immutable release at tested descendant",
+    }),
+    Object.freeze({
+      files: Object.freeze(["scripts/policy/public-identifiers-baseline.json"]),
+      sha: "7c3f06aa6b668d955c99e9c1d43d71707b5633aa",
+      subject: "chore: refresh identifier baseline",
+    }),
+    Object.freeze({
+      files: Object.freeze([
+        "backlog/tasks/mss-0360 - Make-operator-timestamp-month-abbreviation-deterministic-across-runtimes.md",
+        "src/client/presentation.jsx",
+        "test/client/presentation-consistency.test.js",
+      ]),
+      sha: "309b31d87880d585f844945c60361fc602752c84",
+      subject: "fix: stabilize operator timestamp months",
+    }),
+    Object.freeze({
+      files: Object.freeze([
+        "scripts/ci/create-immutable-release.mjs",
+        "test/ci/immutable-release.test.mjs",
+      ]),
+      subject: "fix: extend immutable release recovery to green head",
     }),
     Object.freeze({
       files: Object.freeze(["scripts/policy/public-identifiers-baseline.json"]),

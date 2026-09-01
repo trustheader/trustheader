@@ -6,8 +6,11 @@ const sha = "0123456789abcdef0123456789abcdef01234567";
 const releaseMergeSha = "28b8c1f61a62248735ee476eb32e1235d3c90d61";
 const isolationFixSha = "61f4430ffcdcb8901a6ff05d7f467762c47e2f1e";
 const isolationBaselineSha = "76724e96322b60a05a347590fa6c225db5ebc4d5";
-const recoveryFixSha = "1234567890abcdef1234567890abcdef12345678";
-const recoveryBaselineSha = "abcdef0123456789abcdef0123456789abcdef01";
+const recoveryFixSha = "9d6a85126b5f066c392b275e6af48fac7ea0d61b";
+const recoveryBaselineSha = "7c3f06aa6b668d955c99e9c1d43d71707b5633aa";
+const presentationFixSha = "309b31d87880d585f844945c60361fc602752c84";
+const recoveryExtensionFixSha = "234567890abcdef1234567890abcdef123456789";
+const recoveryExtensionBaselineSha = "bcdef0123456789abcdef0123456789abcdef012";
 const repository = "m7kni/dmarc-reporties";
 const files = {
   ".release-please-manifest.json": JSON.stringify({ ".": "1.2.3" }),
@@ -114,6 +117,34 @@ function options(overrides = {}) {
 }
 
 const recoveryCommits = {
+  [recoveryExtensionBaselineSha]: {
+    commit: { message: "chore: refresh identifier baseline" },
+    files: [{ filename: "scripts/policy/public-identifiers-baseline.json" }],
+    parents: [{ sha: recoveryExtensionFixSha }],
+    sha: recoveryExtensionBaselineSha,
+  },
+  [recoveryExtensionFixSha]: {
+    commit: { message: "fix: extend immutable release recovery to green head" },
+    files: [
+      { filename: "scripts/ci/create-immutable-release.mjs" },
+      { filename: "test/ci/immutable-release.test.mjs" },
+    ],
+    parents: [{ sha: presentationFixSha }],
+    sha: recoveryExtensionFixSha,
+  },
+  [presentationFixSha]: {
+    commit: { message: "fix: stabilize operator timestamp months" },
+    files: [
+      {
+        filename:
+          "backlog/tasks/mss-0360 - Make-operator-timestamp-month-abbreviation-deterministic-across-runtimes.md",
+      },
+      { filename: "src/client/presentation.jsx" },
+      { filename: "test/client/presentation-consistency.test.js" },
+    ],
+    parents: [{ sha: recoveryBaselineSha }],
+    sha: presentationFixSha,
+  },
   [recoveryBaselineSha]: {
     commit: { message: "chore: refresh identifier baseline" },
     files: [{ filename: "scripts/policy/public-identifiers-baseline.json" }],
@@ -123,6 +154,10 @@ const recoveryCommits = {
   [recoveryFixSha]: {
     commit: { message: "fix: recover immutable release at tested descendant" },
     files: [
+      {
+        filename:
+          "backlog/tasks/mss-0351 - Automate-production-promotion-so-every-deployment-happens-in-CI-and-none-by-hand.md",
+      },
       { filename: "scripts/ci/create-immutable-release.mjs" },
       { filename: "test/ci/immutable-release.test.mjs" },
     ],
@@ -169,7 +204,7 @@ function descendantRecoveryState({
   finalPullRequestLabels = ["autorelease: tagged"],
   pullRequestLabels = ["autorelease: pending"],
   pullRequests,
-  workflowSha = recoveryBaselineSha,
+  workflowSha = recoveryExtensionBaselineSha,
 } = {}) {
   let created = existing;
   const calls = [];
@@ -412,19 +447,23 @@ describe("immutable GitHub release creation", () => {
 
     await expect(
       createOrVerifyImmutableRelease(
-        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        options({
+          fetcher: state.fetcher,
+          files: recoveryFiles,
+          sha: recoveryExtensionBaselineSha,
+        }),
       ),
     ).resolves.toEqual({
       releaseAuthorized: true,
       releaseCreated: true,
-      sha: recoveryBaselineSha,
+      sha: recoveryExtensionBaselineSha,
       tagName: "v0.14.0",
     });
     expect(
       JSON.parse(
         state.calls.find((call) => call.method === "POST" && call.path.endsWith("/releases")).body,
       ),
-    ).toMatchObject({ target_commitish: recoveryBaselineSha });
+    ).toMatchObject({ target_commitish: recoveryExtensionBaselineSha });
     expect(state.calls.slice(-3, -1).map((call) => call.path)).toEqual([
       `/repos/${repository}/issues/30/labels`,
       `/repos/${repository}/issues/30/labels/autorelease%3A%20pending`,
@@ -439,12 +478,16 @@ describe("immutable GitHub release creation", () => {
 
     await expect(
       createOrVerifyImmutableRelease(
-        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        options({
+          fetcher: state.fetcher,
+          files: recoveryFiles,
+          sha: recoveryExtensionBaselineSha,
+        }),
       ),
     ).resolves.toEqual({
       releaseAuthorized: true,
       releaseCreated: false,
-      sha: recoveryBaselineSha,
+      sha: recoveryExtensionBaselineSha,
       tagName: "v0.14.0",
     });
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
@@ -464,12 +507,16 @@ describe("immutable GitHub release creation", () => {
 
       await expect(
         createOrVerifyImmutableRelease(
-          options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+          options({
+            fetcher: state.fetcher,
+            files: recoveryFiles,
+            sha: recoveryExtensionBaselineSha,
+          }),
         ),
       ).resolves.toEqual({
         releaseAuthorized: true,
         releaseCreated: false,
-        sha: recoveryBaselineSha,
+        sha: recoveryExtensionBaselineSha,
         tagName: "v0.14.0",
       });
       expect(state.calls.at(-1).path).toBe(`/repos/${repository}/pulls/30`);
@@ -518,7 +565,11 @@ describe("immutable GitHub release creation", () => {
 
     await expect(
       createOrVerifyImmutableRelease(
-        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        options({
+          fetcher: state.fetcher,
+          files: recoveryFiles,
+          sha: recoveryExtensionBaselineSha,
+        }),
       ),
     ).resolves.toMatchObject({ releaseAuthorized: false, releaseCreated: false });
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
@@ -532,7 +583,11 @@ describe("immutable GitHub release creation", () => {
 
     await expect(
       createOrVerifyImmutableRelease(
-        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        options({
+          fetcher: state.fetcher,
+          files: recoveryFiles,
+          sha: recoveryExtensionBaselineSha,
+        }),
       ),
     ).resolves.toMatchObject({ releaseAuthorized: false, releaseCreated: false });
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
@@ -562,7 +617,11 @@ describe("immutable GitHub release creation", () => {
 
     await expect(
       createOrVerifyImmutableRelease(
-        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        options({
+          fetcher: state.fetcher,
+          files: recoveryFiles,
+          sha: recoveryExtensionBaselineSha,
+        }),
       ),
     ).resolves.toMatchObject({ releaseAuthorized: false, releaseCreated: false });
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
@@ -577,7 +636,11 @@ describe("immutable GitHub release creation", () => {
 
     await expect(
       createOrVerifyImmutableRelease(
-        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        options({
+          fetcher: state.fetcher,
+          files: recoveryFiles,
+          sha: recoveryExtensionBaselineSha,
+        }),
       ),
     ).rejects.toThrow("exceed one API page");
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
@@ -595,7 +658,11 @@ describe("immutable GitHub release creation", () => {
 
     await expect(
       createOrVerifyImmutableRelease(
-        options({ fetcher: state.fetcher, files: recoveryFiles, sha: recoveryBaselineSha }),
+        options({
+          fetcher: state.fetcher,
+          files: recoveryFiles,
+          sha: recoveryExtensionBaselineSha,
+        }),
       ),
     ).rejects.toThrow("did not reconcile to tagged-only");
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
