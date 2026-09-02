@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.15.0](https://github.com/m7kni/dmarc-reporties/compare/v0.14.0...v0.15.0) (2026-09-02)
+
+
+### Features
+
+* enable durable inbox staging observation ([7c992e8](https://github.com/m7kni/dmarc-reporties/commit/7c992e870014881f3d62c537e4b4c40ff0b25790))
+
+
+### Refactoring
+
+* prepare staging resource prefix cutover ([d4c87d8](https://github.com/m7kni/dmarc-reporties/commit/d4c87d871527a53a0cc187163e65f1e2d7a2a8a6))
+
+
+### Documentation
+
+* **backlog:** record scheduled retention evidence ([018b116](https://github.com/m7kni/dmarc-reporties/commit/018b116059bbf6abda87f8cc75fe67bc04acef5e))
+* reconcile wave 38 evidence ([e5352a0](https://github.com/m7kni/dmarc-reporties/commit/e5352a00367cc04fea48d698259ce7c2be6a544d))
+
+
+### Build & CI
+
+* recalibrate diagnostics rows-read budget ([c6924ad](https://github.com/m7kni/dmarc-reporties/commit/c6924adc2fdd482c499818ab341c18301ad6bb7d))
+
+
+### Miscellaneous
+
+* refresh identifier baseline ([b8df296](https://github.com/m7kni/dmarc-reporties/commit/b8df296c1df2ef05d1ec592616aaa15f2bdcd35f))
+* refresh identifier baseline ([a75dac2](https://github.com/m7kni/dmarc-reporties/commit/a75dac204d55cc8dbb51492312dd806751d1c9d9))
+* refresh identifier baseline ([63f0924](https://github.com/m7kni/dmarc-reporties/commit/63f0924809c1a63dd094698c0996110ac599c23a))
+* retire wave 38 proof scaffolding ([7ea42e7](https://github.com/m7kni/dmarc-reporties/commit/7ea42e7fd7adb323f49e9e8bca010b4a46e5ec46))
+* roll back durable inbox enablement ([aed27c7](https://github.com/m7kni/dmarc-reporties/commit/aed27c79322e5015320639abf486f219e3173e8a))
+
 ## [0.14.0](https://github.com/m7kni/dmarc-reporties/compare/v0.13.3...v0.14.0) (2026-08-31)
 
 
