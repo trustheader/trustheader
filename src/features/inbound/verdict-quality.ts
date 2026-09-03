@@ -1,4 +1,5 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import type { DomainDnsSnapshot } from "../../domains/snapshot";
 import type { ParsedAuthenticationEvidence } from "../../ingest/inbound/authentication-results";
 import type { BoundedInboundHeaders } from "../../ingest/inbound/types";
 
@@ -19,16 +20,66 @@ export type InboundExpectedHeaderName =
   | "arc-seal";
 
 export interface InboundMxObservation {
-  /** The DNS observation is unavailable until the resolver has returned a result. */
+  /** The DNS observation is unavailable until a trusted resolver result is available. */
   readonly status?: "available" | "unavailable";
   readonly hosts: readonly string[];
-  /** Provider MX names supplied by the selected inbound setup path. */
+  /** Provider MX names supplied by a trusted inbound setup path. */
   readonly expectedMailboxDomains?: readonly string[];
-  /** Operator-approved gateway names that are known to preserve original evaluation. */
+  /** Operator-approved gateway names from trusted setup state. */
   readonly skipListedGatewayDomains?: readonly string[];
 }
 
+export type TrustedInboundMxObservationReason =
+  | "tenant-unavailable"
+  | "receiving-domain-unavailable"
+  | "clock-unavailable"
+  | "mailbox-domains-unavailable"
+  | "gateway-list-unavailable"
+  | "snapshot-unavailable"
+  | "snapshot-invalid"
+  | "snapshot-tenant-mismatch"
+  | "snapshot-domain-mismatch"
+  | "snapshot-observation-invalid"
+  | "snapshot-future"
+  | "snapshot-stale"
+  | "mx-records-unavailable"
+  | "mx-records-invalid";
+
+const trustedInboundMxObservationBrand: unique symbol = Symbol("trusted-inbound-mx-observation");
+
+/**
+ * A snapshot-derived MX observation whose tenant, receiving domain, freshness,
+ * MX records and setup configuration have all been checked. The brand is
+ * intentionally non-enumerable so it cannot be carried across a persistence
+ * or Queue boundary by accident.
+ */
+export type TrustedInboundMxObservation = InboundMxObservation & {
+  readonly status: "available" | "unavailable";
+  readonly tenantId: string;
+  readonly receivingDomain: string;
+  readonly observedAt: string | null;
+  readonly source: "domain-dns-snapshot";
+  readonly unavailableReason: TrustedInboundMxObservationReason | null;
+  readonly [trustedInboundMxObservationBrand]: true;
+};
+
+export interface TrustedInboundMxObservationInput {
+  readonly tenantId: string;
+  readonly receivingDomain: string;
+  readonly snapshot: DomainDnsSnapshot | null | undefined;
+  /** Must be supplied by trusted provider setup; an empty list is unavailable. */
+  readonly expectedMailboxDomains?: readonly string[];
+  /** Must be supplied by trusted operator setup; an empty list is valid. */
+  readonly skipListedGatewayDomains?: readonly string[];
+  readonly now?: Date | string;
+}
+
 export interface InboundQualityInput {
+  /**
+   * Production composition must use this snapshot-derived value. The legacy
+   * `mxObservation` field remains for pure callers and compatibility fixtures.
+   */
+  readonly trustedMxObservation?: TrustedInboundMxObservation | null;
   readonly mxObservation?: InboundMxObservation | null;
   /** Short alias useful to callers that already call the value `mx`. */
   readonly mx?: InboundMxObservation | null;
@@ -103,8 +154,152 @@ const DEFAULT_EXPECTED_HEADERS: readonly InboundExpectedHeaderName[] = Object.fr
 ]);
 const MAX_DOMAINS = 16;
 const MAX_REASON_BYTES = 1_024;
+const INBOUND_MX_STALE_AFTER_HOURS = 36;
+const MAX_TENANT_ID_LENGTH = 256;
 const DOMAIN_PATTERN =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
+
+export const INBOUND_MX_OBSERVATION_STALE_AFTER_HOURS = INBOUND_MX_STALE_AFTER_HOURS;
+
+/**
+ * Build the only MX observation that the processor should use for inbound
+ * verdict quality. All rejection paths return a branded unavailable value so
+ * a missing, stale or malformed snapshot cannot become a passing score.
+ */
+export function createTrustedInboundMxObservation(
+  input: TrustedInboundMxObservationInput,
+): TrustedInboundMxObservation {
+  const tenantId = normalizedTenantId(input.tenantId);
+  if (tenantId === null) {
+    return unavailableTrustedMxObservation("", "", [], [], "tenant-unavailable");
+  }
+  const receivingDomain = normalizedDomain(input.receivingDomain);
+  if (receivingDomain === null) {
+    return unavailableTrustedMxObservation(tenantId, "", [], [], "receiving-domain-unavailable");
+  }
+
+  const expectedMailboxDomains = configuredDomains(input.expectedMailboxDomains, false);
+  if (expectedMailboxDomains === null) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      [],
+      [],
+      "mailbox-domains-unavailable",
+    );
+  }
+  const skipListedGatewayDomains = configuredDomains(input.skipListedGatewayDomains, true);
+  if (skipListedGatewayDomains === null) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      [],
+      "gateway-list-unavailable",
+    );
+  }
+
+  const now = observationTime(input.now);
+  if (now === null) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "clock-unavailable",
+    );
+  }
+
+  const snapshot = input.snapshot;
+  if (snapshot === null || snapshot === undefined) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "snapshot-unavailable",
+    );
+  }
+  if (!isObjectRecord(snapshot)) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "snapshot-invalid",
+    );
+  }
+  if (snapshot.tenantId !== tenantId) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "snapshot-tenant-mismatch",
+    );
+  }
+  if (normalizedDomain(snapshot.domain) !== receivingDomain) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "snapshot-domain-mismatch",
+    );
+  }
+
+  const observedAt = canonicalObservationTime(snapshot.observedAt);
+  if (observedAt === null) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "snapshot-observation-invalid",
+    );
+  }
+  const observedMillis = Date.parse(observedAt);
+  if (observedMillis > now) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "snapshot-future",
+    );
+  }
+  if (now - observedMillis > INBOUND_MX_STALE_AFTER_HOURS * 60 * 60 * 1_000) {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      "snapshot-stale",
+    );
+  }
+
+  const hosts = snapshotMxHosts(snapshot.records, receivingDomain);
+  if (hosts.status !== "available") {
+    return unavailableTrustedMxObservation(
+      tenantId,
+      receivingDomain,
+      expectedMailboxDomains,
+      skipListedGatewayDomains,
+      hosts.reason,
+    );
+  }
+
+  return trustedMxObservation({
+    status: "available",
+    tenantId,
+    receivingDomain,
+    observedAt,
+    hosts: hosts.hosts,
+    expectedMailboxDomains,
+    skipListedGatewayDomains,
+    unavailableReason: null,
+  });
+}
 
 /**
  * Decide whether inbound verdicts can be used for posture or rates.
@@ -115,15 +310,20 @@ const DOMAIN_PATTERN =
  * it never becomes a failing or passing score by accident.
  */
 export function assessInboundEvidence(input: InboundQualityInput): InboundQualityAssessment {
-  const mx = input.mxObservation ?? input.mx;
+  const mx = selectedMxObservation(input);
+  const trustedMxSelected = input.trustedMxObservation !== undefined;
   const headers = input.headers ?? {};
   const expectedHeaders = boundedExpectedHeaders(input.expectedHeaders);
   const hosts = boundedDomains(mx?.hosts ?? []);
   const expectedMailboxDomains = boundedDomains(
-    input.expectedMailboxDomains ?? mx?.expectedMailboxDomains ?? [],
+    trustedMxSelected
+      ? (mx?.expectedMailboxDomains ?? [])
+      : (input.expectedMailboxDomains ?? mx?.expectedMailboxDomains ?? []),
   );
   const skipListedGatewayDomains = boundedDomains(
-    input.skipListedGatewayDomains ?? mx?.skipListedGatewayDomains ?? [],
+    trustedMxSelected
+      ? (mx?.skipListedGatewayDomains ?? [])
+      : (input.skipListedGatewayDomains ?? mx?.skipListedGatewayDomains ?? []),
   );
   const authentication = input.authentication;
   const evaluatorDomains = boundedDomains([
@@ -345,6 +545,215 @@ export function createD1InboundAssessabilityStore(
       ).run();
     },
   };
+}
+
+function selectedMxObservation(
+  input: InboundQualityInput,
+): InboundMxObservation | null | undefined {
+  if (input.trustedMxObservation !== undefined) {
+    return isTrustedInboundMxObservation(input.trustedMxObservation)
+      ? input.trustedMxObservation
+      : null;
+  }
+  return input.mxObservation ?? input.mx;
+}
+
+function isTrustedInboundMxObservation(value: unknown): value is TrustedInboundMxObservation {
+  if (
+    !isObjectRecord(value) ||
+    (value as { readonly [trustedInboundMxObservationBrand]?: unknown })[
+      trustedInboundMxObservationBrand
+    ] !== true
+  ) {
+    return false;
+  }
+  if (
+    (value.status !== "available" && value.status !== "unavailable") ||
+    value.source !== "domain-dns-snapshot" ||
+    normalizedTenantId(value.tenantId) !== value.tenantId ||
+    normalizedDomain(value.receivingDomain) !== value.receivingDomain ||
+    (value.observedAt !== null &&
+      canonicalObservationTime(value.observedAt) !== value.observedAt) ||
+    !Array.isArray(value.hosts) ||
+    !Array.isArray(value.expectedMailboxDomains) ||
+    !Array.isArray(value.skipListedGatewayDomains) ||
+    !value.hosts.every((host) => normalizedDomain(host) === host) ||
+    !value.expectedMailboxDomains.every((domain) => normalizedDomain(domain) === domain) ||
+    !value.skipListedGatewayDomains.every((domain) => normalizedDomain(domain) === domain)
+  ) {
+    return false;
+  }
+  if (
+    value.status === "available" &&
+    (value.hosts.length === 0 || value.unavailableReason !== null || value.observedAt === null)
+  ) {
+    return false;
+  }
+  if (
+    value.status === "unavailable" &&
+    (value.hosts.length !== 0 || value.unavailableReason === null)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function trustedMxObservation(value: {
+  readonly status: TrustedInboundMxObservation["status"];
+  readonly tenantId: string;
+  readonly receivingDomain: string;
+  readonly observedAt: string | null;
+  readonly hosts: readonly string[];
+  readonly expectedMailboxDomains: readonly string[];
+  readonly skipListedGatewayDomains: readonly string[];
+  readonly unavailableReason: TrustedInboundMxObservationReason | null;
+}): TrustedInboundMxObservation {
+  const observation = { ...value, source: "domain-dns-snapshot" as const };
+  Object.defineProperty(observation, trustedInboundMxObservationBrand, {
+    configurable: false,
+    enumerable: false,
+    value: true,
+    writable: false,
+  });
+  return Object.freeze(observation) as TrustedInboundMxObservation;
+}
+
+function unavailableTrustedMxObservation(
+  tenantId: string,
+  receivingDomain: string,
+  expectedMailboxDomains: readonly string[],
+  skipListedGatewayDomains: readonly string[],
+  unavailableReason: TrustedInboundMxObservationReason,
+): TrustedInboundMxObservation {
+  return trustedMxObservation({
+    status: "unavailable",
+    tenantId,
+    receivingDomain,
+    observedAt: null,
+    hosts: Object.freeze([]),
+    expectedMailboxDomains: Object.freeze([...expectedMailboxDomains]),
+    skipListedGatewayDomains: Object.freeze([...skipListedGatewayDomains]),
+    unavailableReason,
+  });
+}
+
+function configuredDomains(value: unknown, allowEmpty: boolean): readonly string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_DOMAINS) return null;
+  if (!allowEmpty && value.length === 0) return null;
+  const domains: string[] = [];
+  for (const candidate of value) {
+    const domain = normalizedDomain(candidate);
+    if (domain === null) return null;
+    if (!domains.includes(domain)) domains.push(domain);
+  }
+  if (!allowEmpty && domains.length === 0) return null;
+  return Object.freeze(domains);
+}
+
+function snapshotMxHosts(
+  records: unknown,
+  receivingDomain: string,
+):
+  | { readonly status: "available"; readonly hosts: readonly string[] }
+  | { readonly status: "unavailable"; readonly reason: "mx-records-unavailable" }
+  | { readonly status: "unavailable"; readonly reason: "mx-records-invalid" } {
+  if (!Array.isArray(records)) {
+    return { status: "unavailable", reason: "mx-records-invalid" };
+  }
+  const mxRecords: Record<string, unknown>[] = [];
+  for (const record of records) {
+    if (!isObjectRecord(record)) {
+      return { status: "unavailable", reason: "mx-records-invalid" };
+    }
+    if (record.recordKind === "mx") mxRecords.push(record);
+  }
+  if (mxRecords.length === 0) {
+    return { status: "unavailable", reason: "mx-records-unavailable" };
+  }
+  if (mxRecords.length > MAX_DOMAINS) {
+    return { status: "unavailable", reason: "mx-records-invalid" };
+  }
+
+  const hosts: string[] = [];
+  for (const record of mxRecords) {
+    if (
+      record.recordType !== "MX" ||
+      normalizedDomain(record.lookupName) !== receivingDomain ||
+      record.selectorKey !== "" ||
+      !Number.isSafeInteger(record.answerIndex) ||
+      (record.answerIndex as number) < 0
+    ) {
+      return { status: "unavailable", reason: "mx-records-invalid" };
+    }
+    if (record.state === "absent" || record.state === "unresolved") {
+      return { status: "unavailable", reason: "mx-records-unavailable" };
+    }
+    if (record.state !== "present") {
+      return { status: "unavailable", reason: "mx-records-invalid" };
+    }
+    if (record.errorCode !== null || typeof record.value !== "string") {
+      return { status: "unavailable", reason: "mx-records-invalid" };
+    }
+    const parsed = parseSnapshotMxValue(record.value);
+    if (
+      parsed === null ||
+      record.preference !== parsed.preference ||
+      !Number.isSafeInteger(record.preference)
+    ) {
+      return { status: "unavailable", reason: "mx-records-invalid" };
+    }
+    const host = normalizedDomain(parsed.host);
+    if (host === null) {
+      return { status: "unavailable", reason: "mx-records-invalid" };
+    }
+    if (!hosts.includes(host)) hosts.push(host);
+  }
+  if (hosts.length === 0) {
+    return { status: "unavailable", reason: "mx-records-unavailable" };
+  }
+  return { status: "available", hosts: Object.freeze(hosts) };
+}
+
+function parseSnapshotMxValue(
+  value: string,
+): { readonly preference: number; readonly host: string } | null {
+  const match = /^(\d{1,5})[ \t]+([^\s]+)\.?$/u.exec(value.trim());
+  if (match === null || match[1] === undefined || match[2] === undefined) return null;
+  const preference = Number(match[1]);
+  if (!Number.isSafeInteger(preference) || preference > 65_535) return null;
+  return { preference, host: match[2] };
+}
+
+function normalizedTenantId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  return normalized.length > 0 &&
+    normalized.length <= MAX_TENANT_ID_LENGTH &&
+    !hasControlCharacter(normalized)
+    ? normalized
+    : null;
+}
+
+function hasControlCharacter(value: string): boolean {
+  return [...value].some((character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f;
+  });
+}
+
+function observationTime(value: Date | string | undefined): number | null {
+  const date = value === undefined ? new Date() : value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date.getTime() : null;
+}
+
+function canonicalObservationTime(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const millis = Date.parse(value);
+  return Number.isFinite(millis) ? new Date(millis).toISOString() : null;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function quality(

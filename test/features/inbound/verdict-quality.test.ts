@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-
+import type { DomainDnsSnapshot, DomainDnsSnapshotRecord } from "../../../src/domains/snapshot";
 import {
   assessInboundEvidence,
+  createTrustedInboundMxObservation,
   type InboundAssessabilityStore,
   persistInboundQuality,
   summariseInboundVerdicts,
@@ -20,6 +21,209 @@ const directHeaders = {
 };
 
 describe("inbound verdict quality", () => {
+  it("derives a trusted MX observation from the tenant-bound current snapshot", () => {
+    const trusted = createTrustedInboundMxObservation({
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: snapshot(),
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: [],
+      now: new Date("2026-08-26T12:00:00.000Z"),
+    });
+
+    expect(trusted).toMatchObject({
+      status: "available",
+      source: "domain-dns-snapshot",
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      observedAt: "2026-08-26T00:00:00.000Z",
+      hosts: ["mx.mailbox.invalid"],
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: [],
+      unavailableReason: null,
+    });
+    expect(
+      assessInboundEvidence({ trustedMxObservation: trusted, headers: directHeaders }),
+    ).toMatchObject({
+      status: "assessable",
+      scoreable: true,
+    });
+  });
+
+  it.each([
+    ["snapshot-unavailable", null, "2026-08-26T12:00:00.000Z"],
+    [
+      "snapshot-tenant-mismatch",
+      snapshot({ tenantId: "other-tenant" }),
+      "2026-08-26T12:00:00.000Z",
+    ],
+    ["snapshot-domain-mismatch", snapshot({ domain: "other.invalid" }), "2026-08-26T12:00:00.000Z"],
+    [
+      "snapshot-stale",
+      snapshot({ observedAt: "2026-08-24T11:59:59.999Z" }),
+      "2026-08-26T12:00:00.000Z",
+    ],
+  ] as const)("returns unavailable for %s", (reason, current, now) => {
+    const trusted = createTrustedInboundMxObservation({
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: current,
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: [],
+      now: new Date(now),
+    });
+
+    expect(trusted).toMatchObject({
+      status: "unavailable",
+      hosts: [],
+      unavailableReason: reason,
+    });
+    expect(
+      assessInboundEvidence({ trustedMxObservation: trusted, headers: directHeaders }),
+    ).toMatchObject({
+      status: "unavailable",
+      reason: "mx-observation-unavailable",
+      exclusion: { fromScores: true, fromRates: true, visible: true },
+    });
+  });
+
+  it.each([
+    ["absent", "absent", null],
+    ["unresolved", "unresolved", null],
+    ["malformed value", "present", "not-an-mx-record"],
+    ["missing MX record", null, null],
+  ] as const)("does not accept %s snapshot MX evidence", (_label, state, value) => {
+    const current =
+      state === null
+        ? snapshot({ records: [] })
+        : snapshot({
+            records: [
+              mxRecord({
+                state,
+                value,
+                preference: state === "present" && value === "not-an-mx-record" ? null : 10,
+              }),
+            ],
+          });
+    const trusted = createTrustedInboundMxObservation({
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: current,
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: [],
+      now: new Date("2026-08-26T12:00:00.000Z"),
+    });
+
+    expect(trusted.status).toBe("unavailable");
+    expect(trusted.hosts).toEqual([]);
+  });
+
+  it("does not retain malformed snapshot RDATA or expose the internal brand", () => {
+    const secret = "snapshot-rdata-must-not-leak";
+    const trusted = createTrustedInboundMxObservation({
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: snapshot({
+        records: [mxRecord({ value: `${"x".repeat(2_000)}.${secret}`, preference: null })],
+      }),
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: [],
+      now: new Date("2026-08-26T12:00:00.000Z"),
+    });
+
+    expect(trusted.status).toBe("unavailable");
+    expect(JSON.stringify(trusted)).not.toContain(secret);
+    expect(Object.keys(trusted)).not.toContain("trustedInboundMxObservationBrand");
+  });
+
+  it("requires explicit bounded mailbox and gateway configuration", () => {
+    const input = {
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: snapshot(),
+      now: new Date("2026-08-26T12:00:00.000Z"),
+    };
+
+    expect(
+      createTrustedInboundMxObservation({
+        ...input,
+        expectedMailboxDomains: [],
+        skipListedGatewayDomains: [],
+      }),
+    ).toMatchObject({ status: "unavailable", unavailableReason: "mailbox-domains-unavailable" });
+    expect(
+      createTrustedInboundMxObservation({
+        ...input,
+        expectedMailboxDomains: ["mx.mailbox.invalid"],
+      }),
+    ).toMatchObject({ status: "unavailable", unavailableReason: "gateway-list-unavailable" });
+  });
+
+  it("uses only the trusted observation and ignores attacker-controlled recipient domains", () => {
+    const trusted = createTrustedInboundMxObservation({
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: snapshot(),
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: [],
+      now: new Date("2026-08-26T12:00:00.000Z"),
+    });
+
+    const assessment = assessInboundEvidence({
+      trustedMxObservation: trusted,
+      mxObservation: {
+        status: "unavailable",
+        hosts: [],
+      },
+      headers: {
+        ...directHeaders,
+        recipientDomains: ["attacker.invalid"],
+      },
+    });
+
+    expect(assessment).toMatchObject({ status: "assessable", scoreable: true });
+    expect(JSON.stringify(assessment.evidence)).not.toContain("attacker.invalid");
+  });
+
+  it("detects an unlisted gateway from a trusted snapshot and honours the approved list", () => {
+    const snapshotWithGateway = snapshot({
+      records: [mxRecord({ value: "10 edge.gateway.invalid.", preference: 10 })],
+    });
+    const unapproved = createTrustedInboundMxObservation({
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: snapshotWithGateway,
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: [],
+      now: new Date("2026-08-26T12:00:00.000Z"),
+    });
+    const approved = createTrustedInboundMxObservation({
+      tenantId: "tenant-a",
+      receivingDomain: "tenant.invalid",
+      snapshot: snapshotWithGateway,
+      expectedMailboxDomains: ["mx.mailbox.invalid"],
+      skipListedGatewayDomains: ["edge.gateway.invalid"],
+      now: new Date("2026-08-26T12:00:00.000Z"),
+    });
+
+    expect(
+      assessInboundEvidence({
+        trustedMxObservation: unapproved,
+        expectedMailboxDomains: ["edge.gateway.invalid"],
+        skipListedGatewayDomains: ["edge.gateway.invalid"],
+        headers: directHeaders,
+      }),
+    ).toMatchObject({
+      status: "not-assessable",
+      reason: "gateway-in-path",
+    });
+    expect(
+      assessInboundEvidence({ trustedMxObservation: approved, headers: directHeaders }),
+    ).toMatchObject({
+      status: "assessable",
+    });
+  });
+
   it("keeps a direct mailbox path assessable and exposes score inclusion", () => {
     const assessment = assessInboundEvidence({
       mxObservation: directMx,
@@ -248,3 +452,30 @@ describe("inbound verdict quality", () => {
     });
   });
 });
+
+function snapshot(overrides: Partial<DomainDnsSnapshot> = {}): DomainDnsSnapshot {
+  return {
+    id: "snapshot-a",
+    tenantId: "tenant-a",
+    domain: "tenant.invalid",
+    observedAt: "2026-08-26T00:00:00.000Z",
+    trigger: "scheduled",
+    records: [mxRecord()],
+    ...overrides,
+  };
+}
+
+function mxRecord(overrides: Partial<DomainDnsSnapshotRecord> = {}): DomainDnsSnapshotRecord {
+  return {
+    recordKind: "mx",
+    lookupName: "tenant.invalid",
+    recordType: "MX",
+    selectorKey: "",
+    answerIndex: 0,
+    state: "present",
+    value: "10 mx.mailbox.invalid.",
+    preference: 10,
+    errorCode: null,
+    ...overrides,
+  };
+}
