@@ -1,7 +1,8 @@
+import { Button } from "@m7kni/ui";
+import { ShieldCheckIcon, WarningIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, Panel } from "./design-system.jsx";
 
 export async function submitSpamCheck(file, request = defaultFetch) {
   if (!(file instanceof Blob) || file.size === 0) {
@@ -112,52 +113,81 @@ export default function SpamCheckPage({ request = defaultFetch }) {
   }
 
   return (
-    <section aria-label="Spam check">
-      <p className="eyebrow">Operator tool</p>
-      <h1>Spam check</h1>
-      <p>
-        Get a SpamAssassin score, the matched rules, and the full diagnostic report for one raw
-        message.
-      </p>
-
-      <Panel aria-label="Spam check privacy disclosure">
-        <h2>Before you upload</h2>
-        <p>
-          The raw message content will be sent to Postmark&apos;s SpamCheck API for this request. It
-          is an operator-initiated check only; TrustHeader does not send messages automatically.
+    <section aria-label="Spam check" className="grid max-w-4xl gap-6" data-v2-findings="spam-check">
+      <header className="grid gap-1">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Operator tool
         </p>
-        <p>
-          TrustHeader retains neither the message nor the SpamCheck result beyond this browser
-          session. Do not upload a message unless you accept sending its content to Postmark.
+        <h1 className="text-lg font-semibold text-ink">Spam check</h1>
+        <p className="text-sm text-ink-soft">
+          Get a SpamAssassin score, the matched rules, and the full diagnostic report for one raw
+          message.
         </p>
-      </Panel>
+      </header>
 
-      <Panel as="form" aria-label="Upload a raw message" onSubmit={handleSubmit}>
-        <label className="field" htmlFor="spam-check-file">
-          <span>Raw message file</span>
+      <section
+        aria-label="Spam check privacy disclosure"
+        className="grid gap-3 border-y border-border bg-surface px-6 py-5"
+      >
+        <div className="flex items-center gap-2">
+          <ShieldCheckIcon aria-hidden="true" className="size-4 text-ink-muted" />
+          <h2 className="text-md font-semibold text-ink">Before you upload</h2>
+        </div>
+        <div className="grid gap-2 text-sm text-ink-soft">
+          <p>
+            The raw message content will be sent to Postmark&apos;s SpamCheck API for this request.
+            It is an operator-initiated check only; TrustHeader does not send messages
+            automatically.
+          </p>
+          <p>
+            TrustHeader retains neither the message nor the SpamCheck result beyond this browser
+            session. Do not upload a message unless you accept sending its content to Postmark.
+          </p>
+        </div>
+      </section>
+
+      <form
+        aria-label="Upload a raw message"
+        className="grid gap-4 border-y border-border bg-surface px-6 py-5"
+        onSubmit={handleSubmit}
+      >
+        <label className="grid gap-2" htmlFor="spam-check-file">
+          <span className="text-sm font-medium text-ink">Raw message file</span>
           <input
+            className="block w-full rounded-control border border-border bg-raised px-3 py-2 text-sm text-ink file:mr-3 file:border-0 file:bg-transparent file:font-medium file:text-ink"
             id="spam-check-file"
             type="file"
             accept=".eml,message/rfc822,text/plain"
             onChange={handleFileChange}
           />
-          <small>Choose a raw .eml message. Nothing is sent when you choose a file.</small>
+          <small className="text-xs text-ink-muted">
+            Choose a raw .eml message. Nothing is sent when you choose a file.
+          </small>
         </label>
         {file !== null ? (
-          <p aria-live="polite">
-            Selected: <strong>{file.name || "raw message"}</strong>
+          <p aria-live="polite" className="font-mono text-xs text-ink-soft">
+            Selected: <strong className="font-medium text-ink">{file.name || "raw message"}</strong>
           </p>
         ) : null}
-        <Button type="submit" disabled={file === null || state.status === "loading"}>
-          {state.status === "loading" ? "Checking message…" : "Analyze message"}
-        </Button>
-      </Panel>
+        <div>
+          <Button type="submit" disabled={file === null || state.status === "loading"} size="sm">
+            {state.status === "loading" ? "Checking message…" : "Analyze message"}
+          </Button>
+        </div>
+      </form>
 
       {state.status === "error" ? (
-        <Panel variant="warning" role="alert" aria-label="Spam check error">
-          <h2>Spam check unavailable</h2>
-          <p>{state.message}</p>
-        </Panel>
+        <section
+          aria-label="Spam check error"
+          className="grid grid-cols-[auto_1fr] gap-3 border-l-2 border-border-strong bg-surface px-6 py-4"
+          role="alert"
+        >
+          <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-ink-muted" />
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Spam check unavailable</h2>
+            <p className="mt-1 text-sm text-ink-soft">{state.message}</p>
+          </div>
+        </section>
       ) : null}
       {state.status === "ready" && state.result !== null ? (
         <SpamCheckResult result={state.result} />
@@ -168,31 +198,80 @@ export default function SpamCheckPage({ request = defaultFetch }) {
 
 export function SpamCheckResult({ result }) {
   return (
-    <div data-screen="spam-check-result">
-      <Panel aria-label="SpamAssassin result">
-        <h2>SpamAssassin result</h2>
-        <p>
-          <strong>Score:</strong> <span data-testid="spam-check-score">{result.score}</span>
+    <div className="grid gap-6" data-screen="spam-check-result">
+      <section
+        aria-label="SpamAssassin result"
+        className="grid gap-3 border-y border-border bg-surface px-6 py-5"
+        data-v2-finding="spam-check-score"
+      >
+        <div>
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Finding
+          </p>
+          <h2 className="text-md font-semibold text-ink">SpamAssassin result</h2>
+        </div>
+        <p className="text-sm text-ink-soft">
+          Recorded score:{" "}
+          <strong className="font-mono text-lg font-medium text-ink" data-testid="spam-check-score">
+            {result.score}
+          </strong>
         </p>
-      </Panel>
-      <Panel aria-label="Matched SpamAssassin rules">
-        <h2>Matched rules</h2>
+      </section>
+      <section
+        aria-label="Matched SpamAssassin rules"
+        className="border-y border-border bg-surface"
+        data-v2-evidence="spam-check-rules"
+      >
+        <div className="border-b border-border px-6 py-3">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Evidence
+          </p>
+          <h2 className="text-md font-semibold text-ink">Matched SpamAssassin rules</h2>
+        </div>
         {result.rules.length === 0 ? (
-          <p>No matched rules were returned.</p>
+          <p className="px-6 py-4 text-sm text-ink-soft">No matched rules were returned.</p>
         ) : (
-          <ul>
+          <ul className="divide-y divide-border">
             {result.rules.map((rule) => (
-              <li key={`${rule.name}:${rule.score}`}>
-                <strong>{rule.name}</strong> ({rule.score}): {rule.description}
+              <li className="grid gap-1 px-6 py-4" key={`${rule.name}:${rule.score}`}>
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <strong className="font-mono text-sm font-medium text-ink">{rule.name}</strong>
+                  <span className="font-mono text-xs text-ink-muted">score {rule.score}</span>
+                </div>
+                <p className="text-sm text-ink-soft">{rule.description}</p>
               </li>
             ))}
           </ul>
         )}
-      </Panel>
-      <Panel aria-label="SpamAssassin long-form report">
-        <h2>Long-form report</h2>
-        <pre>{result.report}</pre>
-      </Panel>
+      </section>
+      <section
+        aria-label="SpamAssassin long-form report"
+        className="border-y border-border bg-surface"
+        data-v2-evidence="spam-check-report"
+      >
+        <div className="border-b border-border px-6 py-3">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Evidence
+          </p>
+          <h2 className="text-md font-semibold text-ink">Long-form report</h2>
+        </div>
+        <pre className="overflow-x-auto px-6 py-4 font-mono text-xs leading-5 text-ink-soft">
+          {result.report}
+        </pre>
+      </section>
+      <section
+        aria-label="Recommended next step"
+        className="border-l-2 border-border-strong bg-surface px-6 py-4"
+        data-v2-remediation="spam-check"
+      >
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Recommended next step
+        </p>
+        <p className="mt-1 text-sm text-ink-soft">
+          Review the score and evidence before changing a message or sending configuration. If rules
+          are present, address their described signals, then analyze a fresh message.
+        </p>
+      </section>
     </div>
   );
 }

@@ -2,25 +2,33 @@ import { useCallback, useEffect, useState } from "react";
 
 import Overview from "../features/overview/overview.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, ErrorState, Explanation, LoadingState } from "./design-system.jsx";
+import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export function OverviewGuidance() {
   return (
-    <Explanation id="overview-guidance" summary="How to read this overview">
-      <p>
-        The aligned pass rate counts messages where the domain visible to the recipient matches a
-        sender identity authenticated by SPF or DKIM. A higher rate means more observed mail could
-        be verified as belonging to the domain.
-      </p>
-      <p>
-        “Needs attention” identifies a domain with a finding to review. A domain that could not be
-        checked is not treated as passing or failing, and should be checked again before changing
-        mail settings. The panel qualifies current DNS publication and verification state; a stored
-        assessment grade does not independently qualify because it can include historical report
-        evidence, skipped checks, and transient inputs. Stored grades remain visible in assessment
-        history and recent activity.
-      </p>
-    </Explanation>
+    <details className="border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
+      <summary
+        aria-controls="overview-guidance-content"
+        className="cursor-pointer font-medium text-ink"
+      >
+        How to read this overview
+      </summary>
+      <div id="overview-guidance-content" className="grid gap-3 pt-3" aria-live="polite">
+        <p>
+          The aligned pass rate counts messages where the domain visible to the recipient matches a
+          sender identity authenticated by SPF or DKIM. A higher rate means more observed mail could
+          be verified as belonging to the domain.
+        </p>
+        <p>
+          “Needs attention” identifies a domain with a finding to review. A domain that could not be
+          checked is not treated as passing or failing, and should be checked again before changing
+          mail settings. The panel qualifies current DNS publication and verification state; a
+          stored assessment grade does not independently qualify because it can include historical
+          report evidence, skipped checks, and transient inputs. Stored grades remain visible in
+          assessment history and recent activity.
+        </p>
+      </div>
+    </details>
   );
 }
 
@@ -76,7 +84,7 @@ export default function OverviewPage() {
   if (state.status === "loading") {
     return (
       <div data-screen="overview">
-        <LoadingState count={4} label="Loading overview" />
+        <RouteLoadingState label="Loading overview" />
       </div>
     );
   }

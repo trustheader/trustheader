@@ -1,6 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { isSpamCheckResult, submitSpamCheck } from "../../src/client/spam-check.jsx";
+import SpamCheckPage, {
+  isSpamCheckResult,
+  SpamCheckResult,
+  submitSpamCheck,
+} from "../../src/client/spam-check.jsx";
 
 const result = {
   score: -0.1,
@@ -15,6 +21,23 @@ const result = {
 };
 
 describe("spam-check client", () => {
+  it("renders the v2 Findings structure without changing the upload boundary", () => {
+    const page = renderToStaticMarkup(createElement(SpamCheckPage));
+    const findings = renderToStaticMarkup(createElement(SpamCheckResult, { result }));
+
+    expect(page).toContain('data-v2-findings="spam-check"');
+    expect(page).toContain("sent to Postmark&#x27;s SpamCheck API for this request");
+    expect(page).toContain("Nothing is sent when you choose a file.");
+    expect(page).toContain('aria-label="Upload a raw message"');
+    expect(page).toContain('aria-label="Spam check privacy disclosure"');
+    expect(findings).toContain('data-screen="spam-check-result"');
+    expect(findings).toContain('data-v2-finding="spam-check-score"');
+    expect(findings).toContain('data-v2-evidence="spam-check-rules"');
+    expect(findings).toContain('data-v2-evidence="spam-check-report"');
+    expect(findings).toContain('data-v2-remediation="spam-check"');
+    expect(findings).toContain('data-testid="spam-check-score"');
+  });
+
   it("sends the selected file only when the submit action calls the request helper", async () => {
     const file = new File(["From: sender@example.invalid\r\n\r\nHello"], "message.eml", {
       type: "message/rfc822",

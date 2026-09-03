@@ -158,9 +158,13 @@ describe("overview client", () => {
   it("renders the populated TrustHeader overview structure and an honest trend preview", () => {
     const html = renderToStaticMarkup(createElement(Overview, { overview }));
 
+    expect(html).toContain('data-v2-dashboard="overview"');
+    expect(html).toContain('data-v2-stat-strip="overview-primary"');
+    expect(html).toContain('data-v2-stat-strip="overview-inclusion"');
+    expect(html).toContain('data-v2-status-word="could-not-check"');
     expect(html).toContain('aria-label="Overview statistics"');
     expect(html).toContain('aria-label="Overview activity"');
-    expect(html).toContain("grid-template-columns:repeat(auto-fit, minmax(320px, 1fr))");
+    expect(html).toContain("lg:grid-cols-2");
     expect(html).toContain("Domains needing attention");
     expect(html).toContain("Recent activity");
     expect(html).toContain("Aligned pass rate, all domains");
@@ -187,7 +191,8 @@ describe("overview client", () => {
     );
 
     expect(html).toContain("Unknown state");
-    expect(html).toContain("status-pill-neutral");
+    expect(html).toContain('data-v2-status-word="future-state"');
+    expect(html).toContain("○ UNKNOWN");
     expect(html).toContain('href="/domains/example.com"');
   });
 
@@ -204,7 +209,8 @@ describe("overview client", () => {
     );
 
     expect(html).toContain("Start by adding a monitored domain");
-    expect(html).toContain('class="stepper"');
+    expect(html).toContain('data-v2-journey-rail="first-run"');
+    expect(html).not.toContain('class="stepper"');
     expect(html).toContain("Add domain");
     expect(html).toContain("Publish records");
     expect(html).toContain("Wait for reports");

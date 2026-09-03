@@ -1,96 +1,104 @@
-import { Activity, Clock3, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Button, StatStrip, StatusWord } from "@m7kni/ui";
+import { ActivityIcon, ClockIcon, ShieldWarningIcon, WarningIcon } from "@phosphor-icons/react";
 
-import {
-  Button,
-  EmptyState,
-  Panel,
-  StatCard,
-  StatusPill,
-  Stepper,
-} from "../../client/design-system.jsx";
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
 
 const attentionPresentation = {
-  "action-needed": {
-    label: "Action needed",
-    tone: "ember",
-    Icon: ShieldAlert,
-  },
-  "could-not-check": {
-    label: "Could not check",
-    tone: "warn",
-    Icon: TriangleAlert,
-  },
-  stale: { label: "Stale", tone: "warn", Icon: Clock3 },
-  unchecked: { label: "Not checked", tone: "neutral", Icon: Clock3 },
+  "action-needed": { label: "Action needed", status: "fail", Icon: ShieldWarningIcon },
+  "could-not-check": { label: "Could not check", status: "warn", Icon: WarningIcon },
+  stale: { label: "Stale", status: "warn", Icon: ClockIcon },
+  unchecked: { label: "Not checked", neutralWord: "NOT CHECKED", status: null, Icon: ClockIcon },
 };
 
 const unknownAttentionPresentation = {
   label: "Unknown state",
-  tone: "neutral",
-  Icon: Clock3,
+  neutralWord: "UNKNOWN",
+  status: null,
+  Icon: ClockIcon,
 };
 
 export default function Overview({ overview }) {
   if (overview.monitoredDomains === 0) return <FirstRunOverview />;
+
   return (
-    <>
-      <div className="page-heading">
-        <p className="eyebrow">Monitoring</p>
-        <h1>Overview</h1>
-        <p>
+    <div className="grid gap-6" data-v2-dashboard="overview">
+      <header className="grid gap-1">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Monitoring
+        </p>
+        <h1 className="text-lg font-semibold text-ink">Overview</h1>
+        <p className="text-sm text-ink-soft">
           Current stored posture and observed mail activity across {overview.monitoredDomains}{" "}
           monitored {overview.monitoredDomains === 1 ? "domain" : "domains"}.
         </p>
-      </div>
+      </header>
 
-      <section aria-label="Overview statistics" className="overview-statistics-grid">
-        <StatCard label="Domains monitored" value={overview.monitoredDomains} />
-        <StatCard label="Messages observed (30d)" value={formatInteger(overview.messageVolume)} />
-        <StatCard
-          label="Aligned pass rate (30d)"
-          value={
-            overview.alignedPassRate === null
-              ? "Unavailable"
-              : `${formatPercent(overview.alignedPassRate)}%`
-          }
+      <StatStrip
+        aria-label="Overview statistics"
+        data-v2-stat-strip="overview-primary"
+        stats={primaryStats(overview)}
+      />
+
+      <section aria-label="Report inclusion origin" className="grid gap-3">
+        <div>
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Report inclusion origin
+          </p>
+          <p className="text-xs text-ink-muted">
+            These populations stay separate so operator-included and unassessed traffic cannot be
+            mistaken for authentic evidence.
+          </p>
+        </div>
+        <StatStrip
+          data-v2-stat-strip="overview-inclusion"
+          stats={inclusionStats(overview.authenticityOrigins)}
         />
-        <StatCard label="Sending sources (30d)" value={formatInteger(overview.sendingSources)} />
       </section>
 
-      <InclusionOriginPanel origins={overview.authenticityOrigins} />
-
-      <section
-        aria-label="Overview activity"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
-          gap: "1.5rem",
-          marginBottom: "1.75rem",
-          alignItems: "start",
-        }}
-      >
+      <section aria-label="Overview activity" className="grid items-start gap-6 lg:grid-cols-2">
         <AttentionPanel items={overview.attention} />
         <ActivityPanel items={overview.recentActivity} />
       </section>
 
       <AlignmentTrendPanel alignedPassRate={overview.alignedPassRate} />
-    </>
+    </div>
   );
 }
 
-function InclusionOriginPanel({ origins }) {
+function primaryStats(overview) {
+  return [
+    { label: "Domains monitored", value: formatInteger(overview.monitoredDomains) },
+    { label: "Messages observed (30d)", value: formatInteger(overview.messageVolume) },
+    {
+      label: "Aligned pass rate (30d)",
+      value:
+        overview.alignedPassRate === null
+          ? "Unavailable"
+          : `${formatPercent(overview.alignedPassRate)}%`,
+    },
+    { label: "Sending sources (30d)", value: formatInteger(overview.sendingSources) },
+  ];
+}
+
+function inclusionStats(origins) {
   const resolvedOrigins = origins ?? emptyAuthenticityOrigins();
-  return (
-    <section aria-label="Report inclusion origin" className="overview-statistics-grid">
-      <PopulationCard
-        title="Authentically included"
-        population={resolvedOrigins.authenticallyIncluded}
-      />
-      <PopulationCard title="Operator included" population={resolvedOrigins.operatorIncluded} />
-      <PopulationCard title="Unassessed" population={resolvedOrigins.unassessed} />
-    </section>
-  );
+  return [
+    populationStat("Authentically included", resolvedOrigins.authenticallyIncluded),
+    populationStat("Operator included", resolvedOrigins.operatorIncluded),
+    populationStat("Unassessed", resolvedOrigins.unassessed),
+  ];
+}
+
+function populationStat(label, population) {
+  const passRate =
+    population.alignedPassRate === null
+      ? "Aligned pass rate unavailable"
+      : `${formatPercent(population.alignedPassRate)}% aligned pass rate`;
+  return {
+    label,
+    value: formatInteger(population.messageVolume),
+    note: `${passRate} · ${formatInteger(population.sendingSources)} sending sources`,
+  };
 }
 
 function emptyAuthenticityOrigins() {
@@ -102,100 +110,110 @@ function emptyAuthenticityOrigins() {
   };
 }
 
-function PopulationCard({ title, population }) {
-  return (
-    <Panel>
-      <h2>{title}</h2>
-      <dl className="panel-stack">
-        <div>
-          <dt>Messages observed (30d)</dt>
-          <dd>{formatInteger(population.messageVolume)}</dd>
-        </div>
-        <div>
-          <dt>Aligned pass rate</dt>
-          <dd>
-            {population.alignedPassRate === null
-              ? "Unavailable"
-              : `${formatPercent(population.alignedPassRate)}%`}
-          </dd>
-        </div>
-        <div>
-          <dt>Sending sources</dt>
-          <dd>{formatInteger(population.sendingSources)}</dd>
-        </div>
-      </dl>
-    </Panel>
-  );
-}
-
 export function FirstRunOverview() {
   return (
-    <>
-      <div className="page-heading">
-        <p className="eyebrow">First run</p>
-        <h1>Start by adding a monitored domain</h1>
-        <p>
+    <div className="grid max-w-3xl gap-6" data-v2-dashboard="overview">
+      <header className="grid gap-1">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          First run
+        </p>
+        <h1 className="text-lg font-semibold text-ink">Start by adding a monitored domain</h1>
+        <p className="text-sm text-ink-soft">
           Publishing the required DNS records is the point at which reporting can begin. Until then,
           an empty dashboard is expected.
         </p>
-      </div>
+      </header>
 
-      <div style={{ maxWidth: "40rem", marginBottom: "1.75rem" }}>
-        <Stepper steps={onboardingSteps} />
-      </div>
+      <ol
+        className="grid divide-y divide-border border-y border-border"
+        data-v2-journey-rail="first-run"
+      >
+        {onboardingSteps.map((step, index) => (
+          <li className="grid grid-cols-[2rem_1fr] gap-3 px-5 py-4" key={step.title}>
+            <span className="font-mono text-xs text-ink-muted" aria-hidden="true">
+              {String(index + 1).padStart(2, "0")}
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-ink">{step.title}</h2>
+              <p className="mt-1 text-sm text-ink-soft">{step.description}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
 
-      <Panel style={{ maxWidth: "40rem", padding: "1.75rem" }}>
-        <h2 style={{ margin: "0 0 1rem" }}>Set up reporting</h2>
-        <ol style={onboardingListStyle}>
+      <section
+        className="grid gap-4 border-y border-border bg-surface px-6 py-5"
+        aria-labelledby="setup-heading"
+      >
+        <div>
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Next action
+          </p>
+          <h2 id="setup-heading" className="text-md font-semibold text-ink">
+            Set up reporting
+          </h2>
+        </div>
+        <ol className="grid list-decimal gap-3 pl-5 text-sm text-ink-soft">
           <li>
-            <strong>Add a monitored domain.</strong> Choose the domain and the ingest mode that fits
-            its routing.
+            <strong className="font-medium text-ink">Add a monitored domain.</strong> Choose the
+            domain and the ingest mode that fits its routing.
           </li>
           <li>
-            <strong>Publish the generated DNS records.</strong> Verification checks the exact
-            records, rather than asking for confirmation.
+            <strong className="font-medium text-ink">Publish the generated DNS records.</strong>{" "}
+            Verification checks the exact records, rather than asking for confirmation.
           </li>
           <li>
-            <strong>Wait for reports.</strong> Receiver schedules vary, so first data may take
-            several days after verification succeeds.
+            <strong className="font-medium text-ink">Wait for reports.</strong> Receiver schedules
+            vary, so first data may take several days after verification succeeds.
           </li>
         </ol>
-        <div style={{ marginTop: "1.5rem" }}>
-          <Button as="a" href="/domains/new">
-            Add a monitored domain
+        <div>
+          <Button asChild size="sm">
+            <a href="/domains/new">Add a monitored domain</a>
           </Button>
         </div>
-      </Panel>
+      </section>
 
-      <Panel style={{ marginTop: "1.75rem" }}>
-        <EmptyState title="No reports yet">
+      <section
+        className="border-l-2 border-border-strong bg-surface px-6 py-4"
+        aria-labelledby="empty-overview-heading"
+      >
+        <h2 id="empty-overview-heading" className="text-sm font-semibold text-ink">
+          No reports yet
+        </h2>
+        <p className="mt-1 text-sm text-ink-soft">
           There are no monitored domains yet. Once a domain is verified, this view will clearly
           distinguish waiting for reports from a missing DNS record that prevents delivery.
-        </EmptyState>
-      </Panel>
-    </>
+        </p>
+      </section>
+    </div>
   );
 }
 
 function AttentionPanel({ items }) {
   return (
-    <Panel variant="flush" aria-labelledby="attention-heading">
-      <h2 id="attention-heading" style={panelHeadingStyle}>
-        Domains needing attention
-      </h2>
+    <section className="border-y border-border bg-surface" aria-labelledby="attention-heading">
+      <div className="border-b border-border px-6 py-3">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Review queue
+        </p>
+        <h2 id="attention-heading" className="text-md font-semibold text-ink">
+          Domains needing attention
+        </h2>
+      </div>
       {items.length === 0 ? (
-        <EmptyState title="No stored domain-health findings">
+        <EmptyRegion title="No stored domain-health findings">
           Every current stored snapshot is verified. This does not claim that an unchecked or stale
           result is healthy.
-        </EmptyState>
+        </EmptyRegion>
       ) : (
-        <ul style={listStyle}>
+        <ul className="divide-y divide-border">
           {items.map((item) => (
             <AttentionRow item={item} key={item.policyDomain} />
           ))}
         </ul>
       )}
-    </Panel>
+    </section>
   );
 }
 
@@ -203,50 +221,67 @@ function AttentionRow({ item }) {
   const presentation = attentionPresentation[item.state] ?? unknownAttentionPresentation;
   const Icon = presentation.Icon;
   return (
-    <li style={rowStyle}>
-      <span style={iconTileStyle} aria-hidden="true">
-        <Icon size={16} />
-      </span>
-      <a href={item.href} style={{ minWidth: 0, flex: 1, color: "inherit" }}>
-        <strong style={{ display: "block" }}>{item.policyDomain}</strong>
-        <span style={{ display: "block", color: "var(--color-ink-faint)" }}>
-          {attentionDetail(item)}
-        </span>
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-6 py-3">
+      <Icon aria-hidden="true" className="size-4 text-ink-muted" />
+      <a className="min-w-0" href={item.href}>
+        <strong className="block font-mono text-sm font-medium text-ink">
+          {item.policyDomain}
+        </strong>
+        <span className="block text-xs text-ink-muted">{attentionDetail(item)}</span>
       </a>
-      <StatusPill tone={presentation.tone}>{presentation.label}</StatusPill>
+      <AttentionStatus presentation={presentation} state={item.state} />
     </li>
+  );
+}
+
+function AttentionStatus({ presentation, state }) {
+  if (presentation.status !== null) {
+    return (
+      <StatusWord
+        data-v2-status-word={state}
+        note={presentation.label}
+        status={presentation.status}
+      />
+    );
+  }
+  return (
+    <span className="inline-flex items-baseline gap-2" data-v2-status-word={state}>
+      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
+        ○ {presentation.neutralWord}
+      </span>
+      <span className="text-xs text-ink-muted">{presentation.label}</span>
+    </span>
   );
 }
 
 function ActivityPanel({ items }) {
   return (
-    <Panel variant="flush" aria-labelledby="activity-heading">
-      <h2 id="activity-heading" style={panelHeadingStyle}>
-        Recent activity
-      </h2>
+    <section className="border-y border-border bg-surface" aria-labelledby="activity-heading">
+      <div className="border-b border-border px-6 py-3">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Stored events
+        </p>
+        <h2 id="activity-heading" className="text-md font-semibold text-ink">
+          Recent activity
+        </h2>
+      </div>
       {items.length === 0 ? (
-        <EmptyState title="No persisted activity yet">
+        <EmptyRegion title="No persisted activity yet">
           Assessments and alert events will appear here after they are stored.
-        </EmptyState>
+        </EmptyRegion>
       ) : (
-        <ul style={listStyle}>
+        <ul className="divide-y divide-border">
           {items.map((item) => {
-            const Icon = item.kind === "assessment" ? ShieldCheck : Activity;
+            const Icon = item.kind === "assessment" ? ShieldWarningIcon : ActivityIcon;
             return (
-              <li style={rowStyle} key={item.id}>
-                <span style={iconTileStyle} aria-hidden="true">
-                  <Icon size={16} />
-                </span>
-                <a href={item.href} style={{ minWidth: 0, flex: 1, color: "inherit" }}>
-                  <strong style={{ display: "block" }}>{item.title}</strong>
-                  <span
-                    style={{
-                      display: "block",
-                      color: "var(--color-ink-faint)",
-                    }}
-                  >
-                    {item.detail}
-                  </span>
+              <li
+                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-6 py-3"
+                key={item.id}
+              >
+                <Icon aria-hidden="true" className="size-4 text-ink-muted" />
+                <a className="min-w-0" href={item.href}>
+                  <strong className="block text-sm font-medium text-ink">{item.title}</strong>
+                  <span className="block truncate text-xs text-ink-muted">{item.detail}</span>
                 </a>
                 <Timestamp value={item.occurredAt} />
               </li>
@@ -254,7 +289,16 @@ function ActivityPanel({ items }) {
           })}
         </ul>
       )}
-    </Panel>
+    </section>
+  );
+}
+
+function EmptyRegion({ title, children }) {
+  return (
+    <div className="px-6 py-5">
+      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+      <p className="mt-1 text-sm text-ink-soft">{children}</p>
+    </div>
   );
 }
 
@@ -263,56 +307,70 @@ function AlignmentTrendPanel({ alignedPassRate }) {
   const position = alignedPassRate === null ? null : clampPercent(alignedPassRate);
 
   return (
-    <Panel
-      className="overview-trend-panel"
+    <section
+      className="border-y border-border bg-surface px-6 py-5"
       aria-labelledby="overview-trend-heading"
-      style={{ padding: "1.5rem" }}
     >
-      <div style={trendHeaderStyle}>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 id="overview-trend-heading" style={{ margin: 0 }}>
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Alignment trend
+          </p>
+          <h2 id="overview-trend-heading" className="text-md font-semibold text-ink">
             Aligned pass rate, all domains
           </h2>
-          <p style={trendCaptionStyle}>Last 30 days · count-weighted</p>
+          <p className="text-xs text-ink-muted">Last 30 days · count-weighted</p>
         </div>
-        <span style={trendValueStyle}>{rate === null ? "Unavailable" : `${rate}%`}</span>
+        <span className="font-mono text-xl font-semibold tabular-nums text-ink">
+          {rate === null ? "Unavailable" : `${rate}%`}
+        </span>
       </div>
 
       {rate === null ? (
-        <div style={trendUnavailableStyle} role="note">
+        <div
+          className="mt-5 border border-dashed border-border px-4 py-3 text-sm text-ink-muted"
+          role="note"
+        >
           No evaluated messages were available for the current 30-day window, so an aligned pass
           rate cannot be calculated.
         </div>
       ) : (
         <div
-          role="img"
           aria-label={`Current aligned pass rate: ${rate}%. Historical daily series is unavailable.`}
-          style={{ marginTop: "1.25rem" }}
+          className="mt-5"
+          role="img"
         >
-          <div style={trendTrackStyle}>
-            <span style={{ ...trendFillStyle, width: `${position}%` }} />
-            <span aria-hidden="true" style={{ ...trendMarkerStyle, left: `${position}%` }} />
+          <div className="relative h-2 bg-[color-mix(in_oklab,var(--color-fg-default)_14%,var(--color-bg-surface))]">
+            <span className="block h-full bg-accent" style={{ width: `${position}%` }} />
+            <span
+              aria-hidden="true"
+              className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 border-2 border-surface bg-accent"
+              style={{ left: `${position}%` }}
+            />
           </div>
-          <div style={trendScaleStyle} aria-hidden="true">
+          <div
+            aria-hidden="true"
+            className="mt-2 flex justify-between font-mono text-2xs text-ink-muted"
+          >
             <span>0%</span>
             <span>{rate}% current aggregate</span>
             <span>100%</span>
           </div>
-          <p style={trendNoteStyle}>
+          <p className="mt-3 text-xs text-ink-muted">
             Historical daily points are not included in the overview response; this is a current
             30-day aggregate preview.
           </p>
         </div>
       )}
 
-      <div style={trendFooterStyle}>
-        <span style={trendLegendStyle}>
-          <span aria-hidden="true" style={trendLegendDotStyle} />
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-ink-muted">
+        <span className="inline-flex items-center gap-2">
+          <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
           <span>Aligned pass rate</span>
         </span>
         <span>{rate === null ? "Unavailable" : `${rate}% current 30-day aggregate`}</span>
       </div>
-    </Panel>
+    </section>
   );
 }
 
@@ -349,12 +407,6 @@ function clampPercent(value) {
   return Math.min(100, Math.max(0, Number(value)));
 }
 
-const panelHeadingStyle = {
-  padding: "1.1rem 1.25rem .75rem",
-  margin: 0,
-  fontSize: "1rem",
-};
-
 const onboardingSteps = [
   {
     title: "Add domain",
@@ -369,124 +421,3 @@ const onboardingSteps = [
     description: "Receiver schedules vary, so first data may take several days.",
   },
 ];
-
-const onboardingListStyle = {
-  display: "grid",
-  gap: ".875rem",
-  paddingLeft: "1.25rem",
-  margin: 0,
-  color: "var(--color-ink-light)",
-  fontSize: ".875rem",
-  lineHeight: 1.6,
-};
-
-const listStyle = { listStyle: "none", margin: 0, padding: 0 };
-const rowStyle = {
-  display: "flex",
-  alignItems: "center",
-  gap: ".875rem",
-  padding: ".875rem 1.25rem",
-  borderTop: "1px solid var(--color-border)",
-  fontSize: ".8125rem",
-};
-const iconTileStyle = {
-  display: "grid",
-  width: "2.25rem",
-  height: "2.25rem",
-  flexShrink: 0,
-  placeItems: "center",
-  borderRadius: "var(--radius-lg)",
-  color: "var(--color-accent)",
-  background: "var(--color-accent-light)",
-};
-
-const trendHeaderStyle = {
-  display: "flex",
-  alignItems: "baseline",
-  justifyContent: "space-between",
-  gap: "1rem",
-  flexWrap: "wrap",
-};
-const trendCaptionStyle = {
-  margin: ".25rem 0 0",
-  color: "var(--color-ink-faint)",
-  fontSize: ".75rem",
-};
-const trendValueStyle = {
-  color: "var(--color-ink)",
-  fontFamily: "var(--font-mono)",
-  fontSize: "1.125rem",
-  fontWeight: 600,
-  fontVariantNumeric: "tabular-nums",
-};
-const trendTrackStyle = {
-  position: "relative",
-  height: ".5rem",
-  overflow: "visible",
-  borderRadius: "var(--radius-full)",
-  background: "var(--color-canvas-deep)",
-};
-const trendFillStyle = {
-  display: "block",
-  height: "100%",
-  borderRadius: "var(--radius-full)",
-  background: "var(--color-accent)",
-};
-const trendMarkerStyle = {
-  position: "absolute",
-  top: "50%",
-  width: ".875rem",
-  height: ".875rem",
-  border: "2px solid var(--color-surface)",
-  borderRadius: "var(--radius-full)",
-  background: "var(--color-accent)",
-  boxShadow: "0 0 0 1px var(--color-accent)",
-  transform: "translate(-50%, -50%)",
-};
-const trendScaleStyle = {
-  display: "flex",
-  justifyContent: "space-between",
-  gap: ".75rem",
-  marginTop: ".5rem",
-  color: "var(--color-muted)",
-  fontSize: ".6875rem",
-};
-const trendNoteStyle = {
-  margin: ".75rem 0 0",
-  color: "var(--color-muted)",
-  fontSize: ".75rem",
-};
-const trendUnavailableStyle = {
-  marginTop: "1.25rem",
-  padding: "1rem",
-  border: "1px dashed var(--color-border)",
-  borderRadius: "var(--radius-lg)",
-  color: "var(--color-muted)",
-  background: "var(--color-canvas-deep)",
-  fontSize: ".8125rem",
-};
-const trendFooterStyle = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: ".75rem",
-  flexWrap: "wrap",
-  marginTop: ".75rem",
-  paddingTop: ".75rem",
-  borderTop: "1px solid var(--color-border)",
-  color: "var(--color-ink-faint)",
-  fontSize: ".75rem",
-};
-const trendLegendStyle = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: ".5rem",
-  color: "var(--color-ink-light)",
-};
-const trendLegendDotStyle = {
-  width: ".5rem",
-  height: ".5rem",
-  flexShrink: 0,
-  borderRadius: "var(--radius-full)",
-  background: "var(--color-accent)",
-};
