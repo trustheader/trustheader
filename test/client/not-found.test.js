@@ -11,5 +11,13 @@ it("renders an accessible not-found state with a route home", () => {
   expect(markup).toContain("Page not found");
   expect(markup).toContain('href="/"');
   expect(markup).toContain("Return to overview");
+  expect(markup).toContain(
+    "font-mono text-2xs font-medium tracking-label text-ink-muted uppercase",
+  );
+  expect(markup).toContain("border-l-2 border-border-strong bg-surface");
+  expect(markup).toContain("bg-accent");
+  expect(markup).toContain("text-on-accent");
+  expect(markup).not.toContain("eyebrow");
+  expect(markup).not.toContain("button-primary");
   expect(markup).not.toContain("data-wave24-stub");
 });

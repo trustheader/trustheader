@@ -11,6 +11,7 @@ export const PROGRAMMATIC_ONLY_ROUTES = [
     ["GET", "/api/v1/inbound/posture"],
     ["GET", "/api/v1/inbound/setup"],
     ["POST", "/api/v1/inbound/setup"],
+    ["PATCH", "/api/v1/inbound/setup"],
     ["GET", "/api/v1/domains/:domain/bimi-reporting"],
     ["GET", "/api/v1/domains/:domain/hosted-spf"],
     ["PUT", "/api/v1/domains/:domain/hosted-spf"],

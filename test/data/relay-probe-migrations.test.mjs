@@ -22,6 +22,12 @@ describe("relay and probe migrations", () => {
       ),
     );
     database.exec(
+      readFileSync(
+        new URL("../../migrations/0071_relay_report_proof.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    database.exec(
       "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-a', 'A', '2026-01-01T00:00:00.000Z')",
     );
     database.exec(
@@ -52,6 +58,20 @@ describe("relay and probe migrations", () => {
     expect(
       database.prepare("SELECT provider_message_id FROM relay_send WHERE send_id = 'send'").get(),
     ).toEqual({ provider_message_id: "provider-message-id" });
+    database.exec(
+      "INSERT INTO relay_report_proof (tenant_id, proof_id, send_id, expected_external_report_id, created_at) VALUES ('tenant-a', 'proof', 'send', 'opaque-report-id', '2026-01-01T00:00:00.000Z')",
+    );
+    expect(
+      database.prepare("SELECT send_id, expected_external_report_id FROM relay_report_proof").get(),
+    ).toEqual({
+      send_id: "send",
+      expected_external_report_id: "opaque-report-id",
+    });
+    expect(database.prepare("SELECT outcome FROM relay_send WHERE send_id = 'send'").get()).toEqual(
+      {
+        outcome: "accepted",
+      },
+    );
     database.exec("DELETE FROM relay_credential WHERE credential_id = 'credential'");
     expect(database.prepare("SELECT tenant_id, credential_id FROM relay_send").get()).toEqual({
       tenant_id: "tenant-a",
@@ -64,6 +84,9 @@ describe("relay and probe migrations", () => {
       "DELETE FROM monitored_domain WHERE tenant_id = 'tenant-a' AND domain = 'sender.example.invalid'",
     );
     expect(database.prepare("SELECT count(*) AS count FROM relay_credential").get().count).toBe(0);
+    expect(database.prepare("SELECT count(*) AS count FROM relay_report_proof").get().count).toBe(
+      0,
+    );
     expect(database.prepare("SELECT count(*) AS count FROM probe_address").get().count).toBe(0);
     expect(database.prepare("SELECT count(*) AS count FROM probe_result").get().count).toBe(0);
     database.close();

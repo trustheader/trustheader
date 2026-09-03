@@ -35,6 +35,41 @@ describe("read-only MCP Worker", () => {
     expect(data.listDomains).not.toHaveBeenCalled();
   });
 
+  it("prefers the MCP token from Secrets Store over the direct binding", async () => {
+    const store = { get: vi.fn(() => Promise.resolve(TOKEN)) };
+    const response = await handleMcpRequest(
+      mcpRequest(initialize()),
+      {
+        MCP_AUTH_TOKEN: "direct-token-must-not-win",
+        MCP_AUTH_TOKEN_STORE: store,
+        DEFAULT_TENANT_ID: TENANT,
+      },
+      { data: dataSource() },
+    );
+
+    expect(response.status).toBe(200);
+    expect(store.get).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["cannot be read", () => Promise.reject(new Error("store unavailable"))],
+    ["is blank", () => Promise.resolve("  ")],
+  ] as const)("fails closed when the configured MCP token Store binding %s", async (_case, get) => {
+    const data = dataSource();
+    const response = await handleMcpRequest(
+      mcpRequest(initialize()),
+      {
+        MCP_AUTH_TOKEN: TOKEN,
+        MCP_AUTH_TOKEN_STORE: { get },
+        DEFAULT_TENANT_ID: TENANT,
+      },
+      { data },
+    );
+
+    expect(response.status).toBe(503);
+    expect(data.listDomains).not.toHaveBeenCalled();
+  });
+
   it("authenticates every request, including unsupported methods", async () => {
     const unauthenticated = await handleMcpRequest(
       new Request("https://mcp.example.invalid/mcp"),

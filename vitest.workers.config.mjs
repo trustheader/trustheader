@@ -13,6 +13,12 @@ export default defineConfig(async () => {
         },
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations },
+          serviceBindings: {
+            SMTP_PROBE: () =>
+              new Response("SMTP probe is unavailable in the coordination test pool", {
+                status: 503,
+              }),
+          },
         },
       }),
     ],

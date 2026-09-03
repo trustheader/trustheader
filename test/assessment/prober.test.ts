@@ -1,12 +1,12 @@
 import { expect, it, vi } from "vitest";
 
 import {
-  SMTP_PROBE_CONTRACT_VERSION,
-  SMTP_PROBE_HTTP_CONTRACT,
-  SMTP_PROBE_SECURITY_CONTRACT,
   isSmtpProbeRequestV1,
   isSmtpProbeResultV1,
   runSmtpProbeCheck,
+  SMTP_PROBE_CONTRACT_VERSION,
+  SMTP_PROBE_HTTP_CONTRACT,
+  SMTP_PROBE_SECURITY_CONTRACT,
   type SmtpProbeAuthorizer,
   type SmtpProbeRequestV1,
   type SmtpProbeResultV1,
@@ -214,6 +214,28 @@ it("rejects a TLSA match when STARTTLS was not negotiated", () => {
         peerNameMatched: null,
         peerCertificates: [],
         leafExpiresAt: null,
+      },
+    }),
+  ).toBe(false);
+});
+
+it("rejects extra keys and excessive hostile-input cardinality", () => {
+  expect(isSmtpProbeRequestV1({ ...request(), unexpected: true })).toBe(false);
+  expect(
+    isSmtpProbeRequestV1({
+      ...request(),
+      tlsaRecords: Array.from({ length: 33 }, () => request().tlsaRecords[0]),
+    }),
+  ).toBe(false);
+  expect(
+    isSmtpProbeResultV1({
+      ...probeResult(),
+      tls: {
+        ...probeResult().tls,
+        peerCertificates: Array.from({ length: 17 }, (_, position) => ({
+          ...probeResult().tls.peerCertificates[0],
+          position,
+        })),
       },
     }),
   ).toBe(false);

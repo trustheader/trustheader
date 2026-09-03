@@ -18,6 +18,7 @@ const restoredTriggers = {
   processor: ["0 12 * * *"],
   public: [],
   report_auth_dns: [],
+  smtp_probe: [],
 };
 
 const expected = {
@@ -43,7 +44,7 @@ describe("repository close-out evidence check", () => {
 
     expect(verifyCloseoutEvidence(evidence)).toEqual({
       status: "ok",
-      workerCount: 6,
+      workerCount: 7,
       fixtureCount: 2,
     });
     expect(verifyCloseoutEvidence(evidence)).toEqual(verifyCloseoutEvidence(expected));
@@ -64,7 +65,7 @@ describe("repository close-out evidence check", () => {
       expect(stderr).toBe("");
       expect(JSON.parse(stdout)).toEqual({
         status: "ok",
-        workerCount: 6,
+        workerCount: 7,
         fixtureCount: 2,
       });
     } finally {

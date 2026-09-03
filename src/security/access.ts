@@ -22,6 +22,7 @@ export interface AccessEnvironment extends AccessRoleEnvironment {
   ACCESS_POLICY_AUD?: string;
   ACCESS_TEAM_DOMAIN_STORE?: SecretStoreBinding;
   ACCESS_POLICY_AUD_STORE?: SecretStoreBinding;
+  ACCESS_ADMIN_IDENTITIES_STORE?: SecretStoreBinding;
 }
 
 export interface ResolvedAccessEnvironment extends AccessRoleEnvironment {
@@ -123,7 +124,7 @@ export async function resolveStoreFirstSecret(
 export async function resolveAccessEnvironment(
   env: AccessEnvironment,
 ): Promise<ResolvedAccessEnvironment> {
-  const [teamDomain, audience] = await Promise.all([
+  const [teamDomain, audience, adminIdentities] = await Promise.all([
     resolveStoreFirstSecret(env.ACCESS_TEAM_DOMAIN_STORE, env.ACCESS_TEAM_DOMAIN, {
       secretName: "ACCESS_TEAM_DOMAIN",
       required: true,
@@ -133,6 +134,13 @@ export async function resolveAccessEnvironment(
       secretName: "ACCESS_POLICY_AUD",
       required: true,
       validate: isValidAudience,
+    }),
+    resolveStoreFirstSecret(env.ACCESS_ADMIN_IDENTITIES_STORE, env.ACCESS_ADMIN_IDENTITIES, {
+      secretName: "ACCESS_ADMIN_IDENTITIES",
+      // Preserve the historical empty direct binding as bootstrap-open. A
+      // configured Store alias, however, is authoritative and must contain
+      // a usable value rather than silently falling through to direct state.
+      validate: (value, source) => source === "direct" || value.trim() !== "",
     }),
   ]);
   // Both resolutions are required above. Keep this defensive narrowing local
@@ -146,9 +154,7 @@ export async function resolveAccessEnvironment(
   return {
     ACCESS_TEAM_DOMAIN: teamDomain,
     ACCESS_POLICY_AUD: audience,
-    ...(env.ACCESS_ADMIN_IDENTITIES === undefined
-      ? {}
-      : { ACCESS_ADMIN_IDENTITIES: env.ACCESS_ADMIN_IDENTITIES }),
+    ...(adminIdentities === undefined ? {} : { ACCESS_ADMIN_IDENTITIES: adminIdentities }),
     ...(env.DB === undefined ? {} : { DB: env.DB }),
     ...(env.DEFAULT_TENANT_ID === undefined ? {} : { DEFAULT_TENANT_ID: env.DEFAULT_TENANT_ID }),
   };

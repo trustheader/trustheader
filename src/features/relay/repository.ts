@@ -123,6 +123,22 @@ export function createD1RelayCredentialStore(
         throw new Error("relay send completion was not persisted");
       }
     },
+    async recordReportProof(input) {
+      const result = await database
+        .prepare(
+          `INSERT INTO relay_report_proof (tenant_id, proof_id, send_id, expected_external_report_id, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          input.tenantId,
+          input.proofId,
+          input.sendId,
+          input.expectedExternalReportId,
+          input.createdAt,
+        )
+        .run<{ meta?: { changes?: number } }>();
+      if (result.meta?.changes !== 1) throw new Error("relay report proof was not persisted");
+    },
   };
 }
 

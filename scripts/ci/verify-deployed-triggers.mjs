@@ -4,7 +4,15 @@
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 
-const environments = ["ingest", "processor", "report_auth_dns", "app", "mcp", "public"];
+const environments = [
+  "smtp_probe",
+  "ingest",
+  "processor",
+  "report_auth_dns",
+  "app",
+  "mcp",
+  "public",
+];
 
 function fail(message) {
   throw new Error(message);

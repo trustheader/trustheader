@@ -60,8 +60,31 @@ export interface ChatSecurityEventRecorder {
   record(event: ChatSecurityEvent): Promise<void>;
 }
 
+export type ChatProductDetail =
+  | {
+      readonly kind: "posture";
+      readonly policyDomain: string;
+      readonly score: number | null;
+      readonly grade: string | null;
+      readonly outcome: "complete" | "partial" | "failed" | "unknown";
+      readonly finishedAt: string | null;
+    }
+  | {
+      readonly kind: "alert-acknowledgement";
+      readonly alertId: string;
+      readonly acknowledgedAt: string;
+      readonly acknowledgedBy: string;
+      readonly firstAcknowledgement: boolean;
+    }
+  | {
+      readonly kind: "pending-change-decision";
+      readonly changeId: string;
+      readonly decision: "approve" | "decline";
+    };
+
 export interface ChatProductResult {
   readonly status: "ok" | "not-found" | "unavailable";
+  readonly detail?: ChatProductDetail;
 }
 
 export interface ChatProductCapabilities {
@@ -118,12 +141,22 @@ export type TeamsTokenVerifier = (input: {
   readonly now: Date;
 }) => Promise<VerifiedTeamsToken>;
 
+export interface TeamsReplyCapability {
+  reply(input: {
+    readonly serviceUrl: string;
+    readonly conversationId: string;
+    readonly activityId: string;
+    readonly text: string;
+  }): Promise<{ readonly status: "sent" | "unavailable" }>;
+}
+
 export interface ChatCallbackDependencies {
   readonly now?: () => Date;
   readonly slackSigningSecret?: string;
   readonly teamsAppId?: string;
   readonly teamsJwtAudience?: string;
   readonly verifyTeamsToken?: TeamsTokenVerifier;
+  readonly teamsReplies?: TeamsReplyCapability;
   readonly identities: ChatIdentityCapability;
   readonly audit: ChatAuditRecorder;
   readonly securityEvents: ChatSecurityEventRecorder;

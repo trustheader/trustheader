@@ -33,7 +33,7 @@ tracked one. See [configuration](configuration.md) for exactly what else this st
 
 ### Preflight before any deploy
 
-Before touching staging, the job dry-runs every one of the six Worker bundles
+Before touching staging, the job dry-runs every one of the seven Worker bundles
 (`ingest`, `processor`, `report_auth_dns`, `app`, `mcp`, `public`) against the resolved configuration:
 
 ```sh
@@ -79,8 +79,11 @@ for worker_env in ingest processor report_auth_dns app mcp public; do
 done
 ```
 
-Only after every one of the six uploads has succeeded and produced a validated version ID does the
-second loop deploy each version at 100 percent:
+The route-less SMTP probe is different: Containers require `wrangler deploy` to build and publish
+the image and roll out its instance. A version upload does not update a Container image. CI deploys
+that Worker first with the current commit as its version tag and an immediate single-instance
+rollout. Only after every one of the six ordinary uploads has succeeded and produced a validated
+version ID does the second loop deploy each ordinary version at 100 percent:
 
 ```sh
 for worker_env in ingest processor report_auth_dns app mcp public; do
@@ -190,9 +193,10 @@ Upgrade a self-hosted installation from a release tag, never from an arbitrary m
 
    The second command must report no unapplied migration files. Do not enable a feature or deploy a
    Worker that expects a schema until this check is clean.
-6. Preflight and upload all six environments, then deploy in dependency order: `processor`,
-   `ingest`, `report_auth_dns`, `app`, `mcp`, then `public`. Use
-   the upload/deploy sequence described above when the installation is already bootstrapped. Then
+6. Preflight all seven environments. Build and deploy `smtp_probe` with `wrangler deploy`, then
+   upload the other six and deploy them in dependency order: `processor`, `report_auth_dns`,
+   `ingest`, `public`, `app`, then `mcp`. Use the upload/deploy sequence described above when the
+   installation is already bootstrapped. Then
    apply and verify routes, custom domains and cron triggers for every environment before smoke
    testing.
 7. Run the authenticated smoke check, wait for the deployed assets, and exercise the relevant

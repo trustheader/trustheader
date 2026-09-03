@@ -1,8 +1,9 @@
-import type { AssessmentContext } from "../shared/types";
-import type { Resolver } from "../shared/resolver";
 import { parseIpv6 } from "../shared/ip";
+import type { Resolver } from "../shared/resolver";
+import type { AssessmentContext } from "../shared/types";
 import type { DkimSelectorObservation } from "../storage/dkim-selectors";
 import type { PublicSuffixIndex } from "./checks/dmarc/public-suffix";
+import type { SmtpProbeAuthorizer, SmtpProberClient } from "./prober";
 
 /**
  * Internal runtime inputs for check implementations. The public Check seam
@@ -11,7 +12,11 @@ import type { PublicSuffixIndex } from "./checks/dmarc/public-suffix";
  */
 export interface AssessmentExecutionContext {
   readonly domain: string;
+  readonly tenantId?: string;
   readonly resolver: Resolver;
+  readonly smtpProber?: SmtpProberClient;
+  readonly smtpProbeAuthorizer?: SmtpProbeAuthorizer;
+  readonly abortSignal?: AbortSignal;
   readonly fetcher?: typeof fetch;
   readonly now?: number;
   readonly reportVolume?: number;
@@ -44,7 +49,11 @@ export function narrowAssessmentContext(value: AssessmentContext): AssessmentExe
 
   const {
     domain,
+    tenantId,
     resolver,
+    smtpProber,
+    smtpProbeAuthorizer,
+    abortSignal,
     fetcher,
     now,
     reportVolume,
@@ -63,7 +72,11 @@ export function narrowAssessmentContext(value: AssessmentContext): AssessmentExe
 
   if (
     !isDomain(domain) ||
+    (tenantId !== undefined && !isNonEmptyString(tenantId)) ||
     !isResolver(resolver) ||
+    (smtpProber !== undefined && !isSmtpProber(smtpProber)) ||
+    (smtpProbeAuthorizer !== undefined && !isSmtpProbeAuthorizer(smtpProbeAuthorizer)) ||
+    (abortSignal !== undefined && !isAbortSignal(abortSignal)) ||
     (fetcher !== undefined && !isFetcher(fetcher)) ||
     (now !== undefined && !isNonNegativeFiniteNumber(now)) ||
     (reportVolume !== undefined && !isNonNegativeSafeInteger(reportVolume)) ||
@@ -99,7 +112,11 @@ export function narrowAssessmentContext(value: AssessmentContext): AssessmentExe
 
   return Object.freeze({
     domain,
+    ...(tenantId === undefined ? {} : { tenantId }),
     resolver,
+    ...(smtpProber === undefined ? {} : { smtpProber }),
+    ...(smtpProbeAuthorizer === undefined ? {} : { smtpProbeAuthorizer }),
+    ...(abortSignal === undefined ? {} : { abortSignal }),
     ...(fetcher === undefined ? {} : { fetcher }),
     ...(now === undefined ? {} : { now }),
     ...(reportVolume === undefined ? {} : { reportVolume }),
@@ -139,6 +156,23 @@ function isResolver(value: unknown): value is Resolver {
 
 function isFetcher(value: unknown): value is typeof fetch {
   return typeof value === "function";
+}
+
+function isSmtpProber(value: unknown): value is SmtpProberClient {
+  return isRecord(value) && typeof value.probe === "function";
+}
+
+function isSmtpProbeAuthorizer(value: unknown): value is SmtpProbeAuthorizer {
+  return isRecord(value) && typeof value.authorize === "function";
+}
+
+function isAbortSignal(value: unknown): value is AbortSignal {
+  return (
+    isRecord(value) &&
+    typeof value.aborted === "boolean" &&
+    typeof value.addEventListener === "function" &&
+    typeof value.removeEventListener === "function"
+  );
 }
 
 function isDomain(value: unknown): value is string {

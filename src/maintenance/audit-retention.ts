@@ -17,6 +17,42 @@ export interface AuditRetentionResult {
   readonly deferred: boolean;
 }
 
+export const CHAT_SECURITY_RETENTION_DAYS = 30;
+export const MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN = 500;
+
+export interface ChatSecurityRetentionStore {
+  purgeExpired(now: Date, limit?: number): Promise<number>;
+}
+
+export interface ChatSecurityRetentionResult {
+  readonly retentionDays: typeof CHAT_SECURITY_RETENTION_DAYS;
+  readonly deleted: number;
+  readonly deferred: boolean;
+}
+
+export async function maintainChatSecurityRetention(input: {
+  readonly store: ChatSecurityRetentionStore;
+  readonly now: Date;
+}): Promise<ChatSecurityRetentionResult> {
+  if (Number.isNaN(input.now.valueOf())) throw new Error("chat security retention time is invalid");
+  const deleted = await input.store.purgeExpired(
+    input.now,
+    MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN,
+  );
+  if (
+    !Number.isSafeInteger(deleted) ||
+    deleted < 0 ||
+    deleted > MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN
+  ) {
+    throw new Error("chat security retention result is invalid");
+  }
+  return {
+    retentionDays: CHAT_SECURITY_RETENTION_DAYS,
+    deleted,
+    deferred: deleted === MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN,
+  };
+}
+
 export function createD1AuditRetentionDatabase(database: D1Database): AuditRetentionDatabase {
   return {
     async all<T>(command: AuditRetentionCommand): Promise<readonly T[]> {

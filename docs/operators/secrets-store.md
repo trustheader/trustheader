@@ -104,6 +104,68 @@ npx wrangler versions secret put <secret-name> --name dmarc-reporties-app
 The four secrets above are Store secrets, so their value entry uses the Store
 command, not the versioned direct-secret command.
 
+## Direct OTLP authorization
+
+Direct OTLP export uses one environment-isolated Store entry as the
+authorization source for every Worker that exports directly. Reuse that one
+entry within the environment; do not create a separate credential per Worker.
+Keep staging and production in different entries even when both target the
+same collector.
+
+Before creating anything, page through all Store metadata and check whether
+the selected environment already has an OTLP authorization entry. Wrangler
+defaults each listing to ten results, so do not treat an unchecked later page
+as absence:
+
+```sh
+npx wrangler secrets-store store list --per-page 100 --remote
+npx wrangler secrets-store secret list <selected-store-id> --per-page 100 --remote
+```
+
+If the environment has no entry, create it with `workers` scope and enter the
+complete collector `Authorization` header only at Wrangler's private prompt:
+
+```sh
+npx wrangler secrets-store secret create <selected-store-id> --name <environment-otlp-authorization-name> --scopes workers --remote
+```
+
+Never pass `--value`, retrieve the value, or copy it into tracked
+configuration. Each consuming Worker receives only this reference:
+
+```jsonc
+{
+  "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+  "store_id": "<selected-store-id>",
+  "secret_name": "<environment-otlp-authorization-name>",
+}
+```
+
+The binding name is fixed, but the Store entry name and identifier are
+deployment state. The deployment identity must also have **Account → Secrets
+Store → Edit**, and the stored secret must include `workers` scope; a metadata
+read permission alone cannot attach the reference to a Worker.
+
+The Worker resolves `OTLP_EXPORT_AUTHORIZATION_STORE` asynchronously in
+`ctx.waitUntil()`. When the binding exists it is authoritative: an unreadable
+or blank stored value suppresses that telemetry batch and never falls back to
+the plain `OTLP_EXPORT_AUTHORIZATION` Worker secret. Keep the direct secret
+only as a migration rollback until Store-backed direct telemetry has been
+observed, then remove it through the versioned deployment path.
+
+Store metadata proves only that the reference exists. It does not prove that
+the Worker could read it or that the collector accepted a signal. Direct
+arrival requires a non-empty collector query matching all of:
+
+- the exact Worker `service.name`;
+- `telemetry.export.mode=direct`;
+- `dmarc.deployment.run_id=<workflow-run-id>.<attempt>`.
+
+Follow [Observability](../operations/observability.md#verify-arrival) for the
+sampling-aware log, trace and metric procedure. A Worker with no known
+operation, a query that was skipped, or an unavailable signal remains
+unproven. Native platform telemetry is not evidence that direct export used
+the Store credential.
+
 ## Verification and removal
 
 1. Deploy the reviewed code and the four Store bindings using the selected

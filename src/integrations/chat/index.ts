@@ -9,6 +9,7 @@ import {
   record,
 } from "./bounds";
 import { hmacSha256Hex, sha256Hex, timingSafeHexEqual, versionedDigest } from "./crypto";
+import { chatResultText, slackEphemeralResponse } from "./responses";
 import { createBotConnectorTokenVerifier } from "./teams-jwt";
 import type {
   ChatAuditEvent,
@@ -29,6 +30,14 @@ export {
 } from "./identity";
 export { pendingChangeDecisionCapability } from "./pending-changes";
 export {
+  chatResultText,
+  createTeamsReplyCapability,
+  MAX_CHAT_RESPONSE_TEXT_BYTES,
+  MAX_TEAMS_HTTP_RESPONSE_BYTES,
+  slackEphemeralResponse,
+  TEAMS_BOT_TOKEN_URL,
+} from "./responses";
+export {
   CHAT_REJECTION_RETENTION_DAYS,
   CHAT_REJECTION_RETENTION_MS,
   chatSecurityEventExpiry,
@@ -44,6 +53,7 @@ export type {
   ChatIdentityResolution,
   ChatOperation,
   ChatProductCapabilities,
+  ChatProductDetail,
   ChatProductResult,
   ChatReplayReservation,
   ChatSecurityEvent,
@@ -52,6 +62,7 @@ export type {
   ChatTerminalOutcome,
   ChatThreadStateNamespace,
   ChatThreadStateStub,
+  TeamsReplyCapability,
   TeamsTokenVerifier,
   VerifiedTeamsToken,
 } from "./types";
@@ -73,6 +84,8 @@ interface VerifiedEnvelope {
   readonly messageReference: string;
   readonly replayKey: string;
   readonly operation: ChatOperation;
+  readonly serviceUrl: string | null;
+  readonly activityId: string | null;
 }
 
 interface CallbackReplay {
@@ -143,7 +156,14 @@ export async function handleTeamsCallback(
     preflight(request, routePath, "application/json");
     const appId = dependencies.teamsAppId?.trim();
     const audience = dependencies.teamsJwtAudience?.trim();
-    if (appId === undefined || appId === "" || audience === undefined || audience === "") {
+    if (
+      appId === undefined ||
+      appId === "" ||
+      audience === undefined ||
+      audience === "" ||
+      appId !== audience ||
+      dependencies.teamsReplies === undefined
+    ) {
       return reject(dependencies, "teams", routePath, now, 401, "configuration-absent");
     }
     const authorization = singleHeader(request.headers.get("authorization"));
@@ -159,7 +179,7 @@ export async function handleTeamsCallback(
     } catch {
       return reject(dependencies, "teams", routePath, now, 401, "authentication-forged");
     }
-    const replayKey = await teamsReplayKey(bearer, body);
+    const replayKey = await teamsReplayKey(appId, body);
     callbackReplay = await reserveCallbackReplay(dependencies, "teams", replayKey);
     if (!callbackReplay.reserved) return await replayCallback(callbackReplay, dependencies, now);
     const activity = record(parseBoundedJson(body));
@@ -245,6 +265,8 @@ async function parseSlackEnvelope(
     messageReference: limitedReference(threadId),
     replayKey: await slackReplayKey(body, timestamp, signature),
     operation,
+    serviceUrl: null,
+    activityId: null,
   };
 }
 
@@ -256,8 +278,8 @@ async function slackReplayKey(
   return versionedDigest(["slack-replay-v1", timestamp, signature, await sha256Hex(body)]);
 }
 
-async function teamsReplayKey(token: string, body: Uint8Array): Promise<string> {
-  return versionedDigest(["teams-callback-replay-v1", token, await sha256Hex(body)]);
+async function teamsReplayKey(appId: string, body: Uint8Array): Promise<string> {
+  return versionedDigest(["teams-callback-replay-v2", "teams", appId, await sha256Hex(body)]);
 }
 
 function parseSlackOperation(values: Record<string, unknown>): ChatOperation | null {
@@ -317,6 +339,8 @@ async function parseTeamsEnvelope(
       operation.kind,
     ]),
     operation,
+    serviceUrl: boundedString(activity.serviceUrl, 2048),
+    activityId,
   };
 }
 
@@ -475,18 +499,52 @@ async function dispatchVerified(
     return acknowledgement(envelope.platform, 502, "failed");
   }
   const status = result.status === "ok" ? 200 : result.status === "not-found" ? 404 : 503;
-  const terminal: ChatTerminalOutcome = result.status === "ok" ? "succeeded" : "failed";
-  await thread.complete(envelope.replayKey, terminal);
+  const response = await productAcknowledgement(envelope, dependencies, status, result);
+  const outcome = response.status === 200 ? status : response.status;
+  const terminal: ChatTerminalOutcome =
+    result.status === "ok" && outcome >= 200 && outcome < 300 ? "succeeded" : "failed";
   await audit(dependencies, {
     actor,
     routePath,
-    outcome: status,
+    outcome,
     at: now,
-    reason: `product-${result.status}`,
+    reason:
+      response.status >= 500 && response.status !== status
+        ? "response-delivery-failed"
+        : `product-${result.status}`,
     operation: envelope.operation.kind,
     result: terminal,
   });
-  return acknowledgement(envelope.platform, status, result.status === "ok" ? "accepted" : "failed");
+  await thread.complete(envelope.replayKey, terminal);
+  return response;
+}
+
+async function productAcknowledgement(
+  envelope: VerifiedEnvelope,
+  dependencies: ChatCallbackDependencies,
+  status: number,
+  result: ChatProductResult,
+): Promise<Response> {
+  const text = chatResultText(envelope.operation, result);
+  if (envelope.platform === "slack") return slackEphemeralResponse(200, text);
+  if (
+    envelope.serviceUrl === null ||
+    envelope.activityId === null ||
+    dependencies.teamsReplies === undefined
+  ) {
+    return acknowledgement("teams", 503, "failed");
+  }
+  const reply = await dependencies.teamsReplies.reply({
+    serviceUrl: envelope.serviceUrl,
+    conversationId: envelope.conversationId,
+    activityId: envelope.activityId,
+    text,
+  });
+  return acknowledgement(
+    "teams",
+    reply.status === "sent" ? status : 502,
+    reply.status === "sent" ? "accepted" : "failed",
+  );
 }
 
 function invokeProduct(

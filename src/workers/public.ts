@@ -1,4 +1,6 @@
+import { createAuditRecorder, createD1AuditStore } from "../audit/recorder";
 import { ChatThreadState as ChatThreadStateBase } from "../coordination/chat-thread-state";
+import { resolveDefaultTenantId, type TenantDatabase } from "../data/tenant";
 import { serveHostedBimiAsset } from "../features/hosted-bimi";
 import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
 import {
@@ -7,11 +9,23 @@ import {
   type TlsrptHttpEnvironment,
 } from "../ingest/tlsrpt-http";
 import {
+  type ChatCallbackDependencies,
+  type ChatIdentityCapability,
+  type ChatProductCapabilities,
+  type ChatThreadStateNamespace,
+  createD1ChatIdentityCapability,
+  createD1ChatSecurityEventStore,
+  createTeamsReplyCapability,
+  handleSlackCallback,
+  handleTeamsCallback,
+} from "../integrations/chat";
+import {
   MTA_STS_POLICY_PATH,
   type MtaStsPolicyReadDatabase,
   serveMtaStsPolicy,
 } from "../mta-sts/serving";
 import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
+import type { SecretStoreBinding } from "../security/access";
 import { createLogger, createOperationContext } from "../shared/logging";
 
 export type { ReportType } from "../shared/types";
@@ -19,11 +33,14 @@ export type { ReportType } from "../shared/types";
 const logger = createLogger("public");
 
 interface PublicEnvironment extends TlsrptHttpEnvironment, OtlpExportEnvironment {
-  readonly DB?: MtaStsPolicyReadDatabase;
+  readonly DB?: MtaStsPolicyReadDatabase | TenantDatabase;
   readonly HOSTED_ASSETS?: R2Bucket;
-  readonly CHAT_THREAD_STATE?: DurableObjectNamespace;
+  readonly CHAT_THREAD_STATE?: ChatThreadStateNamespace | DurableObjectNamespace;
+  readonly CHAT_PRODUCT?: ChatProductCapabilities | Service;
+  readonly ACCESS_ADMIN_IDENTITIES_STORE?: SecretStoreBinding;
+  readonly SLACK_SIGNING_SECRET_STORE?: SecretStoreBinding;
+  readonly TEAMS_BOT_CLIENT_SECRET_STORE?: SecretStoreBinding;
   readonly PUBLIC_HOSTED_ASSET_ORIGIN?: string;
-  readonly SLACK_SIGNING_SECRET?: string;
   readonly TEAMS_APP_ID?: string;
   readonly TEAMS_JWT_AUDIENCE?: string;
   readonly MAX_RAW_REPORT_BYTES: string;
@@ -33,14 +50,15 @@ interface PublicEnvironment extends TlsrptHttpEnvironment, OtlpExportEnvironment
 export async function handlePublicRequest(
   request: Request,
   env?: PublicEnvironment,
+  options: { readonly now?: () => Date } = {},
 ): Promise<Response> {
-  void env?.CHAT_THREAD_STATE;
   void env?.PUBLIC_HOSTED_ASSET_ORIGIN;
-  void env?.SLACK_SIGNING_SECRET;
-  void env?.TEAMS_APP_ID;
-  void env?.TEAMS_JWT_AUDIENCE;
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
+
+  if (url.pathname === "/integrations/slack" || url.pathname === "/integrations/teams") {
+    return handleChatCallback(request, env, options);
+  }
 
   if (url.pathname.startsWith("/bimi/")) {
     if (env?.DB === undefined || env.HOSTED_ASSETS === undefined) {
@@ -91,7 +109,7 @@ export async function handlePublicRequest(
     if (database === undefined) {
       return new Response(null, { status: 503 });
     }
-    const response = await serveMtaStsPolicy(request, database);
+    const response = await serveMtaStsPolicy(request, database as MtaStsPolicyReadDatabase);
     logger.info("request-received", context, {
       outcome: response.ok ? "accepted" : "rejected",
       httpStatus: response.status,
@@ -108,6 +126,68 @@ export async function handlePublicRequest(
     status: 404,
     headers: { "x-correlation-id": context.correlationId },
   });
+}
+
+async function handleChatCallback(
+  request: Request,
+  env: PublicEnvironment | undefined,
+  options: { readonly now?: () => Date },
+): Promise<Response> {
+  if (
+    env?.DB === undefined ||
+    env.CHAT_THREAD_STATE === undefined ||
+    env.CHAT_PRODUCT === undefined
+  ) {
+    return new Response(null, { status: 503 });
+  }
+  const tenantId = resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
+  const database = env.DB as TenantDatabase;
+  const identities: ChatIdentityCapability = {
+    async resolve(input) {
+      const adminIdentities = await readStoredSecret(env.ACCESS_ADMIN_IDENTITIES_STORE);
+      const baseIdentities = createD1ChatIdentityCapability(database, {
+        ...(adminIdentities === undefined ? {} : { adminIdentities }),
+      });
+      const identity = await baseIdentities.resolve(input);
+      return identity?.tenantId === tenantId ? identity : null;
+    },
+  };
+  let slackSigningSecret: string | undefined;
+  try {
+    slackSigningSecret = await readStoredSecret(env.SLACK_SIGNING_SECRET_STORE);
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+  const teamsAppId = env.TEAMS_APP_ID?.trim();
+  const teamsSecretStore = env.TEAMS_BOT_CLIENT_SECRET_STORE;
+  const dependencies: ChatCallbackDependencies = {
+    ...(options.now === undefined ? {} : { now: options.now }),
+    ...(slackSigningSecret === undefined ? {} : { slackSigningSecret }),
+    ...(teamsAppId === undefined ? {} : { teamsAppId }),
+    ...(env.TEAMS_JWT_AUDIENCE === undefined ? {} : { teamsJwtAudience: env.TEAMS_JWT_AUDIENCE }),
+    ...(teamsAppId === undefined || teamsAppId === "" || teamsSecretStore === undefined
+      ? {}
+      : {
+          teamsReplies: createTeamsReplyCapability({
+            appId: teamsAppId,
+            getClientSecret: () => teamsSecretStore.get(),
+          }),
+        }),
+    identities,
+    audit: createAuditRecorder({ tenantId, audit: createD1AuditStore(database) }),
+    securityEvents: createD1ChatSecurityEventStore(database),
+    threads: env.CHAT_THREAD_STATE as ChatThreadStateNamespace,
+    product: env.CHAT_PRODUCT as ChatProductCapabilities,
+  };
+  return new URL(request.url).pathname === "/integrations/slack"
+    ? handleSlackCallback(request, dependencies)
+    : handleTeamsCallback(request, dependencies);
+}
+
+async function readStoredSecret(
+  binding: SecretStoreBinding | undefined,
+): Promise<string | undefined> {
+  return binding?.get();
 }
 
 export class ChatThreadState extends ChatThreadStateBase {}

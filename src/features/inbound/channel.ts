@@ -13,8 +13,23 @@ export interface InboundChannel {
   readonly updatedAt: string;
 }
 
+export interface InboundReceivingRouteInput {
+  readonly receivingDomain: string;
+  readonly expectedMailboxDomains: readonly string[];
+  readonly approvedGatewayDomains: readonly string[];
+}
+
+export interface InboundReceivingRoute extends InboundReceivingRouteInput {
+  readonly updatedAt: string;
+}
+
 export interface InboundChannelStore {
   load(tenantId: string): Promise<InboundChannel | null>;
+  loadReceivingRoute(tenantId: string): Promise<InboundReceivingRoute | null>;
+  saveReceivingRoute(
+    tenantId: string,
+    route: InboundReceivingRouteInput,
+  ): Promise<InboundReceivingRoute>;
   enable(tenantId: string, providerPath: InboundProviderPath): Promise<InboundChannel>;
   markReceiptObserved(tenantId: string, observedAt: string): Promise<void>;
 }
@@ -45,6 +60,45 @@ export function createD1InboundChannelStore(
           WHERE tenant_id = ?`,
       ).first();
       return row === null ? null : inboundChannelFromRow(row, tenantId);
+    },
+    async loadReceivingRoute(tenantId) {
+      const row = await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT route.tenant_id, route.receiving_domain, route.expected_mailbox_domains_json,
+                route.approved_gateway_domains_json, route.updated_at
+           FROM inbound_receiving_route AS route
+           JOIN monitored_domain AS domain
+             ON domain.tenant_id = route.tenant_id
+            AND domain.domain = route.receiving_domain
+            AND domain.is_active = 1
+          WHERE route.tenant_id = ?`,
+      ).first();
+      return row === null ? null : inboundReceivingRouteFromRow(row, tenantId);
+    },
+    async saveReceivingRoute(tenantId, route) {
+      const normalizedRoute = requiredInboundReceivingRoute(route);
+      const updatedAt = now().toISOString();
+      await prepareTenantScoped(
+        database,
+        tenantId,
+        `INSERT INTO inbound_receiving_route (
+            tenant_id, receiving_domain, expected_mailbox_domains_json,
+            approved_gateway_domains_json, updated_at
+          ) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (tenant_id) DO UPDATE SET
+            receiving_domain = excluded.receiving_domain,
+            expected_mailbox_domains_json = excluded.expected_mailbox_domains_json,
+            approved_gateway_domains_json = excluded.approved_gateway_domains_json,
+            updated_at = excluded.updated_at`,
+        [
+          normalizedRoute.receivingDomain,
+          JSON.stringify(normalizedRoute.expectedMailboxDomains),
+          JSON.stringify(normalizedRoute.approvedGatewayDomains),
+          updatedAt,
+        ],
+      ).run();
+      return Object.freeze({ ...normalizedRoute, updatedAt });
     },
     async enable(tenantId, providerPath) {
       const selectedProvider = requiredProviderPath(providerPath);
@@ -119,6 +173,67 @@ function inboundChannelFromRow(row: unknown, tenantId: string): InboundChannel {
     receiptObservedAt: receiptObservedAt === null ? null : requiredTimestamp(receiptObservedAt),
     updatedAt: requiredTimestamp(record.updated_at),
   });
+}
+
+export function inboundReceivingRouteInput(value: unknown): InboundReceivingRouteInput | null {
+  try {
+    return requiredInboundReceivingRoute(value);
+  } catch {
+    return null;
+  }
+}
+
+function inboundReceivingRouteFromRow(row: unknown, tenantId: string): InboundReceivingRoute {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) {
+    throw new Error("inbound receiving route row is invalid");
+  }
+  const record = row as Record<string, unknown>;
+  if (record.tenant_id !== tenantId) {
+    throw new Error("inbound receiving route crossed tenant boundary");
+  }
+  const route = requiredInboundReceivingRoute({
+    receivingDomain: record.receiving_domain,
+    expectedMailboxDomains: jsonDomainArray(record.expected_mailbox_domains_json),
+    approvedGatewayDomains: jsonDomainArray(record.approved_gateway_domains_json),
+  });
+  return Object.freeze({ ...route, updatedAt: requiredTimestamp(record.updated_at) });
+}
+
+function requiredInboundReceivingRoute(value: unknown): InboundReceivingRouteInput {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("inbound receiving route is invalid");
+  }
+  const record = value as Record<string, unknown>;
+  return Object.freeze({
+    receivingDomain: normalizedDomain(requiredString(record.receivingDomain, "receiving domain")),
+    expectedMailboxDomains: domainArray(record.expectedMailboxDomains, false),
+    approvedGatewayDomains: domainArray(record.approvedGatewayDomains, true),
+  });
+}
+
+function jsonDomainArray(value: unknown): unknown {
+  if (typeof value !== "string") throw new Error("inbound receiving route domains are invalid");
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("inbound receiving route domains are invalid");
+  }
+}
+
+function domainArray(value: unknown, allowEmpty: boolean): readonly string[] {
+  if (!Array.isArray(value) || value.length > 16 || (!allowEmpty && value.length === 0)) {
+    throw new Error("inbound receiving route domains are invalid");
+  }
+  const domains = value.map((entry) => normalizedDomain(requiredString(entry, "domain")));
+  if (new Set(domains).size !== domains.length) {
+    throw new Error("inbound receiving route domains are duplicated");
+  }
+  return Object.freeze(domains);
+}
+
+function requiredString(value: unknown, name: string): string {
+  if (typeof value !== "string") throw new Error(`${name} is invalid`);
+  return value;
 }
 
 function requiredProviderPath(value: unknown): InboundProviderPath {

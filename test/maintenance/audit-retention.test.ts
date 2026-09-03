@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type AuditRetentionCommand,
   type AuditRetentionDatabase,
+  CHAT_SECURITY_RETENTION_DAYS,
   DEFAULT_AUDIT_RETENTION_DAYS,
   MAX_AUDIT_RETENTION_DELETES_PER_RUN,
+  MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN,
   maintainAuditRetention,
+  maintainChatSecurityRetention,
 } from "../../src/maintenance/audit-retention";
 
 describe("audit retention", () => {
@@ -54,5 +57,17 @@ describe("audit retention", () => {
     ).rejects.toThrow("AUDIT_RETENTION_DAYS");
     expect(database.all).not.toHaveBeenCalled();
     expect(database.run).not.toHaveBeenCalled();
+  });
+
+  it("runs the bounded 30-day chat security purge independently", async () => {
+    const now = new Date("2026-09-03T12:00:00.000Z");
+    const purgeExpired = vi.fn(async () => MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN);
+
+    await expect(maintainChatSecurityRetention({ store: { purgeExpired }, now })).resolves.toEqual({
+      retentionDays: CHAT_SECURITY_RETENTION_DAYS,
+      deleted: MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN,
+      deferred: true,
+    });
+    expect(purgeExpired).toHaveBeenCalledWith(now, MAX_CHAT_SECURITY_RETENTION_DELETES_PER_RUN);
   });
 });

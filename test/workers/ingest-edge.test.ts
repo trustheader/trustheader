@@ -157,6 +157,88 @@ describe("ingest email edge", () => {
     expect(logs.map(parseLog).at(-1)?.mailDisposition).toBe("forward");
   });
 
+  it("prefers the forwarding destination from Secrets Store over the direct binding", async () => {
+    const archive = memoryArchive();
+    const forwarded: string[] = [];
+    const store = { get: vi.fn(() => Promise.resolve("stored@example.invalid")) };
+    const handler = handlerFor("01K2EDGE00000000000000000D");
+
+    await handler.email(
+      email(
+        new TextEncoder().encode("ordinary email"),
+        "person@example.invalid",
+        () => undefined,
+        (recipient) => {
+          forwarded.push(recipient);
+          return Promise.resolve();
+        },
+      ),
+      environment(archive.bucket, () => Promise.resolve(), {
+        OUT_OF_SCOPE_MAIL_DISPOSITION: "forward",
+        OUT_OF_SCOPE_MAIL_FORWARD_TO: "direct-must-not-win@example.invalid",
+        OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE: store,
+      }),
+    );
+
+    expect(store.get).toHaveBeenCalledOnce();
+    expect(forwarded).toEqual(["stored@example.invalid"]);
+    expect(archive.objects).toHaveLength(0);
+  });
+
+  it.each([
+    ["cannot be read", () => Promise.reject(new Error("store unavailable"))],
+    ["is blank", () => Promise.resolve("  ")],
+  ] as const)(
+    "fails closed when the configured forwarding Store binding %s",
+    async (_case, get) => {
+      const archive = memoryArchive();
+      const forwarded: string[] = [];
+      const handler = handlerFor("01K2EDGE00000000000000000E");
+
+      await expect(
+        handler.email(
+          email(
+            new TextEncoder().encode("ordinary email"),
+            "person@example.invalid",
+            () => undefined,
+            (recipient) => {
+              forwarded.push(recipient);
+              return Promise.resolve();
+            },
+          ),
+          environment(archive.bucket, () => Promise.resolve(), {
+            OUT_OF_SCOPE_MAIL_DISPOSITION: "forward",
+            OUT_OF_SCOPE_MAIL_FORWARD_TO: "direct-must-not-win@example.invalid",
+            OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE: { get },
+          }),
+        ),
+      ).rejects.toThrow();
+
+      expect(forwarded).toHaveLength(0);
+      expect(archive.objects).toHaveLength(0);
+    },
+  );
+
+  it("preserves the Store read failure as the forwarding configuration error cause", async () => {
+    const archive = memoryArchive();
+    const handler = handlerFor("01K2EDGE00000000000000000F");
+    const storeFailure = new Error("synthetic Store failure");
+
+    await expect(
+      handler.email(
+        email(new TextEncoder().encode("ordinary email"), "person@example.invalid"),
+        environment(archive.bucket, () => Promise.resolve(), {
+          OUT_OF_SCOPE_MAIL_DISPOSITION: "forward",
+          OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE: {
+            get: () => Promise.reject(storeFailure),
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({
+      cause: expect.objectContaining({ message: "Secrets Store binding is unreadable" }),
+    });
+  });
+
   it("propagates forwarding failure without archive or queue side effects", async () => {
     const archive = memoryArchive();
     const queued: unknown[] = [];
@@ -530,6 +612,7 @@ function environment(
   options: {
     OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
     OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
+    OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE?: { get(): Promise<string> };
     TELEMETRY_SUBJECT_KEY_SECRET?: string;
     TELEMETRY_SUBJECT_KEY_SECRET_STORE?: { get(): Promise<string> };
     INGEST_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };

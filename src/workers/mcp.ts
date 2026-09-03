@@ -9,6 +9,7 @@ import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import { loadSourceEntities } from "../features/sources/entities";
 import { createD1SourceDatabase } from "../features/sources/repository";
 import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
+import { resolveStoreFirstSecret, type SecretStoreBinding } from "../security/access";
 import { createOperationContext } from "../shared/logging";
 
 export const MCP_MAX_REQUEST_BYTES = 64 * 1024;
@@ -23,6 +24,7 @@ export interface McpEnvironment extends OtlpExportEnvironment {
   readonly DB?: TenantDatabase;
   readonly DEFAULT_TENANT_ID?: string;
   readonly MCP_AUTH_TOKEN?: string;
+  readonly MCP_AUTH_TOKEN_STORE?: SecretStoreBinding;
 }
 
 export interface McpDataSource {
@@ -110,7 +112,16 @@ export async function handleMcpRequest(
   env: McpEnvironment,
   options: McpRequestOptions = {},
 ): Promise<Response> {
-  const authentication = await authenticate(request, env.MCP_AUTH_TOKEN);
+  let configuredToken: string | undefined;
+  try {
+    configuredToken = await resolveStoreFirstSecret(env.MCP_AUTH_TOKEN_STORE, env.MCP_AUTH_TOKEN, {
+      secretName: "MCP_AUTH_TOKEN",
+      validate: (value) => value.trim() !== "",
+    });
+  } catch {
+    return httpError(503, -32000, "MCP authentication is unavailable");
+  }
+  const authentication = await authenticate(request, configuredToken);
   if (authentication !== null) return authentication;
 
   const url = new URL(request.url);

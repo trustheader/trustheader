@@ -7,6 +7,7 @@ import {
   type ChatReplayReservation,
   handleSlackCallback,
   handleTeamsCallback,
+  type TeamsReplyCapability,
 } from "../../../src/integrations/chat";
 import { timingSafeHexEqual } from "../../../src/integrations/chat/crypto";
 
@@ -35,6 +36,10 @@ describe("chat callback authentication and authorization", () => {
     );
 
     expect(response.status).toBe(200);
+    await expect(response.clone().json()).resolves.toEqual({
+      response_type: "ephemeral",
+      text: "Operation completed.",
+    });
     expect(harness.reserveCallbackReplay).toHaveBeenCalledBefore(harness.resolveIdentity);
     expect(harness.queryPosture).toHaveBeenCalledWith({
       tenantId: "default",
@@ -354,6 +359,44 @@ describe("chat callback authentication and authorization", () => {
     expect(response.status).toBe(200);
     expect(harness.verifyTeamsToken).toHaveBeenCalledBefore(harness.resolveIdentity);
     expect(harness.queryPosture).toHaveBeenCalledTimes(1);
+    expect(harness.teamsReplies).toHaveBeenCalledWith({
+      serviceUrl: "https://smba.example.invalid/",
+      conversationId: "conversation-test",
+      activityId: "activity-test",
+      text: "Operation completed.",
+    });
+  });
+
+  it("stops a byte-identical Teams replay with a fresh valid JWT before identity lookup", async () => {
+    const harness = callbackHarness("viewer");
+    harness.reserveCallbackReplay
+      .mockResolvedValueOnce({ reserved: true, priorOutcome: null })
+      .mockResolvedValueOnce({ reserved: false, priorOutcome: "succeeded" });
+    const activity = teamsActivity({ text: "posture example.invalid" });
+
+    expect(
+      (
+        await handleTeamsCallback(
+          teamsRequest(activity, "first-valid-signed-token"),
+          harness.dependencies,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await handleTeamsCallback(
+          teamsRequest(activity, "second-valid-signed-token"),
+          harness.dependencies,
+        )
+      ).status,
+    ).toBe(200);
+
+    expect(harness.verifyTeamsToken).toHaveBeenCalledTimes(2);
+    expect(harness.resolveIdentity).toHaveBeenCalledTimes(1);
+    expect(harness.queryPosture).toHaveBeenCalledTimes(1);
+    const firstReplayName = harness.getThreadByName.mock.calls[0]?.[0];
+    expect(firstReplayName).toEqual(expect.stringContaining("chat-callback-replay-v1:"));
+    expect(harness.getThreadByName.mock.calls[2]?.[0]).toBe(firstReplayName);
   });
 
   it.each([
@@ -397,6 +440,25 @@ describe("chat callback authentication and authorization", () => {
     },
   );
 
+  it("records a failed Teams reply as a failed terminal outcome", async () => {
+    const harness = callbackHarness("viewer");
+    harness.teamsReplies.mockResolvedValueOnce({ status: "unavailable" });
+
+    const response = await handleTeamsCallback(teamsRequest(teamsActivity()), harness.dependencies);
+
+    expect(response.status).toBe(502);
+    expect(harness.complete).toHaveBeenCalledWith(expect.any(String), "failed");
+    expect(harness.auditEvents).toContainEqual(
+      expect.objectContaining({
+        outcome: 502,
+        pathParams: expect.objectContaining({
+          reason: "response-delivery-failed",
+          result: "failed",
+        }),
+      }),
+    );
+  });
+
   it("rejects a Teams service URL mismatch before identity or product reads", async () => {
     const harness = callbackHarness("admin");
     const response = await handleTeamsCallback(
@@ -430,6 +492,17 @@ describe("chat callback authentication and authorization", () => {
     const response = await handleTeamsCallback(teamsRequest(teamsActivity()), dependencies);
     expect(response.status).toBe(401);
     expect(harness.verifyTeamsToken).not.toHaveBeenCalled();
+  });
+
+  it("fails Teams closed before authentication when the visible reply capability is absent", async () => {
+    const harness = callbackHarness("admin");
+    const { teamsReplies: _unset, ...dependencies } = harness.dependencies;
+    const response = await handleTeamsCallback(teamsRequest(teamsActivity()), dependencies);
+
+    expect(response.status).toBe(401);
+    expect(harness.verifyTeamsToken).not.toHaveBeenCalled();
+    expect(harness.resolveIdentity).not.toHaveBeenCalled();
+    expect(harness.queryPosture).not.toHaveBeenCalled();
   });
 
   it("parses a Teams invoke action only after the full channel authentication gate", async () => {
@@ -486,10 +559,10 @@ async function signedSlackRequest(body: string, timestamp = Math.floor(now.value
   });
 }
 
-function teamsRequest(activity: Record<string, unknown>) {
+function teamsRequest(activity: Record<string, unknown>, token = "signed-test-token") {
   return new Request("https://public.example.invalid/integrations/teams", {
     method: "POST",
-    headers: { authorization: "Bearer signed-test-token", "content-type": "application/json" },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(activity),
   });
 }
@@ -537,22 +610,25 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     endorsements: ["msteams"],
   }));
   const securityEvents = vi.fn(async () => undefined);
+  const teamsReplies = vi.fn<TeamsReplyCapability["reply"]>(async () => ({ status: "sent" }));
+  const getThreadByName = vi.fn((_name: string) => ({
+    reserve,
+    complete,
+    reserveCallbackReplay,
+    completeCallbackReplay,
+  }));
   const dependencies: ChatCallbackDependencies = {
     now: () => now,
     slackSigningSecret: signingSecret,
     teamsAppId: "app-test",
     teamsJwtAudience: "app-test",
     verifyTeamsToken,
+    teamsReplies: { reply: teamsReplies },
     identities: { resolve: resolveIdentity },
     audit: { record: async (event) => void auditEvents.push(event) },
     securityEvents: { record: securityEvents },
     threads: {
-      getByName: () => ({
-        reserve,
-        complete,
-        reserveCallbackReplay,
-        completeCallbackReplay,
-      }),
+      getByName: getThreadByName,
     },
     product: { queryPosture, acknowledgeAlert, decidePendingChange },
   };
@@ -569,5 +645,7 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     completeCallbackReplay,
     verifyTeamsToken,
     securityEvents,
+    getThreadByName,
+    teamsReplies,
   };
 }

@@ -51,6 +51,16 @@ export interface RelayCredentialStore {
     at: string,
     providerMessageId: string | null,
   ): Promise<void>;
+  recordReportProof(input: RelayReportProof): Promise<void>;
+}
+
+/** Durable expected identity for a generated aggregate-report proof. */
+export interface RelayReportProof {
+  readonly tenantId: string;
+  readonly proofId: string;
+  readonly sendId: string;
+  readonly expectedExternalReportId: string;
+  readonly createdAt: string;
 }
 
 export interface RelaySendAttempt {
@@ -77,6 +87,31 @@ export interface RelayMailer {
     readonly text: string;
   }): Promise<{ readonly messageId: string }>;
 }
+
+/** A control-issued message shape. It contains no credential material. */
+export interface RelayMailGrant {
+  readonly tenantId: string;
+  readonly sendId: string;
+  readonly from: string;
+  readonly to: string;
+  readonly subject: string;
+  readonly text: string;
+}
+
+export type RelayAdmission =
+  | {
+      readonly outcome: "accepted";
+      readonly sendId: string;
+      readonly grant: RelayMailGrant;
+    }
+  | {
+      readonly outcome:
+        | "rejected-authentication"
+        | "rejected-policy"
+        | "rejected-rate-limit"
+        | "rejected-size";
+      readonly sendId: null;
+    };
 
 export interface IssuedRelayCredential {
   readonly credential: RelayCredential;
@@ -156,16 +191,77 @@ export async function submitRelayMessage(input: {
   readonly outcome: RelaySendOutcome;
   readonly sendId: string | null;
 }> {
+  const admission = await admitRelayMessage({
+    store: input.store,
+    presentedCredential: input.presentedCredential,
+    from: input.from,
+    to: input.to,
+    subject: input.subject,
+    text: input.text,
+    relayFromAddress: input.mailer.fromAddress,
+    ...(input.now === undefined ? {} : { now: input.now }),
+  });
+  if (admission.outcome !== "accepted") return admission;
   const now = input.now ?? (() => new Date());
-  const parsed = parsePresentedCredential(input.presentedCredential);
-  if (parsed === null) return { outcome: "rejected-authentication", sendId: null };
-  const credential = await input.store.findByCredentialId(parsed.credentialId);
-  if (
-    credential === null ||
-    !(await equalHashes(credential.secretHash, await sha256(parsed.secret)))
-  ) {
-    return { outcome: "rejected-authentication", sendId: null };
+  let providerMessageId: string;
+  try {
+    const result = await input.mailer.send(admission.grant);
+    if (typeof result.messageId !== "string" || result.messageId.trim() === "") {
+      return { outcome: "delivery-uncertain", sendId: admission.sendId };
+    }
+    providerMessageId = result.messageId;
+  } catch (error) {
+    const failureReason = relayDeliveryFailureReason(error);
+    if (!isDefinitiveRelayPreAcceptanceFailure(failureReason)) {
+      return { outcome: "delivery-uncertain", sendId: admission.sendId };
+    }
+    try {
+      await input.store.completeSend(
+        admission.grant.tenantId,
+        admission.sendId,
+        "delivery-failed",
+        failureReason,
+        now().toISOString(),
+        null,
+      );
+    } catch {
+      return { outcome: "delivery-uncertain", sendId: admission.sendId };
+    }
+    return { outcome: "delivery-failed", sendId: admission.sendId };
   }
+  try {
+    await input.store.completeSend(
+      admission.grant.tenantId,
+      admission.sendId,
+      "delivered",
+      "delivered",
+      now().toISOString(),
+      providerMessageId,
+    );
+  } catch {
+    return { outcome: "delivery-uncertain", sendId: admission.sendId };
+  }
+  return { outcome: "delivered", sendId: admission.sendId };
+}
+
+/**
+ * Authenticates and reserves a relay submission without acquiring a sending
+ * capability. The relay-control Worker uses this seam before issuing a grant
+ * to the only Worker that owns the Email binding.
+ */
+export async function admitRelayMessage(input: {
+  readonly store: RelayCredentialStore;
+  readonly presentedCredential: string | null;
+  readonly from: string;
+  readonly to: string;
+  readonly subject: string;
+  readonly text: string;
+  readonly relayFromAddress: string;
+  readonly now?: () => Date;
+}): Promise<RelayAdmission> {
+  const now = input.now ?? (() => new Date());
+  const credential = await authenticateRelayCredential(input.store, input.presentedCredential);
+  if (credential === null) return { outcome: "rejected-authentication", sendId: null };
   const at = now().toISOString();
   const destinationHash = await sha256(input.to.trim().toLowerCase());
   const rejected = async (
@@ -187,7 +283,7 @@ export async function submitRelayMessage(input: {
   if (credential.state !== "active") return rejected("rejected-policy", "credential-revoked");
   if (!validSubmission(input, credential))
     return rejected("rejected-policy", "from-or-envelope-not-allowed");
-  const configuredSender = parseRecipientEnvelopeAddress(input.mailer.fromAddress);
+  const configuredSender = parseRecipientEnvelopeAddress(input.relayFromAddress);
   if (configuredSender === null || configuredSender.domain !== credential.fromDomain)
     return rejected("rejected-policy", "configured-sender-not-authorized");
   if (encodedSize(input.subject, input.text) > RELAY_MESSAGE_LIMIT_BYTES)
@@ -206,53 +302,37 @@ export async function submitRelayMessage(input: {
     rateLimitPerMinute: credential.rateLimitPerMinute,
   });
   if (!reserved) return rejected("rejected-rate-limit", "credential-rate-limit-exhausted");
-  let providerMessageId: string;
-  try {
-    const result = await input.mailer.send({
+  return {
+    outcome: "accepted",
+    sendId,
+    grant: Object.freeze({
+      tenantId: credential.tenantId,
+      sendId,
       from: `${configuredSender.localPart}@${configuredSender.domain}`,
       to: input.to.trim().toLowerCase(),
       subject: input.subject,
       text: input.text,
-    });
-    if (typeof result.messageId !== "string" || result.messageId.trim() === "") {
-      return { outcome: "delivery-uncertain", sendId };
-    }
-    providerMessageId = result.messageId;
-  } catch (error) {
-    const failureReason = relayDeliveryFailureReason(error);
-    if (!isDefinitivePreAcceptanceFailure(failureReason)) {
-      return { outcome: "delivery-uncertain", sendId };
-    }
-    try {
-      await input.store.completeSend(
-        credential.tenantId,
-        sendId,
-        "delivery-failed",
-        failureReason,
-        now().toISOString(),
-        null,
-      );
-    } catch {
-      return { outcome: "delivery-uncertain", sendId };
-    }
-    return { outcome: "delivery-failed", sendId };
-  }
-  try {
-    await input.store.completeSend(
-      credential.tenantId,
-      sendId,
-      "delivered",
-      "delivered",
-      now().toISOString(),
-      providerMessageId,
-    );
-  } catch {
-    return { outcome: "delivery-uncertain", sendId };
-  }
-  return { outcome: "delivered", sendId };
+    }),
+  };
 }
 
-function isDefinitivePreAcceptanceFailure(reason: RelayDeliveryFailureReason): boolean {
+/** Internal control-plane authentication; callers never receive the credential record. */
+export async function authenticateRelayCredential(
+  store: RelayCredentialStore,
+  presentedCredential: string | null,
+): Promise<RelayCredential | null> {
+  const parsed = parsePresentedCredential(presentedCredential);
+  if (parsed === null) return null;
+  const credential = await store.findByCredentialId(parsed.credentialId);
+  if (
+    credential === null ||
+    !(await equalHashes(credential.secretHash, await sha256(parsed.secret)))
+  )
+    return null;
+  return credential;
+}
+
+export function isDefinitiveRelayPreAcceptanceFailure(reason: RelayDeliveryFailureReason): boolean {
   return (
     reason === "email-configuration-rejected" ||
     reason === "email-daily-limit" ||

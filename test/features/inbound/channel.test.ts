@@ -97,6 +97,51 @@ describe("inbound receipt observation", () => {
       sqlite.close();
     }
   });
+
+  it("round-trips a complete receiving route only for the mapped tenant domain", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
+      sqlite.exec(
+        readFileSync(join(repositoryRoot, "migrations/0067_inbound_receiving_route.sql"), "utf8"),
+      );
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+          VALUES ('tenant-a', 'Tenant A', '2026-09-04T00:00:00.000Z');
+        INSERT INTO monitored_domain (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+          VALUES ('tenant-a', 'tenant.example.invalid', '2026-09-04T00:00:00.000Z', 'central', '${"a".repeat(48)}', 1);
+      `);
+      const store = createD1InboundChannelStore(sqliteTenantDatabase(sqlite), {
+        now: () => new Date("2026-09-04T01:00:00.000Z"),
+      });
+
+      await expect(
+        store.saveReceivingRoute("tenant-a", {
+          receivingDomain: "Tenant.Example.Invalid",
+          expectedMailboxDomains: ["MX.Mailbox.Example.Invalid"],
+          approvedGatewayDomains: [],
+        }),
+      ).resolves.toEqual({
+        receivingDomain: "tenant.example.invalid",
+        expectedMailboxDomains: ["mx.mailbox.example.invalid"],
+        approvedGatewayDomains: [],
+        updatedAt: "2026-09-04T01:00:00.000Z",
+      });
+      await expect(store.loadReceivingRoute("tenant-a")).resolves.toEqual({
+        receivingDomain: "tenant.example.invalid",
+        expectedMailboxDomains: ["mx.mailbox.example.invalid"],
+        approvedGatewayDomains: [],
+        updatedAt: "2026-09-04T01:00:00.000Z",
+      });
+      sqlite
+        .prepare("UPDATE monitored_domain SET is_active = 0 WHERE tenant_id = ? AND domain = ?")
+        .run("tenant-a", "tenant.example.invalid");
+      await expect(store.loadReceivingRoute("tenant-a")).resolves.toBeNull();
+      await expect(store.loadReceivingRoute("tenant-b")).resolves.toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
 });
 
 function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {

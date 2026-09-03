@@ -42,6 +42,14 @@ export const SMTP_PROBE_SECURITY_CONTRACT = {
   },
 } as const;
 
+/** A probe transport or remote-service failure that leaves live evidence unavailable. */
+export class SmtpProbeUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SmtpProbeUnavailableError";
+  }
+}
+
 export interface SmtpProbeTargetV1 {
   readonly policyDomain: string;
   readonly mxHost: string;
@@ -239,11 +247,14 @@ function isSmtpProbeAuthorizationDecision(value: unknown): value is SmtpProbeAut
 export function isSmtpProbeRequestV1(value: unknown): value is SmtpProbeRequestV1 {
   if (!isRecord(value)) return false;
   return (
+    hasExactKeys(value, ["version", "requestId", "target", "clientHelloName", "tlsaRecords"]) &&
     value.version === SMTP_PROBE_CONTRACT_VERSION &&
     isRequestId(value.requestId) &&
     isTarget(value.target) &&
     isHostname(value.clientHelloName) &&
     Array.isArray(value.tlsaRecords) &&
+    value.tlsaRecords.length > 0 &&
+    value.tlsaRecords.length <= 32 &&
     value.tlsaRecords.every(isTlsaRecord)
   );
 }
@@ -251,6 +262,18 @@ export function isSmtpProbeRequestV1(value: unknown): value is SmtpProbeRequestV
 export function isSmtpProbeResultV1(value: unknown): value is SmtpProbeResultV1 {
   if (!isRecord(value)) return false;
   if (
+    !hasExactKeys(value, [
+      "version",
+      "requestId",
+      "target",
+      "status",
+      "startedAt",
+      "completedAt",
+      "starttls",
+      "tls",
+      "tlsa",
+      "error",
+    ]) ||
     value.version !== SMTP_PROBE_CONTRACT_VERSION ||
     !isRequestId(value.requestId) ||
     !isTarget(value.target) ||
@@ -290,6 +313,7 @@ export function isSmtpProbeResultV1(value: unknown): value is SmtpProbeResultV1 
 function isTarget(value: unknown): value is SmtpProbeTargetV1 {
   return (
     isRecord(value) &&
+    hasExactKeys(value, ["policyDomain", "mxHost", "port"]) &&
     isHostname(value.policyDomain) &&
     isHostname(value.mxHost) &&
     value.port === 25
@@ -299,6 +323,7 @@ function isTarget(value: unknown): value is SmtpProbeTargetV1 {
 function isTlsaRecord(value: unknown): value is SmtpProbeTlsaRecordV1 {
   if (
     !isRecord(value) ||
+    !hasExactKeys(value, ["usage", "selector", "matchingType", "associationData"]) ||
     !isIntegerIn(value.usage, 0, 3) ||
     !isIntegerIn(value.selector, 0, 1) ||
     !isIntegerIn(value.matchingType, 0, 2) ||
@@ -306,6 +331,7 @@ function isTlsaRecord(value: unknown): value is SmtpProbeTlsaRecordV1 {
   ) {
     return false;
   }
+  if (value.associationData.length > 16 * 1024) return false;
   if (value.matchingType === 1) return value.associationData.length === 64;
   if (value.matchingType === 2) return value.associationData.length === 128;
   return true;
@@ -314,6 +340,7 @@ function isTlsaRecord(value: unknown): value is SmtpProbeTlsaRecordV1 {
 function isStarttlsResult(value: unknown): value is SmtpStarttlsResultV1 {
   return (
     isRecord(value) &&
+    hasExactKeys(value, ["advertised", "negotiated", "replyCode", "failure"]) &&
     typeof value.advertised === "boolean" &&
     typeof value.negotiated === "boolean" &&
     (value.replyCode === null || isIntegerIn(value.replyCode, 200, 599)) &&
@@ -324,6 +351,17 @@ function isStarttlsResult(value: unknown): value is SmtpStarttlsResultV1 {
 
 function isTlsResult(value: unknown): value is SmtpTlsResultV1 {
   if (!isRecord(value) || !Array.isArray(value.peerCertificates)) return false;
+  if (
+    !hasExactKeys(value, [
+      "version",
+      "cipher",
+      "peerNameMatched",
+      "peerCertificates",
+      "leafExpiresAt",
+    ]) ||
+    value.peerCertificates.length > 16
+  )
+    return false;
   if (
     !(value.version === null || (typeof value.version === "string" && value.version.length > 0)) ||
     !(value.cipher === null || (typeof value.cipher === "string" && value.cipher.length > 0)) ||
@@ -340,13 +378,26 @@ function isTlsResult(value: unknown): value is SmtpTlsResultV1 {
 function isCertificate(value: unknown): value is SmtpPeerCertificateV1 {
   return (
     isRecord(value) &&
+    hasExactKeys(value, [
+      "position",
+      "subject",
+      "issuer",
+      "serialNumber",
+      "notBefore",
+      "notAfter",
+      "sha256Fingerprint",
+      "spkiSha256",
+    ]) &&
     Number.isSafeInteger(value.position) &&
     typeof value.position === "number" &&
     value.position >= 0 &&
     typeof value.subject === "string" &&
+    value.subject.length <= 2048 &&
     typeof value.issuer === "string" &&
+    value.issuer.length <= 2048 &&
     typeof value.serialNumber === "string" &&
     value.serialNumber.length > 0 &&
+    value.serialNumber.length <= 512 &&
     isOrderedTimestamps(value.notBefore, value.notAfter) &&
     isHexOfLength(value.sha256Fingerprint, 64) &&
     isHexOfLength(value.spkiSha256, 64)
@@ -356,15 +407,17 @@ function isCertificate(value: unknown): value is SmtpPeerCertificateV1 {
 function isTlsaResult(value: unknown): value is SmtpTlsaResultV1 {
   if (
     !isRecord(value) ||
+    !hasExactKeys(value, ["status", "dnssecValidated", "matchedRecordIndexes", "detail"]) ||
     (value.status !== "matched" &&
       value.status !== "not-matched" &&
       value.status !== "not-evaluated") ||
     typeof value.dnssecValidated !== "boolean" ||
     !Array.isArray(value.matchedRecordIndexes) ||
+    value.matchedRecordIndexes.length > 32 ||
     !value.matchedRecordIndexes.every(
       (index) => typeof index === "number" && Number.isSafeInteger(index) && index >= 0,
     ) ||
-    !(value.detail === null || typeof value.detail === "string")
+    !(value.detail === null || (typeof value.detail === "string" && value.detail.length <= 4096))
   ) {
     return false;
   }
@@ -376,9 +429,12 @@ function isTlsaResult(value: unknown): value is SmtpTlsaResultV1 {
 function isFailure(value: unknown): value is SmtpProbeFailureV1 {
   return (
     isRecord(value) &&
+    hasExactKeys(value, ["code", "detail", "retryable"]) &&
     typeof value.code === "string" &&
     value.code.length > 0 &&
+    value.code.length <= 128 &&
     typeof value.detail === "string" &&
+    value.detail.length <= 4096 &&
     typeof value.retryable === "boolean"
   );
 }
@@ -432,4 +488,9 @@ function isIntegerIn(value: unknown, minimum: number, maximum: number): boolean 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
+  const keys = Object.keys(value);
+  return keys.length === expected.length && expected.every((key) => Object.hasOwn(value, key));
 }

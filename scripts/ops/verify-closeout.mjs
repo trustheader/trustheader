@@ -12,7 +12,15 @@ const TOP_LEVEL_KEYS = [
   "expectedTriggers",
   "productionFixtureCounts",
 ];
-const WORKER_ENVIRONMENTS = ["app", "ingest", "mcp", "processor", "public", "report_auth_dns"];
+const WORKER_ENVIRONMENTS = [
+  "app",
+  "ingest",
+  "mcp",
+  "processor",
+  "public",
+  "report_auth_dns",
+  "smtp_probe",
+];
 const FIXTURE_KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 
 function failure(message) {

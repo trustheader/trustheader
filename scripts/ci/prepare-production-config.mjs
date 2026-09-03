@@ -8,7 +8,15 @@ import { pathToFileURL } from "node:url";
 
 import ts from "typescript";
 
-const WORKER_ENVIRONMENTS = ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"];
+const WORKER_ENVIRONMENTS = [
+  "smtp_probe",
+  "ingest",
+  "processor",
+  "app",
+  "report_auth_dns",
+  "mcp",
+  "public",
+];
 const TRACKED_PREFIX = "dmarc-reporties";
 const PRODUCTION_PREFIX = "prd-trustheader";
 const REMOVED_OPTIONAL_SECRET = "OTLP_EXPORT_AUTHORIZATION";
@@ -113,8 +121,8 @@ function validateSecretMap(tracked, resolved, protectedConfig) {
       distinctNames.add(expectedName);
     }
   }
-  if (occurrences !== 17 || distinctNames.size !== 9) {
-    fail("production requires exactly seventeen secret binding occurrences and nine stored names");
+  if (occurrences !== 20 || distinctNames.size !== 11) {
+    fail("production requires exactly twenty secret binding occurrences and eleven stored names");
   }
   return { distinctSecretNames: distinctNames.size, secretBindingOccurrences: occurrences };
 }
@@ -186,6 +194,24 @@ function validateExposureBoundary(production) {
     appRoutes.some((route) => publicRoutes.includes(route))
   ) {
     fail("authenticated and public Worker routes must remain disjoint");
+  }
+
+  const smtpProbe = production.env.smtp_probe;
+  const smtpContainers = smtpProbe.containers ?? [];
+  const smtpDurableObjects = smtpProbe.durable_objects?.bindings ?? [];
+  if (
+    smtpProbe.workers_dev !== false ||
+    smtpProbe.preview_urls !== false ||
+    (smtpProbe.routes ?? []).length !== 0 ||
+    (smtpProbe.services ?? []).length !== 0 ||
+    smtpContainers.length !== 1 ||
+    smtpContainers[0].class_name !== "SmtpProbeContainer" ||
+    smtpContainers[0].max_instances !== 1 ||
+    smtpDurableObjects.length !== 1 ||
+    smtpDurableObjects[0].name !== "SMTP_PROBE_CONTAINER" ||
+    smtpDurableObjects[0].class_name !== "SmtpProbeContainer"
+  ) {
+    fail("SMTP probe must remain a route-less singleton Container service");
   }
 }
 

@@ -25,6 +25,7 @@
     "queues",
     "kvNamespaces",
     "durableObjectNamespaces",
+    "containers",
     "customDomains",
     "accessApplication",
     "deployCommands",

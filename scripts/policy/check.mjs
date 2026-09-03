@@ -18,7 +18,15 @@ const root = path.resolve(process.argv[2] ?? process.cwd());
 const sourceRoot = path.join(root, "src");
 const migrationRoot = path.join(root, "migrations");
 const wranglerPath = path.join(root, "wrangler.jsonc");
-const workerNames = ["ingest", "processor", "report_auth_dns", "app", "mcp", "public"];
+const workerNames = [
+  "smtp_probe",
+  "ingest",
+  "processor",
+  "report_auth_dns",
+  "app",
+  "mcp",
+  "public",
+];
 const workflowRoot = path.join(root, ".github/workflows");
 // GitHub-hosted runners are unavailable on this account. A hosted job fails before
 // allocation with a billing annotation and no steps, which reads as an infrastructure

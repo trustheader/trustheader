@@ -85,6 +85,14 @@ function absolutePathIfNeeded(value, repositoryRoot, outputOutsideRepository) {
   return path.resolve(repositoryRoot, value);
 }
 
+function isLocalContainerImagePath(value) {
+  return (
+    path.isAbsolute(value) ||
+    value.startsWith(".") ||
+    /^Dockerfile(?:\..+)?$/u.test(path.basename(value))
+  );
+}
+
 function requiredObject(value, label) {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     fail(`${label} is required`);
@@ -238,6 +246,11 @@ function resolveEnvironmentConfig(config, values, repositoryRoot) {
         repositoryRoot,
         true,
       );
+    }
+    for (const container of environment.containers ?? []) {
+      if (typeof container?.image === "string" && isLocalContainerImagePath(container.image)) {
+        container.image = absolutePathIfNeeded(container.image, repositoryRoot, true);
+      }
     }
     for (const binding of environment.d1_databases ?? []) {
       if (binding?.binding === "DB") {

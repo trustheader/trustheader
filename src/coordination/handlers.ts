@@ -55,6 +55,7 @@ import { createAssessmentRegistry } from "../assessment/index";
 import { createAssessmentOrchestrator } from "../assessment/orchestrator";
 import type { CheckRegistry } from "../assessment/registry";
 import { scoreFindings } from "../assessment/scoring";
+import { createSignedSmtpProberClient } from "../assessment/smtp-probe-client";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
 import { createD1DependencyStateStore } from "../dns/dependencies";
@@ -86,6 +87,8 @@ export interface LeaseHandlerEnvironment {
   readonly BLOCKLIST_ENABLED?: string;
   readonly BLOCKLIST_DQS_KEY?: string;
   readonly BLOCKLIST_DQS_KEY_STORE?: SecretStoreBinding;
+  readonly SMTP_PROBE?: Pick<Fetcher, "fetch">;
+  readonly SMTP_PROBE_SIGNING_IDENTITIES_STORE?: SecretStoreBinding;
 }
 
 interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
@@ -365,12 +368,25 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           blocklistEnabled,
           hasBlocklistKeyBinding: blocklistKey !== undefined,
         });
+        const smtpProber =
+          env.SMTP_PROBE === undefined || env.SMTP_PROBE_SIGNING_IDENTITIES_STORE === undefined
+            ? undefined
+            : createSignedSmtpProberClient({
+                service: env.SMTP_PROBE,
+                signingIdentities: env.SMTP_PROBE_SIGNING_IDENTITIES_STORE,
+                tenantId: ctx.tenantId,
+                signal: deadline.signal,
+              });
         const result = await createAssessmentOrchestrator(
           deadlineBoundRegistry(runtimeAssessmentRegistry, deadline.signal),
         ).runScheduled({
           domain: ctx.cursor,
+          tenantId: ctx.tenantId,
           resolver,
           fetcher,
+          ...(smtpProber === undefined ? {} : { smtpProber }),
+          smtpProbeAuthorizer: createD1SmtpProbeAuthorizer(env.DB),
+          abortSignal: deadline.signal,
           reportingDomain: env.REPORTING_DOMAIN,
           blocklistEnabled,
           ...(blocklistKey === undefined ? {} : { blocklistKey }),
@@ -433,6 +449,34 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
       } finally {
         deadline.cancel();
       }
+    },
+  };
+}
+
+function createD1SmtpProbeAuthorizer(database: D1Database) {
+  return {
+    async authorize(input: { readonly tenantId: string; readonly policyDomain: string }) {
+      const row = await database
+        .prepare(
+          `SELECT tenant_id, domain
+           FROM monitored_domain
+           WHERE tenant_id = ? AND domain = ? AND is_active = 1
+           LIMIT 1`,
+        )
+        .bind(input.tenantId, input.policyDomain)
+        .first<{ tenant_id: string; domain: string }>();
+      if (
+        row === null ||
+        row.tenant_id !== input.tenantId ||
+        row.domain.toLowerCase() !== input.policyDomain.toLowerCase()
+      ) {
+        return { status: "denied" as const };
+      }
+      return {
+        status: "authorized" as const,
+        tenantId: row.tenant_id,
+        policyDomain: row.domain,
+      };
     },
   };
 }

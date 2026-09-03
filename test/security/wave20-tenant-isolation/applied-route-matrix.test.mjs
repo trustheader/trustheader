@@ -95,7 +95,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(99);
+      expect(foreignProbes).toHaveLength(100);
       expect(createProbes).toHaveLength(9);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -212,6 +212,7 @@ function foreignAndCollectionProbes(ids) {
     get("/api/v1/inbound/posture", 200),
     get("/api/v1/inbound/setup", 200),
     probe("POST", "/api/v1/inbound/setup", 400),
+    probe("PATCH", "/api/v1/inbound/setup", 400),
     foreignGet(
       `/api/v1/domains/${FOREIGN_DOMAIN}/bimi-reporting`,
       `/api/v1/domains/${ABSENT_DOMAIN}/bimi-reporting`,

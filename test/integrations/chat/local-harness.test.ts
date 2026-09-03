@@ -259,6 +259,7 @@ async function localHarness(sqlite: DatabaseSync) {
         now: current,
         resolveKey: async () => ({ key: publicKey, endorsements: ["msteams"] }),
       }),
+    teamsReplies: { reply: async () => ({ status: "sent" }) },
     identities,
     audit: { record: async (event) => void auditEvents.push(event) },
     securityEvents,

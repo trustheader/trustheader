@@ -279,8 +279,58 @@ describe("Access-only authentication", () => {
     expect(audienceStore.get).toHaveBeenCalledOnce();
   });
 
+  it("prefers configured admin identities from Secrets Store over the direct binding", async () => {
+    const adminStore = {
+      get: vi.fn(() => Promise.resolve("stored-admin@example.invalid")),
+    };
+
+    await expect(
+      resolveAccessEnvironment({
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "direct-admin-must-not-win@example.invalid",
+        ACCESS_ADMIN_IDENTITIES_STORE: adminStore,
+      }),
+    ).resolves.toMatchObject({
+      ACCESS_ADMIN_IDENTITIES: "stored-admin@example.invalid",
+    });
+    expect(adminStore.get).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["cannot be read", () => Promise.reject(new Error("store unavailable")), "unreadable"],
+    ["is blank", () => Promise.resolve("  "), "malformed"],
+  ] as const)(
+    "fails closed when the configured admin-identity Store binding %s",
+    async (_case, get, failure) => {
+      await expect(
+        resolveAccessEnvironment({
+          ACCESS_TEAM_DOMAIN: issuer,
+          ACCESS_POLICY_AUD: audience,
+          ACCESS_ADMIN_IDENTITIES: "direct-admin-must-not-win@example.invalid",
+          ACCESS_ADMIN_IDENTITIES_STORE: { get },
+        }),
+      ).rejects.toMatchObject({
+        name: "AccessConfigurationError",
+        secretName: "ACCESS_ADMIN_IDENTITIES",
+        secretSource: "store",
+        failure,
+      });
+    },
+  );
+
   it("uses direct Access bindings when Store aliases are absent", async () => {
     const verifyToken = vi.fn(() => Promise.resolve({ source: "direct" }));
+
+    await expect(
+      resolveAccessEnvironment({
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES: "direct-admin@example.invalid",
+      }),
+    ).resolves.toMatchObject({
+      ACCESS_ADMIN_IDENTITIES: "direct-admin@example.invalid",
+    });
 
     await expect(
       authenticateAccessRequest(

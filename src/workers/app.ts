@@ -132,6 +132,7 @@ import {
 } from "../storage/raw-archive-retention";
 import { createD1SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
 
+export { default as ChatProductEntrypoint } from "../integrations/chat/product-entrypoint";
 export type { Finding, ReportType } from "../shared/types";
 export class AuthenticatedApiRateLimiter extends AuthenticatedApiRateLimiterBase {}
 

@@ -137,7 +137,7 @@ npx wrangler login
 Review `wrangler.jsonc` before creating anything. Replace every deployment-specific value while
 keeping the binding names above. In particular:
 
-- give all six deployable Workers names unique to your account; the bootstrap derives names for the five core Workers, so choose the MCP Worker name separately before its manual deployment;
+- give all seven deployable Workers names unique to your account; the bootstrap derives names for the six core Workers, so choose the MCP Worker name separately before its manual deployment;
 - set the D1 database name, both R2 bucket names, both Queue names, the KV-backed `CACHE`, and the
   Analytics Engine dataset name;
 - make `env.app.durable_objects.bindings[0].script_name` exactly match the processor Worker name;
@@ -515,13 +515,13 @@ environment:
 - `D1_DATABASE_ID`
 - `KV_NAMESPACE_ID`
 
-Use a least-privilege deployment token capable of uploading all six Workers and managing their
+Use a least-privilege deployment token capable of uploading all seven Workers and managing their
 declared bindings, Queues and D1 migrations. The application and ingest runtime secrets remain on
 their Workers; they do not belong in GitHub.
 
 On every push, `.github/workflows/ci.yml` runs the complete gate. On `main`, it then builds assets,
-resolves the D1 and KV IDs into an ephemeral configuration, preflights all six bundles, applies D1
-migrations, uploads all six versions, and deploys them at 100 percent. Its version-only release path
+resolves the D1 and KV IDs into an ephemeral configuration, preflights all seven bundles, applies D1
+migrations, uploads all seven versions, and deploys them at 100 percent. Its version-only release path
 does not create resources, custom domains, Email Routing rules or Access policies.
 
 For a public-Worker change, verify the existing anonymous policy and TLS-report endpoints before

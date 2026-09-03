@@ -283,7 +283,7 @@ jobs:
           printf 'E2E_BASE_URL=%s\nE2E_ALLOWED_ORIGIN=%s\nPUBLIC_BASE_URL=%s\n' \
             "$app_origin" "$app_origin" "$public_origin" >> "$GITHUB_ENV"
 
-          jq -e '[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 9' \
+          jq -e '[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 11' \
             "$RUNNER_TEMP/wrangler.production.json" > /dev/null
       - name: Prove release authority cannot resolve staging configuration
         env:
@@ -297,9 +297,9 @@ jobs:
             exit 1
           fi
           test ! -s "$RUNNER_TEMP/opposite-environment.json"
-      - name: Preflight all six released-SHA Worker bundles before Cloudflare access
+      - name: Preflight all seven released-SHA Worker bundles before Cloudflare access
         run: |
-          for worker_env in ingest processor report_auth_dns app mcp public; do
+          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public; do
             npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env"
           done
       - name: Record and prove a restorable pre-migration database boundary
@@ -370,7 +370,15 @@ jobs:
           jq -e --argjson reports "$pre_reports" --argjson assessments "$pre_assessments" \
             'all(.[]; .results[0].reports == $reports and .results[0].assessments == $assessments)' \
             "$RUNNER_TEMP/post-migration-counts.json" > /dev/null
-      - name: Upload the four Workers without plain upload secrets
+      # A version upload cannot build or roll out a Container image. Keep this
+      # non-versioned mutation inside the released-SHA production authority.
+      - name: Build and deploy the released SMTP probe Container Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
+        run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env smtp_probe --tag "$RELEASE_SHA" --containers-rollout immediate
+      - name: Upload the four ordinary Workers without plain upload secrets
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -443,7 +451,7 @@ jobs:
           mcp_version="$(sed -n 's/^Worker Version ID: //p' <<<"$mcp_output" | tail -n 1)"
           [[ "$mcp_version" =~ ^[0-9a-f-]{36}$ ]]
           printf '%s\n' "$mcp_version" > "$RUNNER_TEMP/mcp-version-id"
-      - name: Deploy all six uploaded versions in dependency order
+      - name: Deploy all six ordinary uploaded versions in dependency order
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -457,7 +465,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for worker_env in ingest processor report_auth_dns app mcp public; do
+          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public; do
             npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env"
           done
           node scripts/ci/verify-deployed-triggers.mjs \

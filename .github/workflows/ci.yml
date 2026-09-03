@@ -104,7 +104,7 @@ jobs:
       # a config or build failure in a later Worker cannot follow earlier deploys.
       - name: Preflight all Worker bundles
         run: |
-          for worker_env in ingest processor report_auth_dns app mcp public; do
+          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public; do
             npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
           done
       - name: Apply database migrations
@@ -123,10 +123,18 @@ jobs:
             --env processor \
             --output "$RUNNER_TEMP/d1-rows-read.json"
           node scripts/ci/d1-rows-read-budget.mjs "$RUNNER_TEMP/d1-rows-read.json"
-      # Upload and deploy code versions first. CI then writes the authorised
+      # Container images require `wrangler deploy`; version uploads do not
+      # build or roll out their image. Deploy the route-less probe first so
+      # the processor's service binding resolves before its version upload.
+      - name: Build and deploy the SMTP probe Container Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env smtp_probe --tag "$GITHUB_SHA" --containers-rollout immediate
+      # Upload and deploy ordinary code versions next. CI then writes the authorised
       # cron sets and reads every cron, classic-route, and custom-domain set.
       # Classic-route creation remains a separately authorised human action.
-      - name: Upload all Worker versions
+      - name: Upload all ordinary Worker versions
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -156,7 +164,7 @@ jobs:
             fi
             printf '%s\n' "$version_id" > "$RUNNER_TEMP/$worker_env-version-id"
           done
-      - name: Deploy all Worker versions
+      - name: Deploy all ordinary Worker versions
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

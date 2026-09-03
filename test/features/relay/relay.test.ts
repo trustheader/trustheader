@@ -195,7 +195,10 @@ describe("relay credentials", () => {
     });
 
     expect(result.outcome).toBe("delivery-failed");
-    expect(store.attempts.at(-1)).toMatchObject({ outcome: "delivery-failed", reason });
+    expect(store.attempts.at(-1)).toMatchObject({
+      outcome: "delivery-failed",
+      reason,
+    });
     expect(JSON.stringify(store.attempts)).not.toContain("provider detail");
     expect(JSON.stringify(store.attempts)).not.toContain(code);
   });
@@ -221,7 +224,10 @@ describe("relay credentials", () => {
       });
 
       expect(result.outcome).toBe("delivery-uncertain");
-      expect(store.attempts.at(-1)).toMatchObject({ outcome: "accepted", reason: "admitted" });
+      expect(store.attempts.at(-1)).toMatchObject({
+        outcome: "accepted",
+        reason: "admitted",
+      });
       expect(JSON.stringify(store.attempts)).not.toContain("provider detail");
       expect(JSON.stringify(store.attempts)).not.toContain(code);
     },
@@ -251,7 +257,10 @@ describe("relay credentials", () => {
 
     expect(result).toMatchObject({ outcome: "delivery-uncertain" });
     expect(sent).toEqual(["sent"]);
-    expect(store.attempts.at(-1)).toMatchObject({ outcome: "accepted", reason: "admitted" });
+    expect(store.attempts.at(-1)).toMatchObject({
+      outcome: "accepted",
+      reason: "admitted",
+    });
   });
 
   it("keeps a successful send with a missing provider message identifier uncertain", async () => {
@@ -272,7 +281,10 @@ describe("relay credentials", () => {
     });
 
     expect(result).toMatchObject({ outcome: "delivery-uncertain" });
-    expect(store.attempts.at(-1)).toMatchObject({ outcome: "accepted", reason: "admitted" });
+    expect(store.attempts.at(-1)).toMatchObject({
+      outcome: "accepted",
+      reason: "admitted",
+    });
   });
 
   it("rejects a D1 completion update that changed no accepted row", async () => {
@@ -352,6 +364,7 @@ async function issue(store: MemoryStore, rateLimitPerMinute = 5) {
 class MemoryStore implements RelayCredentialStore {
   readonly credentials = new Map<string, RelayCredential>();
   readonly attempts: RelaySendAttempt[] = [];
+  readonly proofs: Array<{ sendId: string; expectedExternalReportId: string }> = [];
   failDeliveredCompletion = false;
   async create(credential: RelayCredential): Promise<void> {
     this.credentials.set(credential.credentialId, credential);
@@ -404,6 +417,12 @@ class MemoryStore implements RelayCredentialStore {
     const attempt = this.attempts[index];
     if (attempt !== undefined)
       this.attempts[index] = { ...attempt, outcome, reason, createdAt: at };
+  }
+  async recordReportProof(input: {
+    readonly sendId: string;
+    readonly expectedExternalReportId: string;
+  }): Promise<void> {
+    this.proofs.push(input);
   }
 }
 

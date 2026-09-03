@@ -1,6 +1,7 @@
 import {
   type InboundChannel,
   type InboundChannelStore,
+  inboundReceivingRouteInput,
   type InboundProviderPath,
   inboundAddressFor,
 } from "../../features/inbound/channel";
@@ -11,6 +12,7 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/inbound/setup" },
   { method: "POST", path: "/api/v1/inbound/setup" },
+  { method: "PATCH", path: "/api/v1/inbound/setup" },
 ];
 
 const setupPath = "/api/v1/inbound/setup";
@@ -43,14 +45,43 @@ export async function handle(
       if (hasRequestBody(request)) return invalidRequest();
       return apiSuccess(setupResponse(await store.load(context.tenantId), reportingDomain));
     }
-    if (request.method !== "POST") return methodNotAllowed();
-    const providerPath = await providerPathFromRequest(request);
-    if (providerPath === null) return invalidRequest();
-    return apiSuccess(
-      setupResponse(await store.enable(context.tenantId, providerPath), reportingDomain),
-    );
+    if (request.method === "POST") {
+      const providerPath = await providerPathFromRequest(request);
+      if (providerPath === null) return invalidRequest();
+      return apiSuccess(
+        setupResponse(await store.enable(context.tenantId, providerPath), reportingDomain),
+      );
+    }
+    if (request.method !== "PATCH") return methodNotAllowed();
+    const route = await receivingRouteFromRequest(request);
+    if (route === null) return invalidRequest();
+    return apiSuccess({ receivingRoute: await store.saveReceivingRoute(context.tenantId, route) });
   } catch {
     return apiError(500, "internal-error", "Internal server error");
+  }
+}
+
+async function receivingRouteFromRequest(request: Request) {
+  if (
+    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
+    "application/json"
+  ) {
+    return null;
+  }
+  try {
+    const body: unknown = await request.json();
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+    const record = body as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    if (
+      keys.length !== 3 ||
+      keys.join(",") !== "approvedGatewayDomains,expectedMailboxDomains,receivingDomain"
+    ) {
+      return null;
+    }
+    return inboundReceivingRouteInput(record);
+  } catch {
+    return null;
   }
 }
 
@@ -102,5 +133,5 @@ function invalidRequest(): Response {
 }
 
 function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET, POST" });
+  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET, POST, PATCH" });
 }

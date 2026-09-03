@@ -19,7 +19,14 @@ const DEPLOYMENT_RUN_ID_PATTERN = /^[1-9][0-9]{0,19}\.[1-9][0-9]{0,9}$/u;
 const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
-export type OtlpWorker = "ingest" | "processor" | "app" | "public" | "report_auth_dns" | "mcp";
+export type OtlpWorker =
+  | "ingest"
+  | "processor"
+  | "app"
+  | "public"
+  | "report_auth_dns"
+  | "mcp"
+  | "smtp_probe";
 export type OtlpOperation = "fetch" | "email" | "queue" | "scheduled" | "rpc";
 export type OtlpOutcome = "success" | "error";
 
@@ -152,9 +159,9 @@ function timestampNanoseconds(value: Date): string {
 }
 
 function serviceName(worker: OtlpWorker): string {
-  return worker === "report_auth_dns"
-    ? "dmarc-reporties-report-authorization-dns"
-    : `dmarc-reporties-${worker}`;
+  if (worker === "report_auth_dns") return "dmarc-reporties-report-authorization-dns";
+  if (worker === "smtp_probe") return "dmarc-reporties-smtp-probe";
+  return `dmarc-reporties-${worker}`;
 }
 
 function resource(

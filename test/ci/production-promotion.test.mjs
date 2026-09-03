@@ -114,15 +114,15 @@ describe("released-SHA production authority", () => {
 });
 
 describe("production configuration preparation", () => {
-  it("enforces six Workers while retaining the Workflow as a nested binding", () => {
+  it("enforces seven Workers while retaining the Workflow as a nested binding", () => {
     const fixture = productionFixture();
 
     const { bootstrap, production, summary } = prepareProductionConfigs(fixture);
 
     expect(summary).toEqual({
-      distinctSecretNames: 9,
-      secretBindingOccurrences: 17,
-      workerCount: 6,
+      distinctSecretNames: 11,
+      secretBindingOccurrences: 20,
+      workerCount: 7,
     });
     expect(Object.keys(production.env)).toEqual([
       "ingest",
@@ -130,6 +130,7 @@ describe("production configuration preparation", () => {
       "app",
       "report_auth_dns",
       "mcp",
+      "smtp_probe",
       "public",
     ]);
     expect(production.env.app.workflows).toEqual(

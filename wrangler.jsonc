@@ -217,6 +217,12 @@
           "allowed_destination_addresses": ["operator@example.invalid"]
         }
       ],
+      "services": [
+        {
+          "binding": "SMTP_PROBE",
+          "service": "dmarc-reporties-smtp-probe"
+        }
+      ],
       "secrets_store_secrets": [
         {
           "binding": "TELEMETRY_SUBJECT_KEY_SECRET_STORE",
@@ -237,6 +243,11 @@
           "binding": "BLOCKLIST_DQS_KEY_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "BLOCKLIST_DQS_KEY"
+        },
+        {
+          "binding": "SMTP_PROBE_SIGNING_IDENTITIES_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "SMTP_PROBE_SIGNING_IDENTITIES"
         },
         {
           "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
@@ -550,6 +561,76 @@
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp"
       }
     },
+    "smtp_probe": {
+      "name": "dmarc-reporties-smtp-probe",
+      "main": "src/workers/smtp-probe.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "SMTP_PROBE_CONTAINER",
+            "class_name": "SmtpProbeContainer"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["SmtpProbeContainer"]
+        }
+      ],
+      "containers": [
+        {
+          "class_name": "SmtpProbeContainer",
+          "image": "./container/smtp-probe/Dockerfile",
+          "instance_type": "lite",
+          "max_instances": 1
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "SMTP_PROBE_VERIFYING_IDENTITIES_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "SMTP_PROBE_VERIFYING_IDENTITIES"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+      },
+      "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query"
+      }
+    },
     "public": {
       "name": "dmarc-reporties-public",
       "main": "src/workers/public.ts",
@@ -559,6 +640,16 @@
         {
           "pattern": "mta-sts.example.invalid",
           "custom_domain": true
+        }
+      ],
+      "services": [
+        {
+          "binding": "CHAT_PRODUCT",
+          "service": "dmarc-reporties-app",
+          "entrypoint": "ChatProductEntrypoint",
+          "props": {
+            "tenantId": "default"
+          }
         }
       ],
       "observability": {

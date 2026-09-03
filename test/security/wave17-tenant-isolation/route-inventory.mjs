@@ -17,6 +17,7 @@ export const routeInventory = [
   route("GET", "/api/v1/inbound/posture", "inbound-posture", "stub-unavailable", [404]),
   route("GET", "/api/v1/inbound/setup", "inbound-setup", "stub-unavailable", [404]),
   route("POST", "/api/v1/inbound/setup", "inbound-setup", "stub-unavailable", [404]),
+  route("PATCH", "/api/v1/inbound/setup", "inbound-setup", "stub-unavailable", [404]),
   route("GET", "/api/v1/domains/:domain/bimi-reporting", "bimi-reporting", "foreign-detail", [404]),
   route("GET", "/api/v1/domains/:domain/hosted-spf", "hosted-spf", "foreign-detail", [404]),
   route("PUT", "/api/v1/domains/:domain/hosted-spf", "hosted-spf", "foreign-mutation", [404]),

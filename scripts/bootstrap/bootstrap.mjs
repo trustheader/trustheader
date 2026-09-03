@@ -11,7 +11,14 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
-const WORKER_DEPLOY_ORDER = ["processor", "ingest", "report_auth_dns", "app", "public"];
+const WORKER_DEPLOY_ORDER = [
+  "smtp_probe",
+  "processor",
+  "ingest",
+  "report_auth_dns",
+  "app",
+  "public",
+];
 const PREFIX_PATTERN = /^[a-z](?:[a-z0-9-]{0,31}[a-z0-9])?$/;
 const HOST_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const D1_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -19,6 +26,14 @@ const KV_ID_PATTERN = /^(?:[0-9a-f]{32}|[0-9a-f-]{36})$/i;
 
 function fail(message) {
   throw new Error(message);
+}
+
+function isLocalContainerImagePath(value) {
+  return (
+    path.isAbsolute(value) ||
+    value.startsWith(".") ||
+    /^Dockerfile(?:\..+)?$/u.test(path.basename(value))
+  );
 }
 
 function parseArguments(argumentsList) {
@@ -83,7 +98,7 @@ function usage() {
     [--jurisdiction eu] [--output <ephemeral-config.json>]
 
 The command validates the repository, discovers or creates D1, R2, KV, and Queue resources,
-renders an ephemeral resolved configuration, applies migrations, and deploys all five Workers.
+renders an ephemeral resolved configuration, applies migrations, and deploys all six core Workers.
 It never writes the input configuration. Re-run the same command after any failure.`;
 }
 
@@ -145,6 +160,7 @@ function resolvedConfiguration(config, options, identifiers) {
     ingest: `${options.prefix}-ingest`,
     processor: names.processor,
     report_auth_dns: names.reportAuth,
+    smtp_probe: `${options.prefix}-smtp-probe`,
     app: `${options.prefix}-app`,
     public: `${options.prefix}-public`,
   };
@@ -158,6 +174,15 @@ function resolvedConfiguration(config, options, identifiers) {
       !path.isAbsolute(environment.assets.directory)
     ) {
       environment.assets.directory = path.resolve(configDirectory, environment.assets.directory);
+    }
+    for (const container of asArray(environment.containers)) {
+      if (
+        typeof container.image === "string" &&
+        isLocalContainerImagePath(container.image) &&
+        !path.isAbsolute(container.image)
+      ) {
+        container.image = path.resolve(configDirectory, container.image);
+      }
     }
     delete environment.secrets_store_secrets;
     delete environment.send_email;

@@ -86,6 +86,71 @@ describe("inbound setup API", () => {
     expect(store.enable).not.toHaveBeenCalled();
   });
 
+  it("writes a complete tenant-scoped receiving route through the authenticated PATCH", async () => {
+    const route = {
+      receivingDomain: "tenant.example.invalid",
+      expectedMailboxDomains: ["mx.mailbox.example.invalid"],
+      approvedGatewayDomains: ["gateway.example.invalid"],
+      updatedAt: "2026-09-04T00:00:00.000Z",
+    };
+    const store = channelStore({ saveReceivingRoute: vi.fn(() => Promise.resolve(route)) });
+
+    const response = await handle(
+      request("/api/v1/inbound/setup", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          receivingDomain: "tenant.example.invalid",
+          expectedMailboxDomains: ["mx.mailbox.example.invalid"],
+          approvedGatewayDomains: ["gateway.example.invalid"],
+        }),
+      }),
+      dependencies(store),
+    );
+
+    expect(response?.status).toBe(200);
+    expect(store.saveReceivingRoute).toHaveBeenCalledWith("tenant-a", {
+      receivingDomain: "tenant.example.invalid",
+      expectedMailboxDomains: ["mx.mailbox.example.invalid"],
+      approvedGatewayDomains: ["gateway.example.invalid"],
+    });
+    await expect(response?.json()).resolves.toMatchObject({
+      data: { receivingRoute: route },
+    });
+  });
+
+  it("rejects incomplete or unbounded receiving-route PATCH input without writing", async () => {
+    const store = channelStore();
+    for (const body of [
+      { receivingDomain: "tenant.example.invalid", expectedMailboxDomains: [] },
+      {
+        receivingDomain: "tenant.example.invalid",
+        expectedMailboxDomains: ["mx.mailbox.example.invalid"],
+        approvedGatewayDomains: [],
+        extra: true,
+      },
+      {
+        receivingDomain: "tenant.example.invalid",
+        expectedMailboxDomains: Array.from(
+          { length: 17 },
+          (_, index) => `mx${index}.example.invalid`,
+        ),
+        approvedGatewayDomains: [],
+      },
+    ]) {
+      const response = await handle(
+        request("/api/v1/inbound/setup", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        dependencies(store),
+      );
+      expect(response?.status).toBe(400);
+    }
+    expect(store.saveReceivingRoute).not.toHaveBeenCalled();
+  });
+
   it("reports a recorded receipt without downgrading it to unverified", () => {
     expect(
       setupResponse(
@@ -105,6 +170,7 @@ function channelStore(overrides: Partial<InboundChannelStore> = {}) {
     load: vi.fn(() => Promise.resolve(channel)),
     enable: vi.fn(() => Promise.resolve(channel)),
     markReceiptObserved: vi.fn(() => Promise.resolve()),
+    saveReceivingRoute: vi.fn(() => Promise.resolve(null)),
     ...overrides,
   } as unknown as InboundChannelStore & {
     readonly load: ReturnType<typeof vi.fn>;

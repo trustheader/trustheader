@@ -21,7 +21,9 @@ import {
   assessmentScheduleDue,
   TenantCoordinator as TenantCoordinatorBase,
 } from "../coordination/tenant-coordinator";
+import { createD1DomainSnapshotStore, type DomainDnsSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
+import type { TenantDatabase } from "../data/tenant";
 import {
   createD1DependencyStateStore,
   createDependencyMonitor,
@@ -47,7 +49,7 @@ import {
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
-import { createD1InboundChannelStore } from "../features/inbound/channel";
+import { createD1InboundChannelStore, type InboundChannelStore } from "../features/inbound/channel";
 import {
   createCorrespondentPostureScheduledHandler,
   createD1CorrespondentPostureRepository,
@@ -60,7 +62,9 @@ import {
 } from "../features/inbound/signals";
 import {
   createD1InboundAssessabilityStore,
+  createTrustedInboundMxObservation,
   persistInboundQuality,
+  type TrustedInboundMxObservation,
 } from "../features/inbound/verdict-quality";
 import { createD1IncidentRepository } from "../features/incidents";
 import { resolveSourceEntityIdentity } from "../features/sources/entities";
@@ -76,9 +80,11 @@ import {
   persistInboundCopyMessage,
 } from "../ingest/inbound/queue";
 import type { InboundCopyMessage } from "../ingest/inbound/types";
+import { createD1ChatSecurityEventStore } from "../integrations/chat";
 import {
   createD1AuditRetentionDatabase,
   maintainAuditRetention,
+  maintainChatSecurityRetention,
 } from "../maintenance/audit-retention";
 import {
   RETAINED_RECONCILIATION_CRON,
@@ -801,6 +807,28 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             timestamp: new Date().toISOString(),
             level: "error",
             event: "audit-retention-failed",
+            worker: "processor",
+          }),
+        );
+      }
+      try {
+        const result = await runScheduledChatSecurityRetention(env.DB, new Date());
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "chat-security-retention-completed",
+            worker: "processor",
+            ...result,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "chat-security-retention-failed",
             worker: "processor",
           }),
         );
@@ -1587,14 +1615,16 @@ async function persistInboundMessageAnalysis(
     createD1InboundCaptureStore(database),
   );
 
-  // The provider/MX observation is deliberately unavailable until a trusted
-  // setup-derived observation is wired. Persisting that state keeps captured
-  // verdicts visible while excluding them from every score and rate.
+  const trustedMxObservation = await resolveTrustedInboundMxObservation(
+    message.tenantId,
+    createD1InboundChannelStore(database),
+    createD1DomainSnapshotStore(database),
+  );
   const quality = await persistInboundQuality({
     tenantId: message.tenantId,
     store: createD1InboundAssessabilityStore(database),
     assessedAt: message.receivedAt,
-    mxObservation: { status: "unavailable", hosts: [] },
+    trustedMxObservation,
     headers: message.headers,
     authentication: parsedAuthentication.evidence,
     classification: message.classification,
@@ -1627,6 +1657,38 @@ async function persistInboundMessageAnalysis(
   for (const signal of detection.signals) await store.save(message.tenantId, signal, signal.id);
 }
 
+/**
+ * Resolves verdict-quality input solely from durable tenant setup and its
+ * tenant-bound DNS snapshot. Queue metadata is intentionally not an input.
+ */
+export async function resolveTrustedInboundMxObservation(
+  tenantId: string,
+  routes: Pick<InboundChannelStore, "loadReceivingRoute">,
+  snapshots: Pick<DomainDnsSnapshotStore, "latest">,
+  now?: Date | string,
+): Promise<TrustedInboundMxObservation> {
+  const route = await routes.loadReceivingRoute(tenantId);
+  if (route === null) {
+    return createTrustedInboundMxObservation({
+      tenantId,
+      receivingDomain: "",
+      snapshot: null,
+      expectedMailboxDomains: [],
+      skipListedGatewayDomains: [],
+      ...(now === undefined ? {} : { now }),
+    });
+  }
+  const snapshot = await snapshots.latest(tenantId, route.receivingDomain);
+  return createTrustedInboundMxObservation({
+    tenantId,
+    receivingDomain: route.receivingDomain,
+    snapshot,
+    expectedMailboxDomains: route.expectedMailboxDomains,
+    skipListedGatewayDomains: route.approvedGatewayDomains,
+    ...(now === undefined ? {} : { now }),
+  });
+}
+
 export async function resolveInboundRdapRegistration(
   rdap: Pick<RdapClient, "lookup">,
   domain: string,
@@ -1639,6 +1701,13 @@ export async function resolveInboundRdapRegistration(
     // the inbound Queue message's processing retry budget.
     return null;
   }
+}
+
+export function runScheduledChatSecurityRetention(database: TenantDatabase, now: Date) {
+  return maintainChatSecurityRetention({
+    store: createD1ChatSecurityEventStore(database),
+    now,
+  });
 }
 
 const processorHandler = createProcessorHandler();

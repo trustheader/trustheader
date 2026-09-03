@@ -36,6 +36,7 @@ const productionValues = {
       "processor.WEBHOOK_SIGNING_SECRET_STORE": "store-processor-webhook",
       "processor.ALERT_CHANNEL_APPROVED_HOSTS_STORE": "store-processor-hosts",
       "processor.BLOCKLIST_DQS_KEY_STORE": "store-processor-blocklist",
+      "processor.SMTP_PROBE_SIGNING_IDENTITIES_STORE": "store-smtp-probe-identities",
       "app.ACCESS_TEAM_DOMAIN_STORE": "store-app-access-domain",
       "app.ACCESS_POLICY_AUD_STORE": "store-app-access-aud",
       "app.WEBHOOK_SIGNING_SECRET_STORE": "store-app-webhook",
@@ -48,6 +49,8 @@ const productionValues = {
       "report_auth_dns.OTLP_EXPORT_AUTHORIZATION_STORE": "store-otlp",
       "mcp.OTLP_EXPORT_AUTHORIZATION_STORE": "store-otlp",
       "public.OTLP_EXPORT_AUTHORIZATION_STORE": "store-otlp",
+      "smtp_probe.SMTP_PROBE_VERIFYING_IDENTITIES_STORE": "store-smtp-probe-identities",
+      "smtp_probe.OTLP_EXPORT_AUTHORIZATION_STORE": "store-otlp",
     },
     secretNames: {
       ingest: {
@@ -59,6 +62,7 @@ const productionValues = {
         WEBHOOK_SIGNING_SECRET_STORE: "PRODUCTION_WEBHOOK_SIGNING_SECRET",
         ALERT_CHANNEL_APPROVED_HOSTS_STORE: "PRODUCTION_ALERT_CHANNEL_APPROVED_HOSTS",
         BLOCKLIST_DQS_KEY_STORE: "PRODUCTION_BLOCKLIST_DQS_KEY",
+        SMTP_PROBE_SIGNING_IDENTITIES_STORE: "PRODUCTION_SMTP_PROBE_SIGNING_IDENTITIES",
         OTLP_EXPORT_AUTHORIZATION_STORE: "PRODUCTION_OTLP_EXPORT_AUTHORIZATION",
       },
       app: {
@@ -77,6 +81,10 @@ const productionValues = {
         OTLP_EXPORT_AUTHORIZATION_STORE: "PRODUCTION_OTLP_EXPORT_AUTHORIZATION",
       },
       public: {
+        OTLP_EXPORT_AUTHORIZATION_STORE: "PRODUCTION_OTLP_EXPORT_AUTHORIZATION",
+      },
+      smtp_probe: {
+        SMTP_PROBE_VERIFYING_IDENTITIES_STORE: "PRODUCTION_SMTP_PROBE_VERIFYING_IDENTITIES",
         OTLP_EXPORT_AUTHORIZATION_STORE: "PRODUCTION_OTLP_EXPORT_AUTHORIZATION",
       },
     },
@@ -333,8 +341,32 @@ describe("deployment configuration resolver", () => {
     expect(resolved.env.processor.kv_namespaces[0].id).toBe(resolvedValues.KV_NAMESPACE_ID);
     expect(resolved.env.app.kv_namespaces[0].id).toBe(resolvedValues.KV_NAMESPACE_ID);
     expect(resolved.env.ingest.main).toBe(path.join(inputRoot, "src/workers/ingest.ts"));
+    expect(resolved.env.smtp_probe.containers[0].image).toBe(
+      path.join(inputRoot, "container/smtp-probe/Dockerfile"),
+    );
     expect(resolved.env.processor.d1_databases[0].migrations_dir).toBe(
       path.join(inputRoot, "migrations"),
+    );
+  });
+
+  it("preserves a prebuilt Container registry image URI", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    const tracked = ts.parseConfigFileTextToJson(
+      "wrangler.jsonc",
+      readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8"),
+    ).config;
+    tracked.env.smtp_probe.containers[0].image = "registry.cloudflare.com/example/probe:current";
+    writeFileSync(input, JSON.stringify(tracked));
+
+    const result = runResolver(input, output);
+    const resolved = JSON.parse(readFileSync(output, "utf8"));
+
+    expect(result.status).toBe(0);
+    expect(resolved.env.smtp_probe.containers[0].image).toBe(
+      "registry.cloudflare.com/example/probe:current",
     );
   });
 
@@ -382,6 +414,12 @@ describe("deployment configuration resolver", () => {
       productionValues.identifiers.d1DatabaseId,
     );
     expect(resolved.env.app.kv_namespaces[0].id).toBe(productionValues.identifiers.kvNamespaceId);
+    expect(resolved.env.public.services).toContainEqual({
+      binding: "CHAT_PRODUCT",
+      service: "prd-trustheader-app",
+      entrypoint: "ChatProductEntrypoint",
+      props: { tenantId: "default" },
+    });
     for (const [workerName, worker] of Object.entries(resolved.env)) {
       for (const secret of worker.secrets_store_secrets ?? []) {
         expect(secret.secret_name).toBe(

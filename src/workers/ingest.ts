@@ -19,6 +19,7 @@ import {
   observeDirectOtlp,
   type WorkerTracing,
 } from "../observability";
+import { resolveStoreFirstSecret, type SecretStoreBinding } from "../security/access";
 import { correlationFromR2Key, createLogger, createOperationContext } from "../shared/logging";
 import type { IngestMessage } from "../shared/types";
 import {
@@ -59,6 +60,7 @@ interface IngestEnvironment extends OtlpExportEnvironment {
   REPORTING_DOMAIN?: string;
   OUT_OF_SCOPE_MAIL_DISPOSITION?: string;
   OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
+  OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE?: SecretStoreBinding;
   DEFAULT_TENANT_ID: string;
   TELEMETRY_SUBJECT_KEY_SECRET?: string;
   TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
@@ -158,7 +160,20 @@ export function createIngestHandler({
             return;
           }
 
-          const fallback = env.OUT_OF_SCOPE_MAIL_FORWARD_TO?.trim();
+          let fallback: string | undefined;
+          try {
+            fallback = (
+              await resolveStoreFirstSecret(
+                env.OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE,
+                env.OUT_OF_SCOPE_MAIL_FORWARD_TO,
+              )
+            )?.trim();
+          } catch (error) {
+            throw new Error(
+              "OUT_OF_SCOPE_MAIL_FORWARD_TO must be a valid envelope recipient when forwarding out-of-scope mail",
+              { cause: error },
+            );
+          }
           if (fallback === undefined || fallback === "" || !isValidEnvelopeAddress(fallback)) {
             throw new Error(
               "OUT_OF_SCOPE_MAIL_FORWARD_TO must be a valid envelope recipient when forwarding out-of-scope mail",

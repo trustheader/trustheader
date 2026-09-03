@@ -84,6 +84,23 @@ function trackedConfig() {
         services: [{ binding: "REPORT_AUTH_DNS", service: "tracked-report-auth" }],
         vars: { REPORTING_DOMAIN: "tracked.example", APPLICATION_BASE_URL: "https://old.example" },
       },
+      smtp_probe: {
+        ...shared,
+        name: "tracked-smtp-probe",
+        main: "src/workers/smtp-probe.ts",
+        d1_databases: [{ binding: "DB", database_name: "tracked-db", database_id: D1_ID }],
+        durable_objects: {
+          bindings: [{ name: "SMTP_PROBE_CONTAINER", class_name: "SmtpProbeContainer" }],
+        },
+        containers: [
+          {
+            class_name: "SmtpProbeContainer",
+            image: "container/smtp-probe/Dockerfile",
+            instance_type: "lite",
+            max_instances: 1,
+          },
+        ],
+      },
       public: {
         ...shared,
         name: "tracked-public",
@@ -156,10 +173,10 @@ function fakeCloud({ failOnceOn } = {}) {
   return { calls, runCommand, state };
 }
 
-async function fixture() {
+async function fixture(config = trackedConfig()) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "TrustHeader-Bootstrap-Test-"));
   const configPath = path.join(directory, "wrangler.jsonc");
-  await writeFile(configPath, JSON.stringify(trackedConfig()));
+  await writeFile(configPath, JSON.stringify(config));
   return { configPath, directory };
 }
 
@@ -237,7 +254,14 @@ describe("self-host bootstrap", () => {
     const deployOrder = cloud.calls
       .filter((call) => call.includes("deploy") && !call.includes("--dry-run"))
       .map((call) => call[call.indexOf("--env") + 1]);
-    expect(deployOrder).toEqual(["processor", "ingest", "report_auth_dns", "app", "public"]);
+    expect(deployOrder).toEqual([
+      "smtp_probe",
+      "processor",
+      "ingest",
+      "report_auth_dns",
+      "app",
+      "public",
+    ]);
   });
 
   it("is idempotent on re-run and resumes after a mid-run failure", async () => {
@@ -276,5 +300,22 @@ describe("self-host bootstrap", () => {
     expect(
       cloud.calls.filter((call) => call.slice(0, 4).join(" ") === "wrangler kv namespace create"),
     ).toHaveLength(1);
+  });
+
+  it("preserves a prebuilt Container registry image URI", async () => {
+    const config = trackedConfig();
+    config.env.smtp_probe.containers[0].image = "registry.cloudflare.com/example/probe:current";
+    const { configPath, directory } = await fixture(config);
+    const outputPath = path.join(directory, "resolved.json");
+
+    await runBootstrap(argumentsFor(configPath, outputPath), {
+      runCommand: fakeCloud().runCommand,
+      write: () => {},
+    });
+
+    const resolved = JSON.parse(await readFile(outputPath, "utf8"));
+    expect(resolved.env.smtp_probe.containers[0].image).toBe(
+      "registry.cloudflare.com/example/probe:current",
+    );
   });
 });

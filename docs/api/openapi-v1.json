@@ -72,6 +72,10 @@
       "post": {
         "operationId": "updateInboundSetup",
         "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      },
+      "patch": {
+        "operationId": "updateInboundReceivingRoute",
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
       }
     },
     "/api/v1/domains/{domain}/bimi-reporting": {

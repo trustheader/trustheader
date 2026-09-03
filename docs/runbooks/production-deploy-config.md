@@ -26,7 +26,7 @@ npx wrangler deploy --dry-run \
   --env <worker-environment>
 ```
 
-Apply the same path rule to `wrangler versions upload`, `wrangler versions deploy`, and remote D1
+Apply the same path rule to `wrangler deploy`, `wrangler versions upload`, `wrangler versions deploy`, and remote D1
 migration commands. Every such invocation needs exactly one `--cwd` and exactly one `--config`; the
 working directory must be `/tmp` locally or `$RUNNER_TEMP` in CI, and the config must be an explicit
 absolute repository or resolved configuration path. Do not rely on the current directory, a relative
@@ -40,8 +40,10 @@ command rather than deleting or reusing a generated configuration blindly.
 
 Classic zone routes are deliberately outside CI. The CI trigger config removes every `routes` entry
 and CI applies only the cron sets within its authority. CI still reads back the cron, classic-route,
-and custom-domain sets for all six Worker environments and fails on drift. Use this procedure for a
-deliberate, attended route create, change, or removal; it is not a request for CI route-write
+and custom-domain sets for all seven Worker environments and fails on drift. The `smtp_probe`
+Container Worker is built and rolled out with `wrangler deploy`; `versions upload` does not publish
+Container images. Use this procedure for a deliberate, attended route create, change, or removal;
+it is not a request for CI route-write
 authority.
 
 ### Prerequisites

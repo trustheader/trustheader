@@ -34,9 +34,11 @@ Mail for the reporting domain is delivered by email routing infrastructure to th
 
    **`OUT_OF_SCOPE_MAIL_FORWARD_TO` is a deployment secret, not a plain variable**, because it is a
    real mailbox address the operator controls — the same class of value the project's naming rules
-   treat as data worth protecting, not a comparison target. Plain `vars` in `wrangler.jsonc` are
-   visible to anyone who can read the deployment config; a forwarding destination for out-of-scope
-   mail does not belong there.
+   treat as data worth protecting, not a comparison target. The Worker resolves
+   `OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE` only on the forwarding path and uses the direct Worker secret
+   only when the Store binding is absent. An unreadable or blank configured Store value fails closed
+   without forwarding. Plain `vars` in `wrangler.jsonc` are visible to anyone who can read the
+   deployment config; a forwarding destination for out-of-scope mail does not belong there.
 
 3. **Recipient admission budget.** Mail that *is* within scope is rate-limited before any archive
    write. See [Rate admission](#rate-admission) below.

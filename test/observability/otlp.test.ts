@@ -267,7 +267,10 @@ describe("direct OTLP export", () => {
     );
   });
 
-  it("uses the deployed MCP Worker script name", async () => {
+  it.each([
+    ["mcp", "dmarc-reporties-mcp"],
+    ["smtp_probe", "dmarc-reporties-smtp-probe"],
+  ] as const)("uses the deployed %s Worker script name", async (worker, expectedServiceName) => {
     const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
     const { context, settle } = waitUntilCollector();
     const exporter = createDirectOtlpExporter(
@@ -282,14 +285,14 @@ describe("direct OTLP export", () => {
       },
     );
 
-    exporter.schedule(context, [event({ worker: "mcp" })]);
+    exporter.schedule(context, [event({ worker })]);
     await settle();
 
     const [, init] = fetchCall(fetcher.mock.calls[0] ?? []);
     const metrics = JSON.parse(String(init.body));
     expect(metrics.resourceMetrics[0].resource.attributes).toContainEqual({
       key: "service.name",
-      value: { stringValue: "dmarc-reporties-mcp" },
+      value: { stringValue: expectedServiceName },
     });
   });
 

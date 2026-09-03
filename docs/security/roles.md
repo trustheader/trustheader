@@ -18,7 +18,9 @@ automation client the `viewer` role without granting product mutations.
 
 The Worker resolves a role in this order:
 
-1. An exact identity in the comma-separated `ACCESS_ADMIN_IDENTITIES` Worker secret is `admin`.
+1. An exact identity in the comma-separated `ACCESS_ADMIN_IDENTITIES` secret is `admin`. The Worker
+   resolves `ACCESS_ADMIN_IDENTITIES_STORE` first and uses the direct Worker secret only when the
+   Store binding is absent.
 2. Otherwise, the tenant-scoped `identity_role` row supplies `admin`, `operator`, or `viewer`.
 3. Otherwise, the identity is `viewer`.
 
@@ -41,13 +43,16 @@ In that one state every valid Access identity resolves to `admin`, matching the 
 The Roles and Diagnostics pages show a prominent warning. Adding any role row closes bootstrap-open;
 unlisted identities then become viewers even while the admin secret is absent.
 
-To close bootstrap-open safely, set `ACCESS_ADMIN_IDENTITIES` on the app Worker to two
+To close bootstrap-open safely, set `ACCESS_ADMIN_IDENTITIES` in Secrets Store and bind it to the app
+Worker as `ACCESS_ADMIN_IDENTITIES_STORE`, with two
 comma-separated values: the owner's Access JWT `email` identity and the deployed-person CI service
 token's `common_name`. Then deploy and rerun the complete deployed-person suite. Omitting the CI
 service-token identity makes its non-GET checks fail closed.
 
-Do not commit identity values or put this secret in `wrangler.jsonc`. Configure it as a Worker
-secret. Production intentionally remains bootstrap-open until the operator completes this step.
+Do not commit identity values or put this secret value in `wrangler.jsonc`. A configured Store
+binding is authoritative: an unreadable or blank value fails closed and never falls back to the
+direct compatibility secret. Production intentionally remains bootstrap-open until the operator
+completes this step.
 
 ## Failure behavior
 

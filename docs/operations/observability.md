@@ -7,7 +7,7 @@ specific ingest failure rather than reading this reference, start at
 
 ## Destinations
 
-All six Worker environments (`ingest`, `processor`, `report_auth_dns`, `app`, `public`, `mcp`)
+All seven Worker environments (`smtp_probe`, `ingest`, `processor`, `report_auth_dns`, `app`, `public`, `mcp`)
 declare an `observability` block in `wrangler.jsonc`, and every one is configured identically:
 
 | Signal | Destination slug | `head_sampling_rate` | `persist` |

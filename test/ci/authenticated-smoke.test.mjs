@@ -89,7 +89,7 @@ describe("post-deploy authenticated smoke", () => {
 
   it("runs after all version deployments and loads only the durable secret names", () => {
     const workflow = readFileSync(`${repositoryRoot}/.github/workflows/ci.yml`, "utf8");
-    const deployStep = workflow.indexOf("- name: Deploy all Worker versions");
+    const deployStep = workflow.indexOf("- name: Deploy all ordinary Worker versions");
     const smokeStep = workflow.indexOf("- name: Authenticated post-deploy smoke");
     const nextStep = workflow.indexOf("\n      - name:", smokeStep + 1);
     const smokeBlock = workflow.slice(smokeStep, nextStep === -1 ? undefined : nextStep);

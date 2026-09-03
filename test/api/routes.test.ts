@@ -70,6 +70,7 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/inbound/posture" },
       { method: "GET", path: "/api/v1/inbound/setup" },
       { method: "POST", path: "/api/v1/inbound/setup" },
+      { method: "PATCH", path: "/api/v1/inbound/setup" },
       { method: "GET", path: "/api/v1/domains/:domain/bimi-reporting" },
       { method: "GET", path: "/api/v1/domains/:domain/hosted-spf" },
       { method: "PUT", path: "/api/v1/domains/:domain/hosted-spf" },

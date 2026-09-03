@@ -29,7 +29,9 @@ The operator deploys the Worker with these bindings:
 
 - `DB`: the platform D1 database;
 - `DEFAULT_TENANT_ID`: the one tenant this deployment may read;
-- `MCP_AUTH_TOKEN`: a high-entropy Worker secret generated for this MCP deployment only.
+- `MCP_AUTH_TOKEN_STORE`: a Secrets Store binding to a high-entropy token generated for this MCP
+  deployment only. A direct `MCP_AUTH_TOKEN` Worker secret remains supported when no Store binding
+  is configured.
 
 The endpoint must remain on its dedicated `workers.dev` hostname. Do not route it through the
 authenticated application hostname or the public policy/reporting hostname. Keep the token in a
@@ -76,7 +78,8 @@ secret handling before use.
 ## Failure behaviour
 
 Missing or incorrect bearer tokens return `401` before routing or method checks. A missing server
-token returns `503`, so a configuration mistake never opens the surface. Unsupported paths,
+token or an unreadable or blank configured Store binding returns `503`, so a configuration mistake
+never opens the surface or falls back to a stale direct token. Unsupported paths,
 protocol versions, HTTP methods, JSON-RPC methods, tools, arguments, media types, and oversized
 payloads are rejected. Tool and repository failures return a generic error without database or
 secret details.
