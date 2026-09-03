@@ -46,7 +46,7 @@ describe("narrow viewport layout contracts", () => {
         },
       }),
     );
-    expect(markup).toContain('class="overview-statistics-grid"');
+    expect(markup).toMatch(/class="[^"]*\boverview-statistics-grid\b[^"]*"/u);
     expect(styles).toMatch(
       /@media \(max-width: 63\.999rem\)[\s\S]*?\.overview-statistics-grid\s*\{[^}]*grid-template-columns: repeat\(2,/u,
     );

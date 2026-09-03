@@ -96,7 +96,7 @@ describe("release-only production mutation policy", () => {
     const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
 
     expect(releaseWorkflow).toContain(
-      "[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 8",
+      "[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 9",
     );
   });
 
