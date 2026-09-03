@@ -64,8 +64,9 @@ describe("overview client", () => {
     expect(html).toContain("aligned pass rate counts messages");
     expect(html).toContain("could not be checked is not treated as passing or failing");
     expect(html).toContain("stored assessment grade does not independently qualify");
-    expect(html).toContain("<details");
+    expect(html).toContain('class="explanation ');
     expect(html).toContain("<summary");
+    expect(html).toContain('class="explanation-content ');
     expect(html).toContain('aria-controls="overview-guidance-content"');
   });
 

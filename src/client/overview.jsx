@@ -6,14 +6,18 @@ import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export function OverviewGuidance() {
   return (
-    <details className="border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
+    <details className="explanation border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
       <summary
         aria-controls="overview-guidance-content"
         className="cursor-pointer font-medium text-ink"
       >
         How to read this overview
       </summary>
-      <div id="overview-guidance-content" className="grid gap-3 pt-3" aria-live="polite">
+      <div
+        id="overview-guidance-content"
+        className="explanation-content grid gap-3 pt-3"
+        aria-live="polite"
+      >
         <p>
           The aligned pass rate counts messages where the domain visible to the recipient matches a
           sender identity authenticated by SPF or DKIM. A higher rate means more observed mail could
