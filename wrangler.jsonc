@@ -622,9 +622,6 @@
           "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
-      "secrets": {
-        "required": ["OTLP_EXPORT_AUTHORIZATION"]
-      },
       "vars": {
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
