@@ -1,29 +1,38 @@
 import {
-  Activity,
-  Bell,
-  CalendarClock,
-  ChevronRight,
-  Download,
-  FileText,
-  LayoutDashboard,
-  Menu,
-  Moon,
-  Network,
-  Plane,
-  Search,
-  Server,
-  ShieldAlert,
-  ShieldCheck,
-  Stethoscope,
-  Sun,
-  X,
-} from "lucide-react";
+  ArrowsLeftRightIcon,
+  BellIcon,
+  CalendarDotIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  DatabaseIcon,
+  DownloadSimpleIcon,
+  FileTextIcon,
+  HardDrivesIcon,
+  IdentificationCardIcon,
+  ListIcon,
+  ListMagnifyingGlassIcon,
+  LockKeyIcon,
+  MagnifyingGlassIcon,
+  MoonIcon,
+  PaperPlaneTiltIcon,
+  PulseIcon,
+  SealCheckIcon,
+  ShieldCheckIcon,
+  SirenIcon,
+  SquaresFourIcon,
+  StethoscopeIcon,
+  SunIcon,
+  TrayArrowDownIcon,
+  TreeStructureIcon,
+  UsersThreeIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Avatar, Button, ErrorState, RouteLoadingState } from "./design-system.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
 import { resolveAppRoute } from "./routes";
+import { Avatar, Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import {
   applyThemePreference,
   readThemePreference,
@@ -82,37 +91,37 @@ const TlsSurfacePage = lazy(() =>
   })),
 );
 
-const navigation = [
+export const navigation = [
   {
     label: "Monitoring",
     items: [
       {
         href: "/",
         label: "Overview",
-        icon: LayoutDashboard,
+        icon: SquaresFourIcon,
         match: (route) => route === "/",
       },
       {
         href: "/domains",
         label: "Domains",
-        icon: Network,
+        icon: TreeStructureIcon,
         match: (route) => route.startsWith("/domains"),
       },
-      { href: "/reports", label: "Reports", icon: FileText },
-      { href: "/assessments", label: "Assessments", icon: Stethoscope },
+      { href: "/reports", label: "Reports", icon: FileTextIcon },
+      { href: "/assessments", label: "Assessments", icon: StethoscopeIcon },
       {
         href: "/sources",
         label: "Sources",
-        icon: Server,
+        icon: HardDrivesIcon,
         match: (route) => route.startsWith("/sources"),
       },
-      { href: "/tls", label: "TLS delivery", icon: ShieldAlert },
-      { href: "/incidents", label: "Spoof incidents", icon: ShieldAlert },
-      { href: "/registration", label: "Registrations", icon: Network },
+      { href: "/tls", label: "TLS delivery", icon: LockKeyIcon },
+      { href: "/incidents", label: "Spoof incidents", icon: SirenIcon },
+      { href: "/registration", label: "Registrations", icon: IdentificationCardIcon },
       {
         href: "/inbound",
         label: "Inbound analysis",
-        icon: ShieldAlert,
+        icon: TrayArrowDownIcon,
         inboundOnly: true,
         match: (route) => route.startsWith("/inbound"),
       },
@@ -120,42 +129,40 @@ const navigation = [
   },
   {
     label: "Policy",
-    items: [{ href: "/rollout", label: "Rollout & enforcement", icon: Plane }],
+    items: [
+      { href: "/rollout", label: "Rollout & enforcement", icon: PaperPlaneTiltIcon },
+      { href: "/compliance", label: "Compliance evidence", icon: SealCheckIcon },
+    ],
   },
   {
     label: "Automation",
     items: [
-      { href: "/alerts", label: "Alerts & notifications", icon: Bell },
+      { href: "/alerts", label: "Alerts & notifications", icon: BellIcon },
       {
         href: "/scheduled-exports",
         label: "Scheduled exports",
-        icon: CalendarClock,
+        icon: CalendarDotIcon,
       },
-      { href: "/data-export", label: "Data export", icon: Download },
-      { href: "/relay", label: "Relay", icon: Server },
+      { href: "/data-export", label: "Data export", icon: DownloadSimpleIcon },
+      { href: "/relay", label: "Relay", icon: ArrowsLeftRightIcon },
     ],
   },
   {
-    label: "Reporting",
-    items: [{ href: "/compliance", label: "Compliance evidence", icon: FileText }],
-  },
-  {
     label: "Tools",
-    items: [{ href: "/spam-check", label: "Spam check", icon: ShieldCheck }],
+    items: [
+      { href: "/spam-check", label: "Spam check", icon: ShieldCheckIcon },
+      { href: "/diagnostics", label: "Diagnostics", icon: PulseIcon },
+    ],
   },
   {
     label: "Administration",
     items: [
-      { href: "/roles", label: "Access and roles", icon: ShieldCheck },
-      { href: "/audit", label: "Audit log", icon: Activity },
-      { href: "/usage", label: "Storage and usage", icon: Server },
-      { href: "/retention", label: "Retention", icon: CalendarClock },
-      { href: "/pending-changes", label: "Pending changes", icon: FileText },
+      { href: "/roles", label: "Access and roles", icon: UsersThreeIcon },
+      { href: "/audit", label: "Audit log", icon: ListMagnifyingGlassIcon },
+      { href: "/usage", label: "Storage and usage", icon: DatabaseIcon },
+      { href: "/retention", label: "Retention", icon: CalendarDotIcon },
+      { href: "/pending-changes", label: "Pending changes", icon: FileTextIcon },
     ],
-  },
-  {
-    label: "Platform",
-    items: [{ href: "/diagnostics", label: "Diagnostics", icon: Activity }],
   },
 ];
 
@@ -173,6 +180,9 @@ export default function AppShell({
 }) {
   const [theme, setTheme] = useState(readThemePreference);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState(() =>
+    Object.fromEntries(navigation.map((group) => [group.label, true])),
+  );
   const [demoMode, setDemoMode] = useState(false);
   const sidebarRef = useRef(null);
   const navigationTriggerRef = useRef(null);
@@ -243,7 +253,7 @@ export default function AppShell({
   }, [sidebarOpen]);
 
   return (
-    <div className={`app ${theme === "dark" ? "dark" : ""}`} data-theme={theme}>
+    <div className="app" data-theme={theme}>
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
@@ -255,7 +265,7 @@ export default function AppShell({
       >
         <div className="sidebar-brand">
           <span className="brand-mark" aria-hidden="true">
-            <ShieldCheck size={18} />
+            <ShieldCheckIcon size={18} />
           </span>
           <a href="/" aria-label="TrustHeader home">
             TrustHeader
@@ -266,26 +276,45 @@ export default function AppShell({
             aria-label="Close navigation"
             onClick={() => setSidebarOpen(false)}
           >
-            <X size={18} />
+            <XIcon size={18} />
           </button>
         </div>
         <nav className="primary-nav" aria-label="Primary navigation">
           {navigation.map((group) => (
             <div className="nav-group" key={group.label}>
-              <p>{group.label}</p>
-              {group.items
-                .filter((item) => !item.inboundOnly || inboundNavigationVisible)
-                .map((item) => {
-                  const active = item.match?.(route) ?? route === item.href;
-                  const href = domainSurfaceHref(item.href, policyDomain);
-                  const Icon = item.icon;
-                  return (
-                    <a aria-current={active ? "page" : undefined} href={href} key={item.href}>
-                      <Icon aria-hidden="true" size={18} />
-                      <span>{item.label}</span>
-                    </a>
-                  );
-                })}
+              <button
+                type="button"
+                aria-expanded={expandedGroups[group.label]}
+                aria-controls={`navigation-group-${group.label}`}
+                onClick={() =>
+                  setExpandedGroups((current) => ({
+                    ...current,
+                    [group.label]: !current[group.label],
+                  }))
+                }
+              >
+                {group.label}
+                <CaretDownIcon aria-hidden="true" size={14} />
+              </button>
+              {expandedGroups[group.label] ? (
+                <ul id={`navigation-group-${group.label}`}>
+                  {group.items
+                    .filter((item) => !item.inboundOnly || inboundNavigationVisible)
+                    .map((item) => {
+                      const active = item.match?.(route) ?? route === item.href;
+                      const href = domainSurfaceHref(item.href, policyDomain);
+                      const Icon = item.icon;
+                      return (
+                        <li key={item.href}>
+                          <a aria-current={active ? "page" : undefined} href={href}>
+                            <Icon aria-hidden="true" size={18} />
+                            <span>{item.label}</span>
+                          </a>
+                        </li>
+                      );
+                    })}
+                </ul>
+              ) : null}
             </div>
           ))}
         </nav>
@@ -319,24 +348,24 @@ export default function AppShell({
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
             >
-              <Menu size={18} />
+              <ListIcon size={18} />
             </button>
             <nav className="breadcrumb" aria-label="Breadcrumb">
               <a href="/">TrustHeader</a>
-              <ChevronRight aria-hidden="true" size={14} />
+              <CaretRightIcon aria-hidden="true" size={14} />
               <span>{currentLabel}</span>
             </nav>
             <div className="header-actions">
               <a className="search-trigger" href="/search" aria-label="Search">
-                <Search aria-hidden="true" size={15} />
+                <MagnifyingGlassIcon aria-hidden="true" size={15} />
                 <span>Search</span>
               </a>
               <label className="theme-picker" htmlFor="theme-preference">
                 <span className="visually-hidden">Theme</span>
                 {theme === "dark" ? (
-                  <Moon aria-hidden="true" size={15} />
+                  <MoonIcon aria-hidden="true" size={15} />
                 ) : (
-                  <Sun aria-hidden="true" size={15} />
+                  <SunIcon aria-hidden="true" size={15} />
                 )}
                 <select
                   id="theme-preference"
@@ -560,13 +589,9 @@ export class RouteErrorBoundary extends Component {
     return (
       <ErrorState title="Unable to load this view">
         <p>The view bundle could not be loaded. Reload to try again.</p>
-        <button
-          className="button button-primary"
-          type="button"
-          onClick={() => globalThis.location?.reload()}
-        >
+        <Button intent="primary" onClick={() => globalThis.location?.reload()}>
           Reload view
-        </button>
+        </Button>
       </ErrorState>
     );
   }

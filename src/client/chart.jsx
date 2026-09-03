@@ -1,5 +1,3 @@
-import { useEffect, useRef } from "react";
-import * as echarts from "echarts/core";
 import { LineChart } from "echarts/charts";
 import {
   AriaComponent,
@@ -7,8 +5,11 @@ import {
   GridComponent,
   TooltipComponent,
 } from "echarts/components";
+import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { SVGRenderer } from "echarts/renderers";
+import { useEffect, useRef } from "react";
+import { chartPaletteForTheme } from "./chart-palette.js";
 
 echarts.use([
   LineChart,
@@ -22,14 +23,13 @@ echarts.use([
 
 export function echartsTheme(element) {
   const styles = globalThis.getComputedStyle(element);
+  const theme = element.closest("[data-theme]")?.getAttribute("data-theme");
   return {
-    color: [1, 2, 3, 4, 5, 6].map((number) =>
-      styles.getPropertyValue(`--color-chart-${number}`).trim(),
-    ),
+    color: Object.values(chartPaletteForTheme(theme)),
     backgroundColor: "transparent",
     textStyle: {
-      color: styles.getPropertyValue("--color-ink-light").trim(),
-      fontFamily: styles.getPropertyValue("--font-sans").trim(),
+      color: styles.getPropertyValue("--color-fg-default").trim(),
+      fontFamily: styles.getPropertyValue("--font-family-sans").trim(),
     },
     line: {
       itemStyle: { borderWidth: 2 },
@@ -38,15 +38,15 @@ export function echartsTheme(element) {
     },
     categoryAxis: {
       axisLine: {
-        lineStyle: { color: styles.getPropertyValue("--color-border").trim() },
+        lineStyle: { color: styles.getPropertyValue("--color-border-default").trim() },
       },
-      axisLabel: { color: styles.getPropertyValue("--color-muted").trim() },
+      axisLabel: { color: styles.getPropertyValue("--color-fg-muted").trim() },
     },
     valueAxis: {
       splitLine: {
-        lineStyle: { color: styles.getPropertyValue("--color-border").trim() },
+        lineStyle: { color: styles.getPropertyValue("--color-border-default").trim() },
       },
-      axisLabel: { color: styles.getPropertyValue("--color-muted").trim() },
+      axisLabel: { color: styles.getPropertyValue("--color-fg-muted").trim() },
     },
   };
 }

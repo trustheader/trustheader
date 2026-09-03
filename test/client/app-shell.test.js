@@ -5,11 +5,46 @@ import { describe, expect, it } from "vitest";
 import AppShell, {
   drawerFocusTarget,
   loadDelegationExitBundle,
+  navigation,
   RouteErrorBoundary,
 } from "../../src/client/app-shell.jsx";
 import { resolveAppRoute } from "../../src/client/routes.js";
 
 describe("authenticated application shell", () => {
+  it("keeps every destination while regrouping navigation into the v2 sections", () => {
+    expect(navigation.map((group) => group.label)).toEqual([
+      "Monitoring",
+      "Policy",
+      "Automation",
+      "Tools",
+      "Administration",
+    ]);
+    expect(navigation.flatMap((group) => group.items.map((item) => item.href))).toEqual([
+      "/",
+      "/domains",
+      "/reports",
+      "/assessments",
+      "/sources",
+      "/tls",
+      "/incidents",
+      "/registration",
+      "/inbound",
+      "/rollout",
+      "/compliance",
+      "/alerts",
+      "/scheduled-exports",
+      "/data-export",
+      "/relay",
+      "/spam-check",
+      "/diagnostics",
+      "/roles",
+      "/audit",
+      "/usage",
+      "/retention",
+      "/pending-changes",
+    ]);
+  });
+
   it("mounts the first-run and domain-management SPA paths", () => {
     expect(resolveAppRoute("/")).toBe("/");
     expect(resolveAppRoute("/domains")).toBe("/domains");
@@ -95,7 +130,8 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("Monitoring");
     expect(markup).toContain("Policy");
     expect(markup).toContain("Automation");
-    expect(markup).toContain("Platform");
+    expect(markup).toContain("Tools");
+    expect(markup).toContain("Administration");
   });
 
   it("presents a functional keyboard-reachable global search link", () => {
