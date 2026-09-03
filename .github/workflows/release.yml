@@ -261,6 +261,13 @@ jobs:
             --output "$RUNNER_TEMP/wrangler.production.json" \
             --bootstrap-output "$RUNNER_TEMP/wrangler.bootstrap.json"
 
+          for config in wrangler.production.json wrangler.bootstrap.json; do
+            jq --arg run_id "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+              '.env |= with_entries(.value.vars = ((.value.vars // {}) + {OTLP_DEPLOYMENT_RUN_ID: $run_id}))' \
+              "$RUNNER_TEMP/$config" > "$RUNNER_TEMP/$config.with-run-id"
+            mv "$RUNNER_TEMP/$config.with-run-id" "$RUNNER_TEMP/$config"
+          done
+
           app_origin="$(jq -er '.env.app.vars.APPLICATION_BASE_URL' "$RUNNER_TEMP/wrangler.production.json")"
           public_origin="$(jq -er '.env.public.vars.PUBLIC_HOSTED_ASSET_ORIGIN' "$RUNNER_TEMP/wrangler.production.json")"
           for origin in "$app_origin" "$public_origin"; do
@@ -276,7 +283,7 @@ jobs:
           printf 'E2E_BASE_URL=%s\nE2E_ALLOWED_ORIGIN=%s\nPUBLIC_BASE_URL=%s\n' \
             "$app_origin" "$app_origin" "$public_origin" >> "$GITHUB_ENV"
 
-          jq -e '[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 8' \
+          jq -e '[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 9' \
             "$RUNNER_TEMP/wrangler.production.json" > /dev/null
       - name: Prove release authority cannot resolve staging configuration
         env:

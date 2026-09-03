@@ -120,8 +120,8 @@ describe("production configuration preparation", () => {
     const { bootstrap, production, summary } = prepareProductionConfigs(fixture);
 
     expect(summary).toEqual({
-      distinctSecretNames: 8,
-      secretBindingOccurrences: 11,
+      distinctSecretNames: 9,
+      secretBindingOccurrences: 17,
       workerCount: 6,
     });
     expect(Object.keys(production.env)).toEqual([
@@ -139,8 +139,17 @@ describe("production configuration preparation", () => {
     );
     expect(production.env.ingest.vars.OUT_OF_SCOPE_MAIL_DISPOSITION).toBe("reject");
     expect(production.env.ingest.secrets.required).not.toContain("OUT_OF_SCOPE_MAIL_FORWARD_TO");
-    expect(JSON.stringify(production)).not.toContain("OTLP_EXPORT_ENDPOINT");
-    expect(JSON.stringify(production)).not.toContain("OTLP_EXPORT_AUTHORIZATION");
+    expect(JSON.stringify(production)).toContain("OTLP_EXPORT_ENDPOINT");
+    expect(
+      Object.values(production.env).every((worker) =>
+        worker.secrets_store_secrets.some(
+          (secret) => secret.binding === "OTLP_EXPORT_AUTHORIZATION_STORE",
+        ),
+      ),
+    ).toBe(true);
+    for (const worker of Object.values(production.env)) {
+      expect(worker.secrets.required).not.toContain("OTLP_EXPORT_AUTHORIZATION");
+    }
     expect(production.env.app.secrets.required).toEqual(["ACCESS_ADMIN_IDENTITIES"]);
     expect(production.env.mcp.secrets.required).toEqual(["MCP_AUTH_TOKEN"]);
     expect(production.env.app.routes[0]).not.toEqual(production.env.public.routes[0]);

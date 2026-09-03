@@ -8,6 +8,7 @@ import {
 
 const ENDPOINT = "https://telemetry.example.invalid/otlp";
 const AUTHORIZATION = "Bearer test-only-authorization";
+const DEPLOYMENT_RUN_ID = "123456789.2";
 const STARTED_AT = new Date("2026-08-24T21:30:00.000Z");
 const ENDED_AT = new Date("2026-08-24T21:30:00.125Z");
 
@@ -46,15 +47,137 @@ function fetchCall(call: readonly unknown[]): [string, RequestInit] {
 }
 
 describe("direct OTLP export", () => {
-  it("is opt-in and performs no export when either configured value is absent", async () => {
+  it.each([
+    [
+      "endpoint is absent",
+      {
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+      },
+    ],
+    [
+      "authorization is absent",
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+      },
+    ],
+    [
+      "deployment run identity is absent",
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+      },
+    ],
+    [
+      "deployment run identity is malformed",
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: "not-a-run",
+      },
+    ],
+  ] as const)("is opt-in and performs no export when the %s", async (_case, environment) => {
     const fetcher = vi.fn();
     const { context, settle } = waitUntilCollector();
-    const exporter = createDirectOtlpExporter({ OTLP_EXPORT_ENDPOINT: ENDPOINT }, { fetcher });
+    const exporter = createDirectOtlpExporter(environment, { fetcher });
 
     expect(exporter.enabled).toBe(false);
     exporter.schedule(context, [event()]);
     await settle();
 
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("resolves authorization from Secrets Store inside waitUntil and prefers it to a direct secret", async () => {
+    const storedAuthorization = "Bearer stored-test-only-authorization";
+    const store = { get: vi.fn(async () => storedAuthorization) };
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_EXPORT_AUTHORIZATION_STORE: store,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+      },
+      { fetcher, sample: () => false },
+    );
+
+    expect(exporter.enabled).toBe(true);
+    exporter.schedule(context, [event()]);
+    expect(fetcher).not.toHaveBeenCalled();
+    await settle();
+
+    expect(store.get).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+    const [, init] = fetchCall(fetcher.mock.calls[0] ?? []);
+    expect(init.headers).toEqual({
+      authorization: storedAuthorization,
+      "content-type": "application/json",
+    });
+  });
+
+  it("enables export with a Store binding and no direct secret", async () => {
+    const store = { get: vi.fn(async () => AUTHORIZATION) };
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION_STORE: store,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+      },
+      { fetcher, sample: () => false },
+    );
+
+    expect(exporter.enabled).toBe(true);
+    exporter.schedule(context, [event()]);
+    await settle();
+
+    expect(store.get).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("contains a Store read failure inside waitUntil and never falls back to the direct secret", async () => {
+    const store = {
+      get: vi.fn(async () => Promise.reject(new Error("Store unavailable"))),
+    };
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_EXPORT_AUTHORIZATION_STORE: store,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+      },
+      { fetcher, sample: () => true },
+    );
+
+    expect(() => exporter.schedule(context, [event()])).not.toThrow();
+    await expect(settle()).resolves.toEqual([undefined]);
+    expect(store.get).toHaveBeenCalledOnce();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("treats a blank Store value as authoritative and never falls back to the direct secret", async () => {
+    const store = { get: vi.fn(async () => "  ") };
+    const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+    const { context, settle } = waitUntilCollector();
+    const exporter = createDirectOtlpExporter(
+      {
+        OTLP_EXPORT_ENDPOINT: ENDPOINT,
+        OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_EXPORT_AUTHORIZATION_STORE: store,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+      },
+      { fetcher, sample: () => true },
+    );
+
+    exporter.schedule(context, [event()]);
+    await expect(settle()).resolves.toEqual([undefined]);
+    expect(store.get).toHaveBeenCalledOnce();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -65,6 +188,7 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
       {
         fetcher,
@@ -109,6 +233,10 @@ describe("direct OTLP export", () => {
             key: "telemetry.export.mode",
             value: { stringValue: "direct" },
           },
+          {
+            key: "dmarc.deployment.run_id",
+            value: { stringValue: DEPLOYMENT_RUN_ID },
+          },
         ]),
       );
     }
@@ -146,8 +274,12 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
-      { fetcher, sample: () => false },
+      {
+        fetcher,
+        sample: () => false,
+      },
     );
 
     exporter.schedule(context, [event({ worker: "mcp" })]);
@@ -168,8 +300,12 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
-      { fetcher, sample: () => false },
+      {
+        fetcher,
+        sample: () => false,
+      },
     );
 
     exporter.schedule(
@@ -198,13 +334,25 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
-      { fetcher, sample: () => false },
+      {
+        fetcher,
+        sample: () => false,
+      },
     );
 
     exporter.schedule(context, [
-      event({ correlationId: "01K2ABCDEF0123456789ABCDEF", httpMethod: "TRACE", httpStatus: 799 }),
-      event({ correlationId: "01K2ABCDEF0123456789ABCDE0", outcome: "error", httpStatus: 500 }),
+      event({
+        correlationId: "01K2ABCDEF0123456789ABCDEF",
+        httpMethod: "TRACE",
+        httpStatus: 799,
+      }),
+      event({
+        correlationId: "01K2ABCDEF0123456789ABCDE0",
+        outcome: "error",
+        httpStatus: 500,
+      }),
     ]);
     await settle();
 
@@ -251,6 +399,7 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
       {
         fetcher,
@@ -281,6 +430,7 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
       {
         fetcher,
@@ -321,14 +471,20 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
-      { fetcher, sample: () => true },
+      {
+        fetcher,
+        sample: () => true,
+      },
     );
 
     exporter.schedule(context, [event()]);
 
-    expect(fetcher).toHaveBeenCalledTimes(3);
     expect(pending).toHaveLength(1);
+    expect(fetcher).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(fetcher).toHaveBeenCalledTimes(3);
     let settled = false;
     void pending[0]?.then(() => {
       settled = true;
@@ -349,8 +505,12 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
-      { fetcher, sample: () => true },
+      {
+        fetcher,
+        sample: () => true,
+      },
     );
 
     expect(() =>
@@ -367,8 +527,12 @@ describe("direct OTLP export", () => {
       {
         OTLP_EXPORT_ENDPOINT: ENDPOINT,
         OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+        OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
       },
-      { fetcher, sample: () => true },
+      {
+        fetcher,
+        sample: () => true,
+      },
     );
 
     expect(() => exporter.schedule(context, [event()])).not.toThrow();
@@ -388,6 +552,7 @@ describe("direct OTLP export", () => {
           environment: {
             OTLP_EXPORT_ENDPOINT: ENDPOINT,
             OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+            OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
           },
           context,
           exporterOptions: { fetcher, sample: () => true },
@@ -411,6 +576,7 @@ describe("direct OTLP export", () => {
           environment: {
             OTLP_EXPORT_ENDPOINT: ENDPOINT,
             OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+            OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
           },
           context,
           exporterOptions: { fetcher, sample: () => true },

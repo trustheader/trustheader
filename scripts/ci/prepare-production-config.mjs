@@ -113,8 +113,8 @@ function validateSecretMap(tracked, resolved, protectedConfig) {
       distinctNames.add(expectedName);
     }
   }
-  if (occurrences !== 11 || distinctNames.size !== 8) {
-    fail("production requires exactly eleven secret binding occurrences and eight stored names");
+  if (occurrences !== 17 || distinctNames.size !== 9) {
+    fail("production requires exactly seventeen secret binding occurrences and nine stored names");
   }
   return { distinctSecretNames: distinctNames.size, secretBindingOccurrences: occurrences };
 }
@@ -160,7 +160,6 @@ function preparePlainSecrets(production) {
       ...(worker.secrets ?? {}),
       required: workerName === "app" ? [APP_SECRET] : workerName === "mcp" ? [MCP_SECRET] : [],
     };
-    if (worker.vars !== undefined) delete worker.vars.OTLP_EXPORT_ENDPOINT;
   }
 
   const ingest = production.env.ingest;

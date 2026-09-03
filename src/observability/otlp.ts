@@ -15,6 +15,7 @@ const OTLP_SCOPE_NAME = "dmarc-reporties.direct-otlp";
 const OTLP_SCOPE_VERSION = "1.0.0";
 const OTLP_METRIC_OPERATION_COUNT = "dmarc.worker.operations";
 const OTLP_METRIC_OPERATION_DURATION = "dmarc.worker.operation.duration";
+const DEPLOYMENT_RUN_ID_PATTERN = /^[1-9][0-9]{0,19}\.[1-9][0-9]{0,9}$/u;
 const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
@@ -35,7 +36,9 @@ export interface OtlpOperationEvent {
 
 export interface OtlpExportEnvironment {
   readonly OTLP_EXPORT_ENDPOINT?: string;
+  readonly OTLP_EXPORT_AUTHORIZATION_STORE?: Pick<SecretsStoreSecret, "get">;
   readonly OTLP_EXPORT_AUTHORIZATION?: string;
+  readonly OTLP_DEPLOYMENT_RUN_ID?: string;
 }
 
 export interface OtlpWaitUntilContext {
@@ -58,7 +61,9 @@ export interface DirectOtlpExporterOptions {
 }
 
 interface OtlpExportConfiguration {
-  readonly authorization: string;
+  readonly authorization?: string;
+  readonly authorizationStore?: Pick<SecretsStoreSecret, "get">;
+  readonly deploymentRunId: string;
   readonly logsUrl: string;
   readonly metricsUrl: string;
   readonly tracesUrl: string;
@@ -74,11 +79,14 @@ function configuredExporter(
 ): OtlpExportConfiguration | undefined {
   const endpoint = environment.OTLP_EXPORT_ENDPOINT?.trim();
   const authorization = environment.OTLP_EXPORT_AUTHORIZATION?.trim();
+  const authorizationStore = environment.OTLP_EXPORT_AUTHORIZATION_STORE;
+  const deploymentRunId = environment.OTLP_DEPLOYMENT_RUN_ID?.trim();
   if (
     endpoint === undefined ||
     endpoint === "" ||
-    authorization === undefined ||
-    authorization === ""
+    (authorizationStore === undefined && (authorization === undefined || authorization === "")) ||
+    deploymentRunId === undefined ||
+    !DEPLOYMENT_RUN_ID_PATTERN.test(deploymentRunId)
   ) {
     return undefined;
   }
@@ -96,12 +104,31 @@ function configuredExporter(
     }
     if (!base.pathname.endsWith("/")) base.pathname = `${base.pathname}/`;
     return {
-      authorization,
+      ...(authorization === undefined || authorization === "" ? {} : { authorization }),
+      ...(authorizationStore === undefined ? {} : { authorizationStore }),
+      deploymentRunId,
       logsUrl: new URL("v1/logs", base).toString(),
       tracesUrl: new URL("v1/traces", base).toString(),
       metricsUrl: new URL("v1/metrics", base).toString(),
     };
   } catch {
+    return undefined;
+  }
+}
+
+async function resolveAuthorization(
+  configuration: OtlpExportConfiguration,
+): Promise<string | undefined> {
+  try {
+    const authorization =
+      configuration.authorizationStore === undefined
+        ? configuration.authorization
+        : await configuration.authorizationStore.get();
+    const trimmed = authorization?.trim();
+    return trimmed === undefined || trimmed === "" ? undefined : trimmed;
+  } catch {
+    // A configured Store is authoritative. Its failure disables only this
+    // telemetry batch and must never expose or fall back to a direct secret.
     return undefined;
   }
 }
@@ -132,7 +159,10 @@ function serviceName(worker: OtlpWorker): string {
     : `dmarc-reporties-${worker}`;
 }
 
-function resource(worker: OtlpWorker): {
+function resource(
+  worker: OtlpWorker,
+  deploymentRunId: string,
+): {
   readonly attributes: readonly OtlpAttribute[];
 } {
   return {
@@ -141,6 +171,10 @@ function resource(worker: OtlpWorker): {
       { key: "service.namespace", value: { stringValue: "dmarc-reporties" } },
       { key: "cloud.provider", value: { stringValue: "cloudflare" } },
       { key: "telemetry.export.mode", value: { stringValue: "direct" } },
+      {
+        key: "dmarc.deployment.run_id",
+        value: { stringValue: deploymentRunId },
+      },
     ],
   };
 }
@@ -256,13 +290,13 @@ function boundedJson<T>(
   return undefined;
 }
 
-function logsPayload(events: readonly OtlpOperationEvent[]): object {
+function logsPayload(events: readonly OtlpOperationEvent[], deploymentRunId: string): object {
   const worker = events[0]?.worker;
   if (worker === undefined) return { resourceLogs: [] };
   return {
     resourceLogs: [
       {
-        resource: resource(worker),
+        resource: resource(worker, deploymentRunId),
         scopeLogs: [
           {
             scope: scope(),
@@ -288,13 +322,14 @@ function logsPayload(events: readonly OtlpOperationEvent[]): object {
 function tracesPayload(
   events: readonly OtlpOperationEvent[],
   randomBytes: (length: number) => Uint8Array,
+  deploymentRunId: string,
 ): object {
   const worker = events[0]?.worker;
   if (worker === undefined) return { resourceSpans: [] };
   return {
     resourceSpans: [
       {
-        resource: resource(worker),
+        resource: resource(worker, deploymentRunId),
         scopeSpans: [
           {
             scope: scope(),
@@ -317,14 +352,14 @@ function tracesPayload(
   };
 }
 
-function metricsPayload(events: readonly OtlpOperationEvent[]): object {
+function metricsPayload(events: readonly OtlpOperationEvent[], deploymentRunId: string): object {
   const worker = events[0]?.worker;
   if (worker === undefined) return { resourceMetrics: [] };
   const groups = metricGroups(events);
   return {
     resourceMetrics: [
       {
-        resource: resource(worker),
+        resource: resource(worker, deploymentRunId),
         scopeMetrics: [
           {
             scope: scope(),
@@ -403,20 +438,30 @@ export function createDirectOtlpExporter(
         const events = selectedEvents(input);
         if (events.length === 0) return;
         const sampled = events.filter(() => sample());
-        const logs = boundedJson(sampled, logsPayload);
-        const traces = boundedJson(sampled, (batch) => tracesPayload(batch, randomBytes));
-        const metrics = boundedJson(events, metricsPayload);
-        const exportWork = Promise.all([
-          ...(logs === undefined
-            ? []
-            : [post(fetcher, configuration.logsUrl, configuration.authorization, logs)]),
-          ...(traces === undefined
-            ? []
-            : [post(fetcher, configuration.tracesUrl, configuration.authorization, traces)]),
-          ...(metrics === undefined
-            ? []
-            : [post(fetcher, configuration.metricsUrl, configuration.authorization, metrics)]),
-        ]).then(() => undefined);
+        const logs = boundedJson(sampled, (batch) =>
+          logsPayload(batch, configuration.deploymentRunId),
+        );
+        const traces = boundedJson(sampled, (batch) =>
+          tracesPayload(batch, randomBytes, configuration.deploymentRunId),
+        );
+        const metrics = boundedJson(events, (batch) =>
+          metricsPayload(batch, configuration.deploymentRunId),
+        );
+        const exportWork = (async (): Promise<void> => {
+          const authorization = await resolveAuthorization(configuration);
+          if (authorization === undefined) return;
+          await Promise.all([
+            ...(logs === undefined
+              ? []
+              : [post(fetcher, configuration.logsUrl, authorization, logs)]),
+            ...(traces === undefined
+              ? []
+              : [post(fetcher, configuration.tracesUrl, authorization, traces)]),
+            ...(metrics === undefined
+              ? []
+              : [post(fetcher, configuration.metricsUrl, authorization, metrics)]),
+          ]);
+        })();
         context.waitUntil(exportWork);
       } catch {
         // Payload construction, a non-standard execution context, and export

@@ -80,6 +80,11 @@
           "binding": "TELEMETRY_SUBJECT_KEY_SECRET_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "TELEMETRY_SUBJECT_KEY_SECRET"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
       // OUT_OF_SCOPE_MAIL_FORWARD_TO is bound as a SECRET, not a var. It is a
@@ -232,6 +237,11 @@
           "binding": "BLOCKLIST_DQS_KEY_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "BLOCKLIST_DQS_KEY"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
       "secrets": {
@@ -406,6 +416,11 @@
           "binding": "ALERT_CHANNEL_APPROVED_HOSTS_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
       "secrets": {
@@ -468,6 +483,11 @@
           "binding": "REPORT_AUTH_ZONE_ID_STORE",
           "store_id": "00000000000000000000000000000000",
           "secret_name": "REPORT_AUTH_ZONE_ID"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
       "secrets": {
@@ -513,6 +533,13 @@
           "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
       "secrets": {
@@ -596,6 +623,13 @@
         {
           "tag": "v1",
           "new_sqlite_classes": ["ChatThreadState"]
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
       "secrets": {

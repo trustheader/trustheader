@@ -32,16 +32,22 @@ this module for a different stack is a visible, intentional change rather than a
 ## Direct OTLP export (optional)
 
 The platform observability configuration above remains supported. An operator may additionally turn
-on direct OTLP/HTTP JSON export by providing both values below to **every** Worker environment:
+on direct OTLP/HTTP JSON export by providing an endpoint, a deployment run identity, and one
+authorization source below to **every** Worker environment:
 
-| Name                        | Kind            | Meaning                                                                                                                                                                               |
-| --------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OTLP_EXPORT_ENDPOINT`      | Worker variable | HTTPS OTLP base endpoint, for example `https://<collector>/otlp`; the exporter appends `/v1/logs`, `/v1/traces`, and `/v1/metrics`.                                                   |
-| `OTLP_EXPORT_AUTHORIZATION` | Worker secret   | Complete HTTP `Authorization` header value for the collector. It is read only by the Worker runtime and must never be put in configuration, logs, diagnostics, or a shell transcript. |
+| Name                              | Kind                  | Meaning                                                                                                                                                                                                                |
+| --------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OTLP_EXPORT_ENDPOINT`            | Worker variable       | HTTPS OTLP base endpoint, for example `https://<collector>/otlp`; the exporter appends `/v1/logs`, `/v1/traces`, and `/v1/metrics`.                                                                                    |
+| `OTLP_DEPLOYMENT_RUN_ID`          | Worker variable       | Release-automation identity shaped as `<workflow-run-id>.<attempt>`. It is emitted as the `dmarc.deployment.run_id` resource attribute so collector evidence can be tied to the deployment that produced it.           |
+| `OTLP_EXPORT_AUTHORIZATION_STORE` | Secrets Store binding | Preferred complete HTTP `Authorization` header value for the collector. Its asynchronous value is read only inside `ctx.waitUntil()` and must never be put in configuration, logs, diagnostics, or a shell transcript. |
+| `OTLP_EXPORT_AUTHORIZATION`       | Worker secret         | Direct-secret fallback for deployments without a Store binding. It is used only when `OTLP_EXPORT_AUTHORIZATION_STORE` is not configured and is subject to the same no-output rule as the stored value.                |
 
-Direct export is **off** unless both values are present, non-empty, and the endpoint is an HTTPS base
-URL with no embedded credentials, query, or fragment. A missing, blank, or malformed setting leaves
-the existing platform mode unchanged and performs no direct network request.
+Direct export is **off** unless the endpoint, deployment identity, and one authorization source are
+present and non-empty, the endpoint is an HTTPS base URL with no embedded credentials, query, or
+fragment, and the deployment identity has the required numeric `<run>.<attempt>` shape. A configured
+Store is authoritative: an unreadable or blank stored value suppresses that telemetry batch and
+never falls back to `OTLP_EXPORT_AUTHORIZATION`. Any unusable setting leaves the existing platform
+mode unchanged and performs no direct network request.
 
 The exporter uses `ctx.waitUntil()` after the application operation has completed. It has no
 module-scoped queue: a Worker isolate can serve unrelated requests, so cross-request buffering would
@@ -51,26 +57,29 @@ signal payload is capped at 64 KiB. Metrics are emitted for the bounded batch; l
 log/trace volume. Direct export does not delay the response, and a timeout, failed DNS lookup,
 non-success response, or collector outage is discarded without changing application behaviour.
 
-Only closed, privacy-safe fields enter the payload: Worker script name, closed operation/outcome,
-bounded method/status, timestamps, and the already-opaque correlation ID. The exporter does not send
-request URLs, raw report data, email addresses, monitored domains, tenant identifiers, request
-bodies, response bodies, or either configuration value.
+Only closed, privacy-safe fields enter the payload: Worker script name, deployment run identity,
+closed operation/outcome, bounded method/status, timestamps, and the already-opaque correlation ID.
+The exporter does not send request URLs, raw report data, email addresses, monitored domains, tenant
+identifiers, request bodies, response bodies, the endpoint, or either authorization value.
 
 ### Verify arrival
 
-1. Set the endpoint variable and authorization secret by name on every Worker, then deploy the same
-   revision to all Worker environments.
+1. Bind the same environment-isolated authorization Store entry by reference to every Worker, set
+   the endpoint, and let release automation set `OTLP_DEPLOYMENT_RUN_ID`; then deploy the same
+   revision to all Worker environments. Inspect binding metadata only. Never read the authorization
+   value back for proof.
 2. Exercise multiple independent ordinary requests or Worker operations. Their responses are
    request-path proof only; they do not prove telemetry arrived because export is intentionally
    asynchronous.
 3. Query the configured collector for resource attributes `service.name` equal to the expected
-   Worker script and `telemetry.export.mode` equal to `direct`, plus the direct-export scope
-   `dmarc-reporties.direct-otlp`. The mode attribute is present on logs, traces and metrics and
-   distinguishes this path from platform forwarding. Confirm both `dmarc.worker.operations` and
-   `dmarc.worker.operation.duration` metrics for each Worker that received known traffic. Logs and
-   traces are sampled evidence: query them after enough independent operations for the probability
-   below, and record the operation count and query window rather than requiring either from one
-   operation.
+   Worker script, `telemetry.export.mode` equal to `direct`, and `dmarc.deployment.run_id` equal to
+   the deploying workflow's run id plus attempt, together with the direct-export scope
+   `dmarc-reporties.direct-otlp`. The mode and deployment attributes are present on logs, traces and
+   metrics and distinguish this deployment's direct path from platform forwarding. Confirm both
+   `dmarc.worker.operations` and `dmarc.worker.operation.duration` metrics for each Worker that
+   received known traffic. Logs and traces are sampled evidence: query them after enough independent
+   operations for the probability below, and record the operation count and query window rather than
+   requiring either from one operation.
 4. Check the collector's rejected-data and authentication diagnostics if one signal is absent. Do not
    print the authorization value while doing so.
 
@@ -82,6 +91,10 @@ sampling contract to force a proof. Instead, exercise enough ordinary operations
 Worker, query each signal by the two resource attributes above, and record the operation count and
 query window. A missing metric after known traffic is not explained by sampling and requires wiring
 or collector diagnostics.
+
+A Worker that received no known operation, a query that could not be run, or an unavailable signal
+is unproven. None is a pass, and native platform telemetry must not be substituted for direct-export
+arrival evidence.
 
 ## Structured telemetry vocabulary
 
