@@ -74,13 +74,11 @@ interface OtlpAttribute {
   readonly value: { readonly stringValue?: string; readonly intValue?: string };
 }
 
-function configuredExporter(
-  environment: OtlpExportEnvironment,
-): OtlpExportConfiguration | undefined {
-  const endpoint = environment.OTLP_EXPORT_ENDPOINT?.trim();
-  const authorization = environment.OTLP_EXPORT_AUTHORIZATION?.trim();
-  const authorizationStore = environment.OTLP_EXPORT_AUTHORIZATION_STORE;
-  const deploymentRunId = environment.OTLP_DEPLOYMENT_RUN_ID?.trim();
+function configuredExporter(env: OtlpExportEnvironment): OtlpExportConfiguration | undefined {
+  const endpoint = env.OTLP_EXPORT_ENDPOINT?.trim();
+  const authorization = env.OTLP_EXPORT_AUTHORIZATION?.trim();
+  const authorizationStore = env.OTLP_EXPORT_AUTHORIZATION_STORE;
+  const deploymentRunId = env.OTLP_DEPLOYMENT_RUN_ID?.trim();
   if (
     endpoint === undefined ||
     endpoint === "" ||
