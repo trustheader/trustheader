@@ -7,6 +7,8 @@ import "@fontsource-variable/hanken-grotesk";
 import "@fontsource-variable/jetbrains-mono";
 
 import AppShell from "./app-shell";
+import "./styles.css";
+import "./foundation.css";
 import "./console.css";
 
 const root = document.querySelector("#root");
