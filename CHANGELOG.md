@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.16.0](https://github.com/m7kni/dmarc-reporties/compare/v0.15.0...v0.16.0) (2026-09-03)
+
+
+### Features
+
+* advance console v2 surfaces ([d60627e](https://github.com/m7kni/dmarc-reporties/commit/d60627eccf9350faf91a762a0f8c7433ff6c416f))
+* begin console design system migration ([58550a5](https://github.com/m7kni/dmarc-reporties/commit/58550a52e3d199a64d07ec018fa0f98064c06df1))
+* reserve chat callback replays before parsing ([b10cd3e](https://github.com/m7kni/dmarc-reporties/commit/b10cd3ebd048fe88802f57c6d9b598aa4c885763))
+* validate trusted inbound MX observations ([9ef9dd3](https://github.com/m7kni/dmarc-reporties/commit/9ef9dd3269d664185c7a79c3d20ee4231976fe8f))
+
+
+### Bug Fixes
+
+* preserve legacy surface styles during console migration ([e9bfdb6](https://github.com/m7kni/dmarc-reporties/commit/e9bfdb670b66219b1a46b63f29b4fa627361536f))
+* preserve overview explanation contract ([0d0f58a](https://github.com/m7kni/dmarc-reporties/commit/0d0f58a19234ec131646058cf5f97baebf44384f))
+* restore console and deployment policy contracts ([cebe52e](https://github.com/m7kni/dmarc-reporties/commit/cebe52ec6dc7faeb2de8fbe86fd986528f369ae5))
+* restore production OTLP export ([76459c6](https://github.com/m7kni/dmarc-reporties/commit/76459c62bb4a8ba11f560e281f3b8606f9deb266))
+* retain resolved aggregate duplicate receipts ([af83baf](https://github.com/m7kni/dmarc-reporties/commit/af83baf31e08ebefef0f45d176e90b750be55ef0))
+* satisfy deployment policy for OTLP binding ([564262e](https://github.com/m7kni/dmarc-reporties/commit/564262e60c575b0e434a70996ece7ce5fd67b45b))
+
+
+### Documentation
+
+* close production environment isolation ([7f12eef](https://github.com/m7kni/dmarc-reporties/commit/7f12eefa2f27468b2c3cc67fff01530057436cfc))
+* publish Wave 40 report ([23b11da](https://github.com/m7kni/dmarc-reporties/commit/23b11dae934bb3bb7bdcb8a97cf627be006bbc05))
+
+
+### Miscellaneous
+
+* refresh public identifier baseline ([4f3b41b](https://github.com/m7kni/dmarc-reporties/commit/4f3b41b81865d373f652f1714367cc526f86f872))
+* refresh public identifier baseline ([227f20b](https://github.com/m7kni/dmarc-reporties/commit/227f20b2b893faad73dba56638440a638a56fd94))
+
 ## [0.15.0](https://github.com/m7kni/dmarc-reporties/compare/v0.14.0...v0.15.0) (2026-09-02)
 
 
