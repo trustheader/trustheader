@@ -3,12 +3,63 @@ import { expect, it, vi } from "vitest";
 import {
   countUnknownTriage,
   listTriage,
+  recordResolvedDuplicateTriage,
   recordTriage,
   requestTriageReprocess,
   resolveClassifiedTriage,
   type TriageDatabase,
   type TriageSqlCommand,
 } from "../../src/storage/triage";
+
+it("records one resolved duplicate outcome safely across queue retries", async () => {
+  const commands: TriageSqlCommand[] = [];
+  const db: TriageDatabase = {
+    run(command) {
+      commands.push(command);
+      return Promise.resolve({ changes: 1 });
+    },
+    all: () => Promise.resolve([]),
+    first: () => Promise.resolve(null),
+  };
+  const message = {
+    ...messageBody(),
+    r2Key: "raw/dmarc-aggregate/2026-08-18/duplicate.xml",
+    reportTypeHint: "dmarc-aggregate" as const,
+  };
+  const input = {
+    message,
+    policyDomain: "example.invalid",
+    detectedReportType: "dmarc-aggregate" as const,
+    attachmentIndex: 0,
+    attempts: 1,
+    observedAt: "2026-08-18T01:02:03.000Z",
+  };
+
+  await recordResolvedDuplicateTriage(db, input);
+  await recordResolvedDuplicateTriage(db, {
+    ...input,
+    attempts: 2,
+    observedAt: "2026-08-18T01:03:03.000Z",
+  });
+
+  expect(commands).toHaveLength(2);
+  for (const command of commands) {
+    expect(command.sql).toContain("INSERT INTO ingest_triage");
+    expect(command.sql).toContain("ON CONFLICT (tenant_id, r2_key, kind, attachment_index)");
+    expect(command.sql).toContain("reprocess_status = 'resolved'");
+    expect(command.params).toEqual(
+      expect.arrayContaining([
+        "default",
+        message.r2Key,
+        "example.invalid",
+        "duplicate",
+        "dmarc-aggregate",
+        "duplicate-report",
+      ]),
+    );
+    expect(command.params).toContain(null);
+  }
+});
 
 it("records unknown payload metadata idempotently for operator triage", async () => {
   const run = vi.fn((command: TriageSqlCommand) => {

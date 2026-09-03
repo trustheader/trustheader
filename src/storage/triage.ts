@@ -101,6 +101,26 @@ export async function recordResolvedTriage(
   await db.run(recordTriageCommand(input, "resolved"));
 }
 
+type ResolvedDuplicateTriageInput = Pick<
+  RecordTriageInput,
+  "message" | "policyDomain" | "detectedReportType" | "attachmentIndex" | "attempts" | "observedAt"
+>;
+
+export async function recordResolvedDuplicateTriage(
+  db: TriageDatabase,
+  input: ResolvedDuplicateTriageInput,
+): Promise<void> {
+  await recordResolvedTriage(db, {
+    ...input,
+    kind: "duplicate",
+    attachmentFilename: null,
+    attachmentContentType: null,
+    errorCode: "duplicate-report",
+    errorDetail:
+      "The report content was already stored; this raw receipt remains referenced for expiry.",
+  });
+}
+
 function recordTriageCommand(
   input: RecordTriageInput,
   status: "pending" | "resolved",

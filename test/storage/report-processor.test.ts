@@ -776,6 +776,49 @@ it("stores one report row when the same parsed queue pointer is replayed", async
   ]);
 });
 
+it("records a resolved expiry reference when a second raw key carries the same aggregate", async () => {
+  const reportRows: StoredReportRow[] = [];
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(aggregateMessage({ includeReporterEmail: true })),
+    reports: replayAwareReportDatabase(reportRows),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await processor.process(
+    {
+      ...messageBody("first-receipt"),
+      r2Key: "raw/dmarc-aggregate/2026-08-18/first-receipt.eml",
+      ingestOrigin: "operator-upload",
+    },
+    1,
+  );
+  await processor.process(
+    {
+      ...messageBody("duplicate-receipt"),
+      r2Key: "raw/dmarc-aggregate/2026-08-18/duplicate-receipt.eml",
+      ingestOrigin: "operator-upload",
+    },
+    1,
+  );
+
+  expect(reportRows).toHaveLength(1);
+  const duplicate = triageCommands.find(({ params }) => params.includes("duplicate-report"));
+  expect(duplicate?.sql).toContain("reprocess_status = 'resolved'");
+  expect(duplicate?.params).toEqual(
+    expect.arrayContaining([
+      "raw/dmarc-aggregate/2026-08-18/duplicate-receipt.eml",
+      "example.invalid",
+      "duplicate",
+      "dmarc-aggregate",
+      "duplicate-report",
+    ]),
+  );
+});
+
 it("turns failed and overflowed rollups into explicit triage issues", () => {
   expect(rollupTriageIssues({ failed: 2, overflow: 3 })).toEqual([
     {

@@ -42,6 +42,7 @@ import {
 } from "./report-rollup";
 import { type ReportDatabase, writeAggregateReport, writeFailureReport } from "./report-writer";
 import {
+  recordResolvedDuplicateTriage,
   recordResolvedTriage,
   recordTriage,
   resolveClassifiedTriage,
@@ -566,6 +567,14 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         });
         if (result.status === "duplicate") {
           await safeTelemetry(() => options.telemetry?.deduped(message, "dmarc-aggregate"));
+          await recordResolvedDuplicateTriage(options.triage, {
+            message: privacyScopedMessage,
+            policyDomain: aggregatePolicyDomain,
+            detectedReportType: decodedReport.reportType,
+            attachmentIndex,
+            attempts,
+            observedAt: now().toISOString(),
+          });
           const replayClaim = await claimPendingAuthenticityReplay(
             options.reports,
             message.tenantId,
