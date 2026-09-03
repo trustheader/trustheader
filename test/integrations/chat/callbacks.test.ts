@@ -35,6 +35,7 @@ describe("chat callback authentication and authorization", () => {
     );
 
     expect(response.status).toBe(200);
+    expect(harness.reserveCallbackReplay).toHaveBeenCalledBefore(harness.resolveIdentity);
     expect(harness.queryPosture).toHaveBeenCalledWith({
       tenantId: "default",
       policyDomain: "example.invalid",
@@ -155,6 +156,24 @@ describe("chat callback authentication and authorization", () => {
         pathParams: { reason: "identity-unmapped" },
       }),
     );
+  });
+
+  it("stops a replayed signed Slack callback before envelope parsing or identity lookup", async () => {
+    const harness = callbackHarness("operator");
+    harness.reserveCallbackReplay.mockResolvedValueOnce({
+      reserved: false,
+      priorOutcome: "succeeded",
+    });
+
+    const response = await handleSlackCallback(
+      await signedSlackRequest("this is deliberately not an action envelope"),
+      harness.dependencies,
+    );
+
+    expect(response.status).toBe(200);
+    expect(harness.reserveCallbackReplay).toHaveBeenCalledOnce();
+    expect(harness.resolveIdentity).not.toHaveBeenCalled();
+    expect(harness.queryPosture).not.toHaveBeenCalled();
   });
 
   it("returns a retryable dependency failure when identity resolution fails", async () => {
@@ -387,6 +406,7 @@ describe("chat callback authentication and authorization", () => {
     expect(response.status).toBe(401);
     expect(harness.resolveIdentity).not.toHaveBeenCalled();
     expect(harness.queryPosture).not.toHaveBeenCalled();
+    expect(harness.completeCallbackReplay).toHaveBeenCalledWith(expect.any(String), "failed");
   });
 
   it("rejects a forged Teams JWT before parsing malformed action JSON", async () => {
@@ -505,6 +525,13 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     }),
   );
   const complete = vi.fn(async () => "succeeded" as const);
+  const reserveCallbackReplay = vi.fn(
+    async (): Promise<ChatReplayReservation> => ({
+      reserved: true,
+      priorOutcome: null,
+    }),
+  );
+  const completeCallbackReplay = vi.fn(async () => "succeeded" as const);
   const verifyTeamsToken = vi.fn(async () => ({
     serviceUrl: "https://smba.example.invalid/",
     endorsements: ["msteams"],
@@ -519,7 +546,14 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     identities: { resolve: resolveIdentity },
     audit: { record: async (event) => void auditEvents.push(event) },
     securityEvents: { record: securityEvents },
-    threads: { getByName: () => ({ reserve, complete }) },
+    threads: {
+      getByName: () => ({
+        reserve,
+        complete,
+        reserveCallbackReplay,
+        completeCallbackReplay,
+      }),
+    },
     product: { queryPosture, acknowledgeAlert, decidePendingChange },
   };
   return {
@@ -531,6 +565,8 @@ function callbackHarness(role: "admin" | "operator" | "viewer") {
     decidePendingChange,
     reserve,
     complete,
+    reserveCallbackReplay,
+    completeCallbackReplay,
     verifyTeamsToken,
     securityEvents,
   };

@@ -1,5 +1,5 @@
-import { generateKeyPair, SignJWT } from "jose";
 import type { DatabaseSync } from "node:sqlite";
+import { generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
 
 import type {
@@ -139,7 +139,14 @@ describe("chat callback local end-to-end harness", () => {
         sqlite
           .prepare("SELECT event_kind, platform, reason FROM chat_security_event ORDER BY id")
           .all(),
-      ).toEqual([{ event_kind: "replay", platform: "slack", reason: "replay" }]);
+      ).toEqual([]);
+      expect(harness.auditEvents).toContainEqual(
+        expect.objectContaining({
+          actor: "chat-security:unauthenticated",
+          routePath: "/integrations/slack",
+          pathParams: { reason: "replay" },
+        }),
+      );
     } finally {
       sqlite.close();
     }
@@ -308,8 +315,20 @@ function localThreads(): ChatThreadStateNamespace {
           state.set(input.replayKey, null);
           return { reserved: true, priorOutcome: null };
         },
+        async reserveCallbackReplay(replayKey): Promise<ChatReplayReservation> {
+          if (state.has(replayKey)) {
+            return { reserved: false, priorOutcome: state.get(replayKey) ?? null };
+          }
+          state.set(replayKey, null);
+          return { reserved: true, priorOutcome: null };
+        },
         async complete(replayKey, outcome): Promise<ChatTerminalOutcome> {
           if (!state.has(replayKey)) throw new Error("local replay state is missing");
+          state.set(replayKey, outcome);
+          return outcome;
+        },
+        async completeCallbackReplay(replayKey, outcome): Promise<ChatTerminalOutcome> {
+          if (!state.has(replayKey)) throw new Error("local callback replay state is missing");
           state.set(replayKey, outcome);
           return outcome;
         },

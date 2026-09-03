@@ -35,7 +35,58 @@ export class ChatThreadState extends DurableObject<Cloudflare.PublicEnv> {
       );
       CREATE INDEX IF NOT EXISTS chat_replay_by_expiry
         ON chat_replay (expires_at, replay_key);
+      CREATE TABLE IF NOT EXISTS chat_callback_replay (
+        replay_key TEXT PRIMARY KEY,
+        first_seen_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        outcome TEXT
+      );
+      CREATE INDEX IF NOT EXISTS chat_callback_replay_by_expiry
+        ON chat_callback_replay (expires_at, replay_key);
     `);
+  }
+
+  async reserveCallbackReplay(replayKeyValue: string): Promise<ChatReplayReservation> {
+    const replayKey = digest(replayKeyValue, "replay key");
+    const now = Date.now();
+    const expiresAt = now + CHAT_STATE_RETENTION_MS;
+    const inserted =
+      this.ctx.storage.sql
+        .exec<Record<string, SqlStorageValue> & { replay_key: string }>(
+          `INSERT OR IGNORE INTO chat_callback_replay
+            (replay_key, first_seen_at, expires_at, outcome)
+           VALUES (?, ?, ?, NULL)
+           RETURNING replay_key`,
+          replayKey,
+          now,
+          expiresAt,
+        )
+        .toArray().length === 1;
+    const row = this.ctx.storage.sql
+      .exec<ReplayRow>("SELECT outcome FROM chat_callback_replay WHERE replay_key = ?", replayKey)
+      .one();
+    await this.#scheduleEarliestExpiry();
+    return {
+      reserved: inserted,
+      priorOutcome: inserted || row.outcome === null ? null : terminalOutcome(row.outcome),
+    };
+  }
+
+  completeCallbackReplay(
+    replayKeyValue: string,
+    outcomeValue: ChatTerminalOutcome,
+  ): Promise<ChatTerminalOutcome> {
+    const replayKey = digest(replayKeyValue, "replay key");
+    const outcome = terminalOutcome(outcomeValue);
+    this.ctx.storage.sql.exec(
+      "UPDATE chat_callback_replay SET outcome = COALESCE(outcome, ?) WHERE replay_key = ?",
+      outcome,
+      replayKey,
+    );
+    const row = this.ctx.storage.sql
+      .exec<ReplayRow>("SELECT outcome FROM chat_callback_replay WHERE replay_key = ?", replayKey)
+      .one();
+    return Promise.resolve(terminalOutcome(row.outcome));
   }
 
   async reserve(input: {
@@ -94,9 +145,15 @@ export class ChatThreadState extends DurableObject<Cloudflare.PublicEnv> {
 
   async alarm(): Promise<void> {
     const now = Date.now();
+    this.#purgeExpired("chat_replay", now);
+    this.#purgeExpired("chat_callback_replay", now);
+    await this.#scheduleEarliestExpiry();
+  }
+
+  #purgeExpired(table: "chat_replay" | "chat_callback_replay", now: number): void {
     this.ctx.storage.sql.exec(
-      `DELETE FROM chat_replay WHERE replay_key IN (
-         SELECT replay_key FROM chat_replay
+      `DELETE FROM ${table} WHERE replay_key IN (
+         SELECT replay_key FROM ${table}
          WHERE expires_at <= ?
          ORDER BY expires_at, replay_key
          LIMIT ?
@@ -104,13 +161,19 @@ export class ChatThreadState extends DurableObject<Cloudflare.PublicEnv> {
       now,
       CLEANUP_PAGE,
     );
-    await this.#scheduleEarliestExpiry();
   }
 
   async #scheduleEarliestExpiry(): Promise<void> {
     const row = this.ctx.storage.sql
       .exec<Record<string, SqlStorageValue> & { expires_at: number }>(
-        "SELECT expires_at FROM chat_replay ORDER BY expires_at, replay_key LIMIT 1",
+        `SELECT expires_at
+           FROM (
+             SELECT expires_at, replay_key FROM chat_replay
+             UNION ALL
+             SELECT expires_at, replay_key FROM chat_callback_replay
+           )
+          ORDER BY expires_at, replay_key
+          LIMIT 1`,
       )
       .toArray()[0];
     if (row === undefined) {

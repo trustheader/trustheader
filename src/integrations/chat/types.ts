@@ -89,6 +89,11 @@ export interface ChatReplayReservation {
 }
 
 export interface ChatThreadStateStub {
+  reserveCallbackReplay(replayKey: string): Promise<ChatReplayReservation>;
+  completeCallbackReplay(
+    replayKey: string,
+    outcome: ChatTerminalOutcome,
+  ): Promise<ChatTerminalOutcome>;
   reserve(input: {
     readonly replayKey: string;
     readonly operation: ChatOperationKind;

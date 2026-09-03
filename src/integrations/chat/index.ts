@@ -19,6 +19,7 @@ import type {
   ChatProductResult,
   ChatSecurityEvent,
   ChatTerminalOutcome,
+  ChatThreadStateStub,
 } from "./types";
 
 export {
@@ -74,12 +75,21 @@ interface VerifiedEnvelope {
   readonly operation: ChatOperation;
 }
 
+interface CallbackReplay {
+  readonly platform: ChatPlatform;
+  readonly key: string;
+  readonly state: ChatThreadStateStub;
+  readonly reserved: boolean;
+  readonly priorOutcome: ChatTerminalOutcome | null;
+}
+
 export async function handleSlackCallback(
   request: Request,
   dependencies: ChatCallbackDependencies,
 ): Promise<Response> {
   const now = dependencies.now?.() ?? new Date();
   const routePath = routes.slack;
+  let callbackReplay: CallbackReplay | null = null;
   try {
     preflight(request, routePath, "application/x-www-form-urlencoded");
     const secret = dependencies.slackSigningSecret?.trim();
@@ -108,10 +118,17 @@ export async function handleSlackCallback(
     if (!(await timingSafeHexEqual(expected, signatureHeader.slice(3)))) {
       return reject(dependencies, "slack", routePath, now, 401, "authentication-forged");
     }
+    const replayKey = await slackReplayKey(body, timestampHeader, signatureHeader);
+    callbackReplay = await reserveCallbackReplay(dependencies, "slack", replayKey);
+    if (!callbackReplay.reserved) return await replayCallback(callbackReplay, dependencies, now);
     const envelope = await parseSlackEnvelope(body, timestampHeader, signatureHeader);
-    return await dispatchVerified(envelope, dependencies, now);
+    return await completeCallbackReplay(
+      callbackReplay,
+      await dispatchVerified(envelope, dependencies, now),
+    );
   } catch (error) {
-    return inputFailure(error, dependencies, "slack", routePath, now);
+    const response = await inputFailure(error, dependencies, "slack", routePath, now);
+    return callbackReplay === null ? response : completeCallbackReplay(callbackReplay, response);
   }
 }
 
@@ -121,6 +138,7 @@ export async function handleTeamsCallback(
 ): Promise<Response> {
   const now = dependencies.now?.() ?? new Date();
   const routePath = routes.teams;
+  let callbackReplay: CallbackReplay | null = null;
   try {
     preflight(request, routePath, "application/json");
     const appId = dependencies.teamsAppId?.trim();
@@ -141,6 +159,9 @@ export async function handleTeamsCallback(
     } catch {
       return reject(dependencies, "teams", routePath, now, 401, "authentication-forged");
     }
+    const replayKey = await teamsReplayKey(bearer, body);
+    callbackReplay = await reserveCallbackReplay(dependencies, "teams", replayKey);
+    if (!callbackReplay.reserved) return await replayCallback(callbackReplay, dependencies, now);
     const activity = record(parseBoundedJson(body));
     const serviceUrl = boundedString(activity?.serviceUrl, 2048);
     if (
@@ -150,12 +171,19 @@ export async function handleTeamsCallback(
       !token.endorsements.includes("msteams") ||
       !sameServiceUrl(serviceUrl, token.serviceUrl)
     ) {
-      return reject(dependencies, "teams", routePath, now, 401, "channel-authentication-failed");
+      return completeCallbackReplay(
+        callbackReplay,
+        await reject(dependencies, "teams", routePath, now, 401, "channel-authentication-failed"),
+      );
     }
     const envelope = await parseTeamsEnvelope(activity, appId);
-    return await dispatchVerified(envelope, dependencies, now);
+    return await completeCallbackReplay(
+      callbackReplay,
+      await dispatchVerified(envelope, dependencies, now),
+    );
   } catch (error) {
-    return inputFailure(error, dependencies, "teams", routePath, now);
+    const response = await inputFailure(error, dependencies, "teams", routePath, now);
+    return callbackReplay === null ? response : completeCallbackReplay(callbackReplay, response);
   }
 }
 
@@ -208,7 +236,6 @@ async function parseSlackEnvelope(
   ) {
     throw new ChatInputError(400, "invalid-envelope");
   }
-  const bodyDigest = await sha256Hex(body);
   return {
     platform: "slack",
     installationId,
@@ -216,9 +243,21 @@ async function parseSlackEnvelope(
     conversationId,
     threadId,
     messageReference: limitedReference(threadId),
-    replayKey: await versionedDigest(["slack-replay-v1", timestamp, signature, bodyDigest]),
+    replayKey: await slackReplayKey(body, timestamp, signature),
     operation,
   };
+}
+
+async function slackReplayKey(
+  body: Uint8Array,
+  timestamp: string,
+  signature: string,
+): Promise<string> {
+  return versionedDigest(["slack-replay-v1", timestamp, signature, await sha256Hex(body)]);
+}
+
+async function teamsReplayKey(token: string, body: Uint8Array): Promise<string> {
+  return versionedDigest(["teams-callback-replay-v1", token, await sha256Hex(body)]);
 }
 
 function parseSlackOperation(values: Record<string, unknown>): ChatOperation | null {
@@ -488,6 +527,77 @@ async function inputFailure(
     return reject(dependencies, platform, routePath, now, error.status, error.reason);
   }
   return reject(dependencies, platform, routePath, now, 503, "dependency-failure");
+}
+
+async function reserveCallbackReplay(
+  dependencies: ChatCallbackDependencies,
+  platform: ChatPlatform,
+  replayKey: string,
+): Promise<CallbackReplay> {
+  const state = dependencies.threads.getByName(
+    `chat-callback-replay-v1:${await versionedDigest([platform, replayKey])}`,
+  );
+  const reservation = await state.reserveCallbackReplay(replayKey);
+  return {
+    platform,
+    key: replayKey,
+    state,
+    reserved: reservation.reserved,
+    priorOutcome: reservation.priorOutcome,
+  };
+}
+
+async function completeCallbackReplay(
+  callbackReplay: CallbackReplay,
+  response: Response,
+): Promise<Response> {
+  try {
+    await callbackReplay.state.completeCallbackReplay(
+      callbackReplay.key,
+      callbackReplayOutcome(response.status),
+    );
+    return response;
+  } catch {
+    return acknowledgement(callbackReplay.platform, 503, "failed");
+  }
+}
+
+function callbackReplayOutcome(status: number): ChatTerminalOutcome {
+  if (status >= 200 && status < 300) return "succeeded";
+  return status === 403 ? "denied" : "failed";
+}
+
+function replayAcknowledgement(
+  platform: ChatPlatform,
+  outcome: ChatTerminalOutcome | null,
+): Response {
+  const status =
+    outcome === null ? 202 : outcome === "succeeded" ? 200 : outcome === "denied" ? 403 : 502;
+  return acknowledgement(
+    platform,
+    status,
+    status === 200 || status === 202 ? "accepted" : "failed",
+  );
+}
+
+async function replayCallback(
+  callbackReplay: CallbackReplay,
+  dependencies: ChatCallbackDependencies,
+  now: Date,
+): Promise<Response> {
+  const response = replayAcknowledgement(callbackReplay.platform, callbackReplay.priorOutcome);
+  try {
+    await audit(dependencies, {
+      actor: "chat-security:unauthenticated",
+      routePath: routes[callbackReplay.platform],
+      outcome: response.status,
+      at: now,
+      reason: "replay",
+    });
+    return response;
+  } catch {
+    return acknowledgement(callbackReplay.platform, 503, "failed");
+  }
 }
 
 async function reject(

@@ -17,6 +17,19 @@ beforeEach(async () => {
 });
 
 describe("ChatThreadState", () => {
+  it("reserves authenticated callback replays before an operation is parsed", async () => {
+    const stub = thread("callback-preparse-replay");
+    await expect(stub.reserveCallbackReplay(replayKey)).resolves.toEqual({
+      reserved: true,
+      priorOutcome: null,
+    });
+    await expect(stub.completeCallbackReplay(replayKey, "succeeded")).resolves.toBe("succeeded");
+    await expect(stub.reserveCallbackReplay(replayKey)).resolves.toEqual({
+      reserved: false,
+      priorOutcome: "succeeded",
+    });
+  });
+
   it("atomically reserves one replay and returns its terminal outcome to retries", async () => {
     const stub = thread("atomic-reservation");
     const reservations = await Promise.all(
