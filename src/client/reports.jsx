@@ -577,7 +577,7 @@ export function CompactReportBrowser({
         </p>
       ) : (
         <div
-          className="overflow-x-auto"
+          className="w-full max-w-full overflow-x-auto"
           tabIndex={0}
           role="region"
           aria-label="Scrollable report table"
@@ -1471,6 +1471,8 @@ export function FailureReportControls({
         purgeHasMore,
       ) ? null : purgeConfirming ? (
         <div
+          ref={purgeConfirmationRef}
+          tabIndex={-1}
           className="grid gap-4 border border-fail bg-raised p-4"
           role="alertdialog"
           aria-labelledby="failure-report-domain-purge-heading"
@@ -1497,7 +1499,6 @@ export function FailureReportControls({
           </label>
           <div className="flex flex-wrap gap-2">
             <Button
-              ref={purgeConfirmationRef}
               intent="ghost"
               onClick={() => {
                 setPurgeConfirming(false);
@@ -1597,6 +1598,8 @@ export function FailureReportDetailView({
       </dl>
       {confirming ? (
         <div
+          ref={confirmationRef}
+          tabIndex={-1}
           className="grid gap-4 border border-fail bg-surface p-4"
           role="alertdialog"
           aria-labelledby="failure-report-delete-heading"
@@ -1609,7 +1612,7 @@ export function FailureReportDetailView({
             {FAILURE_REPORT_DELETION_NOTICE}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button ref={confirmationRef} intent="ghost" onClick={onCancelDelete}>
+            <Button intent="ghost" onClick={onCancelDelete}>
               Keep report
             </Button>
             <Button intent="danger" disabled={deleting} onClick={onConfirmDelete}>
