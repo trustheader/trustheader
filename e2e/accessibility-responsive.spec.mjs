@@ -66,7 +66,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
           { name: surface.heading, exact: true },
         ),
       ).toBeVisible({ timeout: routeReadyTimeout });
-      await expectNoHorizontalPageOverflow(page);
+      await expectNoHorizontalPageOverflow(page, surface.screen);
     }
   });
 
@@ -115,7 +115,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await firstSource.click();
     await expect(page).toHaveURL((url) => url.pathname === standaloneHref);
     await expect(page.locator('[data-embedded-source="false"]')).toBeVisible();
-    await expectNoHorizontalPageOverflow(page);
+    await expectNoHorizontalPageOverflow(page, "source-detail");
 
     if (standaloneHref === null) {
       throw new Error("The source inventory did not provide a standalone link.");
@@ -164,7 +164,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await expect(historyTab).toBeFocused();
     await expect(historyTab).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("heading", { name: "Alert history" })).toBeVisible();
-    await expectNoHorizontalPageOverflow(page);
+    await expectNoHorizontalPageOverflow(page, "alerts-history");
   });
 
   test("recovers settings reads in place after a repeated failure", async ({ page }) => {
@@ -644,13 +644,81 @@ function loadingStatus(page, label) {
     .or(page.getByRole("status", { name: matcher }));
 }
 
-/** @param {import('@playwright/test').Page} page */
-async function expectNoHorizontalPageOverflow(page) {
-  expect(
-    await page.evaluate(
-      () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
-    ),
-  ).toBe(true);
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {string} screen
+ */
+async function expectNoHorizontalPageOverflow(page, screen) {
+  const measurement = await page.evaluate(() => {
+    const viewportWidth = globalThis.innerWidth;
+    const describeAncestors = (element) => {
+      const ancestors = [];
+      let current = element.parentElement;
+      while (current !== null && ancestors.length < 6) {
+        ancestors.push({
+          tag: current.tagName.toLowerCase(),
+          id: current.id || null,
+          role: current.getAttribute("role"),
+          dataScreen: current.getAttribute("data-screen"),
+          className: typeof current.className === "string" ? current.className : null,
+          overflowX: globalThis.getComputedStyle(current).overflowX,
+        });
+        current = current.parentElement;
+      }
+      return ancestors;
+    };
+    const describe = (element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        tag: element.tagName.toLowerCase(),
+        id: element.id || null,
+        role: element.getAttribute("role"),
+        dataScreen: element.getAttribute("data-screen"),
+        className: typeof element.className === "string" ? element.className : null,
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        width: Math.round(rect.width),
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        overflowX: globalThis.getComputedStyle(element).overflowX,
+        ancestors: describeAncestors(element),
+      };
+    };
+    const offenders = [...globalThis.document.body.querySelectorAll("*")]
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.left < 0 || rect.right > viewportWidth;
+      })
+      .sort(
+        (left, right) => right.getBoundingClientRect().right - left.getBoundingClientRect().right,
+      )
+      .slice(0, 12)
+      .map(describe);
+    const nearViewportEdge = [...globalThis.document.body.querySelectorAll("*")]
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return (
+          rect.right > viewportWidth &&
+          rect.right <= globalThis.document.documentElement.scrollWidth + 1
+        );
+      })
+      .sort(
+        (left, right) => left.getBoundingClientRect().right - right.getBoundingClientRect().right,
+      )
+      .slice(0, 12)
+      .map(describe);
+
+    return {
+      pageFits: globalThis.document.documentElement.scrollWidth <= viewportWidth,
+      viewportWidth,
+      documentScrollWidth: globalThis.document.documentElement.scrollWidth,
+      body: describe(globalThis.document.body),
+      offenders,
+      nearViewportEdge,
+    };
+  });
+
+  expect(measurement.pageFits, `${screen}: ${JSON.stringify(measurement)}`).toBe(true);
 }
 
 /** @param {import('@playwright/test').Locator} locator */

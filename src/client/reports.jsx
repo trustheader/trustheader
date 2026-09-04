@@ -292,7 +292,11 @@ export default function ReportsPage({
       </section>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList aria-label="Report views" className="h-7 border-b border-border" variant="line">
+        <TabsList
+          aria-label="Report views"
+          className="h-7 max-w-full justify-start overflow-x-auto border-b border-border"
+          variant="line"
+        >
           {reportTabs.map((tab) => (
             <TabsTrigger
               aria-controls={`${tab.id}-panel`}
