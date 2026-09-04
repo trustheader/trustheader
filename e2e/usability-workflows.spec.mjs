@@ -418,7 +418,14 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     .toBe(baseline + 2);
 
   /** @param {string} source */
-  const rowFor = (source) => failureRows().filter({ hasText: source });
+  const rowFor = (source) => {
+    const escapedSource = source.replaceAll(".", String.raw`\.`);
+    return failureRows().filter({
+      has: page.getByRole("heading", {
+        name: new RegExp(`^${escapedSource}(?: ·|$)`),
+      }),
+    });
+  };
   /** @param {string} source */
   const deleteThroughUi = async (source) => {
     const row = rowFor(source);
