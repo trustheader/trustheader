@@ -5,7 +5,9 @@ import {
   type InboundAdmissionPolicy,
 } from "../../../src/ingest/inbound/admission";
 import { handleInboundCopyAtEdge } from "../../../src/ingest/inbound/edge";
+import { extractVerdicts, persistInboundCopyMessage } from "../../../src/ingest/inbound/queue";
 import { inboundSenderHmac } from "../../../src/ingest/inbound/sender-evidence";
+import type { InboundCopyMessage } from "../../../src/ingest/inbound/types";
 
 const token = "a".repeat(48);
 const receivedAt = "2026-08-24T12:00:00.000Z";
@@ -23,6 +25,94 @@ const admissionConfig = {
 };
 
 describe("inbound edge integration", () => {
+  it("redacts address local parts from authentication headers before queueing", async () => {
+    const queued: unknown[] = [];
+    await handleInboundCopyAtEdge({
+      message: {
+        from: "relay@forwarder.invalid",
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream(
+          [
+            'From: "Sender" <sender@source.invalid>',
+            "To: user@tenant.invalid",
+            "Authentication-Results: receiver.invalid; spf=pass smtp.mailfrom=foo=bar@source.invalid; dmarc=pass header.from=o'neil@source.invalid",
+            "Received-SPF: pass (operator-comment@source.invalid); envelope-from=spf-secret@source.invalid; receiver=receiver.invalid",
+            "ARC-Authentication-Results: i=1; receiver.invalid; dkim=pass header.i=arc-secret@source.invalid header.d=source.invalid",
+            "",
+            "SECRET BODY",
+          ].join("\r\n"),
+        ).raw,
+        rawSize: 512,
+        setReject: vi.fn(),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send: async (message) => void queued.push(message) },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+      receiptId: () => "receipt-authentication-redaction",
+    });
+
+    expect(queued).toHaveLength(1);
+    const serialized = JSON.stringify(queued[0]);
+    for (const forbidden of [
+      "foo=bar@",
+      "o'neil@",
+      "operator-comment@",
+      "spf-secret@",
+      "arc-secret@",
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+    const queuedMessage = queued[0] as InboundCopyMessage;
+    expect(queuedMessage.headers.authenticationResults).toEqual([
+      "receiver.invalid; spf=pass smtp.mailfrom=source.invalid; dmarc=pass header.from=source.invalid",
+    ]);
+    expect(queuedMessage.headers.receivedSpf).toEqual([
+      "pass (source.invalid); envelope-from=source.invalid; receiver=receiver.invalid",
+    ]);
+    expect(queuedMessage.headers.arcAuthenticationResults).toEqual([
+      "i=1; receiver.invalid; dkim=pass header.i=source.invalid header.d=source.invalid",
+    ]);
+    expect(extractVerdicts(queuedMessage)).toEqual([
+      { method: "spf", result: "pass", provenance: "unverified-channel" },
+      { method: "dmarc", result: "pass", provenance: "unverified-channel" },
+      { method: "spf", result: "pass", provenance: "unverified-channel" },
+      { method: "dkim", result: "pass", provenance: "unverified-channel" },
+    ]);
+
+    const persisted: Array<{ readonly sql: string; readonly params: readonly unknown[] }> = [];
+    await persistInboundCopyMessage(
+      {
+        prepare(sql: string) {
+          return {
+            bind(...params: unknown[]) {
+              const statement = { sql, params };
+              persisted.push(statement);
+              return statement;
+            },
+          } as never;
+        },
+        batch: vi.fn(async () => undefined),
+      },
+      queuedMessage,
+    );
+    const persistedProjection = JSON.stringify(persisted);
+    for (const forbidden of [
+      "foo=bar@",
+      "o'neil@",
+      "operator-comment@",
+      "spf-secret@",
+      "arc-secret@",
+    ]) {
+      expect(persistedProjection).not.toContain(forbidden);
+    }
+  });
+
   it("derives both identities at ingest and queues only their HMACs", async () => {
     const queued: unknown[] = [];
     await handleInboundCopyAtEdge({

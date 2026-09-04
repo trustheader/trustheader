@@ -145,6 +145,48 @@ describe("Teams Bot Connector JWT verification", () => {
     await expect(verifier(input)).rejects.toThrow(/temporarily unavailable/u);
     expect(signals).toHaveLength(1);
   });
+
+  it.each(["metadata", "keys"] as const)(
+    "rejects an oversized %s document before parsing it",
+    async (oversizedDocument) => {
+      const { privateKey } = await generateKeyPair("RS256");
+      const token = await botToken(privateKey);
+      let declaredBodyCanceled = false;
+      const fetcher = (async (input: RequestInfo | URL) => {
+        const metadata = String(input).endsWith("openidconfiguration");
+        if (metadata && oversizedDocument === "metadata") {
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode("{}"));
+              },
+              cancel() {
+                declaredBodyCanceled = true;
+              },
+            }),
+            { headers: { "content-length": String(70 * 1024) } },
+          );
+        }
+        if (metadata) {
+          return Response.json({
+            issuer: "https://api.botframework.com",
+            jwks_uri: "https://login.botframework.com/v1/.well-known/keys",
+            id_token_signing_alg_values_supported: ["RS256"],
+          });
+        }
+        return Response.json({ keys: [], padding: "x".repeat(70 * 1024) });
+      }) as typeof fetch;
+
+      await expect(
+        createBotConnectorTokenVerifier(fetcher)({
+          token,
+          audience: "app-test",
+          now: new Date("2026-08-25T20:00:00.000Z"),
+        }),
+      ).rejects.toThrow(/too large/u);
+      expect(declaredBodyCanceled).toBe(oversizedDocument === "metadata");
+    },
+  );
 });
 
 async function botToken(

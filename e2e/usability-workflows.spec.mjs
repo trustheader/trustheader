@@ -415,14 +415,10 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     ),
   }));
   /** @param {string} source */
-  const rowFor = (source) => {
-    const escapedSource = source.replaceAll(".", String.raw`\.`);
-    return failureRows().filter({
-      has: page.getByRole("heading", {
-        name: new RegExp(`^${escapedSource}(?: ·|$)`),
-      }),
+  const rowFor = (source) =>
+    failureRows().filter({
+      has: page.locator(`article[data-failure-report-source="${source}"]`),
     });
-  };
   const expectBaselineRowsPreserved = async () => {
     for (const label of baselineRowLabels) {
       await expect(page.locator(`article[aria-labelledby="${label}"]`)).toHaveCount(1);

@@ -1,16 +1,19 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
+import { InfoIcon } from "@phosphor-icons/react";
+
 import ComplianceTrend from "../../client/compliance-trend.jsx";
-import { Panel, StatusPill } from "../../client/design-system.jsx";
 import {
   formatAssessmentScore,
   formatOperatorTimestamp,
   Timestamp,
 } from "../../client/presentation.jsx";
 
-const POSTURE_TILES = [
-  { id: "spf", label: "SPF" },
-  { id: "dkim", label: "DKIM" },
-  { id: "dmarc", label: "DMARC" },
-  { id: "mta-sts", label: "MTA-STS" },
+const FINDING_FILTERS = [
+  { id: "all", label: "All" },
+  { id: "action", label: "Need action" },
+  { id: "passing", label: "Passing" },
+  { id: "unavailable", label: "Could not run" },
+  { id: "informational", label: "Informational" },
 ];
 
 const STATUS_PRIORITY = {
@@ -28,30 +31,27 @@ export default function AssessmentSurface({
   selectorHealth,
   complianceTrend,
   onRangeChange,
+  runControls = null,
 }) {
   const policyDomain = detail?.policyDomain ?? selectorHealth.policyDomain;
   return (
-    <div className="assessment-surface" data-feature="assessment-surface">
-      <header className="page-heading">
-        <p
-          className="eyebrow assessment-eyebrow"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            marginBottom: "0.625rem",
-            padding: "0.25rem 0.625rem",
-            borderRadius: "999px",
-            color: "var(--color-accent-product)",
-            background: "var(--color-accent-product-light)",
-          }}
-        >
-          Domain posture
-        </p>
-        <h1>{policyDomain}</h1>
-        <p>
-          Current findings, assessment history, report-observed DKIM selector health, and
-          count-weighted aligned authentication over time.
-        </p>
+    <div
+      className="grid min-w-0 gap-6"
+      data-feature="assessment-surface"
+      data-v2-findings="assessments"
+    >
+      <header className="flex flex-wrap items-start gap-4">
+        <div className="min-w-0">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Domain posture
+          </p>
+          <h1 className="mt-1 truncate font-mono text-lg font-semibold text-ink">{policyDomain}</h1>
+          <p className="mt-1 max-w-3xl text-sm text-ink-soft">
+            Current findings, assessment history, report-observed DKIM selector health, and
+            count-weighted aligned authentication over time.
+          </p>
+        </div>
+        {runControls === null ? null : <div className="ml-auto">{runControls}</div>}
       </header>
 
       {detail === null ? null : (
@@ -62,9 +62,14 @@ export default function AssessmentSurface({
       )}
 
       {detail === null ? (
-        <section className="empty-state" aria-labelledby="assessment-empty">
-          <h2 id="assessment-empty">No completed assessment yet</h2>
-          <p>
+        <section
+          className="border-l-2 border-border-strong bg-surface px-6 py-4"
+          aria-labelledby="assessment-empty"
+        >
+          <h2 className="text-sm font-semibold text-ink" id="assessment-empty">
+            No completed assessment yet
+          </h2>
+          <p className="mt-1 text-sm text-ink-soft">
             Queue an assessment, then return here when the run appears in the authenticated
             assessment history.
           </p>
@@ -82,152 +87,204 @@ export default function AssessmentSurface({
 export function AssessmentScorePanel({ detail, history }) {
   const comparison = history.find((run) => run.runId === detail.runId);
   const score = detail.score.derivedScore;
+  const findings = detail.groups.flatMap((group) => group.findings);
+  const needAction = findings.filter((finding) =>
+    new Set(["error", "fail", "warn"]).has(finding.status),
+  ).length;
+  const passing = findings.filter((finding) => finding.status === "pass").length;
+  const unavailable = findings.filter((finding) => finding.status === "skipped").length;
+  const comparisonNote =
+    comparison?.scoreChange === null || comparison === undefined
+      ? "No previous run"
+      : `${formatChange(comparison.scoreChange)} vs previous run`;
   return (
-    <Panel
-      className="assessment-score-panel"
-      aria-label="Assessment score"
-      style={{ marginTop: "1.75rem" }}
+    <section
+      className="grid divide-y divide-border border-b border-border bg-surface sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-6"
+      aria-label="Assessment statistics"
+      data-v2-stat-strip="assessments"
     >
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "1.5rem",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "baseline", gap: "0.75rem" }}>
-          <span
-            className="assessment-score-value"
-            data-presentation="rounded-score"
-            style={{
-              font: "700 2.25rem/1 var(--font-mono)",
-              letterSpacing: "-0.02em",
-            }}
-          >
-            {score === null ? "Not available" : formatAssessmentScore(score)}
+      <AssessmentStat label="Score" note={comparisonNote}>
+        <span data-presentation="rounded-score">
+          {score === null ? "Unavailable" : formatAssessmentScore(score)}
+        </span>
+        {score === null || detail.score.grade === null ? null : (
+          <span className="ml-1 text-sm font-medium text-ink-soft">
+            · grade {detail.score.grade}
           </span>
-          {score === null ? null : (
-            <span>
-              / 100
-              {detail.score.grade === null ? "" : ` · Grade ${detail.score.grade}`}
-            </span>
-          )}
-        </div>
-        {comparison?.scoreChange === null || comparison === undefined ? (
-          <StatusPill tone="neutral">No previous run</StatusPill>
-        ) : (
-          <StatusPill tone={comparison.scoreChange < 0 ? "ember" : "success"}>
-            {formatChange(comparison.scoreChange)} vs previous run ·{" "}
-            <Timestamp value={comparison.startedAt} />
-          </StatusPill>
         )}
-      </div>
-      <p className="assessment-score-weight" style={{ marginBottom: 0 }}>
-        {formatWeight(detail.score.earnedWeight)} earned weight ÷{" "}
-        {formatWeight(detail.score.availableWeight)} available weight.{" "}
-        {skippedWording(detail.score.skippedCount)}
+      </AssessmentStat>
+      <AssessmentStat label="Derivation" note="earned weight over available">
+        <span className="text-lg">
+          {formatWeight(detail.score.earnedWeight)} / {formatWeight(detail.score.availableWeight)}
+        </span>
+      </AssessmentStat>
+      <AssessmentStat label="Need action" note="failure, error and warning findings">
+        {String(needAction)}
+      </AssessmentStat>
+      <AssessmentStat label="Passing" note={`of ${String(findings.length)} recorded checks`}>
+        {String(passing)}
+      </AssessmentStat>
+      <AssessmentStat label="Could not run" note={skippedWording(detail.score.skippedCount)}>
+        {String(unavailable)}
+      </AssessmentStat>
+      <AssessmentStat
+        label="Outcome"
+        note={
+          comparison === undefined ? (
+            `run ${String(detail.runId)}`
+          ) : (
+            <Timestamp value={comparison.startedAt} />
+          )
+        }
+      >
+        <span className="text-lg">{detail.outcome}</span>
+      </AssessmentStat>
+    </section>
+  );
+}
+
+function AssessmentStat({ label, note, children }) {
+  return (
+    <div className="min-w-0 px-5 py-3">
+      <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+        {label}
       </p>
-    </Panel>
+      <p className="font-mono text-2xl font-semibold text-ink tabular-nums">{children}</p>
+      <p className="font-mono text-xs text-ink-muted [overflow-wrap:anywhere]">{note}</p>
+    </div>
   );
 }
 
 export function AssessmentPostureTiles({ detail }) {
+  const findings = detail.groups
+    .flatMap((group) => group.findings)
+    .toSorted((left, right) => STATUS_PRIORITY[left.status] - STATUS_PRIORITY[right.status]);
   return (
-    <div
-      className="assessment-posture-grid"
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-        gap: "1rem",
-        margin: "2rem 0",
-      }}
-    >
-      {POSTURE_TILES.map((tile) => {
-        const findings = postureFindings(detail.groups, tile.id);
-        const status = summarizeStatus(findings);
-        return (
-          <section
-            className="panel assessment-posture-tile"
-            key={tile.id}
-            data-category={tile.id}
-            data-status={status}
-            aria-labelledby={`finding-category-${tile.id}`}
-            style={{
-              minWidth: 0,
-              padding: "1.1rem 1.25rem",
-              borderStyle: status === "skipped" ? "dashed" : undefined,
-            }}
+    <section className="min-w-0" aria-labelledby="assessment-results-heading">
+      <Tabs className="min-w-0" defaultValue="all">
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-6 py-2">
+          <h2 className="text-md font-semibold text-ink" id="assessment-results-heading">
+            Assessment results
+          </h2>
+          <TabsList
+            aria-label="Filter assessment findings"
+            className="h-7 max-w-full justify-start overflow-x-auto"
           >
-            <div
-              className="assessment-posture-tile-heading"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "0.625rem",
-                paddingBottom: "0.5rem",
-                borderBottom: "1px solid var(--color-border)",
-              }}
-            >
-              <h2 id={`finding-category-${tile.id}`} style={{ margin: 0, fontSize: "0.9375rem" }}>
-                {tile.label}
-              </h2>
-              <StatusPill tone={statusTone(status)}>{statusLabel(status)}</StatusPill>
-            </div>
-            {findings.length === 0 ? (
-              <p role="note">No {tile.label} finding was recorded for this run.</p>
-            ) : (
-              <div className="assessment-posture-findings">
-                {findings.map((finding) => (
-                  <AssessmentFinding key={finding.checkId} finding={finding} />
-                ))}
-              </div>
-            )}
-          </section>
-        );
-      })}
-    </div>
+            {FINDING_FILTERS.map((filter) => (
+              <TabsTrigger key={filter.id} value={filter.id}>
+                {filter.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <p className="ml-auto font-mono text-xs text-ink-muted">
+            {String(findings.length)} checks · worst first · skipped excluded from the score
+          </p>
+        </div>
+        {FINDING_FILTERS.map((filter) => {
+          const visibleFindings = findings.filter((finding) =>
+            findingMatchesFilter(finding, filter.id),
+          );
+          return (
+            <TabsContent className="min-w-0" key={filter.id} value={filter.id}>
+              {visibleFindings.length === 0 ? (
+                <p
+                  className="border-b border-border bg-surface px-6 py-8 text-sm text-ink-soft"
+                  role="status"
+                >
+                  No findings match this filter.
+                </p>
+              ) : (
+                <div className="divide-y divide-border border-b border-border bg-surface">
+                  {visibleFindings.map((finding) => (
+                    <AssessmentFinding key={finding.checkId} finding={finding} />
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+          );
+        })}
+      </Tabs>
+      <div
+        className="mx-6 my-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 rounded-md border border-dashed border-border-strong px-3 py-2"
+        role="note"
+      >
+        <InfoIcon aria-hidden="true" className="row-span-2 mt-0.5 size-4 text-ink-muted" />
+        <strong className="text-sm font-medium text-ink">A skipped check is not a pass</strong>
+        <span className="text-sm text-ink-muted">
+          Skipped checks are excluded from both the numerator and the denominator of the score.
+        </span>
+      </div>
+    </section>
   );
 }
 
 export function AssessmentHistory({ history }) {
   return (
     <section
-      className="panel panel-flush assessment-history"
+      className="min-w-0 border-y border-border bg-surface"
       aria-labelledby="assessment-history-heading"
     >
-      <h2 id="assessment-history-heading">Assessment history</h2>
+      <div className="flex flex-wrap items-baseline gap-2 border-b border-border px-6 py-3">
+        <h2 className="text-md font-semibold text-ink" id="assessment-history-heading">
+          Assessment history
+        </h2>
+        <span className="font-mono text-xs text-ink-muted">
+          Newest posture runs and score changes
+        </span>
+      </div>
       {history.length === 0 ? (
-        <p>No assessment runs are available for this domain.</p>
+        <p className="px-6 py-8 text-sm text-ink-soft">
+          No assessment runs are available for this domain.
+        </p>
       ) : (
-        <div className="table-scroll" tabIndex="0" aria-label="Scrollable assessment history table">
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <caption style={{ textAlign: "left" }}>Newest posture runs and score changes</caption>
-            <thead>
-              <tr>
-                <th scope="col">Started</th>
-                <th scope="col">Outcome</th>
-                <th scope="col">Score</th>
-                <th scope="col">Change</th>
-                <th scope="col">Runs</th>
+        <div
+          className="w-full max-w-full overflow-x-auto"
+          tabIndex="0"
+          aria-label="Scrollable assessment history table"
+        >
+          <table className="w-full min-w-2xl border-collapse text-sm">
+            <caption className="sr-only">Newest posture runs and score changes</caption>
+            <thead className="text-left text-xs text-ink-muted">
+              <tr className="border-b border-border">
+                <th className="h-7 px-6 font-medium" scope="col">
+                  Started
+                </th>
+                <th className="h-7 px-2 font-medium" scope="col">
+                  Outcome
+                </th>
+                <th className="h-7 px-2 text-right font-medium" scope="col">
+                  Score
+                </th>
+                <th className="h-7 px-2 text-right font-medium" scope="col">
+                  Change
+                </th>
+                <th className="h-7 px-6 font-medium" scope="col">
+                  Runs
+                </th>
               </tr>
             </thead>
             <tbody>
               {history.map((run) => (
-                <tr key={run.runId} data-outcome={run.outcome}>
-                  <th scope="row">
+                <tr
+                  className="h-(--row-table) border-b border-border last:border-0 hover:bg-hover"
+                  key={run.runId}
+                  data-outcome={run.outcome}
+                >
+                  <th className="px-6 text-left font-mono text-xs font-medium" scope="row">
                     <a
                       href={`/assessments?policyDomain=${encodeURIComponent(run.policyDomain)}&runId=${run.runId}`}
                     >
                       <Timestamp value={run.startedAt} />
                     </a>
                   </th>
-                  <td>{run.outcome}</td>
-                  <td>{formatScore(run.score, run.grade)}</td>
-                  <td>{formatChange(run.scoreChange)}</td>
-                  <td>
+                  <td className="px-2 text-ink-soft">{run.outcome}</td>
+                  <td className="px-2 text-right font-mono tabular-nums">
+                    {formatScore(run.score, run.grade)}
+                  </td>
+                  <td className="px-2 text-right font-mono tabular-nums">
+                    {formatChange(run.scoreChange)}
+                  </td>
+                  <td className="px-6 text-ink-muted">
                     {run.repeatCount === 1
                       ? "1 run"
                       : `${run.repeatCount} identical consecutive runs`}
@@ -243,40 +300,34 @@ export function AssessmentHistory({ history }) {
 }
 
 export function AssessmentDetails({ detail }) {
-  const additionalGroups = detail.groups
-    .map((group) => ({
-      ...group,
-      findings: group.findings.filter((finding) => !isPostureFinding(finding)),
-    }))
-    .filter((group) => group.findings.length > 0);
-
   return (
-    <section aria-labelledby="assessment-results-heading">
-      <h2 id="assessment-results-heading">Assessment results</h2>
-      {additionalGroups.map((group) => (
-        <section key={group.category} aria-labelledby={`finding-category-${group.category}`}>
-          <h3 id={`finding-category-${group.category}`}>{group.category.toUpperCase()}</h3>
-          {group.findings.map((finding) => (
-            <AssessmentFinding key={finding.checkId} finding={finding} />
+    <section
+      className="border-y border-border bg-surface"
+      aria-labelledby="check-catalogue-heading"
+    >
+      <details>
+        <summary
+          className="cursor-pointer px-6 py-3 text-md font-semibold text-ink"
+          id="check-catalogue-heading"
+        >
+          Check catalogue
+        </summary>
+        <div className="divide-y divide-border border-t border-border">
+          {detail.catalogue.map((entry) => (
+            <article className="grid gap-2 px-6 py-4" id={entry.anchor} key={entry.checkId}>
+              <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                {entry.category} · {entry.severity}
+              </p>
+              <h3 className="text-sm font-semibold text-ink">{entry.title}</h3>
+              <p className="text-sm text-ink-soft">{entry.rationale}</p>
+              <p className="text-sm text-ink-soft">
+                <strong className="font-medium text-ink">Recommended fix:</strong>{" "}
+                {entry.remediation}
+              </p>
+            </article>
           ))}
-        </section>
-      ))}
-
-      <section aria-labelledby="check-catalogue-heading">
-        <h3 id="check-catalogue-heading">Check catalogue</h3>
-        {detail.catalogue.map((entry) => (
-          <article id={entry.anchor} key={entry.checkId} style={{ marginBottom: "1rem" }}>
-            <h4>{entry.title}</h4>
-            <p>
-              {entry.category.toUpperCase()} · {entry.severity}
-            </p>
-            <p>{entry.rationale}</p>
-            <p>
-              <strong>Remediation:</strong> {entry.remediation}
-            </p>
-          </article>
-        ))}
-      </section>
+        </div>
+      </details>
     </section>
   );
 }
@@ -294,111 +345,182 @@ export function AssessmentResults({ detail, history = [] }) {
 }
 
 function AssessmentFinding({ finding }) {
+  const outcome = outcomePresentation(finding.status);
   return (
     <article
-      className="assessment-finding"
+      aria-label={`${outcome.word}, ${finding.title}`}
+      className="grid min-w-0 gap-4 px-6 py-4 lg:grid-cols-[11.5rem_minmax(0,1fr)_16.25rem] lg:gap-5"
+      data-category={finding.category}
       data-status={finding.status}
       data-severity={finding.severity}
-      style={{
-        border: finding.status === "skipped" ? "2px dashed currentColor" : "1px solid currentColor",
-        borderRadius: "0.5rem",
-        padding: "1rem",
-        marginTop: "0.75rem",
-      }}
     >
-      <StatusPill tone={statusTone(finding.status)}>
-        {finding.severity.toUpperCase()} · {statusLabel(finding.status)}
-      </StatusPill>
-      <h3>{finding.title}</h3>
-      {finding.status === "skipped" ? (
-        <p role="note">
-          <strong>Skipped — not a pass.</strong> {finding.skipReason}
+      <div className="grid content-start gap-1">
+        <AssessmentStatusWord status={finding.status} />
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          {finding.category} · {finding.severity}
         </p>
-      ) : null}
-      <div>
-        <strong>Remediation</strong>
-        <p>{finding.remediation}</p>
-        {finding.expected === null ? null : (
-          <p>
-            Target or record to publish: <code>{finding.expected}</code>
+        <p className="font-mono text-2xs text-ink-faint">{finding.checkId}</p>
+      </div>
+      <div className="min-w-0">
+        <h3 className="text-sm font-semibold text-ink">{finding.title}</h3>
+        {finding.status === "skipped" ? (
+          <p className="mt-1 text-sm text-ink-soft" role="note">
+            <strong className="font-medium text-ink">Skipped - not a pass.</strong>{" "}
+            {finding.skipReason}
           </p>
+        ) : finding.detail === null ? null : (
+          <p className="mt-1 text-sm text-ink-soft">{finding.detail}</p>
+        )}
+        {finding.observed === null && finding.expected === null ? null : (
+          <dl className="mt-3 grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-2 gap-y-1">
+            {finding.observed === null ? null : (
+              <>
+                <dt className="pt-1 font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                  Observed
+                </dt>
+                <dd>
+                  <code className="block rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-ink-soft [overflow-wrap:anywhere]">
+                    {finding.observed}
+                  </code>
+                </dd>
+              </>
+            )}
+            {finding.expected === null ? null : (
+              <>
+                <dt className="pt-1 font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                  Expected
+                </dt>
+                <dd>
+                  <code className="block rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-ink-soft [overflow-wrap:anywhere]">
+                    {finding.expected}
+                  </code>
+                </dd>
+              </>
+            )}
+          </dl>
         )}
       </div>
-      {finding.observed === null ? null : (
-        <p>
-          <strong>Observed:</strong> {finding.observed}
+      <div className="grid content-start gap-2">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Recommended fix
         </p>
-      )}
-      {finding.detail === null || finding.status === "skipped" ? null : <p>{finding.detail}</p>}
-      <a href={`#${finding.catalogueAnchor}`}>Read this check in the catalogue</a>
+        <p className="text-sm text-ink-soft">{finding.remediation}</p>
+        <a className="text-sm" href={`#${finding.catalogueAnchor}`} onClick={revealCatalogueEntry}>
+          Read this check
+        </a>
+      </div>
     </article>
+  );
+}
+
+function revealCatalogueEntry(event) {
+  const anchor = event.currentTarget.getAttribute("href");
+  if (anchor === null || !anchor.startsWith("#")) return;
+  const target = event.currentTarget.ownerDocument.getElementById(anchor.slice(1));
+  const catalogue = target?.closest("details");
+  if (catalogue !== null && catalogue !== undefined) catalogue.open = true;
+}
+
+function AssessmentStatusWord({ status }) {
+  const outcome = outcomePresentation(status);
+  return (
+    <span className="inline-flex items-baseline" data-v2-status-word={status}>
+      <span
+        className={`font-mono text-[11.5px] font-semibold tracking-[0.04em] ${outcome.className}`}
+      >
+        {outcome.shape} {outcome.word}
+      </span>
+    </span>
   );
 }
 
 export function SelectorHealth({ response }) {
   return (
-    <section aria-labelledby="selector-health-heading">
-      <h2 id="selector-health-heading">DKIM selector health</h2>
+    <section
+      className="min-w-0 border-y border-border bg-surface"
+      aria-labelledby="selector-health-heading"
+    >
+      <div className="border-b border-border px-6 py-3">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Report-observed evidence
+        </p>
+        <h2 className="text-md font-semibold text-ink" id="selector-health-heading">
+          DKIM selector health
+        </h2>
+      </div>
       <aside
+        className="mx-6 my-4 border-l-2 border-border-strong px-4 py-3 text-sm text-ink-soft"
         role="note"
         data-best-effort={String(response.catalogueCoverage.bestEffort)}
         data-complete={String(response.catalogueCoverage.complete)}
-        style={{
-          border: "2px dashed currentColor",
-          padding: "1rem",
-          marginBottom: "1rem",
-        }}
       >
-        <strong>Best-effort, incomplete selector catalogue.</strong>{" "}
+        <strong className="font-medium text-ink">
+          Best-effort, incomplete selector catalogue.
+        </strong>{" "}
         {response.catalogueCoverage.limitation}
       </aside>
       {response.selectors.length === 0 ? (
-        <p>
+        <p className="px-6 pb-6 text-sm text-ink-soft">
           No report-observed or catalogue-discovered selectors are available. This is not evidence
           that the domain has no selectors.
         </p>
       ) : (
         <div
-          className="table-scroll"
+          className="w-full max-w-full overflow-x-auto"
           tabIndex="0"
           aria-label="Scrollable DKIM selector health table"
         >
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <caption style={{ textAlign: "left" }}>
+          <table className="w-full min-w-4xl border-collapse text-sm">
+            <caption className="sr-only">
               Report-weighted selector results and current DNS posture
             </caption>
-            <thead>
-              <tr>
-                <th scope="col">Selector</th>
-                <th scope="col">Discovery source</th>
-                <th scope="col">First / last seen</th>
-                <th scope="col">Pass rate</th>
-                <th scope="col">DNS and key</th>
-                <th scope="col">Rotation</th>
+            <thead className="text-left text-xs text-ink-muted">
+              <tr className="border-y border-border">
+                <th className="h-7 px-6 font-medium" scope="col">
+                  Selector
+                </th>
+                <th className="h-7 px-2 font-medium" scope="col">
+                  Discovery source
+                </th>
+                <th className="h-7 px-2 font-medium" scope="col">
+                  First / last seen
+                </th>
+                <th className="h-7 px-2 font-medium" scope="col">
+                  Pass rate
+                </th>
+                <th className="h-7 px-2 font-medium" scope="col">
+                  DNS and key
+                </th>
+                <th className="h-7 px-6 font-medium" scope="col">
+                  Rotation
+                </th>
               </tr>
             </thead>
             <tbody>
               {response.selectors.map((selector) => (
                 <tr
+                  className="h-(--row-table) border-b border-border last:border-0 hover:bg-hover"
                   key={selector.selector}
                   data-dns-state={selector.dnsState}
                   data-alert={selector.dnsRecordMissing ? "critical" : "none"}
                 >
-                  <th scope="row">
+                  <th className="px-6 text-left" scope="row">
                     <code>{selector.selector}</code>
                   </th>
-                  <td>
+                  <td className="px-2">
                     {selector.discoverySources
                       .map((source) => discoverySource(source, selector.catalogueOperator))
                       .join(", ")}
                     {selector.sourceIps.length === 0 ? null : (
-                      <small style={{ display: "block" }}>{selector.sourceIps.join(", ")}</small>
+                      <small className="block font-mono text-ink-muted">
+                        {selector.sourceIps.join(", ")}
+                      </small>
                     )}
                   </td>
-                  <td>
+                  <td className="px-2 font-mono text-xs">
                     {formatEpoch(selector.firstSeen)} / {formatEpoch(selector.lastSeen)}
                   </td>
-                  <td>
+                  <td className="px-2 font-mono text-xs tabular-nums">
                     {formatRate(selector.passRate)}
                     {selector.passRateHistory.length === 0 ? null : (
                       <details>
@@ -414,11 +536,13 @@ export function SelectorHealth({ response }) {
                       </details>
                     )}
                   </td>
-                  <td>
+                  <td className="px-2">
                     {selector.dnsRecordMissing ? (
-                      <strong>DNS record missing — mail using this selector fails DKIM</strong>
+                      <strong className="font-medium text-fail">
+                        DNS record missing - mail using this selector fails DKIM
+                      </strong>
                     ) : selector.dnsState === "ambiguous" ? (
-                      <strong>
+                      <strong className="font-medium text-warn">
                         DNS answers are ambiguous
                         {selector.snapshotEvidence === null ||
                         selector.snapshotEvidence === undefined
@@ -426,13 +550,13 @@ export function SelectorHealth({ response }) {
                           : ` (${String(selector.snapshotEvidence.answerCount)} TXT records)`}
                       </strong>
                     ) : selector.dnsState === "unresolved" ? (
-                      <strong>DNS lookup was unresolved</strong>
+                      <strong className="font-medium text-warn">DNS lookup was unresolved</strong>
                     ) : (
                       <span>{selector.dnsState}</span>
                     )}
-                    <small style={{ display: "block" }}>{selector.keyStrength.label}</small>
+                    <small className="block text-ink-muted">{selector.keyStrength.label}</small>
                   </td>
-                  <td>{rotationLabel(selector.rotationStale)}</td>
+                  <td className="px-6">{rotationLabel(selector.rotationStale)}</td>
                 </tr>
               ))}
             </tbody>
@@ -445,25 +569,17 @@ export function SelectorHealth({ response }) {
 
 export function AssessmentTrend({ complianceTrend, onRangeChange }) {
   return (
-    <section
-      className="panel assessment-trend-panel"
-      aria-labelledby="trend-heading"
-      style={{ marginTop: "2rem" }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          gap: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
+    <section className="min-w-0 border-y border-border bg-surface" aria-labelledby="trend-heading">
+      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-border px-6 py-3">
         <div>
-          <h2 id="trend-heading">Aligned authentication, {complianceTrend.policyDomain}</h2>
-          <p className="muted">Last {complianceTrend.rangeDays} days · count-weighted</p>
+          <h2 className="text-md font-semibold text-ink" id="trend-heading">
+            Aligned authentication, {complianceTrend.policyDomain}
+          </h2>
+          <p className="font-mono text-xs text-ink-muted">
+            Last {complianceTrend.rangeDays} days · count-weighted
+          </p>
         </div>
-        <div>
+        <div className="max-w-2xl text-xs text-ink-muted">
           <p role="note">{complianceTrend.coverage.limitation}</p>
           {complianceTrend.coverage.reportInclusionMessageCounts?.operatorIncluded > 0 ? (
             <p role="note">
@@ -474,23 +590,14 @@ export function AssessmentTrend({ complianceTrend, onRangeChange }) {
           ) : null}
         </div>
       </div>
-      <ComplianceTrend
-        points={complianceTrend.points}
-        rangeDays={complianceTrend.rangeDays}
-        onRangeChange={onRangeChange}
-      />
-      <div
-        className="assessment-trend-legend"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "0.75rem",
-          marginTop: "0.75rem",
-          paddingTop: "0.75rem",
-          borderTop: "1px solid var(--color-border)",
-        }}
-      >
+      <div className="px-6 py-4">
+        <ComplianceTrend
+          points={complianceTrend.points}
+          rangeDays={complianceTrend.rangeDays}
+          onRangeChange={onRangeChange}
+        />
+      </div>
+      <div className="flex items-center justify-between gap-3 border-t border-border px-6 py-3 text-sm text-ink-soft">
         <span>Aligned pass rate</span>
         <span>{trendEndpoints(complianceTrend.points)}</span>
       </div>
@@ -498,69 +605,38 @@ export function AssessmentTrend({ complianceTrend, onRangeChange }) {
   );
 }
 
-function statusLabel(status) {
-  switch (status) {
-    case "pass":
-      return "Pass";
-    case "fail":
-      return "Fail";
-    case "warn":
-      return "Warning";
-    case "info":
-      return "Information";
-    case "skipped":
-      return "Skipped";
-    case "error":
-      return "Error";
-    case "not-assessed":
-      return "Not assessed";
+function findingMatchesFilter(finding, filter) {
+  switch (filter) {
+    case "action":
+      return finding.status === "error" || finding.status === "fail" || finding.status === "warn";
+    case "passing":
+      return finding.status === "pass";
+    case "unavailable":
+      return finding.status === "skipped";
+    case "informational":
+      return finding.status === "info";
     default:
-      return status;
+      return true;
   }
 }
 
-function statusTone(status) {
+function outcomePresentation(status) {
   switch (status) {
     case "pass":
-      return "success";
+      return { shape: "■", word: "PASS", className: "text-ok" };
     case "warn":
-      return "warn";
-    case "info":
-      return "info";
+      return { shape: "◆", word: "WARN", className: "text-warn" };
     case "fail":
+      return { shape: "●", word: "FAIL", className: "text-fail" };
     case "error":
-      return "ember";
+      return { shape: "●", word: "ERROR", className: "text-fail" };
     case "skipped":
-    case "not-assessed":
+      return { shape: "○", word: "SKIPPED", className: "text-ink-muted" };
+    case "info":
+      return { shape: "▫", word: "INFO", className: "text-ink-muted" };
     default:
-      return "neutral";
+      return { shape: "○", word: "UNKNOWN", className: "text-ink-muted" };
   }
-}
-
-function postureFindings(groups, tileId) {
-  return groups.flatMap((group) =>
-    group.findings.filter((finding) =>
-      tileId === "mta-sts" ? finding.checkId === "tls-mta-sts" : finding.category === tileId,
-    ),
-  );
-}
-
-function isPostureFinding(finding) {
-  return (
-    finding.category === "spf" ||
-    finding.category === "dkim" ||
-    finding.category === "dmarc" ||
-    finding.checkId === "tls-mta-sts"
-  );
-}
-
-function summarizeStatus(findings) {
-  if (findings.length === 0) return "not-assessed";
-  return findings.reduce(
-    (current, finding) =>
-      STATUS_PRIORITY[finding.status] < STATUS_PRIORITY[current] ? finding.status : current,
-    findings[0].status,
-  );
 }
 
 function skippedWording(count) {

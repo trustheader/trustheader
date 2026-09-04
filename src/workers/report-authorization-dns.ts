@@ -159,7 +159,17 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
     readonly name: string;
     readonly type: string;
   }): Promise<ExactValueDnsReadBack> {
-    return readBack(this.env, this.ctx.props, input);
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "rpc",
+        correlationId: operation.correlationId,
+        environment: this.env,
+        context: this.ctx,
+      },
+      () => readBack(this.env, this.ctx.props, input),
+    );
   }
 
   /**

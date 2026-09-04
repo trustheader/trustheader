@@ -1404,6 +1404,7 @@ export function FailureReportControls({
               <article
                 className="grid items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"
                 aria-labelledby={`failure-report-summary-${String(report.id)}`}
+                data-failure-report-source={report.title}
               >
                 <h3
                   className="font-mono text-sm font-medium text-ink"

@@ -246,7 +246,9 @@ describe("TrustHeader reports screen", () => {
   it("explains how assessment evidence leads to verification", () => {
     const markup = renderToStaticMarkup(createElement(AssessmentSurfaceGuidance));
 
-    expect(markup).toContain('<details class="explanation" id="assessments-guidance">');
+    expect(markup).toContain(
+      '<details class="bg-surface px-6 py-3 text-sm text-ink-soft" id="assessments-guidance">',
+    );
     expect(markup).toContain('aria-controls="assessments-guidance-content"');
     expect(markup).toContain("How to use an assessment");
     expect(markup).toContain("run verification again");
@@ -546,6 +548,7 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toMatch(
       /data-stat="failures"[^]*?class="text-2xl font-semibold tabular-nums">2<\/div>/u,
     );
+    expect(markup.match(/data-failure-report-source="192\.0\.2\.3"/gu)).toHaveLength(2);
   });
 
   it("builds raw download links from the tenant-scoped report ID route", () => {

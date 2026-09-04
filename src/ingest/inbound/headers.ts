@@ -21,6 +21,15 @@ const captureHeaderNames = new Set([
   "arc-seal",
   "list-id",
 ]);
+const authenticationIdentityHeaderNames = new Set([
+  "authentication-results",
+  "received-spf",
+  "arc-authentication-results",
+]);
+const authenticationPropertyMailboxLocalPart =
+  /(\b[a-z][a-z0-9-]*(?:\s*\.\s*[a-z][a-z0-9-]*)?\s*=\s*)(?:"(?:\\.|[^"\\])*"|[!#$%&'*+\-/=?^_`{|}~a-z0-9.]+)@/giu;
+const standaloneMailboxLocalPart =
+  /(^|[\s()<>{}\x5b\x5d,;:"'])(?:"(?:\\.|[^"\\])*"|[!#$%&'*+\-/=?^_`{|}~a-z0-9.]+)@/giu;
 const extractedSenderIdentities = new WeakMap<
   ExtractedInboundCopy,
   { readonly outer: InboundSenderIdentity | null; readonly embedded: InboundSenderIdentity | null }
@@ -140,10 +149,16 @@ function append(headers: MutableHeaders, name: string, value: string, continuati
   const target = headerValues(headers, name);
   if (target === null) return;
   const normalized = value.trim();
+  if (utf8Encoder.encode(normalized).byteLength > MAX_HEADER_VALUE_BYTES) {
+    throw new Error("inbound-header-value-too-large");
+  }
+  const bounded = authenticationIdentityHeaderNames.has(name)
+    ? redactAuthenticationHeaderLocalParts(normalized)
+    : normalized;
   if (continuation) {
     const previous = target.at(-1);
     if (previous === undefined) return;
-    const unfolded = `${previous} ${normalized}`;
+    const unfolded = `${previous} ${bounded}`;
     if (utf8Encoder.encode(unfolded).byteLength > MAX_HEADER_VALUE_BYTES) {
       throw new Error("inbound-header-value-too-large");
     }
@@ -152,10 +167,19 @@ function append(headers: MutableHeaders, name: string, value: string, continuati
   }
   if (target.length >= MAX_VALUES_PER_HEADER)
     throw new Error("inbound-header-cardinality-exceeded");
-  if (utf8Encoder.encode(normalized).byteLength > MAX_HEADER_VALUE_BYTES) {
-    throw new Error("inbound-header-value-too-large");
-  }
-  target.push(normalized);
+  target.push(bounded);
+}
+
+/**
+ * Keep the domain-bearing authentication projection while removing every
+ * address local part before the metadata object can cross the Queue boundary.
+ * A bare domain remains a valid input to the RFC 8601 identity-domain parser,
+ * so verdict semantics survive without inventing a replacement mailbox.
+ */
+function redactAuthenticationHeaderLocalParts(value: string): string {
+  return value
+    .replace(authenticationPropertyMailboxLocalPart, "$1")
+    .replace(standaloneMailboxLocalPart, "$1");
 }
 
 /**

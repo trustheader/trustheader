@@ -20,6 +20,25 @@ test("assessment history is compact and current posture stays ahead of it", asyn
   await page.goto(`/assessments?policyDomain=${encodeURIComponent(policyDomain)}`);
   const screen = page.locator('[data-screen="assessments"]');
   await expect(screen).toBeVisible({ timeout: 30_000 });
+  await expect(screen.locator('[data-v2-findings="assessments"]')).toBeVisible();
+  await expect(screen.locator('[data-v2-stat-strip="assessments"]')).toBeVisible();
+  await expect(
+    screen.getByRole("tablist", { name: "Filter assessment findings", exact: true }),
+  ).toBeVisible();
+  await expect(screen.locator(".assessment-posture-tile")).toHaveCount(0);
+  await screen.getByRole("tab", { name: "Passing", exact: true }).click();
+  const passingFindings = screen.getByRole("tabpanel");
+  await expect(passingFindings).toBeVisible();
+  await expect(
+    passingFindings.locator('article[data-status]:not([data-status="pass"])'),
+  ).toHaveCount(0);
+  await screen.getByRole("tab", { name: "Could not run", exact: true }).click();
+  const unavailableFindings = screen.getByRole("tabpanel");
+  await expect(unavailableFindings).toBeVisible();
+  await expect(
+    unavailableFindings.locator('article[data-status]:not([data-status="skipped"])'),
+  ).toHaveCount(0);
+  await screen.getByRole("tab", { name: "All", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Run history", exact: true })).toHaveCount(0);
   await expect(
     screen.getByRole("heading", { name: "Assessment history", exact: true }),

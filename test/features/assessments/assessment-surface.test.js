@@ -103,22 +103,26 @@ describe("assessment product surface", () => {
 
     expect(markup).toContain("Assessment history");
     expect(markup).toContain('href="/assessments?policyDomain=example.invalid&amp;runId=2"');
+    expect(markup).toContain('data-v2-findings="assessments"');
+    expect(markup).toContain('aria-label="Filter assessment findings"');
     expect(markup).toContain('data-status="skipped"');
-    expect(markup).toContain("Skipped — not a pass.");
+    expect(markup).toContain('aria-label="SKIPPED, DKIM record"');
+    expect(markup).toContain("○ SKIPPED");
+    expect(markup).toContain("Skipped - not a pass.");
     expect(markup).toContain("DNS lookup timed out.");
-    expect(markup).toContain("Remediation");
-    expect(markup).toContain("Target or record to publish:");
+    expect(markup).toContain("Recommended fix");
+    expect(markup).toContain("Expected");
     expect(markup).toContain('href="#check-catalogue-dkim-record"');
     expect(markup).toContain('id="check-catalogue-dkim-record"');
     expect(markup).toContain('data-best-effort="true"');
     expect(markup).toContain('data-complete="false"');
     expect(markup).toContain("Best-effort, incomplete selector catalogue.");
-    expect(markup).toContain("DNS record missing — mail using this selector fails DKIM");
+    expect(markup).toContain("DNS record missing - mail using this selector fails DKIM");
     expect(markup).toContain('aria-label="Compliance trend chart"');
-    expect(markup).toContain("grid-template-columns:repeat(auto-fit, minmax(200px, 1fr))");
+    expect(markup).toContain("w-full max-w-full overflow-x-auto");
   });
 
-  it("renders the TrustHeader score, trend, and four live posture tiles", () => {
+  it("renders the v2 fact strip, segmented finding filters, and separate outcome words", () => {
     const policyDomain = "example.invalid";
     const detail = {
       runId: 22,
@@ -209,6 +213,37 @@ describe("assessment product surface", () => {
             },
           ],
         },
+        {
+          category: "other",
+          findings: [
+            {
+              checkId: "other-error",
+              category: "other",
+              title: "External check failed",
+              status: "error",
+              severity: "critical",
+              observed: null,
+              expected: null,
+              detail: "The external check returned an error.",
+              skipReason: null,
+              remediation: "Retry when the external service is available.",
+              catalogueAnchor: "check-catalogue-other-error",
+            },
+            {
+              checkId: "other-info",
+              category: "other",
+              title: "Informational result",
+              status: "info",
+              severity: "info",
+              observed: "No action required.",
+              expected: null,
+              detail: null,
+              skipReason: null,
+              remediation: "Continue monitoring.",
+              catalogueAnchor: "check-catalogue-other-info",
+            },
+          ],
+        },
       ],
       catalogue: [],
     };
@@ -257,24 +292,32 @@ describe("assessment product surface", () => {
       }),
     );
 
-    expect(markup).toContain("assessment-eyebrow");
     expect(markup).toContain("Domain posture");
-    expect(markup).toContain("assessment-score-panel");
+    expect(markup).toContain('data-v2-stat-strip="assessments"');
     expect(markup).toContain('data-presentation="rounded-score"');
     expect(markup).toContain(">78</span>");
-    expect(markup).toContain("Grade C");
-    expect(markup).toContain("58.80 earned weight");
-    expect(markup).toContain("75.00 available weight");
+    expect(markup).toContain("grade C");
+    expect(markup).toContain("58.80 / 75.00");
+    expect(markup).toContain("earned weight over available");
     expect(markup).toContain(
       "1 check was skipped and excluded from both the numerator and the denominator.",
     );
-    expect(markup).toContain("assessment-trend-panel");
+    expect(markup).toContain("Need action");
+    expect(markup).toContain("Passing");
+    expect(markup).toContain("Could not run");
+    expect(markup).toContain("Informational");
     expect(markup).toMatch(/data-category="spf"[^>]*data-status="fail"/);
     expect(markup).toMatch(/data-category="dkim"[^>]*data-status="pass"/);
     expect(markup).toMatch(/data-category="dmarc"[^>]*data-status="warn"/);
-    expect(markup).toMatch(/data-category="mta-sts"[^>]*data-status="skipped"/);
-    expect(markup).not.toMatch(/data-category="mta-sts"[^>]*data-status="pass"/);
-    expect(markup).toContain("Skipped — not a pass.");
+    expect(markup).toMatch(/data-category="tls"[^>]*data-status="skipped"/);
+    expect(markup).toContain("● FAIL");
+    expect(markup).toContain("◆ WARN");
+    expect(markup).toContain("● ERROR");
+    expect(markup).toContain("○ SKIPPED");
+    expect(markup).toContain("▫ INFO");
+    expect(markup).toContain("■ PASS");
+    expect(markup).toContain("Skipped - not a pass.");
+    expect(markup.indexOf("● FAIL")).toBeLessThan(markup.indexOf("■ PASS"));
     expect(markup).toContain("Assessment history");
     expect(markup).toContain("3 identical consecutive runs");
     expect(markup).toContain("DKIM selector health");

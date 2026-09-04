@@ -1,15 +1,9 @@
+import { Button } from "@m7kni/ui";
+import { CircleNotchIcon, StethoscopeIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import AssessmentSurface from "../features/assessments/assessment-surface.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  Explanation,
-  LoadingState,
-  Panel,
-} from "./design-system.jsx";
 import {
   isDomainList,
   parameter,
@@ -81,19 +75,17 @@ export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }
         policyDomain={policyDomain}
         state={domains}
       />
-      <AssessmentSurfaceGuidance />
-      <AssessmentRunControls
-        policyDomain={scopedPolicyDomain}
-        selectedRun={selectedRun}
-        state={runControls}
-      />
-      <div data-screen="assessments">
+      <div className="grid min-w-0 gap-6" data-screen="assessments">
+        <AssessmentSurfaceGuidance />
         <AssessmentSurface
           history={state.data.history}
           detail={state.data.detail}
           selectorHealth={state.data.selectorHealth}
           complianceTrend={state.data.complianceTrend}
           onRangeChange={setRangeDays}
+          runControls={
+            <AssessmentRunControls policyDomain={scopedPolicyDomain} state={runControls} />
+          }
         />
       </div>
     </>
@@ -117,7 +109,12 @@ export function DomainScopeSelector({
     return <SurfaceError detail={state.detail} onRetry={state.retry} />;
   }
   if (state.status !== "ready") {
-    return <LoadingState count={1} label="Loading monitored domains" />;
+    return (
+      <p className="flex items-center gap-2 font-mono text-xs text-ink-muted" role="status">
+        <CircleNotchIcon aria-hidden="true" className="size-3.5 animate-spin" />
+        Loading monitored domains…
+      </p>
+    );
   }
   if (!isDomainList(state.data?.domains)) {
     return (
@@ -126,41 +123,53 @@ export function DomainScopeSelector({
   }
   if (state.data.domains.length === 0) {
     return (
-      <EmptyState
-        title="No monitored domains yet"
-        action={
-          <Button as="a" href="/domains/new">
+      <section className="border-l-2 border-border-strong bg-surface px-6 py-4" role="status">
+        <h2 className="text-sm font-semibold text-ink">No monitored domains yet</h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          Add a monitored domain before viewing {surface.toLowerCase()}.
+        </p>
+        <div className="mt-3">
+          <Button nativeButton={false} render={<a href="/domains/new" />} size="sm">
             Add a domain
           </Button>
-        }
-      >
-        <p>Add a monitored domain before viewing {surface.toLowerCase()}.</p>
-      </EmptyState>
+        </div>
+      </section>
     );
   }
   return (
     <section
       aria-label={`${surface} domain scope`}
-      className="domain-scope-selector"
+      className="domain-scope-selector flex flex-wrap items-end gap-3 border-y border-border bg-surface px-6 py-2"
       data-domain-scope="compact"
     >
-      <form action={path} method="get">
-        <label>
-          Domain scope{" "}
-          <select defaultValue={selectedDomain ?? ""} name="policyDomain" required>
-            <option disabled value="">
-              Select a monitored domain
+      <form action={path} className="flex flex-wrap items-end gap-2" method="get">
+        <label
+          className="grid gap-1 font-mono text-2xs font-medium tracking-label text-ink-muted uppercase"
+          htmlFor={`${path.slice(1)}-policy-domain`}
+        >
+          Domain scope
+        </label>
+        <select
+          name="policyDomain"
+          className="h-7 min-w-56 rounded-md border border-border bg-canvas px-2 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring"
+          defaultValue={selectedDomain ?? ""}
+          id={`${path.slice(1)}-policy-domain`}
+          required
+        >
+          <option disabled value="">
+            Select a monitored domain
+          </option>
+          {state.data.domains.map(({ domain }) => (
+            <option key={domain} value={domain}>
+              {domain}
             </option>
-            {state.data.domains.map(({ domain }) => (
-              <option key={domain} value={domain}>
-                {domain}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <Button type="submit">Apply scope</Button>
+          ))}
+        </select>
+        <Button size="sm" type="submit">
+          Apply scope
+        </Button>
       </form>
-      <p>
+      <p className="min-w-0 text-xs text-ink-muted sm:ml-auto">
         {selectedDomain === null
           ? `Choose a domain to view ${surface} evidence.`
           : `Viewing ${selectedDomain}. This scope carries across Reports, Assessments and TLS delivery.`}
@@ -194,79 +203,119 @@ export function AssessmentRunControls({ policyDomain, state }) {
   const retryHistory = state.onRetryHistory ?? state.onRetry;
   const retryDetail = state.onRetryDetail;
   return (
-    <Panel aria-labelledby="assessment-run-controls-heading" aria-busy={String(state.busy)}>
-      <div className="panel-heading-row">
-        <div>
-          <p className="eyebrow">Manual assessment</p>
-          <h2 id="assessment-run-controls-heading">Run assessment</h2>
-          <p id="assessment-trigger-bound">
-            {ASSESSMENT_TRIGGER_BOUND} After starting a run, this page checks for a terminal result
-            at most 60 times, five seconds apart; the run remains in history if that wait expires.
+    <section
+      aria-busy={String(state.busy)}
+      aria-labelledby="assessment-run-controls-heading"
+      className="grid justify-items-end gap-2"
+      data-v2-assessment-action=""
+    >
+      <h2 className="sr-only" id="assessment-run-controls-heading">
+        Run assessment
+      </h2>
+      <p className="sr-only" id="assessment-trigger-bound">
+        {ASSESSMENT_TRIGGER_BOUND} After starting a run, this page checks for a terminal result at
+        most 60 times, five seconds apart; the run remains in history if that wait expires.
+      </p>
+      <Button
+        aria-describedby="assessment-trigger-bound"
+        disabled={state.busy || state.status !== "ready"}
+        onClick={state.onTrigger}
+        size="sm"
+      >
+        {state.busy ? (
+          <CircleNotchIcon aria-hidden="true" className="animate-spin" />
+        ) : (
+          <StethoscopeIcon aria-hidden="true" />
+        )}
+        {state.busy ? "Waiting for assessment" : "Run assessment"}
+      </Button>
+      <div aria-live="polite" className="max-w-xl text-right text-xs text-ink-muted">
+        {feedback === null ? null : (
+          <p
+            className={feedback.kind === "error" ? "text-fail" : "text-ink-muted"}
+            role={feedback.kind === "error" ? "alert" : "status"}
+          >
+            {feedback.message}
+            {feedback.runId === null ? null : (
+              <>
+                {" "}
+                <a
+                  href={`/assessments?policyDomain=${encodeURIComponent(policyDomain)}&runId=${String(feedback.runId)}`}
+                >
+                  Open run {String(feedback.runId)}
+                </a>
+                .
+              </>
+            )}
           </p>
-        </div>
-        <Button
-          aria-describedby="assessment-trigger-bound"
-          disabled={state.busy || state.status !== "ready"}
-          onClick={state.onTrigger}
-        >
-          {state.busy ? "Waiting for assessment" : "Run assessment"}
-        </Button>
+        )}
+        {state.detailStatus === "loading" ? (
+          <p className="font-mono" role="status">
+            Loading the selected assessment run…
+          </p>
+        ) : null}
+        {state.detailError == null ? null : (
+          <AssessmentControlError
+            title="Selected assessment run could not be loaded"
+            action={
+              typeof retryDetail === "function" ? (
+                <Button
+                  aria-label="Retry loading selected assessment run"
+                  onClick={retryDetail}
+                  size="sm"
+                  variant="outline"
+                >
+                  Try again
+                </Button>
+              ) : null
+            }
+          >
+            {state.detailError}
+          </AssessmentControlError>
+        )}
+        {state.loadMoreError == null ? null : (
+          <p className="text-fail" role="alert">
+            {state.loadMoreError}
+          </p>
+        )}
+        {state.status === "loading" ? (
+          <p className="font-mono" role="status">
+            Preparing assessment controls…
+          </p>
+        ) : state.status === "error" ? (
+          <AssessmentControlError
+            title="Assessment controls could not be prepared"
+            action={
+              typeof retryHistory === "function" ? (
+                <Button
+                  aria-label="Retry loading assessment history"
+                  onClick={retryHistory}
+                  size="sm"
+                  variant="outline"
+                >
+                  Try again
+                </Button>
+              ) : null
+            }
+          >
+            {state.error}
+          </AssessmentControlError>
+        ) : null}
       </div>
-      {feedback === null ? null : (
-        <p className="notice" role={feedback.kind === "error" ? "alert" : "status"}>
-          {feedback.message}
-          {feedback.runId === null ? null : (
-            <>
-              {" "}
-              <a
-                href={`/assessments?policyDomain=${encodeURIComponent(policyDomain)}&runId=${String(feedback.runId)}`}
-              >
-                Open run {String(feedback.runId)}
-              </a>
-              .
-            </>
-          )}
-        </p>
-      )}
-      {state.detailStatus === "loading" ? (
-        <p role="status">Loading the selected assessment run…</p>
-      ) : null}
-      {state.detailError == null ? null : (
-        <ErrorState
-          title="Selected assessment run could not be loaded"
-          action={
-            typeof retryDetail === "function" ? (
-              <Button aria-label="Retry loading selected assessment run" onClick={retryDetail}>
-                Try again
-              </Button>
-            ) : null
-          }
-        >
-          {state.detailError}
-        </ErrorState>
-      )}
-      {state.loadMoreError == null ? null : (
-        <p className="notice" role="alert">
-          {state.loadMoreError}
-        </p>
-      )}
-      {state.status === "loading" ? (
-        <LoadingState count={1} label="Preparing assessment controls" />
-      ) : state.status === "error" ? (
-        <ErrorState
-          title="Assessment controls could not be prepared"
-          action={
-            typeof retryHistory === "function" ? (
-              <Button aria-label="Retry loading assessment history" onClick={retryHistory}>
-                Try again
-              </Button>
-            ) : null
-          }
-        >
-          {state.error}
-        </ErrorState>
-      ) : null}
-    </Panel>
+    </section>
+  );
+}
+
+function AssessmentControlError({ title, action = null, children }) {
+  return (
+    <div className="flex items-start justify-end gap-2 text-left" role="alert">
+      <WarningIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-fail" />
+      <div>
+        <p className="font-medium text-ink">{title}</p>
+        <p className="mt-1 text-ink-muted">{children}</p>
+        {action === null ? null : <div className="mt-2">{action}</div>}
+      </div>
+    </div>
   );
 }
 
@@ -709,17 +758,25 @@ function abortError() {
 
 export function AssessmentSurfaceGuidance() {
   return (
-    <Explanation id="assessments-guidance" summary="How to use an assessment">
-      <p>
-        An assessment records the domain posture observed at one point in time. Review checks that
-        need action, apply the recommended record changes deliberately, then run verification again
-        to capture new evidence. A check that could not run is unavailable, not a pass.
-      </p>
-      <p>
-        A pass means the published configuration met that check when observed. Needs action means
-        the evidence identifies a change for this domain. Skipped means the check did not apply;
-        unavailable means it could not be completed and contributes neither a pass nor a failure.
-      </p>
-    </Explanation>
+    <details className="bg-surface px-6 py-3 text-sm text-ink-soft" id="assessments-guidance">
+      <summary
+        aria-controls="assessments-guidance-content"
+        className="cursor-pointer font-medium text-ink"
+      >
+        How to use an assessment
+      </summary>
+      <div className="grid gap-3 pt-3" id="assessments-guidance-content">
+        <p>
+          An assessment records the domain posture observed at one point in time. Review checks that
+          need action, apply the recommended record changes deliberately, then run verification
+          again to capture new evidence. A check that could not run is unavailable, not a pass.
+        </p>
+        <p>
+          A pass means the published configuration met that check when observed. Needs action means
+          the evidence identifies a change for this domain. Skipped means the check did not apply;
+          unavailable means it could not be completed and contributes neither a pass nor a failure.
+        </p>
+      </div>
+    </details>
   );
 }

@@ -7,7 +7,7 @@ import {
 } from "jose";
 
 import { defaultFetch } from "../../shared/fetcher";
-import { boundedString, record } from "./bounds";
+import { boundedString, parseBoundedJson, record } from "./bounds";
 import type { TeamsTokenVerifier, VerifiedTeamsToken } from "./types";
 
 export const BOT_CONNECTOR_ISSUER = "https://api.botframework.com";
@@ -16,6 +16,7 @@ export const BOT_CONNECTOR_OPENID =
 const CACHE_MS = 24 * 60 * 60 * 1000;
 const UNKNOWN_KID_REFRESH_COOLDOWN_MS = 60 * 1000;
 const KEY_FETCH_TIMEOUT_MS = 5_000;
+const MAX_TEAMS_AUTH_DOCUMENT_BYTES = 64 * 1024;
 
 export interface TeamsResolvedKey {
   readonly key: CryptoKey;
@@ -111,7 +112,7 @@ export function createBotConnectorTokenVerifier(
     const signal = AbortSignal.timeout(KEY_FETCH_TIMEOUT_MS);
     const metadataResponse = await fetcher(BOT_CONNECTOR_OPENID, { redirect: "error", signal });
     if (!metadataResponse.ok) throw new Error("Teams OpenID metadata is unavailable");
-    const metadata = record(await metadataResponse.json());
+    const metadata = record(await readAuthDocument(metadataResponse, "Teams OpenID metadata"));
     const issuer = boundedString(metadata?.issuer, 256);
     const jwksUri = boundedHttpsUrl(metadata?.jwks_uri, "login.botframework.com");
     const algorithms = metadata?.id_token_signing_alg_values_supported;
@@ -125,7 +126,7 @@ export function createBotConnectorTokenVerifier(
     }
     const keysResponse = await fetcher(jwksUri, { redirect: "error", signal });
     if (!keysResponse.ok) throw new Error("Teams signing keys are unavailable");
-    const payload = record(await keysResponse.json());
+    const payload = record(await readAuthDocument(keysResponse, "Teams signing keys"));
     if (!Array.isArray(payload?.keys) || payload.keys.length > 32) {
       throw new Error("Teams signing keys are invalid");
     }
@@ -136,6 +137,46 @@ export function createBotConnectorTokenVerifier(
   };
   return ({ token, audience, now }) =>
     verifyTeamsJwt(token, { audience, now, resolveKey: (header) => resolveKey(header, now) });
+}
+
+async function readAuthDocument(response: Response, label: string): Promise<unknown> {
+  const declared = response.headers.get("content-length");
+  if (declared !== null) {
+    const length = Number(declared);
+    if (!/^\d+$/u.test(declared) || !Number.isSafeInteger(length)) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`${label} length is invalid`);
+    }
+    if (length > MAX_TEAMS_AUTH_DOCUMENT_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`${label} is too large`);
+    }
+  }
+  if (response.body === null) return parseBoundedJson(new Uint8Array());
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_TEAMS_AUTH_DOCUMENT_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`${label} is too large`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return parseBoundedJson(body);
 }
 
 type BotJwk = JWK & { readonly kid: string; readonly endorsements: readonly string[] };
