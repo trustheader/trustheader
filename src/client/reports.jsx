@@ -291,10 +291,10 @@ export default function ReportsPage({
         />
       </section>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
+      <Tabs className="min-w-0" value={activeTab} onValueChange={setActiveTab}>
         <TabsList
           aria-label="Report views"
-          className="h-7 max-w-full justify-start overflow-x-auto border-b border-border"
+          className="h-7 w-full justify-start overflow-x-auto border-b border-border"
           variant="line"
         >
           {reportTabs.map((tab) => (
@@ -311,7 +311,7 @@ export default function ReportsPage({
 
         <TabsContent
           aria-labelledby="reports-tab"
-          className="grid gap-6"
+          className="min-w-0 grid gap-6"
           id="reports-panel"
           keepMounted
           value="reports"
@@ -351,7 +351,7 @@ export default function ReportsPage({
 
         <TabsContent
           aria-labelledby="alignment-tab"
-          className="grid gap-6"
+          className="min-w-0 grid gap-6"
           id="alignment-panel"
           keepMounted
           value="alignment"
@@ -393,7 +393,7 @@ export default function ReportsPage({
 
         <TabsContent
           aria-labelledby="triage-tab"
-          className="grid gap-6"
+          className="min-w-0 grid gap-6"
           id="triage-panel"
           keepMounted
           value="triage"

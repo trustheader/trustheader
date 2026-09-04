@@ -372,7 +372,33 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     new URL("../test/fixtures/ingest/failure/standard-feedback-report.eml", import.meta.url),
     "utf8",
   );
-  const sourceSuffix = (Date.now() % 200) + 1;
+  const route = `/reports?policyDomain=${encodeURIComponent(policyDomain)}`;
+  const failureRows = () => page.locator('section[aria-labelledby="failure-reports-heading"] li');
+  await page.goto(route);
+  const screen = page.locator('[data-screen="reports"]');
+  await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
+  await screen.getByRole("tab", { name: "Needs triage", exact: true }).click();
+  const baselineRowLabels = await failureRows()
+    .locator("article")
+    .evaluateAll((articles) =>
+      articles
+        .map((article) => article.getAttribute("aria-labelledby"))
+        .filter((label) => label !== null),
+    );
+  const occupiedSources = new Set(
+    (await failureRows().getByRole("heading").allTextContents()).map(
+      (heading) => heading.split(" ·", 1)[0],
+    ),
+  );
+  let sourceSuffix = 1;
+  while (
+    sourceSuffix < 254 &&
+    (occupiedSources.has(`192.0.2.${String(sourceSuffix)}`) ||
+      occupiedSources.has(`192.0.2.${String(sourceSuffix + 1)}`))
+  ) {
+    sourceSuffix += 2;
+  }
+  if (sourceSuffix >= 254) throw new Error("No disposable source-address pair is available.");
   /** @type {[string, string]} */
   const sources = [`192.0.2.${String(sourceSuffix)}`, `192.0.2.${String(sourceSuffix + 1)}`];
   const payloads = sources.map((source, index) => ({
@@ -388,13 +414,20 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
         ),
     ),
   }));
-  const route = `/reports?policyDomain=${encodeURIComponent(policyDomain)}`;
-  const failureRows = () => page.locator('section[aria-labelledby="failure-reports-heading"] li');
-  await page.goto(route);
-  const screen = page.locator('[data-screen="reports"]');
-  await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
-  await screen.getByRole("tab", { name: "Needs triage", exact: true }).click();
-  const baseline = await failureRows().count();
+  /** @param {string} source */
+  const rowFor = (source) => {
+    const escapedSource = source.replaceAll(".", String.raw`\.`);
+    return failureRows().filter({
+      has: page.getByRole("heading", {
+        name: new RegExp(`^${escapedSource}(?: ·|$)`),
+      }),
+    });
+  };
+  const expectBaselineRowsPreserved = async () => {
+    for (const label of baselineRowLabels) {
+      await expect(page.locator(`article[aria-labelledby="${label}"]`)).toHaveCount(1);
+    }
+  };
   await screen.getByRole("tab", { name: "Ingested reports", exact: true }).click();
   await screen.getByLabel("Select report files").setInputFiles(payloads);
   await expect(
@@ -411,21 +444,11 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     .poll(
       async () => {
         await openFailureTab();
-        return failureRows().count();
+        return Promise.all(sources.map((source) => rowFor(source).count()));
       },
       { timeout: 120_000, intervals: [5_000] },
     )
-    .toBe(baseline + 2);
-
-  /** @param {string} source */
-  const rowFor = (source) => {
-    const escapedSource = source.replaceAll(".", String.raw`\.`);
-    return failureRows().filter({
-      has: page.getByRole("heading", {
-        name: new RegExp(`^${escapedSource}(?: ·|$)`),
-      }),
-    });
-  };
+    .toEqual([1, 1]);
   /** @param {string} source */
   const deleteThroughUi = async (source) => {
     const row = rowFor(source);
@@ -482,13 +505,15 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
       "0 failure reports were permanently deleted",
     );
     expect(boundedPurgeRequests).toBe(1);
-    await expect(failureRows()).toHaveCount(baseline + 2);
+    await expect(rowFor(sources[0])).toHaveCount(1);
+    await expect(rowFor(sources[1])).toHaveCount(1);
+    await expectBaselineRowsPreserved();
     await page.unroute("**/api/v1/failure-reports?*");
 
     await deleteThroughUi(sources[0]);
     await expect(rowFor(sources[1])).toHaveCount(1);
     await deleteThroughUi(sources[1]);
-    await expect(failureRows()).toHaveCount(baseline);
+    await expectBaselineRowsPreserved();
   } finally {
     await page.unrouteAll({ behavior: "wait" });
     await openFailureTab();
