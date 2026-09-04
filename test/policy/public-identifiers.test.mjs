@@ -107,6 +107,18 @@ describe("public identifier policy", () => {
     expect(JSON.stringify(findings)).not.toContain("escaped@sweep-synthetic-customer.invalid");
   });
 
+  it("ignores non-deliverable mailboxes that can never be a report address", () => {
+    const findings = scanDecodedContent(
+      Buffer.from(
+        "Co-Authored-By: Someone <noreply@anthropic.com>\n" +
+          "Author: Someone <12484127+someone@users.noreply.github.com>\n",
+      ),
+      { includeFictional: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
   it("covers reachable history, commit messages, and the current working overlay", async () => {
     const root = createRepository();
     writeFileSync(

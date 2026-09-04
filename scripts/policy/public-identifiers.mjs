@@ -13,6 +13,11 @@ const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const HISTORY_BLOB_BATCH_SIZE = 16;
 const FICTIONAL_DOMAINS = new Set(["example.com", "example.net", "example.org", "localhost"]);
 const FICTIONAL_SUFFIXES = [".example", ".invalid", ".test", ".localhost"];
+// A DMARC report address has to be deliverable, so a no-reply mailbox is never one. Git authorship
+// trailers carry these on every commit, and each would otherwise need its own per-commit baseline
+// entry - a treadmill that leaves main red until a follow-up commit lands.
+const NON_DELIVERABLE_LOCAL_PARTS = new Set(["noreply", "no-reply", "donotreply", "do-not-reply"]);
+const NON_DELIVERABLE_DOMAIN_SUFFIXES = [".noreply.github.com"];
 const FILE_EXTENSIONS = new Set([
   "avif",
   "bmp",
@@ -86,6 +91,14 @@ function isFictionalDomain(value) {
   const domain = normalizeDomain(value);
   if (FICTIONAL_DOMAINS.has(domain)) return true;
   return FICTIONAL_SUFFIXES.some((suffix) => domain.endsWith(suffix));
+}
+
+function isNonDeliverableAddress(value) {
+  const separator = value.lastIndexOf("@");
+  const localPart = value.slice(0, separator).toLowerCase();
+  const domain = normalizeDomain(value.slice(separator + 1));
+  if (NON_DELIVERABLE_LOCAL_PARTS.has(localPart)) return true;
+  return NON_DELIVERABLE_DOMAIN_SUFFIXES.some((suffix) => domain.endsWith(suffix));
 }
 
 function isFileExtension(value) {
@@ -219,7 +232,9 @@ function scanTextValues(texts, { includeFictional = false } = {}) {
       const value = match[0].toLowerCase();
       const domain = value.slice(value.lastIndexOf("@") + 1);
       if (!includeFictional && isFictionalDomain(domain)) continue;
+      // The span is recorded before the skip so the surrounding domain is not reported separately.
       emailSpans.push([match.index, (match.index ?? 0) + value.length]);
+      if (isNonDeliverableAddress(value)) continue;
       addFinding(findings, "report-address", value);
     }
 
