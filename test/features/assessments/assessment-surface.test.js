@@ -293,6 +293,7 @@ describe("assessment product surface", () => {
     );
 
     expect(markup).toContain("Domain posture");
+    expect(markup).toContain('aria-label="Assessment score"');
     expect(markup).toContain('data-v2-stat-strip="assessments"');
     expect(markup).toContain('data-presentation="rounded-score"');
     expect(markup).toContain(">78</span>");

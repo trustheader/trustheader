@@ -100,7 +100,7 @@ export function AssessmentScorePanel({ detail, history }) {
   return (
     <section
       className="grid divide-y divide-border border-b border-border bg-surface sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-6"
-      aria-label="Assessment statistics"
+      aria-label="Assessment score"
       data-v2-stat-strip="assessments"
     >
       <AssessmentStat label="Score" note={comparisonNote}>

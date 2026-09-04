@@ -22,6 +22,11 @@ const SYNTHETIC_TRIAGE_PAIR_OBSERVATION_MS =
   SYNTHETIC_TRIAGE_QUEUE_SETTLEMENT_ALLOWANCE_MS;
 const SYNTHETIC_TRIAGE_BASELINE_SETTLEMENT_MS = 120_000;
 const SYNTHETIC_TRIAGE_WORKFLOW_OVERHEAD_MS = 90_000;
+const FAILURE_REPORT_ADMISSION_SETTLEMENT_MS = 62_000;
+const FAILURE_REPORT_PROCESSING_TIMEOUT_MS = 120_000;
+const FAILURE_REPORT_UI_TIMEOUT_MS = 30_000;
+const STALE_DISPOSABLE_FAILURE_REPORT_AGE_MS = 10 * 60_000;
+const DISPOSABLE_FAILURE_REPORT_ID_PREFIX = "wave22-disposable-";
 
 /** @param {import('@playwright/test').Page} page */
 async function monitoredDomains(page) {
@@ -361,11 +366,16 @@ test("domain-keyed synthetic triage is isolated, observed, and resolved without 
 });
 
 test("a person opens, cancels and deletes only disposable failure reports", async ({ page }) => {
-  test.setTimeout(240_000);
+  // Keep the outer deadline larger than the named phase budgets so a cleanup failure cannot mask
+  // whether admission settlement, processing, rendering, or interaction failed first.
+  test.setTimeout(420_000);
+  page.setDefaultTimeout(FAILURE_REPORT_UI_TIMEOUT_MS);
   // The preceding domain-triage workflow deliberately polls the authenticated API. Give this
   // destructive workflow a clean admission window before its first request so its multi-request
   // report screen cannot be partially mounted by the shared identity's production limiter.
-  await page.waitForTimeout(62_000);
+  await test.step("wait for a clean authenticated-api admission window", async () => {
+    await page.waitForTimeout(FAILURE_REPORT_ADMISSION_SETTLEMENT_MS);
+  });
   const [policyDomain] = await monitoredDomains(page);
   if (!policyDomain) throw new Error("No monitored domain is available for failure-report proof.");
   const template = await readFile(
@@ -374,9 +384,90 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   );
   const route = `/reports?policyDomain=${encodeURIComponent(policyDomain)}`;
   const failureRows = () => page.locator('section[aria-labelledby="failure-reports-heading"] li');
+  class TransientFailureReportQueryError extends Error {}
+
+  /** @returns {Promise<Array<{id: number, receivedAt: string, sourceIp: string | null, originalEnvelopeId: string | null}>>} */
+  const listFailureReportsThroughApi = async () => {
+    const parameters = new URLSearchParams({ policyDomain, limit: "100" });
+    let response;
+    try {
+      response = await page.request.get(`/api/v1/report-surface?${parameters.toString()}`, {
+        headers: { accept: "application/json" },
+      });
+    } catch (error) {
+      throw new TransientFailureReportQueryError("Failure-report settlement request failed.", {
+        cause: error,
+      });
+    }
+    if (!response.ok()) {
+      throw new TransientFailureReportQueryError(
+        `Failure-report settlement query returned HTTP ${String(response.status())}.`,
+      );
+    }
+    let body;
+    try {
+      body = await response.json();
+    } catch (error) {
+      throw new TransientFailureReportQueryError(
+        "Failure-report settlement query returned invalid JSON.",
+        { cause: error },
+      );
+    }
+    const reports = body?.data?.failureReports;
+    if (
+      body?.status !== "ok" ||
+      !Array.isArray(reports) ||
+      reports.some(
+        (report) =>
+          !Number.isSafeInteger(report?.id) ||
+          report.id < 1 ||
+          typeof report.receivedAt !== "string" ||
+          (report.sourceIp !== null && typeof report.sourceIp !== "string") ||
+          (report.originalEnvelopeId !== null && typeof report.originalEnvelopeId !== "string"),
+      )
+    ) {
+      throw new Error("The failure-report settlement response was invalid.");
+    }
+    return reports;
+  };
+
+  /** @param {Array<{id: number}>} reports */
+  const deleteFailureReportsThroughApi = async (reports) => {
+    for (const report of reports) {
+      const response = await page.request.delete(
+        `/api/v1/failure-reports/${encodeURIComponent(String(report.id))}`,
+        { headers: { accept: "application/json" } },
+      );
+      const body = await response.json().catch(() => null);
+      if (
+        !response.ok() ||
+        body?.status !== "ok" ||
+        body?.data?.purge?.status !== "purged" ||
+        body.data.purge.reportId !== report.id
+      ) {
+        throw new Error(
+          `Disposable failure-report cleanup returned HTTP ${String(response.status())}.`,
+        );
+      }
+    }
+  };
+
+  await test.step("remove stale disposable rows left by interrupted browser runs", async () => {
+    const staleBefore = Date.now() - STALE_DISPOSABLE_FAILURE_REPORT_AGE_MS;
+    const staleReports = (await listFailureReportsThroughApi()).filter(
+      (report) =>
+        report.sourceIp?.startsWith("192.0.2.") === true &&
+        report.originalEnvelopeId?.startsWith(DISPOSABLE_FAILURE_REPORT_ID_PREFIX) === true &&
+        Date.parse(report.receivedAt) <= staleBefore,
+    );
+    await deleteFailureReportsThroughApi(staleReports);
+  });
+
   await page.goto(route);
   const screen = page.locator('[data-screen="reports"]');
-  await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
+  await expect(screen.locator('[aria-label="Report views"]')).toBeVisible({
+    timeout: FAILURE_REPORT_UI_TIMEOUT_MS,
+  });
   await screen.getByRole("tab", { name: "Needs triage", exact: true }).click();
   const baselineRowLabels = await failureRows()
     .locator("article")
@@ -401,19 +492,22 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   if (sourceSuffix >= 254) throw new Error("No disposable source-address pair is available.");
   /** @type {[string, string]} */
   const sources = [`192.0.2.${String(sourceSuffix)}`, `192.0.2.${String(sourceSuffix + 1)}`];
-  const payloads = sources.map((source, index) => ({
-    name: `wave22-disposable-failure-${String(index + 1)}.eml`,
-    mimeType: "message/rfc822",
-    buffer: Buffer.from(
-      template
-        .replace("Reported-Domain: example.invalid", `Reported-Domain: ${policyDomain}`)
-        .replace("Source-IP: 192.0.2.55", `Source-IP: ${source}`)
-        .replace(
-          "synthetic-feedback-001",
-          `wave22-disposable-${String(Date.now())}-${String(index)}`,
-        ),
-    ),
-  }));
+  const disposableRunId = `${DISPOSABLE_FAILURE_REPORT_ID_PREFIX}${String(Date.now())}`;
+  const originalEnvelopeIds = sources.map((_, index) => `${disposableRunId}-${String(index)}`);
+  const payloads = sources.map((source, index) => {
+    const originalEnvelopeId = originalEnvelopeIds[index];
+    if (originalEnvelopeId === undefined) throw new Error("Disposable report identity is missing.");
+    return {
+      name: `wave22-disposable-failure-${String(index + 1)}.eml`,
+      mimeType: "message/rfc822",
+      buffer: Buffer.from(
+        template
+          .replace("Reported-Domain: example.invalid", `Reported-Domain: ${policyDomain}`)
+          .replace("Source-IP: 192.0.2.55", `Source-IP: ${source}`)
+          .replace("synthetic-feedback-001", originalEnvelopeId),
+      ),
+    };
+  });
   /** @param {string} source */
   const rowFor = (source) =>
     failureRows().filter({
@@ -424,27 +518,14 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
       await expect(page.locator(`article[aria-labelledby="${label}"]`)).toHaveCount(1);
     }
   };
-  await screen.getByRole("tab", { name: "Ingested reports", exact: true }).click();
-  await screen.getByLabel("Select report files").setInputFiles(payloads);
-  await expect(
-    screen.locator('[role="status"]').filter({ hasText: "Queued for parsing." }),
-  ).toHaveCount(2, { timeout: 30_000 });
-
   const openFailureTab = async () => {
     await page.goto(route);
     const mounted = page.locator('[data-screen="reports"]');
-    await expect(mounted.locator('[aria-label="Report views"]')).toBeVisible({ timeout: 30_000 });
+    await expect(mounted.locator('[aria-label="Report views"]')).toBeVisible({
+      timeout: FAILURE_REPORT_UI_TIMEOUT_MS,
+    });
     await mounted.getByRole("tab", { name: "Needs triage", exact: true }).click();
   };
-  await expect
-    .poll(
-      async () => {
-        await openFailureTab();
-        return Promise.all(sources.map((source) => rowFor(source).count()));
-      },
-      { timeout: 120_000, intervals: [5_000] },
-    )
-    .toEqual([1, 1]);
   /** @param {string} source */
   const deleteThroughUi = async (source) => {
     const row = rowFor(source);
@@ -460,63 +541,121 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     await expect(rowFor(source)).toHaveCount(0);
   };
 
+  let primaryError;
   try {
-    const first = rowFor(sources[0]);
-    await first.getByRole("button", { name: "Open failure report", exact: true }).click();
-    const detail = page.locator("#failure-report-detail");
-    await expect(detail).toBeFocused();
-    await expect(detail).not.toContainText("discarded human-readable body marker");
-    await expect(detail).not.toContainText("discarded outer subject marker");
-    await expect(detail).not.toContainText("discarded-local-part");
-    await detail.getByRole("button", { name: "Delete failure report", exact: true }).click();
-    const dialog = detail.getByRole("alertdialog");
-    await dialog.getByRole("button", { name: "Keep report", exact: true }).click();
-    await expect(detail).toBeFocused();
-    await expect(first).toHaveCount(1);
-
-    let boundedPurgeRequests = 0;
-    await page.route("**/api/v1/failure-reports?*", async (routeHandler) => {
-      if (routeHandler.request().method() !== "DELETE") return routeHandler.continue();
-      boundedPurgeRequests += 1;
-      await routeHandler.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          status: "ok",
-          data: { purge: { purgedReportIds: [], hasMore: false } },
-        }),
-      });
+    await test.step("submit two disposable failure reports", async () => {
+      await screen.getByRole("tab", { name: "Ingested reports", exact: true }).click();
+      await screen.getByLabel("Select report files").setInputFiles(payloads);
+      await expect(
+        screen.locator('[role="status"]').filter({ hasText: "Queued for parsing." }),
+      ).toHaveCount(2, { timeout: FAILURE_REPORT_UI_TIMEOUT_MS });
     });
-    await detail.getByRole("button", { name: "Close detail", exact: true }).click();
-    await screen
-      .getByRole("button", { name: "Purge failure reports for this domain", exact: true })
-      .click();
-    const purgeDialog = screen.getByRole("alertdialog");
-    await expect(purgeDialog).toBeFocused();
-    await expect(purgeDialog).toContainText("up to 16 failure reports");
-    await purgeDialog
-      .getByRole("button", { name: "Purge up to 16 failure reports", exact: true })
-      .click();
-    await expect(screen.getByRole("status")).toContainText(
-      "0 failure reports were permanently deleted",
-    );
-    expect(boundedPurgeRequests).toBe(1);
-    await expect(rowFor(sources[0])).toHaveCount(1);
-    await expect(rowFor(sources[1])).toHaveCount(1);
-    await expectBaselineRowsPreserved();
-    await page.unroute("**/api/v1/failure-reports?*");
 
-    await deleteThroughUi(sources[0]);
-    await expect(rowFor(sources[1])).toHaveCount(1);
-    await deleteThroughUi(sources[1]);
-    await expectBaselineRowsPreserved();
-  } finally {
-    await page.unrouteAll({ behavior: "wait" });
-    await openFailureTab();
-    for (const source of sources) {
-      if ((await rowFor(source).count()) === 1) await deleteThroughUi(source);
-    }
+    await test.step("wait for both imported failure reports in the authenticated API", async () => {
+      await expect
+        .poll(
+          async () => {
+            try {
+              const visibleEnvelopeIds = new Set(
+                (await listFailureReportsThroughApi()).map((report) => report.originalEnvelopeId),
+              );
+              return originalEnvelopeIds.map((id) => visibleEnvelopeIds.has(id));
+            } catch (error) {
+              if (!(error instanceof TransientFailureReportQueryError)) throw error;
+              return [false, false];
+            }
+          },
+          { timeout: FAILURE_REPORT_PROCESSING_TIMEOUT_MS, intervals: [5_000] },
+        )
+        .toEqual([true, true]);
+    });
+    await test.step("render both imported failure reports in the Needs triage tab", async () => {
+      await openFailureTab();
+      await Promise.all(
+        sources.map((source) =>
+          expect(rowFor(source)).toHaveCount(1, { timeout: FAILURE_REPORT_UI_TIMEOUT_MS }),
+        ),
+      );
+    });
+
+    await test.step("open one failure report and cancel its destructive confirmation", async () => {
+      const first = rowFor(sources[0]);
+      await first.getByRole("button", { name: "Open failure report", exact: true }).click();
+      const detail = page.locator("#failure-report-detail");
+      await expect(detail).toBeFocused();
+      await expect(detail).not.toContainText("discarded human-readable body marker");
+      await expect(detail).not.toContainText("discarded outer subject marker");
+      await expect(detail).not.toContainText("discarded-local-part");
+      await detail.getByRole("button", { name: "Delete failure report", exact: true }).click();
+      const dialog = detail.getByRole("alertdialog");
+      await dialog.getByRole("button", { name: "Keep report", exact: true }).click();
+      await expect(detail).toBeFocused();
+      await expect(first).toHaveCount(1);
+    });
+
+    await test.step("exercise the bounded domain purge without deleting reports", async () => {
+      let boundedPurgeRequests = 0;
+      await page.route("**/api/v1/failure-reports?*", async (routeHandler) => {
+        if (routeHandler.request().method() !== "DELETE") return routeHandler.continue();
+        boundedPurgeRequests += 1;
+        await routeHandler.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            status: "ok",
+            data: { purge: { purgedReportIds: [], hasMore: false } },
+          }),
+        });
+      });
+      const detail = page.locator("#failure-report-detail");
+      await detail.getByRole("button", { name: "Close detail", exact: true }).click();
+      await screen
+        .getByRole("button", { name: "Purge failure reports for this domain", exact: true })
+        .click();
+      const purgeDialog = screen.getByRole("alertdialog");
+      await expect(purgeDialog).toBeFocused();
+      await expect(purgeDialog).toContainText("up to 16 failure reports");
+      await purgeDialog
+        .getByRole("button", { name: "Purge up to 16 failure reports", exact: true })
+        .click();
+      await expect(screen.getByRole("status")).toContainText(
+        "0 failure reports were permanently deleted",
+      );
+      expect(boundedPurgeRequests).toBe(1);
+      await expect(rowFor(sources[0])).toHaveCount(1);
+      await expect(rowFor(sources[1])).toHaveCount(1);
+      await expectBaselineRowsPreserved();
+      await page.unroute("**/api/v1/failure-reports?*");
+    });
+
+    await test.step("delete only the two exact disposable failure reports", async () => {
+      await deleteThroughUi(sources[0]);
+      await expect(rowFor(sources[1])).toHaveCount(1);
+      await deleteThroughUi(sources[1]);
+      await expectBaselineRowsPreserved();
+    });
+  } catch (error) {
+    primaryError = error;
   }
+  let cleanupError;
+  try {
+    if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
+    const disposableIds = new Set(originalEnvelopeIds);
+    const remaining = (await listFailureReportsThroughApi()).filter((report) =>
+      report.originalEnvelopeId === null ? false : disposableIds.has(report.originalEnvelopeId),
+    );
+    await deleteFailureReportsThroughApi(remaining);
+  } catch (error) {
+    cleanupError = error;
+  }
+  if (primaryError !== undefined && cleanupError !== undefined) {
+    throw new AggregateError(
+      [primaryError, cleanupError],
+      "The failure-report workflow and its disposable-row cleanup both failed.",
+    );
+  }
+  if (primaryError !== undefined) throw primaryError;
+  if (cleanupError !== undefined) throw cleanupError;
 });
 
 test("the header no longer offers a search control that does nothing", async ({ page }) => {
