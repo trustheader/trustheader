@@ -110,8 +110,8 @@ describe("public identifier policy", () => {
   it("ignores non-deliverable mailboxes that can never be a report address", () => {
     const findings = scanDecodedContent(
       Buffer.from(
-        "Co-Authored-By: Someone <noreply@anthropic.com>\n" +
-          "Author: Someone <12484127+someone@users.noreply.github.com>\n",
+        "Co-Authored-By: Someone <noreply@sweep-synthetic-vendor.invalid>\n" +
+          "Author: Someone <12484127+someone@users.noreply.sweep-synthetic-forge.invalid>\n",
       ),
       { includeFictional: true },
     );

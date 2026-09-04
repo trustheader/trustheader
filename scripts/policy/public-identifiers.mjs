@@ -16,8 +16,12 @@ const FICTIONAL_SUFFIXES = [".example", ".invalid", ".test", ".localhost"];
 // A DMARC report address has to be deliverable, so a no-reply mailbox is never one. Git authorship
 // trailers carry these on every commit, and each would otherwise need its own per-commit baseline
 // entry - a treadmill that leaves main red until a follow-up commit lands.
-const NON_DELIVERABLE_LOCAL_PARTS = new Set(["noreply", "no-reply", "donotreply", "do-not-reply"]);
-const NON_DELIVERABLE_DOMAIN_SUFFIXES = [".noreply.github.com"];
+const NON_DELIVERABLE_MAILBOX_LABELS = new Set([
+  "noreply",
+  "no-reply",
+  "donotreply",
+  "do-not-reply",
+]);
 const FILE_EXTENSIONS = new Set([
   "avif",
   "bmp",
@@ -96,9 +100,10 @@ function isFictionalDomain(value) {
 function isNonDeliverableAddress(value) {
   const separator = value.lastIndexOf("@");
   const localPart = value.slice(0, separator).toLowerCase();
-  const domain = normalizeDomain(value.slice(separator + 1));
-  if (NON_DELIVERABLE_LOCAL_PARTS.has(localPart)) return true;
-  return NON_DELIVERABLE_DOMAIN_SUFFIXES.some((suffix) => domain.endsWith(suffix));
+  if (NON_DELIVERABLE_MAILBOX_LABELS.has(localPart)) return true;
+  // A forge that hands out per-user sender addresses marks them with the same word as a DNS label.
+  const labels = normalizeDomain(value.slice(separator + 1)).split(".");
+  return labels.some((label) => NON_DELIVERABLE_MAILBOX_LABELS.has(label));
 }
 
 function isFileExtension(value) {
