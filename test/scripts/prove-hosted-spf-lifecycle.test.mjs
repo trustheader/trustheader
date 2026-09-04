@@ -6,6 +6,7 @@ import {
   runFixtureParentTeardownProof,
   runFixtureSetupProof,
   runFixtureTeardownProof,
+  runAbsenceWithRetries,
   runPublicationProof,
   runUpdateAndStageExitProof,
 } from "../../scripts/dev/prove-hosted-spf-lifecycle.mjs";
@@ -292,6 +293,42 @@ describe("hosted SPF live lifecycle proof harness", () => {
     });
     expect(resolverFetch).toHaveBeenCalledTimes(4);
   });
+  it("threads the injected runtime through the absence phase instead of reaching for a global fetch", async () => {
+    const config = readHostedSpfProofConfiguration(
+      environment({ HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN }),
+    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(apiResponse(200, view({ activeRevisionId: UPDATE_OPERATION })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 0, Answer: [] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 3 })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 0, Answer: [] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 3 })));
+
+    await expect(runAbsenceWithRetries(config, { fetch })).resolves.toEqual({
+      hostedTarget: { targetName: TARGET, resolverCount: 2 },
+      fixtureParent: { targetName: POLICY_DOMAIN, resolverCount: 2 },
+    });
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it("retries a transient absence failure using the same injected runtime", async () => {
+    const config = readHostedSpfProofConfiguration(
+      environment({ HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN }),
+    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(apiResponse(200, view({ activeRevisionId: UPDATE_OPERATION })))
+      .mockResolvedValueOnce(dnsTxtResponse("v=spf1 ip4:8.8.8.0/24 -all"))
+      .mockImplementation(async () => new Response(JSON.stringify({ Status: 3 })));
+
+    await expect(runAbsenceWithRetries(config, { fetch })).resolves.toEqual({
+      hostedTarget: { targetName: TARGET, resolverCount: 2 },
+      fixtureParent: { targetName: POLICY_DOMAIN, resolverCount: 2 },
+    });
+    // The retry path sleeps five seconds between attempts, so this case spends that in real time.
+    expect(fetch.mock.calls.every((call) => call[0] instanceof URL)).toBe(true);
+  }, 15_000);
 });
 
 function environment(overrides = {}) {

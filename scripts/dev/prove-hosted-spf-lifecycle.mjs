@@ -687,13 +687,16 @@ async function main() {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-async function runAbsenceWithRetries(config) {
-  const view = activeView(await loadView(config), config.updateOperationId);
+// Every other phase threads the caller's runtime so a test can inject a fetcher and so the live
+// run shares one. This one did not, and `requestApi` reads `runtime.fetch` unguarded, so the
+// absence phase died on an undefined runtime before it ever issued a DNS query.
+export async function runAbsenceWithRetries(config, runtime = {}) {
+  const view = activeView(await loadView(config, runtime), config.updateOperationId);
   const targetName = derivedTarget(config, view.targetName);
   let lastError;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await assertFixtureAbsence(config, targetName);
+      return await assertFixtureAbsence(config, targetName, runtime);
     } catch (error) {
       lastError = error;
       if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 5_000));
