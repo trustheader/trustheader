@@ -9,12 +9,21 @@ import { pathToFileURL } from "node:url";
 
 const SCHEMA_VERSION = 1;
 const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-// `--package-lock-only` is deliberately absent. The registry's bulk advisory endpoint answers that
-// request shape with a timeout or a 503 for this project, every time, while the same audit over the
-// installed tree returns a report in about a minute. CI installs with `npm ci`, so the audited tree
-// is still resolved from the exact lockfile; what the flag would have added is packages that cannot
-// be installed on the audited platform.
-const AUDIT_COMMAND = ["npm", "audit", "--json", "--audit-level=low", "--ignore-scripts"];
+// The advisory endpoint flaps: it answers a well-formed JSON error envelope carrying either a 503
+// or a network timeout, and it does so regardless of which audit flags are sent. Bound each attempt
+// with an explicit fetch timeout rather than npm's five-minute default, and retry a few times, so a
+// flapping upstream costs a minute instead of the whole gate.
+const AUDIT_COMMAND = [
+  "npm",
+  "audit",
+  "--json",
+  "--package-lock-only",
+  "--audit-level=low",
+  "--ignore-scripts",
+  "--fetch-timeout=60000",
+];
+const AUDIT_ATTEMPTS = 4;
+const AUDIT_BACKOFF_MS = [5000, 15000, 30000];
 const COMPATIBLE_LICENCES = new Set([
   "0BSD",
   "Apache-2.0",
@@ -283,7 +292,22 @@ export function verifyEvidence({ evidence, lockfileText, now, maxAgeMs = DEFAULT
   return evidence;
 }
 
-function auditExactLockfile(cwd) {
+/**
+ * Distinguishes the registry declining to answer from a real vulnerability report. Both arrive as
+ * well-formed JSON, so only the absent report plus the error envelope separates them, and retrying
+ * a real report would hide a finding.
+ */
+export function isRegistryUnavailable(report) {
+  if (!report || typeof report !== "object") return false;
+  if ("vulnerabilities" in report) return false;
+  const message = typeof report.message === "string" ? report.message : "";
+  // Only a timeout or a server-side status is worth waiting on. A permanent answer - an auth
+  // failure, a bad request - would fail identically four times later, so it fails now with the
+  // registry's own words rather than hiding behind a retry loop.
+  return /\bnetwork timeout\b|\b5\d{2}\s/u.test(message);
+}
+
+function runAudit(cwd) {
   const result = spawnSync(AUDIT_COMMAND[0], AUDIT_COMMAND.slice(1), {
     cwd,
     encoding: "utf8",
@@ -297,6 +321,20 @@ function auditExactLockfile(cwd) {
     throw new Error("npm audit did not emit valid JSON; no evidence was written");
   }
   return { report, exitCode: result.status ?? 1 };
+}
+
+function sleepSync(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+function auditExactLockfile(cwd) {
+  let attempt = 0;
+  for (;;) {
+    const outcome = runAudit(cwd);
+    if (!isRegistryUnavailable(outcome.report) || attempt >= AUDIT_ATTEMPTS - 1) return outcome;
+    sleepSync(AUDIT_BACKOFF_MS[Math.min(attempt, AUDIT_BACKOFF_MS.length - 1)]);
+    attempt += 1;
+  }
 }
 
 function argument(args, name) {

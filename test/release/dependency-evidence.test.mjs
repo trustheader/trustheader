@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildEvidence,
   inventoryFromLockfile,
+  isRegistryUnavailable,
   sanitiseAuditReport,
   verifyEvidence,
 } from "../../scripts/release/dependency-evidence.mjs";
@@ -95,6 +96,26 @@ describe("exact-lockfile release dependency evidence", () => {
         error: { summary: "", detail: "" },
       }),
     ).toThrow(/network timeout at: https:\/\/registry\.example\.invalid\/bulk/u);
+  });
+
+  it("treats a registry error envelope as retryable and a real report as final", () => {
+    // The advisory endpoint flaps between a 503 and a timeout, and both answers are well-formed
+    // JSON carrying no vulnerabilities. Retrying those is the difference between a red gate and a
+    // green one; retrying a real report would hide a finding, so the two must not be conflated.
+    expect(
+      isRegistryUnavailable({ message: "503 Service Unavailable - POST https://registry.invalid" }),
+    ).toBe(true);
+    expect(isRegistryUnavailable({ message: "network timeout at: https://registry.invalid" })).toBe(
+      true,
+    );
+    expect(isRegistryUnavailable(cleanAudit)).toBe(false);
+    expect(isRegistryUnavailable({ auditReportVersion: 2, vulnerabilities: { runtime: {} } })).toBe(
+      false,
+    );
+    expect(isRegistryUnavailable({ auditReportVersion: 2, vulnerabilities: null })).toBe(false);
+    expect(
+      isRegistryUnavailable({ message: "401 Unauthorized - POST https://registry.invalid" }),
+    ).toBe(false);
   });
 
   it("fails closed on unknown and unreviewed licence expressions", () => {
