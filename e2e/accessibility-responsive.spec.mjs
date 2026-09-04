@@ -651,6 +651,7 @@ function loadingStatus(page, label) {
 async function expectNoHorizontalPageOverflow(page, screen) {
   const measurement = await page.evaluate(() => {
     const viewportWidth = globalThis.innerWidth;
+    /** @param {Element} element */
     const describeAncestors = (element) => {
       const ancestors = [];
       let current = element.parentElement;
@@ -667,6 +668,7 @@ async function expectNoHorizontalPageOverflow(page, screen) {
       }
       return ancestors;
     };
+    /** @param {Element} element */
     const describe = (element) => {
       const rect = element.getBoundingClientRect();
       return {
