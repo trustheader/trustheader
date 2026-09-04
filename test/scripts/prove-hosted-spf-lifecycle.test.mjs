@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  assertDualResolverAbsence,
+  assertFixtureAbsence,
   readHostedSpfProofConfiguration,
+  runFixtureParentTeardownProof,
+  runFixtureSetupProof,
   runFixtureTeardownProof,
   runPublicationProof,
   runUpdateAndStageExitProof,
@@ -84,6 +86,60 @@ describe("hosted SPF live lifecycle proof harness", () => {
     ).toThrow(/distinct hosts/u);
   });
 
+  it("creates and verifies the exact initial fixture parent before publication", async () => {
+    const config = readHostedSpfProofConfiguration(
+      environment({
+        HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN,
+        HOSTED_SPF_PROOF_ACCESS_JWT: undefined,
+        HOSTED_SPF_PROOF_ACCESS_CLIENT_ID: "fixture-client.access",
+        HOSTED_SPF_PROOF_ACCESS_CLIENT_SECRET: "fixture-secret",
+      }),
+    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(apiResponse(200, { result: { status: "verified" } }))
+      .mockResolvedValueOnce(dnsTxtResponse("v=spf1 -all"))
+      .mockResolvedValueOnce(dnsTxtResponse("v=spf1 -all"));
+
+    await expect(runFixtureSetupProof(config, { fetch })).resolves.toEqual({
+      policyDomain: POLICY_DOMAIN,
+      parentSpfBefore: "v=spf1 -all",
+      parentReadBack: { targetName: POLICY_DOMAIN, resolverCount: 2 },
+    });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      name: POLICY_DOMAIN,
+      type: "TXT",
+      value: "v=spf1 -all",
+    });
+    expect(fetch.mock.calls[0][1].headers).toMatchObject({
+      "cf-access-client-id": "fixture-client.access",
+      "cf-access-client-secret": "fixture-secret",
+    });
+    expect(fetch.mock.calls[0][1].headers["cf-access-jwt-assertion"]).toBeUndefined();
+  });
+
+  it("rejects partial or competing Access proof credentials", () => {
+    const fixture = { HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN };
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          ...fixture,
+          HOSTED_SPF_PROOF_ACCESS_JWT: undefined,
+          HOSTED_SPF_PROOF_ACCESS_CLIENT_ID: "fixture-client.access",
+        }),
+      ),
+    ).toThrow(/Access authentication/u);
+    expect(() =>
+      readHostedSpfProofConfiguration(
+        environment({
+          ...fixture,
+          HOSTED_SPF_PROOF_ACCESS_CLIENT_ID: "fixture-client.access",
+          HOSTED_SPF_PROOF_ACCESS_CLIENT_SECRET: "fixture-secret",
+        }),
+      ),
+    ).toThrow(/exactly one/u);
+  });
+
   it("publishes, adopts the durable target, and proves replay outcomes retain its active state", async () => {
     const config = readHostedSpfProofConfiguration(
       environment({
@@ -94,6 +150,8 @@ describe("hosted SPF live lifecycle proof harness", () => {
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(apiResponse(200, active))
+      .mockResolvedValueOnce(dnsTxtResponse("v=spf1 ip4:8.8.8.0/24 -all"))
+      .mockResolvedValueOnce(dnsTxtResponse("v=spf1 ip4:8.8.8.0/24 -all"))
       .mockResolvedValueOnce(apiResponse(200, { result: { status: "verified" } }))
       .mockResolvedValueOnce(dnsTxtResponse(ADOPTED_PARENT))
       .mockResolvedValueOnce(dnsTxtResponse(ADOPTED_PARENT))
@@ -107,6 +165,7 @@ describe("hosted SPF live lifecycle proof harness", () => {
       adoptedParent: ADOPTED_PARENT,
       activeRevisionId: INITIAL_OPERATION,
       initialTxtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+      targetReadBack: { targetName: TARGET, resolverCount: 2 },
       activation: {
         status: "active",
         activeRevisionId: INITIAL_OPERATION,
@@ -134,15 +193,15 @@ describe("hosted SPF live lifecycle proof harness", () => {
       },
       parentReadBack: { targetName: POLICY_DOMAIN, resolverCount: 2 },
     });
-    expect(fetch).toHaveBeenCalledTimes(8);
+    expect(fetch).toHaveBeenCalledTimes(10);
     expect(fetch.mock.calls[0][1].headers).toMatchObject({
       "cf-access-jwt-assertion": "test-token",
     });
     expect(fetch.mock.calls[0][1].headers.authorization).toBeUndefined();
     const first = JSON.parse(fetch.mock.calls[0][1].body);
-    const parentWrite = JSON.parse(fetch.mock.calls[1][1].body);
-    const identical = JSON.parse(fetch.mock.calls[4][1].body);
-    const divergent = JSON.parse(fetch.mock.calls[6][1].body);
+    const parentWrite = JSON.parse(fetch.mock.calls[3][1].body);
+    const identical = JSON.parse(fetch.mock.calls[6][1].body);
+    const divergent = JSON.parse(fetch.mock.calls[8][1].body);
     expect(identical).toEqual(first);
     expect(divergent).toMatchObject({
       operationId: INITIAL_OPERATION,
@@ -174,6 +233,8 @@ describe("hosted SPF live lifecycle proof harness", () => {
       .mockResolvedValueOnce(dnsTxtResponse(ADOPTED_PARENT))
       .mockResolvedValueOnce(apiResponse(200, update))
       .mockResolvedValueOnce(apiResponse(200, update))
+      .mockResolvedValueOnce(dnsTxtResponse("v=spf1 ip4:1.1.1.0/24 -all"))
+      .mockResolvedValueOnce(dnsTxtResponse("v=spf1 ip4:1.1.1.0/24 -all"))
       .mockResolvedValueOnce(apiResponse(200, update))
       .mockResolvedValueOnce(apiResponse(200, update))
       .mockResolvedValueOnce(
@@ -192,8 +253,9 @@ describe("hosted SPF live lifecycle proof harness", () => {
       portableRecord: "v=spf1 ip4:1.1.1.0/24 -all",
       rollbackParent: "v=spf1 ip4:1.1.1.0/24 -all",
       parentReadBack: { targetName: POLICY_DOMAIN, resolverCount: 2 },
+      targetReadBack: { targetName: TARGET, resolverCount: 2 },
     });
-    expect(fetch).toHaveBeenCalledTimes(11);
+    expect(fetch).toHaveBeenCalledTimes(13);
 
     const teardownFetch = vi
       .fn()
@@ -204,17 +266,31 @@ describe("hosted SPF live lifecycle proof harness", () => {
       teardownStatus: "verified",
     });
 
+    const parentTeardownFetch = vi
+      .fn()
+      .mockResolvedValueOnce(apiResponse(200, { result: { status: "verified" } }));
+    await expect(
+      runFixtureParentTeardownProof(config, { fetch: parentTeardownFetch }),
+    ).resolves.toEqual({
+      policyDomain: POLICY_DOMAIN,
+      teardownStatus: "verified",
+    });
+    expect(JSON.parse(parentTeardownFetch.mock.calls[0][1].body)).toEqual({
+      name: POLICY_DOMAIN,
+      type: "TXT",
+    });
+
     const resolverFetch = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 0, Answer: [] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 3 })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 0, Answer: [] })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ Status: 3 })));
-    await expect(
-      assertDualResolverAbsence(
-        { targetName: TARGET, resolverUrls: config.resolverUrls },
-        { fetch: resolverFetch },
-      ),
-    ).resolves.toEqual({ targetName: TARGET, resolverCount: 2 });
-    expect(resolverFetch).toHaveBeenCalledTimes(2);
+    await expect(assertFixtureAbsence(config, TARGET, { fetch: resolverFetch })).resolves.toEqual({
+      hostedTarget: { targetName: TARGET, resolverCount: 2 },
+      fixtureParent: { targetName: POLICY_DOMAIN, resolverCount: 2 },
+    });
+    expect(resolverFetch).toHaveBeenCalledTimes(4);
   });
 });
 

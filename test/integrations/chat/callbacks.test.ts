@@ -367,6 +367,50 @@ describe("chat callback authentication and authorization", () => {
     });
   });
 
+  it("strips the verified recipient mention before parsing a Teams channel command", async () => {
+    const harness = callbackHarness("viewer");
+    const activity = teamsActivity({
+      recipient: { id: "bot-test" },
+      entities: [
+        {
+          type: "mention",
+          text: "<at>Reporties</at>",
+          mentioned: { id: "bot-test", name: "Reporties" },
+        },
+      ],
+      text: "<at>Reporties</at> posture example.invalid",
+    });
+
+    const response = await handleTeamsCallback(teamsRequest(activity), harness.dependencies);
+
+    expect(response.status).toBe(200);
+    expect(harness.queryPosture).toHaveBeenCalledWith({
+      tenantId: "default",
+      policyDomain: "example.invalid",
+      actor: "operator@example.invalid",
+    });
+  });
+
+  it("does not strip a Teams mention that targets another participant", async () => {
+    const harness = callbackHarness("viewer");
+    const activity = teamsActivity({
+      recipient: { id: "bot-test" },
+      entities: [
+        {
+          type: "mention",
+          text: "<at>Another user</at>",
+          mentioned: { id: "another-user", name: "Another user" },
+        },
+      ],
+      text: "<at>Another user</at> posture example.invalid",
+    });
+
+    const response = await handleTeamsCallback(teamsRequest(activity), harness.dependencies);
+
+    expect(response.status).toBe(400);
+    expect(harness.queryPosture).not.toHaveBeenCalled();
+  });
+
   it("stops a byte-identical Teams replay with a fresh valid JWT before identity lookup", async () => {
     const harness = callbackHarness("viewer");
     harness.reserveCallbackReplay

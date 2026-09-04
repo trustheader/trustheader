@@ -56,6 +56,60 @@ describe("relay Worker", () => {
     );
   });
 
+  it("sends only the control-generated bounded aggregate proof attachment", async () => {
+    const env = unavailableEnvironment();
+    env.RELAY_CONTROL.admitAggregateProof.mockResolvedValue({
+      outcome: "accepted",
+      sendId: "send-proof",
+      grant: {
+        tenantId: "tenant-a",
+        sendId: "send-proof",
+        from: "relay@sender.example.invalid",
+        to: "operator@example.invalid",
+        subject: "Aggregate report proof",
+        text: "This is a generated aggregate-report proof.",
+        proofId: "proof-1",
+        expectedExternalReportId: "relay-proof-1",
+        attachment: {
+          filename: "aggregate-report-proof.xml",
+          type: "application/xml",
+          content: "<feedback />",
+        },
+      },
+    });
+    env.RELAY_CONTROL.complete.mockResolvedValue({ outcome: "completed" });
+    env.EMAIL.send.mockResolvedValue({ messageId: "provider-proof-1" });
+
+    const response = await handleRelayRequest(request("/v1/proof/aggregate", {}), env);
+
+    expect(response.status).toBe(202);
+    expect(env.RELAY_CONTROL.admitAggregateProof).toHaveBeenCalledWith({
+      presentedCredential: "relay.credential",
+      relayFromAddress: "relay@sender.example.invalid",
+    });
+    expect(env.EMAIL.send).toHaveBeenCalledWith({
+      from: "relay@sender.example.invalid",
+      to: "operator@example.invalid",
+      subject: "Aggregate report proof",
+      text: "This is a generated aggregate-report proof.",
+      attachments: [
+        {
+          disposition: "attachment",
+          filename: "aggregate-report-proof.xml",
+          type: "application/xml",
+          content: "<feedback />",
+        },
+      ],
+    });
+    expect(env.RELAY_CONTROL.admit).not.toHaveBeenCalled();
+    expect(env.RELAY_CONTROL.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: "delivered",
+        providerMessageId: "provider-proof-1",
+      }),
+    );
+  });
+
   it("rejects every other method and path", async () => {
     const env = unavailableEnvironment();
 

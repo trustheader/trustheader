@@ -152,17 +152,11 @@ async function handleChatCallback(
       return identity?.tenantId === tenantId ? identity : null;
     },
   };
-  let slackSigningSecret: string | undefined;
-  try {
-    slackSigningSecret = await readStoredSecret(env.SLACK_SIGNING_SECRET_STORE);
-  } catch {
-    return new Response(null, { status: 503 });
-  }
+  const path = new URL(request.url).pathname;
   const teamsAppId = env.TEAMS_APP_ID?.trim();
   const teamsSecretStore = env.TEAMS_BOT_CLIENT_SECRET_STORE;
   const dependencies: ChatCallbackDependencies = {
     ...(options.now === undefined ? {} : { now: options.now }),
-    ...(slackSigningSecret === undefined ? {} : { slackSigningSecret }),
     ...(teamsAppId === undefined ? {} : { teamsAppId }),
     ...(env.TEAMS_JWT_AUDIENCE === undefined ? {} : { teamsJwtAudience: env.TEAMS_JWT_AUDIENCE }),
     ...(teamsAppId === undefined || teamsAppId === "" || teamsSecretStore === undefined
@@ -179,9 +173,19 @@ async function handleChatCallback(
     threads: env.CHAT_THREAD_STATE as ChatThreadStateNamespace,
     product: env.CHAT_PRODUCT as ChatProductCapabilities,
   };
-  return new URL(request.url).pathname === "/integrations/slack"
-    ? handleSlackCallback(request, dependencies)
-    : handleTeamsCallback(request, dependencies);
+  if (path === "/integrations/slack") {
+    let slackSigningSecret: string | undefined;
+    try {
+      slackSigningSecret = await readStoredSecret(env.SLACK_SIGNING_SECRET_STORE);
+    } catch {
+      return new Response(null, { status: 503 });
+    }
+    return handleSlackCallback(request, {
+      ...dependencies,
+      ...(slackSigningSecret === undefined ? {} : { slackSigningSecret }),
+    });
+  }
+  return handleTeamsCallback(request, dependencies);
 }
 
 async function readStoredSecret(

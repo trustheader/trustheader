@@ -14,6 +14,7 @@ import ReportsPage, {
   epochSecondsLabel,
   loadReportEvidence,
   loadReportSummary,
+  matchesFailureReportPurgeConfirmation,
   projectAuthenticityViewFromEvidence,
   RawDownloadLink,
   ReportEvidenceDetail,
@@ -67,8 +68,57 @@ describe("TrustHeader reports screen", () => {
     expect(markup).not.toContain("Reporter not supplied");
     expect(markup).toContain("2 parse warnings");
     expect(markup).toContain("<details");
-    expect(markup).toContain('class="button button-secondary');
+    expect(markup).toContain('data-slot="button"');
+    expect(markup.match(/data-v2-status-word="report"/gu)).toHaveLength(2);
+    expect(markup).not.toContain("status-pill");
+    expect(markup).toContain("High · Archive unavailable");
     expect(markup).not.toMatch(/<summary[^>]*>[^<]*A field was absent/gu);
+  });
+
+  it("rolls report evidence into one status word without hiding its component states", () => {
+    const base = {
+      ...reportForStats("dmarc-aggregate", 12, 1),
+      archive: {
+        state: "available",
+        objectKey: "raw/fixture.xml",
+        downloadHref: null,
+        detail: "Archived",
+      },
+    };
+    const reports = [
+      base,
+      {
+        ...base,
+        id: 2,
+        authenticity: { ...base.authenticity, state: "medium", label: "Medium" },
+      },
+      {
+        ...base,
+        id: 3,
+        authenticity: { ...base.authenticity, state: "low", label: "Low" },
+      },
+      {
+        ...base,
+        id: 4,
+        authenticity: { ...base.authenticity, state: "unknown", label: "Not evaluated" },
+      },
+    ];
+
+    const markup = renderToStaticMarkup(
+      createElement(CompactReportBrowser, {
+        filters: { policyDomain: "example.invalid" },
+        reports,
+        onReprocess: () => {},
+      }),
+    );
+
+    expect(markup.match(/data-v2-status-word="report"/gu)).toHaveLength(4);
+    expect(markup.match(/■ OK/gu)).toHaveLength(1);
+    expect(markup.match(/◆ WARN/gu)).toHaveLength(1);
+    expect(markup.match(/● FAIL/gu)).toHaveLength(1);
+    expect(markup.match(/○ UNKNOWN/gu)).toHaveLength(1);
+    expect(markup).toContain("0 parse warnings · Medium · Archived");
+    expect(markup).toContain("0 parse warnings · Not evaluated · Archived");
   });
 
   it("states unavailable evidence without presenting it as empty", () => {
@@ -87,6 +137,15 @@ describe("TrustHeader reports screen", () => {
         createElement(EvidenceAvailabilityNotice, { availability: "available" }),
       ),
     ).toBe("");
+  });
+
+  it("requires an exact policy-domain confirmation before a bounded failure-report purge", () => {
+    expect(matchesFailureReportPurgeConfirmation("example.invalid", "example.invalid")).toBe(true);
+    expect(matchesFailureReportPurgeConfirmation("example.invalid", "EXAMPLE.INVALID")).toBe(false);
+    expect(matchesFailureReportPurgeConfirmation("example.invalid", " example.invalid ")).toBe(
+      false,
+    );
+    expect(matchesFailureReportPurgeConfirmation("all", "all")).toBe(false);
   });
 
   it("renders validated report epoch seconds as readable UTC dates", () => {
@@ -379,10 +438,13 @@ describe("TrustHeader reports screen", () => {
       }),
     );
 
-    expect(markup).toContain("<h1>Reports</h1>");
+    expect(markup).toContain(">Reports</h1>");
     expect(markup).toContain(
-      "Ingested reports, count-weighted alignment, and anything still waiting on triage, for example.com.",
+      "Ingested reports, count-weighted alignment, and anything still waiting on triage, for",
     );
+    expect(markup).toContain(">example.com</span>.");
+    expect(markup).toContain('data-v2-explorer="reports"');
+    expect(markup).toContain('data-v2-stat-strip="reports"');
     expect(markup).toContain("All report files shown");
     expect(markup).toContain("DMARC aggregate reports shown");
     expect(markup).toContain("Records processed");
@@ -446,9 +508,9 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain('data-stat="unresolved"');
     expect(markup).toContain('data-stat="failures"');
     expect(markup).toContain('data-stat="aggregates"');
-    expect(markup.match(/class="stat-card-value">2<\/p>/gu)).toHaveLength(2);
-    expect(markup).toContain('class="stat-card-value">15</p>');
-    expect(markup).toContain('class="stat-card-value">1</p>');
+    expect(markup.match(/class="text-2xl font-semibold tabular-nums">2<\/div>/gu)).toHaveLength(2);
+    expect(markup).toContain('class="text-2xl font-semibold tabular-nums">15</div>');
+    expect(markup).toContain('class="text-2xl font-semibold tabular-nums">1</div>');
     expect(markup).not.toContain("187");
     expect(markup).not.toContain("28,109");
   });
@@ -478,8 +540,12 @@ describe("TrustHeader reports screen", () => {
       }),
     );
 
-    expect(markup).toMatch(/data-stat="ingested"[^]*?class="stat-card-value">2<\/p>/u);
-    expect(markup).toMatch(/data-stat="failures"[^]*?class="stat-card-value">2<\/p>/u);
+    expect(markup).toMatch(
+      /data-stat="ingested"[^]*?class="text-2xl font-semibold tabular-nums">2<\/div>/u,
+    );
+    expect(markup).toMatch(
+      /data-stat="failures"[^]*?class="text-2xl font-semibold tabular-nums">2<\/div>/u,
+    );
   });
 
   it("builds raw download links from the tenant-scoped report ID route", () => {

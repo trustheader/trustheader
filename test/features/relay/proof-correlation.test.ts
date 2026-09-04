@@ -12,6 +12,7 @@ import {
   admitAggregateReportProof,
   RELAY_PROOF_ATTACHMENT_LIMIT_BYTES,
 } from "../../../src/features/relay/proof-correlation";
+import { parseAggregateReport } from "../../../src/ingest/parse";
 
 describe("relay aggregate-report proof correlation", () => {
   it("invokes the platform UUID fallback with its Crypto receiver", async () => {
@@ -59,6 +60,10 @@ describe("relay aggregate-report proof correlation", () => {
       `<report_id>${result.grant.expectedExternalReportId}</report_id>`,
     );
     expect(result.grant.attachment.content).toContain("<record>");
+    expect(parseAggregateReport(result.grant.attachment.content)).toMatchObject({
+      ok: true,
+      schemaGeneration: "rfc9990",
+    });
     expect(
       new TextEncoder().encode(result.grant.attachment.content).byteLength,
     ).toBeLessThanOrEqual(RELAY_PROOF_ATTACHMENT_LIMIT_BYTES);

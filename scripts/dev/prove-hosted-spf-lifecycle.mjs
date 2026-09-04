@@ -52,7 +52,7 @@ export function readHostedSpfProofConfiguration(environment) {
   }
   return Object.freeze({
     baseUrl,
-    accessJwt: required(environment, "HOSTED_SPF_PROOF_ACCESS_JWT"),
+    accessAuthentication: readAccessAuthentication(environment),
     policyDomain,
     reportingDomain,
     parentSpfBefore,
@@ -61,6 +61,24 @@ export function readHostedSpfProofConfiguration(environment) {
     initialOperationId,
     updateOperationId,
     resolverUrls: resolverUrls(environment),
+  });
+}
+
+/** @param {ReturnType<typeof readHostedSpfProofConfiguration>} config */
+export async function runFixtureSetupProof(config, runtime = {}) {
+  await writeFixtureParent(config, config.parentSpfBefore, runtime);
+  const parentReadBack = await assertDualResolverExactTxt(
+    {
+      targetName: config.policyDomain,
+      expectedValue: config.parentSpfBefore,
+      resolverUrls: config.resolverUrls,
+    },
+    runtime,
+  );
+  return Object.freeze({
+    policyDomain: config.policyDomain,
+    parentSpfBefore: config.parentSpfBefore,
+    parentReadBack,
   });
 }
 
@@ -78,6 +96,14 @@ export async function runPublicationProof(config, runtime = {}) {
   );
   const initialView = activeView(initial, config.initialOperationId);
   const targetName = derivedTarget(config, initialView.targetName);
+  const targetReadBack = await assertDualResolverExactTxt(
+    {
+      targetName,
+      expectedValue: initialView.txtValue,
+      resolverUrls: config.resolverUrls,
+    },
+    runtime,
+  );
   const adoptedParent = requiredString(
     initialView.parentSpfAfter,
     "Hosted SPF publication did not return a parent adoption proposal.",
@@ -144,6 +170,7 @@ export async function runPublicationProof(config, runtime = {}) {
     adoptedParent,
     activeRevisionId: config.initialOperationId,
     initialTxtValue: initialView.txtValue,
+    targetReadBack,
     activation: transcriptView(initialView),
     identicalReplay: transcriptView(replayView),
     projectionReadBack: transcriptView(replayProjection),
@@ -192,6 +219,14 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
   if (!sameActiveView(update, retained)) {
     throw new Error("Approved-source update did not retain its active verified projection.");
   }
+  const targetReadBack = await assertDualResolverExactTxt(
+    {
+      targetName,
+      expectedValue: update.txtValue,
+      resolverUrls: config.resolverUrls,
+    },
+    runtime,
+  );
   const replay = activeView(
     await publish(
       config,
@@ -252,6 +287,7 @@ export async function runUpdateAndStageExitProof(config, runtime = {}) {
     rollbackParent: portableRecord,
     cleanupAfter,
     parentReadBack,
+    targetReadBack,
     identicalReplay: transcriptView(replay),
     replayProjection: transcriptView(replayProjection),
     portableParentReadBack,
@@ -279,6 +315,25 @@ export async function runFixtureTeardownProof(config, runtime = {}) {
   return Object.freeze({ targetName, teardownStatus });
 }
 
+/** @param {ReturnType<typeof readHostedSpfProofConfiguration>} config */
+export async function runFixtureParentTeardownProof(config, runtime = {}) {
+  const result = await requestApi(
+    config,
+    "/api/v1/proof-dns/teardown",
+    "POST",
+    { name: config.policyDomain, type: "TXT" },
+    runtime,
+  );
+  const teardownStatus = result.body?.data?.result?.status;
+  if (
+    result.response.status !== 200 ||
+    !["verified", "already-verified"].includes(teardownStatus)
+  ) {
+    throw new Error("Hosted SPF fixture parent teardown did not verify.");
+  }
+  return Object.freeze({ policyDomain: config.policyDomain, teardownStatus });
+}
+
 export async function assertDualResolverAbsence(input, runtime = {}) {
   const fetcher = runtime.fetch ?? fetch;
   for (const resolverUrl of input.resolverUrls) {
@@ -294,6 +349,20 @@ export async function assertDualResolverAbsence(input, runtime = {}) {
     }
   }
   return Object.freeze({ targetName: input.targetName, resolverCount: input.resolverUrls.length });
+}
+
+export async function assertFixtureAbsence(config, targetName, runtime = {}) {
+  const hostedTargetName = derivedTarget(config, targetName);
+  return Object.freeze({
+    hostedTarget: await assertDualResolverAbsence(
+      { targetName: hostedTargetName, resolverUrls: config.resolverUrls },
+      runtime,
+    ),
+    fixtureParent: await assertDualResolverAbsence(
+      { targetName: config.policyDomain, resolverUrls: config.resolverUrls },
+      runtime,
+    ),
+  });
 }
 
 async function writeFixtureParent(config, value, runtime) {
@@ -369,7 +438,7 @@ async function requestApi(config, pathName, method, body, runtime) {
   const response = await fetcher(url, {
     method,
     headers: {
-      "cf-access-jwt-assertion": config.accessJwt,
+      ...accessHeaders(config.accessAuthentication),
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -439,6 +508,36 @@ function required(environment, name) {
   const value = environment[name]?.trim();
   if (value === undefined || value === "") throw new Error(`${name} is required.`);
   return value;
+}
+
+function optional(environment, name) {
+  const value = environment[name]?.trim();
+  return value === undefined || value === "" ? null : value;
+}
+
+function readAccessAuthentication(environment) {
+  const jwt = optional(environment, "HOSTED_SPF_PROOF_ACCESS_JWT");
+  const clientId = optional(environment, "HOSTED_SPF_PROOF_ACCESS_CLIENT_ID");
+  const clientSecret = optional(environment, "HOSTED_SPF_PROOF_ACCESS_CLIENT_SECRET");
+  if (jwt !== null && (clientId !== null || clientSecret !== null)) {
+    throw new Error("Hosted SPF proof must use exactly one Access authentication method.");
+  }
+  if (jwt !== null) return Object.freeze({ kind: "jwt", jwt });
+  if (clientId !== null && clientSecret !== null) {
+    return Object.freeze({ kind: "service-token", clientId, clientSecret });
+  }
+  throw new Error(
+    "Hosted SPF proof Access authentication requires either a JWT or both service-token values.",
+  );
+}
+
+function accessHeaders(authentication) {
+  return authentication.kind === "jwt"
+    ? { "cf-access-jwt-assertion": authentication.jwt }
+    : {
+        "cf-access-client-id": authentication.clientId,
+        "cf-access-client-secret": authentication.clientSecret,
+      };
 }
 
 function requiredDomain(environment, name) {
@@ -549,10 +648,17 @@ function phaseFromArguments(argv) {
   if (
     argv.length !== 2 ||
     argv[0] !== "--phase" ||
-    !["publication", "update-stage-exit", "teardown", "absence"].includes(argv[1])
+    ![
+      "setup",
+      "publication",
+      "update-stage-exit",
+      "teardown",
+      "parent-teardown",
+      "absence",
+    ].includes(argv[1])
   ) {
     throw new Error(
-      "Usage: prove-hosted-spf-lifecycle.mjs --phase publication|update-stage-exit|teardown|absence",
+      "Usage: prove-hosted-spf-lifecycle.mjs --phase setup|publication|update-stage-exit|teardown|parent-teardown|absence",
     );
   }
   return argv[1];
@@ -567,13 +673,17 @@ async function main() {
   }
   const config = readHostedSpfProofConfiguration(process.env);
   const result =
-    phase === "publication"
-      ? await runPublicationProof(config)
-      : phase === "update-stage-exit"
-        ? await runUpdateAndStageExitProof(config)
-        : phase === "teardown"
-          ? await runFixtureTeardownProof(config)
-          : await runAbsenceWithRetries(config);
+    phase === "setup"
+      ? await runFixtureSetupProof(config)
+      : phase === "publication"
+        ? await runPublicationProof(config)
+        : phase === "update-stage-exit"
+          ? await runUpdateAndStageExitProof(config)
+          : phase === "teardown"
+            ? await runFixtureTeardownProof(config)
+            : phase === "parent-teardown"
+              ? await runFixtureParentTeardownProof(config)
+              : await runAbsenceWithRetries(config);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
@@ -583,7 +693,7 @@ async function runAbsenceWithRetries(config) {
   let lastError;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await assertDualResolverAbsence({ targetName, resolverUrls: config.resolverUrls });
+      return await assertFixtureAbsence(config, targetName);
     } catch (error) {
       lastError = error;
       if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 5_000));

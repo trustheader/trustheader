@@ -108,7 +108,7 @@ function aggregateXml(input: {
   const domain = xml(input.policyDomain);
   const reportId = xml(input.expectedExternalReportId);
   const document = `<?xml version="1.0" encoding="UTF-8"?>
-<feedback>
+<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">
   <version>1.0</version>
   <report_metadata>
     <org_name>Relay proof</org_name>

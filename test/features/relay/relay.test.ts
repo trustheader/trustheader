@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  authenticateRelayCredential,
   issueRelayCredential,
   RELAY_MESSAGE_LIMIT_BYTES,
   type RelayCredential,
@@ -15,7 +16,56 @@ const tenantId = "tenant-a";
 const fromDomain = "sender.example.invalid";
 const recipient = "operator@example.invalid";
 
+function bytes(value: ArrayBuffer | ArrayBufferView): Uint8Array {
+  return value instanceof ArrayBuffer
+    ? new Uint8Array(value)
+    : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+}
+
 describe("relay credentials", () => {
+  it("uses the Workers timing-safe primitive for credential comparison", async () => {
+    const store = memoryStore();
+    const issued = await issue(store);
+    const subtle = crypto.subtle as SubtleCrypto & {
+      timingSafeEqual?: (
+        left: ArrayBuffer | ArrayBufferView,
+        right: ArrayBuffer | ArrayBufferView,
+      ) => boolean;
+    };
+    const original = subtle.timingSafeEqual;
+    const timingSafeEqual = vi.fn(function (
+      this: SubtleCrypto,
+      left: ArrayBuffer | ArrayBufferView,
+      right: ArrayBuffer | ArrayBufferView,
+    ) {
+      expect(this).toBe(subtle);
+      const leftBytes = bytes(left);
+      const rightBytes = bytes(right);
+      expect(leftBytes).toHaveLength(32);
+      expect(rightBytes).toHaveLength(32);
+      return (
+        leftBytes.byteLength === rightBytes.byteLength &&
+        leftBytes.every((value, index) => value === rightBytes[index])
+      );
+    });
+    Object.defineProperty(subtle, "timingSafeEqual", {
+      configurable: true,
+      value: timingSafeEqual,
+    });
+
+    try {
+      await expect(
+        authenticateRelayCredential(store, issued.presentedCredential),
+      ).resolves.toMatchObject({ credentialId: issued.credential.credentialId });
+      expect(timingSafeEqual).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(subtle, "timingSafeEqual", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+
   it("rejects an envelope allowlist bypass before the mail adapter", async () => {
     const store = memoryStore();
     const issued = await issue(store);

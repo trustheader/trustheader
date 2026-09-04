@@ -448,9 +448,26 @@ async function sha256(value: string): Promise<string> {
   );
 }
 async function equalHashes(left: string, right: string): Promise<boolean> {
-  const a = new TextEncoder().encode(left);
-  const b = new TextEncoder().encode(right);
-  if (a.byteLength !== b.byteLength) return false;
+  const encoder = new TextEncoder();
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?(
+      left: ArrayBuffer | ArrayBufferView,
+      right: ArrayBuffer | ArrayBufferView,
+    ): boolean;
+  };
+  const [leftHash, rightHash] = await Promise.all([
+    subtle.digest("SHA-256", encoder.encode(left)),
+    subtle.digest("SHA-256", encoder.encode(right)),
+  ]);
+  if (subtle.timingSafeEqual !== undefined) {
+    return subtle.timingSafeEqual(leftHash, rightHash);
+  }
+
+  // Node's Web Crypto test runtime does not yet expose the Workers primitive.
+  // Production Workers always take the branch above; this fixed-width
+  // fallback keeps local tests compatible without short-circuiting on data.
+  const a = new Uint8Array(leftHash);
+  const b = new Uint8Array(rightHash);
   let difference = 0;
   for (let index = 0; index < a.byteLength; index += 1)
     difference |= (a[index] ?? 0) ^ (b[index] ?? 0);

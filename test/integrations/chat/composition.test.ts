@@ -122,6 +122,33 @@ describe("public Worker chat composition", () => {
     expect(sqlite.prepare("SELECT count(*) AS count FROM audit_event").get()).toEqual({ count: 0 });
     sqlite.close();
   });
+
+  it("does not resolve the Slack signing secret for a Teams callback", async () => {
+    const sqlite = databaseThrough("0068_alert_event_acknowledgement.sql");
+    sqlite.exec(`
+      INSERT INTO tenant (tenant_id, name, created_at)
+      VALUES ('tenant-synthetic', 'Synthetic tenant', '2026-09-04T00:00:00.000Z');
+    `);
+    const get = vi.fn(() => Promise.reject(new Error("synthetic Store failure")));
+
+    const response = await handlePublicRequest(
+      new Request("https://public.example.invalid/integrations/teams", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      environment(sqliteTenantDatabase(sqlite), {
+        SLACK_SIGNING_SECRET_STORE: { get },
+      }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(get).not.toHaveBeenCalled();
+    expect(sqlite.prepare("SELECT route_path, outcome FROM audit_event ORDER BY id").all()).toEqual(
+      [{ route_path: "/integrations/teams", outcome: 401 }],
+    );
+    sqlite.close();
+  });
 });
 
 function environment(

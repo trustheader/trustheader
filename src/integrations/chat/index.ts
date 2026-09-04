@@ -346,7 +346,7 @@ async function parseTeamsEnvelope(
 
 function parseTeamsOperation(activity: Record<string, unknown>): ChatOperation | null {
   if (activity.type === "message") {
-    const text = boundedString(activity.text, 2048);
+    const text = teamsMessageText(activity);
     if (text === null) return null;
     const [name, ...rest] = text.trim().split(/\s+/u);
     return operationFromNameAndValue(name, rest.join(" "));
@@ -360,6 +360,37 @@ function parseTeamsOperation(activity: Record<string, unknown>): ChatOperation |
     );
   }
   return null;
+}
+
+function teamsMessageText(activity: Record<string, unknown>): string | null {
+  const rawText = boundedString(activity.text, 2048);
+  if (rawText === null) return null;
+  if (activity.entities === undefined) return rawText;
+  if (!Array.isArray(activity.entities) || activity.entities.length > 32) return null;
+  const recipient = record(activity.recipient);
+  if (recipient !== null && Object.keys(recipient).length > 16) return null;
+  const recipientId = boundedString(recipient?.id, 256);
+  let text = rawText;
+  for (const value of activity.entities) {
+    const entity = record(value);
+    if (entity === null || Object.keys(entity).length > 16) return null;
+    if (entity.type !== "mention") continue;
+    const mentioned = record(entity.mentioned);
+    const mentionText = boundedString(entity.text, 512);
+    const mentionedId = boundedString(mentioned?.id, 256);
+    if (
+      mentioned === null ||
+      Object.keys(mentioned).length > 8 ||
+      mentionText === null ||
+      mentionedId === null
+    ) {
+      return null;
+    }
+    if (recipientId !== null && mentionedId === recipientId) {
+      text = text.replaceAll(mentionText, " ");
+    }
+  }
+  return boundedString(text, 2048);
 }
 
 function operationFromNameAndValue(
