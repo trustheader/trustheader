@@ -9,14 +9,12 @@ import { pathToFileURL } from "node:url";
 
 const SCHEMA_VERSION = 1;
 const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const AUDIT_COMMAND = [
-  "npm",
-  "audit",
-  "--json",
-  "--package-lock-only",
-  "--audit-level=low",
-  "--ignore-scripts",
-];
+// `--package-lock-only` is deliberately absent. The registry's bulk advisory endpoint answers that
+// request shape with a timeout or a 503 for this project, every time, while the same audit over the
+// installed tree returns a report in about a minute. CI installs with `npm ci`, so the audited tree
+// is still resolved from the exact lockfile; what the flag would have added is packages that cannot
+// be installed on the audited platform.
+const AUDIT_COMMAND = ["npm", "audit", "--json", "--audit-level=low", "--ignore-scripts"];
 const COMPATIBLE_LICENCES = new Set([
   "0BSD",
   "Apache-2.0",
@@ -154,7 +152,14 @@ function sanitiseFixAvailable(value) {
 
 export function sanitiseAuditReport(report) {
   if (!report || typeof report !== "object" || typeof report.vulnerabilities !== "object") {
-    throw new Error("npm audit did not return the expected JSON vulnerability report");
+    // A failed advisory request is still well-formed JSON, so the parse succeeds and only the
+    // registry's own message says why. Without it the failure reads as a repository fault.
+    const registryMessage = typeof report?.message === "string" ? report.message : null;
+    throw new Error(
+      registryMessage === null
+        ? "npm audit did not return the expected JSON vulnerability report"
+        : `npm audit did not return a vulnerability report; the registry said: ${registryMessage}`,
+    );
   }
 
   return {

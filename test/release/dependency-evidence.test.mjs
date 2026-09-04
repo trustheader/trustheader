@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildEvidence,
   inventoryFromLockfile,
+  sanitiseAuditReport,
   verifyEvidence,
 } from "../../scripts/release/dependency-evidence.mjs";
 
@@ -82,6 +83,18 @@ describe("exact-lockfile release dependency evidence", () => {
           'package-lock.json packages["node_modules/runtime/node_modules/nested"].license',
       },
     });
+  });
+
+  it("surfaces the registry's own message when the advisory endpoint fails", () => {
+    // npm answers a failed advisory request with valid JSON carrying no vulnerability report. The
+    // generic "expected report" message reads as a repository fault and sent a whole run chasing a
+    // service outage, so the registry's own words have to reach the operator.
+    expect(() =>
+      sanitiseAuditReport({
+        message: "network timeout at: https://registry.example.invalid/bulk",
+        error: { summary: "", detail: "" },
+      }),
+    ).toThrow(/network timeout at: https:\/\/registry\.example\.invalid\/bulk/u);
   });
 
   it("fails closed on unknown and unreviewed licence expressions", () => {
