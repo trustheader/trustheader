@@ -615,6 +615,7 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
       const purgeDialog = screen.getByRole("alertdialog");
       await expect(purgeDialog).toBeFocused();
       await expect(purgeDialog).toContainText("up to 16 failure reports");
+      await purgeDialog.getByLabel(`Type ${policyDomain} to confirm`).fill(policyDomain);
       await purgeDialog
         .getByRole("button", { name: "Purge up to 16 failure reports", exact: true })
         .click();
