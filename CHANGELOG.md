@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.17.0](https://github.com/m7kni/dmarc-reporties/compare/v0.16.0...v0.17.0) (2026-09-04)
+
+
+### Features
+
+* add secure inbound evidence operations ([11c5064](https://github.com/m7kni/dmarc-reporties/commit/11c50647f029823bbd557ee368550503e13b421c))
+
+
+### Bug Fixes
+
+* deploy probe with Store authorization ([c057d36](https://github.com/m7kni/dmarc-reporties/commit/c057d36cf05648f61a307422f5c2473d561f9af9))
+* detect non-deliverable mailboxes by label, not by literal domain ([7ff8a11](https://github.com/m7kni/dmarc-reporties/commit/7ff8a1175b09000180123badcd880e800f1a02f2))
+* exempt non-deliverable mailboxes from the report-address policy ([d0bd5d3](https://github.com/m7kni/dmarc-reporties/commit/d0bd5d38615033d81980e009adaa0e971079b182))
+
+
+### Documentation
+
+* re-import the fan-out protocol at c1e6cb0 ([af4230c](https://github.com/m7kni/dmarc-reporties/commit/af4230c3016df96d3cde69b4afe54a6390d2bec9))
+
+
+### Miscellaneous
+
+* record Wave 41 task dispositions ([b65ccba](https://github.com/m7kni/dmarc-reporties/commit/b65ccbaabf0b482157d46199e62d012befc974b2))
+* refresh configuration history baseline ([faf27a3](https://github.com/m7kni/dmarc-reporties/commit/faf27a39ec51848b9e521e0cfb64df9f02cf9dec))
+* refresh identifier history baseline ([76bb1ac](https://github.com/m7kni/dmarc-reporties/commit/76bb1acb1346bc73056a04ab80ae2bc9bc2c9e55))
+* refresh the public identifier baseline ([89a381c](https://github.com/m7kni/dmarc-reporties/commit/89a381c7cdd5b1b525a513ee671c2121c04633bd))
+* refresh Wave 41 identifier history baseline ([89b2a79](https://github.com/m7kni/dmarc-reporties/commit/89b2a790dbd8df7818a28e593634d9f6208c1ab3))
+
 ## [0.16.0](https://github.com/m7kni/dmarc-reporties/compare/v0.15.0...v0.16.0) (2026-09-03)
 
 
