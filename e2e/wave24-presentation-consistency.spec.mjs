@@ -28,7 +28,8 @@ test("operator surfaces share explicit presentation contracts", async ({ context
   const reports = page.locator('[data-screen="reports"]');
   await expect(reports).toBeVisible({ timeout: 30_000 });
   const unresolvedLabel = await reports
-    .locator('[data-stat="unresolved"] .stat-card-label')
+    .locator('[data-stat="unresolved"]')
+    .getByText("Unresolved report items", { exact: true })
     .innerText();
   const fileInputMetrics = await reports.locator('input[type="file"]').evaluate((input) => {
     const control = getComputedStyle(input);
@@ -55,7 +56,7 @@ test("operator surfaces share explicit presentation contracts", async ({ context
           };
         }),
     );
-  const reportActions = reports.locator(".report-row-actions .button-secondary");
+  const reportActions = reports.getByRole("button", { name: "Receipt evidence", exact: true });
   const reportActionCount = await reportActions.count();
   const actionDecoration =
     reportActionCount === 0
@@ -92,7 +93,7 @@ test("operator surfaces share explicit presentation contracts", async ({ context
     ].toSorted(),
   );
 
-  expect(unresolvedLabel).toBe("Unresolved report items");
+  expect(unresolvedLabel).toBe("UNRESOLVED REPORT ITEMS");
   expect(fileInputMetrics.borderStyle).not.toBe("none");
   expect(fileInputMetrics.borderRadius).not.toBe("0px");
   expect(fileInputMetrics.padding).not.toBe("0px");

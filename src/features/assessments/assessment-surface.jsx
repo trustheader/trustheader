@@ -161,7 +161,7 @@ export function AssessmentPostureTiles({ detail }) {
     .toSorted((left, right) => STATUS_PRIORITY[left.status] - STATUS_PRIORITY[right.status]);
   return (
     <section className="min-w-0" aria-labelledby="assessment-results-heading">
-      <Tabs className="min-w-0" defaultValue="all">
+      <Tabs className="min-w-0 flex-col" defaultValue="all">
         <div className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-6 py-2">
           <h2 className="text-md font-semibold text-ink" id="assessment-results-heading">
             Assessment results

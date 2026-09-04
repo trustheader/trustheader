@@ -35,9 +35,11 @@ test("an operator scans compact report rows and expands detail only when needed"
   await expect(browser.getByText("Analytics Engine is append-only", { exact: false })).toHaveCount(
     1,
   );
-  await expect(browser.locator(".report-row-actions .button-secondary").first()).toBeVisible();
+  await expect(
+    browser.getByRole("button", { name: "Receipt evidence", exact: true }).first(),
+  ).toBeVisible();
 
-  const details = browser.locator("details.report-row-detail").first();
+  const details = browser.locator("tbody tr[data-report-row] + tr details").first();
   await expect(details).not.toHaveAttribute("open", "");
   await details.locator("summary").click();
   await expect(details).toHaveAttribute("open", "");

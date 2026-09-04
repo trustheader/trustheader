@@ -54,7 +54,9 @@ test("affected operator surfaces remain measurable and contained at 390px after 
     `/assessments?policyDomain=${encodedDomain}`,
     '[data-screen="assessments"]',
   );
-  const findingCodes = page.locator(".assessment-finding code");
+  const findingCodes = page.locator(
+    '[data-screen="assessments"] [data-v2-findings="assessments"] article[data-status] code',
+  );
   await expect.poll(() => findingCodes.count()).toBeGreaterThan(0);
   expect(
     await overflowingElements(findingCodes),
