@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/m7kni/dmarc-reporties/compare/v0.18.0...v0.18.1) (2026-09-05)
+
+
+### Documentation
+
+* reconcile Wave 44 released evidence and remaining boundaries ([918035c](https://github.com/m7kni/dmarc-reporties/commit/918035cf46db53033f9363d281a98b646f3858d2))
+
 ## [0.18.0](https://github.com/m7kni/dmarc-reporties/compare/v0.17.0...v0.18.0) (2026-09-05)
 
 
