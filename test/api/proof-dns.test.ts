@@ -109,6 +109,49 @@ describe("proof DNS API", () => {
 
     expect(response?.status).toBe(500);
   });
+
+  it("reports an unavailable hosted-SPF teardown stage without exposing implementation detail", async () => {
+    const proofHostedSpfFixtureTeardown = vi.fn(() =>
+      Promise.resolve({ status: "unavailable" as const, stage: "read-back" as const }),
+    );
+    const response = await handle(
+      request("hosted-spf-fixture-teardown", { policyDomain: "fixture.reports.example.invalid" }),
+      dependencies({
+        proofScratchWrite: vi.fn(),
+        proofTeardown: vi.fn(),
+        proofHostedSpfFixtureTeardown,
+      }),
+    );
+
+    expect(response?.status).toBe(503);
+    await expect(response?.json()).resolves.toEqual({
+      apiVersion: "v1",
+      status: "error",
+      error: {
+        code: "internal-error",
+        message: "Proof DNS operation is unavailable during read-back.",
+      },
+    });
+  });
+
+  it("does not echo an unrecognised unavailable stage", async () => {
+    const proofDns = {
+      proofScratchWrite: vi.fn(),
+      proofTeardown: vi.fn(),
+      proofHostedSpfFixtureTeardown: vi.fn(() =>
+        Promise.resolve({ status: "unavailable", stage: "provider-response-detail" }),
+      ),
+    } as unknown as ProofDnsApi;
+    const response = await handle(
+      request("hosted-spf-fixture-teardown", { policyDomain: "fixture.reports.example.invalid" }),
+      dependencies(proofDns),
+    );
+
+    expect(response?.status).toBe(503);
+    await expect(response?.json()).resolves.toMatchObject({
+      error: { code: "internal-error", message: "Proof DNS operation is unavailable" },
+    });
+  });
 });
 
 function dependencies(proofDns: ProofDnsApi | undefined): ApiHandlerDependencies {

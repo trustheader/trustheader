@@ -3,13 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createIngestTelemetry,
   INGEST_METRIC_EVENT,
+  INGEST_METRIC_UNIT,
   INGEST_METRICS,
   INGEST_SPANS,
-  INGEST_METRIC_UNIT,
+  type IngestMetricRecord,
   opaqueSubjectKey,
   TELEMETRY_SCHEMA,
   WORKER_SCRIPT_NAMES,
-  type IngestMetricRecord,
   type WorkerSpan,
 } from "../../src/observability";
 
@@ -26,6 +26,40 @@ function sinkFor(records: IngestMetricRecord[]) {
 }
 
 describe("ingest telemetry metrics", () => {
+  it("uses an explicit deployed service name for emitted records", async () => {
+    const records: IngestMetricRecord[] = [];
+    const options = {
+      sink: sinkFor(records),
+      now: () => NOW,
+      serviceName: "production-prefix-ingest",
+    };
+    const telemetry = createIngestTelemetry(options);
+
+    await telemetry.received({
+      correlationId: CORRELATION_ID,
+      reportType: "dmarc-aggregate",
+      worker: "ingest",
+    });
+
+    expect(records[0]?.service_name).toBe("production-prefix-ingest");
+  });
+
+  it("falls back to the tracked service name when the configured name is blank", async () => {
+    const records: IngestMetricRecord[] = [];
+    const telemetry = createIngestTelemetry({
+      sink: sinkFor(records),
+      serviceName: "  ",
+    });
+
+    await telemetry.received({
+      correlationId: CORRELATION_ID,
+      reportType: "unknown",
+      worker: "ingest",
+    });
+
+    expect(records[0]?.service_name).toBe(WORKER_SCRIPT_NAMES.ingest);
+  });
+
   it("falls back safely for inherited object property names", async () => {
     const records: IngestMetricRecord[] = [];
     const telemetry = createIngestTelemetry({

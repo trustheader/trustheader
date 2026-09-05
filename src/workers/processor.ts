@@ -953,6 +953,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
     ): Promise<void> {
       const secretEnvironment = env as ProcessorSecretEnvironment;
       const telemetry = createIngestTelemetry({
+        serviceName: env.TELEMETRY_SERVICE_NAME,
         ...(executionContext?.tracing === undefined ? {} : { tracing: executionContext.tracing }),
         subjectKeySecret: () => telemetrySubjectKeySecret(secretEnvironment),
       });

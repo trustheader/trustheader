@@ -49,12 +49,24 @@ export interface ExactValueDnsOperation {
   readonly proposed: readonly string[];
 }
 
+export type ExactValueDnsFailureStage =
+  | "target-state"
+  | "parent-read"
+  | "publication"
+  | "read-back";
+
 export type ExactValueDnsResult =
   | { readonly status: "verified" | "already-verified" }
-  | { readonly status: "denied" | "conflict" | "stale-current" | "unavailable" };
+  | { readonly status: "denied" | "conflict" | "stale-current" }
+  | { readonly status: "unavailable"; readonly stage?: ExactValueDnsFailureStage };
 export type ExactValueDnsReadBack =
   | { readonly status: "verified"; readonly values: readonly string[] }
   | { readonly status: "denied" | "unavailable" };
+
+function unavailableAt(stage?: ExactValueDnsFailureStage): ExactValueDnsResult {
+  return stage === undefined ? { status: "unavailable" } : { status: "unavailable", stage };
+}
+
 export interface ProofScratchWriteInput {
   readonly name: string;
   readonly type: string;
@@ -288,8 +300,9 @@ export async function proofHostedSpfFixtureTeardown(
   ) {
     return denyProofTarget(env, props);
   }
-  if (validatedResolverEndpoints(env) === null) return { status: "unavailable" };
+  if (validatedResolverEndpoints(env) === null) return unavailableAt("target-state");
 
+  let failureStage: ExactValueDnsFailureStage = "target-state";
   try {
     const target = await durableHostedSpfFixtureTarget(
       env.DB,
@@ -297,7 +310,8 @@ export async function proofHostedSpfFixtureTeardown(
       policyDomain,
       reportingDomain,
     );
-    if (target === null) return { status: "unavailable" };
+    if (target === null) return unavailableAt("target-state");
+    failureStage = "publication";
     const [tokenValue, zoneValue] = await Promise.all([
       resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
         secretName: "REPORT_AUTH_DNS_TOKEN",
@@ -310,29 +324,39 @@ export async function proofHostedSpfFixtureTeardown(
     ]);
     const token = tokenValue?.trim() ?? "";
     const zoneId = zoneValue?.trim() ?? "";
-    if (token === "" || zoneId === "") return { status: "unavailable" };
+    if (token === "" || zoneId === "") return unavailableAt("publication");
     const publisher =
       runtime.createPublisher?.(token, zoneId) ??
       createExactValueDnsPublisher({ apiToken: token, zoneId });
-    const parentValues = canonicalValues(await publisher.read(policyDomain, "TXT"));
+    let parentValues: readonly string[];
+    try {
+      parentValues = canonicalValues(await publisher.read(policyDomain, "TXT"));
+    } catch {
+      return unavailableAt("parent-read");
+    }
     if (!sameValues(parentValues, [target.portableRecord])) return { status: "stale-current" };
 
-    return applyExactValueInternal(
-      env,
-      props,
-      {
-        operationId: proofOperationId(),
-        tenantId,
-        name: target.targetName,
-        type: "TXT",
-        expectedCurrent: [target.activeValue],
-        proposed: [],
-      },
-      runtime,
-      true,
-    );
+    const candidate = {
+      operationId: proofOperationId(),
+      tenantId,
+      name: target.targetName,
+      type: "TXT",
+      expectedCurrent: [target.activeValue],
+      proposed: [],
+    } satisfies ExactValueDnsOperation;
+    const active = await activeProofOperation(env.DB, tenantId, target.targetName, "TXT");
+    if (active === "ambiguous") return unavailableAt("target-state");
+    if (
+      active !== null &&
+      (!sameValues(active.expectedCurrent, candidate.expectedCurrent) ||
+        !sameValues(active.proposed, candidate.proposed))
+    ) {
+      return unavailableAt("target-state");
+    }
+
+    return applyExactValueInternal(env, props, active ?? candidate, runtime, true, false, true);
   } catch {
-    return { status: "unavailable" };
+    return unavailableAt(failureStage);
   }
 }
 
@@ -590,11 +614,15 @@ async function applyExactValueInternal(
   runtime: ExactValueDnsRuntime,
   proofOperation: boolean,
   reservationAlreadyHeld = false,
+  exposeFailureStage = false,
 ): Promise<ExactValueDnsResult> {
+  const unavailable = (stage: ExactValueDnsFailureStage) =>
+    exposeFailureStage ? unavailableAt(stage) : unavailableAt();
+  let failureStage: ExactValueDnsFailureStage = "publication";
   const tenantId = props.tenantId?.trim() ?? "";
   const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
   if (env.DB === undefined || tenantId === "" || reportingDomain === null)
-    return { status: "unavailable" };
+    return unavailable("publication");
   const name = normalizeDnsName(input.name);
   if (
     !validInput(input, proofOperation) ||
@@ -640,12 +668,12 @@ async function applyExactValueInternal(
     const token = tokenValue?.trim() ?? "";
     const zoneId = zoneValue?.trim() ?? "";
     if (token === "" || zoneId === "" || validatedResolverEndpoints(env) === null)
-      return { status: "unavailable" };
+      return unavailable("publication");
     if (saved.state === "reserved") {
       const proofLeaseToken = proofOperation
         ? await claimProofMutation(env.DB, normalized)
         : undefined;
-      if (proofOperation && proofLeaseToken === null) return { status: "unavailable" };
+      if (proofOperation && proofLeaseToken === null) return unavailable("publication");
       const publisher =
         runtime.createPublisher?.(token, zoneId) ??
         createExactValueDnsPublisher({ apiToken: token, zoneId });
@@ -662,7 +690,7 @@ async function applyExactValueInternal(
         if (typeof proofLeaseToken === "string") {
           await releaseAmbiguousProofLease(env.DB, normalized, proofLeaseToken);
         }
-        return { status: "unavailable" };
+        return unavailable("publication");
       }
       if (provider === "stale-current") {
         const failed = await markFailed(
@@ -672,29 +700,31 @@ async function applyExactValueInternal(
           proofLeaseToken ?? undefined,
         );
         if (failed) return { status: "stale-current" };
-        if (proofLeaseToken !== undefined) return { status: "unavailable" };
+        if (proofLeaseToken !== undefined) return unavailable("publication");
         const concurrentState = await operationState(env.DB, normalized);
         if (concurrentState !== "published" && concurrentState !== "read-back-ok") {
-          return { status: "unavailable" };
+          return unavailable("publication");
         }
       } else {
         const published = await markPublished(env.DB, normalized, proofLeaseToken ?? undefined);
         if (!published) {
-          if (proofLeaseToken !== undefined) return { status: "unavailable" };
+          if (proofLeaseToken !== undefined) return unavailable("publication");
           const concurrentState = await operationState(env.DB, normalized);
           if (concurrentState !== "published" && concurrentState !== "read-back-ok") {
-            return { status: "unavailable" };
+            return unavailable("publication");
           }
         }
       }
     }
+    failureStage = "read-back";
     const read = await (runtime.readBack ?? readBack)(env, props, normalized);
-    const observed = read.status === "verified" ? read.values : [];
-    if (!sameValues(observed, normalized.proposed)) return { status: "unavailable" };
+    if (read.status !== "verified" || !sameValues(read.values, normalized.proposed)) {
+      return unavailable("read-back");
+    }
     await markReadBackOkAndLedger(env.DB, normalized);
     return { status: "verified" };
   } catch {
-    return { status: "unavailable" };
+    return unavailable(failureStage);
   }
 }
 function resolverEndpoints(

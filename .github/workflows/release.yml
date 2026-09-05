@@ -297,9 +297,9 @@ jobs:
             exit 1
           fi
           test ! -s "$RUNNER_TEMP/opposite-environment.json"
-      - name: Preflight all seven released-SHA Worker bundles before Cloudflare access
+      - name: Preflight all nine released-SHA Worker bundles before Cloudflare access
         run: |
-          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public; do
+          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public relay_control relay; do
             npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env"
           done
       - name: Record and prove a restorable pre-migration database boundary
@@ -378,13 +378,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
         run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env smtp_probe --tag "$RELEASE_SHA" --containers-rollout immediate
-      - name: Upload the four ordinary Workers without plain upload secrets
+      - name: Upload the six ordinary Workers without plain upload secrets
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
         run: |
-          for worker_env in ingest processor report_auth_dns public; do
+          for worker_env in relay_control ingest processor report_auth_dns public relay; do
             set +e
             upload_output="$(npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env" --tag "$RELEASE_SHA" 2>&1)"
             upload_exit=$?
@@ -451,12 +451,12 @@ jobs:
           mcp_version="$(sed -n 's/^Worker Version ID: //p' <<<"$mcp_output" | tail -n 1)"
           [[ "$mcp_version" =~ ^[0-9a-f-]{36}$ ]]
           printf '%s\n' "$mcp_version" > "$RUNNER_TEMP/mcp-version-id"
-      - name: Deploy all six ordinary uploaded versions in dependency order
+      - name: Deploy all eight ordinary uploaded versions in dependency order
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for worker_env in processor report_auth_dns ingest public app mcp; do
+          for worker_env in relay_control processor report_auth_dns ingest public app mcp relay; do
             version_id="$(<"$RUNNER_TEMP/$worker_env-version-id")"
             npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
           done
@@ -465,7 +465,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public; do
+          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public relay_control relay; do
             npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env"
           done
           node scripts/ci/verify-deployed-triggers.mjs \

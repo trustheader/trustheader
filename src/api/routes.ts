@@ -274,7 +274,7 @@ export async function routeApiV1Request(
     method: request.method.toUpperCase(),
     path: "/api/v1/unknown",
   };
-  if (request.method !== "GET") {
+  if (request.method !== "GET" || route.path === "/api/v1/relay") {
     let identity;
     try {
       identity = await authenticateAccessRequest(
@@ -292,7 +292,9 @@ export async function routeApiV1Request(
       return response;
     }
     const response = await dispatchApiV1Request(request, dependencies);
-    await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
+    if (request.method !== "GET") {
+      await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
+    }
     return response;
   }
   return dispatchApiV1Request(request, dependencies);

@@ -90,8 +90,13 @@ const productionValues = {
     },
   },
   hostnames: {
-    routes: { app: { 0: "app.example.test" }, public: { 0: "public.example.test" } },
+    routes: {
+      app: { 0: "app.example.test" },
+      public: { 0: "public.example.test" },
+      relay: { 0: "relay.example.test" },
+    },
     vars: {
+      relay: { RELAY_FROM_ADDRESS: "relay@sending.example.test" },
       ingest: {
         REPORTING_DOMAIN: "reports.example.test",
         NOTIFICATION_FROM_ADDRESS: "alerts@example.test",

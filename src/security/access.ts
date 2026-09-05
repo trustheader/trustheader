@@ -284,6 +284,7 @@ export async function authenticateAccessRequest(
     roleEnvironment === null ||
     (request.method === "GET" &&
       !pathname.startsWith("/api/v1/roles") &&
+      pathname !== "/api/v1/relay" &&
       pathname !== "/api/v1/audit")
   ) {
     return payload;

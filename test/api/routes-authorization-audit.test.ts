@@ -80,6 +80,27 @@ describe("API authorization-denial audit", () => {
     error.mockRestore();
   });
 
+  it("denies an operator relay GET before credential metadata is read", async () => {
+    const list = vi.fn(() => Promise.resolve([]));
+    const auditAppend = vi.fn(() => Promise.resolve());
+    const response = await routeApiV1Request(
+      new Request("https://dashboard.example.invalid/api/v1/relay", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      {
+        ...dependencies("operator", auditAppend, {
+          proofScratchWrite: vi.fn(),
+          proofTeardown: vi.fn(),
+          proofHostedSpfFixtureTeardown: vi.fn(),
+        }),
+        relayCredentials: { list } as never,
+      },
+    );
+
+    expect(response.status).toBe(403);
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it("uses an opaque audit descriptor for an unmatched denied route", async () => {
     const auditAppend = vi.fn(() => Promise.resolve());
     const response = await routeApiV1Request(

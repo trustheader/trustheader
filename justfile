@@ -99,6 +99,11 @@ release-evidence-check evidence="release-dependency-evidence.json":
 smoke:
     npm run test:e2e:deployed
 
+# exercise one explicitly configured disposable hosted-SPF proof phase
+[group('infra')]
+hosted-spf-proof phase:
+    node scripts/dev/prove-hosted-spf-lifecycle.mjs --phase {{ quote(phase) }}
+
 # one-command bootstrap of a new self-hosted instance's wrangler config
 [group('dev')]
 [positional-arguments]

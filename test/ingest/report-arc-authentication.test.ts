@@ -282,7 +282,7 @@ async function signedMessage(
     return header === undefined ? [] : [header];
   });
   const amsSignature = await sign(
-    `${signedOrdinary.map(relaxed).join("")}${relaxed(`${amsPrefix}\r\n`)}`,
+    `${signedOrdinary.map(relaxed).join("")}${relaxed(`${amsPrefix}\r\n`).slice(0, -2)}`,
   );
   const ams = `${amsPrefix}${amsSignature}\r\n`;
   const duplicate = options.duplicateDmarc
@@ -303,7 +303,9 @@ async function signedMessage(
             : "header.from=receiver.example.invalid";
   const aar = `ARC-Authentication-Results: i=1; ${authserv}; dmarc=${dmarc} ${identity}${duplicate}${unregistered}; spf=pass smtp.mailfrom=reports@receiver.example.invalid\r\n`;
   const sealPrefix = `ARC-Seal: i=1; a=rsa-sha256; d=${domain}; s=test; cv=${options.cv ?? "none"}; b=`;
-  const sealSignature = await sign(`${relaxed(aar)}${relaxed(ams)}${relaxed(`${sealPrefix}\r\n`)}`);
+  const sealSignature = await sign(
+    `${relaxed(aar)}${relaxed(ams)}${relaxed(`${sealPrefix}\r\n`).slice(0, -2)}`,
+  );
   return `${aar}${ams}${sealPrefix}${sealSignature}\r\n${ordinary.join("")}\r\n${body}`;
 }
 

@@ -45,7 +45,7 @@ describe("audit log client", () => {
   it("renders an explicit empty state and associates the page heading", () => {
     const markup = renderToStaticMarkup(createElement(AuditLogView, { events: [] }));
     const page = renderToStaticMarkup(createElement(AuditPage, { request: vi.fn() }));
-    expect(markup).toContain('class="empty-state"');
+    expect(markup).toContain('role="status"');
     expect(markup).toContain("No audit events match these filters");
     expect(page).toContain('aria-labelledby="audit-heading"');
     expect(page).toContain('id="audit-heading"');

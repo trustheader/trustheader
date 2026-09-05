@@ -62,6 +62,7 @@ interface IngestEnvironment extends OtlpExportEnvironment {
   OUT_OF_SCOPE_MAIL_FORWARD_TO?: string;
   OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE?: SecretStoreBinding;
   DEFAULT_TENANT_ID: string;
+  TELEMETRY_SERVICE_NAME?: string;
   TELEMETRY_SUBJECT_KEY_SECRET?: string;
   TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
 }
@@ -123,6 +124,9 @@ export function createIngestHandler({
     ): Promise<void> {
       const edgeContext = createOperationContext();
       const telemetry = createIngestTelemetry({
+        ...(env.TELEMETRY_SERVICE_NAME === undefined
+          ? {}
+          : { serviceName: env.TELEMETRY_SERVICE_NAME }),
         ...(executionContext?.tracing === undefined ? {} : { tracing: executionContext.tracing }),
         subjectKeySecret: () => telemetrySubjectKeySecret(env),
       });

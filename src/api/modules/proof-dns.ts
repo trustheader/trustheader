@@ -7,15 +7,13 @@ const teardownPath = "/api/v1/proof-dns/teardown";
 const hostedSpfFixtureTeardownPath = "/api/v1/proof-dns/hosted-spf-fixture-teardown";
 const MAXIMUM_BODY_BYTES = 4_608;
 
-type ProofDnsResult = {
-  readonly status:
-    | "verified"
-    | "already-verified"
-    | "denied"
-    | "conflict"
-    | "stale-current"
-    | "unavailable";
-};
+type ProofDnsFailureStage = "target-state" | "parent-read" | "publication" | "read-back";
+
+type ProofDnsResult =
+  | {
+      readonly status: "verified" | "already-verified" | "denied" | "conflict" | "stale-current";
+    }
+  | { readonly status: "unavailable"; readonly stage?: ProofDnsFailureStage };
 
 export interface ProofDnsApi {
   proofScratchWrite(input: {
@@ -76,12 +74,27 @@ export async function handle(
       return apiSuccess({ result }, 409);
     }
     if (result.status === "unavailable") {
-      return apiError(503, "internal-error", "Proof DNS operation is unavailable");
+      return apiError(503, "internal-error", unavailableMessage(result.stage));
     }
     return apiSuccess({ result });
   } catch {
     return apiError(503, "internal-error", "Proof DNS operation is unavailable");
   }
+}
+
+function unavailableMessage(stage: unknown): string {
+  return isProofDnsFailureStage(stage)
+    ? `Proof DNS operation is unavailable during ${stage}.`
+    : "Proof DNS operation is unavailable";
+}
+
+function isProofDnsFailureStage(value: unknown): value is ProofDnsFailureStage {
+  return (
+    value === "target-state" ||
+    value === "parent-read" ||
+    value === "publication" ||
+    value === "read-back"
+  );
 }
 
 interface TeardownInput {

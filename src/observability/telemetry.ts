@@ -13,7 +13,8 @@ export const WORKER_SCRIPT_NAMES = {
   app: "dmarc-reporties-app",
   public: "dmarc-reporties-public",
 } as const;
-export type WorkerScriptName = (typeof WORKER_SCRIPT_NAMES)[keyof typeof WORKER_SCRIPT_NAMES];
+/** Deployed names are environment-specific; the map above supplies local fallbacks. */
+export type WorkerScriptName = string;
 export const TELEMETRY_SCHEMA = "dmarc-reporties.ingest.telemetry.v1" as const;
 export const INGEST_METRIC_EVENT = "ingest.metric" as const;
 export const INGEST_METRIC_UNIT = "{report}" as const;
@@ -183,6 +184,8 @@ export interface IngestTelemetryOptions {
   readonly sink?: TelemetrySink;
   readonly tracing?: WorkerTracing;
   readonly subjectKeySecret?: SubjectKeySecretSource;
+  /** The deployed Worker name; falls back to the tracked name when absent or blank. */
+  readonly serviceName?: WorkerScriptName;
   readonly now?: () => Date;
 }
 
@@ -236,6 +239,14 @@ function safeOutcome(value: IngestOutcome): IngestOutcome {
 function safeWorker(value: IngestWorker | undefined, stage: IngestStage): IngestWorker {
   if (value !== undefined && WORKERS.includes(value)) return value;
   return stage === "email" ? "ingest" : "processor";
+}
+
+function safeServiceName(
+  value: WorkerScriptName | undefined,
+  worker: IngestWorker,
+): WorkerScriptName {
+  const normalized = value?.trim();
+  return normalized === undefined || normalized === "" ? WORKER_SCRIPT_NAMES[worker] : normalized;
 }
 
 function metricNameFor(metric: IngestMetricKey | IngestMetricName): IngestMetricName {
@@ -369,6 +380,7 @@ export function createIngestTelemetry(options: IngestTelemetryOptions = {}): Ing
   const sink = options.sink ?? defaultSink();
   const now = options.now ?? (() => new Date());
   const subjectKeySecret = memoizedSubjectKeySecret(options.subjectKeySecret);
+  const configuredServiceName = options.serviceName?.trim();
 
   async function record(
     metric: IngestMetricKey | IngestMetricName,
@@ -376,10 +388,11 @@ export function createIngestTelemetry(options: IngestTelemetryOptions = {}): Ing
   ): Promise<IngestMetricRecord> {
     const metricName = metricNameFor(metric);
     const stage = safeStage(input.stage);
+    const worker = safeWorker(input.worker, stage);
     const keys = await safeSubjectKeys(input, subjectKeySecret);
     const record: IngestMetricRecord = Object.freeze({
       schema: TELEMETRY_SCHEMA,
-      service_name: WORKER_SCRIPT_NAMES[safeWorker(input.worker, stage)],
+      service_name: safeServiceName(configuredServiceName, worker),
       event: INGEST_METRIC_EVENT,
       timestamp: now().toISOString(),
       metric_name: metricName,
@@ -390,7 +403,7 @@ export function createIngestTelemetry(options: IngestTelemetryOptions = {}): Ing
       outcome: safeOutcome(input.outcome),
       correlation_id: safeCorrelationId(input.correlationId),
       report_type: safeReportType(input.reportType),
-      worker: safeWorker(input.worker, stage),
+      worker,
       ...(keys.reporterKey === undefined ? {} : { reporter_key: keys.reporterKey }),
       ...(keys.domainKey === undefined ? {} : { domain_key: keys.domainKey }),
     });

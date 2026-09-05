@@ -338,7 +338,8 @@ async function verifyAms(
     }
   }
   if (!selectedFrom) return false;
-  signed += canonicalizeHeader(withEmptyB(ams.header), headerMode);
+  // RFC 6376 section 3.7: the final signature header excludes its trailing CRLF.
+  signed += canonicalizeHeader(withEmptyB(ams.header), headerMode).slice(0, -2);
   return subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
@@ -357,7 +358,7 @@ function verifySeal(
   const signed = `${canonicalizeHeader(aar, "relaxed")}${canonicalizeHeader(
     ams,
     "relaxed",
-  )}${canonicalizeHeader(withEmptyB(seal.header), "relaxed")}`;
+  )}${canonicalizeHeader(withEmptyB(seal.header), "relaxed").slice(0, -2)}`;
   return subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,

@@ -16,6 +16,8 @@ const WORKER_ENVIRONMENTS = [
   "report_auth_dns",
   "mcp",
   "public",
+  "relay_control",
+  "relay",
 ];
 const TRACKED_PREFIX = "dmarc-reporties";
 const PRODUCTION_PREFIX = "prd-trustheader";
@@ -188,12 +190,40 @@ function validateExposureBoundary(production) {
   }
   const appRoutes = (app.routes ?? []).map((route) => route.pattern);
   const publicRoutes = (production.env.public.routes ?? []).map((route) => route.pattern);
+  const relay = production.env.relay;
+  const control = production.env.relay_control;
+  const relayRoutes = (relay.routes ?? []).map((route) => route.pattern);
   if (
     appRoutes.length === 0 ||
     publicRoutes.length === 0 ||
-    appRoutes.some((route) => publicRoutes.includes(route))
+    relayRoutes.length !== 1 ||
+    appRoutes.some((route) => publicRoutes.includes(route) || relayRoutes.includes(route)) ||
+    publicRoutes.some((route) => relayRoutes.includes(route))
   ) {
-    fail("authenticated and public Worker routes must remain disjoint");
+    fail("authenticated, public and relay Worker routes must remain disjoint");
+  }
+  if (
+    relay.workers_dev !== false ||
+    relay.preview_urls !== false ||
+    relay.routes[0].custom_domain !== true ||
+    (relay.d1_databases ?? []).length !== 0 ||
+    relay.send_email?.length !== 1 ||
+    relay.send_email[0].name !== "EMAIL" ||
+    relay.services?.length !== 1 ||
+    relay.services[0].binding !== "RELAY_CONTROL" ||
+    relay.services[0].service !== control.name ||
+    typeof relay.vars?.RELAY_FROM_ADDRESS !== "string" ||
+    !/^[^@\s]+@[^@\s]+$/u.test(relay.vars.RELAY_FROM_ADDRESS) ||
+    control.workers_dev !== false ||
+    control.preview_urls !== false ||
+    (control.routes ?? []).length !== 0 ||
+    (control.send_email ?? []).length !== 0 ||
+    control.d1_databases?.length !== 1 ||
+    control.d1_databases[0].binding !== "DB" ||
+    (relay.secrets_store_secrets ?? []).length !== 0 ||
+    (control.secrets_store_secrets ?? []).length !== 0
+  ) {
+    fail("relay and route-less relay control must retain separate capabilities");
   }
 
   const smtpProbe = production.env.smtp_probe;

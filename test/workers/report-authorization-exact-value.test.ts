@@ -224,6 +224,91 @@ describe("report-authorization exact-value state machine", () => {
     sqlite.close();
   });
 
+  it("resumes a published hosted-SPF teardown through read-back without a second mutation", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const policyDomain = `fixture.${reportingDomain}`;
+    const targetName = `h-${"c".repeat(24)}._spf.${reportingDomain}`;
+    const portableRecord = "v=spf1 ip4:8.8.8.0/24 -all";
+    seedHostedSpfFixture(sqlite, { policyDomain, targetName, portableRecord });
+    let currentTarget = [portableRecord];
+    let readBackAttempt = 0;
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (name, _type, expected, proposed) => {
+        if (name !== targetName || !same(expected, currentTarget) || proposed.length !== 0)
+          return "stale-current";
+        currentTarget = [];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({
+        read: async (name: string) => (name === policyDomain ? [portableRecord] : currentTarget),
+        replace,
+      })),
+      readBack: vi.fn(async () => {
+        readBackAttempt += 1;
+        if (readBackAttempt === 1) throw new Error("synthetic read-back failure");
+        return { status: "verified" as const, values: currentTarget };
+      }),
+    };
+    const env = {
+      ...environment(database),
+      HOSTED_SPF_PROOF_PARENT_ALLOWLIST: policyDomain,
+    };
+
+    await expect(
+      proofHostedSpfFixtureTeardown(env as never, { tenantId }, { policyDomain }, runtime),
+    ).resolves.toEqual({ status: "unavailable", stage: "read-back" });
+    expect(state(sqlite)).toMatchObject({ state: "published", attempts: 1 });
+
+    await expect(
+      proofHostedSpfFixtureTeardown(env as never, { tenantId }, { policyDomain }, runtime),
+    ).resolves.toEqual({ status: "verified" });
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(runtime.readBack).toHaveBeenCalledTimes(2);
+    expect(state(sqlite)).toMatchObject({ state: "read-back-ok", attempts: 1 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation").get()).toMatchObject({
+      count: 1,
+    });
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_ledger").get(),
+    ).toMatchObject({ count: 1 });
+    sqlite.close();
+  });
+
+  it("identifies an unavailable fixture-parent read before attempting teardown", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const policyDomain = `fixture.${reportingDomain}`;
+    const targetName = `h-${"d".repeat(24)}._spf.${reportingDomain}`;
+    const portableRecord = "v=spf1 ip4:8.8.8.0/24 -all";
+    seedHostedSpfFixture(sqlite, { policyDomain, targetName, portableRecord });
+    const replace = vi.fn();
+    const runtime = {
+      createPublisher: vi.fn(() => ({
+        read: async () => Promise.reject(new Error("synthetic parent read failure")),
+        replace,
+      })),
+      readBack: vi.fn(),
+    };
+
+    await expect(
+      proofHostedSpfFixtureTeardown(
+        {
+          ...environment(database),
+          HOSTED_SPF_PROOF_PARENT_ALLOWLIST: policyDomain,
+        } as never,
+        { tenantId },
+        { policyDomain },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "unavailable", stage: "parent-read" });
+    expect(replace).not.toHaveBeenCalled();
+    expect(runtime.readBack).not.toHaveBeenCalled();
+    sqlite.close();
+  });
+
   it("fails closed when the configured fixture parent or its provider value is not exact", async () => {
     const sqlite = schema();
     const database = d1(sqlite);

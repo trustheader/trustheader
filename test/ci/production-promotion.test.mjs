@@ -114,7 +114,28 @@ describe("released-SHA production authority", () => {
 });
 
 describe("production configuration preparation", () => {
-  it("enforces seven Workers while retaining the Workflow as a nested binding", () => {
+  it("rejects relay exposure or capability convergence", () => {
+    for (const mutate of [
+      (env) => {
+        env.relay.routes = env.app.routes;
+      },
+      (env) => {
+        env.relay_control.routes = env.relay.routes;
+      },
+      (env) => {
+        env.relay_control.send_email = [{ name: "EMAIL" }];
+      },
+      (env) => {
+        env.relay.d1_databases = env.app.d1_databases;
+      },
+    ]) {
+      const fixture = productionFixture();
+      mutate(fixture.resolved.env);
+      expect(() => prepareProductionConfigs(fixture)).toThrow();
+    }
+  });
+
+  it("enforces nine Workers while retaining the Workflow as a nested binding", () => {
     const fixture = productionFixture();
 
     const { bootstrap, production, summary } = prepareProductionConfigs(fixture);
@@ -122,7 +143,7 @@ describe("production configuration preparation", () => {
     expect(summary).toEqual({
       distinctSecretNames: 11,
       secretBindingOccurrences: 20,
-      workerCount: 7,
+      workerCount: 9,
     });
     expect(Object.keys(production.env)).toEqual([
       "ingest",
@@ -132,6 +153,8 @@ describe("production configuration preparation", () => {
       "mcp",
       "smtp_probe",
       "public",
+      "relay_control",
+      "relay",
     ]);
     expect(production.env.app.workflows).toEqual(
       expect.arrayContaining([
@@ -142,11 +165,13 @@ describe("production configuration preparation", () => {
     expect(production.env.ingest.secrets.required).not.toContain("OUT_OF_SCOPE_MAIL_FORWARD_TO");
     expect(JSON.stringify(production)).toContain("OTLP_EXPORT_ENDPOINT");
     expect(
-      Object.values(production.env).every((worker) =>
-        worker.secrets_store_secrets.some(
-          (secret) => secret.binding === "OTLP_EXPORT_AUTHORIZATION_STORE",
+      Object.values(production.env)
+        .filter((worker) => (worker.secrets_store_secrets ?? []).length > 0)
+        .every((worker) =>
+          worker.secrets_store_secrets.some(
+            (secret) => secret.binding === "OTLP_EXPORT_AUTHORIZATION_STORE",
+          ),
         ),
-      ),
     ).toBe(true);
     for (const worker of Object.values(production.env)) {
       expect(worker.secrets.required).not.toContain("OTLP_EXPORT_AUTHORIZATION");

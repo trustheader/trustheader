@@ -61,11 +61,6 @@ export const UNIMPORTED_MODULE_EXCEPTIONS = [
       "Independently tested provider DNS boundary is retained; no shipping reachability is claimed.",
   },
   {
-    path: "src/workers/relay.ts",
-    reason:
-      "Independently tested relay entrypoint retained pending an authorised dedicated hostname and verified proof recipient; no shipping relay reachability is claimed.",
-  },
-  {
     path: "src/storage/cache.ts",
     reason:
       "Independently tested storage cache boundary is retained; no shipping reachability is claimed.",

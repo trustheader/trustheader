@@ -96,6 +96,7 @@
         "required": ["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]
       },
       "vars": {
+        "TELEMETRY_SERVICE_NAME": "dmarc-reporties-ingest",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
@@ -259,6 +260,7 @@
         "required": ["OTLP_EXPORT_AUTHORIZATION"]
       },
       "vars": {
+        "TELEMETRY_SERVICE_NAME": "dmarc-reporties-processor",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
@@ -731,6 +733,74 @@
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
         "MAX_RAW_REPORT_BYTES": "26214400"
+      }
+    },
+    "relay_control": {
+      "name": "dmarc-reporties-relay-control",
+      "main": "src/workers/relay-control.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ]
+    },
+    "relay": {
+      "name": "dmarc-reporties-relay",
+      "main": "src/workers/relay.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "relay.example.invalid",
+          "custom_domain": true
+        }
+      ],
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
+      "send_email": [
+        {
+          "name": "EMAIL"
+        }
+      ],
+      "services": [
+        {
+          "binding": "RELAY_CONTROL",
+          "service": "dmarc-reporties-relay-control"
+        }
+      ],
+      "vars": {
+        "RELAY_FROM_ADDRESS": "relay@sending.example.invalid"
       }
     }
   }

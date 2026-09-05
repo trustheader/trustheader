@@ -64,6 +64,8 @@ async function api(path, token) {
 }
 
 const path = configPath(process.argv.slice(2));
+// Relay has a released-production route only; staging deploys the original seven.
+if (process.argv[5] === "production") environments.push("relay_control", "relay");
 const config = JSON.parse(await readFile(path, "utf8"));
 const accountId = requiredEnvironment("CLOUDFLARE_ACCOUNT_ID");
 const token = requiredEnvironment("CLOUDFLARE_API_TOKEN");
