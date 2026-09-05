@@ -182,7 +182,7 @@ export async function runPublicationProof(config, runtime = {}) {
 
 /** @param {ReturnType<typeof readHostedSpfProofConfiguration>} config */
 export async function runUpdateAndStageExitProof(config, runtime = {}) {
-  const initial = activeView(await loadView(config, runtime), config.initialOperationId);
+  const initial = updateCheckpoint(await loadView(config, runtime), config);
   const targetName = derivedTarget(config, initial.targetName);
   const adoptedParent = requiredString(
     initial.parentSpfAfter,
@@ -450,6 +450,30 @@ async function requestApi(config, pathName, method, body, runtime) {
     // The status check at the call site deliberately converts a malformed response into failure.
   }
   return { response, body: parsed };
+}
+
+// A failed read-back can leave the previously verified revision attached to a pending target.
+// Resume only this fixture's initial or update revision; the publish response below must still
+// establish an active, verified update before portability or teardown is allowed.
+function updateCheckpoint(value, config) {
+  const initialRevision = value?.activeRevisionId === config.initialOperationId;
+  const updateRevision = value?.activeRevisionId === config.updateOperationId;
+  const verified = value?.status === "active" && value.failureCode === null;
+  const retryable =
+    initialRevision &&
+    value?.status === "pending" &&
+    ["unavailable", "read-back-unavailable"].includes(value.failureCode);
+  if (
+    (!initialRevision && !updateRevision) ||
+    (!verified && !retryable) ||
+    typeof value.targetName !== "string" ||
+    typeof value.txtValue !== "string" ||
+    typeof value.parentSpfAfter !== "string" ||
+    typeof value.lastVerifiedAt !== "string"
+  ) {
+    throw new Error("Hosted SPF update has no resumable fixture revision.");
+  }
+  return value;
 }
 
 function activeView(value, revisionId) {

@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   assertFixtureAbsence,
   readHostedSpfProofConfiguration,
+  runAbsenceWithRetries,
   runFixtureParentTeardownProof,
   runFixtureSetupProof,
   runFixtureTeardownProof,
-  runAbsenceWithRetries,
   runPublicationProof,
   runUpdateAndStageExitProof,
 } from "../../scripts/dev/prove-hosted-spf-lifecycle.mjs";
@@ -293,6 +293,78 @@ describe("hosted SPF live lifecycle proof harness", () => {
     });
     expect(resolverFetch).toHaveBeenCalledTimes(4);
   });
+  it.each(["pending-update", "active-update"])(
+    "resumes %s without replacing the reserved update identity",
+    async (checkpoint) => {
+      const config = readHostedSpfProofConfiguration(
+        environment({ HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN }),
+      );
+      const updated = view({
+        activeRevisionId: UPDATE_OPERATION,
+        txtValue: "v=spf1 ip4:1.1.1.0/24 -all",
+        parentSpfAfter: ADOPTED_PARENT,
+      });
+      const before =
+        checkpoint === "pending-update"
+          ? view({ status: "pending", failureCode: "unavailable", parentSpfAfter: ADOPTED_PARENT })
+          : updated;
+      let firstRead = true;
+      const writes = [];
+      const fetch = vi.fn(async (url, init = {}) => {
+        if (new URL(url).pathname.includes("hosted-spf")) {
+          if (init.method === "GET") {
+            const result = firstRead ? before : updated;
+            firstRead = false;
+            return apiResponse(200, result);
+          }
+          if (init.method === "PUT") {
+            writes.push(JSON.parse(init.body));
+            return apiResponse(200, updated);
+          }
+          return apiResponse(200, {
+            portableRecord: updated.txtValue,
+            cleanupAfter: "2026-09-25T00:00:00.000Z",
+          });
+        }
+        if (new URL(url).pathname.includes("scratch"))
+          return apiResponse(200, { result: { status: "verified" } });
+        const name = new URL(url).searchParams.get("name");
+        return dnsTxtResponse(
+          name === TARGET
+            ? updated.txtValue
+            : writes.length < 2
+              ? ADOPTED_PARENT
+              : updated.txtValue,
+        );
+      });
+      await expect(runUpdateAndStageExitProof(config, { fetch })).resolves.toMatchObject({
+        activeRevisionId: UPDATE_OPERATION,
+      });
+      expect(writes.length).toBeGreaterThan(0);
+      expect(
+        writes.every(
+          (body) => body.operationId === UPDATE_OPERATION && body.sourceCidrs[0] === "1.1.1.0/24",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("does not resume a conflicting pending revision", async () => {
+    const config = readHostedSpfProofConfiguration(
+      environment({ HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN }),
+    );
+    const fetch = vi.fn(async () =>
+      apiResponse(
+        200,
+        view({ status: "pending", failureCode: "conflict", parentSpfAfter: ADOPTED_PARENT }),
+      ),
+    );
+    await expect(runUpdateAndStageExitProof(config, { fetch })).rejects.toThrow(
+      /no resumable fixture revision/u,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("threads the injected runtime through the absence phase instead of reaching for a global fetch", async () => {
     const config = readHostedSpfProofConfiguration(
       environment({ HOSTED_SPF_PROOF_PARENT_ALLOWLIST: POLICY_DOMAIN }),

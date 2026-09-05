@@ -25,6 +25,18 @@ program execution, an HTTP route or a customer-zone delegation. The product
 changes a bounded, operator-approved authoritative source set while preserving
 the customer's visible policy and dependency tree.
 
+## Position on flattening and pruning
+
+Hosted SPF dynamically maintains the approved-source CIDRs at its hosted
+target as those sources change. It does not statically flatten, remove or
+rewrite the customer's existing SPF terms, so it cannot disguise stale sender
+sprawl as a shorter customer record.
+
+The separate SPF activity surface provides an evidence-led reduced-record
+preview for customer review. That preview never publishes or automatically
+removes customer terms; an operator and the sender owner decide whether any
+proposed customer-zone change is appropriate.
+
 ## Authority decision
 
 Hosted targets live inside the existing reporting-domain authoritative zone at
