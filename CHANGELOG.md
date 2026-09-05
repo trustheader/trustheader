@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.18.0](https://github.com/m7kni/dmarc-reporties/compare/v0.17.0...v0.18.0) (2026-09-05)
+
+
+### Features
+
+* advance relay chat SPF and reports surfaces ([f854dbd](https://github.com/m7kni/dmarc-reporties/commit/f854dbd7fa8b24edd6360f1154f779e454f774e3))
+* advance Wave 43 authenticated surfaces ([d3d8b32](https://github.com/m7kni/dmarc-reporties/commit/d3d8b32f98743d1163d704649f91246d9011aad4))
+
+
+### Bug Fixes
+
+* attribute and contain report tab overflow ([c872d2a](https://github.com/m7kni/dmarc-reporties/commit/c872d2a24ebf942319de0c250d7cc1119163c7a1))
+* audit the installed tree so release evidence can be generated ([25319f6](https://github.com/m7kni/dmarc-reporties/commit/25319f6215d977ba5a42de23b51ff99f6baf88b8))
+* make deployed browser failures attributable ([6d3f21e](https://github.com/m7kni/dmarc-reporties/commit/6d3f21e503b7d60242c34110c65f4ee7ad505592))
+* restore dialog focus and table scroll bounds on the Reports route ([4c30a10](https://github.com/m7kni/dmarc-reporties/commit/4c30a1052de1bf4afb7a36b435edfd5d6cee209d))
+* retry the flapping advisory endpoint instead of failing the gate ([8d1a71c](https://github.com/m7kni/dmarc-reporties/commit/8d1a71c55e05c798c04ebe37812451d87f0a9ebe))
+* scope selector authentication reads by report domain ([07ca12c](https://github.com/m7kni/dmarc-reporties/commit/07ca12cefd45a0d575812e0681d488c2e7be0a73))
+* stabilize deployed report workflows ([260b9bc](https://github.com/m7kni/dmarc-reporties/commit/260b9bc4c320e86b9916db1ae629c76d21aee301))
+* thread the injected runtime through the hosted-SPF absence phase ([7d94ec9](https://github.com/m7kni/dmarc-reporties/commit/7d94ec98841c6f7dd600cd76202c43a7b03ab82d))
+* verify standard ARC signatures and wire isolated relay deployment ([60191b9](https://github.com/m7kni/dmarc-reporties/commit/60191b96f61f9e7e0364b778373f5a7c8c1a9782))
+
+
+### Documentation
+
+* add the wave 43 goal and record the browser-suite attribution limit ([0bf4f3a](https://github.com/m7kni/dmarc-reporties/commit/0bf4f3af6ce40753ff53c8d56bf3786239156ba2))
+* add the wave 44 goal ([fdf1de0](https://github.com/m7kni/dmarc-reporties/commit/fdf1de023d83769f030921f2172af3a006243c7a))
+* record the first genuine smtp-origin aggregates parsing in production ([945146d](https://github.com/m7kni/dmarc-reporties/commit/945146dddb1e78bca357b909da08d834c7e88254))
+* record the frozen seam blocking the pre-resolution replay ([d63bd3a](https://github.com/m7kni/dmarc-reporties/commit/d63bd3a70541045caa952f8cd998c9af14c374c4))
+* record the production operator identity and the recovered reports ([1b06754](https://github.com/m7kni/dmarc-reporties/commit/1b06754bb5a63a9d26653397d861cf076a88bcf9))
+* record Wave 43 task evidence ([33461fc](https://github.com/m7kni/dmarc-reporties/commit/33461fcb90889538a6a4b0b88e74ddf2a8d42c4a))
+* record wave 44 owner decisions, relay sending identity and the bootstrap task ([5991a04](https://github.com/m7kni/dmarc-reporties/commit/5991a0401fd62e864b270733cba7e8e81b3d8b94))
+* rewrite the wave 44 goal after overturning the mail diagnosis ([7488396](https://github.com/m7kni/dmarc-reporties/commit/7488396059605ef085aa18575260890266e1af6a))
+* sync agent-docs, a wave's launch message is a file not a chat block ([a0a02aa](https://github.com/m7kni/dmarc-reporties/commit/a0a02aaaa97b334af08c78b2fb80b2e0e3f1210d))
+* sync Astra routing and default wave reports to files ([a1aa08a](https://github.com/m7kni/dmarc-reporties/commit/a1aa08a6fa4523737a0921c7bc1e286a3c0da716))
+* sync bao-login-is-approval and by-path push-key import ([0b2a9a7](https://github.com/m7kni/dmarc-reporties/commit/0b2a9a7e567e074cc2f555694644e9675973f39e))
+* sync nineteen-worker Codex fan-out guidance ([94cb858](https://github.com/m7kni/dmarc-reporties/commit/94cb8587f04bfca24861a10a2746593b610d0dbc))
+* sync wave-root stage authority and lab-Mac GUI gate ([f3303a9](https://github.com/m7kni/dmarc-reporties/commit/f3303a905826ba112e501cf6774378c32c6b012e))
+
+
+### Miscellaneous
+
+* align CodeRabbit review configuration ([e900005](https://github.com/m7kni/dmarc-reporties/commit/e900005f555f5075cffce16f27c3cd6679dd09c3))
+* record the located mail fault and refresh the identifier baseline ([8147af7](https://github.com/m7kni/dmarc-reporties/commit/8147af7d166626727d03928b661fe8092b7bb0c5))
+* record Wave 42 evidence and boundaries ([d79092c](https://github.com/m7kni/dmarc-reporties/commit/d79092cce6c4b077b20f41c6c32b21dcf38039c0))
+* refresh identifier history after Wave 44 source commit ([23f4c25](https://github.com/m7kni/dmarc-reporties/commit/23f4c25a9b820c837a5803b869298fb81cd84292))
+* refresh identifier history for selector query repair ([401e6e8](https://github.com/m7kni/dmarc-reporties/commit/401e6e86de86eaeb32ed2f89d34640425e3b5ee4))
+* refresh the public identifier baseline ([ad11c16](https://github.com/m7kni/dmarc-reporties/commit/ad11c16b5514bb7d08a798b89c60e010baab5d3f))
+* refresh the public identifier baseline ([34703d6](https://github.com/m7kni/dmarc-reporties/commit/34703d604ac5971df5f65755cf109d28b7620e94))
+* refresh the public identifier baseline ([39bea2f](https://github.com/m7kni/dmarc-reporties/commit/39bea2f9a63c95baea0a043252ce291c8a1ec5ae))
+* refresh the public identifier baseline ([7ea0b5b](https://github.com/m7kni/dmarc-reporties/commit/7ea0b5bfc4d69b098e63af5ee2b896711dae81d9))
+* refresh the public identifier baseline ([83f7143](https://github.com/m7kni/dmarc-reporties/commit/83f714368568c813a9607244cc7ec1f941f1050f))
+* refresh the public identifier baseline ([88391bf](https://github.com/m7kni/dmarc-reporties/commit/88391bfbab463bdfedb6d95a63bd2972665005cd))
+* refresh the public identifier baseline ([65e71af](https://github.com/m7kni/dmarc-reporties/commit/65e71af4d56c078bef9e18af08444213cd4dfb57))
+* refresh the public identifier baseline ([b354d71](https://github.com/m7kni/dmarc-reporties/commit/b354d71ce280267055201a48ce6c4278b2fc0ffa))
+* refresh the public identifier baseline ([2970b68](https://github.com/m7kni/dmarc-reporties/commit/2970b68e127c09b5c27ec1df2071eac906f7cf3b))
+* refresh the public identifier baseline ([a41eeb9](https://github.com/m7kni/dmarc-reporties/commit/a41eeb99853a39e6c86cb2e40399d50222cd4a16))
+* refresh the public identifier baseline ([b1a0498](https://github.com/m7kni/dmarc-reporties/commit/b1a04989d2005982aa149890a2aa668a612afde8))
+* refresh the public identifier baseline ([db30d6f](https://github.com/m7kni/dmarc-reporties/commit/db30d6ff541c382801fdc8d24875af76d7db087f))
+* refresh the public identifier history baseline ([a893944](https://github.com/m7kni/dmarc-reporties/commit/a89394430c6aaba69a8d7a930702d8098da45cf6))
+
 ## [0.17.0](https://github.com/m7kni/dmarc-reporties/compare/v0.16.0...v0.17.0) (2026-09-04)
 
 
