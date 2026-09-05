@@ -149,7 +149,7 @@ The decision changes from no-go to go only when all of these are true:
 
 ## Sources and current constraints
 
-- The repository's [email security domain contract](../../backlog/docs/doc-0004%20-%20Email-security-domain-contract.md)
+- The repository's [email security domain contract](https://github.com/m7kni/dmarc-reporties/blob/main/backlog/docs/doc-0004%20-%20Email-security-domain-contract.md)
   freezes tenant-inclusive storage, archive retrieval, Worker separation and authentication ordering.
 - [Security boundaries](security-boundaries.md) describes the current deployment-scoped default
   tenant and the applied route-isolation proof; it is evidence of the starting point, not hosted
