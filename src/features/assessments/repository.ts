@@ -68,14 +68,16 @@ const selectorPassRateSql = `
       report.authenticity_effective_disposition,
       row.count,
       MAX(CASE WHEN lower(auth.result) = 'pass' THEN 1 ELSE 0 END) AS passed
-    FROM dmarc_auth_dkim AS auth
-    INNER JOIN dmarc_row AS row
-      ON row.tenant_id = auth.tenant_id
-     AND row.id = auth.dmarc_row_id
-    INNER JOIN report
-      ON report.tenant_id = row.tenant_id
-     AND report.id = row.report_id
-    WHERE auth.tenant_id = ?
+    -- Keep the domain-scoped reports outside the detail/auth loops: starting
+    -- with auth otherwise inspects every DKIM result for the tenant.
+    FROM report
+    CROSS JOIN dmarc_row AS row
+    CROSS JOIN dmarc_auth_dkim AS auth
+    WHERE report.tenant_id = ?
+      AND row.tenant_id = report.tenant_id
+      AND row.report_id = report.id
+      AND auth.tenant_id = row.tenant_id
+      AND auth.dmarc_row_id = row.id
       AND auth.selector IS NOT NULL
       AND trim(auth.selector) <> ''
       AND lower(auth.result) IN ('pass', 'fail')

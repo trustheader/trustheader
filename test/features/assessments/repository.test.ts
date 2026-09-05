@@ -46,11 +46,6 @@ describe("assessment feature repository", () => {
       ["find", "tenant-a", 91],
     ]);
     expect(captures).toHaveLength(2);
-    expect(captures[0]?.sql).toMatch(
-      /FROM\s+dmarc_auth_dkim\s+AS\s+auth[\s\S]*?INNER\s+JOIN\s+dmarc_row\s+AS\s+row[\s\S]*?INNER\s+JOIN\s+report[\s\S]*?report\.policy_domain\s*=\s*\?[\s\S]*?GROUP\s+BY/u,
-    );
-    expect(captures[0]?.sql.match(/\bdmarc_row\b/gu)).toHaveLength(1);
-    expect(captures[0]?.sql).not.toContain("scoped_rows");
     for (const capture of captures) {
       expect(capture.sql).toMatch(/WHERE\s+\w+\.tenant_id\s*=\s*\?/iu);
       expect(capture.sql).not.toContain("tenant-a");
@@ -78,6 +73,59 @@ describe("assessment feature repository", () => {
       }),
     ).rejects.toThrow("tenantId");
     expect(captures).toHaveLength(0);
+  });
+
+  it("does not inspect DKIM results belonging to other policy domains", async () => {
+    const sqlite = migratedDatabase();
+    let evaluatedValues = 0;
+    sqlite.function("lower", (value) => {
+      evaluatedValues += 1;
+      return typeof value === "string" ? value.toLowerCase() : null;
+    });
+    try {
+      seedAssessmentRows(sqlite);
+      sqlite.exec(`
+        INSERT INTO dmarc_auth_dkim (tenant_id, dmarc_row_id, domain, selector, result)
+        VALUES ('default', 11, 'example.invalid', 'selector-a', 'pass');
+      `);
+      const repository = createAssessmentFeatureRepository(
+        assessmentRepository([]),
+        sqliteTenantDatabase(sqlite),
+      );
+      const range = {
+        policyDomain: "example.invalid",
+        startEpoch: 1_787_000_000,
+        endEpoch: 1_787_200_000,
+      };
+      const before = await repository.listSelectorPassRateBuckets("default", range);
+      const baselineEvaluations = evaluatedValues;
+      expect(baselineEvaluations).toBeGreaterThan(0);
+
+      sqlite.exec(`
+        INSERT INTO report (
+          id, tenant_id, report_type, reporter_email, external_report_id,
+          policy_domain, period_start, period_end, r2_key, schema_generation,
+          received_at, record_count
+        ) VALUES (
+          8, 'default', 'dmarc-aggregate', 'receiver@other.invalid', 'report-8',
+          'other.invalid', 1787011200, 1787097600, 'raw/other.xml', 'v1',
+          '2026-08-18T00:00:00.000Z', 1
+        );
+        INSERT INTO dmarc_row (
+          id, tenant_id, report_id, source_ip, count, disposition,
+          dkim_evaluated, spf_evaluated, header_from
+        ) VALUES (13, 'default', 8, '192.0.2.46', 20, 'none', 'pass', 'fail', 'other.invalid');
+        INSERT INTO dmarc_auth_dkim (tenant_id, dmarc_row_id, domain, selector, result)
+        VALUES ('default', 13, 'other.invalid', 'selector-b', 'pass');
+      `);
+      evaluatedValues = 0;
+      await expect(repository.listSelectorPassRateBuckets("default", range)).resolves.toEqual(
+        before,
+      );
+      expect(evaluatedValues).toBe(baselineEvaluations);
+    } finally {
+      sqlite.close();
+    }
   });
 
   it("excludes unknown DKIM results from the selector pass-rate denominator", async () => {
