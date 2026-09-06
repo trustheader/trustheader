@@ -1,6 +1,5 @@
 @layer theme, base, legacy, components, utilities;
 @import "@m7kni/ui/theme.css";
-@import "./styles.css" layer(legacy);
 @import "./foundation.css" layer(legacy);
 
 * {

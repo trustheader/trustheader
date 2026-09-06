@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Panel } from "./design-system.jsx";
+import { Button } from "./shell-primitives.jsx";
 
-const groupDefinitions = [
+const groupDefinitions = Object.freeze([
   ["domains", "Monitored domains"],
   ["sources", "Source addresses"],
   ["selectors", "DKIM selectors"],
   ["reporters", "Reporters"],
   ["reports", "Report IDs"],
-];
+]);
+const SEARCH_RESULT_LIMIT = 8;
 
 export async function loadSearch(query, request = defaultFetch) {
   const normalized = query.trim();
@@ -51,50 +52,152 @@ export default function SearchPage({ search = "", request = defaultFetch }) {
 
 export function SearchView({ query = "", state = { status: "ready" }, result = null }) {
   return (
-    <section aria-label="Search" data-screen="search">
-      <h1>Search</h1>
-      <Panel as="form" action="/search" method="get" aria-label="Search monitored data">
-        <label htmlFor="global-search-query">
-          Domain, source address or CIDR, DKIM selector, reporter, or report ID
-        </label>
-        <input id="global-search-query" name="q" defaultValue={query} required maxLength={128} />
-        <button className="button button-primary" type="submit">
+    <section
+      aria-labelledby="search-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="search"
+      data-v2-list="search"
+    >
+      <header className="grid min-w-0 gap-1 border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Tools
+        </p>
+        <h1 className="text-lg font-semibold text-ink" id="search-heading">
           Search
-        </button>
-      </Panel>
-      {state.status === "loading" ? <p role="status">Searching…</p> : null}
-      {state.status === "error" ? <p role="alert">{state.message}</p> : null}
+        </h1>
+        <p className="mt-1 text-sm text-ink-soft">
+          Search across the monitored data available to this account.
+        </p>
+      </header>
+      <form
+        action="/search"
+        aria-label="Search monitored data"
+        className="grid min-w-0 items-end gap-3 border-y border-border bg-surface px-6 py-2 sm:grid-cols-[minmax(0,1fr)_auto]"
+        method="get"
+      >
+        <label className="grid min-w-0 gap-1 text-xs text-ink-muted" htmlFor="global-search-query">
+          Domain, source address or CIDR, DKIM selector, reporter, or report ID
+          <input
+            className={filterControlClass}
+            id="global-search-query"
+            maxLength={128}
+            name="q"
+            required
+            type="search"
+            defaultValue={query}
+          />
+        </label>
+        <Button type="submit">Search</Button>
+      </form>
+      {state.status === "loading" ? (
+        <p
+          className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
+          role="status"
+        >
+          Searching…
+        </p>
+      ) : null}
+      {state.status === "error" ? (
+        <p
+          className="border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+          role="alert"
+        >
+          {state.message}
+        </p>
+      ) : null}
       {result?.totalResults === 0 ? (
-        <Panel aria-label="No search results">
-          <h2>No results for “{result.query}”</h2>
-          <p>
+        <section
+          aria-label="No search results"
+          className="border-l-2 border-strong bg-surface px-6 py-4"
+        >
+          <h2 className="text-sm font-semibold text-ink">No results for “{result.query}”</h2>
+          <p className="mt-1 text-sm text-ink-soft">
             Searched monitored domains, source addresses, DKIM selectors, reporters, and report IDs.
           </p>
-        </Panel>
+        </section>
       ) : null}
       {result?.totalResults > 0 ? (
-        <div aria-label={`Results for ${result.query}`}>
+        <div
+          aria-label={`Results for ${result.query}`}
+          className="grid min-w-0 gap-6"
+          data-search-results
+        >
           {result.groups.map((group) => (
-            <section key={group.kind} aria-label={group.label}>
-              <h2>{group.label}</h2>
-              {group.results.length === 0 ? (
-                <p>No matches.</p>
-              ) : (
-                <ul>
-                  {group.results.map((item) => (
-                    <li key={`${group.kind}:${item.href}:${item.label}`}>
-                      <a href={item.href}>{item.label}</a> <span>{item.detail}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            <SearchGroup key={group.kind} group={group} />
           ))}
           {result.truncated ? (
-            <p role="status">Results are limited. Refine the search to see a narrower set.</p>
+            <p
+              aria-live="polite"
+              className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
+              role="status"
+            >
+              Results are limited. Refine the search to see a narrower set.
+            </p>
           ) : null}
         </div>
       ) : null}
+    </section>
+  );
+}
+
+function SearchGroup({ group }) {
+  const headingId = `search-${group.kind}-heading`;
+  const results = group.results.slice(0, SEARCH_RESULT_LIMIT);
+  return (
+    <section aria-labelledby={headingId} className="grid min-w-0" data-search-group={group.kind}>
+      <header className="border-y border-border bg-surface px-6 py-3">
+        <h2 className="text-md font-semibold text-ink" id={headingId}>
+          {group.label}
+        </h2>
+      </header>
+      {results.length === 0 ? (
+        <p
+          className="border-b border-border bg-surface px-6 py-4 text-sm text-ink-soft"
+          role="status"
+        >
+          No matches.
+        </p>
+      ) : (
+        <div
+          aria-label={`Scrollable ${group.label.toLowerCase()} search results`}
+          className={tableRegionClass}
+          data-search-results-region
+          role="region"
+          tabIndex={0}
+        >
+          <table className="w-full min-w-[32rem] border-collapse text-sm text-ink-soft">
+            <caption className="sr-only">{group.label} search results</caption>
+            <thead className="text-left text-xs text-ink-muted">
+              <tr className="border-b border-border">
+                <th className={`${tableHeadClass} pl-6`} scope="col">
+                  Result
+                </th>
+                <th className={`${tableHeadClass} pr-6`} scope="col">
+                  Context
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {results.map((item) => (
+                <tr
+                  className="border-b border-border last:border-0 hover:bg-hover"
+                  key={`${group.kind}:${item.href}:${item.label}`}
+                >
+                  <th className={`${tableCellClass} pl-6 text-left`} scope="row">
+                    <a
+                      className="break-all font-mono text-sm font-medium text-ink underline decoration-border underline-offset-4 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                      href={item.href}
+                    >
+                      {item.label}
+                    </a>
+                  </th>
+                  <td className={`${tableCellClass} pr-6 text-ink-muted`}>{item.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }
@@ -126,7 +229,7 @@ function isSearchResponse(value, query) {
         group.kind === definition[0] &&
         group.label === definition[1] &&
         Array.isArray(group.results) &&
-        group.results.length <= 8 &&
+        group.results.length <= SEARCH_RESULT_LIMIT &&
         group.results.every(
           (item) =>
             item !== null &&
@@ -143,3 +246,11 @@ function isSearchResponse(value, query) {
     value.totalResults === value.groups.reduce((total, group) => total + group.results.length, 0)
   );
 }
+
+const filterControlClass =
+  "h-7 min-w-0 rounded-sm border border-border-strong bg-raised px-2 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+const tableRegionClass =
+  "w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+const tableHeadClass =
+  "h-8 border-b border-border px-2 text-left text-xs font-medium text-ink-muted";
+const tableCellClass = "h-9 px-2 text-sm text-ink";

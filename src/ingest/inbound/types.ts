@@ -1,7 +1,8 @@
 export const INBOUND_COPY_KIND = "inbound-copy" as const;
+export const INBOUND_NOT_ASSESSABLE_KIND = "inbound-not-assessable" as const;
 export const INBOUND_VERDICT_PROVENANCE = "unverified-channel" as const;
 
-/** Chosen from the persisted, operator-selected inbound channel configuration. */
+/** Chosen from the recognised inbound copy shape; channel configuration remains setup metadata. */
 export type InboundAuthenticationEvidencePolicy =
   | "rfc8601-only"
   | "rfc8617-arc"
@@ -59,6 +60,20 @@ export interface InboundCopyMessage {
   readonly capture?: InboundCaptureRequest;
   readonly verdictProvenance: typeof INBOUND_VERDICT_PROVENANCE;
 }
+
+/**
+ * A recognised inbound route whose message cannot supply a qualifying copy.
+ * It intentionally contains no observed message fields or derived identity.
+ */
+export interface InboundNotAssessableMessage {
+  readonly kind: typeof INBOUND_NOT_ASSESSABLE_KIND;
+  readonly tenantId: string;
+  readonly receiptId: string;
+  readonly receivedAt: string;
+  readonly reason: "no-evaluable-evidence";
+}
+
+export type InboundQueueMessage = InboundCopyMessage | InboundNotAssessableMessage;
 
 export interface ParsedInboundVerdict {
   readonly method: string;

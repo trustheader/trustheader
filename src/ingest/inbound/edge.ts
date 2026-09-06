@@ -10,8 +10,9 @@ import { extractInboundHeaders, takeExtractedInboundSender } from "./headers";
 import { classifyDisplayNameMismatch, inboundSenderHmac } from "./sender-evidence";
 import {
   INBOUND_COPY_KIND,
+  INBOUND_NOT_ASSESSABLE_KIND,
   type InboundAuthenticationEvidencePolicy,
-  type InboundCopyMessage,
+  type InboundQueueMessage,
 } from "./types";
 
 export interface InboundEdgeEmail {
@@ -24,7 +25,7 @@ export interface InboundEdgeEmail {
 
 export interface InboundEdgeEnvironment extends InboundAdmissionConfigEnvironment {
   readonly DB?: D1Database;
-  readonly INGEST_QUEUE: { send(message: InboundCopyMessage): Promise<unknown> };
+  readonly INGEST_QUEUE: { send(message: InboundQueueMessage): Promise<unknown> };
   /** Stateful tenant reservation; absent means inbound analysis remains closed. */
   readonly INBOUND_ADMISSION_POLICY?: InboundAdmissionPolicy;
   readonly INBOUND_ANALYSIS_ENABLED?: string;
@@ -95,11 +96,18 @@ export async function handleInboundCopyAtEdge(input: {
     tenantDomains,
     new Set([identity.reportingDomain]),
   );
-  if (
-    classified.classification === "ordinary-mail" ||
-    classified.classification === "outbound-copy" ||
-    classified.evidence.senderDomain === null
-  ) {
+  if (classified.classification === "outbound-copy") {
+    return true;
+  }
+  const receiptId = input.receiptId?.() ?? crypto.randomUUID();
+  if (classified.classification === "ordinary-mail" || classified.evidence.senderDomain === null) {
+    await input.env.INGEST_QUEUE.send({
+      kind: INBOUND_NOT_ASSESSABLE_KIND,
+      tenantId: resolution.tenantId,
+      receiptId,
+      receivedAt: input.receivedAt,
+      reason: "no-evaluable-evidence",
+    });
     return true;
   }
   const capture = buildInboundCaptureRequest(
@@ -115,7 +123,7 @@ export async function handleInboundCopyAtEdge(input: {
 
   await input.env.INGEST_QUEUE.send({
     kind: INBOUND_COPY_KIND,
-    receiptId: input.receiptId?.() ?? crypto.randomUUID(),
+    receiptId,
     tenantId: resolution.tenantId,
     correspondent: {
       senderDomain: classified.evidence.senderDomain,
@@ -125,7 +133,7 @@ export async function handleInboundCopyAtEdge(input: {
     receivedAt: input.receivedAt,
     classification: classified.classification,
     headers: classified.evidence,
-    authenticationEvidencePolicy: authenticationEvidencePolicyFor(resolution.providerPath),
+    authenticationEvidencePolicy: authenticationEvidencePolicyFor(classified.classification),
     ...(capture === undefined ? {} : { capture }),
     verdictProvenance: classified.verdictProvenance,
   });
@@ -209,12 +217,11 @@ async function resolveInboundChannel(
 }
 
 function authenticationEvidencePolicyFor(
-  providerPath: "microsoft-365" | "google-workspace",
+  classification: "journal-wrapper" | "dual-delivery",
 ): InboundAuthenticationEvidencePolicy {
-  // The persisted channel configuration chooses this policy; attacker-controlled
-  // message syntax never selects provider tolerance. ARC content remains
-  // unverified-channel evidence under either profile.
-  return providerPath === "microsoft-365" ? "rfc8617-arc-microsoft-365" : "rfc8617-arc";
+  // ARC remains unverified-channel evidence under either syntax policy. The
+  // recognised envelope shape selects only the parser's documented tolerance.
+  return classification === "journal-wrapper" ? "rfc8617-arc-microsoft-365" : "rfc8617-arc";
 }
 
 function sameReportingDomain(identity: InboundRecipientIdentity, reportingDomain: string): boolean {

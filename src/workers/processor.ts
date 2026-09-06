@@ -63,6 +63,7 @@ import {
 import {
   createD1InboundAssessabilityStore,
   createTrustedInboundMxObservation,
+  persistInboundNotAssessableMessage,
   persistInboundQuality,
   type TrustedInboundMxObservation,
 } from "../features/inbound/verdict-quality";
@@ -76,6 +77,7 @@ import {
 } from "../ingest/inbound/capture";
 import {
   isInboundCopyMessage,
+  isInboundNotAssessableMessage,
   parseInboundAuthenticationEvidence,
   persistInboundCopyMessage,
 } from "../ingest/inbound/queue";
@@ -123,6 +125,7 @@ import {
   createD1ObservedSourceDatabase,
   createObservedSourceEnrichmentSink,
 } from "../storage/observed-source";
+import { replayPreResolutionArchives } from "../storage/pre-resolution-replay";
 import {
   claimPreResolutionProcessing,
   clearPreResolutionArchive,
@@ -147,7 +150,6 @@ import {
   RECEIPT_EVENT_RETENTION_DAYS,
 } from "../storage/receipt-events";
 import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
-import { replayPreResolutionArchives } from "../storage/pre-resolution-replay";
 import {
   drainPendingAuthenticityReplays,
   type PendingAuthenticityReplayReference,
@@ -983,6 +985,18 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       if (batch.queue.endsWith("-dlq")) {
         const reportDeadLetters: Message[] = [];
         for (const message of batch.messages) {
+          if (isInboundNotAssessableMessage(message.body)) {
+            try {
+              await persistInboundNotAssessableMessage(
+                message.body,
+                createD1InboundAssessabilityStore(env.DB),
+              );
+              message.ack();
+            } catch {
+              message.retry({ delaySeconds: 30 });
+            }
+            continue;
+          }
           if (!isInboundCopyMessage(message.body)) {
             reportDeadLetters.push(message);
             continue;
@@ -1192,6 +1206,18 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       };
       const reportMessages: Message[] = [];
       for (const message of batch.messages) {
+        if (isInboundNotAssessableMessage(message.body)) {
+          try {
+            await persistInboundNotAssessableMessage(
+              message.body,
+              createD1InboundAssessabilityStore(env.DB),
+            );
+            message.ack();
+          } catch {
+            message.retry({ delaySeconds: 30 });
+          }
+          continue;
+        }
         if (!isInboundCopyMessage(message.body)) {
           reportMessages.push(message);
           continue;

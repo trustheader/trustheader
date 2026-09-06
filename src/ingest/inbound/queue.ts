@@ -9,8 +9,10 @@ import { type InboundEvidenceDatabase, writeInboundEvidence } from "./repository
 import { isInboundSenderHmac } from "./sender-evidence";
 import {
   INBOUND_COPY_KIND,
+  INBOUND_NOT_ASSESSABLE_KIND,
   INBOUND_VERDICT_PROVENANCE,
   type InboundCopyMessage,
+  type InboundNotAssessableMessage,
   type ParsedInboundVerdict,
 } from "./types";
 
@@ -46,6 +48,27 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
       value.authenticationEvidencePolicy === "rfc8617-arc" ||
       value.authenticationEvidencePolicy === "rfc8617-arc-microsoft-365") &&
     (value.capture === undefined || captureRequest(value.capture))
+  );
+}
+
+/** Reject any message field beyond the fixed no-content non-assessable contract. */
+export function isInboundNotAssessableMessage(
+  value: unknown,
+): value is InboundNotAssessableMessage {
+  if (!isRecord(value) || value.kind !== INBOUND_NOT_ASSESSABLE_KIND) return false;
+  return (
+    typeof value.tenantId === "string" &&
+    typeof value.receiptId === "string" &&
+    validTimestamp(value.receivedAt) &&
+    value.reason === "no-evaluable-evidence" &&
+    Object.keys(value).every(
+      (key) =>
+        key === "kind" ||
+        key === "tenantId" ||
+        key === "receiptId" ||
+        key === "receivedAt" ||
+        key === "reason",
+    )
   );
 }
 
@@ -231,4 +254,8 @@ function captureRequest(value: unknown): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validTimestamp(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value));
 }

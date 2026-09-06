@@ -242,6 +242,27 @@ describe("processor recipient resolution boundary", () => {
     expect(releasePreResolution).toHaveBeenCalledWith(message, "claim-a");
   });
 
+  it("records unknown inbound shapes through main and dead-letter queues without report lifecycle writes", async () => {
+    const database = lifecycleDatabase();
+    const handler = createProcessorHandler();
+    for (const queue of ["ingest", "ingest-dlq"]) {
+      const item = queueMessage({
+        kind: "inbound-not-assessable",
+        tenantId: "tenant-a",
+        receiptId: "unknown-shape-a",
+        receivedAt: "2026-09-06T00:00:00.000Z",
+        reason: "no-evaluable-evidence",
+      });
+      await handler.queue(queueBatch(queue, item), processorEnvironment(database.binding));
+      expect(item.ack).toHaveBeenCalledOnce();
+      expect(item.retry).not.toHaveBeenCalled();
+    }
+    expect(database.qualityWrites).toHaveLength(2);
+    expect(database.qualityWrites[0]).toContain("not-assessable");
+    expect(database.tenantLifecycleSql).toEqual([]);
+    expect(database.preResolutionKeys).toEqual([]);
+  });
+
   it("uses only the global lifecycle across the main-queue and pre-resolution DLQ boundary", async () => {
     const database = lifecycleDatabase();
     const deadLetters: unknown[] = [];
@@ -318,6 +339,7 @@ function queueBatch(queue: string, queuedMessage: Message): MessageBatch {
 function lifecycleDatabase() {
   const preResolutionKeys: string[] = [];
   const tenantLifecycleSql: string[] = [];
+  const qualityWrites: unknown[][] = [];
   const binding = {
     prepare(sql: string) {
       let params: readonly unknown[] = [];
@@ -337,6 +359,10 @@ function lifecycleDatabase() {
           throw new Error(`unexpected D1 all: ${sql}`);
         },
         run() {
+          if (sql.includes("INSERT INTO inbound_assessability")) {
+            qualityWrites.push([...params]);
+            return Promise.resolve({ meta: { changes: 1 } });
+          }
           if (sql.includes("INSERT INTO pre_resolution_ingest_archive")) {
             const key = String(params[0]);
             const changes = preResolutionKeys.includes(key) ? 0 : 1;
@@ -357,6 +383,7 @@ function lifecycleDatabase() {
     binding: binding as unknown as D1Database,
     preResolutionKeys,
     tenantLifecycleSql,
+    qualityWrites,
   };
 }
 

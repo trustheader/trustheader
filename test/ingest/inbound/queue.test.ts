@@ -3,10 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   extractVerdicts,
   isInboundCopyMessage,
+  isInboundNotAssessableMessage,
   parseInboundAuthenticationEvidence,
   persistInboundCopyMessage,
 } from "../../../src/ingest/inbound/queue";
-import type { InboundCopyMessage } from "../../../src/ingest/inbound/types";
+import type {
+  InboundCopyMessage,
+  InboundNotAssessableMessage,
+} from "../../../src/ingest/inbound/types";
 
 const message: InboundCopyMessage = {
   kind: "inbound-copy",
@@ -39,7 +43,28 @@ const capture = {
   },
 };
 
+const notAssessableMessage: InboundNotAssessableMessage = {
+  kind: "inbound-not-assessable",
+  tenantId: "tenant-a",
+  receiptId: "receipt-unassessable",
+  receivedAt: "2026-08-24T12:00:00.000Z",
+  reason: "no-evaluable-evidence",
+};
+
 describe("inbound metadata queue processing", () => {
+  it("recognises only the fixed metadata-only non-assessable variant", () => {
+    expect(isInboundNotAssessableMessage(notAssessableMessage)).toBe(true);
+    expect(
+      isInboundNotAssessableMessage({ ...notAssessableMessage, headers: { secret: "discard" } }),
+    ).toBe(false);
+    expect(isInboundNotAssessableMessage({ ...notAssessableMessage, reason: "other-reason" })).toBe(
+      false,
+    );
+    expect(
+      isInboundNotAssessableMessage({ ...notAssessableMessage, receivedAt: "not-a-timestamp" }),
+    ).toBe(false);
+  });
+
   it("recognises the closed body-free discriminator and persists extracted verdicts", async () => {
     const batch = vi.fn(async () => undefined);
     const prepare = vi.fn(() => ({ bind: vi.fn(() => ({})) }));

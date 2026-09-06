@@ -1,13 +1,18 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
+import type { TenantDatabase, TenantStatement } from "../../../src/data/tenant";
 import type { DomainDnsSnapshot, DomainDnsSnapshotRecord } from "../../../src/domains/snapshot";
 import {
   assessInboundEvidence,
+  createD1InboundAssessabilityStore,
   createTrustedInboundMxObservation,
   type InboundAssessabilityStore,
+  persistInboundNotAssessableMessage,
   persistInboundQuality,
   summariseInboundVerdicts,
 } from "../../../src/features/inbound/verdict-quality";
 import { parseAuthenticationEvidence } from "../../../src/ingest/inbound/authentication-results";
+import type { InboundNotAssessableMessage } from "../../../src/ingest/inbound/types";
 
 const directMx = {
   status: "available" as const,
@@ -404,6 +409,66 @@ describe("inbound verdict quality", () => {
     expect(save).toHaveBeenCalledWith("tenant-a", assessment, "2026-08-26T00:00:00.000Z");
   });
 
+  it("persists the fixed non-assessable message without evaluating message evidence", async () => {
+    const save = vi.fn<InboundAssessabilityStore["save"]>(() => Promise.resolve());
+    const message: InboundNotAssessableMessage = {
+      kind: "inbound-not-assessable",
+      tenantId: "tenant-a",
+      receiptId: "receipt-unassessable",
+      receivedAt: "2026-08-26T00:00:00.000Z",
+      reason: "no-evaluable-evidence",
+    };
+    const assessment = await persistInboundNotAssessableMessage(message, {
+      load: vi.fn(() => Promise.resolve(null)),
+      save,
+    });
+
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      reason: "no-evaluable-evidence",
+      scoreable: false,
+    });
+    expect(save).toHaveBeenCalledWith("tenant-a", assessment, message.receivedAt);
+  });
+
+  it("does not let an older queued quality observation replace a newer assessment", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`
+      CREATE TABLE tenant (tenant_id TEXT PRIMARY KEY);
+      CREATE TABLE inbound_assessability (
+        tenant_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        assessed_at TEXT NOT NULL,
+        reason TEXT
+      );
+      INSERT INTO tenant (tenant_id) VALUES ('tenant-a');
+    `);
+    const store = createD1InboundAssessabilityStore(sqliteTenantDatabase(sqlite));
+
+    await persistInboundQuality({
+      tenantId: "tenant-a",
+      store,
+      assessedAt: "2026-08-26T01:00:00.000Z",
+      mxObservation: directMx,
+      headers: directHeaders,
+    });
+    await persistInboundNotAssessableMessage(
+      {
+        kind: "inbound-not-assessable",
+        tenantId: "tenant-a",
+        receiptId: "receipt-older",
+        receivedAt: "2026-08-26T02:00:00.000+02:00",
+        reason: "no-evaluable-evidence",
+      },
+      store,
+    );
+
+    expect(
+      sqlite.prepare("SELECT status, assessed_at, reason FROM inbound_assessability").get(),
+    ).toEqual({ status: "assessable", assessed_at: "2026-08-26T01:00:00.000Z", reason: null });
+    sqlite.close();
+  });
+
   it("bounds hostile MX/header values before retaining evidence", () => {
     const secret = "should-not-be-retained";
     const assessment = assessInboundEvidence({
@@ -478,4 +543,34 @@ function mxRecord(overrides: Partial<DomainDnsSnapshotRecord> = {}): DomainDnsSn
     errorCode: null,
     ...overrides,
   };
+}
+
+function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
+  return {
+    prepare(sql: string): TenantStatement {
+      let bindings: readonly unknown[] = [];
+      return {
+        bind(...values) {
+          bindings = values;
+          return this;
+        },
+        async first() {
+          return sqlite.prepare(sql).get(...sqliteBindings(bindings)) ?? null;
+        },
+        async all() {
+          return { results: sqlite.prepare(sql).all(...sqliteBindings(bindings)) };
+        },
+        async run() {
+          return sqlite.prepare(sql).run(...sqliteBindings(bindings));
+        },
+      };
+    },
+  };
+}
+
+function sqliteBindings(values: readonly unknown[]): SQLInputValue[] {
+  return values.map((value) => {
+    if (value === null || typeof value === "string" || typeof value === "number") return value;
+    throw new Error("test database received a non-SQL binding");
+  });
 }

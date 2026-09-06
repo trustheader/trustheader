@@ -9,7 +9,7 @@ import { FIXED_PRE_QUEUE_DURABLE_INBOX_ID } from "../ingest/durable-inbox/state-
 import type { InboundAdmissionPolicy } from "../ingest/inbound/admission";
 import { InboundAdmissionState as InboundAdmissionStateBase } from "../ingest/inbound/admission-state";
 import { handleInboundCopyAtEdge } from "../ingest/inbound/edge";
-import type { InboundCopyMessage } from "../ingest/inbound/types";
+import type { InboundCopyMessage, InboundNotAssessableMessage } from "../ingest/inbound/types";
 import { handleProbeAtIngest } from "../ingest/probe";
 import { decideSmtpAdmission, type SmtpAdmissionLimiter } from "../ingest/smtp-admission";
 import {
@@ -47,7 +47,9 @@ interface IngestEnvironment extends OtlpExportEnvironment {
   ARCHIVE: ArchiveBucket;
   DB?: D1Database;
   INGEST_QUEUE: {
-    send(message: IngestMessage | InboundCopyMessage): Promise<unknown>;
+    send(
+      message: IngestMessage | InboundCopyMessage | InboundNotAssessableMessage,
+    ): Promise<unknown>;
   };
   INGEST_RATE_LIMITER?: SmtpAdmissionLimiter;
   INBOUND_ADMISSION_STATE?: DurableObjectNamespace;

@@ -7,7 +7,7 @@ import {
 import { handleInboundCopyAtEdge } from "../../../src/ingest/inbound/edge";
 import { extractVerdicts, persistInboundCopyMessage } from "../../../src/ingest/inbound/queue";
 import { inboundSenderHmac } from "../../../src/ingest/inbound/sender-evidence";
-import type { InboundCopyMessage } from "../../../src/ingest/inbound/types";
+import type { InboundCopyMessage, InboundQueueMessage } from "../../../src/ingest/inbound/types";
 
 const token = "a".repeat(48);
 const receivedAt = "2026-08-24T12:00:00.000Z";
@@ -368,45 +368,62 @@ describe("inbound edge integration", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["microsoft-365", "rfc8617-arc-microsoft-365"],
-    ["google-workspace", "rfc8617-arc"],
-  ] as const)(
-    "cancels at the header boundary and queues metadata with the %s route policy",
-    async (providerPath, expectedPolicy) => {
-      const input = stream([
-        "From: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nAuthentication-Results: receiver.invalid; spf=pass\r\n\r\n",
-        "SECRET BODY",
-      ]);
-      const queued: unknown[] = [];
+  it.each(["microsoft-365", "google-workspace"] as const)(
+    "chooses the ARC dialect from each observed shape, not the %s channel label",
+    async (providerPath) => {
+      const queued: InboundQueueMessage[] = [];
+      const environment = {
+        DB: directoryDatabase([activeAddress(providerPath)], ["tenant.invalid"]),
+        INGEST_QUEUE: { send: async (message: InboundQueueMessage) => void queued.push(message) },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      };
+      const direct = stream(
+        "From: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nAuthentication-Results: receiver.invalid; spf=pass\r\n\r\nSECRET BODY",
+      );
+      const wrapped = stream(
+        "Content-Type: multipart/mixed; boundary=journal\r\n\r\n--journal\r\nContent-Type: message/rfc822\r\n\r\nFrom: Sender <sender@source.invalid>\r\nTo: User <user@tenant.invalid>\r\nARC-Authentication-Results: i=1; receiver.invalid; dkim=pass header.d=source.invalid\r\n\r\nSECRET BODY",
+      );
+
       await handleInboundCopyAtEdge({
         message: {
           to: `inbound-${token}@reports.invalid`,
-          raw: input.raw,
+          raw: direct.raw,
           rawSize: 180,
           setReject: vi.fn(),
         },
-        env: {
-          DB: directoryDatabase([activeAddress(providerPath)], ["tenant.invalid"]),
-          INGEST_QUEUE: {
-            send(message) {
-              queued.push(message);
-              return Promise.resolve();
-            },
-          },
-          ...admissionConfig,
-          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
-          INBOUND_ANALYSIS_ENABLED: "true",
-          REPORTING_DOMAIN: "reports.invalid",
-        },
+        env: environment,
         receivedAt,
-        receiptId: () => "receipt-synthetic",
+        receiptId: () => "receipt-direct",
       });
-      expect(input.cancel).toHaveBeenCalledOnce();
-      expect(queued).toHaveLength(1);
-      expect(queued[0]).toMatchObject({ authenticationEvidencePolicy: expectedPolicy });
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: wrapped.raw,
+          rawSize: 256,
+          setReject: vi.fn(),
+        },
+        env: environment,
+        receivedAt,
+        receiptId: () => "receipt-wrapped",
+      });
+
+      expect(queued).toHaveLength(2);
+      expect(queued).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            classification: "dual-delivery",
+            authenticationEvidencePolicy: "rfc8617-arc",
+          }),
+          expect.objectContaining({
+            classification: "journal-wrapper",
+            authenticationEvidencePolicy: "rfc8617-arc-microsoft-365",
+          }),
+        ]),
+      );
       const serialized = JSON.stringify(queued);
-      expect(serialized).toContain("receipt-synthetic");
       for (const forbidden of ["SECRET", "BODY", "user@", "r2Key", "raw"]) {
         expect(serialized).not.toContain(forbidden);
       }
@@ -493,13 +510,44 @@ describe("inbound edge integration", () => {
 
   it.each([
     ["ordinary-mail", "From: sender@source.invalid\r\nTo: service@reports.invalid\r\n\r\n"],
-    ["outbound-copy", "From: sender@tenant.invalid\r\nTo: recipient@outside.invalid\r\n\r\n"],
-  ])("does not queue capture for %s", async (_case, raw) => {
+    ["missing-sender", "To: user@tenant.invalid\r\n\r\n"],
+  ])("queues only fixed non-assessable metadata for %s", async (_case, raw) => {
     const send = vi.fn();
     await handleInboundCopyAtEdge({
       message: {
         to: `inbound-${token}@reports.invalid`,
         raw: stream(raw).raw,
+        rawSize: 96,
+        setReject: vi.fn(),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        INBOUND_CAPTURE_MODE:
+          "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+      receiptId: () => "receipt-unassessable",
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      kind: "inbound-not-assessable",
+      tenantId: "tenant-a",
+      receiptId: "receipt-unassessable",
+      receivedAt,
+      reason: "no-evaluable-evidence",
+    });
+  });
+
+  it("does not queue an outbound copy or capture", async () => {
+    const send = vi.fn();
+    await handleInboundCopyAtEdge({
+      message: {
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream("From: sender@tenant.invalid\r\nTo: recipient@outside.invalid\r\n\r\n").raw,
         rawSize: 96,
         setReject: vi.fn(),
       },

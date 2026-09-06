@@ -1,3 +1,79 @@
+/* Residual element and chart behavior retained when the obsolete stylesheet was retired. */
+body {
+  min-width: 20rem;
+}
+a {
+  font-weight: 650;
+}
+a:hover {
+  color: var(--accent-strong);
+}
+.skip-link {
+  transform: translateY(-150%);
+}
+.skip-link:focus {
+  transform: translateY(0);
+}
+.panel h2,
+.empty-state h2 {
+  margin-top: 0;
+}
+.button,
+:where(button:not([data-slot="button"])) {
+  display: inline-block;
+  padding: 0.65rem 0.95rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.35rem;
+  color: var(--button-text);
+  background: var(--accent);
+  cursor: pointer;
+  font-weight: 700;
+  text-decoration: none;
+}
+.button:hover,
+:where(button:not([data-slot="button"]):hover) {
+  color: var(--button-text);
+  background: var(--accent-strong);
+}
+:where(button:not([data-slot="button"]):disabled) {
+  color: var(--muted);
+  border-color: var(--border);
+  background: var(--surface-muted);
+  cursor: not-allowed;
+}
+.button-secondary {
+  color: var(--accent);
+  background: transparent;
+  white-space: nowrap;
+}
+.button-secondary:hover {
+  color: var(--accent-strong);
+  background: var(--surface-muted);
+}
+.compliance-trend {
+  max-width: 100%;
+}
+.table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.compliance-trend table {
+  width: 100%;
+  min-width: 38rem;
+  border-collapse: collapse;
+}
+.compliance-trend caption {
+  padding: 0.75rem 0;
+  text-align: left;
+  font-weight: 700;
+}
+.compliance-trend th,
+.compliance-trend td {
+  padding: 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
 :root {
   --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;

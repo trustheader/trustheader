@@ -1,7 +1,10 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { DomainDnsSnapshot } from "../../domains/snapshot";
 import type { ParsedAuthenticationEvidence } from "../../ingest/inbound/authentication-results";
-import type { BoundedInboundHeaders } from "../../ingest/inbound/types";
+import type {
+  BoundedInboundHeaders,
+  InboundNotAssessableMessage,
+} from "../../ingest/inbound/types";
 
 export type InboundQualityStatus = "assessable" | "not-assessable" | "unavailable";
 
@@ -453,6 +456,17 @@ export async function persistInboundQuality(
   return assessment;
 }
 
+/** Persist the fixed no-content outcome carried by InboundNotAssessableMessage. */
+export async function persistInboundNotAssessableMessage(
+  message: InboundNotAssessableMessage,
+  store: InboundAssessabilityStore,
+): Promise<InboundQualityAssessment> {
+  validTimestamp(message.receivedAt);
+  const assessment = quality("not-assessable", message.reason, remediationFor(message.reason), {});
+  await store.save(message.tenantId, assessment, message.receivedAt);
+  return assessment;
+}
+
 /**
  * Apply the quality state to a verdict population. A not-assessable tenant has
  * no eligible numerator or denominator, even if its embedded headers say pass.
@@ -540,7 +554,8 @@ export function createD1InboundAssessabilityStore(
          ON CONFLICT (tenant_id) DO UPDATE SET
            status = excluded.status,
            assessed_at = excluded.assessed_at,
-           reason = excluded.reason`,
+           reason = excluded.reason
+         WHERE julianday(excluded.assessed_at) >= julianday(inbound_assessability.assessed_at)`,
         [assessment.status, assessedAt, reason],
       ).run();
     },
