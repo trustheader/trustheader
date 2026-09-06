@@ -9,8 +9,8 @@ import {
   Timestamp,
 } from "../../src/client/presentation.jsx";
 
-const foundationStyles = readFileSync(
-  new URL("../../src/client/foundation.css", import.meta.url),
+const consoleStyles = readFileSync(
+  new URL("../../src/client/console.css", import.meta.url),
   "utf8",
 );
 const reportsSource = readFileSync(
@@ -48,9 +48,9 @@ describe("operator presentation contracts", () => {
   });
 
   it("reserves underlining for explicit inline links and styles file controls", () => {
-    expect(foundationStyles).toMatch(/\.main-content a\s*\{[^}]*text-decoration: none/u);
-    expect(foundationStyles).toMatch(/\.main-content a\.inline-link\s*\{[^}]*underline/u);
-    expect(foundationStyles).toMatch(/input\[type="file"\]\)?::file-selector-button/u);
+    expect(consoleStyles).toMatch(/\.main-content a\s*\{[^}]*text-decoration: none/u);
+    expect(consoleStyles).toMatch(/\.main-content a\.inline-link\s*\{[^}]*underline/u);
+    expect(consoleStyles).toMatch(/input\[type="file"\]\)?::file-selector-button/u);
   });
 
   it("uses operator language for report and diagnostics KPI labels", () => {

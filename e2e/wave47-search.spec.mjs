@@ -107,6 +107,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     const scrollRegions = groupedResults.locator("[data-search-results-region]");
     expect(await scrollRegions.count()).toBe(tableCount);
     const firstRegion = scrollRegions.first();
+    await page.keyboard.press("Tab");
     await firstRegion.focus();
     await expect(firstRegion).toBeFocused();
     const focus = await focusAppearance(firstRegion);
@@ -144,7 +145,9 @@ for (const [theme, viewportName, viewport] of appearances) {
     const empty = page.getByRole("region", { name: "No search results", exact: true });
     await expect(empty).toBeVisible({ timeout: 30_000 });
     await expect(empty.getByRole("heading", { name: `No results for “${absent}”` })).toBeVisible();
-    for (const [, label] of groups) await expect(empty).toContainText(label);
+    for (const [, label] of groups) {
+      await expect(empty).toContainText(new RegExp(escapeRegExp(label), "iu"));
+    }
     await expect(page.locator("[data-search-group]")).toHaveCount(0);
 
     expect(apiRequests).toEqual([

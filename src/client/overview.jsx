@@ -6,16 +6,16 @@ import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export function OverviewGuidance() {
   return (
-    <details className="explanation border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
+    <details className="max-w-[42rem] border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
       <summary
         aria-controls="overview-guidance-content"
-        className="cursor-pointer font-medium text-ink"
+        className="w-fit cursor-pointer font-semibold text-accent underline decoration-dotted underline-offset-[0.2em] hover:text-accent-hover focus-visible:outline-3 focus-visible:outline-ring focus-visible:outline-offset-3"
       >
         How to read this overview
       </summary>
       <div
         id="overview-guidance-content"
-        className="explanation-content grid gap-3 pt-3"
+        className="mt-2 grid gap-3 border-l-3 border-border-strong bg-canvas px-4 py-3 [&>:first-child]:mt-0 [&>:last-child]:mb-0"
         aria-live="polite"
       >
         <p>

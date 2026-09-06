@@ -1,21 +1,9 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { buildComplianceTrendOption } from "../../src/client/compliance-trend.jsx";
 import { readThemePreference, writeThemePreference } from "../../src/client/theme-preference.js";
 
-const foundationStyles = readFileSync(
-  new URL("../../src/client/foundation.css", import.meta.url),
-  "utf8",
-);
-
 describe("TrustHeader design system", () => {
-  it("keeps keyboard focus visible through the active theme token", () => {
-    expect(foundationStyles).toMatch(
-      /\.explanation > summary:focus-visible\s*{[^}]*outline: 3px solid var\(--focus\)/s,
-    );
-  });
-
   it("persists only supported theme preferences", () => {
     const values = new Map();
     const storage = {

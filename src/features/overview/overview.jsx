@@ -35,7 +35,7 @@ export default function Overview({ overview }) {
 
       <StatStrip
         aria-label="Overview statistics"
-        className="overview-statistics-grid"
+        className="overview-statistics-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
         data-v2-stat-strip="overview-primary"
         stats={primaryStats(overview)}
       />

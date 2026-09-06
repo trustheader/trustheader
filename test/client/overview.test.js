@@ -64,10 +64,15 @@ describe("overview client", () => {
     expect(html).toContain("aligned pass rate counts messages");
     expect(html).toContain("could not be checked is not treated as passing or failing");
     expect(html).toContain("stored assessment grade does not independently qualify");
-    expect(html).toContain('class="explanation ');
+    const classTokens = [...html.matchAll(/class="([^"]*)"/gu)].flatMap(([, value]) =>
+      value.split(/\s+/u),
+    );
+    expect(classTokens).not.toContain("explanation");
     expect(html).toContain("<summary");
-    expect(html).toContain('class="explanation-content ');
+    expect(classTokens).not.toContain("explanation-content");
     expect(html).toContain('aria-controls="overview-guidance-content"');
+    expect(html).toContain('id="overview-guidance-content"');
+    expect(html).toContain('aria-live="polite"');
   });
 
   it("collapses consecutive identical assessment activity while retaining the newest link", () => {

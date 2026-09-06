@@ -297,6 +297,7 @@ export default function AppShell({
             <div className="nav-group" key={group.label}>
               <button
                 type="button"
+                title={group.label}
                 aria-expanded={expandedGroups[group.label]}
                 aria-controls={`navigation-group-${group.label}`}
                 onClick={() =>
@@ -319,7 +320,11 @@ export default function AppShell({
                       const Icon = item.icon;
                       return (
                         <li key={item.href}>
-                          <a aria-current={active ? "page" : undefined} href={href}>
+                          <a
+                            aria-current={active ? "page" : undefined}
+                            href={href}
+                            title={item.label}
+                          >
                             <Icon aria-hidden="true" size={18} />
                             <span>{item.label}</span>
                           </a>
@@ -702,7 +707,11 @@ export function hasDemoModeHint(document = globalThis.document) {
 export function DemoModeBanner({ demoMode }) {
   if (!demoMode) return null;
   return (
-    <div className="panel panel-warning demo-mode-banner" role="status" data-demo-mode="true">
+    <div
+      className="demo-mode-banner rounded-xl border border-warn"
+      role="status"
+      data-demo-mode="true"
+    >
       <strong>Demo mode</strong>
       <span>Fictional evaluation data only. Do not use this instance for real reports.</span>
     </div>
