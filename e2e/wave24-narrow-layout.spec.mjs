@@ -60,9 +60,9 @@ test("affected operator surfaces remain measurable and contained at 390px after 
   await expectPageAndHeaderContained(page);
 
   await openAtNarrowWidth(page, "/sources", '[data-screen="sources"]');
-  const sourceRows = page.locator('[data-screen="sources"] [role="listitem"]');
+  const sourceRows = page.locator('[data-screen="sources"] [data-v2-list="sources"] tbody tr');
   await expect.poll(() => sourceRows.count()).toBeGreaterThan(0);
-  expect(await overflowingElements(sourceRows), "source rows overflowing their cards").toEqual([]);
+  expect(await overflowingElements(sourceRows), "source rows overflowing their table").toEqual([]);
   await expectPageAndHeaderContained(page);
 
   await openAtNarrowWidth(

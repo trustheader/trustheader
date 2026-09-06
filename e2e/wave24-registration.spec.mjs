@@ -22,14 +22,14 @@ test("an operator sees the registration portfolio and its observed-mail signal",
     timeout: 30_000,
   });
   await expect.poll(() => requests).toEqual(["/api/v1/registration"]);
-  const portfolio = screen.getByRole("list", { name: "Registration portfolio", exact: true });
-  const firstRegistration = portfolio.getByRole("listitem").first();
+  const portfolio = screen.getByRole("table", { name: "Registration portfolio", exact: true });
+  const firstRegistration = portfolio.locator("tbody tr").first();
   await expect(firstRegistration).toBeVisible();
   await expect(firstRegistration).toContainText(
     /(?:No observed mail volume\.|Observed mail volume is available\.)/u,
   );
   const nonSendingDomain = portfolio
-    .getByRole("listitem")
+    .locator("tbody tr")
     .filter({ hasText: "archive.example.invalid" });
   if ((await nonSendingDomain.count()) === 1) {
     await expect(

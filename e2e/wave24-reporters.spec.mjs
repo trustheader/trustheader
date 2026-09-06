@@ -32,7 +32,7 @@ test("an operator sees populated reporter receipt evidence before a stopped-repo
   expect(coverageBody.status).toBe("ok");
   expect(coverageBody.data.policyDomain).toBe(domain);
   expect(Array.isArray(coverageBody.data.reporters)).toBe(true);
-  const section = page.getByRole("region", { name: "Reporters", exact: true });
+  const section = page.getByRole("region", { name: "Reporter coverage", exact: true });
   await expect(
     section.getByRole("heading", { name: "Reporter coverage", exact: true }),
   ).toBeVisible({

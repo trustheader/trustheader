@@ -7,7 +7,7 @@ const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 const controlClass =
   "h-10 min-w-0 rounded-sm border border-border bg-raised px-3 py-2 text-sm text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring";
 const primaryButtonClass =
-  "inline-flex min-h-10 w-fit items-center justify-center rounded-sm bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/80 focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+  "inline-flex min-h-10 w-fit items-center justify-center rounded-sm bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 const tableHeadClass = "h-8 px-2 text-left text-xs font-medium text-ink-muted";
 const tableCellClass = "h-9 px-2 text-sm text-ink";
 

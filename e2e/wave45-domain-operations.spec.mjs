@@ -401,8 +401,10 @@ async function assertPresentation(surface) {
     expect
       .soft(focus.visible, "Focused operation control must have a visible indicator.")
       .toBe(true);
-    expect
-      .soft(focus.contrast, "Focused operation control must meet non-text contrast.")
+    await expect
+      .poll(async () => (await focusAppearance(target)).contrast, {
+        message: "Focused operation control must meet non-text contrast after its transition.",
+      })
       .toBeGreaterThanOrEqual(3);
   }
   return count;

@@ -353,7 +353,8 @@ describe("TenantCoordinator dispatch invariants", () => {
     const stub = coordinator(tenantId);
 
     try {
-      await stub.scheduleNextRun("alert-evaluation", Date.now());
+      // This test owns dispatch; an automatically fired alarm would race the awaited handler.
+      await seedAlarm(stub, "alert-evaluation");
       await runInDurableObject(stub, async (instance) => {
         if (instance.alarm === undefined) throw new Error("Alarm missing.");
         await instance.alarm({
@@ -380,6 +381,7 @@ describe("TenantCoordinator dispatch invariants", () => {
         domain: policyDomain,
       });
     } finally {
+      await resetCoordinator(tenantId);
       await database.batch([
         database.prepare("DELETE FROM alert_event_channel WHERE tenant_id = ?").bind(tenantId),
         database.prepare("DELETE FROM alert_rule_evaluation WHERE tenant_id = ?").bind(tenantId),

@@ -7,8 +7,7 @@ const { accessHeaders } = readHarnessEnvironment();
 test.use({ extraHTTPHeaders: accessHeaders });
 
 test("dark theme button and status text meets WCAG AA contrast", async ({ page }) => {
-  // Five API GETs: one direct domain selection; then the mounted domains and reports surfaces read
-  // domain scope, report data, report-index data, and named source entities.
+  // Six API GETs: direct domain selection, one domains-page read, then four report-surface reads.
   const domainsResponse = await page.request.get("/api/v1/domains", {
     headers: { accept: "application/json" },
   });
@@ -33,6 +32,9 @@ test("dark theme button and status text meets WCAG AA contrast", async ({ page }
   await expect(page.getByRole("link", { name: "Add domain", exact: true })).toBeVisible({
     timeout: 30_000,
   });
+  await expect
+    .poll(() => apiGets.filter((entry) => entry === "/api/v1/domains:200").length)
+    .toBe(1);
   const domainRatios = await measureContrast(
     page,
     "button, a[data-slot=button], [data-slot=status-word], [data-v2-status-word]",
@@ -61,6 +63,7 @@ test("dark theme button and status text meets WCAG AA contrast", async ({ page }
   expect(apiGets.sort()).toEqual(
     [
       "/api/v1/domains:200",
+      "/api/v1/domains:200",
       "/api/v1/report-surface:200",
       "/api/v1/reports:200",
       "/api/v1/source-entities:200",
@@ -77,11 +80,11 @@ async function measureContrast(page, selector) {
     /** @param {string} value */
     const luminance = (value) => {
       const numbers = value.match(/-?[\d.]+/gu)?.map(Number) ?? [];
-      if (value.startsWith("oklch(")) {
+      if (value.startsWith("oklch(") || value.startsWith("oklab(")) {
         const [L = 0, C = 0, hue = 0] = numbers;
         const radians = (hue * Math.PI) / 180;
-        const a = C * Math.cos(radians);
-        const b = C * Math.sin(radians);
+        const a = value.startsWith("oklab(") ? C : C * Math.cos(radians);
+        const b = value.startsWith("oklab(") ? hue : C * Math.sin(radians);
         const l0 = L + 0.3963377774 * a + 0.2158037573 * b;
         const m0 = L - 0.1055613458 * a - 0.0638541728 * b;
         const s0 = L - 0.0894841775 * a - 1.291485548 * b;
@@ -105,14 +108,27 @@ async function measureContrast(page, selector) {
     };
     /** @param {Element} node */
     const effectiveBackground = (node) => {
+      const canvas = globalThis.document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext("2d", { colorSpace: "srgb" });
+      if (context === null) throw new Error("Canvas color measurement is unavailable.");
+      /** @type {string[]} */
+      const colors = [];
       /** @type {Element | null} */
       let current = node;
-      while (current instanceof Element) {
-        const color = getComputedStyle(current).backgroundColor;
-        if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+      while (current !== null) {
+        colors.push(globalThis.getComputedStyle(current).backgroundColor);
         current = current.parentElement;
       }
-      return "rgb(255, 255, 255)";
+      context.fillStyle = "white";
+      context.fillRect(0, 0, 1, 1);
+      for (const color of colors.reverse()) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      }
+      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+      return `rgb(${red}, ${green}, ${blue})`;
     };
     return nodes
       .filter(

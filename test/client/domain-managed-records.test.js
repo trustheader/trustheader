@@ -27,7 +27,8 @@ describe("managed-record rollback domain section", () => {
     expect(markup).toContain("v=spf1 ~all");
     expect(markup).toContain('data-copy-value="v=spf1 -all"');
     expect(markup).toContain('aria-label="Copy previous verified value: v=spf1 -all"');
-    expect(markup).toContain('aria-label="Copy current observed value: v=spf1 ~all"');
+    expect(markup).not.toContain('aria-label="Copy current observed value: v=spf1 ~all"');
+    expect(markup).not.toContain('data-copy-value="v=spf1 ~all"');
     expect(markup).toContain('aria-live="polite"');
     expect(markup).not.toContain("Restore known-good value");
   });

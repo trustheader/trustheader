@@ -23,3 +23,22 @@ test("focus contrast uses the painted surround for an offset outline", async ({ 
   expect(text).toHaveLength(1);
   expect(text[0]?.ratio).toBeCloseTo(21);
 });
+
+test("contrast resolves translucent OKLAB backgrounds and OKLAB foregrounds", async ({ page }) => {
+  await page.setContent(`
+    <div style="background: white">
+      <div style="background: oklab(0 0 0 / 0.5)">
+        <p style="color: white">White on composited grey</p>
+      </div>
+    </div>
+    <div style="background: black">
+      <p style="color: oklab(1 0 0)">OKLAB white on black</p>
+    </div>
+  `);
+  const text = await textContrast(page.locator("body"));
+  expect(text).toHaveLength(2);
+  // Half-opacity black over white is mid-grey; allow one sRGB pixel of rounding.
+  expect(text[0]?.ratio).toBeGreaterThan(3.9);
+  expect(text[0]?.ratio).toBeLessThan(4.1);
+  expect(text[1]?.ratio).toBeCloseTo(21);
+});

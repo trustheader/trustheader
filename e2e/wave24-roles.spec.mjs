@@ -40,7 +40,7 @@ test("authorization is closed: no bootstrap warning, configured admins, admin id
   // The authenticated service-token identity resolves to admin through the
   // configured list, and the configured list is non-empty. Identity values are
   // deliberately not asserted or recorded.
-  const currentIdentity = screen.getByRole("region", { name: "Current access identity" });
+  const currentIdentity = screen.getByRole("region", { name: "Current identity", exact: true });
   await expect(currentIdentity).toContainText("admin");
   await expect(
     screen.getByRole("heading", { name: "Configured administrator identities", exact: true }),

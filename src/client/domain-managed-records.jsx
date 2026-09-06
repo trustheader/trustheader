@@ -178,7 +178,7 @@ export function ManagedRecordDrift({
           </p>
           <div className="grid min-w-0 gap-5 lg:grid-cols-2">
             <RecordValue title="Previous verified value" observation={record.previous} copyable />
-            <RecordValue title="Current observed value" observation={record.current} copyable />
+            <RecordValue title="Current observed value" observation={record.current} />
           </div>
           {record.management === "managed" && record.restore.available ? (
             <div className="grid gap-2 border-t border-border pt-4">

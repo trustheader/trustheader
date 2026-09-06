@@ -3,28 +3,36 @@ export async function focusAppearance(locator) {
   return locator.evaluate((element) => {
     /** @param {Element} node */
     const effectiveBackground = (node) => {
+      const canvas = globalThis.document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext("2d", { colorSpace: "srgb" });
+      if (context === null) throw new Error("Canvas color measurement is unavailable.");
+      /** @type {string[]} */
+      const colors = [];
       /** @type {Element | null} */
       let current = node;
       while (current !== null) {
-        const color = globalThis.getComputedStyle(current).backgroundColor;
-        if (
-          color !== "transparent" &&
-          !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
-          !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
-        )
-          return color;
+        colors.push(globalThis.getComputedStyle(current).backgroundColor);
         current = current.parentElement;
       }
-      return "rgb(255, 255, 255)";
+      context.fillStyle = "white";
+      context.fillRect(0, 0, 1, 1);
+      for (const color of colors.reverse()) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      }
+      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+      return `rgb(${red}, ${green}, ${blue})`;
     };
     /** @param {string} value */
     const relativeLuminance = (value) => {
       const numbers = value.match(/-?[\d.]+/gu)?.map(Number) ?? [];
-      if (value.startsWith("oklch(")) {
+      if (value.startsWith("oklch(") || value.startsWith("oklab(")) {
         const [lightness = 0, chroma = 0, hue = 0] = numbers;
         const radians = (hue * Math.PI) / 180;
-        const a = chroma * Math.cos(radians);
-        const b = chroma * Math.sin(radians);
+        const a = value.startsWith("oklab(") ? chroma : chroma * Math.cos(radians);
+        const b = value.startsWith("oklab(") ? hue : chroma * Math.sin(radians);
         const l0 = lightness + 0.3963377774 * a + 0.2158037573 * b;
         const m0 = lightness - 0.1055613458 * a - 0.0638541728 * b;
         const s0 = lightness - 0.0894841775 * a - 1.291485548 * b;
@@ -74,28 +82,36 @@ export async function textContrast(locator) {
     .evaluateAll((nodes) => {
       /** @param {Element} node */
       const effectiveBackground = (node) => {
+        const canvas = globalThis.document.createElement("canvas");
+        canvas.width = 1;
+        canvas.height = 1;
+        const context = canvas.getContext("2d", { colorSpace: "srgb" });
+        if (context === null) throw new Error("Canvas color measurement is unavailable.");
+        /** @type {string[]} */
+        const colors = [];
         /** @type {Element | null} */
         let current = node;
         while (current !== null) {
-          const color = globalThis.getComputedStyle(current).backgroundColor;
-          if (
-            color !== "transparent" &&
-            !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
-            !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
-          )
-            return color;
+          colors.push(globalThis.getComputedStyle(current).backgroundColor);
           current = current.parentElement;
         }
-        return "rgb(255, 255, 255)";
+        context.fillStyle = "white";
+        context.fillRect(0, 0, 1, 1);
+        for (const color of colors.reverse()) {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+        }
+        const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+        return `rgb(${red}, ${green}, ${blue})`;
       };
       /** @param {string} value */
       const relativeLuminance = (value) => {
         const numbers = value.match(/-?[\d.]+/gu)?.map(Number) ?? [];
-        if (value.startsWith("oklch(")) {
+        if (value.startsWith("oklch(") || value.startsWith("oklab(")) {
           const [lightness = 0, chroma = 0, hue = 0] = numbers;
           const radians = (hue * Math.PI) / 180;
-          const a = chroma * Math.cos(radians);
-          const b = chroma * Math.sin(radians);
+          const a = value.startsWith("oklab(") ? chroma : chroma * Math.cos(radians);
+          const b = value.startsWith("oklab(") ? hue : chroma * Math.sin(radians);
           const l0 = lightness + 0.3963377774 * a + 0.2158037573 * b;
           const m0 = lightness - 0.1055613458 * a - 0.0638541728 * b;
           const s0 = lightness - 0.0894841775 * a - 1.291485548 * b;

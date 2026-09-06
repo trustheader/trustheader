@@ -205,7 +205,7 @@ select:focus-visible,
   text-transform: uppercase;
 }
 .button,
-:where(button) {
+:where(button:not([data-slot="button"])) {
   display: inline-block;
   padding: 0.65rem 0.95rem;
   border: 1px solid var(--accent);
@@ -217,11 +217,11 @@ select:focus-visible,
   text-decoration: none;
 }
 .button:hover,
-:where(button:hover) {
+:where(button:not([data-slot="button"]):hover) {
   color: var(--button-text);
   background: var(--accent-strong);
 }
-:where(button:disabled) {
+:where(button:not([data-slot="button"]):disabled) {
   color: var(--muted);
   border-color: var(--border);
   background: var(--surface-muted);

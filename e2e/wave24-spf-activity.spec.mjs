@@ -42,7 +42,7 @@ test("an operator previews SPF activity without publishing a DNS change", async 
   ).toBeVisible();
   await expect(screen.getByText(/absence of evidence, not proof/u)).toBeVisible();
   await expect(
-    screen.getByText("Preview only — nothing is published.", { exact: false }),
+    screen.getByText("Preview only: nothing is published.", { exact: false }),
   ).toBeVisible();
   await expect(screen.getByRole("button", { name: /publish/iu })).toHaveCount(0);
 

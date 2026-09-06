@@ -77,7 +77,7 @@ async function verifyReporters(page, domain) {
   if (empty) expect(data.reporters, "No-receipts must be a true empty state.").toEqual([]);
 
   const surface = await visit(page, "/domains/" + encodeURIComponent(domain) + "/reporters", api, {
-    screen: "Reporters",
+    screen: "Reporter coverage",
     v2: "[data-v2-list='reporters']",
   });
   await expect(surface.getByRole("heading", { name: "Reporter coverage" })).toBeVisible();
