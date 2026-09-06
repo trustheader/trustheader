@@ -110,10 +110,12 @@ elements, mixed-case enums, duplicate report IDs, trailing bytes after a valid g
 values that have never existed in any RFC. Anything touching the ingest path needs an adversarial
 case: a compression bomb, a deeply nested container, an entity-expansion attempt.
 
-`report-inbox/` is the operator's gitignored local corpus of real reports. Prefer it over the fixture
-corpus when proving a report or analytics surface, because it is real reporter output rather than
-something written to satisfy a parser. Nothing derived from it may be quoted into `backlog/`, tests,
-fixtures or docs; read `report-inbox/README.md` for what is in it and what is not importable.
+`report-inbox/` is the operator's gitignored local corpus of real reports, in any mix of formats and
+nesting: import walks it recursively and detects format from content, not from the extension. Prefer
+it over the fixture corpus when proving a report or analytics surface, because it is real reporter
+output rather than something written to satisfy a parser. Nothing derived from it may be quoted into
+`backlog/`, tests, fixtures or docs; read `report-inbox/README.md` for what is in it and what is not
+importable.
 
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.50.1 -->
