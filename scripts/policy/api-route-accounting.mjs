@@ -4,6 +4,12 @@ import path from "node:path";
 import ts from "typescript";
 
 export const PROGRAMMATIC_ONLY_ROUTES = [
+  {
+    method: "POST",
+    path: "/api/v1/receipts/:receiptId/authenticity-refresh",
+    reason:
+      "Audited operator repair of one named historical receipt through the supported API, without a dashboard control.",
+  },
   ...[
     ["GET", "/api/v1/inbound/correspondents"],
     ["GET", "/api/v1/inbound/correspondents/:domain"],
