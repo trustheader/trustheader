@@ -12,6 +12,7 @@ describe("TLS-RPT analytics view", () => {
     );
 
     expect(markup).toContain("Reported TLS delivery");
+    expect(markup).toContain('data-v2-list="tls"');
     expect(markup).toContain(
       "Public TLS-RPT submissions are not sender-verified and may be forged.",
     );
@@ -35,8 +36,9 @@ describe("TLS-RPT analytics view", () => {
     expect(markup).toContain("Receiver Alpha");
     expect(markup).toContain("Reporting-sender coverage");
     expect(markup).toContain("Certificate health by MX host");
-    expect(markup).toContain("Inconclusive");
-    expect(markup).toContain("Observed");
+    expect(markup).toContain("○ Inconclusive");
+    expect(markup).not.toContain("▫ Observed");
+    expect(markup).toContain("Observed TLS-RPT failure detail");
     expect(markup).toContain("does not safely join a certificate result type");
     expect(markup).toContain("Certificate health limitations");
     expect(markup).toContain("silence is not evidence of healthy delivery");
@@ -44,6 +46,8 @@ describe("TLS-RPT analytics view", () => {
     expect(markup).toContain("<table");
     expect(markup).toContain('scope="col"');
     expect(markup).toContain('aria-label="Scrollable TLS delivery results"');
+    expect(markup).toContain('role="region"');
+    expect(markup).toContain('tabindex="0"');
   });
 
   it("treats an empty reporting range as missing coverage, never as success", () => {
