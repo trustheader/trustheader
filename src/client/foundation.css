@@ -913,7 +913,7 @@ body {
   vertical-align: top;
 }
 :where(.main-content thead th) {
-  color: var(--color-muted);
+  color: var(--color-fg-muted);
   font-size: 0.75rem;
   font-weight: var(--weight-semibold);
   letter-spacing: 0.04em;

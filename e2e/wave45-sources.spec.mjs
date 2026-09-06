@@ -165,6 +165,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     );
     await expect(historyWrapper).toBeVisible();
     await expect(historyWrapper).toHaveAttribute("tabindex", "0");
+    await page.keyboard.press("Tab");
     await historyWrapper.focus();
     await expect(historyWrapper).toBeFocused();
     const historyFocus = await focusAppearance(historyWrapper);

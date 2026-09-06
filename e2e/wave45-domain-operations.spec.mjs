@@ -392,6 +392,7 @@ async function assertPresentation(surface) {
     'a[href]:visible, button:not([disabled]):visible, select:not([disabled]):visible, summary:visible, [tabindex="0"]:visible',
   );
   const count = Math.min(await targets.count(), 3);
+  await surface.page().keyboard.press("Tab");
   for (let index = 0; index < count; index += 1) {
     const target = targets.nth(index);
     await target.focus();
