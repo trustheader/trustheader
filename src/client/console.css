@@ -274,6 +274,10 @@
     font-size: 0.75rem;
     overflow-wrap: anywhere;
   }
+}
+
+/* Native controls override preflight while surface utilities remain authoritative. */
+@layer components {
   :where(.main-content textarea),
   :where(.main-content input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])),
   :where(.main-content select) {
@@ -304,8 +308,13 @@
 }
 
 :root {
+  color-scheme: light;
   --font-family-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
   --font-family-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * {
