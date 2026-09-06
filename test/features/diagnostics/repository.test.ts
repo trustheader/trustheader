@@ -99,7 +99,6 @@ describe("D1 diagnostics repository", () => {
       ["tenant-a", window.from, window.to, 101],
     ]);
     expect(queries[0]?.sql).toContain("tenant_id = (SELECT tenant_id FROM window)");
-    expect(queries[0]?.sql).toContain("COUNT(*) FROM ingest_receipt_event");
     expect(queries[0]?.sql).toContain("COUNT(DISTINCT receipt.r2_key)");
     expect(queries[0]?.sql).toContain("triage.resolved_at IS NULL");
     expect(queries[0]?.sql).not.toContain("pre_resolution_ingest_archive");

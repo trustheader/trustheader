@@ -141,11 +141,18 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
 }
 
 const totalsSql = `
-  WITH window (tenant_id, from_at, to_at, previous_from_at) AS (VALUES (?, ?, ?, ?))
+  WITH window (tenant_id, from_at, to_at, previous_from_at) AS (VALUES (?, ?, ?, ?)),
+  receipt_totals AS (
+    SELECT COUNT(*) AS received_payloads,
+      COUNT(CASE WHEN dead_lettered_at IS NOT NULL THEN 1 END) AS dead_lettered_payloads,
+      COUNT(CASE WHEN external_dependency_failed_at IS NOT NULL THEN 1 END) AS external_dependency_failure_payloads
+    FROM ingest_receipt_event
+    WHERE tenant_id = (SELECT tenant_id FROM window)
+      AND received_at >= (SELECT from_at FROM window)
+      AND received_at < (SELECT to_at FROM window)
+  )
   SELECT
-    (SELECT COUNT(*) FROM ingest_receipt_event
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND received_at >= (SELECT from_at FROM window)
-        AND received_at < (SELECT to_at FROM window)) AS tenant_attributed_received_payloads,
+    (SELECT received_payloads FROM receipt_totals) AS tenant_attributed_received_payloads,
     (SELECT COUNT(DISTINCT report.r2_key) FROM report
       INNER JOIN ingest_receipt_event AS receipt
         ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
@@ -184,15 +191,8 @@ const totalsSql = `
       WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'duplicate'
         AND first_seen_at >= (SELECT from_at FROM window)
         AND first_seen_at < (SELECT to_at FROM window)) AS deduplicated_payloads,
-    (SELECT COUNT(DISTINCT r2_key) FROM ingest_receipt_event
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND dead_lettered_at IS NOT NULL
-        AND received_at >= (SELECT from_at FROM window)
-        AND received_at < (SELECT to_at FROM window)) AS dead_lettered_payloads,
-    (SELECT COUNT(DISTINCT r2_key) FROM ingest_receipt_event
-      WHERE tenant_id = (SELECT tenant_id FROM window)
-        AND external_dependency_failed_at IS NOT NULL
-        AND received_at >= (SELECT from_at FROM window)
-        AND received_at < (SELECT to_at FROM window)) AS external_dependency_failure_payloads
+    (SELECT dead_lettered_payloads FROM receipt_totals) AS dead_lettered_payloads,
+    (SELECT external_dependency_failure_payloads FROM receipt_totals) AS external_dependency_failure_payloads
 `;
 
 const provenanceSql = `
