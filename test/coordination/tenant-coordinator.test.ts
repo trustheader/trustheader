@@ -811,14 +811,8 @@ describe("TenantCoordinator dispatch invariants", () => {
 
   it("completes a subjectless alert evaluation through the coordinator", async () => {
     const stub = coordinator("default");
-    await runInDurableObject(stub, async (_instance, state) => {
-      state.storage.sql.exec(
-        `INSERT INTO schedule (kind, next_run_at)
-         VALUES ('alert-evaluation', ?)`,
-        Date.now() - 1,
-      );
-      await state.storage.setAlarm(Date.now());
-    });
+    // Keep the runtime alarm in the future while this test owns the explicit dispatch below.
+    await seedAlarm(stub, "alert-evaluation");
 
     await runInDurableObject(stub, async (instance, state) => {
       await (instance as TenantCoordinator).alarm();
