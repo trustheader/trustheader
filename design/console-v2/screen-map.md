@@ -2,9 +2,15 @@
 
 Repo: `m7kni/dmarc-reporties` at `4f1c8c664eed`. Every `.jsx` surface under `src/client/` appears
 below, including the ones not drawn, so nothing falls out of scope by omission. Non-surface files
-(`main.jsx`, `routes.js`, `chart.jsx`, `presentation.jsx`, `theme-preference.js`,
-`domain-sections.js`, `product-surfaces.jsx`, `surface-shared.jsx`, `styles.css`, `foundation.css`,
-`design-system.jsx`) are listed at the end with their disposition.
+(`main.jsx`, `routes.js`, `chart.jsx`, `chart-palette.js`, `presentation.jsx`,
+`theme-preference.js`, `domain-sections.js`, `product-surfaces.jsx`, `surface-shared.jsx`,
+`shell-primitives.jsx`, `styles.css`, `foundation.css`, `design-system.jsx`) are listed at the end
+with their disposition.
+
+Three entries were added after the original derivation, at the commit that closed the mapped-route
+migration: `search.jsx`, which the first pass omitted, and `shell-primitives.jsx` and
+`chart-palette.js`, which the migration itself introduced. They take existing anatomies and
+dispositions; no archetype was added.
 
 The seven archetypes:
 
@@ -78,6 +84,7 @@ described; it is never a new anatomy.
 
 | Surface | Route | Archetype | Notes |
 | --- | --- | --- | --- |
+| `search.jsx` | `/search` | List, grouped-results variant | Not drawn. Reached from the top bar's search trigger, which is drawn on screen 01. The query form is the filter row: one labelled input and one primary action, no stat strip. The five result kinds (Monitored domains, Source addresses, DKIM selectors, Reporters, Report IDs) are five dense table sections under their own headings, in that fixed order, each capped at eight rows. Every row is a link to a destination that already exists; search never renders a detail view of its own. Identifiers mono, the trailing detail string faint, no status word. A group with no matches keeps its heading and says so. Zero results overall is the written empty state naming the five kinds that were searched. The truncation flag is a refine-the-search note beneath the last group, in an `aria-live` region. No selection and no bulk bar: results are read-only. |
 | `spam-check.jsx` | `/spam-check` | Findings | Not drawn. Check results are findings with evidence and a fix. |
 | `diagnostics.jsx` | `/diagnostics` | Explorer | Not drawn. 20KB. The event table (Event, Severity, Delivery, Detail, Recorded) is the main table; the pipeline counters (Received, Parsed, Deduped, Failed, Unknown) are the stat strip. Dead letters get their own segmented filter, not a separate panel. |
 
@@ -99,10 +106,12 @@ described; it is never a new anatomy.
 | `design-system.jsx` | Deleted. Export-by-export replacement table in `implementation-spec.md` section 6. |
 | `styles.css`, `foundation.css` | Deleted. Every value is a token or a bridged utility. |
 | `chart.jsx` | Kept. Update `echartsTheme` to the v2 token names and the new chart palette. The `aria.enabled` description and the `ResizeObserver` are already right. |
+| `chart-palette.js` | Kept. Holds the per-theme chart series derived in `implementation-spec.md`. `chart.jsx` is its only reader; no surface imports it directly. |
 | `presentation.jsx` | Kept. `Timestamp` and `formatOperatorTimestamp` are the single source of time formatting: relative in lists, absolute in detail views. Make sure every screen uses it rather than formatting inline. |
 | `theme-preference.js` | Kept unchanged. It already owns `data-theme` on the root, which is what `@custom-variant dark` binds to. |
 | `domain-sections.js` | Kept. The twelve section labels are the Detail page's tab list verbatim. |
 | `product-surfaces.jsx` | Kept as the re-export barrel. |
+| `shell-primitives.jsx` | Kept. The shared `Button`, `ErrorState`, `RouteLoadingState` and `Avatar` that the shell and every migrated surface use. Not a destination, so it carries no archetype; its rendered states come from the States archetype and `docs/patterns/states.md`. |
 | `surface-shared.jsx` | Kept, reworked. `useSurface` stays. `SurfaceState`, `SurfaceError`, `EmptyState` usage moves to the written states from `docs/patterns/states.md`. `DomainPicker`'s list of buttons becomes the top bar's domain scope select, as drawn on screen 05. |
 | `not-found.jsx` | States. One sentence and one link back. |
 | `main.jsx` | Update the font imports and the stylesheet imports. |
