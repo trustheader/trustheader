@@ -482,10 +482,12 @@ describe("Workers policy check", () => {
     expect(output).not.toContain("pre_resolution_ingest_archive omits tenant_id");
   });
 
-  it("permits only the exact reference-bound pre-resolution lease without tenant ownership", () => {
-    const output = runPolicy(
-      createFixture({
-        migration: `CREATE TABLE pre_resolution_processing_lease (
+  it.each(["'processing', 'retention'", "'processing', 'retention', 'replay'"])(
+    "permits the exact reference-bound pre-resolution lease kinds %s",
+    (kinds) => {
+      const output = runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_processing_lease (
           r2_key TEXT PRIMARY KEY,
           claim_token TEXT NOT NULL,
           claim_kind TEXT NOT NULL,
@@ -493,16 +495,17 @@ describe("Workers policy check", () => {
           expires_at INTEGER NOT NULL,
           FOREIGN KEY (r2_key) REFERENCES pre_resolution_ingest_archive (r2_key) ON DELETE CASCADE,
           CHECK (length(claim_token) BETWEEN 1 AND 128),
-          CHECK (claim_kind IN ('processing', 'retention')),
+          CHECK (claim_kind IN (${kinds})),
           CHECK (claimed_at >= 0),
           CHECK (expires_at > claimed_at)
         ) WITHOUT ROWID;`,
-      }),
-    );
+        }),
+      );
 
-    expect(output).not.toContain("pre_resolution_processing_lease omits tenant_id");
-    expect(output).not.toContain("table pre_resolution_processing_lease does not match");
-  });
+      expect(output).not.toContain("pre_resolution_processing_lease omits tenant_id");
+      expect(output).not.toContain("table pre_resolution_processing_lease does not match");
+    },
+  );
 
   it("rejects an unreferenced copy of the global pre-resolution lease exception", () => {
     expect(

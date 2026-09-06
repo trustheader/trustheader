@@ -5,10 +5,10 @@ import {
   drainExpiredFailureReports,
   expireFailureReports,
   FAILURE_REPORT_PRIVACY_NOTICE,
+  type FailureRetentionDatabase,
   purgeFailureReport,
   purgeFailureReportsForDomain,
   resolveFailureRetentionPolicy,
-  type FailureRetentionDatabase,
 } from "../../src/storage/failure-retention";
 import type { SqlCommand } from "../../src/storage/report-writer";
 
@@ -27,7 +27,7 @@ describe("failure-report retention policy", () => {
     expect(FAILURE_REPORT_PRIVACY_NOTICE.rawArchive).toContain("exception to permanent archival");
   });
 
-  it("tombstones before deleting raw bytes and derived rows", async () => {
+  it("keeps the pre-delete tombstone guard and finalizes the receipt marker after raw deletion", async () => {
     const events: string[] = [];
     const batches: (readonly SqlCommand[])[] = [];
     const database: FailureRetentionDatabase = {
@@ -40,13 +40,13 @@ describe("failure-report retention policy", () => {
       },
       all: () => Promise.resolve([]),
       batch(commands) {
-        events.push(
-          commands.some(({ sql }) =>
-            sql.includes("INSERT OR IGNORE INTO failure_report_purge_tombstone"),
-          )
-            ? "tombstone"
-            : "derived",
+        const hasTombstone = commands.some(({ sql }) =>
+          sql.includes("INSERT OR IGNORE INTO failure_report_purge_tombstone"),
         );
+        const hasReceiptMarker = commands.some(({ sql }) =>
+          sql.includes("UPDATE ingest_receipt_event"),
+        );
+        events.push(hasTombstone && hasReceiptMarker ? "finalization" : "tombstone");
         batches.push(commands);
         return Promise.resolve();
       },
@@ -70,14 +70,20 @@ describe("failure-report retention policy", () => {
     expect(events).toEqual([
       "tombstone",
       "raw:raw/dmarc-failure/2026-08-18/synthetic.eml",
-      "derived",
+      "finalization",
     ]);
     expect(batches[0]?.[0]?.sql).toContain("INSERT OR IGNORE INTO failure_report_purge_tombstone");
     expect(batches[0]?.[0]?.params).toEqual([
       "tenant-a",
       "raw/dmarc-failure/2026-08-18/synthetic.eml",
     ]);
-    const sql = (batches[1] ?? []).map(({ sql: statement }) => statement);
+    const finalization = batches[1] ?? [];
+    expect(finalization[0]?.sql).toContain("INSERT OR IGNORE INTO failure_report_purge_tombstone");
+    expect(finalization[1]).toMatchObject({
+      sql: expect.stringContaining("UPDATE ingest_receipt_event"),
+      params: [expect.any(String), "tenant-a", "raw/dmarc-failure/2026-08-18/synthetic.eml"],
+    });
+    const sql = finalization.map(({ sql: statement }) => statement);
     expect(sql).toEqual(
       expect.arrayContaining([
         expect.stringContaining("DELETE FROM report_authenticity_replay"),
@@ -91,7 +97,7 @@ describe("failure-report retention policy", () => {
     expect(
       sql.some((statement) => statement.includes("DELETE FROM report_authenticity_override")),
     ).toBe(false);
-    expect((batches[1] ?? []).every(({ params }) => params.includes("tenant-a"))).toBe(true);
+    expect(finalization.slice(2).every(({ params }) => params.includes("tenant-a"))).toBe(true);
   });
 
   it("keeps the tombstone but does not remove derived data when raw deletion fails", async () => {
@@ -126,6 +132,9 @@ describe("failure-report retention policy", () => {
       "tenant-a",
       "raw/dmarc-failure/2026-08-18/synthetic.eml",
     ]);
+    expect(batches.flat().some(({ sql }) => sql.includes("UPDATE ingest_receipt_event"))).toBe(
+      false,
+    );
   });
 
   it("does not delete raw or derived data when the tombstone write fails", async () => {

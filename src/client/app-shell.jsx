@@ -36,6 +36,7 @@ import { Avatar, Button, ErrorState, RouteLoadingState } from "./shell-primitive
 import {
   applyThemePreference,
   readThemePreference,
+  resolveThemePreference,
   writeThemePreference,
 } from "./theme-preference.js";
 
@@ -179,6 +180,7 @@ export default function AppShell({
   inboundNavigationVisible = false,
 }) {
   const [theme, setTheme] = useState(readThemePreference);
+  const [resolvedTheme, setResolvedTheme] = useState(() => resolveThemePreference(theme));
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState(() =>
     Object.fromEntries(navigation.map((group) => [group.label, true])),
@@ -193,6 +195,17 @@ export default function AppShell({
   const currentLabel = findCurrentLabel(route);
 
   useEffect(() => writeThemePreference(undefined, theme), [theme]);
+  useEffect(() => {
+    const media = globalThis.window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      applyThemePreference(undefined, theme, media);
+      setResolvedTheme(resolveThemePreference(theme, media));
+    };
+    apply();
+    if (theme !== "system") return undefined;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme]);
   useEffect(() => {
     if (!hasDemoModeHint()) return undefined;
     let cancelled = false;
@@ -253,7 +266,7 @@ export default function AppShell({
   }, [sidebarOpen]);
 
   return (
-    <div className="app" data-theme={theme}>
+    <div className="app" data-theme={resolvedTheme}>
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>

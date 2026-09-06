@@ -327,6 +327,12 @@ function lifecycleDatabase() {
           return statement;
         },
         all() {
+          if (sql.includes("AS lease_count"))
+            return Promise.resolve({
+              results: [{ lease_count: 0, lifecycle_count: preResolutionKeys.length }],
+            });
+          if (sql.includes("pre_resolution_processing_lease"))
+            return Promise.resolve({ results: [] });
           if (sql.includes("FROM ingest_address")) return Promise.resolve({ results: [] });
           throw new Error(`unexpected D1 all: ${sql}`);
         },

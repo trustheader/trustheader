@@ -16,6 +16,47 @@
     }
   ],
   "paths": {
+    "/api/v1/receipts/{receiptId}/authenticity-refresh": {
+      "post": {
+        "operationId": "refreshReceiptAuthenticity",
+        "description": "Operator-only audited refresh from the exact retained receipt archive. Rejects request bodies and query parameters. Unknown verification never admits a report. Repeating an unchanged verdict creates no report, receipt or detail row.",
+        "parameters": [
+          {
+            "name": "receiptId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stored verifier verdict, report identifier and whether it changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No receipt in the authenticated tenant."
+          },
+          "409": {
+            "description": "Evidence missing, altered, unsupported or concurrently changed."
+          },
+          "410": {
+            "description": "Raw receipt evidence has expired."
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/inbound/correspondents": {
       "get": {
         "operationId": "listInboundCorrespondents",

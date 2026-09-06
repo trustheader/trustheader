@@ -147,6 +147,7 @@ import {
   RECEIPT_EVENT_RETENTION_DAYS,
 } from "../storage/receipt-events";
 import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
+import { replayPreResolutionArchives } from "../storage/pre-resolution-replay";
 import {
   drainPendingAuthenticityReplays,
   type PendingAuthenticityReplayReference,
@@ -488,6 +489,25 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
+        try {
+          const replay = await replayPreResolutionArchives({
+            database: createD1PreResolutionArchiveDatabase(env.DB),
+            archive: env.ARCHIVE,
+            queue: env.INGEST_QUEUE,
+            now: Date.now(),
+          });
+          console.log(
+            JSON.stringify({
+              event: "pre-resolution-replay-completed",
+              worker: "processor",
+              ...replay,
+            }),
+          );
+        } catch {
+          console.error(
+            JSON.stringify({ event: "pre-resolution-replay-failed", worker: "processor" }),
+          );
+        }
         if (result.failed > 0) {
           throw new Error(`retained reconciliation failed for ${String(result.failed)} payloads`);
         }

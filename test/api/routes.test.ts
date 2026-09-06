@@ -9,6 +9,11 @@ import {
   handleListReports,
   routeApiV1Request,
 } from "../../src/api/routes";
+import {
+  type FailureRetentionDatabase,
+  purgeFailureReport,
+} from "../../src/storage/failure-retention";
+import type { SqlCommand } from "../../src/storage/report-writer";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -62,6 +67,72 @@ async function body(response: Response): Promise<unknown> {
 }
 
 describe("API v1 routing and authentication", () => {
+  it("audits a successful failure purge only after raw deletion and receipt finalization", async () => {
+    const auditAppend = vi.fn(() => Promise.resolve());
+    const batches: (readonly SqlCommand[])[] = [];
+    const events: string[] = [];
+    const database: FailureRetentionDatabase = {
+      first<T>() {
+        return Promise.resolve({
+          tenant_id: "tenant-a",
+          report_id: 77,
+          r2_key: "raw/dmarc-failure/2026-08-18/synthetic.eml",
+        } as T);
+      },
+      all: () => Promise.resolve([]),
+      batch(commands) {
+        batches.push(commands);
+        events.push(
+          commands.some(({ sql }) => sql.includes("UPDATE ingest_receipt_event"))
+            ? "finalization"
+            : "tombstone",
+        );
+        return Promise.resolve();
+      },
+    };
+    const purgeReport = (tenantId: string, reportId: number) =>
+      purgeFailureReport({
+        database,
+        archive: {
+          delete(key) {
+            events.push(`raw:${key}`);
+            return Promise.resolve();
+          },
+        },
+        tenantId,
+        reportId,
+      });
+    const response = await routeApiV1Request(
+      authenticatedRequest("/api/v1/failure-reports/77", "DELETE"),
+      {
+        ...dependencies(),
+        audit: {
+          append: auditAppend,
+          list: vi.fn(() => Promise.resolve({ events: [], nextCursor: null })),
+        },
+        purgeReport,
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(events).toEqual([
+      "tombstone",
+      "raw:raw/dmarc-failure/2026-08-18/synthetic.eml",
+      "finalization",
+    ]);
+    expect(batches[1]?.[0]?.sql).toContain("INSERT OR IGNORE INTO failure_report_purge_tombstone");
+    expect(batches[1]?.[1]?.sql).toContain("UPDATE ingest_receipt_event");
+    expect(auditAppend).toHaveBeenCalledWith(
+      "tenant-a",
+      expect.objectContaining({
+        method: "DELETE",
+        routePath: "/api/v1/failure-reports/:reportId",
+        pathParams: { reportId: "77" },
+        outcome: 200,
+      }),
+    );
+  });
+
   it("defines the frozen versioned routes", () => {
     expect(API_V1_ROUTES).toEqual([
       { method: "GET", path: "/api/v1/inbound/correspondents" },
@@ -138,6 +209,7 @@ describe("API v1 routing and authentication", () => {
       { method: "DELETE", path: "/api/v1/failure-reports/:reportId" },
       { method: "POST", path: "/api/v1/reports/import" },
       { method: "POST", path: "/api/v1/reports/reprocess" },
+      { method: "POST", path: "/api/v1/receipts/:receiptId/authenticity-refresh" },
       { method: "POST", path: "/api/v1/reports/synthetic-control/resolve" },
       { method: "POST", path: "/api/v1/assessments" },
       { method: "GET", path: "/api/v1/assessments" },

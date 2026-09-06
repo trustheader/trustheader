@@ -50,6 +50,11 @@ gen-check:
 policy-check:
     node scripts/policy/check.mjs
 
+# regenerate the reviewed identifier baseline after source is committed
+[group('gen')]
+identifiers-baseline:
+    node scripts/policy/public-identifiers.mjs --write-baseline scripts/policy/public-identifiers-baseline.json
+
 # run unit, vendor, and Workers-pool test suites (optional vitest -t filter)
 [group('check')]
 [no-exit-message]
@@ -57,10 +62,22 @@ test filter="":
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n {{ quote(filter) }} ]; then
-      npx vitest run --exclude 'test/coordination/**' --exclude 'e2e/**' --exclude 'vendor/**' -t {{ quote(filter) }}
+      npx vitest run --exclude 'test/coordination/**' --exclude 'test/container/**' --exclude 'e2e/**' --exclude 'vendor/**' -t {{ quote(filter) }}
     else
       npm run test
     fi
+
+# run focused unit test files without collecting unrelated suites
+[group('check')]
+[positional-arguments]
+test-files +files:
+    npx vitest run "$@"
+
+# run selected deployed browser workflows using the configured Access environment
+[group('release')]
+[positional-arguments]
+smoke-files +files:
+    npx playwright test --config e2e/playwright.config.mjs --workers=1 "$@"
 
 # the full local PR gate: everything that needs only the language toolchain
 [group('check')]

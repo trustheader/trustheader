@@ -173,6 +173,13 @@ export const routeInventory = [
   route("POST", "/api/v1/reports/reprocess", "report-import", "foreign-mutation", [404]),
   route(
     "POST",
+    "/api/v1/receipts/:receiptId/authenticity-refresh",
+    "reports",
+    "foreign-mutation",
+    [404],
+  ),
+  route(
+    "POST",
     "/api/v1/reports/synthetic-control/resolve",
     "report-import",
     "foreign-mutation",

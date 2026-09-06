@@ -95,7 +95,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(100);
+      expect(foreignProbes).toHaveLength(101);
       expect(createProbes).toHaveLength(9);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -469,6 +469,11 @@ function foreignAndCollectionProbes(ids) {
       { reportId: ids.foreignReportId },
       { reportId: ABSENT_ID },
     ),
+    foreignRequest(
+      "POST",
+      `/api/v1/receipts/${ids.foreignReceiptId}/authenticity-refresh`,
+      `/api/v1/receipts/${ABSENT_ID}/authenticity-refresh`,
+    ),
     foreignJson(
       "POST",
       "/api/v1/reports/synthetic-control/resolve",
@@ -779,6 +784,7 @@ function routePath(path) {
   const pathname = new URL(path, "https://dashboard.example.invalid").pathname;
   if (API_V1_ROUTES.some((route) => route.path === pathname)) return pathname;
   return pathname
+    .replace(/^\/api\/v1\/receipts\/\d+(?=\/|$)/u, "/api/v1/receipts/:receiptId")
     .replace(/^\/api\/v1\/reports\/\d+(?=\/|$)/u, "/api/v1/reports/:reportId")
     .replace(/^\/api\/v1\/failure-reports\/\d+$/u, "/api/v1/failure-reports/:reportId")
     .replace(/^\/api\/v1\/assessments\/\d+$/u, "/api/v1/assessments/:runId")
@@ -1210,6 +1216,11 @@ function seedTwoTenants(sqlite) {
     );
 
   return {
+    foreignReceiptId: Number(
+      sqlite
+        .prepare("SELECT id FROM ingest_receipt_event WHERE tenant_id = ? LIMIT 1")
+        .get(TENANT_B).id,
+    ),
     ownReportId,
     foreignReportId,
     foreignFailureReportId,

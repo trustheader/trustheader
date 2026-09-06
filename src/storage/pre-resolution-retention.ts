@@ -124,7 +124,12 @@ export async function clearPreResolutionArchive(
 }
 
 export type PreResolutionProcessingClaim =
-  | { readonly status: "claimed"; readonly claimToken: string; readonly expiresAt: number }
+  | {
+      readonly status: "claimed";
+      readonly claimToken: string;
+      readonly expiresAt: number;
+      readonly replayDerived?: boolean;
+    }
   | { readonly status: "absent" | "busy" };
 
 export async function claimPreResolutionProcessing(
@@ -134,6 +139,24 @@ export async function claimPreResolutionProcessing(
   const now = requiredEpoch(input.now, "pre-resolution processing claim time");
   const claimToken = requiredClaimToken(input.claimToken);
   const expiresAt = now + PRE_RESOLUTION_PROCESSING_LEASE_MS;
+  const replay = await database.all<{ readonly claim_token: string; readonly expires_at: number }>({
+    sql: `UPDATE pre_resolution_processing_lease
+      SET claim_token = ?, claim_kind = 'processing'
+      WHERE r2_key = ? AND claim_kind = 'replay' AND expires_at > ?
+      RETURNING claim_token, expires_at`,
+    params: [claimToken, requiredRawArchiveKey(input.r2Key), now],
+  });
+  const takenOver = replay[0];
+  if (takenOver !== undefined) {
+    if (
+      takenOver.claim_token !== claimToken ||
+      !Number.isSafeInteger(takenOver.expires_at) ||
+      takenOver.expires_at <= now ||
+      takenOver.expires_at > expiresAt
+    )
+      throw new Error("pre-resolution replay takeover returned inconsistent state");
+    return { status: "claimed", claimToken, expiresAt: takenOver.expires_at, replayDerived: true };
+  }
   const rows = await database.all<{ readonly claim_token: string; readonly expires_at: number }>({
     sql: `INSERT INTO pre_resolution_processing_lease
       (r2_key, claim_token, claim_kind, claimed_at, expires_at)
@@ -154,7 +177,7 @@ export async function claimPreResolutionProcessing(
     if (row.claim_token !== claimToken || row.expires_at !== expiresAt) {
       throw new Error("pre-resolution processing claim returned inconsistent state");
     }
-    return { status: "claimed", claimToken, expiresAt };
+    return { status: "claimed", claimToken, expiresAt: row.expires_at };
   }
   const lifecycle = await database.all<{
     readonly lease_count: number;

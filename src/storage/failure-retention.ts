@@ -127,7 +127,12 @@ async function purgeFailureTarget(
   // retry path if either R2 or the derived-store deletion then fails.
   await input.database.batch([tombstoneCommand(target.tenant_id, target.r2_key)]);
   await input.archive.delete(target.r2_key);
-  await input.database.batch(deletionCommands(target));
+  const rawDeletedAt = new Date().toISOString();
+  await input.database.batch([
+    tombstoneCommand(target.tenant_id, target.r2_key),
+    receiptRawDeletedCommand(target, rawDeletedAt),
+    ...deletionCommands(target),
+  ]);
 }
 
 export async function purgeFailureReportsForDomain(
@@ -298,6 +303,15 @@ function tombstoneCommand(tenantId: string, r2Key: string): SqlCommand {
     sql: `INSERT OR IGNORE INTO failure_report_purge_tombstone
       (tenant_id, r2_key) VALUES (?, ?)`,
     params: [tenantId, r2Key],
+  };
+}
+
+function receiptRawDeletedCommand(target: FailureTargetRow, rawDeletedAt: string): SqlCommand {
+  return {
+    sql: `UPDATE ingest_receipt_event
+      SET raw_deleted_at = COALESCE(raw_deleted_at, ?)
+      WHERE tenant_id = ? AND r2_key = ?`,
+    params: [rawDeletedAt, target.tenant_id, target.r2_key],
   };
 }
 

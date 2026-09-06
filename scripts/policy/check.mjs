@@ -345,7 +345,7 @@ function checkTenantScoping(relativePath, source, failures) {
         /^CHECK\s*\(\s*length\s*\(\s*claim_token\s*\)\s+BETWEEN\s+1\s+AND\s+128\s*\)$/iu.test(
           definitions[6] ?? "",
         ) &&
-        /^CHECK\s*\(\s*claim_kind\s+IN\s*\(\s*'processing'\s*,\s*'retention'\s*\)\s*\)$/iu.test(
+        /^CHECK\s*\(\s*claim_kind\s+IN\s*\(\s*'processing'\s*,\s*'retention'\s*(?:,\s*'replay'\s*)?\)\s*\)$/iu.test(
           definitions[7] ?? "",
         ) &&
         /^CHECK\s*\(\s*claimed_at\s*>=\s*0\s*\)$/iu.test(definitions[8] ?? "") &&

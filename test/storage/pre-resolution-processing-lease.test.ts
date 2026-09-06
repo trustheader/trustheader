@@ -80,6 +80,7 @@ function leaseDatabase(
   return {
     binding: {
       async all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
+        if (command.sql.startsWith("UPDATE pre_resolution_processing_lease")) return [];
         if (command.sql.includes("INSERT INTO pre_resolution_processing_lease")) {
           const claimToken = String(command.params[0]);
           const expiresAt = Number(command.params[2]);

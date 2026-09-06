@@ -71,6 +71,7 @@ it("rechecks committed report ownership after claiming and before deleting from 
   };
   const database: PreResolutionArchiveDatabase = {
     async all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
+      if (command.sql.startsWith("UPDATE pre_resolution_processing_lease")) return [];
       if (command.sql.startsWith("SELECT\n      r2_key")) return [target] as T[];
       if (command.sql.includes("WITH claimed_retention")) {
         return (committed ? [] : [{ r2_key: retainedKey }]) as T[];
@@ -160,6 +161,7 @@ function raceDatabase(initialLease: TestLease | null = null) {
   };
   const binding: PreResolutionArchiveDatabase = {
     async all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
+      if (command.sql.startsWith("UPDATE pre_resolution_processing_lease")) return [];
       if (command.sql.startsWith("SELECT\n      r2_key")) return [target] as T[];
       if (command.sql.startsWith("WITH claimed_retention")) {
         return lease?.kind === "retention" ? ([{ r2_key: retainedKey }] as T[]) : ([] as T[]);

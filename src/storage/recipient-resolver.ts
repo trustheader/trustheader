@@ -27,28 +27,73 @@ export function createRecipientResolvingProcessor(options: {
 }): IngestMessageProcessor {
   return {
     async process(message, attempts): Promise<void> {
-      if (message.admissionAuthority !== undefined) {
-        await processAuthorityStampedMessage(message, attempts, options);
-        return;
+      const unresolvedPointer =
+        message.tenantId === "" &&
+        message.recipientIdentity === undefined &&
+        message.admissionAuthority === undefined;
+      if (
+        (options.claimPreResolution === undefined) !==
+        (options.releasePreResolution === undefined)
+      ) {
+        throw new Error("pre-resolution processing lease adapters must be configured together");
       }
-      const resolution = await resolveIngestRecipient(
-        message,
-        options.directory,
-        options.reportingDomain,
-      );
-      if (resolution.status === "unavailable") {
-        throw new ExternalDependencyFailure(resolution.detail, "d1", "unavailable");
+      const claim = await options.claimPreResolution?.(message);
+      if (unresolvedPointer && claim === undefined)
+        throw new Error("pre-resolution replay requires a lifecycle claim");
+      if (claim?.status === "busy")
+        throw new Error("pre-resolution processing lease is already active");
+      // The lifecycle is gone after success or expiry. A duplicate pointer must not recreate it.
+      if (unresolvedPointer && claim?.status === "absent") return;
+      const claimed = claim?.status === "claimed" ? claim : null;
+      try {
+        // The replay producer carries no tenant owner. A lifecycle claim gates fresh
+        // envelope resolution, including delivery delayed beyond the replay lease.
+        const replayIdentity =
+          unresolvedPointer && claimed !== null
+            ? parseIngestRecipientIdentity(message.envelopeTo, options.reportingDomain)
+            : null;
+        const resolvedMessage =
+          replayIdentity === null ? message : { ...message, recipientIdentity: replayIdentity };
+        await resolveAndProcess(resolvedMessage, attempts, options);
+      } catch (error: unknown) {
+        const reparked =
+          error instanceof PermanentQueueFailure && error.code.startsWith("ingest-recipient-");
+        if (claimed !== null && !(unresolvedPointer && reparked)) {
+          await options.releasePreResolution?.(message, claimed.claimToken);
+        }
+        throw error;
       }
-      if (resolution.status !== "resolved") {
-        await options.recordPreResolution(message, resolution.status);
-        throw new PermanentQueueFailure(
-          `ingest-recipient-${resolution.status}`,
-          `ingest recipient resolution returned ${resolution.status}`,
-        );
-      }
-      await processResolvedMessage(message, resolution.tenantId, attempts, options);
     },
   };
+}
+
+async function resolveAndProcess(
+  message: IngestMessage,
+  attempts: number,
+  options: Parameters<typeof createRecipientResolvingProcessor>[0],
+): Promise<void> {
+  if (message.admissionAuthority !== undefined) {
+    await processAuthorityStampedMessage(message, attempts, options);
+    return;
+  }
+  const resolution = await resolveIngestRecipient(
+    message,
+    options.directory,
+    options.reportingDomain,
+  );
+  if (resolution.status === "unavailable") {
+    throw new ExternalDependencyFailure(resolution.detail, "d1", "unavailable");
+  }
+  if (resolution.status !== "resolved") {
+    // A replay lease is deliberately untouched here: unresolved re-parks must
+    // wait for its original expiry, without clearing the parent or releasing it.
+    await options.recordPreResolution(message, resolution.status);
+    throw new PermanentQueueFailure(
+      `ingest-recipient-${resolution.status}`,
+      `ingest recipient resolution returned ${resolution.status}`,
+    );
+  }
+  await processResolvedMessage(message, resolution.tenantId, attempts, options);
 }
 
 async function processAuthorityStampedMessage(
@@ -117,23 +162,8 @@ async function processResolvedMessage(
     readonly releasePreResolution?: (message: IngestMessage, claimToken: string) => Promise<void>;
   },
 ): Promise<void> {
-  if ((options.claimPreResolution === undefined) !== (options.releasePreResolution === undefined)) {
-    throw new Error("pre-resolution processing lease adapters must be configured together");
-  }
-  const claim = await options.claimPreResolution?.(message);
-  if (claim?.status === "busy") {
-    throw new Error("pre-resolution processing lease is already active");
-  }
-  const claimToken = claim?.status === "claimed" ? claim.claimToken : null;
-  try {
-    await options.processor.process({ ...message, tenantId }, attempts);
-    await options.clearPreResolution(message);
-  } catch (error: unknown) {
-    if (claimToken !== null && options.releasePreResolution !== undefined) {
-      await options.releasePreResolution(message, claimToken);
-    }
-    throw error;
-  }
+  await options.processor.process({ ...message, tenantId }, attempts);
+  await options.clearPreResolution(message);
 }
 
 async function permanentAuthorityFailure(

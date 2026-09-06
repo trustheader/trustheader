@@ -114,6 +114,8 @@ import {
 } from "../security/access";
 import { createLogger, createOperationContext, type OperationContext } from "../shared/logging";
 import { createResolver } from "../shared/resolver";
+import { refreshReceiptAuthenticity } from "../storage/receipt-authenticity-refresh";
+import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
 import type { IngestMessage } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
 import {
@@ -631,6 +633,30 @@ export async function handleAppRequest(
       exports: createD1ExportRepository(env.DB),
       ...(scheduledExports === undefined ? {} : { scheduledExports }),
       ...(reportImport === undefined ? {} : { reportImport }),
+      ...(reportImport === undefined || resolverEndpoints === null
+        ? {}
+        : {
+            receiptAuthenticityRefresh: async (input) => {
+              const result = await refreshReceiptAuthenticity({
+                ...input,
+                database,
+                archive: reportImport.archive,
+                resolver: createResolver(resolverEndpoints),
+                maxRawBytes: reportImport.maxRawBytes,
+              });
+              if (result.status === "applied" && result.replayReference !== null) {
+                try {
+                  await createArchivedReplayEnqueuer({
+                    archive: reportImport.archive,
+                    queue: reportImport.queue,
+                  })(result.replayReference);
+                } catch {
+                  /* The pending replay outbox remains durable for scheduled retry. */
+                }
+              }
+              return result;
+            },
+          }),
       ...(templateTrigger === undefined ? {} : { templateTrigger }),
       domains,
       snapshots,

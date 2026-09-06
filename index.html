@@ -17,7 +17,10 @@
         } catch {
           // System preference remains available when browser storage is disabled.
         }
-        document.documentElement.setAttribute("data-theme", theme);
+        const resolvedTheme = theme === "system"
+          ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+          : theme;
+        document.documentElement.setAttribute("data-theme", resolvedTheme);
       })();
     </script>
   </head>

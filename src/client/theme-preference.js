@@ -21,9 +21,14 @@ export function writeThemePreference(storage = browserStorage(), theme) {
   }
 }
 
-export function applyThemePreference(root = browserRoot(), theme) {
+export function resolveThemePreference(theme, media = browserThemeMedia()) {
+  if (theme === "dark" || theme === "light") return theme;
+  return media?.matches ? "dark" : "light";
+}
+
+export function applyThemePreference(root = browserRoot(), theme, media = browserThemeMedia()) {
   if (root === null || !supportedThemes.has(theme)) return;
-  root.setAttribute("data-theme", theme);
+  root.setAttribute("data-theme", resolveThemePreference(theme, media));
 }
 
 function browserStorage() {
@@ -38,4 +43,9 @@ function browserStorage() {
 function browserRoot() {
   if (typeof globalThis.document === "undefined") return null;
   return globalThis.document.documentElement ?? null;
+}
+
+function browserThemeMedia() {
+  if (typeof globalThis.window?.matchMedia !== "function") return null;
+  return globalThis.window.matchMedia("(prefers-color-scheme: dark)");
 }

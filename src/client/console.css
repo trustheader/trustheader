@@ -61,6 +61,9 @@ a {
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
 }
+.sidebar-brand a {
+  color: var(--color-fg-default);
+}
 .brand-mark {
   display: grid;
   width: 20px;

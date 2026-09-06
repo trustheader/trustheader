@@ -24,6 +24,8 @@ it("completely purges one failure report from raw and every applied derived stor
     "0011_report_evidence.sql",
     "0012_wave9.sql",
     "0013_failure_reports.sql",
+    "0023_ingest_receipt_events.sql",
+    "0030_resolved_archive_retention.sql",
   ]) {
     sqlite.exec(migration(name));
   }
@@ -62,6 +64,12 @@ it("completely purges one failure report from raw and every applied derived stor
     ) VALUES (
       'tenant-a', 78, 'auth-failure', '[]', 'example.invalid',
       'rfc9991'
+    );
+    INSERT INTO ingest_receipt_event (
+      id, tenant_id, r2_key, reporter_domain, received_at
+    ) VALUES (
+      1, 'tenant-a', 'raw/dmarc-failure/2026-08-01/failure.eml',
+      'receiver.example.invalid', '2026-08-01T00:00:00.000Z'
     );
     INSERT INTO report_warning VALUES (
       'tenant-a', 77, 0, 'pre-rfc9991-field',
@@ -113,6 +121,14 @@ it("completely purges one failure report from raw and every applied derived stor
   ).resolves.toEqual({ status: "purged", reportId: 77 });
 
   expect(deleted).toEqual(["raw/dmarc-failure/2026-08-01/failure.eml"]);
+  expect(
+    sqlite
+      .prepare(
+        `SELECT raw_deleted_at FROM ingest_receipt_event
+         WHERE tenant_id = ? AND r2_key = ?`,
+      )
+      .get("tenant-a", "raw/dmarc-failure/2026-08-01/failure.eml").raw_deleted_at,
+  ).toEqual(expect.any(String));
   for (const table of [
     "report_warning",
     "report_authenticity_reason",
@@ -163,6 +179,8 @@ it("expires a failure report received exactly at the retention cutoff", async ()
     "0011_report_evidence.sql",
     "0012_wave9.sql",
     "0013_failure_reports.sql",
+    "0023_ingest_receipt_events.sql",
+    "0030_resolved_archive_retention.sql",
   ]) {
     sqlite.exec(migration(name));
   }
@@ -224,6 +242,8 @@ it("purges only tenant-scoped expired failure-triage archives", async () => {
     "0011_report_evidence.sql",
     "0012_wave9.sql",
     "0013_failure_reports.sql",
+    "0023_ingest_receipt_events.sql",
+    "0030_resolved_archive_retention.sql",
   ]) {
     sqlite.exec(migration(name));
   }

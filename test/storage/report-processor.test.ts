@@ -1,7 +1,19 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { gzipSync, zipSync } from "fflate";
 import { expect, it, vi } from "vitest";
-
+import type { IngestMessage } from "../../src/shared/types";
+import { createArchiveMetadata } from "../../src/storage/archive";
+import { replayPreResolutionArchives } from "../../src/storage/pre-resolution-replay";
+import {
+  claimPreResolutionProcessing,
+  clearPreResolutionArchive,
+  type PreResolutionArchiveDatabase,
+  type PreResolutionSqlCommand,
+  releasePreResolutionProcessing,
+} from "../../src/storage/pre-resolution-retention";
 import { PermanentQueueFailure } from "../../src/storage/queue-consumer";
+import { createRecipientResolvingProcessor } from "../../src/storage/recipient-resolver";
 import {
   createArchivedReportProcessor,
   rollupTriageIssues,
@@ -668,6 +680,138 @@ it("triages an entity-bearing directly archived payload as permanent", async () 
     expect.arrayContaining(["malformed", "doctype-or-entity"]),
   );
 });
+
+it("rejects a replayed entity-bearing pointer before it reaches report storage", async () => {
+  const r2Key = "raw/unknown/2026-09-01/01ARZ3NDEKTSV4RRFFQ69G5FAV.xml";
+  const now = Date.parse("2026-09-06T00:00:00Z");
+  const payload =
+    '<!DOCTYPE feedback [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><feedback>&xxe;</feedback>';
+  const database = preResolutionReplayDatabase(r2Key);
+  const sent: IngestMessage[] = [];
+  const reportReads: SqlCommand[] = [];
+  const reportWrites: (readonly SqlCommand[])[] = [];
+  const triageCommands: TriageSqlCommand[] = [];
+  const archive = {
+    head: async () => ({
+      customMetadata: createArchiveMetadata({
+        envelopeFrom: "sender@example.invalid",
+        envelopeTo: `${"a".repeat(48)}@reports.example.invalid`,
+        messageId: null,
+        receivedAt: "2026-09-01T00:00:00.000Z",
+        rawSize: new TextEncoder().encode(payload).byteLength,
+        sha256: "a".repeat(64),
+      }),
+    }),
+    get: async () => ({
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(payload));
+          controller.close();
+        },
+      }),
+    }),
+  };
+  const reportProcessor = createArchivedReportProcessor({
+    archive,
+    reports: {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        reportReads.push(command);
+        return Promise.resolve(null);
+      },
+      batch(commands: readonly SqlCommand[]): Promise<void> {
+        reportWrites.push(commands);
+        return Promise.resolve();
+      },
+    },
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+  const processor = createRecipientResolvingProcessor({
+    processor: reportProcessor,
+    directory: {
+      resolve: async () => ({
+        status: "resolved",
+        tenantId: "tenant-entity",
+        policyDomain: "example.invalid",
+        ingestMode: "central",
+      }),
+    },
+    reportingDomain: "reports.example.invalid",
+    recordPreResolution: async () => {
+      throw new Error("resolved replay must not re-park");
+    },
+    clearPreResolution: async (message) => {
+      await clearPreResolutionArchive(database, message.r2Key);
+    },
+    claimPreResolution: (message) =>
+      claimPreResolutionProcessing(database, {
+        r2Key: message.r2Key,
+        now: now + 1,
+        claimToken: "hostile-replay-consumer",
+      }),
+    releasePreResolution: async (message, claimToken) => {
+      await releasePreResolutionProcessing(database, { r2Key: message.r2Key, claimToken });
+    },
+  });
+
+  await expect(
+    replayPreResolutionArchives({
+      database,
+      archive,
+      queue: { send: async (message) => void sent.push(message) },
+      now,
+    }),
+  ).resolves.toMatchObject({ replayed: 1 });
+
+  const replayed = sent[0];
+  if (replayed === undefined) throw new Error("replay did not enqueue the archived pointer");
+  await expect(processor.process(replayed, 1)).rejects.toMatchObject({
+    code: "doctype-or-entity",
+  });
+
+  expect(reportReads).toEqual([]);
+  expect(reportWrites).toEqual([]);
+  expect(triageCommands[0]?.params).toEqual(
+    expect.arrayContaining(["malformed", "doctype-or-entity"]),
+  );
+  database.close();
+});
+
+function preResolutionReplayDatabase(
+  r2Key: string,
+): PreResolutionArchiveDatabase & { readonly close: () => void } {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const migration of readdirSync("migrations")
+    .filter((name) => name.endsWith(".sql"))
+    .sort())
+    sqlite.exec(readFileSync(`migrations/${migration}`, "utf8"));
+  sqlite
+    .prepare(
+      `INSERT INTO pre_resolution_ingest_archive
+        (r2_key, received_at, resolution_outcome, first_observed_at)
+       VALUES (?, ?, 'unknown', ?)`,
+    )
+    .run(r2Key, "2026-09-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z");
+  return {
+    async all<T>(command: PreResolutionSqlCommand) {
+      return sqlite
+        .prepare(command.sql)
+        .all(...(command.params as readonly SQLInputValue[])) as T[];
+    },
+    run: async (command) => ({
+      changes: Number(
+        sqlite.prepare(command.sql).run(...(command.params as readonly SQLInputValue[])).changes,
+      ),
+    }),
+    batch: async (commands) => {
+      for (const command of commands)
+        sqlite.prepare(command.sql).run(...(command.params as readonly SQLInputValue[]));
+    },
+    close: () => sqlite.close(),
+  };
+}
 
 it("enforces the configured raw ceiling on a directly archived payload", async () => {
   const triageCommands: TriageSqlCommand[] = [];

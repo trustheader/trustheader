@@ -20,6 +20,12 @@ import type { EnqueueResult } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
 import type { DkimKeyObservationStore } from "../storage/dkim-selectors";
 import type { RawArchiveRetentionReader } from "../storage/raw-archive-retention";
+import { RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH } from "../storage/receipt-authenticity-refresh";
+import {
+  handleReceiptAuthenticityRefresh,
+  RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN,
+  type ReceiptAuthenticityRefreshOperation,
+} from "./receipt-authenticity-refresh";
 import { type AlertApiStore, handleAlertsRequest, isAlertsPath } from "./alerts";
 import { authorize } from "./authorization";
 import {
@@ -138,6 +144,7 @@ export const API_V1_ROUTES = [
   { method: "DELETE", path: "/api/v1/failure-reports/:reportId" },
   { method: "POST", path: "/api/v1/reports/import" },
   { method: "POST", path: "/api/v1/reports/reprocess" },
+  { method: "POST", path: "/api/v1/receipts/:receiptId/authenticity-refresh" },
   { method: "POST", path: "/api/v1/reports/synthetic-control/resolve" },
   { method: "POST", path: "/api/v1/assessments" },
   { method: "GET", path: "/api/v1/assessments" },
@@ -216,6 +223,7 @@ export interface ApiHandlerDependencies
     ReportImportDependencies,
     "accessEnvironment" | "accessVerification" | "tenantId" | "reports"
   >;
+  readonly receiptAuthenticityRefresh?: ReceiptAuthenticityRefreshOperation;
   readonly alerts?: AlertApiStore;
   readonly audit?: AuditEventStore;
   readonly archive?: ArchiveBucket;
@@ -292,7 +300,10 @@ export async function routeApiV1Request(
       return response;
     }
     const response = await dispatchApiV1Request(request, dependencies);
-    if (request.method !== "GET") {
+    if (
+      request.method !== "GET" &&
+      !(route.path === RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH && response.status === 200)
+    ) {
       await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
     }
     return response;
@@ -333,6 +344,16 @@ async function dispatchApiV1Request(
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
   const pathname = new URL(request.url).pathname;
+  if (RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN.test(pathname)) {
+    return handleReceiptAuthenticityRefresh(request, {
+      accessEnvironment: dependencies.accessEnvironment,
+      accessVerification: dependencies.accessVerification,
+      tenantId: dependencies.tenantId,
+      ...(dependencies.receiptAuthenticityRefresh === undefined
+        ? {}
+        : { refresh: dependencies.receiptAuthenticityRefresh }),
+    });
+  }
   const inboundCorrespondentsResponse = await wave27InboundCorrespondents.handle(
     request,
     dependencies,
