@@ -9,8 +9,8 @@ import {
   createScheduledExportsRequestCoordinator,
   loadScheduledExport,
   loadScheduledExports,
-  ScheduledExportsGuidance,
   ScheduledExportDownloadState,
+  ScheduledExportsGuidance,
   SelectedScheduleActions,
   scheduledExportApiRequest,
 } from "../../src/client/scheduled-exports.jsx";
@@ -356,3 +356,19 @@ function deferred() {
   });
   return { promise, resolve };
 }
+
+describe("scheduled exports v2 editor contract", () => {
+  it("marks the selected-schedule editor and gives removal a dialog-owned consequence", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SelectedScheduleActions, {
+        schedule: schedule(),
+        onUpdateTime: () => {},
+        onToggle: () => {},
+        onRemove: () => {},
+      }),
+    );
+
+    expect(markup).toContain('data-v2-editor="scheduled-export"');
+    expect(markup).toContain('aria-haspopup="dialog"');
+  });
+});

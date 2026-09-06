@@ -1,9 +1,13 @@
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Explanation } from "./design-system.jsx";
 
 export function SourceInventoryRegion({ children }) {
   return (
-    <div role="region" aria-label="Sender inventory" data-source-workflow="inventory-first">
+    <div
+      role="region"
+      aria-label="Sender inventory"
+      className="min-w-0"
+      data-source-workflow="inventory-first"
+    >
       {children}
     </div>
   );
@@ -15,27 +19,32 @@ export function SourceClassificationGuidance() {
       aria-label="Optional source classification"
       data-source-workflow="classification-optional"
     >
-      <div className="page-section-heading">
-        <p className="eyebrow">Optional classification</p>
-        <h2 id="source-classification-guidance-heading">
+      <header className="grid gap-1">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Optional classification
+        </p>
+        <h2 className="text-md font-semibold text-ink" id="source-classification-guidance-heading">
           Classify a source when the decision helps
         </h2>
-        <p>
+        <p className="text-sm text-ink-soft">
           The sender inventory is the complete starting point. Every observed source remains in the
           inventory whether or not you classify it; classification is available after you inspect
           the evidence and want the product to interpret that source differently.
         </p>
-      </div>
-      <Explanation
+      </header>
+      <details
+        className="mt-4 border-y border-border bg-surface px-6 py-4 text-sm text-ink-soft"
         id="source-classification-guidance"
-        summary="What a source classification changes"
       >
-        <p>
+        <summary className="cursor-pointer font-medium text-ink focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+          What a source classification changes
+        </summary>
+        <p className="mt-3">
           A classification records your decision about how to interpret a source&apos;s evidence. It
           appears with that source&apos;s retained authentication evidence and audit history; it
           does not delete observations or make an unclassified source disappear.
         </p>
-        <ul>
+        <ul className="mt-3 grid gap-2 pl-5">
           <li>
             <strong>Authorise</strong> records the source as an expected sender. New-sender alerts
             stop treating it as unresolved, and passing authentication evidence can count towards
@@ -56,17 +65,17 @@ export function SourceClassificationGuidance() {
             unresolved for alerting and rollout readiness until you make another decision.
           </li>
         </ul>
-        <p>
+        <p className="mt-3">
           These choices change how the source is presented, alerted on, and included in rollout
           evidence. They do not change the domain posture score or rewrite the reports already
           received.
         </p>
-        <p>
+        <p className="mt-3">
           <strong>Unclassified is a supported state.</strong> Leave a source unclassified when its
           evidence is incomplete or its role is not yet known. It remains visible, is not treated as
           authorised, and can be revisited without losing its audit history.
         </p>
-      </Explanation>
+      </details>
     </section>
   );
 }

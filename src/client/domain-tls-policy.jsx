@@ -1,8 +1,10 @@
+import { StatusWord } from "@m7kni/ui";
+import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, ErrorState, Panel, StatCard } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export function domainTlsPolicyHref(domain) {
   return `/api/v1/tls-policy-effectiveness?policyDomain=${encodeURIComponent(domain)}`;
@@ -46,16 +48,27 @@ export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) 
   }, [domain, request, retryToken]);
 
   const retry = () => setRetryToken((current) => current + 1);
-
+  const title = `MTA-STS effectiveness for ${domain}`;
   return (
-    <section aria-label="MTA-STS effectiveness" data-screen="domain-tls-policy">
-      <p className="eyebrow">TLS policy evidence</p>
-      <h1>MTA-STS effectiveness for {domain}</h1>
-      <p>
-        This correlates stored TLS-RPT submissions with policy versions this service published. A
-        submission is a sender claim, not proof that the sender fetched a particular policy.
-      </p>
-      {state.status === "loading" ? <p aria-live="polite">Loading policy evidence…</p> : null}
+    <section
+      aria-labelledby="domain-tls-policy-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="domain-tls-policy"
+      data-v2-explorer="domain-tls-policy"
+    >
+      <header className="border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          TLS policy evidence
+        </p>
+        <h1 className="mt-1 text-lg font-semibold" id="domain-tls-policy-heading">
+          {title}
+        </h1>
+        <p className="mt-1 text-sm text-ink-soft">
+          This correlates stored TLS-RPT submissions with policy versions this service published. A
+          submission is a sender claim, not proof that the sender fetched a particular policy.
+        </p>
+      </header>
+      {state.status === "loading" ? <RouteLoadingState label="Loading policy evidence" /> : null}
       {state.status === "error" ? (
         <ErrorState
           title="TLS policy evidence could not load"
@@ -65,7 +78,7 @@ export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) 
             </Button>
           }
         >
-          <p>{state.message}</p>
+          {state.message}
         </ErrorState>
       ) : null}
       {state.status === "ready" ? (
@@ -88,46 +101,58 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
           ) : null
         }
       >
-        <p>The tenant-scoped response did not match this domain.</p>
+        The tenant-scoped response did not match this domain.
       </ErrorState>
     );
   }
   if (data.evidenceAvailability === "no-reports") {
     return (
-      <EmptyState title="No TLS reports to correlate">
-        <p>
-          Unknown: no TLS-RPT submissions were observed. Missing reports are not evidence that a
-          testing policy is ready to enforce.
-        </p>
-      </EmptyState>
+      <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+        <div className="flex items-start gap-2">
+          <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-muted" />
+          <div>
+            <h2 className="text-sm font-semibold">No TLS reports to correlate</h2>
+            <p className="mt-1 text-sm text-ink-soft">
+              Unknown: no TLS-RPT submissions were observed. Missing reports are not evidence that a
+              testing policy is ready to enforce.
+            </p>
+          </div>
+        </div>
+      </section>
     );
   }
   return (
-    <div data-policy-evidence={data.evidenceAvailability}>
-      <section className="state-grid" aria-label="TLS policy failure categories">
-        <StatCard
+    <div className="grid min-w-0 gap-6" data-v2-evidence="tls-policy">
+      <dl className="grid min-w-0 grid-cols-1 border-y border-border bg-surface sm:grid-cols-2 xl:grid-cols-4">
+        <Metric
           label="MTA-STS policy-attributable failures"
           value={formatCount(data.failureSummary.policyAttributable)}
         />
-        <StatCard
+        <Metric
           label="TLS delivery-path failures"
           value={formatCount(data.failureSummary.deliveryPath)}
         />
-        <StatCard
+        <Metric
           label="Unrelated policy-family failures"
           value={formatCount(data.failureSummary.unrelatedPolicy)}
         />
-        <StatCard label="Unknown failures" value={formatCount(data.failureSummary.unknown)} />
+        <Metric label="Unknown failures" value={formatCount(data.failureSummary.unknown)} />
+      </dl>
+      <section
+        className="border-y border-border bg-surface px-6 py-4"
+        aria-label="Testing to enforce evidence"
+      >
+        <h2 className="text-base font-semibold">{enforceHeading(data.testingToEnforce.state)}</h2>
+        <ReadinessState state={data.testingToEnforce.state} />
+        <div className="mt-2 grid gap-2 text-sm text-ink-soft">
+          {data.testingToEnforce.reasons.map((reason) => (
+            <p key={reason}>{reason}</p>
+          ))}
+        </div>
       </section>
-      <Panel aria-label="Testing to enforce evidence">
-        <h2>{enforceHeading(data.testingToEnforce.state)}</h2>
-        {data.testingToEnforce.reasons.map((reason) => (
-          <p key={reason}>{reason}</p>
-        ))}
-      </Panel>
-      <Panel aria-label="Served MTA-STS policy versions">
-        <h2>Served policy versions</h2>
+      <TableRegion label="Scrollable served MTA-STS policy versions table">
         <table>
+          <caption>Served MTA-STS policy versions</caption>
           <thead>
             <tr>
               <th scope="col">Policy ID</th>
@@ -147,14 +172,10 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
             ))}
           </tbody>
         </table>
-      </Panel>
-      <Panel aria-label="TLS report policy correlation">
-        <h2>Reported periods and candidate policies</h2>
-        <p className="muted">
-          Overlapping cache windows are shown as ambiguous; this view never guesses an exact policy
-          version from timing alone.
-        </p>
+      </TableRegion>
+      <TableRegion label="Scrollable TLS report policy correlation table">
         <table>
+          <caption>Reported periods and candidate policies</caption>
           <thead>
             <tr>
               <th scope="col">Reporter</th>
@@ -178,11 +199,43 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
             ))}
           </tbody>
         </table>
-      </Panel>
+      </TableRegion>
+      <p className="flex gap-2 text-sm text-ink-soft">
+        <WarningIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
+        Overlapping cache windows are shown as ambiguous; this view never guesses an exact policy
+        version from timing alone.
+      </p>
     </div>
   );
 }
 
+function ReadinessState({ state }) {
+  const label = enforceHeading(state);
+  if (state === "not-ready") return <StatusWord note={label} status="fail" />;
+  if (state === "ready-to-enforce" || state === "already-enforced")
+    return <StatusWord note={label} status="ok" />;
+  return <p className="mt-2 text-sm text-ink-soft">○ {label}</p>;
+}
+function Metric({ label, value }) {
+  return (
+    <div className="border-b border-border px-6 py-4 last:border-b-0 sm:border-r sm:last:border-r-0 xl:border-b-0">
+      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dd className="mt-1 font-mono text-lg font-semibold">{value}</dd>
+    </div>
+  );
+}
+function TableRegion({ label, children }) {
+  return (
+    <div
+      aria-label={label}
+      className="w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&_table]:min-w-[42rem] [&_table]:w-full [&_table]:border-collapse [&_table]:text-ink-soft [&_caption]:sr-only [&_th]:h-8 [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_thead_th]:text-ink-muted [&_tbody_th]:text-ink [&_td]:h-10 [&_td]:px-3 [&_td]:text-sm [&_tbody_tr]:border-t [&_tbody_tr]:border-border"
+      role="region"
+      tabIndex={0}
+    >
+      {children}
+    </div>
+  );
+}
 function validEffectiveness(value) {
   return (
     value !== null &&
@@ -199,20 +252,17 @@ function validEffectiveness(value) {
     Array.isArray(value.testingToEnforce.reasons)
   );
 }
-
 function enforceHeading(state) {
   if (state === "ready-to-enforce") return "Ready to enforce";
   if (state === "not-ready") return "Not ready to enforce";
   if (state === "already-enforced") return "Already enforcing";
   return "Enforcement readiness unknown";
 }
-
 function modeLabel(mode) {
   if (mode === "testing") return "Testing";
   if (mode === "enforce") return "Enforce";
   return "None";
 }
-
 function candidateLabel(period) {
   if (period.attribution === "not-served") return "No served candidate";
   const candidates = period.candidatePolicies
@@ -220,20 +270,16 @@ function candidateLabel(period) {
     .join(", ");
   return period.attribution === "ambiguous" ? `Ambiguous: ${candidates}` : candidates;
 }
-
 function formatTimestamp(value) {
   return formatOperatorTimestamp(value);
 }
-
 function formatPeriod(start, end) {
   return `${new Date(start * 1_000).toLocaleDateString()} – ${new Date(end * 1_000).toLocaleDateString()}`;
 }
-
 function formatDuration(seconds) {
   const days = seconds / 86_400;
   return Number.isInteger(days) ? `${days} day${days === 1 ? "" : "s"}` : `${seconds} seconds`;
 }
-
 function formatCount(value) {
   return new Intl.NumberFormat().format(value);
 }

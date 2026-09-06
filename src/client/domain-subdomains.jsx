@@ -1,4 +1,6 @@
-import { Button, EmptyState, ErrorState, Panel, StatusPill } from "./design-system.jsx";
+import { StatusWord } from "@m7kni/ui";
+import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
+
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
@@ -6,11 +8,11 @@ const provenanceLabels = {
   report: "Report evidence",
   "certificate-transparency": "Certificate transparency observation",
 };
-
+const actionClass =
+  "inline-flex min-h-10 items-center rounded-sm border border-border bg-raised px-3 py-2 text-sm font-medium text-ink hover:bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 export function domainSubdomainsPath(domain) {
   return `/api/v1/subdomains?policyDomain=${encodeURIComponent(domain)}`;
 }
-
 export function subdomainInventoryState(value) {
   if (
     value === null ||
@@ -21,23 +23,32 @@ export function subdomainInventoryState(value) {
     typeof value.inventoryTruncated !== "boolean" ||
     !Array.isArray(value.inventory) ||
     !value.inventory.every(isInventoryEntry)
-  ) {
+  )
     return null;
-  }
   return value;
 }
 
 export default function DomainSubdomainsPage({ domain }) {
   const state = useSurface(typeof domain === "string" ? domainSubdomainsPath(domain) : null);
-
   return (
-    <section aria-label="Subdomains" data-screen="domain-subdomains">
-      <p className="eyebrow">Observed domain estate</p>
-      <h2>Subdomains for {domain}</h2>
-      <p>
-        Report evidence and stored certificate observations are combined without losing their
-        provenance. Policy coverage is checked against DNS with the bounded tree walk.
-      </p>
+    <section
+      aria-labelledby="domain-subdomains-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="domain-subdomains"
+      data-v2-list="subdomains"
+    >
+      <header className="border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Observed domain estate
+        </p>
+        <h1 className="mt-1 text-lg font-semibold" id="domain-subdomains-heading">
+          Subdomains for {domain}
+        </h1>
+        <p className="mt-1 text-sm text-ink-soft">
+          Report evidence and stored certificate observations are combined without losing their
+          provenance. Policy coverage is checked against DNS with the bounded tree walk.
+        </p>
+      </header>
       {state.status !== "ready" ? (
         <SurfaceState state={state} onRetry={state.retry} />
       ) : (
@@ -52,44 +63,61 @@ export default function DomainSubdomainsPage({ domain }) {
 }
 
 export function SubdomainInventory({ data, domain, onRetry = undefined }) {
-  if (data === null || data.policyDomain !== domain) {
+  if (data === null || data.policyDomain !== domain)
     return (
-      <ErrorState
-        title="Subdomain inventory could not be read"
-        action={
-          typeof onRetry === "function" ? (
-            <Button aria-label="Retry loading subdomain inventory" onClick={onRetry}>
-              Try again
-            </Button>
-          ) : null
-        }
-      >
-        <p>The subdomain evidence response was invalid.</p>
-      </ErrorState>
+      <section className="border-l-2 border-warn bg-surface px-6 py-4" role="alert">
+        <h2 className="text-base font-semibold">Subdomain inventory could not be read</h2>
+        <p className="mt-1 text-sm text-ink-soft">The subdomain evidence response was invalid.</p>
+        {typeof onRetry === "function" ? (
+          <button
+            className={actionClass + " mt-3"}
+            aria-label="Retry loading subdomain inventory"
+            onClick={onRetry}
+            type="button"
+          >
+            Try again
+          </button>
+        ) : null}
+      </section>
     );
-  }
   return (
-    <>
-      <Panel aria-label="Certificate transparency evidence boundary">
-        <h3>Certificate transparency scope</h3>
-        <p>
-          Persisted certificate observations are not a complete CT census. A name is labelled as a
-          certificate observation only after the read-only CT client returned and stored it.
-        </p>
-      </Panel>
+    <div className="grid min-w-0 gap-6">
+      <section
+        className="border-y border-border bg-surface px-6 py-4"
+        aria-label="Certificate transparency evidence boundary"
+      >
+        <div className="flex items-start gap-2">
+          <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-muted" />
+          <div>
+            <h2 className="text-base font-semibold">Certificate transparency scope</h2>
+            <p className="mt-1 text-sm text-ink-soft">
+              Persisted certificate observations are not a complete CT census. A name is labelled as
+              a certificate observation only after the read-only CT client returned and stored it.
+            </p>
+          </div>
+        </div>
+      </section>
       {data.inventoryTruncated ? (
-        <p role="status">
+        <p
+          className="flex gap-2 border-l-2 border-warn bg-surface px-6 py-4 text-sm text-ink-soft"
+          role="status"
+        >
+          <WarningIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
           This response is bounded to the first 32 observed names. Narrower paging is not yet
           available.
         </p>
       ) : null}
       {data.inventory.length === 0 ? (
-        <EmptyState title="No subdomains observed">
-          <p>No report or persisted certificate evidence currently identifies a subdomain.</p>
-        </EmptyState>
+        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+          <h2 className="text-sm font-semibold">No subdomains observed</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            No report or persisted certificate evidence currently identifies a subdomain.
+          </p>
+        </section>
       ) : (
-        <Panel aria-label={`Subdomain policy coverage for ${domain}`}>
+        <TableRegion label={`Scrollable subdomain policy coverage for ${domain} table`}>
           <table>
+            <caption>Subdomain policy coverage</caption>
             <thead>
               <tr>
                 <th scope="col">Subdomain</th>
@@ -110,13 +138,12 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
                   <td>{coverageState(entry.coverage)}</td>
                   <td>
                     {entry.coverage.status === "uncovered" ? (
-                      <Button
-                        as="a"
-                        intent="secondary"
+                      <a
+                        className={actionClass}
                         href={`/domains/${encodeURIComponent(domain)}/lockdown?subdomain=${encodeURIComponent(entry.subdomain)}`}
                       >
                         Review non-sending lockdown
-                      </Button>
+                      </a>
                     ) : (
                       "No action from this inventory"
                     )}
@@ -125,41 +152,55 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
               ))}
             </tbody>
           </table>
-        </Panel>
+        </TableRegion>
       )}
-    </>
+    </div>
   );
 }
 
-function coverageState(coverage) {
-  if (coverage.status === "own-record") {
-    return (
-      <span data-policy-coverage="verified">
-        <StatusPill tone="success">Own record verified at {coverage.policyDomain}</StatusPill>
-      </span>
-    );
-  }
-  if (coverage.status === "ancestor-policy") {
-    return (
-      <span data-policy-coverage="verified">
-        <StatusPill tone="success">Inherited policy verified at {coverage.policyDomain}</StatusPill>
-      </span>
-    );
-  }
-  if (coverage.status === "uncovered") {
-    return (
-      <span data-policy-coverage="uncovered">
-        <StatusPill tone="warn">No effective policy found by the bounded DNS tree walk</StatusPill>
-      </span>
-    );
-  }
+function TableRegion({ label, children }) {
   return (
-    <span data-policy-coverage="unverified">
-      <StatusPill tone="neutral">DNS tree walk was inconclusive</StatusPill>
+    <div
+      aria-label={label}
+      className="w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&_table]:min-w-[58rem] [&_table]:w-full [&_table]:border-collapse [&_table]:text-ink-soft [&_caption]:sr-only [&_th]:h-8 [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_thead_th]:text-ink-muted [&_tbody_th]:text-ink [&_td]:h-10 [&_td]:px-3 [&_td]:text-sm [&_tbody_tr]:border-t [&_tbody_tr]:border-border"
+      role="region"
+      tabIndex={0}
+    >
+      {children}
+    </div>
+  );
+}
+function coverageState(coverage) {
+  if (coverage.status === "own-record")
+    return (
+      <StatusWord
+        data-policy-coverage="verified"
+        note={`Own record verified at ${coverage.policyDomain}`}
+        status="ok"
+      />
+    );
+  if (coverage.status === "ancestor-policy")
+    return (
+      <StatusWord
+        data-policy-coverage="verified"
+        note={`Inherited policy verified at ${coverage.policyDomain}`}
+        status="ok"
+      />
+    );
+  if (coverage.status === "uncovered")
+    return (
+      <StatusWord
+        data-policy-coverage="uncovered"
+        note="No effective policy found by the bounded DNS tree walk"
+        status="warn"
+      />
+    );
+  return (
+    <span data-policy-coverage="unverified" className="text-sm text-ink-soft">
+      DNS tree walk was inconclusive
     </span>
   );
 }
-
 function isInventoryEntry(value) {
   if (
     value === null ||
@@ -174,22 +215,18 @@ function isInventoryEntry(value) {
     value.firstObservedAt > value.lastObservedAt ||
     value.coverage === null ||
     typeof value.coverage !== "object"
-  ) {
+  )
     return false;
-  }
-  if (["own-record", "ancestor-policy"].includes(value.coverage.status)) {
+  if (["own-record", "ancestor-policy"].includes(value.coverage.status))
     return typeof value.coverage.policyDomain === "string" && value.coverage.policyDomain !== "";
-  }
   return (
     ["uncovered", "unverified"].includes(value.coverage.status) &&
     value.coverage.policyDomain === null
   );
 }
-
 function validTimestamp(value) {
   return typeof value === "string" && !Number.isNaN(new Date(value).valueOf());
 }
-
 function formatTimestamp(value) {
   return formatOperatorTimestamp(value);
 }

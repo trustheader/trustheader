@@ -1,7 +1,7 @@
+import { Skeleton, StatusWord } from "@m7kni/ui";
+import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
-
 import { defaultFetch } from "../shared/fetcher.ts";
-import { EmptyState, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 
 export function domainHostedBimiHref(domain) {
   return `/api/v1/domains/${encodeURIComponent(domain)}/hosted-bimi`;
@@ -72,17 +72,32 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
   }, [refreshReporting]);
 
   return (
-    <section aria-label="Hosted BIMI" data-screen="domain-bimi">
-      <p className="eyebrow">Hosted brand indicator</p>
-      <h1>Hosted BIMI for {domain}</h1>
-      <p>
+    <section
+      aria-label="Hosted BIMI"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="domain-bimi"
+      data-v2-list="bimi"
+    >
+      <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+        Hosted brand indicator
+      </p>
+      <h1 className="text-lg font-semibold text-ink">Hosted BIMI for {domain}</h1>
+      <p className="text-sm text-ink-soft">
         Upload SVG Tiny P/S and a mark certificate. The logo profile and the certificate’s PEM
         structure, validity window, chain linkage, and leaf DNS name are checked before storage.
         Certificate authority trust is not established because this runtime has no receiver trust
         store.
       </p>
-      {hostedState.status === "loading" ? <p aria-live="polite">Loading hosted BIMI…</p> : null}
-      {hostedState.status === "error" ? <p role="alert">{hostedState.message}</p> : null}
+      {hostedState.status === "loading" ? (
+        <p aria-live="polite" className="text-sm text-ink-muted">
+          Loading hosted BIMI…
+        </p>
+      ) : null}
+      {hostedState.status === "error" ? (
+        <p role="alert" className="text-sm text-fail">
+          {hostedState.message}
+        </p>
+      ) : null}
       {hostedState.status === "ready" ? (
         <HostedBimiAssets data={hostedState.data} request={request} refresh={refreshHosted} />
       ) : null}
@@ -123,11 +138,12 @@ function HostedBimiAssets({ data, request, refresh }) {
   };
   return (
     <div>
-      <Panel aria-label="Hosted BIMI assets">
+      <V2Region aria-label="Hosted BIMI assets">
         <h2>Assets</h2>
         <label>
           SVG Tiny P/S logo{" "}
           <input
+            className="min-h-0 mt-2 block min-w-0 text-sm text-ink file:mr-3 file:rounded-sm file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             type="file"
             accept="image/svg+xml"
             onChange={(event) => void upload(event, "logo")}
@@ -137,6 +153,7 @@ function HostedBimiAssets({ data, request, refresh }) {
         <label>
           Mark certificate chain{" "}
           <input
+            className="min-h-0 mt-2 block min-w-0 text-sm text-ink file:mr-3 file:rounded-sm file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             type="file"
             accept="application/pem-certificate-chain,.pem"
             onChange={(event) => void upload(event, "certificate")}
@@ -148,59 +165,61 @@ function HostedBimiAssets({ data, request, refresh }) {
             : "No validated certificate stored."}
         </p>
         {message === null ? null : <p aria-live="polite">{message}</p>}
-      </Panel>
-      <Panel aria-label="Generated BIMI DNS record">
+      </V2Region>
+      <V2Region aria-label="Generated BIMI DNS record">
         <h2>Generated BIMI DNS record</h2>
         {data.record === null ? (
-          <EmptyState title="Record not ready">
+          <V2EmptyState title="Record not ready">
             <p>Upload both validated assets before a record can be generated.</p>
-          </EmptyState>
+          </V2EmptyState>
         ) : (
           <>
             <code>{data.record}</code>
             <p>{data.publishing}</p>
           </>
         )}
-      </Panel>
+      </V2Region>
     </div>
   );
 }
 
 function BimiReportingPanel({ state }) {
   return (
-    <Panel aria-label="BIMI reporting evidence" data-bimi-reporting-state={state.status}>
+    <V2Region aria-label="BIMI reporting evidence" data-bimi-reporting-state={state.status}>
       <h2>BIMI reporting evidence</h2>
       <p>
         This is typed evidence reported by mail infrastructure. It is separate from hosted assets
         and does not claim DNS, authentication, or brand-posture success.
       </p>
-      {state.status === "loading" ? <LoadingState label="Loading BIMI reporting evidence" /> : null}
+      {state.status === "loading" ? (
+        <V2LoadingState label="Loading BIMI reporting evidence" />
+      ) : null}
       {state.status === "error" ? (
-        <ErrorState title="Reporting evidence is unavailable">{state.message}</ErrorState>
+        <V2ErrorState title="Reporting evidence is unavailable">{state.message}</V2ErrorState>
       ) : null}
       {state.status === "ready" ? <BimiReportingState data={state.data} /> : null}
-    </Panel>
+    </V2Region>
   );
 }
 
-function BimiReportingState({ data }) {
+export function BimiReportingState({ data }) {
   if (data.state === "absent") {
     return (
-      <EmptyState title="No BIMI reporting evidence">
+      <V2EmptyState title="No BIMI reporting evidence">
         <p>
           No BIMI reporting extension evidence has been stored for this active domain. This is an
           absence of evidence, not a pass or failure.
         </p>
-      </EmptyState>
+      </V2EmptyState>
     );
   }
 
   const malformed = data.state === "malformed";
   return (
     <div>
-      <StatusPill tone={malformed ? "warn" : "info"}>
+      <ReportingStatus tone={malformed ? "warn" : "neutral"}>
         {malformed ? "Malformed report evidence" : "Available report evidence"}
-      </StatusPill>
+      </ReportingStatus>
       {malformed ? (
         <p>
           The stored typed projection is malformed. Review the issues below; this is not a posture
@@ -401,4 +420,63 @@ function displayValue(value) {
 function normalizeDomainInput(value) {
   const normalized = value?.trim().toLowerCase() ?? "";
   return normalized === "" ? null : normalized;
+}
+
+function V2Region({ className = "", children, ...props }) {
+  return (
+    <section
+      className={["border-y border-border bg-surface px-6 py-4", className]
+        .filter(Boolean)
+        .join(" ")}
+      {...props}
+    >
+      {children}
+    </section>
+  );
+}
+
+function V2LoadingState({ label }) {
+  return (
+    <section className="grid gap-3 border-y border-border bg-surface px-6 py-4" role="status">
+      <Skeleton aria-label={label} className="h-24 w-full" role="status" />
+      <span className="flex items-center gap-2 text-sm text-ink-soft">
+        <CircleNotchIcon aria-hidden="true" className="size-4 animate-spin" />
+        {label}
+      </span>
+    </section>
+  );
+}
+
+function V2ErrorState({ title, children }) {
+  return (
+    <section className="flex gap-3 border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+      <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-fail" />
+      <div>
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <div className="mt-1 text-sm text-ink-soft">{children}</div>
+      </div>
+    </section>
+  );
+}
+
+function V2EmptyState({ title, children }) {
+  return (
+    <section className="flex gap-3 border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <InfoIcon aria-hidden="true" className="mt-0.5 size-4 text-ink-muted" />
+      <div>
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <div className="mt-1 text-sm text-ink-soft">{children}</div>
+      </div>
+    </section>
+  );
+}
+
+function ReportingStatus({ tone, children }) {
+  if (tone === "warn")
+    return <StatusWord data-v2-status-word="bimi" note={children} status="warn" />;
+  return (
+    <span className="font-mono text-xs font-medium text-ink-muted" data-v2-status-word="bimi">
+      ○ {children}
+    </span>
+  );
 }

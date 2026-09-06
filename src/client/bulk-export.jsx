@@ -1,8 +1,8 @@
-import { Download } from "lucide-react";
+import { Button } from "@m7kni/ui";
+import { DownloadSimpleIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, Explanation, Panel, Select, TextField } from "./design-system.jsx";
 
 export const BULK_EXPORT_RESOURCES = ["reports", "sources", "findings"];
 export const BULK_EXPORT_FORMATS = ["csv", "json"];
@@ -123,16 +123,28 @@ export async function downloadBulkExport(draft, request = defaultFetch, environm
 
 export function BulkExportGuidance() {
   return (
-    <Explanation id="bulk-export-guidance" summary="What this export contains">
-      <p>
-        Reports, observed sources, and assessment findings are exported from the signed-in tenant. A
-        policy-domain or date filter narrows those rows; it never changes which tenant is read.
-      </p>
-      <p>
-        Status and severity apply only to assessment findings. Exports cover the rolling detail
-        window and do not include permanent raw archive objects.
-      </p>
-    </Explanation>
+    <details
+      id="bulk-export-guidance"
+      className="border-y border-border py-3 text-sm text-ink-soft"
+    >
+      <summary
+        id="bulk-export-guidance-summary"
+        aria-controls="bulk-export-guidance-content"
+        className="cursor-pointer font-medium text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+      >
+        What this export contains
+      </summary>
+      <div id="bulk-export-guidance-content" className="grid gap-2 pt-3">
+        <p>
+          Reports, observed sources, and assessment findings are exported from the signed-in tenant.
+          A policy-domain or date filter narrows those rows; it never changes which tenant is read.
+        </p>
+        <p>
+          Status and severity apply only to assessment findings. Exports cover the rolling detail
+          window and do not include permanent raw archive objects.
+        </p>
+      </div>
+    </details>
   );
 }
 
@@ -159,8 +171,8 @@ export function BulkExportForm({
         void onExport(draft);
       }}
     >
-      <div style={formGrid}>
-        <Select
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-4">
+        <ExportSelect
           label="Data to export"
           name="resource"
           value={draft.resource}
@@ -170,9 +182,9 @@ export function BulkExportForm({
           <option value="reports">Reports</option>
           <option value="sources">Observed sources</option>
           <option value="findings">Assessment findings</option>
-        </Select>
+        </ExportSelect>
 
-        <Select
+        <ExportSelect
           label="Format"
           name="format"
           value={draft.format}
@@ -181,9 +193,9 @@ export function BulkExportForm({
         >
           <option value="csv">CSV</option>
           <option value="json">JSON</option>
-        </Select>
+        </ExportSelect>
 
-        <TextField
+        <ExportField
           label="Policy domain (optional)"
           name="policyDomain"
           type="text"
@@ -195,7 +207,7 @@ export function BulkExportForm({
           onChange={(event) => update("policyDomain", event.target.value)}
         />
 
-        <TextField
+        <ExportField
           label="From date (optional)"
           name="from"
           type="date"
@@ -205,7 +217,7 @@ export function BulkExportForm({
           onChange={(event) => update("from", event.target.value)}
         />
 
-        <TextField
+        <ExportField
           label="To date (optional)"
           name="to"
           type="date"
@@ -215,7 +227,7 @@ export function BulkExportForm({
           onChange={(event) => update("to", event.target.value)}
         />
 
-        <TextField
+        <ExportField
           label="Maximum rows"
           name="limit"
           type="number"
@@ -230,7 +242,7 @@ export function BulkExportForm({
 
         {findingsSelected ? (
           <>
-            <Select
+            <ExportSelect
               label="Finding status (optional)"
               name="status"
               value={draft.status}
@@ -244,8 +256,8 @@ export function BulkExportForm({
               <option value="info">Info</option>
               <option value="skipped">Skipped</option>
               <option value="error">Error</option>
-            </Select>
-            <Select
+            </ExportSelect>
+            <ExportSelect
               label="Finding severity (optional)"
               name="severity"
               value={draft.severity}
@@ -256,14 +268,14 @@ export function BulkExportForm({
               <option value="critical">Critical</option>
               <option value="warn">Warn</option>
               <option value="info">Info</option>
-            </Select>
+            </ExportSelect>
           </>
         ) : null}
       </div>
 
-      <div style={actions}>
-        <Button type="submit" disabled={disabled}>
-          <Download aria-hidden="true" size={16} />
+      <div className="mt-5 flex">
+        <Button type="submit" size="sm" disabled={disabled}>
+          <DownloadSimpleIcon aria-hidden="true" size={16} />
           {disabled ? "Preparing export…" : "Download export"}
         </Button>
       </div>
@@ -290,26 +302,42 @@ export default function BulkExportPage({ request = defaultFetch, environment = g
   }
 
   return (
-    <div data-screen="bulk-export">
-      <header className="page-heading">
-        <h1>Data export</h1>
-        <p>Download report data, observed sources, or assessment findings as CSV or JSON.</p>
+    <div
+      data-screen="bulk-export"
+      data-v2-list="bulk-export"
+      className="grid min-w-0 gap-6 text-sm text-ink"
+    >
+      <header className="grid gap-1 border-b border-border pb-4">
+        <p className="font-mono text-xs tracking-widest text-ink-muted uppercase">Export request</p>
+        <h1 className="text-base font-semibold">Data export</h1>
+        <p className="text-ink-soft">
+          Download report data, observed sources, or assessment findings as CSV or JSON.
+        </p>
       </header>
 
       <BulkExportGuidance />
 
-      {state.error ? <p role="alert">{state.error}</p> : null}
+      {state.error ? (
+        <p role="alert" className="border-l-2 border-fail px-3 text-fail">
+          {state.error}
+        </p>
+      ) : null}
       {state.notice ? <p role="status">{state.notice}</p> : null}
 
-      <Panel aria-labelledby="bulk-export-form-title">
-        <h2 id="bulk-export-form-title">Prepare an export</h2>
+      <section
+        aria-labelledby="bulk-export-form-title"
+        className="grid min-w-0 gap-4 border-y border-border bg-surface p-4 sm:p-6"
+      >
+        <h2 id="bulk-export-form-title" className="text-sm font-semibold">
+          Prepare an export
+        </h2>
         <BulkExportForm
           disabled={state.busy}
           draft={draft}
           onDraftChange={setDraft}
           onExport={runExport}
         />
-      </Panel>
+      </section>
     </div>
   );
 }
@@ -343,13 +371,42 @@ function isExportLimit(value) {
   return Number(value) <= MAX_EXPORT_LIMIT;
 }
 
-const formGrid = {
-  display: "grid",
-  gap: "1rem",
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))",
-};
+const exportControl =
+  "h-7 min-h-0 w-full min-w-0 rounded-md border border-border bg-canvas px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-50";
 
-const actions = {
-  display: "flex",
-  marginTop: "1.25rem",
-};
+function ExportSelect({ label, children, ...props }) {
+  const id = props.name;
+  return (
+    <div className="grid content-start gap-1">
+      <label htmlFor={id} className="text-xs text-ink-muted">
+        {label}
+      </label>
+      <select id={id} className={exportControl} {...props}>
+        {children}
+      </select>
+    </div>
+  );
+}
+
+function ExportField({ label, hint, ...props }) {
+  const id = props.name;
+  const hintId = `${id}-hint`;
+  return (
+    <div className="grid content-start gap-1">
+      <label htmlFor={id} className="text-xs text-ink-muted">
+        {label}
+      </label>
+      <input
+        id={id}
+        className={exportControl}
+        aria-describedby={hint ? hintId : undefined}
+        {...props}
+      />
+      {hint ? (
+        <p id={hintId} className="text-xs text-ink-muted">
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  );
+}

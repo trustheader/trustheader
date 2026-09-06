@@ -37,6 +37,7 @@ describe("domain dependency section", () => {
     expect(markup).toContain("Could not reach yet");
     expect(markup).toContain("Last checked");
     expect(page).toContain('data-screen="domain-dependencies"');
+    expect(page).toContain('data-v2-list="dependencies"');
     expect(page).toContain('aria-label="Checking dependency state"');
     expect(page).not.toContain("data-wave24-stub");
   });
@@ -58,7 +59,7 @@ describe("domain dependency section", () => {
     expect(failed).toContain('role="alert"');
     expect(failed).toContain("Try again");
     expect(failed).not.toContain("Healthy");
-    expect(empty).toContain('class="empty-state"');
+    expect(empty).toContain('role="status"');
     expect(empty).toContain("No dependencies observed");
   });
 

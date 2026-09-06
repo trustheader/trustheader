@@ -57,6 +57,43 @@ describe("roles client", () => {
       ["/api/v1/roles/automation-client", "DELETE"],
     ]);
   });
+
+  it("renders a selected assignment as an editor target without a per-row action column", () => {
+    const markup = renderToStaticMarkup(
+      createElement(RolesView, {
+        roles: {
+          ...roles,
+          authorizationBootstrapOpen: false,
+          assignments: [
+            {
+              identityKey: "automation-client",
+              role: "viewer",
+              updatedAt: "2026-08-24T12:00:00.000Z",
+              updatedBy: "admin@example.invalid",
+            },
+          ],
+        },
+        selectedIdentityKey: "automation-client",
+      }),
+    );
+
+    expect(markup).toContain('data-v2-list="roles"');
+    expect(markup).toContain('aria-label="Edit role for automation-client"');
+    expect(markup).toContain('aria-pressed="true"');
+    expect(markup).toContain("Role editor");
+    expect(markup).not.toContain(">Action<");
+  });
+
+  it("keeps an operator role neutral rather than treating it as a warning", () => {
+    const markup = renderToStaticMarkup(
+      createElement(RolesView, {
+        roles: { ...roles, currentIdentity: { ...roles.currentIdentity, role: "operator" } },
+      }),
+    );
+
+    expect(markup).toContain("○ OPERATOR");
+    expect(markup).not.toContain("WARN");
+  });
 });
 
 function success(data) {

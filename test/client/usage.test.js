@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { UsageView, loadUsage } from "../../src/client/usage.jsx";
+import { loadUsage, UsageView } from "../../src/client/usage.jsx";
 
 const usage = {
   measuredAt: "2026-08-24T00:00:00.000Z",
@@ -37,6 +37,14 @@ describe("usage client surface", () => {
     const markup = renderToStaticMarkup(createElement(UsageView, { usage }));
 
     expect(markup).toContain('data-screen="usage"');
+    expect(markup).toContain('data-v2-dashboard="usage"');
+    expect(markup).toContain('data-v2-list="usage-stores"');
+    expect(markup).toContain('role="region"');
+    expect(markup).toContain('aria-label="Scrollable measured storage table"');
+    expect(markup).toContain('tabindex="0"');
+    expect(markup).toContain(
+      '<caption class="sr-only">Measured storage by bound service</caption>',
+    );
     expect(markup).toContain("Archive (R2)");
     expect(markup).toContain("Unavailable");
     expect(markup).toContain("Workers KV list results do not include stored value sizes.");

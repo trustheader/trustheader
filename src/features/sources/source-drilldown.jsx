@@ -1,11 +1,21 @@
+import {
+  Button,
+  Input,
+  StatusWord,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+} from "@m7kni/ui";
 import { useEffect, useRef, useState } from "react";
 
-import { Button, Panel, StatusPill, TextField } from "../../client/design-system.jsx";
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
 
 export default function SourceDrilldown({
   data,
   forwarding,
+  evidence = null,
   actionsAvailable = true,
   onApprove,
   onTag,
@@ -19,21 +29,35 @@ export default function SourceDrilldown({
   onLoadMoreHistory,
 }) {
   const { source, history, selectors, labels } = data;
+  const [activeTab, setActiveTab] = useState("evidence");
   const [contextEditorOpen, setContextEditorOpen] = useState(false);
   const [focusMute, setFocusMute] = useState(false);
 
+  function openContextEditor(shouldFocusMute) {
+    setFocusMute(shouldFocusMute);
+    setContextEditorOpen(true);
+    setActiveTab("operator-context");
+  }
+
   return (
-    <article aria-labelledby="source-heading">
-      <div className="page-heading page-heading-with-action">
-        <div>
-          <p className="eyebrow">Source drilldown</p>
-          <h1 id="source-heading">{source.ip}</h1>
-          <p>
+    <article
+      aria-labelledby="source-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-v2-detail="sources"
+    >
+      <header className="grid min-w-0 gap-4 border-b border-border pb-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+        <div className="grid min-w-0 gap-1">
+          <p className={microLabelClass}>Source drilldown</p>
+          <h1 className="break-all font-mono text-lg font-semibold text-ink" id="source-heading">
+            {source.ip}
+          </h1>
+          <p className="mt-1 text-sm text-ink-soft">
             Full retained detail history. Permanent raw reports remain in the archive, while this
             view follows the rolling D1 detail window.
           </p>
+          {decision === null ? null : <DecisionStatus decision={decision.decision} />}
         </div>
-        <div aria-label="Source actions">
+        <div aria-label="Source actions" className="flex flex-wrap gap-2">
           <Button
             disabled={
               !actionsAvailable ||
@@ -42,34 +66,35 @@ export default function SourceDrilldown({
               decision.decision === "approved"
             }
             onClick={() => onApprove?.(source.ip)}
+            size="sm"
           >
             Approve source
-          </Button>{" "}
+          </Button>
           <Button
-            intent="secondary"
             disabled={!actionsAvailable || typeof onTag !== "function" || decision === null}
             onClick={() =>
               onTag?.(source.ip, {
                 mutedUntil: thirtyDaysFromNow(),
               })
             }
+            size="sm"
+            variant="outline"
           >
             Mute 30d
-          </Button>{" "}
+          </Button>
           <Button
-            intent="secondary"
-            disabled={!actionsAvailable || typeof onTag !== "function" || decision === null}
-            aria-expanded={contextEditorOpen}
             aria-controls="source-context-editor"
-            onClick={() => {
-              setFocusMute(false);
-              setContextEditorOpen((open) => !open);
-            }}
+            aria-expanded={contextEditorOpen}
+            disabled={!actionsAvailable || typeof onTag !== "function" || decision === null}
+            onClick={() =>
+              contextEditorOpen ? setContextEditorOpen(false) : openContextEditor(false)
+            }
+            size="sm"
+            variant="outline"
           >
             Add tag or note
-          </Button>{" "}
+          </Button>
           <Button
-            intent="secondary"
             disabled={
               !actionsAvailable ||
               typeof onMarkThirdParty !== "function" ||
@@ -77,202 +102,312 @@ export default function SourceDrilldown({
               decision.decision === "third-party"
             }
             onClick={() => onMarkThirdParty?.(source.ip)}
+            size="sm"
+            variant="outline"
           >
             Mark third-party
           </Button>
         </div>
-        {decision === null ? null : (
-          <p className="muted">Decision: {decisionLabel(decision.decision)}</p>
-        )}
-      </div>
+      </header>
 
-      <Panel aria-labelledby="enrichment-heading">
-        <h2 id="enrichment-heading">Enrichment</h2>
-        <dl className="boundary-list">
-          <div>
-            <dt>Network</dt>
-            <dd>
-              {source.asn === null ? "ASN unavailable" : `AS${source.asn}`}
-              {source.networkOperator ? ` · ${source.networkOperator}` : ""}
-            </dd>
-          </div>
-          <div>
-            <dt>PTR</dt>
-            <dd>{source.ptr ?? "Not available"}</dd>
-          </div>
-          <div>
-            <dt>Forward-confirmed DNS</dt>
-            <dd>{formatBoolean(source.fcrdnsOk)}</dd>
-          </div>
-          <div>
-            <dt>Observed</dt>
-            <dd>
-              <Timestamp value={source.firstSeen} /> to <Timestamp value={source.lastSeen} />
-            </dd>
-          </div>
-        </dl>
-      </Panel>
+      <Tabs className="min-w-0 flex-col" onValueChange={setActiveTab} value={activeTab}>
+        <TabsList
+          aria-label="Source detail views"
+          className="h-7 w-full justify-start overflow-x-auto border-b border-border"
+          variant="line"
+        >
+          <TabsTrigger
+            aria-controls="source-evidence-panel"
+            id="source-evidence-tab"
+            value="evidence"
+          >
+            Evidence
+          </TabsTrigger>
+          <TabsTrigger
+            aria-controls="source-authentication-panel"
+            id="source-authentication-tab"
+            value="authentication"
+          >
+            Authentication
+          </TabsTrigger>
+          <TabsTrigger
+            aria-controls="source-operator-context-panel"
+            id="source-operator-context-tab"
+            value="operator-context"
+          >
+            Operator context
+          </TabsTrigger>
+        </TabsList>
 
-      {!actionsAvailable ? (
-        <p className="notice" role="note">
-          Source decision actions are unavailable in this view.
+        <TabsContent
+          aria-labelledby="source-evidence-tab"
+          className="min-w-0 grid gap-6"
+          id="source-evidence-panel"
+          keepMounted
+          value="evidence"
+        >
+          <Enrichment source={source} />
+          {!actionsAvailable ? (
+            <p className={noteClass} role="note">
+              Source decision actions are unavailable in this view.
+            </p>
+          ) : null}
+          {evidence}
+          <ForwardingPanel
+            actionsAvailable={actionsAvailable}
+            decision={decision}
+            forwarding={forwarding}
+            onDecision={onForwardingDecision}
+            sourceIp={source.ip}
+          />
+        </TabsContent>
+
+        <TabsContent
+          aria-labelledby="source-authentication-tab"
+          className="min-w-0 grid gap-6"
+          id="source-authentication-panel"
+          keepMounted
+          value="authentication"
+        >
+          <SelectorEvidence selectors={selectors} />
+          <AuthenticationHistory
+            data={data}
+            history={history}
+            historyError={historyError}
+            historyHasMore={historyHasMore}
+            historyLoading={historyLoading}
+            onLoadMoreHistory={onLoadMoreHistory}
+            source={source}
+          />
+        </TabsContent>
+
+        <TabsContent
+          aria-labelledby="source-operator-context-tab"
+          className="min-w-0 grid gap-6"
+          id="source-operator-context-panel"
+          keepMounted
+          value="operator-context"
+        >
+          {decision === null ? null : (
+            <>
+              <SourceContextEditor
+                key={`${decision.sourceIp}:${decision.decidedAt ?? "never"}`}
+                decision={decision}
+                focusMute={focusMute}
+                hidden={!contextEditorOpen}
+                onCancel={() => {
+                  setFocusMute(false);
+                  setContextEditorOpen(false);
+                }}
+                onSave={(patch) => {
+                  onTag?.(source.ip, patch);
+                  setFocusMute(false);
+                  setContextEditorOpen(false);
+                }}
+              />
+              <DecisionPanel
+                actionsAvailable={actionsAvailable && typeof onTag === "function"}
+                decision={decision}
+                history={decisionHistory}
+                onEditMute={() => openContextEditor(true)}
+              />
+            </>
+          )}
+          <OperatorLabels labels={labels} />
+        </TabsContent>
+      </Tabs>
+    </article>
+  );
+}
+
+function Enrichment({ source }) {
+  return (
+    <section aria-labelledby="enrichment-heading" className="grid gap-3">
+      <h2 className={sectionHeadingClass} id="enrichment-heading">
+        Enrichment
+      </h2>
+      <dl className="grid divide-y divide-border border-y border-border sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <Fact label="Network">
+          {source.asn === null ? "ASN unavailable" : `AS${source.asn}`}
+          {source.networkOperator ? ` - ${source.networkOperator}` : ""}
+        </Fact>
+        <Fact label="PTR">{source.ptr ?? "Not available"}</Fact>
+        <Fact label="Forward-confirmed DNS">{formatBoolean(source.fcrdnsOk)}</Fact>
+        <Fact label="Observed">
+          <Timestamp value={source.firstSeen} /> to <Timestamp value={source.lastSeen} />
+        </Fact>
+      </dl>
+    </section>
+  );
+}
+
+function Fact({ label, children }) {
+  return (
+    <div className="min-w-0 px-5 py-3 first:pl-0 last:pr-0">
+      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dd className="mt-1 min-w-0 break-words text-sm text-ink">{children}</dd>
+    </div>
+  );
+}
+
+function OperatorLabels({ labels }) {
+  return (
+    <section aria-labelledby="labels-heading" className="grid gap-3 border-t border-border pt-5">
+      <h2 className={sectionHeadingClass} id="labels-heading">
+        Operator context
+      </h2>
+      {labels.length === 0 ? (
+        <p className="text-sm text-ink-soft">No operator tags or notes have been recorded.</p>
+      ) : (
+        <ul className="grid divide-y divide-border border-y border-border text-sm text-ink-soft">
+          {labels.map((label) => (
+            <li className="py-3" key={label.label}>
+              <strong className="text-ink">{label.label}</strong>
+              {label.isApproved ? " - approved" : ""}
+              {label.note ? ` - ${label.note}` : ""}
+              <small className="ml-2 text-xs text-ink-muted">
+                Updated <Timestamp value={label.updatedAt} />
+              </small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function SelectorEvidence({ selectors }) {
+  return (
+    <section aria-labelledby="selectors-heading" className="grid gap-3">
+      <h2 className={sectionHeadingClass} id="selectors-heading">
+        DKIM selectors seen from this source
+      </h2>
+      {selectors.length === 0 ? (
+        <p className="text-sm text-ink-soft">
+          No selector was reported in the retained detail window.
+        </p>
+      ) : (
+        <ul className="grid divide-y divide-border border-y border-border text-sm text-ink-soft">
+          {selectors.map((selector) => (
+            <li className="py-3" key={`${selector.domain}:${selector.selector}`}>
+              <strong className="font-mono text-ink">{selector.selector}</strong> for{" "}
+              <span className="font-mono text-ink">{selector.domain}</span> -{" "}
+              {selector.results.join(", ")} - {formatEpoch(selector.firstSeen)} to{" "}
+              {formatEpoch(selector.lastSeen)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function AuthenticationHistory({
+  data,
+  source,
+  history,
+  historyHasMore,
+  historyLoading,
+  historyError,
+  onLoadMoreHistory,
+}) {
+  return (
+    <section aria-labelledby="history-heading" className="grid min-w-0 gap-3">
+      <h2 className={sectionHeadingClass} id="history-heading">
+        Authentication history
+      </h2>
+      <p className="text-sm text-ink-soft" role="note">
+        Inclusion origin records how each report row entered analytics: authentic receipt admission,
+        operator review, or an unassessed receipt. Operator-included rows are not authentic receipt
+        proof.
+      </p>
+      {data.detailTruncated ? (
+        <p className={noteClass} role="note">
+          This view shows the newest 100 retained detail rows. Use the filtered export path for a
+          larger bounded extract.
         </p>
       ) : null}
-
-      <ForwardingPanel
-        forwarding={forwarding}
-        sourceIp={source.ip}
-        actionsAvailable={actionsAvailable}
-        decision={decision}
-        onDecision={onForwardingDecision}
-      />
-
-      {decision === null ? null : (
-        <>
-          <SourceContextEditor
-            key={`${decision.sourceIp}:${decision.decidedAt ?? "never"}`}
-            decision={decision}
-            focusMute={focusMute}
-            hidden={!contextEditorOpen}
-            onCancel={() => {
-              setFocusMute(false);
-              setContextEditorOpen(false);
-            }}
-            onSave={(patch) => {
-              onTag?.(source.ip, patch);
-              setFocusMute(false);
-              setContextEditorOpen(false);
-            }}
-          />
-          <DecisionPanel
-            decision={decision}
-            history={decisionHistory}
-            actionsAvailable={actionsAvailable && typeof onTag === "function"}
-            onEditMute={() => {
-              setFocusMute(true);
-              setContextEditorOpen(true);
-            }}
-          />
-        </>
-      )}
-
-      <section aria-labelledby="labels-heading">
-        <h2 id="labels-heading">Operator context</h2>
-        {labels.length === 0 ? (
-          <p>No operator tags or notes have been recorded.</p>
-        ) : (
-          <ul>
-            {labels.map((label) => (
-              <li key={label.label}>
-                <strong>{label.label}</strong>
-                {label.isApproved ? " · approved" : ""}
-                {label.note ? ` — ${label.note}` : ""}
-                <small>
-                  {" "}
-                  Updated <Timestamp value={label.updatedAt} />
-                </small>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section aria-labelledby="selectors-heading">
-        <h2 id="selectors-heading">DKIM selectors seen from this source</h2>
-        {selectors.length === 0 ? (
-          <p>No selector was reported in the retained detail window.</p>
-        ) : (
-          <ul>
-            {selectors.map((selector) => (
-              <li key={`${selector.domain}:${selector.selector}`}>
-                <strong>{selector.selector}</strong> for {selector.domain} ·{" "}
-                {selector.results.join(", ")} · {formatEpoch(selector.firstSeen)} to{" "}
-                {formatEpoch(selector.lastSeen)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section aria-labelledby="history-heading">
-        <h2 id="history-heading">Authentication history</h2>
-        <p className="muted" role="note">
-          Inclusion origin records how each report row entered analytics: authentic receipt
-          admission, operator review, or an unassessed receipt. Operator-included rows are not
-          authentic receipt proof.
-        </p>
-        {data.detailTruncated ? (
-          <p className="notice" role="note">
-            This view shows the newest 100 retained detail rows. Use the filtered export path for a
-            larger bounded extract.
-          </p>
-        ) : null}
-        <div
-          className="table-scroll"
-          tabIndex="0"
-          aria-label="Scrollable source authentication history"
-        >
-          <table>
-            <caption>Retained report rows for {source.ip}</caption>
-            <thead>
-              <tr>
-                <th scope="col">Period</th>
-                <th scope="col">Domain</th>
-                <th scope="col">Messages</th>
-                <th scope="col">Report inclusion origin</th>
-                <th scope="col">Aligned DKIM</th>
-                <th scope="col">Aligned SPF</th>
-                <th scope="col">Raw authentication</th>
-                <th scope="col">Override reason</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((point) => (
-                <tr key={point.rowId}>
-                  <td>
-                    {formatEpoch(point.periodStart)}–{formatEpoch(point.periodEnd)}
-                  </td>
-                  <td>{point.policyDomain}</td>
-                  <td>{point.messageCount}</td>
-                  <td data-report-inclusion-origin={point.inclusionOrigin ?? "unavailable"}>
-                    {inclusionOriginLabel(point.inclusionOrigin)}
-                  </td>
-                  <td>{point.dkimEvaluated}</td>
-                  <td>{point.spfEvaluated}</td>
-                  <td>
-                    {formatAuth(point.dkimAuthResults, "DKIM")}
-                    {point.dkimAuthResults.length > 0 && point.spfAuthResults.length > 0
-                      ? "; "
-                      : ""}
-                    {formatAuth(point.spfAuthResults, "SPF")}
-                  </td>
-                  <td>
-                    {point.overrideReasons.length === 0
-                      ? "None reported"
-                      : point.overrideReasons.map((reason) => (
-                          <span key={`${reason.value}:${reason.comment ?? ""}`}>
-                            <strong>{reason.name}</strong>: {reason.meaning}
-                            {reason.comment ? ` Receiver note: ${reason.comment}` : ""}
-                          </span>
-                        ))}
-                  </td>
-                </tr>
+      <div
+        aria-label="Scrollable source authentication history"
+        className="w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        role="region"
+        tabIndex={0}
+      >
+        <table className="w-full min-w-[64rem] border-collapse text-sm text-ink-soft">
+          <caption className="sr-only">Retained report rows for {source.ip}</caption>
+          <thead className="sticky top-0 bg-surface">
+            <tr>
+              {[
+                "Period",
+                "Domain",
+                "Messages",
+                "Report inclusion origin",
+                "Aligned DKIM",
+                "Aligned SPF",
+                "Raw authentication",
+                "Override reason",
+              ].map((heading) => (
+                <th className={tableHeadClass} key={heading} scope="col">
+                  {heading}
+                </th>
               ))}
-            </tbody>
-          </table>
-        </div>
-        {historyHasMore ? (
-          <Button disabled={historyLoading} onClick={() => onLoadMoreHistory?.()}>
-            {historyLoading ? "Loading older observations…" : "Load older observations"}
-          </Button>
-        ) : null}
-        {historyError ? (
-          <p className="notice" role="alert">
-            Older observations could not be loaded. Use the button to retry.
-          </p>
-        ) : null}
-      </section>
-    </article>
+            </tr>
+          </thead>
+          <tbody>
+            {history.map((point) => (
+              <tr className="border-b border-border hover:bg-hover" key={point.rowId}>
+                <td className={`${tableCellClass} font-mono text-xs`}>
+                  {formatEpoch(point.periodStart)} - {formatEpoch(point.periodEnd)}
+                </td>
+                <td className={`${tableCellClass} font-mono text-xs`}>{point.policyDomain}</td>
+                <td className={`${tableCellClass} font-mono tabular-nums`}>{point.messageCount}</td>
+                <td
+                  className={tableCellClass}
+                  data-report-inclusion-origin={point.inclusionOrigin ?? "unavailable"}
+                >
+                  {inclusionOriginLabel(point.inclusionOrigin)}
+                </td>
+                <td className={tableCellClass}>{point.dkimEvaluated}</td>
+                <td className={tableCellClass}>{point.spfEvaluated}</td>
+                <td className={tableCellClass}>
+                  {formatAuth(point.dkimAuthResults, "DKIM")}
+                  {point.dkimAuthResults.length > 0 && point.spfAuthResults.length > 0 ? "; " : ""}
+                  {formatAuth(point.spfAuthResults, "SPF")}
+                </td>
+                <td className={tableCellClass}>
+                  {point.overrideReasons.length === 0
+                    ? "None reported"
+                    : point.overrideReasons.map((reason) => (
+                        <span className="block" key={`${reason.value}:${reason.comment ?? ""}`}>
+                          <strong>{reason.name}</strong>: {reason.meaning}
+                          {reason.comment ? ` Receiver note: ${reason.comment}` : ""}
+                        </span>
+                      ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {historyHasMore ? (
+        <Button
+          className="w-fit"
+          disabled={historyLoading}
+          onClick={() => onLoadMoreHistory?.()}
+          size="sm"
+        >
+          {historyLoading ? "Loading older observations..." : "Load older observations"}
+        </Button>
+      ) : null}
+      {historyError ? (
+        <p
+          className="border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+          role="alert"
+        >
+          Older observations could not be loaded. Use the button to retry.
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -335,53 +470,93 @@ export function SourceContextEditor({ decision, focusMute, hidden = false, onSav
   }
 
   return (
-    <Panel
-      as="form"
-      id="source-context-editor"
+    <form
       aria-labelledby="source-context-editor-heading"
+      className="grid gap-4 border-y border-border bg-surface px-6 py-4"
       hidden={hidden}
+      id="source-context-editor"
       onSubmit={submit}
     >
-      <h2 id="source-context-editor-heading">Tag or annotate this source</h2>
-      <TextField
+      <h2 className={sectionHeadingClass} id="source-context-editor-heading">
+        Tag or annotate this source
+      </h2>
+      <Field
+        controlId="source-tags"
         label="Tags"
-        name="source-tags"
-        value={tagsText}
-        onChange={(event) => setTagsText(event.currentTarget.value)}
         hint="Comma-separated. Tags are saved lowercase and deduplicated; maximum 16."
-        autoComplete="off"
-      />
-      <TextField
-        ref={muteInput}
+      >
+        <Input
+          autoComplete="off"
+          className="h-7 min-h-0"
+          id="source-tags"
+          name="source-tags"
+          onChange={(event) => setTagsText(event.currentTarget.value)}
+          value={tagsText}
+        />
+      </Field>
+      <Field
+        controlId="source-muted-until"
         label="Mute alerts until"
-        name="source-muted-until"
-        type="datetime-local"
-        value={mutedUntilText}
-        onChange={(event) => setMutedUntilText(event.currentTarget.value)}
         hint="Leave blank for not muted. Muting suppresses alerts, never source data."
-      />
-      <Button intent="ghost" onClick={() => setMutedUntilText("")}>
+      >
+        <Input
+          className="h-7 min-h-0"
+          id="source-muted-until"
+          name="source-muted-until"
+          onChange={(event) => setMutedUntilText(event.currentTarget.value)}
+          ref={muteInput}
+          type="datetime-local"
+          value={mutedUntilText}
+        />
+      </Field>
+      <Button
+        className="w-fit"
+        onClick={() => setMutedUntilText("")}
+        size="sm"
+        type="button"
+        variant="ghost"
+      >
         Clear mute
       </Button>
-      <TextField
+      <Field
+        controlId="source-note"
         label="Operator note"
-        name="source-note"
-        value={noteText}
-        maxLength={1000}
-        onChange={(event) => setNoteText(event.currentTarget.value)}
         hint={`${String(noteText.length)} of 1,000 characters.`}
-        autoComplete="off"
-      />
+      >
+        <Textarea
+          autoComplete="off"
+          className="min-h-20"
+          id="source-note"
+          maxLength={1000}
+          name="source-note"
+          onChange={(event) => setNoteText(event.currentTarget.value)}
+          value={noteText}
+        />
+      </Field>
       {error === null ? null : (
-        <p className="notice" role="alert">
+        <p className="text-sm text-fail" role="alert">
           {error}
         </p>
       )}
-      <Button type="submit">Save context</Button>{" "}
-      <Button intent="ghost" onClick={onCancel}>
-        Cancel
-      </Button>
-    </Panel>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" type="submit">
+          Save context
+        </Button>
+        <Button onClick={onCancel} size="sm" type="button" variant="ghost">
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Field({ controlId, label, hint, children }) {
+  return (
+    <label className="grid gap-1 text-xs text-ink-muted" htmlFor={controlId}>
+      <span>{label}</span>
+      {children}
+      <small className="text-xs text-ink-muted">{hint}</small>
+    </label>
   );
 }
 
@@ -401,94 +576,120 @@ function normalizedMuteTimestamp(value) {
 
 function ForwardingPanel({ forwarding, sourceIp, actionsAvailable, decision, onDecision }) {
   return (
-    <Panel aria-labelledby="forwarding-heading">
-      <p className="eyebrow">Heuristic, not certainty</p>
-      <h2 id="forwarding-heading">{forwardingLabel(forwarding.label)}</h2>
-      <p>
+    <section aria-labelledby="forwarding-heading" className={findingRegionClass}>
+      <p className={microLabelClass}>Heuristic, not certainty</p>
+      <h2 className={sectionHeadingClass} id="forwarding-heading">
+        {forwardingLabel(forwarding.label)}
+      </h2>
+      <p className="mt-1 text-sm text-ink-soft">
         Confidence: <strong>{forwarding.confidence}</strong>. Most failure traffic is forwarding,
         not attack, so the two patterns are kept separate and the evidence is shown.
       </p>
-      <ul>
+      <ul className="mt-3 grid gap-1 pl-5 text-sm text-ink-soft">
         {forwarding.signals.map((signal) => (
           <li key={signal}>{signal}</li>
         ))}
       </ul>
-      <p>
+      <p className="mt-3 font-mono text-xs text-ink-muted">
         Likely forwarded: {forwarding.likelyForwardedMessages} messages. Likely unauthorised:{" "}
         {forwarding.likelyUnauthorisedMessages} messages.
       </p>
-      <Button
-        intent="secondary"
-        disabled={
-          !actionsAvailable ||
-          typeof onDecision !== "function" ||
-          decision === null ||
-          decision.forwardingVerdict === "confirmed"
-        }
-        onClick={() => onDecision?.(sourceIp, "confirmed")}
-      >
-        Confirm classification
-      </Button>{" "}
-      <Button
-        intent="secondary"
-        disabled={
-          !actionsAvailable ||
-          typeof onDecision !== "function" ||
-          decision === null ||
-          decision.forwardingVerdict === "rejected"
-        }
-        onClick={() => onDecision?.(sourceIp, "rejected")}
-      >
-        Reject classification
-      </Button>
-    </Panel>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button
+          disabled={
+            !actionsAvailable ||
+            typeof onDecision !== "function" ||
+            decision === null ||
+            decision.forwardingVerdict === "confirmed"
+          }
+          onClick={() => onDecision?.(sourceIp, "confirmed")}
+          size="sm"
+          variant="outline"
+        >
+          Confirm classification
+        </Button>
+        <Button
+          disabled={
+            !actionsAvailable ||
+            typeof onDecision !== "function" ||
+            decision === null ||
+            decision.forwardingVerdict === "rejected"
+          }
+          onClick={() => onDecision?.(sourceIp, "rejected")}
+          size="sm"
+          variant="outline"
+        >
+          Reject classification
+        </Button>
+      </div>
+    </section>
   );
 }
 
 function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
   const neverReviewed = decision.decidedAt === null;
   return (
-    <Panel aria-labelledby="source-decision-heading">
-      <h2 id="source-decision-heading">Operator decision</h2>
-      <p>
-        <StatusPill tone={decisionTone(decision.decision)}>
-          {decisionLabel(decision.decision)}
-        </StatusPill>
-        {neverReviewed
-          ? " Never reviewed."
-          : ` Decided ${formatOperatorTimestamp(decision.decidedAt)} by ${decision.decidedBy}.`}
+    <section aria-labelledby="source-decision-heading" className="grid gap-3">
+      <h2 className={sectionHeadingClass} id="source-decision-heading">
+        Operator decision
+      </h2>
+      <div>
+        <DecisionStatus decision={decision.decision} />
+        <p className="mt-1 text-sm text-ink-soft">
+          {neverReviewed
+            ? "Never reviewed."
+            : `Decided ${formatOperatorTimestamp(decision.decidedAt)} by ${decision.decidedBy}.`}
+        </p>
+      </div>
+      <p className="text-sm text-ink-soft">
+        Tags: {decision.tags.length === 0 ? "None" : decision.tags.join(", ")} - Note:{" "}
+        {decision.note ?? "None"}
       </p>
-      <p>
-        Tags: {decision.tags.length === 0 ? "None" : decision.tags.join(", ")}
-        {" · "}Note: {decision.note ?? "None"}
-      </p>
-      <p>
+      <p className="text-sm text-ink-soft">
         Alert mute:{" "}
         {decision.mutedUntil === null ? "Not muted" : `Muted until ${decision.mutedUntil}`}
       </p>
-      <Button intent="ghost" disabled={!actionsAvailable} onClick={onEditMute}>
+      <Button
+        className="w-fit"
+        disabled={!actionsAvailable}
+        onClick={onEditMute}
+        size="sm"
+        variant="ghost"
+      >
         Set alert mute
       </Button>
-      <h3>Decision history</h3>
+      <h3 className="text-sm font-semibold text-ink">Decision history</h3>
       {history.length === 0 ? (
-        <p>No operator decision has been recorded.</p>
+        <p className="text-sm text-ink-soft">No operator decision has been recorded.</p>
       ) : (
-        <ol>
+        <ol className="grid divide-y divide-border border-y border-border text-sm text-ink-soft">
           {history.map((entry) => (
-            <li key={`${entry.at}:${entry.by}`}>
-              {entry.at} · {entry.by} · {decisionLabel(entry.fromDecision)} to{" "}
+            <li className="py-3" key={`${entry.at}:${entry.by}`}>
+              {entry.at} - {entry.by} - {decisionLabel(entry.fromDecision)} to{" "}
               {decisionLabel(entry.toDecision)}
-              {entry.tagsAdded.length > 0 ? ` · tags added: ${entry.tagsAdded.join(", ")}` : ""}
+              {entry.tagsAdded.length > 0 ? ` - tags added: ${entry.tagsAdded.join(", ")}` : ""}
               {entry.tagsRemoved.length > 0
-                ? ` · tags removed: ${entry.tagsRemoved.join(", ")}`
+                ? ` - tags removed: ${entry.tagsRemoved.join(", ")}`
                 : ""}
-              {entry.noteChanged ? " · note changed" : ""}
+              {entry.noteChanged ? " - note changed" : ""}
             </li>
           ))}
         </ol>
       )}
-    </Panel>
+    </section>
   );
+}
+
+function DecisionStatus({ decision }) {
+  const status = decisionStatus(decision);
+  if (status === null) {
+    return (
+      <span className="font-mono text-xs font-semibold tracking-label text-ink-muted">
+        ○ UNREVIEWED
+      </span>
+    );
+  }
+  return <StatusWord note={decisionLabel(decision)} status={status} />;
 }
 
 function decisionLabel(decision) {
@@ -497,10 +698,10 @@ function decisionLabel(decision) {
   return `${decision.slice(0, 1).toUpperCase()}${decision.slice(1)}`;
 }
 
-function decisionTone(decision) {
-  if (decision === "approved" || decision === "third-party") return "success";
-  if (decision === "unauthorized") return "ember";
-  return "neutral";
+function decisionStatus(decision) {
+  if (decision === "approved" || decision === "third-party") return "ok";
+  if (decision === "unauthorized") return "fail";
+  return null;
 }
 
 function formatBoolean(value) {
@@ -529,3 +730,11 @@ function forwardingLabel(label) {
   if (label === "likely-unauthorised") return "Likely unauthorised traffic";
   return "Inconclusive forwarding pattern";
 }
+
+const microLabelClass = "font-mono text-2xs font-medium tracking-label text-ink-muted uppercase";
+const sectionHeadingClass = "text-md font-semibold text-ink";
+const findingRegionClass = "border-l-2 border-strong bg-surface px-6 py-4";
+const noteClass = "border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft";
+const tableHeadClass =
+  "h-8 border-b border-border px-2 text-left text-xs font-medium text-ink-muted";
+const tableCellClass = "px-2 py-3 align-top text-sm text-ink";

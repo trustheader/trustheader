@@ -32,7 +32,9 @@ test("an operator reviews a populated spoof incident and its unsent evidence art
   const seededIncident = rows.filter({ hasText: "192.0.2.56" });
   await expect(seededIncident).toHaveCount(1);
   await expect(seededIncident).toContainText("investigating");
-  await seededIncident.getByRole("button", { name: "Review incident", exact: true }).click();
+  await seededIncident
+    .getByRole("button", { name: "Open incident for 192.0.2.56", exact: true })
+    .click();
   const detail = screen.locator("[data-incident-detail]");
   await expect(detail).toBeVisible();
   await expect(

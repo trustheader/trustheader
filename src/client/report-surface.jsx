@@ -2,7 +2,6 @@ import { useCallback, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { DomainScopeSelector, ownedPolicyDomain } from "./assessment-surface.jsx";
-import { Explanation } from "./design-system.jsx";
 import ReportsPage from "./reports.jsx";
 import { ForwardedMailExplanation, sourceEntityForIp } from "./source-surface.jsx";
 import {
@@ -15,13 +14,26 @@ import {
 
 export function ReportSurfaceGuidance() {
   return (
-    <Explanation id="reports-guidance" summary="How to use report evidence">
-      <p>
-        Reports show what receiving systems observed for the selected domain. Use ingested reports
-        to inspect individual evidence, then use alignment and volume to find sending sources that
-        need attention. Import report files only when they belong to the selected domain.
-      </p>
-    </Explanation>
+    <details className="max-w-2xl text-sm text-ink-soft" id="reports-guidance">
+      <summary
+        id="reports-guidance-summary"
+        aria-controls="reports-guidance-content"
+        className="w-fit cursor-pointer font-semibold text-ink underline decoration-dotted underline-offset-4 hover:text-ink-soft focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+      >
+        How to use report evidence
+      </summary>
+      <div
+        id="reports-guidance-content"
+        data-v2-guidance="reports"
+        className="mt-2 border-l-[3px] border-strong bg-surface px-4 py-3 [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+      >
+        <p>
+          Reports show what receiving systems observed for the selected domain. Use ingested reports
+          to inspect individual evidence, then use alignment and volume to find sending sources that
+          need attention. Import report files only when they belong to the selected domain.
+        </p>
+      </div>
+    </details>
   );
 }
 
@@ -263,21 +275,32 @@ export function ForwardedMailReportTriage({ alignment, entities, entityEvidenceA
   const items = forwardedMailTriageItems(alignment?.details ?? [], entities);
   if (items.length === 0) return null;
   return (
-    <section aria-labelledby="forwarded-mail-triage-heading" data-forwarded-mail-triage="">
-      <div className="page-section-heading">
-        <p className="eyebrow">Authentication failure triage</p>
-        <h2 id="forwarded-mail-triage-heading">Forwarding, broken signatures and spoofing</h2>
+    <section
+      aria-labelledby="forwarded-mail-triage-heading"
+      className="grid min-w-0 gap-5 text-sm text-ink-soft"
+      data-forwarded-mail-triage=""
+    >
+      <div className="grid min-w-0 gap-1">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Authentication failure triage
+        </p>
+        <h2 className="text-md font-semibold text-ink" id="forwarded-mail-triage-heading">
+          Forwarding, broken signatures and spoofing
+        </h2>
         <p>
           These source-specific explanations use count-weighted alignment evidence. They do not
           infer intent from one failed message.
         </p>
       </div>
-      <div className="panel-stack">
+      <div className="mt-5 grid min-w-0 gap-5">
         {items.map((item, index) => (
           <article key={item.sourceIp} data-forwarded-mail-source={item.sourceIp}>
             <p>
               Source:{" "}
-              <a className="inline-link" href={`/sources/${encodeURIComponent(item.sourceIp)}`}>
+              <a
+                className="break-all font-mono font-medium text-ink underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                href={`/sources/${encodeURIComponent(item.sourceIp)}`}
+              >
                 {item.sourceIp}
               </a>
             </p>

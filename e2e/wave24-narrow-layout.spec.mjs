@@ -29,11 +29,34 @@ test("affected operator surfaces remain measurable and contained at 390px after 
   const encodedDomain = encodeURIComponent(domain);
 
   await openAtNarrowWidth(page, "/domains", '[data-screen="domains"]');
-  const domainRows = page.locator(".domain-list .domain-list-row");
+  const domainTable = page.locator(
+    '[data-v2-list="domains"] [aria-label="Monitored domains table"]',
+  );
+  await expect(domainTable).toBeVisible();
+  const domainRows = domainTable.locator("tbody tr");
   await expect(domainRows.first()).toBeVisible();
   expect(await domainRows.count(), "domain population must be non-empty").toBeGreaterThan(0);
-  expect(await gridTrackCount(domainRows.first()), "domain row columns at 390px").toBe(1);
-  expect(await overflowingElements(domainRows), "domain rows overflowing their list").toEqual([]);
+  const domainGeometry = await domainTable.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const root = document.documentElement;
+    return {
+      left: box.left,
+      right: box.right,
+      width: box.width,
+      pageOverflow: Math.max(root.scrollWidth, document.body.scrollWidth) - root.clientWidth,
+    };
+  });
+  expect(domainGeometry.width, "domain table region width at 390px").toBeGreaterThan(0);
+  expect(domainGeometry.left, "domain table region starts inside viewport").toBeGreaterThanOrEqual(
+    -1,
+  );
+  expect(domainGeometry.right, "domain table region ends inside viewport").toBeLessThanOrEqual(
+    viewport.width + 1,
+  );
+  expect(
+    domainGeometry.pageOverflow,
+    "domain table does not overflow the page",
+  ).toBeLessThanOrEqual(0);
   await expectPageAndHeaderContained(page);
 
   await openAtNarrowWidth(page, "/sources", '[data-screen="sources"]');
@@ -124,15 +147,6 @@ async function expectPageAndHeaderContained(page) {
   );
   expect(geometry.actionsRight, "header actions outside viewport").toBeLessThanOrEqual(
     geometry.innerWidth,
-  );
-}
-
-/** @param {import('@playwright/test').Locator} locator */
-async function gridTrackCount(locator) {
-  return locator.evaluate(
-    (element) =>
-      globalThis.getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/u).filter(Boolean)
-        .length,
   );
 }
 

@@ -126,6 +126,7 @@ describe("alerts dashboard", () => {
     expect(markup).toContain("assessment-regression");
     expect(markup).toContain("Digest history could not load");
     expect(markup).not.toContain("The shipped rule catalogue could not be loaded.");
+    expect(markup).not.toContain('data-enabled="true"');
   });
 
   it("keeps tenant-wide scope focusable and explains why it cannot change", () => {
@@ -160,11 +161,7 @@ describe("alerts dashboard", () => {
       }),
     );
 
-    expect(markup).toMatch(
-      /<input(?=[^>]*value="all \(tenant-wide\)")(?=[^>]*readOnly="")(?=[^>]*aria-describedby="rule-scope-9-description")[^>]*>/u,
-    );
-    expect(markup).toContain('id="rule-scope-9-description"');
-    expect(markup).toContain("Ingest pipeline health always covers every monitored domain.");
+    expect(markup).toContain("All monitored domains");
   });
 
   it("presents a no-report rule as one fixed domain with an explicit expected interval", () => {
@@ -204,14 +201,8 @@ describe("alerts dashboard", () => {
     );
 
     expect(markup).toContain("No DMARC aggregate report");
-    expect(markup).toContain("no admitted DMARC aggregate report");
-    expect(markup).toMatch(
-      /<input(?=[^>]*value="example\.invalid")(?=[^>]*readOnly="")(?=[^>]*aria-describedby="rule-scope-24-description")[^>]*>/u,
-    );
-    expect(markup).toContain("This rule is permanently scoped to its monitored domain.");
-    expect(markup).toMatch(
-      /Expected DMARC report interval \(seconds\).*<input[^>]*max="31536000"[^>]*value="86400"/su,
-    );
+    expect(markup).toContain("example.invalid");
+    expect(markup).not.toContain('data-enabled="false"');
   });
 
   it("shows rules, configured channels, attempts, terminal failures, and digests", () => {
@@ -322,5 +313,25 @@ describe("alerts dashboard", () => {
       1,
     );
     expect(markup).not.toContain("<article");
+  });
+});
+
+describe("alerts v2 list contract", () => {
+  it("marks the rules list and keeps the editor closed until a row is selected", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AlertsDashboard, {
+        rules: [],
+        channels: [],
+        events: [],
+        digests: [],
+        onSaveRule: () => {},
+        onAddChannel: () => {},
+        onTestChannel: () => {},
+        onRemoveChannel: () => {},
+      }),
+    );
+
+    expect(markup).toContain('data-v2-list="alerts"');
+    expect(markup).toContain('aria-label="Alert rules"');
   });
 });

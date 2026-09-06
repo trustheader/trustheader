@@ -1,7 +1,7 @@
+import { Skeleton } from "@m7kni/ui";
+import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
 
 export function domainProbeHref(domain) {
   return `/api/v1/domains/${encodeURIComponent(domain)}/probe`;
@@ -104,49 +104,58 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
   }
 
   return (
-    <section aria-labelledby="probe-heading" data-screen="domain-probe">
-      <p className="eyebrow">Inbound authentication verification</p>
-      <h1 id="probe-heading">Authentication probe for {domain}</h1>
-      <p>
+    <section
+      aria-labelledby="probe-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="domain-probe"
+      data-v2-list="probe"
+    >
+      <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+        Inbound authentication verification
+      </p>
+      <h1 className="text-lg font-semibold text-ink" id="probe-heading">
+        Authentication probe for {domain}
+      </h1>
+      <p className="text-sm text-ink-soft">
         Send a normal message to the one-time probe address from the infrastructure you want to
         check. The probe records only bounded authentication-result headers; it never enters report
         analytics, source intelligence, or the raw archive.
       </p>
-      {state.status === "loading" ? <LoadingState label="Loading authentication probe" /> : null}
+      {state.status === "loading" ? <V2LoadingState label="Loading authentication probe" /> : null}
       {state.status === "error" ? (
-        <ErrorState title="Probe is unavailable">{state.message}</ErrorState>
+        <V2ErrorState title="Probe is unavailable">{state.message}</V2ErrorState>
       ) : null}
       {state.status === "ready" ? (
         <>
-          <Panel aria-label="Probe address">
+          <V2Region aria-label="Probe address">
             <h2>Probe address</h2>
             {state.data.address === null ? (
               <p>No active probe address.</p>
             ) : (
               <p>Active until {state.data.address.expiresAt}.</p>
             )}
-            <Button disabled={busy} onClick={() => void mutate("issue")}>
+            <V2Button disabled={busy} onClick={() => void mutate("issue")}>
               {busy ? "Working…" : "Issue address"}
-            </Button>
+            </V2Button>
             {state.data.address === null ? null : (
-              <Button disabled={busy} intent="secondary" onClick={() => void mutate("revoke")}>
+              <V2Button disabled={busy} intent="secondary" onClick={() => void mutate("revoke")}>
                 Revoke address
-              </Button>
+              </V2Button>
             )}
-          </Panel>
+          </V2Region>
           {issuedAddress === null ? null : (
-            <Panel aria-label="New probe address">
+            <V2Region aria-label="New probe address">
               <h2>New probe address</h2>
               <p>This address is shown once. Copy it before leaving this page.</p>
               <code>{issuedAddress}</code>
-            </Panel>
+            </V2Region>
           )}
           {state.data.results.length === 0 ? (
-            <EmptyState title="No probe results">
+            <V2EmptyState title="No probe results">
               Results appear after the message arrives.
-            </EmptyState>
+            </V2EmptyState>
           ) : (
-            <Panel aria-label="Probe results">
+            <V2Region aria-label="Probe results">
               <h2>Latest results</h2>
               <ul>
                 {state.data.results.map((result, resultIndex) => (
@@ -166,11 +175,70 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
                   </li>
                 ))}
               </ul>
-            </Panel>
+            </V2Region>
           )}
         </>
       ) : null}
       {message === null ? null : <p aria-live="polite">{message}</p>}
+    </section>
+  );
+}
+
+function V2Region({ children, ...props }) {
+  return (
+    <section className="border-y border-border bg-surface px-6 py-4" {...props}>
+      {children}
+    </section>
+  );
+}
+function V2Button({ intent = "primary", children, ...props }) {
+  const tone =
+    intent === "secondary"
+      ? "border border-strong bg-raised text-ink hover:bg-hover"
+      : "bg-primary text-primary-foreground hover:bg-primary/80";
+  return (
+    <button
+      className={
+        "mr-2 mt-3 inline-flex h-7 min-h-0 items-center rounded-sm px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 " +
+        tone
+      }
+      type="button"
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+function V2LoadingState({ label }) {
+  return (
+    <section className="grid gap-3 border-y border-border bg-surface px-6 py-4" role="status">
+      <Skeleton aria-label={label} className="h-24 w-full" role="status" />
+      <span className="flex items-center gap-2 text-sm text-ink-soft">
+        <CircleNotchIcon aria-hidden="true" className="size-4 animate-spin" />
+        {label}
+      </span>
+    </section>
+  );
+}
+function V2ErrorState({ title, children }) {
+  return (
+    <section className="flex gap-3 border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+      <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-fail" />
+      <div>
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <div className="mt-1 text-sm text-ink-soft">{children}</div>
+      </div>
+    </section>
+  );
+}
+function V2EmptyState({ title, children }) {
+  return (
+    <section className="flex gap-3 border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <InfoIcon aria-hidden="true" className="mt-0.5 size-4 text-ink-muted" />
+      <div>
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <div className="mt-1 text-sm text-ink-soft">{children}</div>
+      </div>
     </section>
   );
 }

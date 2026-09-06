@@ -153,7 +153,7 @@ describe("TrustHeader reports screen", () => {
     expect(epochSecondsLabel(86_400)).toBe("02 Jan 1970, 00:00 UTC");
   });
 
-  it("links every tenant-visible domain to the selected reports URL", () => {
+  it("offers every tenant-visible domain in the labelled scope selector", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainPicker, {
         surface: "Reports",
@@ -164,10 +164,19 @@ describe("TrustHeader reports screen", () => {
     );
 
     expect(markup).toContain('aria-label="Choose a policy domain for Reports"');
-    expect(markup).toContain('href="/reports?policyDomain=first.example.invalid"');
-    expect(markup).toContain('href="/reports?policyDomain=second.example.invalid"');
+    expect(markup).toContain("<select");
+    const selectId = markup.match(/<select id="([^"]+)"/u)?.[1];
+    const labelFor = markup.match(/<label[^>]*for="([^"]+)"[^>]*>Policy domain<\/label>/u)?.[1];
+    expect(selectId).toBeDefined();
+    expect(labelFor).toBe(selectId);
+    expect(markup).toContain('value="first.example.invalid"');
+    expect(markup).toContain('value="second.example.invalid"');
     expect(markup).toContain("first.example.invalid");
     expect(markup).toContain("second.example.invalid");
+    expect(markup).toContain("<form");
+    expect(markup).toContain('type="submit"');
+    expect(markup).toContain("View this domain");
+    expect(markup).toMatch(/<\/select><button[^>]*type="submit"/u);
   });
 
   it("shows the add-domain empty state only when the tenant has no domains", () => {
@@ -236,7 +245,8 @@ describe("TrustHeader reports screen", () => {
   it("explains how report evidence leads to an operator action", () => {
     const markup = renderToStaticMarkup(createElement(ReportSurfaceGuidance));
 
-    expect(markup).toContain('<details class="explanation" id="reports-guidance">');
+    expect(markup).toContain("<details");
+    expect(markup).toContain('id="reports-guidance"');
     expect(markup).toContain('aria-controls="reports-guidance-content"');
     expect(markup).toContain("How to use report evidence");
     expect(markup).toContain("find sending sources that need attention");

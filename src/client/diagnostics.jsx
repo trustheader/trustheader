@@ -1,19 +1,16 @@
+import {
+  StatStrip,
+  StatusWord,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Tabs as V2Tabs,
+} from "@m7kni/ui";
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  Explanation,
-  LoadingState,
-  Panel,
-  StatCard,
-  StatusPill,
-  TabPanel,
-  Tabs,
-} from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const alertSeverities = new Set(["warn", "critical", "info"]);
 const deliveryStates = new Set(["pending", "delivered", "digested", "failed"]);
@@ -63,21 +60,29 @@ export default function DiagnosticsPage() {
 
   if (state.status === "loading") {
     return (
-      <div data-screen="diagnostics">
-        <LoadingState count={5} label="Loading pipeline diagnostics" />
-      </div>
+      <section
+        className="grid min-w-0 gap-6 text-ink"
+        data-screen="diagnostics"
+        data-v2-list="diagnostics"
+      >
+        <RouteLoadingState label="Loading pipeline diagnostics" />
+      </section>
     );
   }
   if (state.status === "error") {
     return (
-      <div data-screen="diagnostics">
+      <section
+        className="grid min-w-0 gap-6 text-ink"
+        data-screen="diagnostics"
+        data-v2-list="diagnostics"
+      >
         <ErrorState
           title="Pipeline diagnostics could not load"
           action={<Button onClick={() => void refresh()}>Try again</Button>}
         >
-          <p>{state.detail}</p>
+          {state.detail}
         </ErrorState>
-      </div>
+      </section>
     );
   }
   return <DiagnosticsView diagnostics={state.diagnostics} />;
@@ -87,27 +92,40 @@ export function DiagnosticsView({ diagnostics }) {
   const [tab, setTab] = useState("reporter");
   const unresolvedTrend = unresolvedPayloadTrend(diagnostics);
   return (
-    <div data-screen="diagnostics">
-      <header className="page-heading">
-        <h1>Diagnostics</h1>
-        <p>
+    <section
+      aria-labelledby="diagnostics-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="diagnostics"
+      data-v2-list="diagnostics"
+    >
+      <header className="grid min-w-0 gap-1 border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Operations
+        </p>
+        <h1 className="text-lg font-semibold text-ink" id="diagnostics-heading">
+          Diagnostics
+        </h1>
+        <p className="mt-1 text-sm text-ink-soft">
           How reliably reports are arriving and being processed, across every monitored domain. This
           is pipeline health, not domain compliance. See Assessments for that.
         </p>
       </header>
 
       {diagnostics.authorizationBootstrapOpen ? (
-        <Panel variant="warning" role="alert" aria-label="Authorization bootstrap warning">
-          <h2>Authorization bootstrap warning</h2>
-          <p>
+        <section className="border-l-2 border-warn bg-surface px-6 py-4" role="alert">
+          <h2 className="text-sm font-semibold text-ink">Authorization bootstrap warning</h2>
+          <p className="mt-1 text-sm text-ink-soft">
             Every verified Access identity currently has administrator access. Configure the
             administrator identity list before relying on role restrictions.
           </p>
-        </Panel>
+        </section>
       ) : null}
 
       <section aria-label="Pipeline total meanings" data-point-of-use-explanation="pipeline-totals">
-        <div className="state-grid" aria-label="Pipeline totals">
+        <div
+          aria-label="Pipeline totals"
+          className="grid min-w-0 grid-cols-1 divide-y divide-border border-b border-border bg-surface sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-5"
+        >
           <StatCard
             label={`Received items matched to monitored domains (${String(diagnostics.window.days)}d)`}
             value={displayCount(diagnostics.totals.tenantAttributedReceivedPayloads)}
@@ -147,22 +165,22 @@ export function DiagnosticsView({ diagnostics }) {
         </Explanation>
       </section>
 
-      <div className="page-section-heading">
-        <h2>Recent pipeline alert deliveries</h2>
-        <p>This is delivery history, not an active or resolved alert state.</p>
-      </div>
+      <header className="border-b border-border pb-3">
+        <h2 className="text-md font-semibold text-ink">Recent pipeline alert deliveries</h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          This is delivery history, not an active or resolved alert state.
+        </p>
+      </header>
       {diagnostics.pipelineAlertHistory.length === 0 ? (
-        <Panel>
-          <StatusPill tone="neutral">No recent pipeline alert deliveries</StatusPill>
-          <p>No ingest-pipeline alert deliveries were recorded in this window.</p>
-        </Panel>
+        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+          <h3 className="text-sm font-semibold text-ink">No recent pipeline alert deliveries</h3>
+          <p className="mt-1 text-sm text-ink-soft">
+            No ingest-pipeline alert deliveries were recorded in this window.
+          </p>
+        </section>
       ) : (
-        <Panel variant="flush">
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            aria-label="Scrollable recent ingest-pipeline alert deliveries table"
-          >
+        <TableRegion label="Scrollable recent ingest-pipeline alert deliveries table">
+          <div className="min-w-[42rem]">
             <table>
               <caption>Recent ingest-pipeline alert deliveries</caption>
               <thead>
@@ -179,17 +197,7 @@ export function DiagnosticsView({ diagnostics }) {
                   <tr key={alert.eventId}>
                     <th scope="row">{eventTitle(alert.eventType)}</th>
                     <td>
-                      <StatusPill
-                        tone={
-                          alert.severity === "critical"
-                            ? "ember"
-                            : alert.severity === "warn"
-                              ? "warn"
-                              : "neutral"
-                        }
-                      >
-                        {eventSeverityLabel(alert.severity)}
-                      </StatusPill>
+                      <AlertSeverity severity={alert.severity} />
                     </td>
                     <td>{deliveryStateLabel(alert.deliveryState)}</td>
                     <td>{alert.detail ?? "No delivery detail was retained."}</td>
@@ -199,17 +207,17 @@ export function DiagnosticsView({ diagnostics }) {
               </tbody>
             </table>
           </div>
-        </Panel>
+        </TableRegion>
       )}
 
-      <div className="page-section-heading">
+      <div className="border-b border-border pb-3">
         <h2>Active unresolved provenance</h2>
         <p>
           Provenance is explicit receipt metadata. Unavailable is shown as unavailable and is never
           inferred from message content or MIME claims.
         </p>
       </div>
-      <div className="state-grid">
+      <div className="grid min-w-0 grid-cols-1 border-b border-border sm:grid-cols-2 xl:grid-cols-4">
         <CountCategory
           title="Campaign or operator"
           value={diagnostics.activeUnresolvedByProvenance["campaign-operator"]}
@@ -231,7 +239,7 @@ export function DiagnosticsView({ diagnostics }) {
       </div>
 
       <section aria-labelledby="retained-payload-classification-heading">
-        <div className="page-section-heading">
+        <div className="border-b border-border pb-3">
           <h2 id="retained-payload-classification-heading">Retained payload classification</h2>
           <p>
             Distinct payload identities are deduplicated by digest. These categories are mutually
@@ -240,7 +248,7 @@ export function DiagnosticsView({ diagnostics }) {
             sender.
           </p>
         </div>
-        <div className="state-grid">
+        <div className="grid min-w-0 grid-cols-1 border-b border-border sm:grid-cols-2 xl:grid-cols-5">
           <CountCategory
             title="Standards-shaped, no stored child"
             value={diagnostics.retainedPayloadClasses.standardsShapedNoStoredChild}
@@ -267,11 +275,11 @@ export function DiagnosticsView({ diagnostics }) {
         </div>
       </section>
 
-      <div className="page-section-heading">
+      <div className="border-b border-border pb-3">
         <h2>Lifecycle annotations</h2>
         <p>These annotations can overlap. They do not form a grand total.</p>
       </div>
-      <div className="state-grid">
+      <div className="grid min-w-0 grid-cols-1 border-b border-border sm:grid-cols-2 xl:grid-cols-3">
         <CountCategory
           title="Deduplicated payloads"
           value={diagnostics.lifecycleAnnotations.deduplicatedPayloads}
@@ -292,7 +300,7 @@ export function DiagnosticsView({ diagnostics }) {
         aria-labelledby="pipeline-throughput-heading"
         data-point-of-use-explanation="pipeline-throughput-states"
       >
-        <div className="page-section-heading">
+        <div className="border-b border-border pb-3">
           <h2 id="pipeline-throughput-heading">Pipeline throughput</h2>
         </div>
         <Explanation id="throughput-state-explanation" summary="What each throughput state means">
@@ -303,41 +311,54 @@ export function DiagnosticsView({ diagnostics }) {
             healthy result.
           </p>
         </Explanation>
-        <Tabs
-          label="Pipeline throughput grouping"
-          tabs={[
-            { id: "reporter", label: "By reporter" },
-            { id: "domain", label: "By domain" },
-          ]}
-          activeId={tab}
-          onChange={setTab}
-        />
-        <TabPanel id="reporter" activeId={tab}>
-          <ThroughputTable
-            caption={`Pipeline throughput by reporter, last ${String(diagnostics.window.days)} days`}
-            heading="Reporter"
-            rows={diagnostics.throughput.byReporter}
-          />
-        </TabPanel>
-        <TabPanel id="domain" activeId={tab}>
-          <ThroughputTable
-            caption={`Pipeline throughput by domain, last ${String(diagnostics.window.days)} days`}
-            heading="Domain"
-            rows={diagnostics.throughput.byDomain}
-            showState
-          />
-        </TabPanel>
+        <V2Tabs className="min-w-0 flex-col" value={tab} onValueChange={setTab}>
+          <TabsList
+            aria-label="Pipeline throughput grouping"
+            className="h-7 w-full justify-start overflow-x-auto border-b border-border"
+            variant="line"
+          >
+            <TabsTrigger aria-controls="reporter-panel" id="reporter-tab" value="reporter">
+              By reporter
+            </TabsTrigger>
+            <TabsTrigger aria-controls="domain-panel" id="domain-tab" value="domain">
+              By domain
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent
+            aria-labelledby="reporter-tab"
+            id="reporter-panel"
+            keepMounted
+            value="reporter"
+          >
+            <ThroughputTable
+              caption={`Pipeline throughput by reporter, last ${String(diagnostics.window.days)} days`}
+              heading="Reporter"
+              rows={diagnostics.throughput.byReporter}
+            />
+          </TabsContent>
+          <TabsContent aria-labelledby="domain-tab" id="domain-panel" keepMounted value="domain">
+            <ThroughputTable
+              caption={`Pipeline throughput by domain, last ${String(diagnostics.window.days)} days`}
+              heading="Domain"
+              rows={diagnostics.throughput.byDomain}
+              showState
+            />
+          </TabsContent>
+        </V2Tabs>
       </section>
-    </div>
+    </section>
   );
 }
 
 function CountCategory({ title, value, tone = "neutral" }) {
   return (
-    <Panel>
-      <StatusPill tone={tone}>{title}</StatusPill>
-      <p className="stat-card-value">{displayCount(value)}</p>
-    </Panel>
+    <section className="min-w-0 border-b border-border bg-surface px-6 py-4">
+      <h3 className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+        {title}
+      </h3>
+      <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{displayCount(value)}</p>
+      {tone === "warn" ? <StatusWord note="Needs review" status="warn" /> : null}
+    </section>
   );
 }
 
@@ -353,12 +374,8 @@ function ThroughputTable({ caption, heading, rows, showState = false }) {
     );
   }
   return (
-    <Panel variant="flush">
-      <div
-        className="table-scroll"
-        tabIndex={0}
-        aria-label={`Scrollable ${heading.toLowerCase()} throughput table`}
-      >
+    <TableRegion label="Scrollable pipeline throughput table">
+      <div>
         <table>
           <caption>{caption}</caption>
           <thead>
@@ -377,7 +394,9 @@ function ThroughputTable({ caption, heading, rows, showState = false }) {
               <tr key={row.key}>
                 <th scope="row">
                   {row.label ?? <code>{row.key}</code>}
-                  {row.detail === null ? null : <small className="muted"> {row.detail}</small>}
+                  {row.detail === null ? null : (
+                    <small className="ml-1 text-xs text-ink-muted"> {row.detail}</small>
+                  )}
                 </th>
                 {showState ? (
                   <td>
@@ -394,7 +413,7 @@ function ThroughputTable({ caption, heading, rows, showState = false }) {
           </tbody>
         </table>
       </div>
-    </Panel>
+    </TableRegion>
   );
 }
 
@@ -403,9 +422,77 @@ function ThroughputState({ state }) {
     return <StatusPill tone="neutral">Expected absence</StatusPill>;
   }
   if (state === "unknown") {
-    return <StatusPill tone="warn">Unknown</StatusPill>;
+    return <StatusPill tone="neutral">Unknown</StatusPill>;
   }
   return <StatusPill tone="success">Observed</StatusPill>;
+}
+
+function EmptyState({ title, children }) {
+  return (
+    <section className="mt-4 border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+      <div className="mt-1 text-sm text-ink-soft">{children}</div>
+    </section>
+  );
+}
+
+function Explanation({ id, summary, children }) {
+  return (
+    <details className="border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft" id={id}>
+      <summary className="cursor-pointer font-medium text-ink">{summary}</summary>
+      <div className="grid gap-3 pt-3">{children}</div>
+    </details>
+  );
+}
+
+function StatCard({ label, value, trend }) {
+  return (
+    <div className="contents">
+      <StatStrip className="contents" stats={[{ label, value, note: trend }]} />
+    </div>
+  );
+}
+
+function StatusPill({ tone = "neutral", children }) {
+  if (tone === "success") {
+    return <StatusWord data-v2-status-word="diagnostics" note={children} status="ok" />;
+  }
+  if (tone === "warn") {
+    return <StatusWord data-v2-status-word="diagnostics" note={children} status="warn" />;
+  }
+  if (tone === "ember") {
+    return <StatusWord data-v2-status-word="diagnostics" note={children} status="fail" />;
+  }
+  return (
+    <span className="inline-flex items-baseline gap-2" data-v2-status-word="diagnostics">
+      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
+        ○ {children}
+      </span>
+    </span>
+  );
+}
+
+function TableRegion({ label, children }) {
+  return (
+    <div
+      aria-label={label}
+      className="mt-4 w-full max-w-full overflow-x-auto focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&_table]:min-w-[42rem] [&_table]:w-full [&_table]:border-collapse [&_table]:text-ink-soft [&_caption]:sr-only [&_thead]:text-left [&_thead]:text-xs [&_thead]:font-medium [&_thead]:text-ink-muted [&_thead_th]:text-ink-muted [&_tbody_th]:text-ink [&_tbody_tr]:border-b [&_tbody_tr]:border-border [&_tbody_tr:last-child]:border-b-0 [&_th]:h-8 [&_th]:px-2 [&_th]:text-left [&_th]:font-medium [&_td]:h-9 [&_td]:px-2 [&_td]:text-sm"
+      role="region"
+      tabIndex={0}
+    >
+      {children}
+    </div>
+  );
+}
+
+function AlertSeverity({ severity }) {
+  if (severity === "critical") {
+    return <StatusWord data-v2-status-word="diagnostics" note="Critical" status="fail" />;
+  }
+  if (severity === "warn") {
+    return <StatusWord data-v2-status-word="diagnostics" note="Warn" status="warn" />;
+  }
+  return <StatusPill tone="neutral">Info</StatusPill>;
 }
 
 function displayCount(value) {
@@ -422,10 +509,6 @@ function eventTitle(value) {
     .trim()
     .replace(/[_-]+/gu, " ")
     .replace(/\b\p{L}/gu, (letter) => letter.toUpperCase());
-}
-
-function eventSeverityLabel(value) {
-  return value === "critical" ? "Critical" : value === "warn" ? "Warn" : "Info";
 }
 
 function deliveryStateLabel(value) {

@@ -51,6 +51,8 @@ describe("platform-specific source remediation", () => {
 
     expect(markup).toContain('id="platform-remediation"');
     expect(markup).toContain('data-platform-remediation-key="postmark"');
+    expect(markup).toContain('data-v2-finding="platform-remediation"');
+    expect(markup).toContain("border-l-2");
     expect(markup).toContain("Custom Return-Path");
     expect(markup).toContain("pm.mtasv.net");
     expect(markup).toContain("DKIM");

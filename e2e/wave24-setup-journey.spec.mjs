@@ -31,10 +31,12 @@ test("an operator follows an evidence-derived setup journey for a monitored doma
     domainsScreen.getByRole("heading", { name: "Monitored domains", exact: true, level: 1 }),
   ).toBeVisible({ timeout: 30_000 });
 
-  const rows = domainsScreen.locator("ul.domain-list > li.domain-list-row");
+  const rows = domainsScreen.locator(
+    '[data-v2-list="domains"] [aria-label="Monitored domains table"] tbody tr',
+  );
   await expect.poll(() => rows.count()).toBeGreaterThan(0);
-  const domainLink = rows.first().getByRole("link", { name: /^Open /u });
-  const domain = ((await domainLink.getAttribute("aria-label")) ?? "").replace(/^Open /u, "");
+  const domainLink = rows.first().locator('th[scope="row"] a');
+  const domain = (await domainLink.textContent())?.trim() ?? "";
   expect(domain.length).toBeGreaterThan(0);
   await domainLink.click();
 

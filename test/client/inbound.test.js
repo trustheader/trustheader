@@ -21,6 +21,25 @@ import InboundSignalsPage, {
 } from "../../src/client/inbound-signals.jsx";
 
 describe("inbound read surfaces", () => {
+  it("maps all four inbound routes to their v2 archetypes without legacy panels", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement(InboundSetupPage),
+        createElement(InboundPage),
+        createElement(InboundCorrespondentPage, { domain: "sender.invalid" }),
+        createElement(InboundSignalsPage),
+      ),
+    );
+
+    expect(markup).toContain('data-v2-list="inbound-setup"');
+    expect(markup).toContain('data-v2-list="inbound"');
+    expect(markup).toContain('data-v2-list="inbound-correspondent"');
+    expect(markup).toContain('data-v2-list="inbound-signals"');
+    expect(markup).not.toContain('class="panel');
+  });
+
   it("discloses incomplete, policy-biased coverage on setup and every rendered evidence surface", () => {
     const markup = renderToStaticMarkup(
       createElement(
@@ -166,6 +185,17 @@ describe("inbound read surfaces", () => {
     expect(markup).toContain("ARC seals");
     expect(markup).toContain("Only allowlisted header-derived metadata is shown");
     expect(markup).toContain("No body, subject, or address local part is available");
+  });
+
+  it("does not describe assessable evidence as absent when no verdicts are excluded", () => {
+    const record = correspondent("sender.invalid");
+    record.verdictMix = { pass: 4, fail: 1, none: 0, notAssessable: 0 };
+    const markup = renderToStaticMarkup(
+      createElement(CorrespondentEvidence, { correspondent: record }),
+    );
+    expect(markup).toContain("No not-assessable evidence");
+    expect(markup).toContain("4 pass, 1 fail, 0 none, and 0 not assessable");
+    expect(markup).not.toContain("NO ASSESSABLE VERDICT RECORDED");
   });
 
   it("renders a forwarding-hop quality exclusion as a visible non-score signal", () => {

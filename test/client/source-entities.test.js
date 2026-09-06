@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { NamedSourceInventory } from "../../src/features/sources/source-inventory.jsx";
 
 describe("named source inventory", () => {
-  it("uses named rows, headline compliance and conditional address disclosure", () => {
+  it("uses a named-entity table with one rolled-up status and conditional address evidence", () => {
     const markup = renderToStaticMarkup(
       createElement(NamedSourceInventory, {
         entities: [
@@ -17,7 +17,14 @@ describe("named source inventory", () => {
     expect(markup).toContain("Sending sources");
     expect(markup).toContain("100%");
     expect(markup).toContain("1 message");
-    expect(markup).toContain("Uncategorized — review queue");
+    expect(markup).toContain("Uncategorized - review queue");
+    expect(markup).toContain('data-v2-list="sources"');
+    expect(markup).toContain('aria-label="Named sending sources"');
+    expect(markup.match(/data-v2-status-word="source"/gu)).toHaveLength(2);
+    expect(markup.match(/data-slot="meter"/gu)).toHaveLength(2);
+    expect(markup).toMatch(/<th[^>]*scope="col"/u);
+    expect(markup).toContain('aria-label="Scrollable sending sources"');
+    expect(markup).toContain("focus-visible:outline-2");
     expect(markup).toContain(
       "Per-address decisions remain available here as an attribution escape hatch.",
     );
@@ -36,6 +43,11 @@ function entity(overrides) {
     decisionConflict: null,
     messageCount: 1,
     compliancePercent: 100,
+    authenticityOrigins: {
+      authenticallyIncluded: 1,
+      operatorIncluded: 0,
+      unassessed: 0,
+    },
     showAddressesByDefault: false,
     addresses: [
       {

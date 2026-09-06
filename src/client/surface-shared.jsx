@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { Button, Skeleton } from "@m7kni/ui";
+import { useEffect, useId, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
 
 export function useSurface(path) {
   const [retryToken, setRetryToken] = useState(0);
@@ -49,24 +49,24 @@ export function SurfaceState({ state }) {
   return state.status === "error" ? (
     <SurfaceError detail={state.detail} onRetry={state.retry} />
   ) : (
-    <LoadingState count={4} label="Loading tenant-scoped product data" />
+    <SurfaceLoading count={4} label="Loading tenant-scoped product data" />
   );
 }
 
 export function SurfaceError({ detail, onRetry = undefined }) {
   return (
-    <ErrorState
-      title="This view could not be loaded"
-      action={
-        typeof onRetry === "function" ? (
-          <Button aria-label="Retry loading this view" onClick={onRetry}>
-            Try again
-          </Button>
-        ) : null
-      }
+    <section
+      className="grid min-w-0 gap-2 border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+      role="alert"
     >
-      {detail}
-    </ErrorState>
+      <h2 className="text-md font-semibold text-ink">This view could not be loaded</h2>
+      <p className="m-0 break-words">{detail}</p>
+      {typeof onRetry === "function" ? (
+        <Button className="w-fit" aria-label="Retry loading this view" onClick={onRetry}>
+          Try again
+        </Button>
+      ) : null}
+    </section>
   );
 }
 
@@ -75,7 +75,7 @@ export function DomainSelection({ surface, path, policyDomain = null, state }) {
     return <SurfaceError detail={state.detail} onRetry={state.retry} />;
   }
   if (state.status !== "ready") {
-    return <LoadingState count={1} label="Loading monitored domains" />;
+    return <SurfaceLoading count={1} label="Loading monitored domains" />;
   }
   if (!isDomainList(state.data?.domains)) {
     return (
@@ -84,16 +84,19 @@ export function DomainSelection({ surface, path, policyDomain = null, state }) {
   }
   if (state.data.domains.length === 0) {
     return (
-      <EmptyState
-        title="No monitored domains yet"
-        action={
-          <Button as="a" href="/domains/new">
-            Add a domain
-          </Button>
-        }
+      <section
+        className="grid min-w-0 gap-2 border-y border-border bg-surface px-6 py-4 text-sm text-ink-soft"
+        role="status"
       >
+        <h2 className="text-md font-semibold text-ink">No monitored domains yet</h2>
         <p>Add a monitored domain before viewing {surface.toLowerCase()}.</p>
-      </EmptyState>
+        <a
+          className="w-fit font-medium text-ink underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          href="/domains/new"
+        >
+          Add a domain
+        </a>
+      </section>
     );
   }
   return (
@@ -107,30 +110,61 @@ export function DomainSelection({ surface, path, policyDomain = null, state }) {
 }
 
 export function DomainPicker({ surface, path, policyDomain = null, domains }) {
+  const id = useId();
+  const [selected, setSelected] = useState(policyDomain ?? "");
   return (
-    <Panel aria-label={`Choose a policy domain for ${surface}`}>
-      <div className="panel-heading-row">
-        <div>
-          <p className="eyebrow">Policy domain</p>
-          <h2>Choose a monitored domain</h2>
-          <p>Only domains available to your authenticated tenant are listed here.</p>
-        </div>
-      </div>
-      <ul>
+    <form
+      className="grid min-w-0 gap-2 border-b border-border pb-4 text-sm text-ink-soft"
+      aria-label={`Choose a policy domain for ${surface}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (domains.some(({ domain }) => domain === selected))
+          globalThis.location.assign(policyDomainHref(path, selected));
+      }}
+    >
+      <label className="text-xs font-medium text-ink-muted" htmlFor={id}>
+        Policy domain
+      </label>
+      <select
+        id={id}
+        className="h-7 min-h-0 w-full max-w-sm rounded-sm border border-border bg-surface px-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        value={selected}
+        onChange={(event) => setSelected(event.target.value)}
+      >
+        <option value="" disabled>
+          Choose a monitored domain
+        </option>
         {domains.map(({ domain }) => (
-          <li key={domain}>
-            <Button
-              as="a"
-              aria-current={domain === policyDomain ? "page" : undefined}
-              href={policyDomainHref(path, domain)}
-              intent={domain === policyDomain ? "primary" : "secondary"}
-            >
-              {domain}
-            </Button>
-          </li>
+          <option key={domain} value={domain}>
+            {domain}
+          </option>
         ))}
-      </ul>
-    </Panel>
+      </select>
+      <Button className="w-fit" type="submit">
+        View this domain
+      </Button>
+      <p className="m-0">Only domains available to your authenticated tenant are listed here.</p>
+    </form>
+  );
+}
+
+function SurfaceLoading({ count, label }) {
+  return (
+    <section
+      aria-busy="true"
+      aria-label={label}
+      className="grid min-h-36 w-full gap-3"
+      role="status"
+    >
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }, (_, index) => (
+        <Skeleton
+          aria-hidden="true"
+          className="min-h-36 w-full motion-reduce:animate-none"
+          key={index}
+        />
+      ))}
+    </section>
   );
 }
 

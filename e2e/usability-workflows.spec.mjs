@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 import { readHarnessEnvironment } from "./harness-environment.mjs";
+import { textContrast } from "./visual-measurements.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
 
@@ -695,7 +696,7 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
   ];
 
   for (const metric of metrics) {
-    const card = main.locator(".stat-card", { hasText: metric }).first();
+    const card = main.locator('[data-slot="stat-strip"]', { hasText: metric }).first();
     await expect(card, `${metric} is missing`).toBeVisible();
     const value = ((await card.textContent()) ?? "").replace(metric, "").trim();
 
@@ -743,11 +744,11 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
     "Attachment-free or non-report",
     "Opaque retry or unavailable",
   ]) {
-    const card = retained.locator(".panel", { hasText: category });
+    const card = retained.locator("section", {
+      has: retained.getByRole("heading", { name: category, exact: true }),
+    });
     await expect(card, `${category} is missing`).toBeVisible();
-    await expect(card.locator(".stat-card-value"), `${category} has no measured count`).toHaveText(
-      /^\d+$/u,
-    );
+    await expect(card.locator("p"), `${category} has no measured count`).toHaveText(/^\d+$/u);
   }
 });
 
@@ -813,12 +814,14 @@ test("no rendered text collides with other text on the monitored domains list", 
     await page.goto("/domains");
 
     // Guard against a vacuous pass: nothing overlaps on a panel with no rows.
-    const panel = page.locator(".domain-list-panel");
-    await expect(panel).toBeVisible({ timeout: 30_000 });
-    const rows = panel.locator(".domain-list-row");
+    const tableRegion = page.locator(
+      '[data-v2-list="domains"] [aria-label="Monitored domains table"]',
+    );
+    await expect(tableRegion).toBeVisible({ timeout: 30_000 });
+    const rows = tableRegion.locator("tbody tr");
     await expect(rows.first()).toBeVisible({ timeout: 30_000 });
     expect(await rows.count()).toBeGreaterThan(0);
-    const painted = await panel.evaluate(
+    const painted = await tableRegion.evaluate(
       /** @param {Element} node */
       (node) =>
         [...node.querySelectorAll("*")].filter(
@@ -853,7 +856,11 @@ test("no rendered text collides with other text on the monitored domains list", 
         return false;
       };
 
-      const boxes = [...document.querySelectorAll(".domain-list-panel *")]
+      const boxes = [
+        ...document.querySelectorAll(
+          '[data-v2-list="domains"] [aria-label="Monitored domains table"] *',
+        ),
+      ]
         .filter((e) => e.children.length === 0 && (e.textContent ?? "").trim() && !isHidden(e))
         .map((e) => ({
           text: (e.textContent ?? "").trim().slice(0, 40),
@@ -962,7 +969,7 @@ test("point-of-use throughput explanations state the domain consequence", async 
     timeout: 30_000,
   });
 
-  const population = screen.locator('[aria-label="Pipeline totals"] .stat-card');
+  const population = screen.locator('[aria-label="Pipeline totals"] [data-slot="stat-strip"]');
   await expect(population.first()).toBeVisible();
   expect(await population.count()).toBeGreaterThan(0);
 
@@ -1361,11 +1368,14 @@ test("domain rows keep the longest status and full action set usable across desk
     await page.reload();
     await response;
     const screen = page.locator('[data-screen="domains"]');
-    await expect(screen).toBeVisible({ timeout: 30_000 });
-    const rows = screen.locator(".domain-list-row");
+    const tableRegion = screen.locator(
+      '[data-v2-list="domains"] [aria-label="Monitored domains table"]',
+    );
+    await expect(tableRegion).toBeVisible({ timeout: 30_000 });
+    const rows = tableRegion.locator("tbody tr");
     await expect(rows.first()).toBeVisible({ timeout: 30_000 });
     expect(await rows.count(), "domain population must be non-empty").toBeGreaterThan(0);
-    return rows.first();
+    return { row: rows.first(), tableRegion };
   };
 
   await page.goto("/domains");
@@ -1373,21 +1383,16 @@ test("domain rows keep the longest status and full action set usable across desk
     for (const theme of ["light", "dark"]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
-      const row = await mount();
+      const { row } = await mount();
       await expect(page.locator(".app")).toHaveAttribute("data-theme", theme);
       await row.getByText("Health details", { exact: true }).click();
 
-      const main = row.locator(".domain-list-row-main");
-      const health = row.locator(".domain-list-health .domain-health");
-      const actions = row.locator(".domain-list-actions");
-      await expect(main).not.toHaveAttribute("aria-labelledby", /.*/);
-      await expect(health).not.toHaveAttribute("aria-labelledby", /.*/);
-      await expect(
-        row.getByRole("group", {
-          name: "Domain health: Records could not be checked",
-          exact: true,
-        }),
-      ).toBeVisible();
+      const health = row.getByRole("group", {
+        name: "Domain health: Records could not be checked",
+        exact: true,
+      });
+      const actions = row.locator("td").last();
+      await expect(health).toHaveAccessibleName("Domain health: Records could not be checked");
       const healthFields = health.locator("[data-domain-health-field]");
       expect(await healthFields.count(), "health fields must render").toBeGreaterThan(0);
       for (let index = 0; index < (await healthFields.count()); index += 1) {
@@ -1395,8 +1400,12 @@ test("domain rows keep the longest status and full action set usable across desk
         await expect(healthFields.nth(index)).not.toHaveAttribute("aria-labelledby", /.*/);
       }
 
-      await expect(actions.locator(".button")).toHaveCount(4);
-      const result = await row.evaluate((node) => {
+      const actionControls = actions.locator("a, button");
+      await expect(actionControls).toHaveCount(4);
+      for (const name of ["Records", "Reports", "Assessments", "Verify"]) {
+        await expect(actions.getByText(name, { exact: true })).toBeVisible();
+      }
+      const geometry = await row.evaluate((node) => {
         /** @param {Element} element */
         const box = (element) => {
           const rect = element.getBoundingClientRect();
@@ -1409,74 +1418,75 @@ test("domain rows keep the longest status and full action set usable across desk
             height: rect.height,
           };
         };
-        const mainNode = node.querySelector(".domain-list-row-main");
-        const healthNode = node.querySelector(".domain-list-health");
-        const actionsNode = node.querySelector(".domain-list-actions");
-        if (mainNode === null || healthNode === null || actionsNode === null) {
-          throw new Error("the mounted domain row is missing a required layout region");
-        }
-        const actionBoxes = [...actionsNode.querySelectorAll(".button")].map(box);
-        const copy = [
-          ...node.querySelectorAll(
-            ".domain-list-summary > strong, .domain-list-summary > small, .health-field small, .health-status-text, .domain-list-actions .button",
-          ),
-        ];
-        const lineCounts = copy.map((element) => {
-          const range = document.createRange();
-          range.selectNodeContents(element);
-          const tops = [...range.getClientRects()]
-            .filter((rect) => rect.width > 0 && rect.height > 0)
-            .map((rect) => rect.top)
-            .toSorted((left, right) => left - right)
-            .filter(
-              (top, index, values) =>
-                index === 0 || Math.abs(top - (values[index - 1] ?? top)) > 0.5,
-            );
-          return { action: element.matches(".button"), lines: tops.length };
-        });
-        const tracks = getComputedStyle(node)
-          .gridTemplateColumns.split(/\s+/u)
-          .map(Number.parseFloat);
+        const cells = [...node.querySelectorAll(":scope > th, :scope > td")];
+        const healthNode = node.querySelector("[data-domain-health-state]");
+        const actionsNode = cells.at(-1);
+        if (cells.length !== 5 || healthNode === null || actionsNode === undefined)
+          throw new Error("the mounted domain table row is missing a required cell");
+        const healthCell = healthNode.closest("td");
+        if (healthCell === null) throw new Error("the health region escaped its table cell");
+        const actionBoxes = [...actionsNode.querySelectorAll("a, button")].map(box);
+        const fieldBoxes = [...healthNode.querySelectorAll("[data-domain-health-field]")].map(box);
+        const region = document.querySelector(
+          '[data-v2-list="domains"] [aria-label="Monitored domains table"]',
+        );
+        if (region === null)
+          throw new Error("the bounded monitored-domain table region is missing");
         return {
-          main: box(mainNode),
-          health: box(healthNode),
+          row: box(node),
+          cells: cells.map(box),
+          health: box(healthCell),
           actions: box(actionsNode),
           actionBoxes,
-          actionGridColumn: getComputedStyle(actionsNode).gridColumn,
-          tracks,
-          lineCounts,
-          actionOverflow: actionsNode.scrollWidth - actionsNode.clientWidth,
+          fieldBoxes,
+          table: box(region),
+          tableOverflow: region.scrollWidth - region.clientWidth,
           pageOverflow:
             Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) -
             document.documentElement.clientWidth,
         };
       });
-
-      expect(result.tracks).toHaveLength(2);
-      const leftTrack = result.tracks.at(0) ?? Number.NaN;
-      const rightTrack = result.tracks.at(1) ?? Number.NaN;
-      expect(Math.abs(leftTrack - rightTrack)).toBeLessThanOrEqual(1);
-      expect(result.main.top).toBeGreaterThanOrEqual(result.health.top - 1);
-      expect(result.main.bottom).toBeLessThanOrEqual(result.health.bottom + 1);
-      expect(result.actionGridColumn).toBe("1 / -1");
-      expect(result.actions.top).toBeGreaterThanOrEqual(
-        Math.max(result.main.bottom, result.health.bottom) - 1,
-      );
-      const firstAction = result.actionBoxes.at(0);
-      expect(firstAction).toBeDefined();
-      if (firstAction === undefined) throw new Error("the domain row rendered no actions");
-      expect(result.actionBoxes.every((box) => Math.abs(box.top - firstAction.top) <= 1)).toBe(
-        true,
-      );
+      expect(geometry.cells).toHaveLength(5);
+      const healthCell = geometry.cells.at(3);
+      const actionCell = geometry.cells.at(4);
+      if (healthCell === undefined || actionCell === undefined)
+        throw new Error("the domain table is missing its health or actions cell");
+      expect(geometry.cells.every((cell) => cell.width > 0 && cell.height > 0)).toBe(true);
       expect(
-        result.actionBoxes.every((box) => Math.abs(box.bottom - firstAction.bottom) <= 1),
+        geometry.cells.every(
+          (cell) => cell.left >= geometry.row.left - 1 && cell.right <= geometry.row.right + 1,
+        ),
       ).toBe(true);
-      expect(result.actionOverflow).toBeLessThanOrEqual(0);
-      expect(result.pageOverflow).toBeLessThanOrEqual(0);
-      expect(result.lineCounts.every(({ lines }) => lines <= 2)).toBe(true);
+      expect(geometry.health.left).toBeGreaterThanOrEqual(healthCell.left - 1);
+      expect(geometry.health.right).toBeLessThanOrEqual(healthCell.right + 1);
+      expect(geometry.actions.left).toBeGreaterThanOrEqual(actionCell.left - 1);
+      expect(geometry.actions.right).toBeLessThanOrEqual(actionCell.right + 1);
+      expect(geometry.actionBoxes).toHaveLength(4);
       expect(
-        result.lineCounts.filter(({ action }) => action).every(({ lines }) => lines === 1),
+        geometry.actionBoxes.every(
+          (box) =>
+            box.width > 0 &&
+            box.height > 0 &&
+            box.left >= geometry.actions.left - 1 &&
+            box.right <= geometry.actions.right + 1 &&
+            box.top >= geometry.actions.top - 1 &&
+            box.bottom <= geometry.actions.bottom + 1,
+        ),
       ).toBe(true);
+      expect(geometry.fieldBoxes.length, "health fields must be measurable").toBeGreaterThan(0);
+      expect(
+        geometry.fieldBoxes.every(
+          (box) =>
+            box.width > 0 &&
+            box.height > 0 &&
+            box.left >= geometry.health.left - 1 &&
+            box.right <= geometry.health.right + 1,
+        ),
+      ).toBe(true);
+      expect(geometry.table.left).toBeGreaterThanOrEqual(0);
+      expect(geometry.table.right).toBeLessThanOrEqual(width + 1);
+      expect(geometry.tableOverflow).toBeLessThanOrEqual(0);
+      expect(geometry.pageOverflow).toBeLessThanOrEqual(0);
     }
   }
 });
@@ -1499,88 +1509,86 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     "set WAVE19_DOMAIN to an authorised domain driven into a named state",
   ).toBeTruthy();
   expect(wave19State, "set WAVE19_DOMAIN_STATE to the domain's expected state").toBeTruthy();
-  if (typeof wave19Domain !== "string" || typeof wave19State !== "string") {
+  if (typeof wave19Domain !== "string" || typeof wave19State !== "string")
     throw new Error("Wave 19 domain-health proof variables are required.");
-  }
   expect(Object.hasOwn(wave19StateNames, wave19State), `unsupported state ${wave19State}`).toBe(
     true,
   );
   const stateName = wave19StateNames[wave19State];
   if (stateName === undefined) throw new Error(`unsupported state ${wave19State}`);
 
-  await page.goto("/domains");
+  /** @param {import("@playwright/test").Locator} scope */
+  const rowFor = (scope) =>
+    scope.locator("tbody tr").filter({
+      has: page.getByRole("link", { name: wave19Domain, exact: true }),
+    });
   for (const width of [390, 1280, 1920]) {
     await page.setViewportSize({ width, height: 1000 });
-    await page.reload();
-
-    const route = page.locator('[data-usability-marker="domain-health-fields-v1"]');
+    await page.goto("/domains");
+    const route = page.locator('[data-v2-list="domains"]');
     await expect(route).toBeVisible({ timeout: 30_000 });
-    const rows = route.locator(".domain-list-row");
+    const tableRegion = route.locator('[aria-label="Monitored domains table"]');
+    await expect(tableRegion).toBeVisible();
+    const rows = tableRegion.locator("tbody tr");
     await expect(rows.first()).toBeVisible({ timeout: 30_000 });
     expect(await rows.count(), "domain population must be non-empty").toBeGreaterThan(0);
-
-    const row = rows.filter({
-      has: page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }),
-    });
+    const row = rowFor(tableRegion);
     await expect(row).toHaveCount(1);
     await row.getByText("Health details", { exact: true }).click();
     const health = row.getByRole("group", {
       name: `Domain health: ${stateName}`,
       exact: true,
     });
-    await expect(health).toBeVisible();
+    await expect(health).toHaveAccessibleName(`Domain health: ${stateName}`);
     await expect(health).toHaveAttribute("data-domain-health-state", wave19State);
     const fields = health.locator("[data-domain-health-field]");
     expect(await fields.count(), "health field population must be non-empty").toBeGreaterThan(0);
     const stateField = health.locator('[data-domain-health-field="state"]');
     await expect(stateField).toHaveAccessibleName(`Health state: ${stateName}`);
     await expect(stateField).toContainText(stateName);
-    expect(((await stateField.locator(".health-glyph").textContent()) ?? "").trim()).not.toBe("");
+    expect(
+      ((await health.locator('[aria-hidden="true"]').first().textContent()) ?? "").trim(),
+    ).not.toBe("");
     const threshold = health.locator('[data-domain-health-field="threshold"]');
     await expect(threshold).toHaveAccessibleName("Staleness threshold: 36 hours");
     await expect(threshold).toContainText("Stale after 36 hours");
     await expect(health.locator('[data-domain-health-field="observation"]')).toHaveAccessibleName(
       /^Last DNS check: .+$/u,
     );
-
     const geometry = await row.evaluate((node) => {
-      const rowBox = node.getBoundingClientRect();
-      const mainNode = node.querySelector(".domain-list-row-main");
-      const healthNode = node.querySelector(".domain-list-health");
-      if (mainNode === null || healthNode === null) {
-        throw new Error("The domain-health row geometry is incomplete.");
-      }
-      const mainBox = mainNode.getBoundingClientRect();
-      const healthBox = healthNode.getBoundingClientRect();
+      /** @param {Element} element */
+      const box = (element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, width: rect.width, height: rect.height };
+      };
+      const cells = [...node.querySelectorAll(":scope > th, :scope > td")];
+      const healthNode = node.querySelector("[data-domain-health-state]");
+      if (cells.length !== 5 || healthNode === null)
+        throw new Error("The domain-health table row is incomplete.");
+      const healthCell = healthNode.closest("td");
+      if (healthCell === null) throw new Error("The domain-health region escaped its table cell.");
       const widths = [...healthNode.querySelectorAll("[data-domain-health-field]")].map(
         (field) => field.getBoundingClientRect().width,
       );
-      const tracks = getComputedStyle(node)
-        .gridTemplateColumns.split(/\s+/)
-        .map((value) => Number.parseFloat(value));
-      const overlaps = !(
-        mainBox.right <= healthBox.left ||
-        healthBox.right <= mainBox.left ||
-        mainBox.bottom <= healthBox.top ||
-        healthBox.bottom <= mainBox.top
-      );
       return {
-        row: { left: rowBox.left, right: rowBox.right },
-        health: { left: healthBox.left, right: healthBox.right, width: healthBox.width },
+        row: box(node),
+        cells: cells.map(box),
+        health: box(healthCell),
         widths,
-        tracks,
-        overlaps,
+        pageOverflow:
+          Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) -
+          document.documentElement.clientWidth,
       };
     });
+    expect(geometry.cells).toHaveLength(5);
+    const healthCell = geometry.cells.at(3);
+    if (healthCell === undefined) throw new Error("the domain table is missing its health cell");
     expect(geometry.health.width).toBeGreaterThan(0);
-    expect(geometry.health.left).toBeGreaterThanOrEqual(geometry.row.left - 0.5);
-    expect(geometry.health.right).toBeLessThanOrEqual(geometry.row.right + 0.5);
+    expect(geometry.health.left).toBeGreaterThanOrEqual(healthCell.left - 0.5);
+    expect(geometry.health.right).toBeLessThanOrEqual(healthCell.right + 0.5);
     expect(geometry.widths.length).toBeGreaterThan(0);
     expect(geometry.widths.every((value) => value > 0)).toBe(true);
-    expect(geometry.tracks.length).toBeGreaterThan(0);
-    expect(geometry.tracks.every((value) => Number.isFinite(value) && value > 0)).toBe(true);
-    expect(geometry.overlaps).toBe(false);
-
+    expect(geometry.pageOverflow).toBeLessThanOrEqual(0);
     const verify = row.getByRole("button", {
       name: `Verify DNS for ${wave19Domain}: ${stateName}`,
       exact: true,
@@ -1590,69 +1598,45 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
 
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
-    await page.reload();
-    const themedRow = page.locator(".domain-list-row").filter({
-      has: page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }),
-    });
+    await page.goto("/domains");
+    const themedRow = rowFor(
+      page.locator('[data-v2-list="domains"] [aria-label="Monitored domains table"]'),
+    );
     await expect(themedRow).toHaveCount(1);
     await themedRow.getByText("Health details", { exact: true }).click();
-    const field = themedRow
-      .getByRole("group", { name: `Domain health: ${stateName}`, exact: true })
-      .locator('[data-domain-health-field="state"]');
-    await expect(field).toBeVisible();
-    const ratio = await field.evaluate((node) => {
-      /** @param {string} value */
-      const luminance = (value) => {
-        const numbers = value.match(/-?[\d.]+/g)?.map(Number) ?? [];
-        if (value.startsWith("oklch(")) {
-          const [L = 0, C = 0, hue = 0] = numbers;
-          const radians = (hue * Math.PI) / 180;
-          const a = C * Math.cos(radians);
-          const b = C * Math.sin(radians);
-          const l0 = L + 0.3963377774 * a + 0.2158037573 * b;
-          const m0 = L - 0.1055613458 * a - 0.0638541728 * b;
-          const s0 = L - 0.0894841775 * a - 1.291485548 * b;
-          const [l, m, s] = [l0 ** 3, m0 ** 3, s0 ** 3];
-          const rgb = [
-            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-            -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-          ].map((channel) => Math.max(0, Math.min(1, channel)));
-          const [red = 0, green = 0, blue = 0] = rgb;
-          return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-        }
-        const rgb = value.startsWith("color(srgb")
-          ? numbers.slice(0, 3)
-          : numbers.slice(0, 3).map((number) => number / 255);
-        const linear = rgb.map((channel) =>
-          channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
-        );
-        const [red = 0, green = 0, blue = 0] = linear;
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-      };
-      const style = getComputedStyle(node);
-      const foreground = luminance(style.color);
-      const background = luminance(style.backgroundColor);
-      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    const health = themedRow.getByRole("group", {
+      name: `Domain health: ${stateName}`,
+      exact: true,
     });
-    expect(ratio, `${theme} state-field contrast`).toBeGreaterThanOrEqual(4.5);
+    const stateField = health.locator('[data-domain-health-field="state"]');
+    await expect(stateField).toBeVisible();
+    await expect(stateField).toContainText(stateName);
+    // The shared helper samples health descendants, including the visible state field above,
+    // and retains the project-wide OKLCH conversion used for AA checks.
+    const samples = await textContrast(health);
+    expect(samples, `${theme} health state contrast samples`).not.toEqual([]);
+    for (const sample of samples) {
+      expect(
+        sample.ratio,
+        `${theme} health AA contrast: ${JSON.stringify(sample)}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   }
 
-  await page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }).click();
+  await page.getByRole("link", { name: wave19Domain, exact: true }).first().click();
   const forceCheck = page.getByRole("button", {
     name: `Force DNS check for ${wave19Domain}`,
     exact: true,
   });
   await expect(forceCheck).toBeVisible();
-  const verification = page.locator(".domain-verification-pill");
+  const verification = page.locator("[data-domain-verification]");
   await expect(verification).toBeVisible();
-  const previousVerificationName = await verification.getAttribute("aria-label");
+  const previousVerificationName = await verification.textContent();
   expect(previousVerificationName, "the existing verification must name its checked time").toMatch(
-    /^Health: .+; checked .+$/u,
+    /^.+· checked .+$/u,
   );
-  if (previousVerificationName === null) {
+  if (previousVerificationName === null)
     throw new Error("The existing verification must name its checked time.");
-  }
   await page.waitForTimeout(1_100);
   const verificationResponse = page.waitForResponse(
     (response) =>
@@ -1661,11 +1645,11 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
   );
   await forceCheck.click();
   expect((await verificationResponse).status()).toBe(200);
-  await expect(verification).not.toHaveAttribute("aria-label", previousVerificationName);
+  await expect(verification).not.toHaveText(previousVerificationName);
   await page.goto("/domains");
-  const refreshedRow = page.locator(".domain-list-row").filter({
-    has: page.getByRole("link", { name: `Open ${wave19Domain}`, exact: true }),
-  });
+  const refreshedRow = rowFor(
+    page.locator('[data-v2-list="domains"] [aria-label="Monitored domains table"]'),
+  );
   await refreshedRow.getByText("Health details", { exact: true }).click();
   await expect(
     refreshedRow.getByRole("group", { name: `Domain health: ${stateName}`, exact: true }),

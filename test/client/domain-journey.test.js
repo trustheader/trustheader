@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import {
+import DomainJourneyPage, {
   SetupJourney,
   setupJourneyPath,
   setupJourneyState,
@@ -94,6 +94,12 @@ describe("domain setup journey", () => {
     expect(markup).toContain('href="/rollout"');
     expect(markup).not.toContain("score");
     expect(markup).not.toContain("Not yet available");
+    expect(markup).toContain("■ OK");
+    expect(markup).toContain("◆ WARN");
+    expect(markup).toContain("▫ INFO");
+    expect(
+      renderToStaticMarkup(createElement(DomainJourneyPage, { domain: "mail.example.invalid" })),
+    ).toContain('data-v2-detail="domain-journey"');
   });
 
   it("labels per-zone mode as direct inbound mail and preserves its waiting evidence state", () => {

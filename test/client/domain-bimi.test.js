@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import DomainBimiPage, {
+  BimiReportingState,
   domainBimiReportingHref,
   domainHostedBimiHref,
   validBimiReporting,
@@ -24,6 +25,7 @@ describe("hosted BIMI domain section", () => {
     expect(markup).toContain("Certificate authority trust is not established");
     expect(markup).toContain("BIMI reporting evidence");
     expect(markup).toContain("does not claim DNS, authentication, or brand-posture success");
+    expect(markup).toContain('data-v2-list="bimi"');
     expect(markup).not.toContain("Not yet available.");
   });
 
@@ -68,5 +70,22 @@ describe("hosted BIMI domain section", () => {
         projection: { ...projection, status: "malformed" },
       }),
     ).toBe(false);
+  });
+
+  it("keeps available reporting evidence neutral because it is provenance, not a posture pass", () => {
+    const markup = renderToStaticMarkup(
+      createElement(BimiReportingState, {
+        data: {
+          state: "available",
+          namespace: "urn:example:bimi-reporting",
+          reportId: 42,
+          observedAt: "2026-08-26T00:00:00.000Z",
+          issues: [],
+          projection: { domains: [] },
+        },
+      }),
+    );
+    expect(markup).toContain("○ Available report evidence");
+    expect(markup).not.toContain(">OK<");
   });
 });

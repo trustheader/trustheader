@@ -28,6 +28,13 @@ describe("retention client surface", () => {
     );
 
     expect(markup).toContain('data-screen="retention"');
+    expect(markup).toContain('data-v2-list="retention"');
+    expect(markup).toContain('role="region"');
+    expect(markup).toContain('aria-label="Scrollable raw archive reclaim preview"');
+    expect(markup).toContain('tabindex="0"');
+    expect(markup).toContain('<caption class="sr-only">Raw archive reclaim preview</caption>');
+    expect(markup).toContain("This page is read-only.");
+    expect(markup).not.toContain("<button");
     expect(markup).toContain("Keep forever");
     expect(markup).toContain("DMARC aggregate raw archive");
     expect(markup).toContain("0 objects");

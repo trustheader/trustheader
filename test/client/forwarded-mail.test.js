@@ -174,6 +174,8 @@ describe("forwarded-mail operator guidance", () => {
       }),
     );
     expect(sourceMarkup).toContain('data-forwarded-mail-kind="benign-forwarding"');
+    expect(sourceMarkup).toContain('data-forwarded-mail-status="info"');
+    expect(sourceMarkup).toContain("▫ INFO");
     expect(sourceMarkup).toContain("Why SPF fails after forwarding");
     expect(sourceMarkup).toContain("Evidence behind this classification");
 
@@ -214,6 +216,20 @@ describe("forwarded-mail operator guidance", () => {
     expect(reportMarkup).toContain('data-forwarded-mail-kind="benign-forwarding"');
     expect(reportMarkup).toContain('data-forwarded-mail-kind="signature-breaking-intermediary"');
     expect(reportMarkup).toContain("/sources/192.0.2.10");
+  });
+
+  it("keeps inconclusive forwarding neutral instead of presenting it as a pass", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ForwardedMailExplanation, {
+        forwarding: forwarding({ label: "inconclusive" }),
+        entity: null,
+        entityEvidenceAvailable: false,
+      }),
+    );
+
+    expect(markup).toContain('data-forwarded-mail-status="unresolved"');
+    expect(markup).toContain("○ UNRESOLVED");
+    expect(markup).not.toContain("■ OK");
   });
 });
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, ErrorState } from "./design-system.jsx";
+import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export async function loadUsage(request = defaultFetch) {
   const response = await request("/api/v1/usage");
@@ -36,22 +36,38 @@ export default function UsagePage({ request = defaultFetch }) {
     };
   }, [request, retryToken]);
 
-  if (state.loading) return <p role="status">Loading storage and usage…</p>;
+  if (state.loading) {
+    return (
+      <section
+        className="grid min-w-0 gap-6 text-ink"
+        data-screen="usage"
+        data-v2-dashboard="usage"
+      >
+        <RouteLoadingState label="Loading storage and usage" />
+      </section>
+    );
+  }
   if (state.error) {
     return (
-      <ErrorState
-        title="Storage and usage data could not load"
-        action={
-          <Button
-            aria-label="Retry loading storage and usage data"
-            onClick={() => setRetryToken((current) => current + 1)}
-          >
-            Try again
-          </Button>
-        }
+      <section
+        className="grid min-w-0 gap-6 text-ink"
+        data-screen="usage"
+        data-v2-dashboard="usage"
       >
-        {state.error}
-      </ErrorState>
+        <ErrorState
+          title="Storage and usage data could not load"
+          action={
+            <Button
+              aria-label="Retry loading storage and usage data"
+              onClick={() => setRetryToken((current) => current + 1)}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {state.error}
+        </ErrorState>
+      </section>
     );
   }
   return <UsageView usage={state.usage} />;
@@ -59,69 +75,122 @@ export default function UsagePage({ request = defaultFetch }) {
 
 export function UsageView({ usage }) {
   return (
-    <section aria-label="Storage and usage" data-screen="usage">
-      <h1>Storage and usage</h1>
-      <p>
-        Measurements are taken when this page loads. Missing figures stay unavailable; they are
-        never replaced with zero.
-      </p>
-      <table>
-        <caption>Measured storage by bound service</caption>
-        <thead>
-          <tr>
-            <th scope="col">Store</th>
-            <th scope="col">Count</th>
-            <th scope="col">Bytes</th>
-            <th scope="col">Retained-object trend</th>
-          </tr>
-        </thead>
-        <tbody>
-          {usage.stores.map((store) => (
-            <tr key={store.store}>
-              <th scope="row">{store.label}</th>
-              <td>{measurement(store.count, "items")}</td>
-              <td>{store.bytes === null ? "Unavailable" : formatBytes(store.bytes)}</td>
-              <td>{trendText(store.trend)}</td>
+    <section
+      aria-labelledby="usage-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="usage"
+      data-v2-dashboard="usage"
+    >
+      <header className="grid min-w-0 gap-1 border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Administration
+        </p>
+        <h1 className="text-lg font-semibold text-ink" id="usage-heading">
+          Storage and usage
+        </h1>
+        <p className="mt-1 text-sm text-ink-soft">
+          Measurements are taken when this page loads. Missing figures stay unavailable; they are
+          never replaced with zero.
+        </p>
+      </header>
+
+      <div
+        aria-label="Scrollable measured storage table"
+        className="w-full max-w-full overflow-x-auto"
+        data-v2-list="usage-stores"
+        role="region"
+        tabIndex={0}
+      >
+        <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
+          <caption className="sr-only">Measured storage by bound service</caption>
+          <thead className="text-left [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-label [&_th]:text-ink-muted [&_th]:uppercase">
+            <tr className="border-b border-border">
+              <th className="px-5 py-3.5 text-left" scope="col">
+                Store
+              </th>
+              <th className="px-5 py-3.5 text-left" scope="col">
+                Count
+              </th>
+              <th className="px-5 py-3.5 text-left" scope="col">
+                Bytes
+              </th>
+              <th className="px-5 py-3.5 text-left" scope="col">
+                Retained-object trend
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {usage.stores.map((store) => (
+              <tr className="border-b border-border last:border-0 hover:bg-hover" key={store.store}>
+                <th className="px-5 py-3.5 text-left font-semibold text-ink" scope="row">
+                  {store.label}
+                </th>
+                <td className="px-5 py-3.5">{measurement(store.count, "items")}</td>
+                <td className="px-5 py-3.5">
+                  {store.bytes === null ? "Unavailable" : formatBytes(store.bytes)}
+                </td>
+                <td className="px-5 py-3.5">{trendText(store.trend)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
       {usage.stores
         .filter((store) => store.unavailable !== null)
         .map((store) => (
-          <p key={`${store.store}-unavailable`} role="note">
+          <p className="text-sm text-ink-soft" key={`${store.store}-unavailable`} role="note">
             {store.label}: {store.unavailable}
           </p>
         ))}
-      <section aria-label="Largest monitored-domain consumers">
-        <h2>Largest monitored-domain consumers</h2>
-        <p>
-          These are measured D1 report-record counts. Raw archive objects and KV keys do not carry a
-          monitored-domain identity, so this page does not infer an allocation for them.
-        </p>
-        {usage.largestConsumers.length === 0 ? (
-          <p>No monitored-domain report records were measured.</p>
-        ) : (
-          <ol>
-            {usage.largestConsumers.map((consumer) => (
-              <li key={`${consumer.store}-${consumer.policyDomain}`}>
-                <code>{consumer.policyDomain}</code>:{" "}
-                {measurement(consumer.count, "report records")}
-              </li>
+
+      <div className="grid min-w-0 gap-6 xl:grid-cols-2">
+        <section
+          className="min-w-0 border border-border bg-surface px-6 py-5"
+          aria-labelledby="usage-consumers-heading"
+        >
+          <h2 className="text-md font-semibold text-ink" id="usage-consumers-heading">
+            Largest monitored-domain consumers
+          </h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            These are measured D1 report-record counts. Raw archive objects and KV keys do not carry
+            a monitored-domain identity, so this page does not infer an allocation for them.
+          </p>
+          {usage.largestConsumers.length === 0 ? (
+            <p className="mt-4 text-sm text-ink-soft">
+              No monitored-domain report records were measured.
+            </p>
+          ) : (
+            <ol className="mt-4 grid gap-2 text-sm text-ink-soft">
+              {usage.largestConsumers.map((consumer) => (
+                <li key={`${consumer.store}-${consumer.policyDomain}`}>
+                  <code className="break-all font-mono text-xs text-ink">
+                    {consumer.policyDomain}
+                  </code>
+                  : {measurement(consumer.count, "report records")}
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+        <section
+          className="min-w-0 border border-border bg-surface px-6 py-5"
+          aria-labelledby="usage-cost-heading"
+        >
+          <h2 className="text-md font-semibold text-ink" id="usage-cost-heading">
+            {usage.approximateCost.label}
+          </h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            ${usage.approximateCost.amountUsd.toFixed(2)} USD per month
+          </p>
+          <p className="mt-1 text-sm text-ink-soft">This is an approximation, not a bill.</p>
+          <ul className="mt-4 grid gap-2 text-sm text-ink-soft">
+            {usage.approximateCost.assumptions.map((assumption) => (
+              <li key={assumption}>{assumption}</li>
             ))}
-          </ol>
-        )}
-      </section>
-      <section aria-label="Approximate cost">
-        <h2>{usage.approximateCost.label}</h2>
-        <p>${usage.approximateCost.amountUsd.toFixed(2)} USD per month</p>
-        <p>This is an approximation, not a bill.</p>
-        <ul>
-          {usage.approximateCost.assumptions.map((assumption) => (
-            <li key={assumption}>{assumption}</li>
-          ))}
-        </ul>
-      </section>
+          </ul>
+        </section>
+      </div>
     </section>
   );
 }

@@ -23,7 +23,7 @@ describe("source inventory component", () => {
     );
 
     expect(markup).toContain("Filter sources by ASN");
-    expect(markup).toContain("AS64501 · Second Network");
+    expect(markup).toContain("AS64501 - Second Network");
     expect(markup).toContain("2001:db8::1");
     expect(markup).not.toContain('href="/sources/192.0.2.1"');
   });
@@ -57,11 +57,12 @@ describe("source inventory component", () => {
     expect(markup).toContain("1 source selected");
     expect(markup).toContain("Approve selected");
     expect(markup).toContain("Mark selected third-party");
-    expect(markup).toMatch(/aria-label="Select 192\.0\.2\.1"[^>]*disabled=""/);
+    expect(markup).toContain('aria-label="Select 192.0.2.1"');
+    expect(markup.match(/ disabled=""/gu)).toHaveLength(3);
     expect(markup).toMatch(/disabled=""[^>]*>Approve selected<\/button>/);
   });
 
-  it("renders network panels with source metadata and honest status pills", () => {
+  it("renders accessible network tables with metadata and one honest status word per row", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceInventory, {
         sources: [
@@ -77,16 +78,15 @@ describe("source inventory component", () => {
       }),
     );
 
-    expect(markup).not.toContain("<table");
-    expect(markup).toContain('role="list"');
-    expect(markup).toContain('<article class="panel panel-default"');
+    expect(markup).toContain("<table");
+    expect(markup).toMatch(/<th[^>]*scope="col"/u);
+    expect(markup).toContain('aria-label="Scrollable sources in AS64500"');
     expect(markup).toContain("<code>192.0.2.1</code>");
     expect(markup).toContain("mail.example.invalid");
-    expect(markup).toContain("120 messages · last seen 18 Aug 2026");
-    expect(markup).toContain("status-pill-success");
-    expect(markup).toContain("Aligned");
-    expect(markup).toContain("status-pill-ember");
-    expect(markup).toContain("Needs review");
+    expect(markup).toContain("120 messages - last seen 18 Aug 2026");
+    expect(markup.match(/data-slot="status-word"/gu)).toHaveLength(2);
+    expect(markup).toContain("■ OK");
+    expect(markup).toContain("◆ WARN");
     expect(markup).toContain("No PTR record");
     expect(markup).toContain("Select 192.0.2.2");
   });
@@ -224,6 +224,12 @@ describe("source drilldown component", () => {
     );
 
     expect(markup).toContain("Full retained detail history");
+    expect(markup).toContain('data-v2-detail="sources"');
+    expect(markup).toContain('aria-label="Source detail views"');
+    expect(markup).toContain('id="source-evidence-tab"');
+    expect(markup).toContain('id="source-authentication-tab"');
+    expect(markup).toContain('id="source-operator-context-tab"');
+    expect(markup).toMatch(/aria-selected="true"[^>]*id="source-evidence-tab"/u);
     expect(markup).toContain("DKIM selectors seen from this source");
     expect(markup).toContain("selector-a");
     expect(markup).toContain("DKIM selector-a.example.invalid: pass");
@@ -235,14 +241,18 @@ describe("source drilldown component", () => {
     expect(markup).toContain("Reject classification");
     expect(markup).toContain("Approve source");
     expect(markup).toContain("Mute 30d");
-    expect(markup).toContain("Decision: Unreviewed");
+    expect(markup).toContain("○ UNREVIEWED");
     expect(markup).toContain("Mark third-party");
     expect(markup).toContain('aria-controls="source-context-editor"');
-    expect(markup).toMatch(/id="source-context-editor"[^>]*hidden=""/);
+    expect(markup).toContain('id="source-context-editor"');
+    expect(markup).toMatch(/<form[^>]*hidden=""[^>]*id="source-context-editor"/u);
     expect(markup).toContain("Load older observations");
     expect(markup).toContain("Use the button to retry");
     expect(markup).toContain("Never reviewed");
     expect(markup).toContain("No operator decision has been recorded");
+    expect(markup).toContain('aria-label="Scrollable source authentication history"');
+    expect(markup).toContain('tabindex="0"');
+    expect(markup).toContain("focus-visible:outline-ring");
   });
 
   it("disables mutations until the current decision is available", () => {

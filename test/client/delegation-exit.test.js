@@ -46,7 +46,8 @@ describe("delegation exit authenticated surface", () => {
   it("makes the complete exit path and no-cooperation promise discoverable", () => {
     const markup = renderToStaticMarkup(createElement(DelegationExitPage, { bundle }));
 
-    expect(markup).toContain("<h1>Exit and portability</h1>");
+    expect(markup).toContain(">Exit and portability</h1>");
+    expect(markup).toContain('data-v2-detail="delegation-exit"');
     expect(markup).toContain("Download exit bundle");
     expect(markup).toContain('aria-label="Download exit bundle for customer.example.invalid"');
     expect(markup).toContain('role="status"');
@@ -56,11 +57,14 @@ describe("delegation exit authenticated surface", () => {
     expect(markup).toContain("_dmarc.customer.example.invalid");
     expect(markup).toContain("_mta-sts.customer.example.invalid");
     expect(markup).toContain("_smtp._tls.customer.example.invalid");
+    expect(markup).toContain('aria-label="Copy DNS value"');
+    expect(markup).toContain('aria-label="Copy policy URL"');
+    expect(markup).toContain('aria-live="polite"');
     expect(markup).toContain("https://mta-sts.customer.example.invalid/.well-known/mta-sts.txt");
     expect(markup).toContain("Certificate hostname");
     expect(markup).toContain("Trusted certificate");
     expect(markup).toContain("Synthetic policy update.");
-    expect(markup).toContain("<td>MTA-STS policy</td>");
+    expect(markup).toContain(">MTA-STS policy</td>");
     expect(markup).toContain('data-action="download-exit-bundle"');
     expect(markup).toContain('data-action="remove-delegation"');
   });

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import {
+import DomainManagedRecordsPage, {
   ManagedRecordDrift,
   managedRecordsPath,
 } from "../../src/client/domain-managed-records.jsx";
@@ -26,7 +26,20 @@ describe("managed-record rollback domain section", () => {
     expect(markup).toContain("v=spf1 -all");
     expect(markup).toContain("v=spf1 ~all");
     expect(markup).toContain('data-copy-value="v=spf1 -all"');
+    expect(markup).toContain('aria-label="Copy previous verified value: v=spf1 -all"');
+    expect(markup).toContain('aria-label="Copy current observed value: v=spf1 ~all"');
+    expect(markup).toContain('aria-live="polite"');
     expect(markup).not.toContain("Restore known-good value");
+  });
+
+  it("keeps a focusable restore status region mounted outside the confirmation dialog", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainManagedRecordsPage, { domain: "example.invalid" }),
+    );
+
+    expect(markup).toContain('data-restore-status="idle"');
+    expect(markup).toContain('role="status"');
+    expect(markup).toContain('tabindex="-1"');
   });
 
   it("offers restore only for a managed record and names the confirmation boundary", () => {
@@ -36,11 +49,22 @@ describe("managed-record rollback domain section", () => {
         records: [record("managed")],
         onRestore: () => {},
         restoringKey: null,
+        confirmationRecord: record("managed"),
+        onCancelRestore: () => {},
+        onConfirmRestore: () => {},
       }),
     );
 
     expect(markup).toContain("Restore known-good value");
     expect(markup).toContain("Confirm that the current observed value is still shown");
+    expect(markup).toContain('role="alertdialog"');
+    expect(markup).toContain("<dialog");
+    expect(markup).toContain('aria-modal="true"');
+    expect(markup).toContain('tabindex="-1"');
+    expect(markup).toContain('aria-labelledby="managed-record-restore-heading"');
+    expect(markup).toContain('aria-describedby="managed-record-restore-consequence"');
+    expect(markup).toContain("Restore the previous verified value?");
+    expect(markup).toContain("Confirm restore");
     expect(markup).not.toContain("data-wave24-stub");
   });
 });

@@ -124,10 +124,16 @@ describe("diagnostics client surface", () => {
     expect(markup).toContain('data-point-of-use-explanation="pipeline-totals"');
     expect(markup).toContain('data-point-of-use-explanation="pipeline-throughput-states"');
     expect(markup).toContain('aria-labelledby="pipeline-throughput-heading"');
+    expect(markup).toContain('data-v2-list="diagnostics"');
+    expect(markup).toContain(
+      'aria-label="Scrollable recent ingest-pipeline alert deliveries table"',
+    );
+    expect(markup).toContain('role="region"');
+    expect(markup).not.toContain("stat-card");
     expect(markup).not.toContain("98.6%");
   });
 
-  it("keeps a measured zero active unresolved total visually neutral", () => {
+  it("keeps a measured zero active unresolved total as a measured count", () => {
     const markup = renderToStaticMarkup(
       createElement(DiagnosticsView, {
         diagnostics: {
@@ -140,9 +146,8 @@ describe("diagnostics client surface", () => {
       }),
     );
 
-    expect(markup).toMatch(
-      /stat-card-neutral"><p class="stat-card-label">Active unresolved payloads<\/p>/u,
-    );
+    expect(markup).toMatch(/Active unresolved payloads[\s\S]{0,200}?>0</u);
+    expect(markup).not.toContain("stat-card-neutral");
   });
 
   it("does not fabricate an unresolved trend when either window is unavailable", () => {
@@ -184,8 +189,9 @@ describe("diagnostics client surface", () => {
       }),
     );
 
-    expect(markup).toContain("status-pill-ember");
-    expect(markup).toContain("<span>Critical</span>");
+    expect(markup).toContain('data-v2-status-word="diagnostics"');
+    expect(markup).toContain("● FAIL");
+    expect(markup).toContain("Critical");
     expect(markup).toContain("Pipeline Quiet");
   });
 });

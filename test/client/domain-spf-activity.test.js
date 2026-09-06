@@ -52,11 +52,15 @@ describe("SPF activity domain section", () => {
     );
 
     expect(markup).toContain("None observed in this window");
+    expect(markup).toContain("<table");
+    expect(markup).toContain(">SPF mechanism activity</caption>");
+    expect(markup).toContain('scope="col"');
     expect(markup).toMatch(/absence of evidence/i);
     expect(markup).toMatch(/low-volume and standby/i);
-    expect(markup).toContain("Preview only — nothing is published");
+    expect(markup).toContain("Preview only: nothing is published");
     expect(markup).not.toMatch(/>Publish</u);
     expect(page).toContain('data-screen="domain-spf-activity"');
+    expect(page).toContain('data-v2-list="domain-spf-activity"');
     expect(page).not.toContain("data-wave24-stub");
   });
 });

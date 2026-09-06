@@ -23,6 +23,7 @@ describe("source decision client", () => {
     expect(markup).toContain('role="region"');
     expect(markup).toContain('aria-label="Sender inventory"');
     expect(markup).toContain('data-source-workflow="inventory-first"');
+    expect(markup).toContain('class="min-w-0"');
     expect(markup).toContain("Observed source");
   });
 
@@ -42,6 +43,7 @@ describe("source decision client", () => {
     expect(markup).toContain("audit history");
     expect(markup).toContain("<details");
     expect(markup).toContain("<summary");
+    expect(markup).not.toContain("explanation-body");
   });
 
   it("patches one encoded source without detaching the request function", async () => {
@@ -114,7 +116,7 @@ describe("source decision client", () => {
 
     expect(markup).toContain("Needs investigation");
     expect(markup).toContain("19 days in queue");
-    expect(markup).toContain("DKIM pass · SPF fail");
+    expect(markup).toContain("DKIM pass - SPF fail");
     expect(markup).toContain("mail.example.invalid");
     expect(markup).toContain("example.invalid: fail");
   });
@@ -128,7 +130,7 @@ describe("source decision client", () => {
       }),
     );
 
-    expect(markup.match(/disabled=""/gu)).toHaveLength(8);
+    expect(markup.match(/ disabled=""/gu)).toHaveLength(8);
     expect(markup).toContain('aria-busy="true"');
   });
 

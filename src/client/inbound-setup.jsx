@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, ErrorState, LoadingState, Panel, StatusPill } from "./design-system.jsx";
 import { InboundCopyMechanismGuidance, InboundCoverageDisclosure } from "./inbound-coverage.jsx";
+import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
 
@@ -68,13 +68,24 @@ export default function InboundSetupPage({ request = defaultFetch }) {
   }
 
   return (
-    <section data-screen="inbound-setup" aria-labelledby="inbound-setup-heading">
-      <p className="eyebrow">Inbound analysis</p>
-      <h1 id="inbound-setup-heading">Set up inbound copy analysis</h1>
+    <section
+      aria-labelledby="inbound-setup-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="inbound-setup"
+      data-v2-list="inbound-setup"
+    >
+      <header className="grid min-w-0 gap-1 border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Inbound analysis
+        </p>
+        <h1 className="text-lg font-semibold text-ink" id="inbound-setup-heading">
+          Set up inbound copy analysis
+        </h1>
+      </header>
       <PrivacyBoundary />
       <InboundCopyMechanismGuidance />
       <InboundCoverageDisclosure />
-      {state.status === "loading" ? <LoadingState label="Loading inbound setup" count={3} /> : null}
+      {state.status === "loading" ? <RouteLoadingState label="Loading inbound setup" /> : null}
       {state.status === "error" ? (
         <ErrorState
           title="Inbound setup could not load"
@@ -92,11 +103,11 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       ) : null}
       {state.status === "ready" && !state.setup.enabled ? (
         <EnableForm
-          providerPath={providerPath}
-          onChange={setProviderPath}
-          onSubmit={enable}
           busy={busy}
           error={enableError}
+          onChange={setProviderPath}
+          onSubmit={enable}
+          providerPath={providerPath}
         />
       ) : null}
       {state.status === "ready" && state.setup.enabled ? <SetupGuide setup={state.setup} /> : null}
@@ -106,47 +117,57 @@ export default function InboundSetupPage({ request = defaultFetch }) {
 
 export function PrivacyBoundary() {
   return (
-    <Panel
-      variant="warning"
+    <section
       aria-label="Inbound privacy boundary"
+      className="border-l-2 border-warn bg-surface px-6 py-4"
       data-inbound-privacy="body-discard"
     >
-      <h2>Metadata only. Bodies are discarded.</h2>
-      <p>
+      <h2 className="text-sm font-semibold text-ink">Metadata only. Bodies are discarded.</h2>
+      <p className="mt-2 text-sm text-ink-soft">
         The provider sends a full message copy, but this service discards its body before any
         archive, queue, database, analytics, log, triage, or dead-letter write. Subjects and address
         local parts are not retained.
       </p>
-    </Panel>
+    </section>
   );
 }
 
 function EnableForm({ providerPath, onChange, onSubmit, busy, error }) {
   return (
-    <Panel aria-label="Enable inbound analysis">
-      <h2>Choose a provider setup path</h2>
-      <p>
-        Enablement creates a private routing address. It does not prove provider receipt or header
-        survival.
-      </p>
-      <form onSubmit={onSubmit}>
-        {error === null ? null : <p role="alert">{error}</p>}
-        <label className="field" htmlFor="inbound-provider-path">
+    <section
+      aria-label="Enable inbound analysis"
+      className="grid gap-4 border-y border-border bg-surface px-6 py-4"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-ink">Choose a provider setup path</h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          Enablement creates a private routing address. It does not prove provider receipt or header
+          survival.
+        </p>
+      </div>
+      <form className="grid gap-4" onSubmit={onSubmit}>
+        {error === null ? null : (
+          <p className="text-sm text-fail" role="alert">
+            {error}
+          </p>
+        )}
+        <label className="grid gap-1 text-sm font-medium text-ink" htmlFor="inbound-provider-path">
           <span>Provider</span>
           <select
+            className="h-7 min-h-0 w-full border border-border bg-surface px-2 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             id="inbound-provider-path"
-            value={providerPath}
             onChange={(event) => onChange(event.target.value)}
+            value={providerPath}
           >
             <option value="microsoft-365">Microsoft 365 / Exchange Online journal rule</option>
             <option value="google-workspace">Google Workspace / Gmail dual delivery</option>
           </select>
         </label>
-        <Button type="submit" disabled={busy}>
+        <Button disabled={busy} type="submit">
           {busy ? "Creating inbound address…" : "Enable inbound analysis"}
         </Button>
       </form>
-    </Panel>
+    </section>
   );
 }
 
@@ -155,41 +176,56 @@ export function SetupGuide({ setup }) {
   if (channel === null) return null;
   const provider = providerGuidance[channel.providerPath];
   return (
-    <>
-      <Panel aria-label="Inbound routing address" data-inbound-address={channel.address}>
-        <h2>Route copies to this address</h2>
-        <p>
-          <code>{channel.address}</code>
+    <div className="grid gap-6">
+      <section
+        aria-label="Inbound routing address"
+        className="border-y border-border bg-surface px-6 py-4"
+        data-inbound-address={channel.address}
+      >
+        <h2 className="text-sm font-semibold text-ink">Route copies to this address</h2>
+        <p className="mt-2">
+          <code className="font-mono text-xs text-ink">{channel.address}</code>
         </p>
-        <p>Keep this routing capability private. It is not sender authentication.</p>
-      </Panel>
-      <Panel aria-label="Provider setup steps" data-provider-path={channel.providerPath}>
-        <h2>{provider.title}</h2>
-        <ol>
+        <p className="mt-1 text-sm text-ink-soft">
+          Keep this routing capability private. It is not sender authentication.
+        </p>
+      </section>
+      <section
+        aria-label="Provider setup steps"
+        className="border-y border-border bg-surface px-6 py-4"
+        data-provider-path={channel.providerPath}
+      >
+        <h2 className="text-sm font-semibold text-ink">{provider.title}</h2>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-soft">
           {provider.steps.map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>
-      </Panel>
+      </section>
       <ReceiptVerification verification={channel.receiptVerification} />
-    </>
+    </div>
   );
 }
 
 export function ReceiptVerification({ verification }) {
   const observed = verification.state === "receipt-observed";
   return (
-    <Panel aria-label="Inbound receipt verification">
-      <h2>Receipt verification</h2>
-      <StatusPill tone={observed ? "success" : "warn"}>
-        {observed ? "Receipt observed" : "Receipt unverified"}
-      </StatusPill>
-      <p data-receipt-verification={verification.state}>
+    <section
+      aria-label="Inbound receipt verification"
+      className="border-y border-border bg-surface px-6 py-4"
+    >
+      <h2 className="text-sm font-semibold text-ink">Receipt verification</h2>
+      <p
+        className={`mt-2 font-mono text-xs font-semibold ${observed ? "text-success" : "text-warn"}`}
+      >
+        {observed ? "● RECEIPT OBSERVED" : "◆ RECEIPT UNVERIFIED"}
+      </p>
+      <p className="mt-1 text-sm text-ink-soft" data-receipt-verification={verification.state}>
         {observed
           ? `A receipt was observed at ${verification.receiptObservedAt}. This does not independently verify copied authentication headers.`
           : "No receipt has been observed yet. Provider configuration is not end-to-end receipt proof."}
       </p>
-    </Panel>
+    </section>
   );
 }
 

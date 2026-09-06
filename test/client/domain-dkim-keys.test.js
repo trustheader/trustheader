@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import DomainDkimKeysPage, {
-  dkimKeysHref,
   DkimKeyObservationList,
   DualSelectorRotationGuidance,
+  dkimKeysHref,
 } from "../../src/client/domain-dkim-keys.jsx";
 
 describe("DKIM key history domain section", () => {
@@ -47,6 +47,29 @@ describe("DKIM key history domain section", () => {
     expect(guidance).toContain("Sign with both selectors during the overlap.");
     expect(guidance).toContain("after mail already in flight has cleared");
     expect(page).toContain('data-screen="domain-dkim-keys"');
+    expect(page).toContain('data-v2-list="dkim-keys"');
     expect(page).not.toContain("data-wave24-stub");
+
+    const singularAge = renderToStaticMarkup(
+      createElement(DkimKeyObservationList, {
+        domain: "example.invalid",
+        keys: [
+          {
+            selector: "mail-2026",
+            lookupName: "mail-2026._domainkey.example.invalid",
+            firstObservedAt: "2026-08-01T00:00:00.000Z",
+            lastObservedAt: "2026-08-02T00:00:00.000Z",
+            lastChangedAt: "2026-08-01T00:00:00.000Z",
+            ageDays: 1,
+            ageGuidance: "current",
+            providerManaged: false,
+            cnameTarget: null,
+            rotations: [],
+          },
+        ],
+      }),
+    );
+    expect(singularAge).toContain("1 day");
+    expect(singularAge).not.toContain("1 days");
   });
 });

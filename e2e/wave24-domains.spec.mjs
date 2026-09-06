@@ -47,19 +47,21 @@ test("an operator moves from a compact domain list to separate detail and add vi
 
   // Population first: without a real row, neither compact health nor row-to-detail navigation has
   // been exercised and the remainder of this workflow would be a vacuous empty-state pass.
-  const rows = screen.locator("ul.domain-list > li.domain-list-row");
+  const rows = screen.locator(
+    '[data-v2-list="domains"] [aria-label="Monitored domains table"] tbody tr',
+  );
   await expect.poll(() => rows.count()).toBeGreaterThan(0);
   const firstRow = rows.first();
   await expect(firstRow.locator("[data-domain-health-chip]")).toBeVisible();
   await firstRow.getByText("Health details", { exact: true }).click();
   await expect(firstRow.locator("[data-domain-health-state]")).toBeVisible();
 
-  const domainLink = firstRow.getByRole("link", { name: /^Open /u });
-  const domain = ((await domainLink.getAttribute("aria-label")) ?? "").replace(/^Open /u, "");
+  const domainLink = firstRow.locator('th[scope="row"] a');
+  const domain = (await domainLink.textContent())?.trim() ?? "";
   expect(domain.length).toBeGreaterThan(0);
   await domainLink.click();
   await expect(page).toHaveURL(new RegExp(`/domains/${encodeURIComponent(domain)}$`, "u"));
-  await expect(screen.locator("section.domain-list-panel")).toHaveCount(0);
+  await expect(screen.locator('[data-v2-list="domains"]')).toHaveCount(0);
   await expect(screen.locator("form.domain-add-panel")).toHaveCount(0);
 
   const tabs = screen.getByRole("navigation", { name: "Domain sections", exact: true });
@@ -73,7 +75,7 @@ test("an operator moves from a compact domain list to separate detail and add vi
   await page.goto("/domains/new");
   await expect(screen.getByRole("heading", { name: "Add a domain", exact: true })).toBeVisible();
   await expect(screen.locator("form.domain-add-panel")).toBeVisible();
-  await expect(screen.locator("section.domain-list-panel")).toHaveCount(0);
+  await expect(screen.locator('[data-v2-list="domains"]')).toHaveCount(0);
   await expect(screen.locator("section.domain-detail-panel")).toHaveCount(0);
 
   await expect.poll(() => productRequests.length).toBe(3);

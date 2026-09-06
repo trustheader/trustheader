@@ -20,6 +20,11 @@ describe("incident client", () => {
     expect(markup).toContain("Review only");
     expect(markup).toContain("has not sent or submitted");
     expect(markup).toContain("Save incident update");
+    expect(markup).toContain('aria-label="Open incident for 192.0.2.10"');
+    expect(markup).toContain('aria-controls="incident-detail"');
+    expect(markup).toContain('aria-labelledby="incident-detail-heading"');
+    expect(markup).not.toContain("Review incident");
+    expect(markup).toContain("<caption");
     expect(markup).not.toContain("data-wave24-stub");
   });
   it("labels the incident surface and gives an empty queue a distinct state", () => {
@@ -28,7 +33,7 @@ describe("incident client", () => {
     );
     expect(markup).toContain('aria-labelledby="incidents-heading"');
     expect(markup).toContain('id="incidents-heading"');
-    expect(markup).toContain('class="empty-state"');
+    expect(markup).toContain('data-incident-empty="true"');
     expect(markup).toContain("No spoof incidents have been populated");
   });
   it("derives the mutation actor on the server instead of sending one", async () => {

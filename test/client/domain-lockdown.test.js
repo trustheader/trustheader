@@ -32,6 +32,7 @@ describe("non-sending lockdown section", () => {
     expect(markup).toContain("Publish these values in your DNS provider");
     expect(markup).toContain("Verify lockdown now");
     expect(markup).toContain("Locked down");
+    expect(markup).toContain("■ OK");
     expect(markup).toContain("Safe rollback before this domain sends again");
     expect(markup).toContain("disabled by default");
     expect(markup).not.toMatch(/<button[^>]*>Publish/u);
@@ -43,6 +44,7 @@ describe("non-sending lockdown section", () => {
       createElement(DomainLockdownPage, { domain: "example.invalid" }),
     );
     expect(markup).toContain('data-screen="domain-lockdown"');
+    expect(markup).toContain('data-v2-editor="domain-lockdown"');
     expect(markup).not.toContain("data-wave24-stub");
   });
 });

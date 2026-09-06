@@ -205,7 +205,7 @@ select:focus-visible,
   text-transform: uppercase;
 }
 .button,
-button {
+:where(button) {
   display: inline-block;
   padding: 0.65rem 0.95rem;
   border: 1px solid var(--accent);
@@ -217,11 +217,11 @@ button {
   text-decoration: none;
 }
 .button:hover,
-button:hover {
+:where(button:hover) {
   color: var(--button-text);
   background: var(--accent-strong);
 }
-button:disabled {
+:where(button:disabled) {
   color: var(--muted);
   border-color: var(--border);
   background: var(--surface-muted);

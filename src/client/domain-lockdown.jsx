@@ -1,7 +1,7 @@
+import { Button, Skeleton, StatusWord } from "@m7kni/ui";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 
 const verificationCopy = {
@@ -67,16 +67,31 @@ export default function DomainLockdownPage({ domain, request = defaultFetch }) {
   }
 
   return (
-    <section data-screen="domain-lockdown" aria-labelledby="domain-lockdown-heading">
-      <p className="eyebrow">Non-sending posture</p>
-      <h1 id="domain-lockdown-heading">Lock down {domain}</h1>
-      <p>
-        This workflow displays the DNS values and verifies them. It never publishes or changes DNS.
-      </p>
+    <section
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="domain-lockdown"
+      data-v2-editor="domain-lockdown"
+      aria-labelledby="domain-lockdown-heading"
+    >
+      <header className="border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Non-sending posture
+        </p>
+        <h1 className="mt-1 text-lg font-semibold" id="domain-lockdown-heading">
+          Lock down {domain}
+        </h1>
+        <p className="mt-1 text-sm text-ink-soft">
+          This workflow displays the DNS values and verifies them. It never publishes or changes
+          DNS.
+        </p>
+      </header>
       {state.status === "loading" ? (
-        <LoadingState count={3} label="Loading non-sending lockdown" />
+        <Skeleton className="h-24 w-full" aria-label="Loading non-sending lockdown" role="status" />
       ) : state.status === "error" ? (
-        <ErrorState title="The lockdown guide could not load">{state.detail}</ErrorState>
+        <section className="border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+          <h2 className="text-sm font-semibold">The lockdown guide could not load</h2>
+          <p className="mt-1 text-sm text-ink-soft">{state.detail}</p>
+        </section>
       ) : (
         <LockdownGuide guide={state.guide} busy={busy} onVerify={verify} />
       )}
@@ -88,10 +103,13 @@ export function LockdownGuide({ guide, busy, onVerify }) {
   if (!guide.eligible) {
     return (
       <>
-        <EmptyState title="This domain is not marked non-sending">
-          Mark the domain intentionally non-sending only after confirming that no legitimate mail
-          uses it. No lockdown records are generated until then.
-        </EmptyState>
+        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+          <h2 className="text-sm font-semibold">This domain is not marked non-sending</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            Mark the domain intentionally non-sending only after confirming that no legitimate mail
+            uses it. No lockdown records are generated until then.
+          </p>
+        </section>
         <Rollback steps={guide.rollback} />
       </>
     );
@@ -101,73 +119,89 @@ export function LockdownGuide({ guide, busy, onVerify }) {
   );
   return (
     <>
-      <Panel aria-label="Generated lockdown records">
-        <h2>Publish these values in your DNS provider</h2>
-        <p>
+      <section className="grid gap-3" aria-label="Generated lockdown records">
+        <h2 className="text-sm font-semibold">Publish these values in your DNS provider</h2>
+        <p className="text-sm text-ink-soft">
           Instructions only: the application does not have a DNS publication action. Review the
           consequences before making these changes as one record set.
         </p>
-        <ol>
+        <ol className="grid">
           {guide.records.map((record) => {
             const observation = observations.get(record.kind);
             return (
-              <li key={record.kind} data-lockdown-record={record.kind}>
-                <h3>{record.type} record</h3>
-                <dl>
+              <li
+                className="grid gap-3 border-t border-border py-4"
+                key={record.kind}
+                data-lockdown-record={record.kind}
+              >
+                <h3 className="text-sm font-semibold">{record.type} record</h3>
+                <dl className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <dt>Name</dt>
-                    <dd>
+                    <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                      Name
+                    </dt>
+                    <dd className="mt-1 break-all text-sm">
                       <code>{record.name}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>Value</dt>
-                    <dd>
+                    <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                      Value
+                    </dt>
+                    <dd className="mt-1 break-all text-sm">
                       <code>{record.value}</code>
                     </dd>
                   </div>
                 </dl>
-                <p>{record.instruction}</p>
-                {observation === undefined ? null : (
-                  <p data-lockdown-record-status={observation.status}>
-                    Current DNS: {recordStatusCopy[observation.status]}
-                  </p>
-                )}
+                <p className="text-sm text-ink-soft">{record.instruction}</p>
+                {observation === undefined ? null : <RecordStatus observation={observation} />}
               </li>
             );
           })}
         </ol>
-      </Panel>
+      </section>
 
-      <Panel aria-label="Lockdown verification">
-        <h2>Verify and monitor</h2>
+      <section
+        className="grid gap-3 border-t border-border pt-5"
+        aria-label="Lockdown verification"
+      >
+        <h2 className="text-sm font-semibold">Verify and monitor</h2>
         {guide.verification === null ? (
           <p>No lockdown verification has completed yet.</p>
         ) : (
           <>
-            <p data-lockdown-status={guide.verification.status}>
-              <strong>{verificationCopy[guide.verification.status]}</strong>
+            <VerificationStatus verification={guide.verification} />
+            <p className="text-sm text-ink-soft">
+              Last checked {formatTimestamp(guide.verification.checkedAt)}.
             </p>
-            <p>Last checked {formatTimestamp(guide.verification.checkedAt)}.</p>
-            <p>
+            <p className="text-sm text-ink-soft">
               {guide.verification.observedMessageCount === null
                 ? "Sending evidence could not be read; this check is unverified."
                 : `${guide.verification.observedMessageCount} messages were observed in retained report evidence.`}
             </p>
           </>
         )}
-        <Button type="button" onClick={onVerify} disabled={busy}>
+        <Button
+          className="min-h-0 w-fit"
+          size="sm"
+          type="button"
+          onClick={onVerify}
+          disabled={busy}
+        >
           Verify lockdown now
         </Button>
-        <p>
+        <p className="text-sm text-ink-soft">
           The{" "}
-          <a className="inline-link" href="/alerts">
+          <a
+            className="font-medium text-ink underline decoration-border hover:decoration-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            href="/alerts"
+          >
             non-sending lockdown drift rule
           </a>{" "}
           is created disabled by default. Enable it after the first successful verification to
           receive continuous drift alerts.
         </p>
-      </Panel>
+      </section>
 
       <Rollback steps={guide.rollback} />
     </>
@@ -176,15 +210,78 @@ export function LockdownGuide({ guide, busy, onVerify }) {
 
 function Rollback({ steps }) {
   return (
-    <Panel aria-label="Safe lockdown rollback">
-      <h2>Safe rollback before this domain sends again</h2>
-      <p>Do not remove the lockdown set piecemeal while the domain classification is unchanged.</p>
-      <ol>
+    <section className="grid gap-3 border-t border-border pt-5" aria-label="Safe lockdown rollback">
+      <h2 className="text-sm font-semibold">Safe rollback before this domain sends again</h2>
+      <p className="text-sm text-ink-soft">
+        Do not remove the lockdown set piecemeal while the domain classification is unchanged.
+      </p>
+      <ol className="list-decimal space-y-1 pl-5 text-sm text-ink-soft">
         {steps.map((step) => (
           <li key={step}>{step}</li>
         ))}
       </ol>
-    </Panel>
+    </section>
+  );
+}
+
+function VerificationStatus({ verification }) {
+  if (verification.status === "locked") {
+    return (
+      <StatusWord
+        data-lockdown-status={verification.status}
+        note={verificationCopy[verification.status]}
+        status="ok"
+      />
+    );
+  }
+  if (verification.status === "record-drift") {
+    return (
+      <StatusWord
+        data-lockdown-status={verification.status}
+        note={verificationCopy[verification.status]}
+        status="fail"
+      />
+    );
+  }
+  if (verification.status === "sending-observed") {
+    return (
+      <StatusWord
+        data-lockdown-status={verification.status}
+        note={verificationCopy[verification.status]}
+        status="fail"
+      />
+    );
+  }
+  return (
+    <p className="text-sm text-ink-soft" data-lockdown-status={verification.status}>
+      ○ SKIPPED {verificationCopy[verification.status]}
+    </p>
+  );
+}
+
+function RecordStatus({ observation }) {
+  if (observation.status === "matching") {
+    return (
+      <StatusWord
+        data-lockdown-record-status={observation.status}
+        note={`Current DNS: ${recordStatusCopy[observation.status]}`}
+        status="ok"
+      />
+    );
+  }
+  if (observation.status === "unverifiable") {
+    return (
+      <p className="text-sm text-ink-soft" data-lockdown-record-status={observation.status}>
+        ○ SKIPPED Current DNS: {recordStatusCopy[observation.status]}
+      </p>
+    );
+  }
+  return (
+    <StatusWord
+      data-lockdown-record-status={observation.status}
+      note={`Current DNS: ${recordStatusCopy[observation.status]}`}
+      status="fail"
+    />
   );
 }
 

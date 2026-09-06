@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import {
+import DomainTlsPolicyPage, {
   domainTlsPolicyHref,
   TlsPolicyEffectiveness,
 } from "../../src/client/domain-tls-policy.jsx";
@@ -76,6 +76,9 @@ describe("domain TLS policy effectiveness", () => {
     expect(markup).toContain("Unrelated policy-family failures");
     expect(markup).toContain("Not ready to enforce");
     expect(markup).not.toContain("data-wave24-stub");
+    expect(
+      renderToStaticMarkup(createElement(DomainTlsPolicyPage, { domain: "example.invalid" })),
+    ).toContain('data-v2-explorer="domain-tls-policy"');
   });
 
   it("renders no-report evidence as unknown", () => {
@@ -108,6 +111,18 @@ describe("domain TLS policy effectiveness", () => {
     expect(markup).not.toContain(">Ready to enforce<");
   });
 
+  it("keeps unknown readiness states ungraded rather than passing them", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TlsPolicyEffectiveness, {
+        domain: "example.invalid",
+        data: readinessFixture("unknown-state"),
+      }),
+    );
+
+    expect(markup).toContain("Enforcement readiness unknown");
+    expect(markup).not.toContain("■ OK");
+  });
+
   it("renders cross-domain policy data as recoverable failure rather than empty evidence", () => {
     const markup = renderToStaticMarkup(
       createElement(TlsPolicyEffectiveness, {
@@ -135,3 +150,20 @@ describe("domain TLS policy effectiveness", () => {
     expect(markup).not.toContain("No TLS reports to correlate");
   });
 });
+
+function readinessFixture(state) {
+  return {
+    policyDomain: "example.invalid",
+    evidenceAvailability: "available",
+    servedPolicies: [],
+    periods: [],
+    failures: [],
+    failureSummary: {
+      policyAttributable: 0,
+      deliveryPath: 0,
+      unrelatedPolicy: 0,
+      unknown: 0,
+    },
+    testingToEnforce: { state, policyId: null, reasons: [] },
+  };
+}

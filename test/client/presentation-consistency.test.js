@@ -50,7 +50,7 @@ describe("operator presentation contracts", () => {
   it("reserves underlining for explicit inline links and styles file controls", () => {
     expect(foundationStyles).toMatch(/\.main-content a\s*\{[^}]*text-decoration: none/u);
     expect(foundationStyles).toMatch(/\.main-content a\.inline-link\s*\{[^}]*underline/u);
-    expect(foundationStyles).toMatch(/input\[type="file"\]::file-selector-button/u);
+    expect(foundationStyles).toMatch(/input\[type="file"\]\)?::file-selector-button/u);
   });
 
   it("uses operator language for report and diagnostics KPI labels", () => {

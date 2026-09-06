@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, EmptyState, ErrorState, LoadingState, Panel } from "./design-system.jsx";
+import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const relayPath = "/api/v1/relay";
 
@@ -90,20 +90,31 @@ export default function RelayPage({ request = defaultFetch }) {
   }
 
   return (
-    <section aria-labelledby="relay-heading" data-screen="relay">
-      <p className="eyebrow">Authenticated application sending</p>
-      <h1 id="relay-heading">Secure relay</h1>
-      <p>
-        Credentials are scoped to one sending domain, an exact envelope recipient allowlist, and a
-        rate limit. A newly issued credential is shown once; save it in the application’s secret
-        store before leaving this page.
-      </p>
-      <p>
-        A provider hand-off can remain delivery-uncertain. Never retry an uncertain submission
-        unless an authenticated provider lookup proves that exact invocation was not accepted, the
-        evidence is recorded, and a separate new send is authorised.
-      </p>
-      {state.status === "loading" ? <LoadingState label="Loading relay credentials" /> : null}
+    <section
+      aria-labelledby="relay-heading"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="relay"
+      data-v2-list="relay"
+    >
+      <header className="grid min-w-0 gap-1 border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Authenticated application sending
+        </p>
+        <h1 className="text-lg font-semibold text-ink" id="relay-heading">
+          Secure relay
+        </h1>
+        <p className="mt-1 text-sm text-ink-soft">
+          Credentials are scoped to one sending domain, an exact envelope recipient allowlist, and a
+          rate limit. A newly issued credential is shown once; save it in the application’s secret
+          store before leaving this page.
+        </p>
+        <p className="mt-2 text-sm text-ink-soft">
+          A provider hand-off can remain delivery-uncertain. Never retry an uncertain submission
+          unless an authenticated provider lookup proves that exact invocation was not accepted, the
+          evidence is recorded, and a separate new send is authorised.
+        </p>
+      </header>
+      {state.status === "loading" ? <RouteLoadingState label="Loading relay credentials" /> : null}
       {state.status === "error" ? (
         <ErrorState
           title="Relay is unavailable"
@@ -117,71 +128,93 @@ export default function RelayPage({ request = defaultFetch }) {
         </ErrorState>
       ) : null}
       {state.status === "ready" && state.credentials.length === 0 ? (
-        <EmptyState title="No relay credentials">
-          An administrator can issue the first credential.
-        </EmptyState>
+        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+          <h2 className="text-sm font-semibold text-ink">No relay credentials</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            An administrator can issue the first credential.
+          </p>
+        </section>
       ) : null}
-      <Panel aria-label="Issue relay credential">
-        <h2>Issue credential</h2>
+      <section
+        aria-labelledby="relay-editor-heading"
+        className="grid gap-4 border-y border-border bg-surface px-6 py-5"
+      >
+        <h2 className="text-sm font-semibold text-ink" id="relay-editor-heading">
+          Issue credential
+        </h2>
         <form onSubmit={(event) => void issue(event)}>
-          <label>
-            Sending domain
-            <input
-              required
-              value={form.fromDomain}
-              onChange={(event) => setForm({ ...form, fromDomain: event.target.value })}
-            />
-          </label>
-          <label>
-            Allowed envelope recipient
-            <input
-              required
-              type="email"
-              value={form.envelopeRecipient}
-              onChange={(event) => setForm({ ...form, envelopeRecipient: event.target.value })}
-            />
-          </label>
-          <label>
-            Sends per minute
-            <input
-              required
-              min="1"
-              max="60"
-              type="number"
-              value={form.rateLimitPerMinute}
-              onChange={(event) => setForm({ ...form, rateLimitPerMinute: event.target.value })}
-            />
-          </label>
-          <Button disabled={busy} type="submit">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="grid min-w-0 gap-1 text-xs text-ink-muted">
+              Sending domain
+              <input
+                className={controlClass}
+                required
+                value={form.fromDomain}
+                onChange={(event) => setForm({ ...form, fromDomain: event.target.value })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs text-ink-muted">
+              Allowed envelope recipient
+              <input
+                className={controlClass}
+                required
+                type="email"
+                value={form.envelopeRecipient}
+                onChange={(event) => setForm({ ...form, envelopeRecipient: event.target.value })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs text-ink-muted">
+              Sends per minute
+              <input
+                className={controlClass}
+                required
+                min="1"
+                max="60"
+                type="number"
+                value={form.rateLimitPerMinute}
+                onChange={(event) => setForm({ ...form, rateLimitPerMinute: event.target.value })}
+              />
+            </label>
+          </div>
+          <Button className="mt-4" disabled={busy} type="submit">
             {busy ? "Working…" : "Issue credential"}
           </Button>
         </form>
         {issuedCredential === null ? null : (
-          <p>
-            <code>{issuedCredential}</code>
-          </p>
+          <section className="border-l-2 border-warn bg-raised px-4 py-3" role="status">
+            <h3 className="text-sm font-semibold text-ink">New credential</h3>
+            <p className="mt-1 font-mono text-xs text-ink break-all">{issuedCredential}</p>
+          </section>
         )}
-      </Panel>
+      </section>
       {state.status === "ready" && state.credentials.length > 0 ? (
-        <Panel aria-label="Relay credentials">
-          <h2>Credentials</h2>
-          <ul>
+        <section aria-labelledby="relay-credentials-heading" className="grid gap-3">
+          <h2 className="text-sm font-semibold text-ink" id="relay-credentials-heading">
+            Credentials
+          </h2>
+          <ul aria-label="Relay credentials" className="grid gap-3">
             {state.credentials.map((credential) => (
-              <li key={credential.credentialId}>
-                <strong>{credential.fromDomain}</strong> — {credential.state};{" "}
-                {credential.rateLimitPerMinute} per minute
-                <br />
-                Allowed envelope recipients:{" "}
-                {Array.isArray(credential.envelopeAllowlist)
-                  ? credential.envelopeAllowlist
-                      .filter((value) => typeof value === "string")
-                      .join(", ")
-                  : "Unavailable"}
+              <li
+                className="grid gap-2 border-y border-border bg-surface px-6 py-4"
+                key={credential.credentialId}
+              >
+                <p className="font-mono text-sm font-semibold text-ink">{credential.fromDomain}</p>
+                <p className="text-sm text-ink-soft">
+                  {credential.state}; {credential.rateLimitPerMinute} per minute
+                </p>
+                <p className="text-sm text-ink-soft">
+                  Allowed envelope recipients:{" "}
+                  {Array.isArray(credential.envelopeAllowlist)
+                    ? credential.envelopeAllowlist
+                        .filter((value) => typeof value === "string")
+                        .join(", ")
+                    : "Unavailable"}
+                </p>
                 {credential.state === "active" ? (
                   <div>
                     <Button
                       disabled={busy}
-                      intent="secondary"
+                      intent="outline"
                       onClick={() => void revoke(credential.credentialId)}
                     >
                       Revoke
@@ -191,9 +224,14 @@ export default function RelayPage({ request = defaultFetch }) {
               </li>
             ))}
           </ul>
-        </Panel>
+        </section>
       ) : null}
-      <p aria-live="polite">{message ?? ""}</p>
+      <p aria-live="polite" className="text-sm text-ink-soft">
+        {message ?? ""}
+      </p>
     </section>
   );
 }
+
+const controlClass =
+  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";

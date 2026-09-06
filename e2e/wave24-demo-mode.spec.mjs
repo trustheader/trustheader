@@ -30,7 +30,9 @@ test("a demo instance visibly identifies a populated fictional dataset on every 
   await expect(
     screen.getByRole("heading", { name: "Monitored domains", exact: true }).first(),
   ).toBeVisible({ timeout: 30_000 });
-  const rows = screen.locator("ul.domain-list > li.domain-list-row");
+  const rows = screen.locator(
+    '[data-v2-list="domains"] [aria-label="Monitored domains table"] tbody tr',
+  );
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("example.invalid");
 

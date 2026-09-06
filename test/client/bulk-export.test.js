@@ -91,12 +91,11 @@ describe("bulk export client contract", () => {
     );
     const guidanceMarkup = renderToStaticMarkup(createElement(BulkExportGuidance));
 
-    expect(formMarkup).toContain('<label class="field" for="resource">');
-    expect(formMarkup).toContain('<label class="field" for="format">');
-    expect(formMarkup).toContain('<label class="field" for="policyDomain">');
-    expect(formMarkup).toContain('<label class="field" for="from">');
-    expect(formMarkup).toContain('<label class="field" for="to">');
-    expect(formMarkup).toContain('<button class="button button-primary" type="submit">');
+    for (const name of ["resource", "format", "policyDomain", "from", "to"]) {
+      expect(formMarkup).toMatch(new RegExp(`<label[^>]*for="${name}"`));
+      expect(formMarkup).toMatch(new RegExp(`<(?:input|select)[^>]*id="${name}"`));
+    }
+    expect(formMarkup).toMatch(/<button[^>]*type="submit"/u);
     expect(guidanceMarkup).toContain("exported from the signed-in tenant");
     expect(guidanceMarkup).toContain("never changes which tenant is read");
     expect(guidanceMarkup).toContain('aria-controls="bulk-export-guidance-content"');

@@ -30,8 +30,13 @@ test("dark theme button and status text meets WCAG AA contrast", async ({ page }
   await page.addInitScript(() => localStorage.setItem("trustheader-theme", "dark"));
   await page.goto("/domains");
   await expect(page.locator(".app")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator(".button-primary").first()).toBeVisible({ timeout: 30_000 });
-  const domainRatios = await measureContrast(page, "button, a.button, .status-pill");
+  await expect(page.getByRole("link", { name: "Add domain", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  const domainRatios = await measureContrast(
+    page,
+    "button, a[data-slot=button], [data-slot=status-word], [data-v2-status-word]",
+  );
   expect(
     domainRatios.length,
     "the domains surface must populate controls or badges",
@@ -42,7 +47,10 @@ test("dark theme button and status text meets WCAG AA contrast", async ({ page }
     timeout: 30_000,
   });
 
-  const reportRatios = await measureContrast(page, "button, a.button, .status-pill");
+  const reportRatios = await measureContrast(
+    page,
+    "button, a[data-slot=button], [data-slot=status-word], [data-v2-status-word]",
+  );
   expect(
     reportRatios.length,
     "the reports surface must populate controls and badges",
@@ -107,7 +115,12 @@ async function measureContrast(page, selector) {
       return "rgb(255, 255, 255)";
     };
     return nodes
-      .filter((node) => node.textContent?.trim())
+      .filter(
+        (node) =>
+          node.textContent?.trim() &&
+          node.getBoundingClientRect().width > 0 &&
+          node.getBoundingClientRect().height > 0,
+      )
       .map((node) => {
         const style = getComputedStyle(node);
         const foreground = luminance(style.color);

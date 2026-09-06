@@ -63,11 +63,15 @@ describe("compliance evidence client", () => {
     const markup = renderToStaticMarkup(createElement(ComplianceEvidenceView, { pack }));
 
     expect(markup).toContain('data-screen="compliance-evidence"');
+    expect(markup).toContain('role="region"');
+    expect(markup).toContain('aria-label="Scrollable control mappings"');
     expect(markup).toContain("PCI DSS v4.0.1");
     expect(markup).toContain("Supported, not mandated");
     expect(markup).toContain("Skipped");
     expect(markup).toContain("2026-08-24T19:30:00.000Z");
     expect(markup).toContain("does not certify compliance");
+    expect(markup).toContain("Control mapping");
+    expect(markup).toContain("Findings");
     expect(markup).not.toContain("data-wave24-stub");
   });
 

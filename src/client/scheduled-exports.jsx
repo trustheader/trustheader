@@ -1,20 +1,71 @@
-import { Download, Pause, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button as UiButton } from "@m7kni/ui";
+import {
+  ArrowClockwiseIcon,
+  DownloadSimpleIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  Explanation,
-  LoadingState,
-  Panel,
-} from "./design-system.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+
+function Button({ intent = "primary", as = undefined, href = undefined, children, ...props }) {
+  const variant = intent === "primary" ? "default" : intent;
+  if (as === "a")
+    return (
+      <UiButton
+        nativeButton={false}
+        render={<a href={href} {...props} />}
+        size="sm"
+        variant={variant}
+      >
+        {children}
+      </UiButton>
+    );
+  return (
+    <UiButton size="sm" variant={variant} {...props}>
+      {children}
+    </UiButton>
+  );
+}
+function Surface({ as: Tag = "section", className = "", children, ...props }) {
+  return (
+    <Tag className={`border border-border bg-surface p-5 ${className}`.trim()} {...props}>
+      {children}
+    </Tag>
+  );
+}
+function EmptySurface({ title, children }) {
+  return (
+    <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+      <div className="mt-1 text-sm text-ink-soft">{children}</div>
+    </section>
+  );
+}
+function Guidance({ id, summary, children }) {
+  return (
+    <details className="border-y border-border bg-surface px-6 py-3" id={id}>
+      <summary
+        aria-controls={`${id}-content`}
+        className="cursor-pointer text-sm font-medium text-ink"
+      >
+        {summary}
+      </summary>
+      <div className="mt-3 grid gap-2 text-sm text-ink-soft" id={`${id}-content`}>
+        {children}
+      </div>
+    </details>
+  );
+}
 
 export function ScheduledExportsGuidance() {
   return (
-    <Explanation id="scheduled-exports-guidance" summary="What this page can do">
+    <Guidance id="scheduled-exports-guidance" summary="What this page can do">
       <p>
         A schedule defines which monitored domains are included and when a durable report is
         produced. Selecting a schedule only changes which completed files are shown; downloading a
@@ -25,7 +76,7 @@ export function ScheduledExportsGuidance() {
         reporting boundary; pausing it prevents future reports without removing completed files.
         Removing a schedule is permanent.
       </p>
-    </Explanation>
+    </Guidance>
   );
 }
 
@@ -163,7 +214,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   if (state.status === "loading") {
     return (
       <div data-screen="scheduled-exports">
-        <LoadingState count={3} label="Loading scheduled exports" />
+        <RouteLoadingState count={3} label="Loading scheduled exports" />
       </div>
     );
   }
@@ -185,8 +236,12 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   const detailState = selectedScheduleId === null ? null : state.details[selectedScheduleId];
 
   return (
-    <div data-screen="scheduled-exports">
-      <header className="page-heading page-heading-with-action">
+    <div
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="scheduled-exports"
+      data-v2-list="scheduled-exports"
+    >
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div>
           <h1>Scheduled exports</h1>
           <p>
@@ -195,7 +250,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
           </p>
         </div>
         <Button intent="secondary" onClick={() => void refresh()}>
-          <RefreshCw aria-hidden="true" size={16} />
+          <ArrowClockwiseIcon aria-hidden="true" size={16} />
           Refresh
         </Button>
       </header>
@@ -221,47 +276,57 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
       />
 
       {schedules.length === 0 ? (
-        <EmptyState title="No scheduled exports">
+        <EmptySurface title="No scheduled exports">
           Use the form above to create the first schedule. Completed reports will appear here.
-        </EmptyState>
+        </EmptySurface>
       ) : (
-        <div style={layout}>
-          <Panel data-section="schedule">
-            <h2>Report schedules</h2>
-            <div style={stack}>
-              {schedules.map((schedule) => (
-                <button
-                  className={`scheduled-export-row${
-                    schedule.scheduleId === selectedScheduleId
-                      ? " scheduled-export-row-selected"
-                      : ""
-                  }`}
-                  data-schedule-row=""
-                  type="button"
-                  key={schedule.scheduleId}
-                  style={scheduleRow}
-                  onClick={() => setSelectedScheduleId(schedule.scheduleId)}
-                  aria-pressed={schedule.scheduleId === selectedScheduleId}
-                  aria-label={`${scopeLabel(schedule.scope)}, ${cadenceLabel(schedule.cadence)}, ${schedule.enabled ? "enabled" : "paused"}`}
-                >
-                  <span style={scheduleRowContent}>
-                    <strong data-field="scope" style={boundedText}>
-                      {scopeLabel(schedule.scope)}
-                    </strong>
-                    <small style={scheduleMetadata}>
-                      <span data-field="cadence">{cadenceLabel(schedule.cadence)}</span>
-                      <span data-field="status">{schedule.enabled ? "Enabled" : "Paused"}</span>
-                    </small>
-                  </span>
-                  <span aria-hidden="true" data-field="disclosure" style={disclosureMarker}>
-                    ›
-                  </span>
-                </button>
-              ))}
-            </div>
-          </Panel>
+        <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.2fr)]">
+          <div
+            aria-label="Scrollable scheduled exports table"
+            className="w-full max-w-full overflow-x-auto"
+            role="region"
+            tabIndex={0}
+          >
+            <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
+              <caption className="sr-only">Scheduled exports</caption>
+              <thead className="text-left [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-label [&_th]:text-ink-muted [&_th]:uppercase">
+                <tr className="border-b border-border">
+                  <th className="px-5 py-3.5" scope="col">
+                    Scope
+                  </th>
+                  <th className="px-5 py-3.5" scope="col">
+                    Cadence
+                  </th>
+                  <th className="px-5 py-3.5" scope="col">
+                    Status
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {schedules.map((schedule) => (
+                  <tr
+                    className="border-b border-border last:border-0 hover:bg-hover"
+                    data-schedule-row=""
+                    key={schedule.scheduleId}
+                  >
+                    <th className="px-5 py-3.5 text-left font-semibold text-ink" scope="row">
+                      <button
+                        className="border-0 bg-transparent p-0 text-left font-semibold text-ink underline-offset-2 hover:underline focus-visible:outline-3 focus-visible:outline-ring"
+                        type="button"
+                        onClick={() => setSelectedScheduleId(schedule.scheduleId)}
+                      >
+                        {scopeLabel(schedule.scope)}
+                      </button>
+                    </th>
+                    <td className="px-5 py-3.5">{cadenceLabel(schedule.cadence)}</td>
+                    <td className="px-5 py-3.5">{schedule.enabled ? "Enabled" : "Paused"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
-          <div style={detailColumn}>
+          <div className="grid min-w-0 gap-6 text-sm text-ink">
             {selected === undefined ? null : (
               <SelectedScheduleActions
                 schedule={selected}
@@ -308,7 +373,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
               />
             )}
 
-            <Panel data-section="downloads" aria-labelledby="scheduled-export-downloads-title">
+            <Surface data-section="downloads" aria-labelledby="scheduled-export-downloads-title">
               <h2 id="scheduled-export-downloads-title">Downloads</h2>
               <div
                 aria-live="polite"
@@ -328,7 +393,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                   }
                 />
               </div>
-            </Panel>
+            </Surface>
           </div>
         </div>
       )}
@@ -370,9 +435,26 @@ export function SelectedScheduleActions({
   onRemove,
 }) {
   const removalConsequenceId = "remove-schedule-consequence";
+  const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
+  const removeDialogRef = useRef(null);
+
+  useEffect(() => {
+    if (removeDialogOpen) removeDialogRef.current?.focus();
+  }, [removeDialogOpen]);
+
+  function closeRemoveDialog() {
+    setRemoveDialogOpen(false);
+    globalThis.requestAnimationFrame(() =>
+      globalThis.document.getElementById("remove-schedule-trigger")?.focus(),
+    );
+  }
 
   return (
-    <Panel data-section="selected-schedule" aria-labelledby="selected-schedule-title">
+    <Surface
+      data-section="selected-schedule"
+      data-v2-editor="scheduled-export"
+      aria-labelledby="selected-schedule-title"
+    >
       <h2 id="selected-schedule-title">Selected schedule</h2>
       <p>
         <strong>{scopeLabel(schedule.scope)}</strong> · {cadenceLabel(schedule.cadence)}
@@ -403,34 +485,60 @@ export function SelectedScheduleActions({
           Update UTC time
         </Button>
       </form>
-      <div style={managementActions} role="group" aria-label="Schedule management">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Schedule management">
         <Button intent="secondary" disabled={busy} onClick={() => void onToggle()}>
           {schedule.enabled ? (
-            <Pause aria-hidden="true" size={16} />
+            <PauseIcon aria-hidden="true" size={16} />
           ) : (
-            <Play aria-hidden="true" size={16} />
+            <PlayIcon aria-hidden="true" size={16} />
           )}
           {schedule.enabled ? "Pause schedule" : "Resume schedule"}
         </Button>
         <Button
           intent="secondary"
           disabled={busy}
+          aria-haspopup="dialog"
           aria-describedby={removalConsequenceId}
-          onClick={() => {
-            if (
-              !globalThis.confirm(
-                `Remove the scheduled export for ${scopeLabel(schedule.scope)}? Completed download files will no longer be available from this schedule.`,
-              )
-            )
-              return;
-            void onRemove();
-          }}
+          id="remove-schedule-trigger"
+          onClick={() => setRemoveDialogOpen(true)}
         >
-          <Trash2 aria-hidden="true" size={16} />
+          <TrashIcon aria-hidden="true" size={16} />
           Remove schedule
         </Button>
       </div>
-    </Panel>
+      {removeDialogOpen ? (
+        <section
+          aria-describedby={removalConsequenceId}
+          aria-labelledby="remove-schedule-dialog-title"
+          className="border border-strong bg-surface p-4 shadow-sm"
+          ref={removeDialogRef}
+          role="alertdialog"
+          tabIndex={-1}
+        >
+          <h3 className="text-md font-semibold text-ink" id="remove-schedule-dialog-title">
+            Remove scheduled export?
+          </h3>
+          <p className="mt-2 text-sm text-ink-soft">
+            Completed download files will no longer be available from this schedule.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button intent="secondary" onClick={closeRemoveDialog} type="button">
+              Cancel
+            </Button>
+            <Button
+              intent="destructive"
+              onClick={() => {
+                closeRemoveDialog();
+                void onRemove();
+              }}
+              type="button"
+            >
+              Remove schedule
+            </Button>
+          </div>
+        </section>
+      ) : null}
+    </Surface>
   );
 }
 
@@ -538,17 +646,17 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
   if (!expanded) {
     return (
       <Button disabled={disabled} onClick={() => setExpanded(true)}>
-        <Plus aria-hidden="true" size={16} />
+        <PlusIcon aria-hidden="true" size={16} />
         Create schedule
       </Button>
     );
   }
 
   return (
-    <Panel as="form" onSubmit={submit} aria-labelledby="create-schedule-title">
+    <Surface as="form" onSubmit={submit} aria-labelledby="create-schedule-title">
       <h2 id="create-schedule-title">Create schedule</h2>
       {error ? <p role="alert">{error}</p> : null}
-      <div style={formGrid}>
+      <div className="grid min-w-0 gap-3 md:grid-cols-2">
         <label>
           Domain scope
           <select value={scopeKind} onChange={(event) => setScopeKind(event.target.value)}>
@@ -614,7 +722,7 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
           <input name="anchorDate" type="date" defaultValue={tomorrow} required />
         </label>
       </div>
-      <div style={managementActions}>
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={disabled}>
           Create schedule
         </Button>
@@ -630,7 +738,7 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
           Cancel
         </Button>
       </div>
-    </Panel>
+    </Surface>
   );
 }
 
@@ -722,15 +830,15 @@ function ArtifactList({ schedule, artifacts }) {
     return <p>No completed artifacts are available yet.</p>;
   }
   return (
-    <ul style={artifactList}>
+    <ul className="m-0 grid list-none gap-2 p-0">
       {artifacts.map((artifact) => (
-        <li key={artifact.artifactId} data-artifact-row="" style={artifactRow}>
+        <li className="min-w-0" key={artifact.artifactId} data-artifact-row="">
           <a
             href={`/api/v1/scheduled-exports/${encodeURIComponent(
               schedule.scheduleId,
             )}/artifacts/${encodeURIComponent(artifact.artifactId)}`}
             download={artifact.filename}
-            style={artifactLink}
+            className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 py-2"
             // Without this the accessible name is the concatenated run of every
             // field, because the fields are separated visually rather than by
             // any character a screen reader announces.
@@ -738,12 +846,12 @@ function ArtifactList({ schedule, artifacts }) {
               artifact.byteLength,
             )}, ${formatDate(artifact.createdAt)}`}
           >
-            <Download aria-hidden="true" size={15} />
-            <span style={artifactContent}>
-              <strong data-field="filename" style={boundedText}>
+            <DownloadSimpleIcon aria-hidden="true" size={15} />
+            <span className="grid min-w-0 gap-2">
+              <strong data-field="filename" className="min-w-0 wrap-anywhere">
                 {artifact.filename}
               </strong>
-              <small style={artifactMetadata}>
+              <small className="flex flex-wrap gap-x-4 gap-y-1">
                 <span data-field="format">{artifactFormatLabel(artifact.kind)}</span>
                 <span data-field="size">{formatBytes(artifact.byteLength)}</span>
                 <span data-field="timestamp">{formatDate(artifact.createdAt)}</span>
@@ -889,74 +997,3 @@ function formatBytes(value) {
 function formatDate(value) {
   return formatOperatorTimestamp(value);
 }
-
-const layout = {
-  display: "grid",
-  gridTemplateColumns: "minmax(260px, 0.8fr) minmax(0, 1.2fr)",
-  gap: "var(--space-5)",
-  alignItems: "start",
-};
-
-const stack = { display: "grid", gap: "var(--space-2)" };
-const detailColumn = { display: "grid", gap: "var(--space-5)", minWidth: 0 };
-const scheduleRow = {
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) auto",
-  alignItems: "center",
-  width: "100%",
-  minWidth: 0,
-  gap: "var(--space-3)",
-  padding: "var(--space-3)",
-};
-const formGrid = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-  gap: "var(--space-4)",
-  marginBottom: "var(--space-4)",
-};
-const managementActions = {
-  display: "flex",
-  flexWrap: "wrap",
-  gap: "var(--space-2)",
-  marginBottom: "var(--space-4)",
-};
-const scheduleRowContent = {
-  display: "grid",
-  minWidth: 0,
-  gap: "var(--space-2)",
-  textAlign: "left",
-};
-const scheduleMetadata = {
-  display: "flex",
-  flexWrap: "wrap",
-  columnGap: "var(--space-4)",
-  rowGap: "var(--space-1)",
-};
-const disclosureMarker = {
-  flex: "0 0 auto",
-  marginInlineStart: "var(--space-3)",
-};
-const boundedText = { minWidth: 0, overflowWrap: "anywhere" };
-const artifactList = {
-  listStyle: "none",
-  margin: 0,
-  padding: 0,
-  display: "grid",
-  gap: "var(--space-2)",
-};
-const artifactRow = { minWidth: 0 };
-const artifactLink = {
-  display: "grid",
-  gridTemplateColumns: "auto minmax(0, 1fr)",
-  alignItems: "start",
-  minWidth: 0,
-  gap: "var(--space-3)",
-  paddingBlock: "var(--space-2)",
-};
-const artifactContent = { display: "grid", minWidth: 0, gap: "var(--space-2)" };
-const artifactMetadata = {
-  display: "flex",
-  flexWrap: "wrap",
-  columnGap: "var(--space-4)",
-  rowGap: "var(--space-1)",
-};

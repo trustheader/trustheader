@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import {
+import DomainReportersPage, {
   domainFromReporterPath,
   ReporterCoverage,
   reporterCoveragePath,
@@ -56,6 +56,11 @@ describe("reporter coverage domain section", () => {
     expect(markup).toContain("1 received report had zero records.");
     expect(markup).toContain("Never-reported reporters");
     expect(markup).toContain("cannot identify a specific reporter as never reported");
+    expect(
+      renderToStaticMarkup(
+        createElement(DomainReportersPage, { pathname: "/domains/example.invalid/reporters" }),
+      ),
+    ).toContain('data-v2-list="reporters"');
   });
 
   it("renders receipt absence as absence rather than a zero-volume report", () => {

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import {
+import DomainSubdomainsPage, {
   domainSubdomainsPath,
   SubdomainInventory,
   subdomainInventoryState,
@@ -52,6 +52,9 @@ describe("subdomain inventory domain section", () => {
     expect(markup).toContain("/domains/example.invalid/lockdown?subdomain=unused.example.invalid");
     expect(markup).toContain("Persisted certificate observations are not a complete CT census");
     expect(markup).not.toContain("data-wave24-stub");
+    expect(
+      renderToStaticMarkup(createElement(DomainSubdomainsPage, { domain: "example.invalid" })),
+    ).toContain('data-v2-list="subdomains"');
   });
 
   it("rejects an inventory that labels unknown provenance or coverage as fact", () => {

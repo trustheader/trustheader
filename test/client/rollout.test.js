@@ -399,3 +399,13 @@ describe("rollout client surface", () => {
     expect(markup).toContain('href="/sources/192.0.2.12#platform-remediation"');
   });
 });
+
+describe("rollout v2 findings contract", () => {
+  it("marks findings while retaining the record handoff without an apply action", () => {
+    const markup = renderToStaticMarkup(createElement(RolloutView, { assessments: [assessment] }));
+
+    expect(markup).toContain('data-v2-findings="rollout"');
+    expect(markup).toContain("This view does not change policy.");
+    expect(markup).not.toContain("Apply stage");
+  });
+});

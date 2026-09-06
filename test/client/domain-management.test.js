@@ -88,14 +88,14 @@ describe("domain management handoff structure", () => {
   it("renders the domain list as the primary view without the add form", () => {
     const markup = renderToStaticMarkup(createElement(DomainManagement));
 
-    expect(markup).toContain("<h1>Monitored domains</h1>");
+    expect(markup).toContain(">Monitored domains</h1>");
     expect(markup).toContain('aria-label="Refresh monitored domains"');
     expect(markup).toContain(">Refresh</button>");
-    expect(markup).toContain('class="panel panel-flush domain-list-panel"');
+    expect(markup).toContain('data-v2-list="domains"');
     expect(markup).toContain('href="/domains/new"');
-    expect(markup).not.toContain('class="panel panel-default domain-add-panel"');
+    expect(markup).not.toContain('data-v2-editor="domain-add"');
     expect(markup).not.toContain('class="domain-detail-panel"');
-    expect(markup).toContain('data-usability-marker="domain-health-fields-v1"');
+    expect(markup).toContain('data-v2-list="domains"');
   });
 
   it("renders the add form on demand without the domain list", () => {
@@ -103,11 +103,9 @@ describe("domain management handoff structure", () => {
       createElement(DomainManagement, { pathname: "/domains/new" }),
     );
 
-    expect(markup).toContain("<h1>Add a domain</h1>");
-    expect(markup).toContain('class="panel panel-default domain-add-panel"');
-    expect(markup).not.toContain('class="panel panel-flush domain-list-panel"');
-    expect(markup).toContain('class="choice ingest-mode-card ingest-mode-card-selected"');
-    expect(markup).toContain('class="choice ingest-mode-card"');
+    expect(markup).toContain(">Add a domain</h1>");
+    expect(markup).toContain('data-v2-editor="domain-add"');
+    expect(markup).not.toContain('data-v2-list="domains"');
     expect(markup).toContain('value="central"');
     expect(markup).toContain('value="per-zone"');
     expect(markup).toContain("Central routing");
@@ -301,6 +299,7 @@ describe("domain health consumer", () => {
     };
 
     expect(domainHealthState(null)).toBe("unchecked");
+    expect(domainHealthState(undefined)).toBe("unchecked");
     expect(domainHealthState(healthy)).toBe("healthy");
     expect(domainHealthState({ ...healthy, isStale: true })).toBe("stale");
     expect(domainHealthState({ ...healthy, status: "incomplete", actionNeededCount: 1 })).toBe(
@@ -386,16 +385,19 @@ describe("domain health consumer", () => {
     expect(markup).toMatch(/[!?✓◇]/);
   });
 
-  it("keeps a never-checked domain distinct from an observed health state", () => {
-    const markup = renderToStaticMarkup(createElement(DomainHealthIndicator, { health: null }));
+  it.each([null, undefined])(
+    "keeps nullish health (%s) distinct from observed health",
+    (health) => {
+      const markup = renderToStaticMarkup(createElement(DomainHealthIndicator, { health }));
 
-    expect(markup).toContain("Not yet checked");
-    expect(markup).toContain('aria-label="Domain health: Not yet checked"');
-    expect(markup).toContain('data-domain-health-state="unchecked"');
-    expect(markup).toContain('aria-label="Health state: Not yet checked"');
-    expect(markup).toContain('aria-hidden="true">◇</span>');
-    expect(markup).not.toContain("Observed");
-  });
+      expect(markup).toContain("Not yet checked");
+      expect(markup).toContain('aria-label="Domain health: Not yet checked"');
+      expect(markup).toContain('data-domain-health-state="unchecked"');
+      expect(markup).toContain('aria-label="Health state: Not yet checked"');
+      expect(markup).toContain('aria-hidden="true">◇</span>');
+      expect(markup).not.toContain("Observed");
+    },
+  );
 
   it("renders the exact external authorisation state as accessible text", () => {
     const markup = renderToStaticMarkup(
@@ -667,6 +669,9 @@ describe("domain mutation consumer contract", () => {
         canApply: false,
         onAcknowledge: () => {},
         onApply: () => {},
+        confirmationOpen: true,
+        onOpenConfirmation: () => {},
+        onCancelConfirmation: () => {},
       }),
     );
 
@@ -677,6 +682,10 @@ describe("domain mutation consumer contract", () => {
     expect(markup).toContain("update");
     expect(markup).toContain("v=DMARC1; rua=mailto:old.example.invalid");
     expect(markup).toContain("requires the DNS changes shown above");
+    expect(markup).toContain('role="alertdialog"');
+    expect(markup).toContain('aria-describedby="domain-change-consequence"');
+    expect(markup).toContain('tabindex="-1"');
+    expect(markup).toContain("Confirm address change");
   });
 });
 

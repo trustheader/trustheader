@@ -1,15 +1,9 @@
-import { useEffect, useState } from "react";
+import { Button, StatusWord } from "@m7kni/ui";
+import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  Panel,
-  StatusPill,
-} from "./design-system.jsx";
 import { Timestamp } from "./presentation.jsx";
+import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export async function loadIncidents(request = defaultFetch) {
   const body = await getJson("/api/v1/incidents", request);
@@ -130,16 +124,30 @@ export default function IncidentsPage({ request = defaultFetch }) {
   }
   if (state.status === "loading") {
     return (
-      <section aria-labelledby="incidents-heading" data-screen="incidents">
-        <h1 id="incidents-heading">Spoof incidents</h1>
-        <LoadingState label="Loading spoof incidents" />
+      <section
+        aria-labelledby="incidents-heading"
+        data-screen="incidents"
+        data-v2-list="incidents"
+        className="grid min-w-0 gap-6 text-sm text-ink"
+      >
+        <h1 id="incidents-heading" className="text-base font-semibold">
+          Spoof incidents
+        </h1>
+        <RouteLoadingState label="Loading spoof incidents" />
       </section>
     );
   }
   if (state.status === "error") {
     return (
-      <section aria-labelledby="incidents-heading" data-screen="incidents">
-        <h1 id="incidents-heading">Spoof incidents</h1>
+      <section
+        aria-labelledby="incidents-heading"
+        data-screen="incidents"
+        data-v2-list="incidents"
+        className="grid min-w-0 gap-6 text-sm text-ink"
+      >
+        <h1 id="incidents-heading" className="text-base font-semibold">
+          Spoof incidents
+        </h1>
         <ErrorState
           title="Spoof incidents could not load"
           action={
@@ -176,7 +184,11 @@ export default function IncidentsPage({ request = defaultFetch }) {
               state.selected.letter.body,
               `spoof-incident-${state.selected.incident.incidentId}-takedown.txt`,
             );
-          setState((current) => ({ ...current, notice: "Artifact download started.", error: "" }));
+          setState((current) => ({
+            ...current,
+            notice: "Artifact download started. Nothing was sent.",
+            error: "",
+          }));
         } catch (error) {
           setState((current) => ({ ...current, error: message(error), notice: "" }));
         }
@@ -196,63 +208,122 @@ export function IncidentsView({
   onDownload = () => undefined,
 }) {
   return (
-    <section aria-labelledby="incidents-heading" data-screen="incidents">
-      <h1 id="incidents-heading">Spoof incidents</h1>
+    <section
+      aria-labelledby="incidents-heading"
+      data-screen="incidents"
+      data-v2-list="incidents"
+      className="grid min-w-0 gap-6 text-sm text-ink"
+    >
+      <h1 id="incidents-heading" className="text-base font-semibold">
+        Spoof incidents
+      </h1>
       <p>
         Related aggregate observations are clustered by source address, network and a bounded time
         window.
       </p>
       {error !== "" ? <p role="alert">{error}</p> : null}
       {notice !== "" ? <p role="status">{notice}</p> : null}
-      <Panel aria-label="Incident queue">
-        <h2>Incident queue</h2>
+      <section
+        aria-label="Incident queue"
+        className="grid min-w-0 gap-3 border-y border-border py-4"
+      >
+        <h2 className="text-sm font-semibold">Incident queue</h2>
         {incidents.length === 0 ? (
-          <EmptyState title="No spoof incidents have been populated">
-            Related aggregate observations will appear here when the incident queue has evidence to
-            review.
-          </EmptyState>
+          <section data-incident-empty="true" className="grid gap-2 py-4">
+            <h3 className="text-sm font-semibold">No spoof incidents have been populated</h3>
+            <p className="text-ink-soft">
+              Related aggregate observations will appear here when the incident queue has evidence
+              to review.
+            </p>
+          </section>
         ) : (
-          <table aria-label="Populated spoof incidents">
-            <thead>
-              <tr>
-                <th scope="col">Source</th>
-                <th scope="col">Status</th>
-                <th scope="col">Volume</th>
-                <th scope="col">Last observed</th>
-                <th scope="col">Review</th>
-              </tr>
-            </thead>
-            <tbody>
-              {incidents.map((incident) => (
-                <tr key={incident.incidentId} data-incident-row>
-                  <td>
-                    <code>{incident.sourceIp}</code>
-                    <br />
-                    {incident.sourceNetwork}
-                  </td>
-                  <td>
-                    <StatusPill tone={incident.status === "resolved" ? "success" : "warning"}>
-                      {incident.status}
-                    </StatusPill>
-                  </td>
-                  <td>{incident.totalVolume.toLocaleString()}</td>
-                  <td>
-                    <Timestamp value={incident.lastObservedAt} />
-                  </td>
-                  <td>
-                    <Button onClick={() => void onSelect(incident.incidentId)}>
-                      Review incident
-                    </Button>
-                  </td>
+          <div
+            role="region"
+            aria-label="Scrollable incident queue"
+            tabIndex={0}
+            className="w-full max-w-full min-w-0 overflow-x-auto bg-surface focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          >
+            <table
+              aria-label="Populated spoof incidents"
+              className="w-full min-w-[36rem] border-collapse text-xs text-ink"
+            >
+              <caption className="sr-only">
+                Spoof incident source, status, volume and last observation
+              </caption>
+              <thead>
+                <tr>
+                  {["Source", "Status", "Volume", "Last observed"].map((label) => (
+                    <th
+                      scope="col"
+                      key={label}
+                      className="px-3 py-2 text-left font-medium text-ink-muted"
+                    >
+                      {label}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {incidents.map((incident) => (
+                  <tr
+                    key={incident.incidentId}
+                    data-incident-row
+                    className="relative border-t border-border hover:bg-hover focus-within:bg-hover"
+                  >
+                    <th scope="row" className="px-3 py-3 text-left font-medium text-ink">
+                      <button
+                        type="button"
+                        aria-label={`Open incident for ${incident.sourceIp}`}
+                        aria-expanded={selected?.incident.incidentId === incident.incidentId}
+                        aria-controls={
+                          selected?.incident.incidentId === incident.incidentId
+                            ? "incident-detail"
+                            : undefined
+                        }
+                        className="cursor-pointer border-0 bg-transparent p-0 text-left font-mono text-ink underline decoration-transparent underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                        onClick={() => void onSelect(incident.incidentId)}
+                      >
+                        {incident.sourceIp}
+                      </button>
+                      <p className="mt-1 font-mono text-xs text-ink-muted">
+                        {incident.sourceNetwork}
+                      </p>
+                    </th>
+                    <td className="px-3 py-3">
+                      {incident.status === "resolved" ||
+                      ["open", "investigating", "mitigated"].includes(incident.status) ? (
+                        <StatusWord
+                          status={incident.status === "resolved" ? "ok" : "warn"}
+                          note={incident.status}
+                        />
+                      ) : (
+                        <span className="text-ink-muted">{incident.status}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 font-mono tabular-nums">
+                      {incident.totalVolume.toLocaleString()}
+                    </td>
+                    <td className="px-3 py-3">
+                      <Timestamp
+                        value={incident.lastObservedAt}
+                        className="font-mono text-xs text-ink-muted"
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </Panel>
+      </section>
       {status === "loading-detail" ? <p role="status">Loading incident evidence…</p> : null}
       {selected !== null ? (
-        <IncidentDetail {...selected} onDownload={onDownload} onSave={onSave} />
+        <IncidentDetail
+          key={selected.incident.incidentId}
+          {...selected}
+          onDownload={onDownload}
+          onSave={onSave}
+        />
       ) : null}
     </section>
   );
@@ -260,24 +331,38 @@ export function IncidentsView({
 
 function IncidentDetail({ incident, pack, letter, onDownload, onSave }) {
   const [status, setStatus] = useState(incident.status);
+  const detailRef = useRef(null);
+  useEffect(() => {
+    detailRef.current?.focus();
+  }, []);
   return (
-    <section aria-label="Incident detail" data-incident-detail>
-      <h2>Incident {incident.incidentId}</h2>
+    <section
+      id="incident-detail"
+      aria-labelledby="incident-detail-heading"
+      data-incident-detail
+      tabIndex={-1}
+      ref={detailRef}
+      className="grid min-w-0 gap-5 border-t border-border pt-5 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+    >
+      <h2 id="incident-detail-heading" className="font-mono text-sm font-semibold wrap-anywhere">
+        Incident {incident.incidentId}
+      </h2>
       <p>
         Status: <strong>{incident.status}</strong>. Opened <Timestamp value={incident.openedAt} />
         {"; last observed "}
         <Timestamp value={incident.lastObservedAt} />.
       </p>
-      <h3>Timeline</h3>
-      <ol>
+      <h3 className="text-sm font-semibold">Timeline</h3>
+      <ol className="grid gap-4 border-l border-border pl-4">
         {incident.timeline.map((entry) => (
-          <li key={entry.eventId}>
-            <Timestamp value={entry.occurredAt} />: {entry.detail}
+          <li key={entry.eventId} className="grid gap-1">
+            <Timestamp value={entry.occurredAt} className="font-mono text-xs text-ink-muted" />
+            <span>{entry.detail}</span>
           </li>
         ))}
       </ol>
-      <Panel
-        as="form"
+      <form
+        className="grid gap-4 border-y border-border bg-surface p-4 sm:p-6"
         aria-label="Update incident"
         onSubmit={(event) => {
           event.preventDefault();
@@ -291,10 +376,11 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave }) {
           });
         }}
       >
-        <h3>Operator update</h3>
-        <label>
+        <h3 className="text-sm font-semibold">Operator update</h3>
+        <label className="grid gap-1 text-xs text-ink-muted">
           Status
           <select
+            className="h-7 min-h-0 w-full rounded-md border border-border bg-canvas px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             name="status"
             value={status}
             onChange={(event) => setStatus(event.currentTarget.value)}
@@ -305,18 +391,20 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave }) {
             <option value="resolved">Resolved</option>
           </select>
         </label>
-        <label>
+        <label className="grid gap-1 text-xs text-ink-muted">
           Note
-          <textarea name="note" maxLength={4000} />
+          <textarea name="note" maxLength={4000} className={incidentTextarea} />
         </label>
-        <label>
+        <label className="grid gap-1 text-xs text-ink-muted">
           Resolution
-          <textarea name="resolution" maxLength={4000} />
+          <textarea name="resolution" maxLength={4000} className={incidentTextarea} />
         </label>
-        <Button type="submit">Save incident update</Button>
-      </Panel>
-      <section aria-label="Abuse evidence pack">
-        <h3>Abuse evidence pack</h3>
+        <Button size="sm" type="submit">
+          Save incident update
+        </Button>
+      </form>
+      <section aria-label="Abuse evidence pack" className="grid gap-3 border-t border-border pt-4">
+        <h3 className="text-sm font-semibold">Abuse evidence pack</h3>
         <p>
           {pack.totalVolume.toLocaleString()} messages across{" "}
           {pack.observedSources.length.toLocaleString()} observed sources.
@@ -330,10 +418,12 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave }) {
           observations.
         </p>
         <p>{pack.privacy}</p>
-        <Button onClick={() => onDownload("evidence")}>Download evidence pack</Button>
+        <Button size="sm" onClick={() => onDownload("evidence")}>
+          Download evidence pack
+        </Button>
       </section>
-      <section aria-label="Takedown letter">
-        <h3>Takedown letter</h3>
+      <section aria-label="Takedown letter" className="grid gap-3 border-t border-border pt-4">
+        <h3 className="text-sm font-semibold">Takedown letter</h3>
         <p>
           {letter.abuseContact === null
             ? "RDAP abuse contact unavailable."
@@ -342,11 +432,16 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave }) {
         <p>
           <strong>Review only.</strong> This platform has not sent or submitted this letter.
         </p>
-        <Button onClick={() => onDownload("takedown")}>Download takedown letter</Button>
+        <Button size="sm" onClick={() => onDownload("takedown")}>
+          Download takedown letter
+        </Button>
       </section>
     </section>
   );
 }
+
+const incidentTextarea =
+  "min-h-24 w-full min-w-0 rounded-md border border-border bg-canvas px-2 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 
 async function getJson(path, request) {
   const response = await request(path, { headers: { accept: "application/json" } });
