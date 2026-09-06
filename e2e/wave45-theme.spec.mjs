@@ -59,11 +59,22 @@ for (const [preference, colorScheme, resolvedTheme] of themeCases) {
     }
 
     const palette = await page.evaluate(() => {
+      /** @param {Element} element */
+      const effectiveBackground = (element) => {
+        /** @type {Element | null} */
+        let current = element;
+        while (current !== null) {
+          const color = getComputedStyle(current).backgroundColor;
+          if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+          current = current.parentElement;
+        }
+        return "rgb(255, 255, 255)";
+      };
       /** @param {string} selector */
       const background = (selector) => {
         const element = document.querySelector(selector);
         if (element === null) throw new Error(`Missing ${selector}`);
-        return getComputedStyle(element).backgroundColor;
+        return effectiveBackground(element);
       };
       /** @param {string} selector */
       const foreground = (selector) => {

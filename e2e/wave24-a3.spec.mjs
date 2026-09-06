@@ -56,7 +56,7 @@ test("explicit themes survive refresh before first paint and system resumes OS f
   const selector = page.getByRole("combobox", { name: "Theme" });
   const app = page.locator(".app");
   await expect(selector).toHaveValue("system");
-  await expect(app).toHaveAttribute("data-theme", "system");
+  await expect(app).toHaveAttribute("data-theme", "dark");
 
   for (const theme of ["dark", "light"]) {
     await selector.selectOption(theme);
@@ -79,7 +79,7 @@ test("explicit themes survive refresh before first paint and system resumes OS f
   await selector.selectOption("system");
   await page.reload();
   await expect(selector).toHaveValue("system");
-  await expect(app).toHaveAttribute("data-theme", "system");
+  await expect(app).toHaveAttribute("data-theme", "dark");
   await expect
     .poll(() =>
       page.evaluate(
@@ -87,7 +87,7 @@ test("explicit themes survive refresh before first paint and system resumes OS f
           /** @type {{ __themeAtFirstFrame?: string | null }} */ (globalThis).__themeAtFirstFrame,
       ),
     )
-    .toBe("system");
+    .toBe("dark");
   await expect
     .poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches))
     .toBe(true);

@@ -168,7 +168,7 @@
         }
       ],
       "triggers": {
-        "crons": ["0 12 * * *"]
+        "crons": ["0 12 * * *", "*/5 * * * *"]
       },
       "analytics_engine_datasets": [
         {
