@@ -85,7 +85,12 @@ for (const surface of surfaces) {
           let current = node;
           while (current !== null) {
             const color = globalThis.getComputedStyle(current).backgroundColor;
-            if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+            if (
+              color !== "transparent" &&
+              !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+              !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+            )
+              return color;
             current = current.parentElement;
           }
           return "rgb(255, 255, 255)";
@@ -145,7 +150,14 @@ for (const surface of surfaces) {
         const focusTarget = active instanceof Element ? active : element;
         const focusStyle = globalThis.getComputedStyle(focusTarget);
         return {
-          focusContrast: contrastRatio(focusStyle.outlineColor, effectiveBackground(focusTarget)),
+          focusContrast: contrastRatio(
+            focusStyle.outlineColor,
+            effectiveBackground(
+              Number.parseFloat(focusStyle.outlineOffset) > 0
+                ? (focusTarget.parentElement ?? focusTarget)
+                : focusTarget,
+            ),
+          ),
           focusVisible:
             focusStyle.outlineStyle !== "none" && Number.parseFloat(focusStyle.outlineWidth) > 0,
           pageOverflow: globalThis.document.documentElement.scrollWidth > globalThis.innerWidth,

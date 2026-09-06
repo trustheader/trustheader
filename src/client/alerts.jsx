@@ -1,4 +1,11 @@
-import { StatusWord, Button as UiButton } from "@m7kni/ui";
+import {
+  StatusWord,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Button as UiButton,
+} from "@m7kni/ui";
 import {
   ChartBarIcon,
   GitDiffIcon,
@@ -62,39 +69,39 @@ function StatusLabel({ tone = "neutral", children }) {
   return <span className="font-mono text-xs font-medium text-ink-muted">○ {children}</span>;
 }
 
-function V2Tabs({ label, tabs, activeId, onChange }) {
+function V2Tabs({ label, tabs }) {
   return (
-    <div aria-label={label} className="flex flex-wrap gap-1 border-b border-border" role="tablist">
+    <TabsList
+      aria-label={label}
+      className="h-auto max-w-full flex-wrap justify-start border-b border-border"
+      variant="line"
+    >
       {tabs.map((tab) => (
-        <button
+        <TabsTrigger
           aria-controls={`${tab.id}-panel`}
-          aria-selected={tab.id === activeId}
-          className="border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-3 py-2 text-sm font-medium text-ink-soft data-[active=true]:border-primary data-[active=true]:text-ink"
-          data-active={String(tab.id === activeId)}
+          className="px-3 py-2 text-ink-soft data-active:text-ink focus-visible:outline-2 focus-visible:outline-offset-2"
           id={`${tab.id}-tab`}
           key={tab.id}
-          onClick={() => onChange(tab.id)}
-          role="tab"
-          type="button"
+          value={tab.id}
         >
           {tab.label}
-        </button>
+        </TabsTrigger>
       ))}
-    </div>
+    </TabsList>
   );
 }
 
-function V2TabPanel({ id, activeId, children }) {
+function V2TabPanel({ id, children }) {
   return (
-    <section
+    <TabsContent
       aria-labelledby={`${id}-tab`}
       className="grid min-w-0 gap-4"
-      hidden={id !== activeId}
       id={`${id}-panel`}
-      role="tabpanel"
+      keepMounted
+      value={id}
     >
       {children}
-    </section>
+    </TabsContent>
   );
 }
 
@@ -361,14 +368,15 @@ export function AlertsDashboard({
     { id: "history", label: "Alert history" },
   ];
   return (
-    <div aria-label="Alert rules" className="grid min-w-0 gap-6 text-ink" data-v2-list="alerts">
-      <V2Tabs
-        label="Alert settings and history"
-        tabs={tabs}
-        activeId={activeTab}
-        onChange={setActiveTab}
-      />
-      <V2TabPanel id="rules" activeId={activeTab}>
+    <Tabs
+      aria-label="Alert rules"
+      className="min-w-0 flex-col gap-6 text-ink"
+      data-v2-list="alerts"
+      value={activeTab}
+      onValueChange={setActiveTab}
+    >
+      <V2Tabs label="Alert settings and history" tabs={tabs} />
+      <V2TabPanel id="rules">
         {sectionErrors.rules === undefined && rules.length === 0 ? (
           <EmptySurface title="No alert rules are available">
             <p>The shipped rule catalogue could not be loaded.</p>
@@ -450,7 +458,7 @@ export function AlertsDashboard({
         )}
       </V2TabPanel>
 
-      <V2TabPanel id="channels" activeId={activeTab}>
+      <V2TabPanel id="channels">
         <div className="grid min-w-0 gap-1 border-b border-border pb-3">
           <h2>Delivery channels</h2>
           <p>Channels are added, tested, or removed; they are never edited in place.</p>
@@ -500,7 +508,7 @@ export function AlertsDashboard({
         />
       </V2TabPanel>
 
-      <V2TabPanel id="history" activeId={activeTab}>
+      <V2TabPanel id="history">
         <h2 id="alert-history-heading">Alert history</h2>
         {sectionErrors.events === undefined && events.length === 0 ? (
           <EmptySurface title="Nothing has fired yet">
@@ -636,7 +644,7 @@ export function AlertsDashboard({
           </Surface>
         )}
       </V2TabPanel>
-    </div>
+    </Tabs>
   );
 }
 
@@ -1083,8 +1091,13 @@ function AddChannelForm({ onAdd }) {
   }
 
   return (
-    <Surface as="form" onSubmit={submit} className="grid min-w-0 gap-3">
-      <h2>Add a delivery channel</h2>
+    <Surface
+      as="form"
+      aria-labelledby="add-channel-heading"
+      onSubmit={submit}
+      className="grid min-w-0 gap-3"
+    >
+      <h2 id="add-channel-heading">Add a delivery channel</h2>
       <p>
         Add an allowlisted email address or an HTTPS endpoint. Chat channels can be configured where
         their delivery integration is available.

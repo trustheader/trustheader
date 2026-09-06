@@ -65,7 +65,12 @@ for (const [preference, colorScheme, resolvedTheme] of themeCases) {
         let current = element;
         while (current !== null) {
           const color = getComputedStyle(current).backgroundColor;
-          if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+          if (
+            color !== "transparent" &&
+            !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+            !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+          )
+            return color;
           current = current.parentElement;
         }
         return "rgb(255, 255, 255)";

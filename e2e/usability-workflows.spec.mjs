@@ -696,8 +696,9 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
   ];
 
   for (const metric of metrics) {
-    const card = main.locator('[data-slot="stat-strip"]', { hasText: metric }).first();
-    await expect(card, `${metric} is missing`).toBeVisible();
+    const label = main.getByText(metric, { exact: true });
+    await expect(label, `${metric} is missing`).toBeVisible();
+    const card = label.locator("xpath=parent::*");
     const value = ((await card.textContent()) ?? "").replace(metric, "").trim();
 
     // A metric is acceptable when it is measured, or when it says why it is not.
@@ -744,9 +745,9 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
     "Attachment-free or non-report",
     "Opaque retry or unavailable",
   ]) {
-    const card = retained.locator("section", {
-      has: retained.getByRole("heading", { name: category, exact: true }),
-    });
+    const card = retained
+      .getByRole("heading", { name: category, exact: true })
+      .locator("xpath=parent::section");
     await expect(card, `${category} is missing`).toBeVisible();
     await expect(card.locator("p"), `${category} has no measured count`).toHaveText(/^\d+$/u);
   }
@@ -784,7 +785,7 @@ test("an explanation is reachable by keyboard on every view that carries one", a
     await expect(screen, `${surface.path} did not mount its screen`).toBeVisible({
       timeout: 30_000,
     });
-    const details = screen.locator("details.explanation").first();
+    const details = screen.locator("details").first();
     await expect(details).toBeVisible({ timeout: 30_000 });
     const summary = details.locator("> summary");
     await expect(details).not.toHaveAttribute("open", /.*/);
@@ -796,7 +797,7 @@ test("an explanation is reachable by keyboard on every view that carries one", a
     await page.keyboard.press("Enter");
 
     await expect(details).toHaveAttribute("open", /.*/);
-    const revealed = (await details.locator(".explanation-content").textContent()) ?? "";
+    const revealed = (await details.locator(":scope > :not(summary)").allTextContents()).join("");
     expect(revealed.trim().length).toBeGreaterThan(0);
     proven += 1;
   }
@@ -969,9 +970,14 @@ test("point-of-use throughput explanations state the domain consequence", async 
     timeout: 30_000,
   });
 
-  const population = screen.locator('[aria-label="Pipeline totals"] [data-slot="stat-strip"]');
-  await expect(population.first()).toBeVisible();
-  expect(await population.count()).toBeGreaterThan(0);
+  const population = screen.locator('[aria-label="Pipeline totals"]');
+  await expect(population).toBeVisible();
+  const populatedValues = population.getByText(/^[\d,]+$/u);
+  await expect(populatedValues.first()).toBeVisible();
+  expect(
+    await populatedValues.count(),
+    "pipeline totals have no populated values",
+  ).toBeGreaterThanOrEqual(5);
 
   const region = screen.locator('[data-point-of-use-explanation="pipeline-throughput-states"]');
   await expect(region).toBeVisible();
@@ -982,12 +988,10 @@ test("point-of-use throughput explanations state the domain consequence", async 
   await expect(summary).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(disclosure).toHaveAttribute("open", /.*/);
-  await expect(disclosure.locator(".explanation-content")).toContainText(
+  await expect(disclosure.locator("p")).toContainText(
     "the pipeline lacks enough evidence to decide",
   );
-  await expect(disclosure.locator(".explanation-content")).toContainText(
-    "never treated as a healthy result",
-  );
+  await expect(disclosure.locator("p")).toContainText("never treated as a healthy result");
 });
 
 test("schedule actions belong to the selected schedule, not its downloads", async ({ page }) => {
@@ -1057,11 +1061,27 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     },
   );
   const rows = screen.locator("[data-schedule-row]");
-  const baselineLabels = (
-    await rows.evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute("aria-label") ?? "").toSorted(),
-    )
-  ).filter(Boolean);
+  const scheduleLabels = () =>
+    rows.evaluateAll((nodes) =>
+      nodes
+        .map((node) => {
+          const cells = [...node.querySelectorAll("th, td")].map((cell) =>
+            (cell.textContent ?? "").trim(),
+          );
+          return cells.length === 3 ? `${cells[0]}, ${cells[1]}, ${cells[2]?.toLowerCase()}` : "";
+        })
+        .filter(Boolean)
+        .toSorted(),
+    );
+  /** @param {string} cadence @param {"Enabled" | "Paused"} status */
+  const rowFor = (cadence, status) =>
+    rows
+      .filter({
+        has: page.getByRole("button", { name: "All monitored domains", exact: true }),
+      })
+      .filter({ hasText: cadence })
+      .filter({ hasText: status });
+  const baselineLabels = await scheduleLabels();
   const baselineWasEmpty = baselineLabels.length === 0;
   if (baselineWasEmpty) {
     await expect(screen.getByRole("heading", { name: "No scheduled exports" })).toBeVisible();
@@ -1083,8 +1103,6 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
   );
   expect(chosen, "no unique throwaway cadence remained").toBeDefined();
   if (chosen === undefined) throw new Error("no unique throwaway cadence remained");
-  const enabledName = `All monitored domains, every ${chosen.interval} days at ${chosen.time} UTC, enabled`;
-  const pausedName = `All monitored domains, every ${chosen.interval} days at ${chosen.time} UTC, paused`;
   /** @type {string | null} */
   let createdId = null;
   let removed = false;
@@ -1143,12 +1161,15 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     const scheduleId = createdId;
     await expect(screen.getByText("Scheduled export created.", { exact: true })).toBeVisible();
 
-    const target = screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`);
+    const target = rowFor(`Every ${chosen.interval} days at ${chosen.time} UTC`, "Enabled");
     await expect(target).toHaveCount(1);
-    await target.focus();
+    const targetButton = target.getByRole("button", { name: "All monitored domains", exact: true });
+    await targetButton.focus();
+    await expect(targetButton).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(target).toHaveAttribute("aria-pressed", "true");
+    await expect(targetButton).toHaveAttribute("aria-pressed", "true");
     const selected = screen.getByRole("region", { name: "Selected schedule", exact: true });
+    await expect(selected).toContainText(`Every ${chosen.interval} days at ${chosen.time} UTC`);
     const management = selected.getByRole("group", { name: "Schedule management", exact: true });
     await expect(management.getByRole("button", { name: "Pause schedule" })).toBeVisible();
     await expect(management.getByRole("button", { name: "Remove schedule" })).toBeVisible();
@@ -1175,15 +1196,21 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     await management.getByRole("button", { name: "Pause schedule" }).click();
     expect((await changed).status()).toBe(200);
     await expect(screen.getByText("Schedule paused.", { exact: true })).toBeVisible();
-    const paused = screen.locator(`[data-schedule-row][aria-label="${pausedName}"]`);
+    const paused = rowFor(`Every ${chosen.interval} days at ${chosen.time} UTC`, "Paused");
     await expect(paused).toHaveCount(1);
-    await paused.click();
+    const pausedButton = paused.getByRole("button", { name: "All monitored domains", exact: true });
+    await pausedButton.focus();
+    await expect(pausedButton).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(selected).toContainText(`Every ${chosen.interval} days at ${chosen.time} UTC`);
 
     changed = patchFor(true);
     await screen.getByRole("button", { name: "Resume schedule" }).click();
     expect((await changed).status()).toBe(200);
     await expect(screen.getByText("Schedule resumed.", { exact: true })).toBeVisible();
-    await expect(screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`)).toHaveCount(1);
+    await expect(
+      rowFor(`Every ${chosen.interval} days at ${chosen.time} UTC`, "Enabled"),
+    ).toHaveCount(1);
 
     let deleteRequests = 0;
     page.on("request", (request) => {
@@ -1201,7 +1228,9 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     });
     await screen.getByRole("button", { name: "Remove schedule" }).click();
     expect(deleteRequests).toBe(0);
-    await expect(screen.locator(`[data-schedule-row][aria-label="${enabledName}"]`)).toHaveCount(1);
+    await expect(
+      rowFor(`Every ${chosen.interval} days at ${chosen.time} UTC`, "Enabled"),
+    ).toHaveCount(1);
 
     const deletion = page.waitForResponse(
       (response) =>
@@ -1216,13 +1245,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     expect((await deletionResponse.json())?.data?.scheduleId).toBe(scheduleId);
     removed = true;
     await expect(screen.getByText("Scheduled export removed.", { exact: true })).toBeVisible();
-    expect(
-      (
-        await rows.evaluateAll((nodes) =>
-          nodes.map((node) => node.getAttribute("aria-label") ?? "").toSorted(),
-        )
-      ).filter(Boolean),
-    ).toEqual(baselineLabels);
+    expect(await scheduleLabels()).toEqual(baselineLabels);
     if (baselineWasEmpty) {
       await expect(screen.getByRole("heading", { name: "No scheduled exports" })).toBeVisible();
     } else {
@@ -1231,11 +1254,11 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
   } finally {
     if (createdId !== null && !removed) {
       await page.reload();
-      const target = screen.locator(
-        `[data-schedule-row][aria-label="${enabledName}"], [data-schedule-row][aria-label="${pausedName}"]`,
-      );
+      const target = rows.filter({
+        hasText: `Every ${chosen.interval} days at ${chosen.time} UTC`,
+      });
       await expect(target).toHaveCount(1);
-      await target.click();
+      await target.getByRole("button", { name: "All monitored domains", exact: true }).click();
       page.once("dialog", (dialog) => dialog.accept());
       await screen.getByRole("button", { name: "Remove schedule" }).click();
       await expect(target).toHaveCount(0);
@@ -1254,7 +1277,7 @@ test("sender inventory is the entry point and classification keeps its consequen
   });
 
   // Guard ordering/history assertions against loading or an empty inventory.
-  const sourceRows = inventory.getByRole("listitem");
+  const sourceRows = inventory.locator("tbody tr");
   await expect(sourceRows.first()).toBeVisible({ timeout: 30_000 });
   expect(await sourceRows.count(), "sender inventory was empty").toBeGreaterThan(0);
 

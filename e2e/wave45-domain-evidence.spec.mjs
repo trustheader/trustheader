@@ -56,8 +56,12 @@ async function verifyTls(page, domain) {
       surface.getByRole("heading", { name: "No TLS reports to correlate" }),
     ).toBeVisible();
   } else {
-    await expect(surface.getByRole("heading", { name: "Served policy versions" })).toBeVisible();
-    await expect(surface.locator("tbody tr").first()).toBeVisible();
+    const servedPolicies = surface.getByRole("table", {
+      name: "Served MTA-STS policy versions",
+      exact: true,
+    });
+    await expect(servedPolicies).toBeVisible();
+    await expect(servedPolicies.locator("tbody tr").first()).toBeVisible();
   }
   await present(surface, "TLS policy effectiveness");
 }
@@ -133,7 +137,7 @@ async function verifyDkim(page, domain) {
     ).toBeVisible();
   } else {
     const cards = expectsV2
-      ? surface.locator("[data-v2-list-item], .domain-dkim-key-card")
+      ? surface.locator("[data-v2-list-item]")
       : surface.locator(".domain-dkim-key-card");
     await expect(cards.first()).toBeVisible();
   }

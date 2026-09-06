@@ -147,7 +147,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expect(
       screen.getByRole("heading", { name: "No relay credentials", exact: true }),
     ).toBeVisible();
-    const editor = screen.getByRole("region", { name: "Issue relay credential", exact: true });
+    const editor = screen.getByRole("region", { name: "Issue credential", exact: true });
     await expect(
       editor.getByRole("button", { name: "Issue credential", exact: true }),
     ).toBeVisible();
@@ -241,7 +241,12 @@ async function focusAppearance(locator) {
       let current = node;
       while (current !== null) {
         const color = globalThis.getComputedStyle(current).backgroundColor;
-        if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+        if (
+          color !== "transparent" &&
+          !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+          !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+        )
+          return color;
         current = current.parentElement;
       }
       return "rgb(255, 255, 255)";
@@ -286,7 +291,9 @@ async function focusAppearance(locator) {
       return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
     };
     const style = globalThis.getComputedStyle(element);
-    const background = effectiveBackground(element);
+    const background = effectiveBackground(
+      Number.parseFloat(style.outlineOffset) > 0 ? (element.parentElement ?? element) : element,
+    );
     return {
       contrast: contrastRatio(style.outlineColor, background),
       visible: style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0,
@@ -305,7 +312,12 @@ async function textContrast(locator) {
         let current = node;
         while (current !== null) {
           const color = globalThis.getComputedStyle(current).backgroundColor;
-          if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+          if (
+            color !== "transparent" &&
+            !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+            !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+          )
+            return color;
           current = current.parentElement;
         }
         return "rgb(255, 255, 255)";

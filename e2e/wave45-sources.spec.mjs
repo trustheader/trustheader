@@ -232,8 +232,10 @@ async function assertV2Inventory(v2List, candidate, sourceHref) {
   await expect(row.locator('[data-v2-status-word="source"]')).toHaveCount(1);
   await expect(row.locator('[data-slot="meter"]')).toHaveCount(1);
 
-  const wrapper = v2List.locator('[aria-label="Scrollable sending sources"]');
+  const wrapper = v2List;
   await expect(wrapper).toHaveCount(1);
+  await expect(wrapper).toHaveAttribute("role", "region");
+  await expect(wrapper).toHaveAttribute("aria-label", "Scrollable sending sources");
   await expect(wrapper).toHaveAttribute("tabindex", "0");
   return row;
 }
@@ -449,13 +451,20 @@ async function focusAppearance(locator) {
       let current = node;
       while (current !== null) {
         const color = globalThis.getComputedStyle(current).backgroundColor;
-        if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+        if (
+          color !== "transparent" &&
+          !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+          !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+        )
+          return color;
         current = current.parentElement;
       }
       return "rgb(255, 255, 255)";
     };
     const style = globalThis.getComputedStyle(element);
-    const background = effectiveBackground(element);
+    const background = effectiveBackground(
+      Number.parseFloat(style.outlineOffset) > 0 ? (element.parentElement ?? element) : element,
+    );
     const outlineVisible =
       style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0;
     const borderVisible = Number.parseFloat(style.borderWidth) > 0;
@@ -483,7 +492,12 @@ async function textContrast(locator) {
         let current = node;
         while (current !== null) {
           const color = globalThis.getComputedStyle(current).backgroundColor;
-          if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+          if (
+            color !== "transparent" &&
+            !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+            !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+          )
+            return color;
           current = current.parentElement;
         }
         return "rgb(255, 255, 255)";

@@ -311,6 +311,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                   >
                     <th className="px-5 py-3.5 text-left font-semibold text-ink" scope="row">
                       <button
+                        aria-pressed={schedule.scheduleId === selectedScheduleId}
                         className="border-0 bg-transparent p-0 text-left font-semibold text-ink underline-offset-2 hover:underline focus-visible:outline-3 focus-visible:outline-ring"
                         type="button"
                         onClick={() => setSelectedScheduleId(schedule.scheduleId)}

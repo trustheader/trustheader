@@ -98,7 +98,7 @@ for (const surface of surfaces) {
 
       if (!expectV2) return;
 
-      const tableSurface = screen.locator(surface.tableMarker);
+      const tableSurface = page.locator(surface.tableMarker);
       await expect(tableSurface).toHaveCount(1);
       const region = screen.getByRole("region", {
         name: surface.regionName,
@@ -241,7 +241,12 @@ async function focusAppearance(locator) {
       let current = node;
       while (current !== null) {
         const color = globalThis.getComputedStyle(current).backgroundColor;
-        if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+        if (
+          color !== "transparent" &&
+          !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+          !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+        )
+          return color;
         current = current.parentElement;
       }
       return "rgb(255, 255, 255)";
@@ -287,7 +292,12 @@ async function focusAppearance(locator) {
     };
     const style = globalThis.getComputedStyle(element);
     return {
-      contrast: contrastRatio(style.outlineColor, effectiveBackground(element)),
+      contrast: contrastRatio(
+        style.outlineColor,
+        effectiveBackground(
+          Number.parseFloat(style.outlineOffset) > 0 ? (element.parentElement ?? element) : element,
+        ),
+      ),
       visible: style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0,
     };
   });
@@ -302,7 +312,12 @@ async function textContrast(locator) {
       let current = node;
       while (current !== null) {
         const color = globalThis.getComputedStyle(current).backgroundColor;
-        if (color !== "transparent" && !color.endsWith(", 0)")) return color;
+        if (
+          color !== "transparent" &&
+          !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/u.test(color) &&
+          !/\/\s*0(?:\.0+)?%?\s*\)$/u.test(color)
+        )
+          return color;
         current = current.parentElement;
       }
       return "rgb(255, 255, 255)";

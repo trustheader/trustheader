@@ -119,7 +119,9 @@ async function verifySpfActivity(page, domain) {
   const activity = spfActivityData(body, domain);
   const screen = await operationSurface(page, "domain-spf-activity", "list", "domain-spf-activity");
   await expect(screen.getByRole("heading", { name: `SPF activity for ${domain}` })).toBeVisible();
-  await expect(screen.getByLabel("Observation window", { exact: true })).toHaveValue("30");
+  await expect(
+    screen.getByRole("combobox", { name: "Observation window", exact: true }),
+  ).toHaveValue("30");
   await expect(screen.getByRole("button", { name: /publish/iu })).toHaveCount(0);
   await expect(screen).toContainText("nothing is published");
   if (activity.terms.length === 0) {
@@ -361,8 +363,12 @@ async function visitForJson(page, route, apiPath) {
 async function operationSurface(page, screenName, archetype, markerName) {
   const screen = page.locator(`[data-screen="${screenName}"]`);
   await expect(screen).toBeVisible({ timeout: 30_000 });
-  const marker = screen.page().locator(`[data-v2-${archetype}="${markerName}"]`);
-  await expect(marker).toHaveCount(expectedV2 ? 1 : 0);
+  const marker = `data-v2-${archetype}`;
+  if (expectedV2) {
+    await expect(screen).toHaveAttribute(marker, markerName);
+  } else {
+    await expect(screen).not.toHaveAttribute(marker);
+  }
   return screen;
 }
 

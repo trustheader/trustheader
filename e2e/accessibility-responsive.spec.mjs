@@ -60,12 +60,9 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
 
       const screen = page.locator(`[data-screen="${surface.screen}"]`);
       await expect(screen).toBeVisible({ timeout: routeReadyTimeout });
-      await expect(
-        (surface.screen === "domains" ? screen.locator(".page-heading") : screen).getByRole(
-          "heading",
-          { name: surface.heading, exact: true },
-        ),
-      ).toBeVisible({ timeout: routeReadyTimeout });
+      await expect(screen.getByRole("heading", { name: surface.heading, exact: true })).toBeVisible(
+        { timeout: routeReadyTimeout },
+      );
       await expectNoHorizontalPageOverflow(page, surface.screen);
     }
   });
@@ -75,7 +72,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
   }) => {
     await navigateToAppReadyState(page, "/sources");
     const inventory = page.locator('[data-screen="sources"]');
-    const sourceRows = inventory.locator('[role="listitem"]');
+    const sourceRows = inventory.locator("tbody tr");
     const sourceLinks = inventory.locator('a[href^="/sources/"]');
 
     await expect(sourceRows.first()).toBeVisible({ timeout: routeReadyTimeout });
@@ -154,7 +151,9 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await expect(
       page.getByRole("heading", { name: "Delivery channels", exact: true }),
     ).toBeVisible();
-    await expect(page.locator("form.add-channel-form")).toBeVisible();
+    await expect(
+      page.getByRole("form", { name: "Add a delivery channel", exact: true }),
+    ).toBeVisible();
     await expect(page.getByLabel("Channel ID")).toBeVisible();
     await expect(page.getByLabel("Kind")).toBeVisible();
     await expect(page.getByLabel("Target")).toBeVisible();
@@ -381,11 +380,16 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     });
 
     await page.goto("/scheduled-exports", { waitUntil: "domcontentloaded" });
-    const targetSchedule = page.locator(
-      '[data-schedule-row][aria-label^="All monitored domains,"]',
-    );
+    const targetSchedule = page.locator("[data-schedule-row]").filter({
+      has: page.getByRole("button", {
+        name: "All monitored domains",
+        exact: true,
+      }),
+    });
     await expect(targetSchedule).toBeVisible();
-    await targetSchedule.click();
+    await targetSchedule
+      .getByRole("button", { name: "All monitored domains", exact: true })
+      .click();
     const retry = page.getByRole("button", {
       name: "Retry loading downloads for all monitored domains",
     });

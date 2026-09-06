@@ -1,4 +1,7 @@
+@layer theme, base, legacy, components, utilities;
 @import "@m7kni/ui/theme.css";
+@import "./styles.css" layer(legacy);
+@import "./foundation.css" layer(legacy);
 
 * {
   box-sizing: border-box;
@@ -22,6 +25,12 @@ textarea {
 }
 a {
   color: inherit;
+}
+
+/* Keep the outline outside each control visible against the surrounding surface. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--color-bg-accent);
+  outline-offset: 3px;
 }
 
 .app {
