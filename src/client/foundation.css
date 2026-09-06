@@ -75,8 +75,8 @@ a:hover {
 }
 
 :root {
-  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: var(--font-family-sans);
+  --font-mono: var(--font-family-mono);
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;

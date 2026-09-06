@@ -2,6 +2,11 @@
 @import "@m7kni/ui/theme.css";
 @import "./foundation.css" layer(legacy);
 
+:root {
+  --font-family-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --font-family-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
 * {
   box-sizing: border-box;
 }
