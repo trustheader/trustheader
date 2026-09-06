@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.19.0](https://github.com/m7kni/dmarc-reporties/compare/v0.18.1...v0.19.0) (2026-09-06)
+
+
+### Features
+
+* migrate remaining mapped console surfaces to design system v2 ([f64ebd1](https://github.com/m7kni/dmarc-reporties/commit/f64ebd180f9774090c355bd604b1d42797467570))
+* migrate TLS Explorer to the v2 presentation system ([2162088](https://github.com/m7kni/dmarc-reporties/commit/21620883d3f13fd8cf833043b3e7e9d485b432ff))
+
+
+### Bug Fixes
+
+* **client:** preserve migrated controls and measured contrast ([fb07c50](https://github.com/m7kni/dmarc-reporties/commit/fb07c501e3f8b0e5635d7ee99a657899d672b6b2))
+* complete replay handoff and receipt lifecycle safeguards ([9d2ca95](https://github.com/m7kni/dmarc-reporties/commit/9d2ca95ea240234ac8a4fa24c676bdea709915df))
+* **console:** preserve v2 cascade and keyboard focus ([57f29f7](https://github.com/m7kni/dmarc-reporties/commit/57f29f7b5d3f30a44d738e87f6ec85fe78b36f83))
+* **console:** use v2 color for inherited table headers ([95f1d60](https://github.com/m7kni/dmarc-reporties/commit/95f1d603a005fbc95c5dd10950d1edc1e14eb261))
+* consolidate Diagnostics receipt totals scans ([db9c1d3](https://github.com/m7kni/dmarc-reporties/commit/db9c1d311d708e1464b3aeb184adb3b82d0e2cdd))
+* register retained reconciliation schedule and correct theme proofs ([d579ed6](https://github.com/m7kni/dmarc-reporties/commit/d579ed6e853bb7a932c2e79eee80c84e9fc1a98a))
+* **ui:** preserve migrated keyboard and narrow-screen contracts ([e9a0029](https://github.com/m7kni/dmarc-reporties/commit/e9a0029b560ef867894c189f3ae2caf61eff4b6c))
+
+
+### Documentation
+
+* **agents:** dmarc-reporties to AGENTS.md standard ([e8f2783](https://github.com/m7kni/dmarc-reporties/commit/e8f27835c7409057240558b6f72da30f425742ea))
+* **agents:** review fix dmarc-reporties AGENTS.md ([b1bcc0e](https://github.com/m7kni/dmarc-reporties/commit/b1bcc0e0aa587a48ae8e699d25b1ccf84090f2f5))
+* file the mixed light and dark theme rendering bug ([abc9fcb](https://github.com/m7kni/dmarc-reporties/commit/abc9fcbd8ce267d29e88ae769c93ec51bc6b407d))
+* record the completed relay preconditions on MSS-0188 ([1486c18](https://github.com/m7kni/dmarc-reporties/commit/1486c18ab07c2d10ec3218e0b52c99fb2b2ac85f))
+* record the documentation Access read-back evidence for MSS-0264 ([755121a](https://github.com/m7kni/dmarc-reporties/commit/755121a323b4d308d151c1711a775c1dbddc50f6))
+* record wave 44 follow-up decisions and three findings as tasks ([2dcb701](https://github.com/m7kni/dmarc-reporties/commit/2dcb701d036be732c1e344dd7dd85509e309b300))
+* sync fan-out protocol from agent-docs ad7abd2 ([aee9ac7](https://github.com/m7kni/dmarc-reporties/commit/aee9ac7ec9f5c7b3da613972da2f8d8ebabe8f9c))
+
+
+### Miscellaneous
+
+* account for operator refresh API and reviewed identifiers ([e90478f](https://github.com/m7kni/dmarc-reporties/commit/e90478fc60ef02efd6ae022193326f8501bb6966))
+* **policy:** refresh baseline after alarm fixture correction ([a63dc8a](https://github.com/m7kni/dmarc-reporties/commit/a63dc8a77c94d752fe65861beb5ed907588216f1))
+* **policy:** refresh baseline after browser contract repairs ([42f41df](https://github.com/m7kni/dmarc-reporties/commit/42f41df12e16599e80a398f01839febd670d30f1))
+* **policy:** refresh baseline after final route repairs ([b1b3f2e](https://github.com/m7kni/dmarc-reporties/commit/b1b3f2efb3c64e94d70a4362b0d8ae6d7a3ddc26))
+* **policy:** refresh baseline after validated follow-ups ([0bd38fc](https://github.com/m7kni/dmarc-reporties/commit/0bd38fc73b803b5e7d0bd786c6cfc6b80ce9efab))
+* **policy:** refresh identifier baseline after console repair ([619b408](https://github.com/m7kni/dmarc-reporties/commit/619b408d2fce86cd52173fd0dc6c1178227a9947))
+* regenerate identifier baseline after console migration ([3234dde](https://github.com/m7kni/dmarc-reporties/commit/3234dde0fe382097276f75d4ac2ae1b9abb7583d))
+* regenerate identifier baseline after Diagnostics fix ([613d522](https://github.com/m7kni/dmarc-reporties/commit/613d522b64db65cb30c095cf6a6eb0f85815f748))
+* regenerate identifier baseline after TLS and schedule changes ([5e7c531](https://github.com/m7kni/dmarc-reporties/commit/5e7c5317ea4079f8fc00fbe9ae2828b8a5a613fa))
+
 ## [0.18.1](https://github.com/m7kni/dmarc-reporties/compare/v0.18.0...v0.18.1) (2026-09-05)
 
 
