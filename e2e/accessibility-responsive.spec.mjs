@@ -15,7 +15,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     const policyDomain = await firstMonitoredDomain(page);
     const surfaces = [
       { path: "/", screen: "overview", heading: "Overview" },
-      { path: "/domains", screen: "domains", heading: "Monitored domains" },
+      { path: "/domains", screen: "domains", heading: "Monitored domains", level: 1 },
       {
         path: `/reports?policyDomain=${encodeURIComponent(policyDomain)}`,
         screen: "reports",
@@ -60,9 +60,13 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
 
       const screen = page.locator(`[data-screen="${surface.screen}"]`);
       await expect(screen).toBeVisible({ timeout: routeReadyTimeout });
-      await expect(screen.getByRole("heading", { name: surface.heading, exact: true })).toBeVisible(
-        { timeout: routeReadyTimeout },
-      );
+      await expect(
+        screen.getByRole("heading", {
+          name: surface.heading,
+          exact: true,
+          ...(surface.level === undefined ? {} : { level: surface.level }),
+        }),
+      ).toBeVisible({ timeout: routeReadyTimeout });
       await expectNoHorizontalPageOverflow(page, surface.screen);
     }
   });
@@ -117,7 +121,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     if (standaloneHref === null) {
       throw new Error("The source inventory did not provide a standalone link.");
     }
-    await expect(page.getByRole("link", { name: "Back to sources by network" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to sending sources" })).toBeVisible();
   });
 
   test("keeps visible keyboard focus through responsive navigation and alert controls", async ({

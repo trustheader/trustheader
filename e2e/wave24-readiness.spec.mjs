@@ -60,7 +60,7 @@ test("an operator sees evidence-derived per-domain readiness with linked blocker
   await expect(summaries.getByRole("heading", { level: 2 })).toHaveCount(assessments.length);
   await expect(
     summaries
-      .locator(".status-pill > span:last-child")
-      .filter({ hasText: /^(Ready|Not ready|Cannot evaluate|Maintain and verify)/u }),
+      .locator("h2 + span")
+      .filter({ hasText: /(Ready|Not ready|Cannot evaluate|Maintain and verify)/u }),
   ).toHaveCount(assessments.length);
 });

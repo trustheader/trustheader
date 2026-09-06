@@ -1169,7 +1169,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     await page.keyboard.press("Enter");
     await expect(targetButton).toHaveAttribute("aria-pressed", "true");
     const selected = screen.getByRole("region", { name: "Selected schedule", exact: true });
-    await expect(selected).toContainText(`Every ${chosen.interval} days at ${chosen.time} UTC`);
+    await expect(selected).toContainText(`every ${chosen.interval} days at ${chosen.time} UTC`);
     const management = selected.getByRole("group", { name: "Schedule management", exact: true });
     await expect(management.getByRole("button", { name: "Pause schedule" })).toBeVisible();
     await expect(management.getByRole("button", { name: "Remove schedule" })).toBeVisible();
@@ -1202,7 +1202,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     await pausedButton.focus();
     await expect(pausedButton).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(selected).toContainText(`Every ${chosen.interval} days at ${chosen.time} UTC`);
+    await expect(selected).toContainText(`every ${chosen.interval} days at ${chosen.time} UTC`);
 
     changed = patchFor(true);
     await screen.getByRole("button", { name: "Resume schedule" }).click();
@@ -1222,11 +1222,15 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
         deleteRequests += 1;
       }
     });
-    page.once("dialog", async (dialog) => {
-      expect(dialog.message()).toContain("Completed download files will no longer be available");
-      await dialog.dismiss();
-    });
+    const removalDialog = screen.getByRole("alertdialog", { name: "Remove scheduled export?" });
     await screen.getByRole("button", { name: "Remove schedule" }).click();
+    await expect(removalDialog).toBeFocused();
+    await expect(removalDialog).toContainText(
+      "Completed download files will no longer be available",
+    );
+    await removalDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(removalDialog).toHaveCount(0);
+    await expect(screen.getByRole("button", { name: "Remove schedule" })).toBeFocused();
     expect(deleteRequests).toBe(0);
     await expect(
       rowFor(`Every ${chosen.interval} days at ${chosen.time} UTC`, "Enabled"),
@@ -1238,8 +1242,8 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
         new URL(response.url()).pathname ===
           `/api/v1/scheduled-exports/${encodeURIComponent(scheduleId)}`,
     );
-    page.once("dialog", (dialog) => dialog.accept());
     await screen.getByRole("button", { name: "Remove schedule" }).click();
+    await removalDialog.getByRole("button", { name: "Remove schedule", exact: true }).click();
     const deletionResponse = await deletion;
     expect(deletionResponse.status()).toBe(200);
     expect((await deletionResponse.json())?.data?.scheduleId).toBe(scheduleId);
@@ -1259,8 +1263,11 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
       });
       await expect(target).toHaveCount(1);
       await target.getByRole("button", { name: "All monitored domains", exact: true }).click();
-      page.once("dialog", (dialog) => dialog.accept());
       await screen.getByRole("button", { name: "Remove schedule" }).click();
+      await screen
+        .getByRole("alertdialog", { name: "Remove scheduled export?" })
+        .getByRole("button", { name: "Remove schedule", exact: true })
+        .click();
       await expect(target).toHaveCount(0);
     }
   }
@@ -1292,12 +1299,14 @@ test("sender inventory is the entry point and classification keeps its consequen
   await expect(page).toHaveURL(/\/sources\/[^/]+$/u);
   const drilldown = page.locator('[data-embedded-source="false"]');
   await expect(drilldown).toBeVisible({ timeout: 30_000 });
+  await drilldown.getByRole("tab", { name: "Operator context", exact: true }).click();
   await expect(
     drilldown.getByRole("heading", { name: "Operator decision", exact: true }),
   ).toBeVisible();
   await expect(
     drilldown.getByRole("heading", { name: "Decision history", exact: true }),
   ).toBeVisible();
+  await drilldown.getByRole("tab", { name: "Authentication", exact: true }).click();
   await expect(
     drilldown.getByRole("heading", { name: "Authentication history", exact: true }),
   ).toBeVisible();

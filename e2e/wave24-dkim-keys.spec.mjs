@@ -40,7 +40,7 @@ test("an operator reaches stored DKIM key history for a monitored domain", async
       screen.getByRole("heading", { name: "No DKIM key observations yet", exact: true }),
     ).toBeVisible();
   } else {
-    const cards = screen.locator(".domain-dkim-key-card");
+    const cards = screen.locator('[data-v2-list-items="dkim-keys"] > [data-v2-list-item]');
     await expect.poll(() => cards.count()).toBe(historyBody.data.keys.length);
     for (const key of historyBody.data.keys) {
       await expect(cards.getByText(key.selector, { exact: true })).toBeVisible();

@@ -43,7 +43,7 @@ test("an operator moves from a compact domain list to separate detail and add vi
   await expect(
     screen.getByRole("heading", { name: "Monitored domains", exact: true, level: 1 }),
   ).toBeVisible({ timeout: 30_000 });
-  await expect(screen.locator("form.domain-add-panel")).toHaveCount(0);
+  await expect(screen.locator('[data-v2-editor="domain-add"]')).toHaveCount(0);
 
   // Population first: without a real row, neither compact health nor row-to-detail navigation has
   // been exercised and the remainder of this workflow would be a vacuous empty-state pass.
@@ -62,7 +62,7 @@ test("an operator moves from a compact domain list to separate detail and add vi
   await domainLink.click();
   await expect(page).toHaveURL(new RegExp(`/domains/${encodeURIComponent(domain)}$`, "u"));
   await expect(screen.locator('[data-v2-list="domains"]')).toHaveCount(0);
-  await expect(screen.locator("form.domain-add-panel")).toHaveCount(0);
+  await expect(screen.locator('[data-v2-editor="domain-add"]')).toHaveCount(0);
 
   const tabs = screen.getByRole("navigation", { name: "Domain sections", exact: true });
   await expect(tabs).toBeVisible({ timeout: 30_000 });
@@ -74,9 +74,9 @@ test("an operator moves from a compact domain list to separate detail and add vi
 
   await page.goto("/domains/new");
   await expect(screen.getByRole("heading", { name: "Add a domain", exact: true })).toBeVisible();
-  await expect(screen.locator("form.domain-add-panel")).toBeVisible();
+  await expect(screen.locator('[data-v2-editor="domain-add"]')).toBeVisible();
   await expect(screen.locator('[data-v2-list="domains"]')).toHaveCount(0);
-  await expect(screen.locator("section.domain-detail-panel")).toHaveCount(0);
+  await expect(screen.locator('[data-v2-detail="domains"]')).toHaveCount(0);
 
   await expect.poll(() => productRequests.length).toBe(3);
   expect(productRequests[0]).toBe("/api/v1/domains");

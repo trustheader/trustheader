@@ -39,7 +39,7 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
 
       <div
         aria-label="Scrollable sending sources"
-        className="w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        className="relative w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
         data-v2-list="sources"
         role="region"
         tabIndex={0}
@@ -311,7 +311,7 @@ function NetworkGroup({ group, busy, selectedSourceIps, onSelectionChange }) {
       </p>
       <div
         aria-label={`Scrollable sources in ${label}`}
-        className="w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        className="relative w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
         role="region"
         tabIndex={0}
       >

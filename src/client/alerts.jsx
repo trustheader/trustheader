@@ -72,6 +72,7 @@ function StatusLabel({ tone = "neutral", children }) {
 function V2Tabs({ label, tabs }) {
   return (
     <TabsList
+      activateOnFocus
       aria-label={label}
       className="h-auto max-w-full flex-wrap justify-start border-b border-border"
       variant="line"
