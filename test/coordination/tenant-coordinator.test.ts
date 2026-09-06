@@ -1,4 +1,9 @@
-import { adminSecretsStore, applyD1Migrations, runInDurableObject } from "cloudflare:test";
+import {
+  adminSecretsStore,
+  applyD1Migrations,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { channelCeilingKey } from "../../src/alerting/channels/channel-ceiling";
@@ -917,51 +922,44 @@ describe("assessment API coordination round trip", () => {
       },
     };
 
-    const post = await handleAppRequest(
-      new Request("https://dashboard.example.invalid/api/v1/assessments", {
-        method: "POST",
-        headers: {
-          "cf-access-jwt-assertion": "verified-by-test-double",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ policyDomain: "example.invalid" }),
-      }),
-      appEnv,
-      { verifyToken },
-    );
-
-    expect(post.status).toBe(202);
-    await expect(post.json()).resolves.toEqual({
-      apiVersion: "v1",
-      status: "ok",
-      data: { policyDomain: "example.invalid", status: "queued" },
-    });
-
-    const stub = namespace.getByName("default");
     const fetchSpy = mockEmptyDnsResponses();
     try {
-      // The 202 returns before the coordinator has necessarily committed the
-      // pending row, so reading it once and skipping the alarm when it is
-      // absent turns that race into an empty list rather than a wait.
-      let queued = false;
-      for (let attempt = 0; attempt < 50 && !queued; attempt += 1) {
-        await runInDurableObject(stub, async (instance, state) => {
-          queued =
-            state.storage.sql
-              .exec<{ count: number }>(
-                `SELECT COUNT(*) AS count FROM pending_subject
-                 WHERE kind = 'assessment'`,
-              )
-              .one().count > 0;
-          if (queued) {
-            await (instance as TenantCoordinator).alarm();
-          }
-        });
-        if (!queued) await scheduler.wait(10);
-      }
-      if (!queued) {
-        throw new Error("The coordinator never queued the assessment subject.");
-      }
+      const post = await handleAppRequest(
+        new Request("https://dashboard.example.invalid/api/v1/assessments", {
+          method: "POST",
+          headers: {
+            "cf-access-jwt-assertion": "verified-by-test-double",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ policyDomain: "example.invalid" }),
+        }),
+        appEnv,
+        { verifyToken },
+      );
+
+      expect(post.status).toBe(202);
+      await expect(post.json()).resolves.toEqual({
+        apiVersion: "v1",
+        status: "ok",
+        data: { policyDomain: "example.invalid", status: "queued" },
+      });
+
+      const stub = namespace.getByName("default");
+      // The due alarm may already have consumed the queue by the time 202 is observed.
+      // Run it first when still scheduled, then observe its durable result in either case.
+      await runDurableObjectAlarm(stub);
+      await vi.waitFor(
+        async () => {
+          const completed = await required(env.DB)
+            .prepare(
+              "SELECT COUNT(*) AS count FROM assessment_run WHERE tenant_id = ? AND domain = ?",
+            )
+            .bind("default", "example.invalid")
+            .first<{ count: number }>();
+          expect(completed?.count).toBe(1);
+        },
+        { timeout: 5_000, interval: 20 },
+      );
     } finally {
       fetchSpy.mockRestore();
     }
