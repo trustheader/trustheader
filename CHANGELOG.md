@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.20.0](https://github.com/m7kni/dmarc-reporties/compare/v0.19.0...v0.20.0) (2026-09-07)
+
+
+### Features
+
+* raise the default inbound daily cardinality cap to 10000 ([1033350](https://github.com/m7kni/dmarc-reporties/commit/1033350d1bfd058ab3a7f52986d2a80dbc3c048f))
+
+
+### Bug Fixes
+
+* bind console typography to the self-hosted variable fonts ([d6e6b28](https://github.com/m7kni/dmarc-reporties/commit/d6e6b283b60a3343d9727153fe6a83f2f7ad100e))
+* **console:** prove core appearances and correct chart treatment ([45acdc5](https://github.com/m7kni/dmarc-reporties/commit/45acdc5ba32b1ac3e981b390479867d427465db5))
+* **inbound:** bound admission and retention with structural diagnostics ([3e37acb](https://github.com/m7kni/dmarc-reporties/commit/3e37acb7f35fdb224132d622b6a3e00c19a16fb4))
+* preserve native control cascade and resolved color scheme ([8b75074](https://github.com/m7kni/dmarc-reporties/commit/8b750749ef3eea9f41b373c19840f7bf88d0650d))
+* select inbound dialect by message shape and migrate Search ([bae63a0](https://github.com/m7kni/dmarc-reporties/commit/bae63a09fdd5f6fa265820efb3cf48478e2d8e3f))
+
+
+### Refactoring
+
+* retire legacy console foundations and finish remaining style consumers ([4555bc6](https://github.com/m7kni/dmarc-reporties/commit/4555bc63242dc3826b820ed5f08ecba55958fd68))
+
+
+### Documentation
+
+* close the apex DMARC task with its read-back evidence ([9ea7380](https://github.com/m7kni/dmarc-reporties/commit/9ea7380d5823ac5a5794ff664d3ce18a3017d29e))
+* close the screen map gap and record wave 45 follow-up decisions ([8ba5c97](https://github.com/m7kni/dmarc-reporties/commit/8ba5c972651e00fe1b72b1e0e01340ec9771bd70))
+* correct the inbound route findings from live two-route traffic ([ae54b3d](https://github.com/m7kni/dmarc-reporties/commit/ae54b3d39cfb15be410ba03e262ef7a9f37e0426))
+* park the CI security sensors and record why they are inapplicable ([6e06c8c](https://github.com/m7kni/dmarc-reporties/commit/6e06c8c010634f77472c4948baa1b2e41cfdc5b6))
+* record the bounded inbound capture evidence gap ([7406dc7](https://github.com/m7kni/dmarc-reporties/commit/7406dc75ef365d6474f1391b4bbfa9982300f0bc))
+* track inbound evidence retention and admission fairness ([e36b9b2](https://github.com/m7kni/dmarc-reporties/commit/e36b9b254d1832b0b05e71e9d715c5e4cce3103f))
+
+
+### Miscellaneous
+
+* **policy:** refresh existing identifier fingerprints after wave 48 ([f310013](https://github.com/m7kni/dmarc-reporties/commit/f310013bb02e29f3d112d19db8835f3ecb502424))
+* **policy:** refresh the identifier baseline after the park ([6841cf2](https://github.com/m7kni/dmarc-reporties/commit/6841cf28a010a6f6d9abf4ddf2b5cc56dac36b22))
+* **policy:** rekey existing console evidence fingerprints ([fae397a](https://github.com/m7kni/dmarc-reporties/commit/fae397af89356b44960d2c57d27757e044e9cf0b))
+* refresh identifier baseline after console retirement ([62d76c3](https://github.com/m7kni/dmarc-reporties/commit/62d76c374941a1a5cb7e718f018d1d3e43092776))
+* refresh identifier baseline after control correction ([b4acd91](https://github.com/m7kni/dmarc-reporties/commit/b4acd91b4681ba27fbc89b217994112504176d41))
+* refresh identifier baseline after the route corrections ([d3a9e82](https://github.com/m7kni/dmarc-reporties/commit/d3a9e82f47595660e10e36f13de48c838eb458ba))
+* refresh identifier baseline after Wave 47 source ([346d1d3](https://github.com/m7kni/dmarc-reporties/commit/346d1d30d2368125a08b611387d64bae564887a4))
+* refresh identifier baseline for capture evidence notes ([9896991](https://github.com/m7kni/dmarc-reporties/commit/98969912d35d12f61d5c34f5ff7b802f74c72834))
+
 ## [0.19.0](https://github.com/m7kni/dmarc-reporties/compare/v0.18.1...v0.19.0) (2026-09-06)
 
 
