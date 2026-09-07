@@ -75,13 +75,15 @@ export async function focusAppearance(locator) {
   });
 }
 
-/** @param {import("@playwright/test").Locator} locator */
-export async function textContrast(locator) {
-  return elementContrast(
-    locator,
-    "h1, h2, p, label, th, td, dt, dd, summary, select, code, span",
-    "color",
-  );
+/**
+ * @param {import("@playwright/test").Locator} locator
+ * @param {string} [selector] Explicit additional text owners for a bounded state control.
+ */
+export async function textContrast(
+  locator,
+  selector = "h1, h2, h3, h4, h5, h6, p, label, th, td, dt, dd, summary, select, code, span, button, input, textarea, small, li",
+) {
+  return elementContrast(locator, selector, "color");
 }
 
 /** @param {import("@playwright/test").Locator} locator */
@@ -171,7 +173,12 @@ async function elementContrast(locator, selector, property) {
         const bounds = node.getBoundingClientRect();
         const paint = globalThis.getComputedStyle(node)[property];
         return (
-          (property === "fill" || node.textContent?.trim()) &&
+          (property === "fill" ||
+            (node instanceof globalThis.HTMLInputElement ||
+            node instanceof globalThis.HTMLTextAreaElement
+              ? node.value
+              : node.textContent
+            )?.trim()) &&
           bounds.width > 0 &&
           bounds.height > 0 &&
           paint !== "none" &&

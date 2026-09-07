@@ -194,7 +194,7 @@ async function assertContrast(locator) {
   const samples = await textContrast(locator);
   expect(samples.length).toBeGreaterThan(0);
   for (const sample of samples)
-    expect(sample.ratio, `${sample.tag} must meet AA.`).toBeGreaterThanOrEqual(4.5);
+    expect(sample.ratio, JSON.stringify(sample)).toBeGreaterThanOrEqual(4.5);
 }
 
 /** @param {import("@playwright/test").Locator} screen @param {string[]} mutations */

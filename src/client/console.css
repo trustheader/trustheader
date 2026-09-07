@@ -317,6 +317,16 @@
   color-scheme: dark;
 }
 
+/* Keep the shared button hover treatment without losing small-text contrast. */
+[data-slot="button"].bg-primary:hover {
+  background-color: color-mix(in oklab, var(--color-bg-accent) 90%, transparent);
+}
+
+/* The destructive tint and focus treatment remain; its dark text needs the readable foreground. */
+:root[data-theme="dark"] [data-slot="button"].text-destructive {
+  color: var(--color-fg-default);
+}
+
 * {
   box-sizing: border-box;
 }

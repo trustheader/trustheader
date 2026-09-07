@@ -19,9 +19,24 @@ test("focus contrast uses the painted surround for an offset outline", async ({ 
   expect(outsidePass.contrast).toBeCloseTo(21);
   expect(outsideFail.contrast).toBeCloseTo(1);
   expect(insetPass.contrast).toBeCloseTo(21);
-  const text = await textContrast(page.locator("body"));
+  const text = await textContrast(page.locator("body"), "p");
   expect(text).toHaveLength(1);
   expect(text[0]?.ratio).toBeCloseTo(21);
+});
+
+test("text selection includes small headings, buttons and populated input values", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <div style="background: black; color: white">
+      <h3>Detail heading</h3>
+      <button style="background: black; color: white">Confirm</button>
+      <input value="Synthetic value" style="background: black; color: white">
+    </div>
+  `);
+  const text = await textContrast(page.locator("body"));
+  expect(text.map((sample) => sample.tag)).toEqual(["H3", "BUTTON", "INPUT"]);
+  for (const sample of text) expect(sample.ratio).toBeCloseTo(21);
 });
 
 test("contrast resolves translucent OKLAB backgrounds and OKLAB foregrounds", async ({ page }) => {

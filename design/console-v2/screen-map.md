@@ -12,6 +12,10 @@ migration: `search.jsx`, which the first pass omitted, and `shell-primitives.jsx
 `chart-palette.js`, which the migration itself introduced. They take existing anatomies and
 dispositions; no archetype was added.
 
+`report-charts.jsx` is the extracted chart consumer within the existing Report Explorer. It
+implements the outcome and source charts already specified in section 8 of the implementation
+specification; it adds no route or archetype.
+
 The seven archetypes:
 
 | Archetype | Drawn in | Anatomy |
@@ -44,14 +48,14 @@ described; it is never a new anatomy.
 | `domain-subdomains.jsx` | `/domains/:domain/subdomains` | Detail tab, List in miniature | Columns keep their labels: Subdomain, Observed through, First observed, Last observed, Policy coverage, Next step. "Next step" is a link, not a button per row. |
 | `domain-reporters.jsx` | `/domains/:domain/reporters` | Detail tab, List in miniature | Same table as the Overview reporter-coverage panel, scoped to one domain. Receipt state is the status word; cadence is mono. |
 | `domain-dependencies.jsx` | `/domains/:domain/dependencies` | Detail tab, Findings | Each discovered dependency is a finding row: what it is, what was observed, what to do. |
-| `domain-lockdown.jsx` | `/domains/:domain/lockdown` | Editor | Generated non-sending posture. The apply action is confirm-destructive: it changes published DNS. Say what is safe. |
+| `domain-lockdown.jsx` | `/domains/:domain/lockdown` | Editor, instructions-only variant | Generated non-sending posture values, consequences and rollback guidance, with a verification action. The shipping page never publishes DNS and has no apply control. |
 | `domain-tls-policy.jsx` | `/domains/:domain/tls-policy` | Explorer | Four failure-category stats, the testing-to-enforce panel as a Findings row, then the served-policies and reported-periods tables. Ambiguous attribution stays ambiguous; never guess a version from timing. |
 | `domain-bimi.jsx` | `/domains/:domain/bimi` | Editor | Drawn in summary on screen 04. Full surface is the Editor with the record diff and the VMC field. |
 | `domain-managed-records.jsx` | `/domains/:domain/managed-records` | Editor | Previous verified against current observed is exactly the diff viewer. Replace the `window.confirm` with the confirm-destructive dialog; restore is a published DNS change. |
 | `domain-hosted-spf.jsx` | `/domains/:domain/hosted-spf` | Editor | Drawn in summary on screen 04. The 10-lookup budget is a meter with warn and fail bands. |
 | `domain-probe.jsx` | `/domains/:domain/probe` | Findings | Probe results are findings. A probe that could not run is `○ SKIPPED`, never a pass. |
 | `delegation-exit.jsx` | `/domains/:domain/exit` | Detail | Exit bundle. Fact strip plus the records table (Purpose, Name, Type, Value) plus the event table (Time, Kind, Action, Summary). Every value copyable. |
-| `report-surface.jsx` + `reports.jsx` | `/reports` | Explorer | Drawn. `reports.jsx` is 58KB and currently holds the browser, import, triage, failure reports, receipt evidence and the authenticity override. Split along the tabs: Ingested reports, Alignment and volume, Needs triage. The three-status-pill row becomes one status word plus a note. Failure-report purge is confirm-destructive with typed confirmation. |
+| `report-surface.jsx` + `reports.jsx` + `report-charts.jsx` | `/reports` | Explorer | Drawn. `reports.jsx` is 58KB and currently holds the browser, import, triage, failure reports, receipt evidence and the authenticity override. Split along the tabs: Ingested reports, Alignment and volume, Needs triage. The chart consumer belongs to Alignment and volume and retains the accessible data tables. The three-status-pill row becomes one status word plus a note. Failure-report purge is confirm-destructive with typed confirmation. |
 | `assessment-surface.jsx` | `/assessments` | Findings | Drawn. The four posture tiles (SPF, DKIM, DMARC, MTA-STS) become the fact strip plus segmented filters, not tiles. `AssessmentRunControls` becomes the top bar's one primary button plus an `aria-live` region, not a panel. Selector health is a Detail tab table. |
 | `sources.jsx` + `source-surface.jsx` | `/sources`, `/sources/:source` | List + Detail | Not drawn. Source inventory is the List (identifier mono, ASN and rDNS inline in faint, volume with a meter, one status word). A single source is the Detail, with the forwarded-mail explanation as a Findings row. |
 | `tls-surface.jsx` | `/tls` | Explorer | Not drawn. Same shape as `domain-tls-policy.jsx` at tenant scope. |
@@ -67,7 +71,7 @@ described; it is never a new anatomy.
 
 | Surface | Route | Archetype | Notes |
 | --- | --- | --- | --- |
-| `rollout.jsx` | `/rollout` | Findings + Editor | Not drawn. The staged plan is Findings rows (current stage, evidence, next action with its record). Applying a stage is the Editor's diff plus confirm-destructive. The `notice` blocks holding record names and values become code blocks. |
+| `rollout.jsx` | `/rollout` | Findings | Not drawn. The staged plan is read-only Findings rows (current stage, evidence, next action with its record). The shipping page has no stage-apply control. Record guidance is displayed as code, not an application action. |
 | `compliance.jsx` | `/compliance` | Explorer | Not drawn. Evidence point picker is the filter row (one labelled datetime input plus one primary action). The control-mapping table is the main table; per-mapping domain findings are Findings rows. "Not assessable" applicability stays literal. Download is one action, not two buttons. |
 | `compliance-trend.jsx` | (panel) | Dashboard panel | Drawn as the Overview trend chart. Keep the daily results table beneath the chart as the accessible equivalent; it is already correct. |
 
@@ -95,7 +99,7 @@ described; it is never a new anatomy.
 | `roles.jsx` | `/roles` | List + Editor | Not drawn. Identity, Role, Updated. The per-row action column goes; role change opens the Editor. |
 | `audit.jsx` | `/audit` | List | Not drawn. Time, Actor, Action, Target, Outcome. Outcome is the status word. Actor and target mono. No selection, no bulk bar: an audit log is read-only. |
 | `usage.jsx` | `/usage` | Dashboard | Not drawn. Store, Count, Bytes, Retained-object trend. The trend column is a sparkline using `--color-chart-2`; bytes right-aligned with `tabular-nums`. |
-| `retention.jsx` | `/retention` | List + Editor | Not drawn. Store, Effective window, Eligible objects, Measured bytes. Window changes are the Editor; shortening a window is confirm-destructive because it makes evidence unrecoverable. |
+| `retention.jsx` | `/retention` | List, read-only policy view | Not drawn. Store, Effective window, Eligible objects, Measured bytes. Displays the effective retention policy and eligibility; there is no window editor or policy-write control. |
 | `pending-changes.jsx` | `/pending-changes` | List + Editor | Not drawn. Each pending record change is a row; approving it opens the diff viewer. |
 
 ## Not a surface
