@@ -245,6 +245,7 @@ function parseTags(value: string): ReadonlyMap<string, string> {
 
 function isTrustedInstanceOne(aar: RawHeader, ams: ArcSignature, seal: ArcSignature): boolean {
   const aarInstance = /^i\s*=\s*1\s*;/iu.test(aar.value);
+  const queryMethods = tagList(ams.tags.get("q"));
   return (
     aarInstance &&
     requiredTag(ams.tags, "i") === "1" &&
@@ -252,6 +253,7 @@ function isTrustedInstanceOne(aar: RawHeader, ams: ArcSignature, seal: ArcSignat
     requiredTag(seal.tags, "cv").toLowerCase() === "none" &&
     requiredTag(ams.tags, "a").toLowerCase() === "rsa-sha256" &&
     requiredTag(seal.tags, "a").toLowerCase() === "rsa-sha256" &&
+    (queryMethods === null || queryMethods.includes("dns/txt")) &&
     normalizeDomain(requiredTag(ams.tags, "d")) === TRUSTED_ARC_DOMAIN &&
     normalizeDomain(requiredTag(seal.tags, "d")) === TRUSTED_ARC_DOMAIN &&
     !seal.tags.has("h") &&
@@ -272,7 +274,9 @@ async function loadArcKey(
   const decoded = decodeTxtPresentation(records[0].data, { allowUnquoted: true });
   if (decoded === null) return null;
   const keyTags = parseTags(decoded);
-  if ((keyTags.get("v") ?? "DKIM1").toUpperCase() !== "DKIM1") return null;
+  const version = keyTags.get("v");
+  if (version !== undefined && (version !== "DKIM1" || keyTags.keys().next().value !== "v"))
+    return null;
   if ((keyTags.get("k") ?? "rsa").toLowerCase() !== "rsa") return null;
   const hashes = tagList(keyTags.get("h"));
   if (hashes !== null && !hashes.includes("sha256")) return null;

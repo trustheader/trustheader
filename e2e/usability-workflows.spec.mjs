@@ -167,7 +167,9 @@ test("a person downloads a bounded export and cannot apply finding filters to re
   const download = page.waitForEvent("download");
   await screen.getByRole("button", { name: "Download export", exact: true }).click();
   expect((await download).suggestedFilename()).toBe("reports.json");
-  await expect(screen.getByRole("status")).toHaveText("reports.json download started.");
+  await expect(page.locator("[data-sonner-toast]").getByRole("status")).toHaveText(
+    "reports.json download started.",
+  );
 });
 
 test("a person reaches the report index, canonical detail and privacy-reduced receipt evidence", async ({

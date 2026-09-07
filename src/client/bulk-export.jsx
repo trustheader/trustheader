@@ -1,6 +1,7 @@
 import { Button } from "@m7kni/ui";
 import { DownloadSimpleIcon } from "@phosphor-icons/react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 
@@ -285,18 +286,20 @@ export function BulkExportForm({
 
 export default function BulkExportPage({ request = defaultFetch, environment = globalThis }) {
   const [draft, setDraft] = useState(initialDraft);
-  const [state, setState] = useState({ busy: false, error: "", notice: "" });
+  const [state, setState] = useState({ busy: false, error: "" });
 
   async function runExport(input) {
-    setState({ busy: true, error: "", notice: "" });
+    setState({ busy: true, error: "" });
     try {
       const filename = await downloadBulkExport(input, request, environment);
-      setState({ busy: false, error: "", notice: `${filename} download started.` });
+      setState({ busy: false, error: "" });
+      toast(<span role="status">{filename} download started.</span>, {
+        id: "bulk-export-download",
+      });
     } catch (error) {
       setState({
         busy: false,
         error: error instanceof Error ? error.message : "The export could not be prepared.",
-        notice: "",
       });
     }
   }
@@ -322,7 +325,6 @@ export default function BulkExportPage({ request = defaultFetch, environment = g
           {state.error}
         </p>
       ) : null}
-      {state.notice ? <p role="status">{state.notice}</p> : null}
 
       <section
         aria-labelledby="bulk-export-form-title"

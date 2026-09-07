@@ -1,6 +1,6 @@
 import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { inboundAdmissionCorrespondentKey } from "../../src/ingest/inbound/admission";
 import { createD1InboundCaptureStore } from "../../src/ingest/inbound/capture";
@@ -14,6 +14,8 @@ const reportingDomain = "reports.invalid";
 const admissionKeyPrefix = inboundAdmissionCorrespondentKey("a".repeat(64)).split(
   "a".repeat(64),
 )[0];
+
+afterEach(() => vi.restoreAllMocks());
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
@@ -49,6 +51,7 @@ beforeAll(async () => {
 
 describe("wave 48 inbound capture D1 control", () => {
   it("distinguishes persisted route captures from the structural guard before capture persistence", async () => {
+    const logs = vi.spyOn(console, "log");
     const database = required(env.DB);
     const receivedAt = new Date().toISOString();
     const captureMode = activeCaptureMode(receivedAt);
@@ -106,6 +109,24 @@ describe("wave 48 inbound capture D1 control", () => {
         .bind(tenantId)
         .first<{ count: number }>(),
     ).resolves.toEqual({ count: 2 });
+    const events = logs.mock.calls.flatMap(([line]) => {
+      if (typeof line !== "string") return [];
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+    expect(events.filter((event) => event.event === "inbound-capture-queue-observation")).toEqual([
+      { event: "inbound-capture-queue-observation", capturePresent: true },
+      { event: "inbound-capture-queue-observation", capturePresent: true },
+      { event: "inbound-capture-queue-observation", capturePresent: false },
+    ]);
+    expect(events.filter((event) => event.event === "inbound-capture-storage-outcome")).toEqual([
+      { event: "inbound-capture-storage-outcome", outcome: "insert-completed" },
+      { event: "inbound-capture-storage-outcome", outcome: "insert-completed" },
+    ]);
+    logs.mockRestore();
   });
 });
 

@@ -1,3 +1,4 @@
+import { Toaster } from "@m7kni/ui";
 import {
   ArrowsLeftRightIcon,
   BellIcon,
@@ -267,6 +268,18 @@ export default function AppShell({
 
   return (
     <div className="app" data-theme={resolvedTheme}>
+      <Toaster
+        closeButton
+        duration={4000}
+        visibleToasts={2}
+        toastOptions={{
+          classNames: {
+            toast: "cn-toast font-sans",
+            closeButton: "focus-visible:outline-3 focus-visible:outline-ring",
+          },
+          closeButtonAriaLabel: "Dismiss notification",
+        }}
+      />
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>

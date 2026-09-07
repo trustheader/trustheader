@@ -78,14 +78,39 @@ export async function persistInboundCopyMessage(
   receiptObserver?: InboundReceiptObserver,
   captureStore?: InboundCaptureStore,
 ): Promise<void> {
+  // Fixed booleans/stages only: never log the hostile queue payload or identities.
+  console.log(
+    JSON.stringify({
+      event: "inbound-capture-queue-observation",
+      capturePresent: message.capture !== undefined,
+    }),
+  );
   await writeInboundEvidence(database, message, extractVerdicts(message));
+  if (message.capture !== undefined) capturePersistenceStage("evidence-persisted");
   // Receipt verification means that a qualifying copy made it through the
   // durable evidence write. Admission alone would also count rejected,
   // ordinary-mail, or outbound-copy traffic as a configured route.
   await receiptObserver?.markReceiptObserved(message.tenantId, message.receivedAt);
   if (message.capture !== undefined) {
+    capturePersistenceStage(
+      receiptObserver === undefined ? "receipt-observer-absent" : "receipt-observed",
+    );
+    capturePersistenceStage(
+      captureStore === undefined ? "capture-store-absent" : "capture-save-started",
+    );
     await captureStore?.save(message.tenantId, message.receivedAt, message.capture);
   }
+}
+
+function capturePersistenceStage(
+  stage:
+    | "evidence-persisted"
+    | "receipt-observer-absent"
+    | "receipt-observed"
+    | "capture-store-absent"
+    | "capture-save-started",
+): void {
+  console.log(JSON.stringify({ event: "inbound-capture-persistence-stage", stage }));
 }
 
 /**

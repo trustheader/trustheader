@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { focusAppearance, textContrast } from "./visual-measurements.mjs";
+import { focusAppearance, graphicalContrast, textContrast } from "./visual-measurements.mjs";
 
 test("focus contrast uses the painted surround for an offset outline", async ({ page }) => {
   await page.setContent(`
@@ -41,4 +41,22 @@ test("contrast resolves translucent OKLAB backgrounds and OKLAB foregrounds", as
   expect(text[0]?.ratio).toBeGreaterThan(3.9);
   expect(text[0]?.ratio).toBeLessThan(4.1);
   expect(text[1]?.ratio).toBeCloseTo(21);
+});
+
+test("graphical fills reuse the corrected composited-background instrument", async ({ page }) => {
+  await page.setContent(`
+    <div style="background: white">
+      <div style="background: oklab(0 0 0 / 0.5)">
+        <svg width="80" height="20"><rect width="20" height="20" fill="white" /></svg>
+      </div>
+    </div>
+    <div style="background: black">
+      <svg width="80" height="20"><rect width="20" height="20" fill="oklab(1 0 0)" /></svg>
+    </div>
+  `);
+  const fills = await graphicalContrast(page.locator("body"));
+  expect(fills).toHaveLength(2);
+  expect(fills[0]?.ratio).toBeGreaterThan(3.9);
+  expect(fills[0]?.ratio).toBeLessThan(4.1);
+  expect(fills[1]?.ratio).toBeCloseTo(21);
 });

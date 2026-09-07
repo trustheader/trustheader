@@ -17,6 +17,7 @@ import {
 } from "../features/reports/views.js";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
+import ReportCharts from "./report-charts.jsx";
 
 const reportTabs = [
   { id: "reports", label: "Ingested reports" },
@@ -380,6 +381,7 @@ export default function ReportsPage({
               </EmptyState>
             ) : (
               <>
+                <ReportCharts alignment={alignment} sourceVolume={sourceVolume} />
                 <Panel className={reportViewRegionClass} data-panel="alignment-breakdown">
                   <AlignmentBreakdownView projection={alignment} />
                 </Panel>

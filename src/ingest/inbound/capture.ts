@@ -122,7 +122,15 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
       await deleteExpired(database, now);
       // A delayed at-least-once queue delivery must not extend the operator's
       // capture window. Its normal evidence write has already succeeded.
-      if (Date.parse(expires) <= now.getTime()) return;
+      if (Date.parse(expires) <= now.getTime()) {
+        console.log(
+          JSON.stringify({
+            event: "inbound-capture-storage-outcome",
+            outcome: "expired-before-insert",
+          }),
+        );
+        return;
+      }
       const structureJson = JSON.stringify(capture.structure);
       await database
         .prepare(`INSERT INTO inbound_capture (
@@ -131,6 +139,10 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
         ON CONFLICT (tenant_id, captured_at, structure_json) DO NOTHING`)
         .bind(tenantId, captured, expires, structureJson)
         .run();
+      // Completion includes idempotent conflicts; the D1 census proves row creation.
+      console.log(
+        JSON.stringify({ event: "inbound-capture-storage-outcome", outcome: "insert-completed" }),
+      );
     },
     async deleteForTeardown(tenantId: string, limit = MAX_CAPTURE_CLEANUP_BATCH): Promise<number> {
       assertCleanupLimit(limit);

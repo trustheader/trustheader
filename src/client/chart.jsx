@@ -1,8 +1,9 @@
-import { LineChart } from "echarts/charts";
+import { BarChart, LineChart } from "echarts/charts";
 import {
   AriaComponent,
   DatasetComponent,
   GridComponent,
+  LegendComponent,
   TooltipComponent,
 } from "echarts/components";
 import * as echarts from "echarts/core";
@@ -12,10 +13,12 @@ import { useEffect, useRef } from "react";
 import { chartPaletteForTheme } from "./chart-palette.js";
 
 echarts.use([
+  BarChart,
   LineChart,
   AriaComponent,
   DatasetComponent,
   GridComponent,
+  LegendComponent,
   TooltipComponent,
   LabelLayout,
   SVGRenderer,
@@ -28,11 +31,30 @@ export function echartsTheme(element, palette = "identity") {
     color:
       palette === "accent"
         ? [styles.getPropertyValue("--color-bg-accent").trim()]
-        : Object.values(chartPaletteForTheme(theme)),
+        : palette === "outcome"
+          ? [
+              "--color-status-ok",
+              "--color-status-warn",
+              "--color-bg-accent",
+              "--color-status-fail",
+              "--color-fg-muted",
+            ].map((token) => styles.getPropertyValue(token).trim())
+          : Object.values(chartPaletteForTheme(theme)),
     backgroundColor: "transparent",
     textStyle: {
       color: styles.getPropertyValue("--color-fg-default").trim(),
       fontFamily: styles.getPropertyValue("--font-family-sans").trim(),
+    },
+    legend: {
+      textStyle: { color: styles.getPropertyValue("--color-fg-default").trim() },
+    },
+    tooltip: {
+      backgroundColor: styles.getPropertyValue("--color-bg-surface").trim(),
+      borderColor: styles.getPropertyValue("--color-border-default").trim(),
+      textStyle: { color: styles.getPropertyValue("--color-fg-default").trim() },
+    },
+    bar: {
+      label: { color: styles.getPropertyValue("--color-fg-default").trim() },
     },
     line: {
       itemStyle: { borderWidth: 2 },
@@ -62,7 +84,7 @@ export function Chart({ option, label, className = "", palette = "identity" }) {
     const chart = echarts.init(container.current, echartsTheme(container.current, palette), {
       renderer: "svg",
     });
-    chart.setOption({ aria: { enabled: true, description: label }, ...option });
+    chart.setOption({ ...option, aria: { ...option.aria, enabled: true, description: label } });
     const observer = new globalThis.ResizeObserver(() => chart.resize());
     observer.observe(container.current);
     return () => {

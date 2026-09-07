@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertInboundCaptureRequest,
@@ -11,6 +11,8 @@ import {
 } from "../../../src/ingest/inbound/capture";
 
 const now = new Date("2026-08-24T12:00:00.000Z");
+
+afterEach(() => vi.restoreAllMocks());
 
 const structure = {
   outerHeaderNames: ["other-header", "authentication-results", "arc-seal"],
@@ -170,6 +172,7 @@ describe("inbound structure capture", () => {
   });
 
   it("lazily removes expired rows and skips delayed expired writes", async () => {
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const rows = [
       { expiresAt: "2026-08-24T12:30:00.000Z", structureJson: "expired" },
       { expiresAt: "2026-08-24T13:30:00.000Z", structureJson: "live" },
@@ -238,6 +241,15 @@ describe("inbound structure capture", () => {
     );
     expect(bindings[0]).toEqual(["2026-08-24T12:31:00.000Z", MAX_CAPTURE_CLEANUP_BATCH]);
     expect(prepare).toHaveBeenCalledTimes(3);
+    expect(logs.mock.calls).toEqual([
+      [JSON.stringify({ event: "inbound-capture-storage-outcome", outcome: "insert-completed" })],
+      [
+        JSON.stringify({
+          event: "inbound-capture-storage-outcome",
+          outcome: "expired-before-insert",
+        }),
+      ],
+    ]);
   });
 
   it("rejects a future capture timestamp before persistence", async () => {
