@@ -96,7 +96,7 @@ describe("edge admission", () => {
     expect(INBOUND_COPY_ADMISSION_DEFAULTS).toEqual({
       tenantQuotaBytesPerDay: 256 * 1024 * 1024,
       tenantRateMessagesPerMinute: 60,
-      tenantCardinalityMessagesPerDay: 1_000,
+      tenantCardinalityMessagesPerDay: 10_000,
     });
     expect(INBOUND_COPY_ADMISSION_WINDOWS_SECONDS).toEqual({
       quota: 86_400,

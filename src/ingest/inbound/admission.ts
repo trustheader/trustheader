@@ -10,7 +10,7 @@ export const INBOUND_MESSAGE_MAX_BYTES = 25 * 1024 * 1024;
 export const INBOUND_COPY_ADMISSION_DEFAULTS = Object.freeze({
   tenantQuotaBytesPerDay: 256 * 1024 * 1024,
   tenantRateMessagesPerMinute: 60,
-  tenantCardinalityMessagesPerDay: 1_000,
+  tenantCardinalityMessagesPerDay: 10_000,
 });
 
 export const INBOUND_COPY_ADMISSION_CONFIG_KEYS = Object.freeze({
