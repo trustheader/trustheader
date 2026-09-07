@@ -202,7 +202,7 @@ async function editorlessPause(screen, mutations) {
   const editor = screen.locator('[data-v2-editor="scheduled-export"]');
   await editor.getByRole("button", { name: "Pause schedule" }).click();
   await expect.poll(() => mutations.filter((item) => item.startsWith("PATCH ")).length).toBe(1);
-  await expect(screen.getByRole("status")).toContainText("Schedule paused.");
+  await expect(screen.getByRole("status").filter({ hasText: "Schedule paused." })).toBeVisible();
   await expect(editor.getByRole("button", { name: "Resume schedule" })).toBeVisible();
 }
 

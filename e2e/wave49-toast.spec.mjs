@@ -48,6 +48,13 @@ for (const theme of ["light", "dark"]) {
     await expect(toast).toHaveCount(1);
     await page.mouse.move(0, 0);
     await expect(toast).toHaveCount(0, { timeout: 6000 });
+    // Automatic expiry releases the identity too, even during the exit animation.
+    const restarted = page.waitForEvent("download");
+    await button.click();
+    await restarted;
+    await expect(toast).toHaveCount(1);
+    await toast.getByRole("button", { name: "Dismiss notification" }).click();
+    await expect(toast).toHaveCount(0);
     expect(mutations).toEqual([]);
     test.info().annotations.push({
       type: "renderer-only",

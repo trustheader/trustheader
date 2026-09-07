@@ -1,6 +1,6 @@
 import { Button } from "@m7kni/ui";
 import { DownloadSimpleIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -287,14 +287,22 @@ export function BulkExportForm({
 export default function BulkExportPage({ request = defaultFetch, environment = globalThis }) {
   const [draft, setDraft] = useState(initialDraft);
   const [state, setState] = useState({ busy: false, error: "" });
+  const downloadToastId = useRef(undefined);
+
+  function releaseDownloadToast({ id }) {
+    // An exiting toast keeps its mounted component briefly; do not revive that ID.
+    if (downloadToastId.current === id) downloadToastId.current = undefined;
+  }
 
   async function runExport(input) {
     setState({ busy: true, error: "" });
     try {
       const filename = await downloadBulkExport(input, request, environment);
       setState({ busy: false, error: "" });
-      toast(<span role="status">{filename} download started.</span>, {
-        id: "bulk-export-download",
+      downloadToastId.current = toast(<span role="status">{filename} download started.</span>, {
+        id: downloadToastId.current,
+        onDismiss: releaseDownloadToast,
+        onAutoClose: releaseDownloadToast,
       });
     } catch (error) {
       setState({

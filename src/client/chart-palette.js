@@ -17,6 +17,7 @@ const CHART_PALETTE = Object.freeze({
   }),
 });
 
+/** @param {string | null | undefined} theme */
 export function chartPaletteForTheme(theme) {
   return theme === "dark" ? CHART_PALETTE.dark : CHART_PALETTE.light;
 }

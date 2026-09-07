@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { chartPaletteForTheme } from "../src/client/chart-palette.js";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
 import { graphicalContrast, svgTextContrast, textContrast } from "./visual-measurements.mjs";
 
@@ -39,17 +40,10 @@ for (const theme of themes) {
     await expect(outcomeChart.locator("svg")).toBeVisible();
     await expect(sourceChart.locator("svg")).toBeVisible();
 
-    const paint = await chartPaints(outcomeChart, sourceChart);
+    const paint = await chartPaints(outcomeChart, sourceChart, theme);
     expect(paint.outcomeFills).toEqual(expect.arrayContaining(paint.outcomePalette));
-    expect(new Set(paint.sourceFills).size).toBeGreaterThanOrEqual(2);
-    expect(
-      paint.sourceFills.some((color) => !paint.outcomePalette.includes(color)),
-      "Source identities must render with the categorical palette, not the outcome ramp.",
-    ).toBe(true);
-    const seriesPaint = [
-      ...paint.outcomePalette,
-      ...paint.sourceFills.filter((color) => !paint.outcomePalette.includes(color)),
-    ];
+    expect(paint.sourceFills).toEqual(expect.arrayContaining(paint.sourcePalette.slice(0, 2)));
+    const seriesPaint = [...paint.outcomePalette, ...paint.sourcePalette];
     const graphical = (await graphicalContrast(charts)).filter((sample) =>
       seriesPaint.includes(sample.foreground),
     );
@@ -60,7 +54,7 @@ for (const theme of themes) {
     for (const sample of graphical) {
       expect(
         sample.ratio,
-        "Chart graphical paint must meet the 3:1 threshold.",
+        `Chart graphical paint must meet the 3:1 threshold: ${JSON.stringify(sample)}`,
       ).toBeGreaterThanOrEqual(3);
     }
 
@@ -289,8 +283,9 @@ function reportSurfaceFixture() {
 /**
  * @param {import("@playwright/test").Locator} outcomeChart
  * @param {import("@playwright/test").Locator} sourceChart
+ * @param {"light" | "dark"} theme
  */
-async function chartPaints(outcomeChart, sourceChart) {
+async function chartPaints(outcomeChart, sourceChart, theme) {
   const outcome = await outcomeChart.evaluate((root) => {
     /** @param {string} value */
     const normalize = (value) => {
@@ -322,23 +317,27 @@ async function chartPaints(outcomeChart, sourceChart) {
       outcomeFills: fills(root),
     };
   });
-  const sourceFills = await sourceChart.evaluate((root) => {
-    /** @param {string} value */
-    const normalize = (value) => {
-      const probe = document.createElement("span");
-      probe.style.color = value;
-      document.body.append(probe);
-      const color = getComputedStyle(probe).color;
-      probe.remove();
-      return color;
-    };
-    return [...root.querySelectorAll("svg rect, svg path")]
-      .map((node) => node.getAttribute("fill"))
-      .filter(
-        /** @param {string | null} value @returns {value is string} */
-        (value) => value !== null && value !== "none" && value !== "transparent",
-      )
-      .map(normalize);
-  });
-  return { ...outcome, sourceFills };
+  const source = await sourceChart.evaluate(
+    (root, palette) => {
+      /** @param {string} value */
+      const normalize = (value) => {
+        const probe = document.createElement("span");
+        probe.style.color = value;
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      const sourceFills = [...root.querySelectorAll("svg rect, svg path")]
+        .map((node) => node.getAttribute("fill"))
+        .filter(
+          /** @param {string | null} value @returns {value is string} */
+          (value) => value !== null && value !== "none" && value !== "transparent",
+        )
+        .map(normalize);
+      return { sourceFills, sourcePalette: palette.map(normalize) };
+    },
+    Object.values(chartPaletteForTheme(theme)),
+  );
+  return { ...outcome, ...source };
 }
