@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.21.0](https://github.com/m7kni/dmarc-reporties/compare/v0.20.1...v0.21.0) (2026-09-07)
+
+
+### Features
+
+* complete capture-stage telemetry and verified ARC runtime controls ([c2d38cf](https://github.com/m7kni/dmarc-reporties/commit/c2d38cfe501b47341b3742f63b544c2fff17638f))
+
+
+### Bug Fixes
+
+* **console:** retain contrast across action states ([77a1f6c](https://github.com/m7kni/dmarc-reporties/commit/77a1f6cdefda278764cd533ca88a597e521422ea))
+* preserve export notifications across dismissal transitions ([6d8c6de](https://github.com/m7kni/dmarc-reporties/commit/6d8c6dedc59c914bf2874e88c411e74ac260668b))
+
+
+### Documentation
+
+* **tracker:** close console matrix and retain live boundaries ([436512b](https://github.com/m7kni/dmarc-reporties/commit/436512b3ebdc1ec43674fddc0c997ad96122ab65))
+
+
+### Miscellaneous
+
+* **policy:** record existing screen map fingerprint ([22bfd58](https://github.com/m7kni/dmarc-reporties/commit/22bfd58c0ea447db7d4c137b63aef4e3b6164607))
+* refresh known identifier fingerprints after toast fix ([db237a7](https://github.com/m7kni/dmarc-reporties/commit/db237a7cf57d8d7ff6f2b5ce3a61cf0fe52a82a8))
+* refresh reviewed identifier fingerprints after wave49 source ([3d7ac79](https://github.com/m7kni/dmarc-reporties/commit/3d7ac797a2ea0bbd79688d3fd748e31962e2b9f3))
+
 ## [0.20.1](https://github.com/m7kni/dmarc-reporties/compare/v0.20.0...v0.20.1) (2026-09-07)
 
 
