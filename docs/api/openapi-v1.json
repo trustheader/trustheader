@@ -60,7 +60,7 @@
     "/api/v1/inbound/correspondents": {
       "get": {
         "operationId": "listInboundCorrespondents",
-        "description": "Returns observed inbound correspondents only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
+        "description": "Returns observed inbound correspondents only. The response data.coverage disclosure states that the population is incomplete and chain-survival-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
         "responses": {
           "200": { "$ref": "#/components/responses/InboundCorrespondentsSuccess" },
           "default": { "$ref": "#/components/responses/ApiError" }
@@ -70,7 +70,7 @@
     "/api/v1/inbound/correspondents/{domain}": {
       "get": {
         "operationId": "getInboundCorrespondent",
-        "description": "Returns observed inbound evidence for one correspondent only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
+        "description": "Returns observed inbound evidence for one correspondent only. The response data.coverage disclosure states that the population is incomplete and chain-survival-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
         "parameters": [
           {
             "name": "domain",
@@ -88,7 +88,7 @@
     "/api/v1/inbound/signals": {
       "get": {
         "operationId": "listInboundSignals",
-        "description": "Returns observed inbound signals only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
+        "description": "Returns observed inbound signals only. The response data.coverage disclosure states that the population is incomplete and chain-survival-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
         "responses": {
           "200": { "$ref": "#/components/responses/InboundSignalsSuccess" },
           "default": { "$ref": "#/components/responses/ApiError" }
@@ -98,7 +98,7 @@
     "/api/v1/inbound/posture": {
       "get": {
         "operationId": "listInboundPosture",
-        "description": "Returns posture derived from observed inbound copies only. The response data.coverage disclosure states that the population is incomplete and policy-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
+        "description": "Returns posture derived from observed inbound copies only. The response data.coverage disclosure states that the population is incomplete and chain-survival-biased because copies rejected before the Worker have no stored row, full-flow denominator, or loss rate.",
         "responses": {
           "200": { "$ref": "#/components/responses/InboundPostureSuccess" },
           "default": { "$ref": "#/components/responses/ApiError" }
@@ -3569,7 +3569,7 @@
         "properties": {
           "scope": { "const": "observed-copies-only" },
           "completeness": { "const": "incomplete" },
-          "bias": { "const": "policy-and-authentication-survival" },
+          "bias": { "const": "carried-sealed-chain-survival" },
           "rejectionBoundary": { "const": "before-worker" },
           "fullFlowDenominator": { "const": "unavailable" },
           "lossRate": { "const": "unavailable" }

@@ -1,12 +1,22 @@
-import { type InboundRecipientIdentity, parseInboundRecipient } from "./addressing";
+import {
+  type InboundRecipientIdentity,
+  isInboundCorrespondentDomain,
+  parseInboundRecipient,
+} from "./addressing";
 import {
   admitInboundCopy,
+  INBOUND_MESSAGE_MAX_BYTES,
   type InboundAdmissionConfigEnvironment,
   type InboundAdmissionPolicy,
+  inboundAdmissionCorrespondentKey,
 } from "./admission";
 import { buildInboundCaptureRequest, readInboundCaptureMode } from "./capture";
 import { classifyInboundCopy } from "./classify";
-import { extractInboundHeaders, takeExtractedInboundSender } from "./headers";
+import {
+  extractInboundHeaders,
+  takeExtractedInboundSender,
+  takeInboundCaptureStructureOutcome,
+} from "./headers";
 import { classifyDisplayNameMismatch, inboundSenderHmac } from "./sender-evidence";
 import {
   INBOUND_COPY_KIND,
@@ -65,18 +75,12 @@ export async function handleInboundCopyAtEdge(input: {
     return true;
   }
 
-  const admission = await admitInboundCopy({
-    enabled: true,
-    tenantId: resolution.tenantId,
-    rawSize: input.message.rawSize,
-    receivedAt: input.receivedAt,
-    config: input.env,
-    ...(input.env.INBOUND_ADMISSION_POLICY === undefined
-      ? {}
-      : { policy: input.env.INBOUND_ADMISSION_POLICY }),
-  });
-  if (!admission.admitted) {
-    await rejectAndDiscard(input.message, `inbound admission rejected: ${admission.reason}`);
+  if (
+    !Number.isSafeInteger(input.message.rawSize) ||
+    input.message.rawSize < 0 ||
+    input.message.rawSize > INBOUND_MESSAGE_MAX_BYTES
+  ) {
+    await rejectAndDiscard(input.message, "inbound admission rejected: invalid-size");
     return true;
   }
 
@@ -96,6 +100,45 @@ export async function handleInboundCopyAtEdge(input: {
     tenantDomains,
     new Set([identity.reportingDomain]),
   );
+  const captureOutcome = takeInboundCaptureStructureOutcome(extracted);
+  const correspondentKey =
+    classified.evidence.senderDomain === null ||
+    !isInboundCorrespondentDomain(classified.evidence.senderDomain.toLowerCase())
+      ? undefined
+      : await admissionDomainKey(resolution.tenantId, classified.evidence.senderDomain, input.env);
+  const admission = await admitInboundCopy({
+    enabled: true,
+    tenantId: resolution.tenantId,
+    ...(correspondentKey === undefined ? {} : { correspondentKey }),
+    rawSize: input.message.rawSize,
+    receivedAt: input.receivedAt,
+    config: input.env,
+    ...(input.env.INBOUND_ADMISSION_POLICY === undefined
+      ? {}
+      : { policy: input.env.INBOUND_ADMISSION_POLICY }),
+  });
+  console.log(
+    JSON.stringify({
+      event: "inbound-admission-outcome",
+      admitted: admission.admitted,
+      dailyBudget: admission.dailyBudget,
+      ...(admission.admitted
+        ? {}
+        : {
+            reason: admission.reason,
+            bound: admission.bound,
+            consumingCorrespondentKey: admission.consumingCorrespondentKey,
+          }),
+    }),
+  );
+  if (!admission.admitted) {
+    // The stream has already been consumed by the bounded extractor. Deliberate
+    // SMTP back-pressure must not leak the pseudonymous consuming identity.
+    if (input.message.setReject === undefined)
+      throw new Error("Email runtime did not provide setReject()");
+    input.message.setReject("inbound analysis capacity unavailable");
+    return true;
+  }
   if (classified.classification === "outbound-copy") {
     return true;
   }
@@ -115,6 +158,20 @@ export async function handleInboundCopyAtEdge(input: {
     extracted.structure,
     classified.classification,
   );
+  if (captureMode !== null) {
+    console.log(
+      JSON.stringify({
+        event: "inbound-capture-edge-outcome",
+        outcome:
+          capture === undefined
+            ? captureOutcome === "header-name-cardinality-exceeded"
+              ? captureOutcome
+              : "capture-request-rejected"
+            : "capture-present",
+        classification: classified.classification,
+      }),
+    );
+  }
   const envelopeSender = input.message.from?.trim();
   const senderHmacs =
     headerSender === null || envelopeSender === undefined || envelopeSender === ""
@@ -138,6 +195,29 @@ export async function handleInboundCopyAtEdge(input: {
     verdictProvenance: classified.verdictProvenance,
   });
   return true;
+}
+
+async function admissionDomainKey(
+  tenantId: string,
+  domain: string,
+  env: InboundEdgeEnvironment,
+): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(await inboundSenderHmacSecret(env)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const digest = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode(JSON.stringify(["inbound-admission-v1", tenantId, domain.toLowerCase()])),
+  );
+  return inboundAdmissionCorrespondentKey(
+    [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+  );
 }
 
 async function pairedSenderHmacs(

@@ -13,9 +13,6 @@ const token = "a".repeat(48);
 const receivedAt = "2026-08-24T12:00:00.000Z";
 const admissionConfig = {
   TELEMETRY_SUBJECT_KEY_SECRET: "fictional-inbound-sender-evidence-key",
-  INBOUND_COPY_TENANT_QUOTA_BYTES_PER_DAY: String(
-    INBOUND_COPY_ADMISSION_DEFAULTS.tenantQuotaBytesPerDay,
-  ),
   INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE: String(
     INBOUND_COPY_ADMISSION_DEFAULTS.tenantRateMessagesPerMinute,
   ),
@@ -23,8 +20,37 @@ const admissionConfig = {
     INBOUND_COPY_ADMISSION_DEFAULTS.tenantCardinalityMessagesPerDay,
   ),
 };
+const fakeDailyBudget = {
+  messages: { used: 0, limit: 10_000, remaining: 10_000 },
+  bytes: { used: 0, limit: 10_000 * 256 * 1024, remaining: 10_000 * 256 * 1024 },
+};
 
 describe("inbound edge integration", () => {
+  it("rejects malformed correspondent domains before consuming keyed admission state", async () => {
+    const reserve = vi.fn();
+    const send = vi.fn();
+    const reject = vi.fn();
+    await handleInboundCopyAtEdge({
+      message: {
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream("From: sender@bad..invalid\r\nTo: user@tenant.invalid\r\n\r\n").raw,
+        rawSize: 80,
+        setReject: reject,
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: { reserve },
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+    });
+    expect(reserve).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(reject).toHaveBeenCalledWith("inbound analysis capacity unavailable");
+  });
   it("redacts address local parts from authentication headers before queueing", async () => {
     const queued: unknown[] = [];
     await handleInboundCopyAtEdge({
@@ -218,7 +244,7 @@ describe("inbound edge integration", () => {
     expect(rejected).toHaveLength(1);
   });
 
-  it("discards a throttled copy before reading headers or queueing", async () => {
+  it("rejects a throttled copy after bounded header classification and before queueing", async () => {
     const input = stream("From: sender@source.invalid\r\n\r\nSECRET");
     const send = vi.fn();
     await handleInboundCopyAtEdge({
@@ -238,8 +264,7 @@ describe("inbound edge integration", () => {
       },
       receivedAt,
     });
-    expect(input.cancel).toHaveBeenCalledOnce();
-    expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(input.pulls).toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -269,14 +294,18 @@ describe("inbound edge integration", () => {
       receivedAt,
     });
 
-    expect(input.cancel).toHaveBeenCalledOnce();
-    expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(1);
-    expect(rejected).toEqual(["inbound admission rejected: policy-unavailable"]);
+    expect(input.pulls).toHaveBeenCalled();
+    expect(rejected).toEqual(["inbound analysis capacity unavailable"]);
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each(["quota-exhausted", "rate-limited", "cardinality-exhausted"] as const)(
-    "discards a policy-rejected %s copy before reading headers or queueing",
+  it.each([
+    "quota-exhausted",
+    "rate-limited",
+    "cardinality-exhausted",
+    "fairness-reserved",
+  ] as const)(
+    "rejects a policy-rejected %s copy after bounded classification and before queueing",
     async (decision) => {
       const input = stream("From: sender@source.invalid\r\n\r\nSECRET");
       const send = vi.fn();
@@ -298,9 +327,8 @@ describe("inbound edge integration", () => {
         },
         receivedAt,
       });
-      expect(input.cancel).toHaveBeenCalledOnce();
-      expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(1);
-      expect(rejected).toEqual([`inbound admission rejected: ${decision}`]);
+      expect(input.pulls).toHaveBeenCalled();
+      expect(rejected).toEqual(["inbound analysis capacity unavailable"]);
       expect(send).not.toHaveBeenCalled();
     },
   );
@@ -511,36 +539,43 @@ describe("inbound edge integration", () => {
   it.each([
     ["ordinary-mail", "From: sender@source.invalid\r\nTo: service@reports.invalid\r\n\r\n"],
     ["missing-sender", "To: user@tenant.invalid\r\n\r\n"],
-  ])("queues only fixed non-assessable metadata for %s", async (_case, raw) => {
-    const send = vi.fn();
-    await handleInboundCopyAtEdge({
-      message: {
-        to: `inbound-${token}@reports.invalid`,
-        raw: stream(raw).raw,
-        rawSize: 96,
-        setReject: vi.fn(),
-      },
-      env: {
-        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
-        INGEST_QUEUE: { send },
-        ...admissionConfig,
-        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
-        INBOUND_ANALYSIS_ENABLED: "true",
-        INBOUND_CAPTURE_MODE:
-          "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
-        REPORTING_DOMAIN: "reports.invalid",
-      },
-      receivedAt,
-      receiptId: () => "receipt-unassessable",
-    });
-    expect(send).toHaveBeenCalledExactlyOnceWith({
-      kind: "inbound-not-assessable",
-      tenantId: "tenant-a",
-      receiptId: "receipt-unassessable",
-      receivedAt,
-      reason: "no-evaluable-evidence",
-    });
-  });
+  ])(
+    "queues fixed non-assessable metadata only when a correspondent identity exists for %s",
+    async (_case, raw) => {
+      const send = vi.fn();
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(raw).raw,
+          rawSize: 96,
+          setReject: vi.fn(),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+          INGEST_QUEUE: { send },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          INBOUND_CAPTURE_MODE:
+            "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+        receiptId: () => "receipt-unassessable",
+      });
+      if (_case === "missing-sender") {
+        expect(send).not.toHaveBeenCalled();
+        return;
+      }
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        kind: "inbound-not-assessable",
+        tenantId: "tenant-a",
+        receiptId: "receipt-unassessable",
+        receivedAt,
+        reason: "no-evaluable-evidence",
+      });
+    },
+  );
 
   it("does not queue an outbound copy or capture", async () => {
     const send = vi.fn();
@@ -568,9 +603,30 @@ describe("inbound edge integration", () => {
 });
 
 function decisionPolicy(
-  decision: "admit" | "quota-exhausted" | "rate-limited" | "cardinality-exhausted",
+  decision:
+    | "admit"
+    | "quota-exhausted"
+    | "rate-limited"
+    | "cardinality-exhausted"
+    | "fairness-reserved",
 ): InboundAdmissionPolicy {
-  return { reserve: async () => decision };
+  if (decision === "admit") {
+    return { reserve: async () => ({ decision: "admit", dailyBudget: fakeDailyBudget }) };
+  }
+  return {
+    reserve: async () => ({
+      decision: "reject",
+      reason: decision,
+      bound:
+        decision === "rate-limited"
+          ? "rate"
+          : decision === "quota-exhausted"
+            ? "quota"
+            : "cardinality",
+      consumingCorrespondentKey: null,
+      dailyBudget: fakeDailyBudget,
+    }),
+  };
 }
 
 function activeAddress(providerPath: "microsoft-365" | "google-workspace" = "microsoft-365") {

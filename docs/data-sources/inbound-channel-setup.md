@@ -38,7 +38,10 @@ notice to the operator. No Worker control, admission record, or stored evidence 
 rejected at that stage.
 
 Consequently, every inbound evidence surface describes only observed copies, not the complete inbound
-flow. The missing population is policy and authentication biased, not random. Stored evidence has no
+flow. Selection is on whether an intact sealed chain carries across the forwarding path, not on
+sender policy strictness: an enforcing-policy sender can survive when the forwarding service seals
+and the receiving edge honours the seal. This selection is not random. Outer wrapper ARC says nothing about the attached original.
+Stored evidence has no
 denominator for copies rejected before this Worker, so it cannot establish a loss rate. At
 approximately 18:00Z, the re-sending route was narrowed to direct arrivals only; observations before
 and after that change belong to different populations and must not be combined.

@@ -110,7 +110,9 @@ that remains the original message is a re-send.
 Every inbound inventory, verdict mix, signal and posture result is built only from copies that reached
 this service. It is not the complete inbound flow. The absent subset is not random: re-sent originals
 whose authentication or sealed-chain evidence fails are more likely to be rejected before this
-Worker, so stored evidence is biased by sender policy and authentication survival.
+Worker. The selection effect is carried sealed-chain survival, not sender policy strictness. An
+enforcing-policy sender can survive when the forwarding service seals and the receiving edge honours
+the chain. The wrapper's outer ARC does not establish which headers survive inside the original.
 
 Stored rows cannot reveal the total number rejected before the Worker, so they provide neither a
 full-flow denominator nor a loss rate. At approximately 18:00Z, the re-sending route was narrowed to

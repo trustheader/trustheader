@@ -1,5 +1,13 @@
 const INBOUND_TOKEN = /^inbound-([a-f0-9]{48})@([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)$/;
 
+/** Shared admission/persistence syntax check; this does not authenticate the sender. */
+export function isInboundCorrespondentDomain(value: string): boolean {
+  return (
+    value.length <= 253 &&
+    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  );
+}
+
 export interface InboundRecipientIdentity {
   readonly token: string;
   readonly reportingDomain: string;

@@ -42,6 +42,7 @@ export default function InboundPage({ request = defaultFetch }) {
       aria-labelledby="inbound-correspondents-heading"
       className="grid min-w-0 gap-6 text-ink"
       data-screen="inbound-correspondents"
+      data-v2-dashboard="inbound"
       data-v2-list="inbound"
     >
       <header className="grid min-w-0 gap-1 border-b border-border pb-5">
@@ -77,6 +78,9 @@ export default function InboundPage({ request = defaultFetch }) {
       {state.status === "ready" ? (
         <InboundVerdictQualityBanner quality={state.data.quality} />
       ) : null}
+      {state.status === "ready" && state.data.correspondents.length > 0 ? (
+        <InboundSummary correspondents={state.data.correspondents} />
+      ) : null}
       {state.status === "ready" && state.data.correspondents.length === 0 ? (
         <WrittenEmptyState
           detail="Configure a provider route and wait for a received copy. No content is retained while the channel waits."
@@ -87,6 +91,39 @@ export default function InboundPage({ request = defaultFetch }) {
         <CorrespondentList correspondents={state.data.correspondents} />
       ) : null}
     </section>
+  );
+}
+
+export function InboundSummary({ correspondents }) {
+  const summary = correspondents.reduce(
+    (current, correspondent) => ({
+      observed: current.observed + correspondent.volume,
+      forwarded: current.forwarded + correspondent.forwardedVolume,
+      list: current.list + correspondent.listVolume,
+    }),
+    { observed: 0, forwarded: 0, list: 0 },
+  );
+  const facts = [
+    ["Correspondents", correspondents.length],
+    ["Retained copies", summary.observed],
+    ["Forwarded copies", summary.forwarded],
+    ["List traffic", summary.list],
+  ];
+
+  return (
+    <dl
+      className="grid grid-cols-2 divide-x divide-y divide-border border-y border-border bg-surface lg:grid-cols-4 lg:divide-y-0"
+      data-inbound-summary="correspondents"
+    >
+      {facts.map(([label, value]) => (
+        <div className="min-w-0 px-6 py-3" key={label}>
+          <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            {label}
+          </dt>
+          <dd className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

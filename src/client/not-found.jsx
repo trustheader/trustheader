@@ -4,6 +4,7 @@ export default function NotFoundPage() {
       aria-labelledby="not-found-heading"
       className="grid max-w-xl gap-4 border-l-2 border-border-strong bg-surface px-6 py-5"
       data-screen="not-found"
+      data-v2-states="not-found"
     >
       <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">404</p>
       <h1 id="not-found-heading" className="text-lg font-semibold text-ink">

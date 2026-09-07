@@ -2,6 +2,10 @@ import { expect, it, vi } from "vitest";
 import { createProcessorHandler } from "../../src/workers/processor";
 
 const calls = vi.hoisted(() => [] as string[]);
+vi.mock("../../src/storage/inbound-retention", () => ({
+  createD1InboundEvidenceRetentionDatabase: vi.fn(),
+  runInboundEvidenceRetention: async () => ({ deleted: 0 }),
+}));
 vi.mock("../../src/maintenance/reconcile/production", () => ({
   RETAINED_RECONCILIATION_CRON: "*/5 * * * *",
   runRetainedReconciliation: async () => {

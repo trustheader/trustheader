@@ -34,6 +34,17 @@ const extractedSenderIdentities = new WeakMap<
   ExtractedInboundCopy,
   { readonly outer: InboundSenderIdentity | null; readonly embedded: InboundSenderIdentity | null }
 >();
+const captureStructureOutcomes = new WeakMap<
+  ExtractedInboundCopy,
+  InboundCaptureStructureOutcome
+>();
+
+/**
+ * The structural capture buffer is deliberately bounded. This outcome lets
+ * the edge distinguish that refusal from a message which simply had no
+ * capture mode, without serialising any header value or identity.
+ */
+export type InboundCaptureStructureOutcome = "available" | "header-name-cardinality-exceeded";
 
 /** One-shot ingest-only handoff. Raw identities are never enumerable or serializable. */
 export function takeExtractedInboundSender(
@@ -42,6 +53,15 @@ export function takeExtractedInboundSender(
   const identities = extractedSenderIdentities.get(extracted);
   extractedSenderIdentities.delete(extracted);
   return identities?.embedded ?? identities?.outer ?? null;
+}
+
+/** One-shot capture-only handoff; it is never part of the Queue message. */
+export function takeInboundCaptureStructureOutcome(
+  extracted: ExtractedInboundCopy,
+): InboundCaptureStructureOutcome | undefined {
+  const outcome = captureStructureOutcomes.get(extracted);
+  captureStructureOutcomes.delete(extracted);
+  return outcome;
 }
 
 const retainedNames = new Set([
@@ -240,6 +260,12 @@ export async function extractInboundHeaders(
       outer: outerHeaders.sender,
       embedded: embeddedHeaders?.sender ?? null,
     });
+    if (options.captureStructure) {
+      captureStructureOutcomes.set(
+        extracted,
+        captureStructureComplete ? "available" : "header-name-cardinality-exceeded",
+      );
+    }
     return extracted;
   };
 

@@ -52,10 +52,10 @@ describe("inbound read surfaces", () => {
       ),
     );
 
-    expect(markup.match(/data-inbound-coverage="incomplete-policy-biased"/g)).toHaveLength(4);
+    expect(markup.match(/data-inbound-coverage="carried-sealed-chain-survival"/g)).toHaveLength(4);
     expect(markup).toContain("It is not a complete record of inbound mail.");
     expect(markup).toContain(
-      "The missing subset is biased by authentication policy and evidence survival",
+      "The selection effect is on whether an intact sealed chain survives forwarding",
     );
     expect(markup).toContain("cannot calculate a full-flow denominator or loss rate");
   });

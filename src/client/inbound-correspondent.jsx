@@ -47,6 +47,7 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
       aria-labelledby="inbound-correspondent-heading"
       className="grid min-w-0 gap-6 text-ink"
       data-screen="inbound-correspondent"
+      data-v2-detail="inbound-correspondent"
       data-v2-list="inbound-correspondent"
     >
       <header className="grid min-w-0 gap-1 border-b border-border pb-5">
@@ -100,6 +101,7 @@ export function CorrespondentEvidence({ correspondent, quality }) {
   return (
     <div className="grid gap-6">
       <InboundVerdictQualityBanner quality={quality} />
+      <CorrespondentFacts correspondent={correspondent} evidenceCount={arcEvidence.length} />
       <section
         aria-label="Correspondent verdict quality"
         className="border-y border-border bg-surface px-6 py-4"
@@ -124,6 +126,49 @@ export function CorrespondentEvidence({ correspondent, quality }) {
         {arcEvidence.length === 0 ? <WrittenEmptyState /> : <EvidenceList evidence={arcEvidence} />}
       </section>
     </div>
+  );
+}
+
+function CorrespondentFacts({ correspondent, evidenceCount }) {
+  const facts = [
+    [
+      "Retained copies",
+      Number.isSafeInteger(correspondent.volume) && correspondent.volume >= 0
+        ? correspondent.volume
+        : "Unavailable",
+    ],
+    [
+      "First retained",
+      typeof correspondent.firstSeenAt === "string" &&
+      Number.isFinite(Date.parse(correspondent.firstSeenAt))
+        ? formatOperatorTimestamp(correspondent.firstSeenAt)
+        : "Unavailable",
+    ],
+    [
+      "Last retained",
+      typeof correspondent.lastSeenAt === "string" &&
+      Number.isFinite(Date.parse(correspondent.lastSeenAt))
+        ? formatOperatorTimestamp(correspondent.lastSeenAt)
+        : "Unavailable",
+    ],
+    ["Header snapshots", evidenceCount],
+  ];
+  return (
+    <dl
+      className="grid grid-cols-2 divide-x divide-y divide-border border-y border-border bg-surface lg:grid-cols-4 lg:divide-y-0"
+      data-inbound-facts="correspondent"
+    >
+      {facts.map(([label, value]) => (
+        <div className="min-w-0 px-5 py-3" key={label}>
+          <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            {label}
+          </dt>
+          <dd className="mt-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs font-medium tabular-nums text-ink">
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

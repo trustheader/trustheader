@@ -72,6 +72,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       aria-labelledby="inbound-setup-heading"
       className="grid min-w-0 gap-6 text-ink"
       data-screen="inbound-setup"
+      data-v2-editor="inbound-setup"
       data-v2-list="inbound-setup"
     >
       <header className="grid min-w-0 gap-1 border-b border-border pb-5">

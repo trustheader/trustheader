@@ -16,6 +16,9 @@ export default defineConfig({
     }),
   ],
   test: {
-    include: ["test/ingest/inbound/admission-state.workers.ts"],
+    include: [
+      "test/ingest/inbound/admission-state.workers.ts",
+      "test/ingest/inbound/admission-wave48.workers.ts",
+    ],
   },
 });

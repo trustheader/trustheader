@@ -1,3 +1,5 @@
+import { isInboundCorrespondentDomain } from "./addressing";
+import { AuthenticationHeaderError, parseAuthenticationEvidence } from "./authentication-results";
 import { isInboundSenderHmac } from "./sender-evidence";
 import type { InboundCopyMessage, ParsedInboundVerdict } from "./types";
 
@@ -12,7 +14,10 @@ export async function writeInboundEvidence(
   verdicts: readonly ParsedInboundVerdict[],
 ): Promise<void> {
   const senderDomain = message.correspondent.senderDomain.toLowerCase();
-  if (!isDomain(senderDomain) || message.headers.senderDomain?.toLowerCase() !== senderDomain) {
+  if (
+    !isInboundCorrespondentDomain(senderDomain) ||
+    message.headers.senderDomain?.toLowerCase() !== senderDomain
+  ) {
     throw new Error("inbound-correspondent-domain-invalid");
   }
   if (verdicts.length > 32 || verdicts.some((verdict) => !isVerdict(verdict))) {
@@ -32,6 +37,7 @@ export async function writeInboundEvidence(
   const dimensions = JSON.stringify({
     recipientDomains: message.headers.recipientDomains,
     classification: message.classification,
+    authenticationResults: plainAuthenticationResultsProjection(message),
     arcAuthenticationResults: message.headers.arcAuthenticationResults,
     arcSeals: message.headers.arcSeals,
     listIdDomains: message.headers.listIdDomains,
@@ -92,11 +98,40 @@ export async function writeInboundEvidence(
   ]);
 }
 
-function isDomain(value: string): boolean {
-  return (
-    value.length <= 253 &&
-    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
-  );
+function plainAuthenticationResultsProjection(message: InboundCopyMessage): {
+  readonly headerCount: number;
+  readonly verdicts: readonly ParsedInboundVerdict[];
+} {
+  const verdicts: ParsedInboundVerdict[] = [];
+  for (const value of message.headers.authenticationResults) {
+    try {
+      const parsed = parseAuthenticationEvidence(
+        { authenticationResults: [value] },
+        // Plain Authentication-Results always uses strict RFC 8601. The
+        // trusted route policy is relevant only to ARC framing and cannot be
+        // selected by this sender-controlled header.
+        { dialect: "rfc8601" },
+      );
+      verdicts.push(
+        ...parsed.observations.map(({ method, result }) => ({
+          method,
+          result,
+          provenance: message.verdictProvenance,
+        })),
+      );
+    } catch (error: unknown) {
+      if (!(error instanceof AuthenticationHeaderError)) throw error;
+      verdicts.push({
+        method: "authentication",
+        result: "malformed",
+        provenance: message.verdictProvenance,
+      });
+    }
+  }
+  return {
+    headerCount: message.headers.authenticationResults.length,
+    verdicts: verdicts.slice(0, 32),
+  };
 }
 
 function isVerdict(verdict: ParsedInboundVerdict): boolean {

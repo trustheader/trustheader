@@ -135,7 +135,7 @@ describe("inbound correspondents API module", () => {
 const coverageDisclosure = {
   scope: "observed-copies-only",
   completeness: "incomplete",
-  bias: "policy-and-authentication-survival",
+  bias: "carried-sealed-chain-survival",
   rejectionBoundary: "before-worker",
   fullFlowDenominator: "unavailable",
   lossRate: "unavailable",

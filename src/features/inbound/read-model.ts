@@ -13,7 +13,7 @@ export interface ArcEvidence {
 export const INBOUND_EVIDENCE_COVERAGE = Object.freeze({
   scope: "observed-copies-only",
   completeness: "incomplete",
-  bias: "policy-and-authentication-survival",
+  bias: "carried-sealed-chain-survival",
   rejectionBoundary: "before-worker",
   fullFlowDenominator: "unavailable",
   lossRate: "unavailable",
@@ -23,6 +23,7 @@ export interface Correspondent {
   readonly domain: string;
   readonly firstSeenAt: string;
   readonly lastSeenAt: string;
+  /** Number of copies still retained, not lifetime volume. */
   readonly volume: number;
   readonly verdictMix: {
     readonly pass: number;

@@ -3,9 +3,11 @@ export function InboundCoverageDisclosure() {
     <section
       aria-label="Inbound evidence coverage"
       className="border-l-2 border-warn bg-surface px-6 py-4"
-      data-inbound-coverage="incomplete-policy-biased"
+      data-inbound-coverage="carried-sealed-chain-survival"
     >
-      <h2 className="text-sm font-semibold text-ink">Coverage is incomplete and policy-biased</h2>
+      <h2 className="text-sm font-semibold text-ink">
+        Coverage is incomplete and chain-survival-biased
+      </h2>
       <p className="mt-2 text-sm text-ink-soft">
         This view contains only inbound copies that reached this service. It is not a complete
         record of inbound mail. A re-sent original can be rejected by the receiving service before
@@ -13,9 +15,12 @@ export function InboundCoverageDisclosure() {
         survive forwarding.
       </p>
       <p className="mt-2 text-sm text-ink-soft">
-        The missing subset is biased by authentication policy and evidence survival, not random.
-        Rejected copies have no stored row, so this service cannot calculate a full-flow denominator
-        or loss rate from its evidence.
+        The selection effect is on whether an intact sealed chain survives forwarding, not on sender
+        policy strictness. An enforcing-policy sender can survive when the forwarding service seals
+        and the receiving edge honours that chain. Rejected copies have no stored row, so this
+        service cannot calculate a full-flow denominator or loss rate from its evidence. Counts and
+        first/last observations cover retained evidence within the configured retention window, not
+        lifetime mail volume.
       </p>
     </section>
   );

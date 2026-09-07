@@ -122,6 +122,10 @@ import {
   MAX_FAILURE_PURGE_TARGETS_PER_PAGE,
 } from "../storage/failure-retention";
 import {
+  createD1InboundEvidenceRetentionDatabase,
+  runInboundEvidenceRetention,
+} from "../storage/inbound-retention";
+import {
   createD1ObservedSourceDatabase,
   createObservedSourceEnrichmentSink,
 } from "../storage/observed-source";
@@ -187,6 +191,7 @@ interface ProcessorSecretEnvironment {
   readonly ALERT_CHANNEL_APPROVED_HOSTS_STORE?: Pick<SecretsStoreSecret, "get">;
   readonly RAW_ARCHIVE_RETENTION_DAYS?: string;
   readonly AUDIT_RETENTION_DAYS?: string;
+  readonly INBOUND_EVIDENCE_RETENTION_DAYS?: string;
   readonly ASSESSMENT_SCHEDULE?: string;
 }
 
@@ -481,6 +486,38 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         return;
       }
       if (controller.cron === RETAINED_RECONCILIATION_CRON) {
+        let retentionFailure: Error | undefined;
+        try {
+          const retention = await runInboundEvidenceRetention({
+            database: createD1InboundEvidenceRetentionDatabase(env.DB),
+            now: new Date(),
+            ...((env as ProcessorSecretEnvironment).INBOUND_EVIDENCE_RETENTION_DAYS === undefined
+              ? {}
+              : {
+                  retentionDays: (env as ProcessorSecretEnvironment)
+                    .INBOUND_EVIDENCE_RETENTION_DAYS,
+                }),
+          });
+          console.log(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              event: "inbound-evidence-retention-completed",
+              level: "info",
+              worker: "processor",
+              ...retention,
+            }),
+          );
+        } catch {
+          retentionFailure = new Error("inbound evidence retention failed");
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              event: "inbound-evidence-retention-failed",
+              level: "error",
+              worker: "processor",
+            }),
+          );
+        }
         const result = await runRetainedReconciliation(env);
         console.log(
           JSON.stringify({
@@ -513,6 +550,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         if (result.failed > 0) {
           throw new Error(`retained reconciliation failed for ${String(result.failed)} payloads`);
         }
+        if (retentionFailure !== undefined) throw retentionFailure;
         return;
       }
       let firstFailure: unknown;
@@ -1694,7 +1732,7 @@ async function persistInboundMessageAnalysis(
     subjectCorrespondentDomain: message.correspondent.senderDomain,
     receiptId: message.receiptId,
     observedAt: message.receivedAt,
-    monitoredDomains: [],
+    monitoredDomains: await resolveInboundSignalMonitoredDomains(database, message.tenantId),
     headers: message.headers,
     authentication: parsedAuthentication.evidence,
     quality,
@@ -1702,6 +1740,15 @@ async function persistInboundMessageAnalysis(
     replyToState: "not-retained",
   });
   for (const signal of detection.signals) await store.save(message.tenantId, signal, signal.id);
+}
+
+export async function resolveInboundSignalMonitoredDomains(
+  database: D1Database,
+  tenantId: string,
+): Promise<string[]> {
+  return (await createD1MonitoredDomainStore(database).list(tenantId))
+    .filter((domain) => domain.is_active === 1)
+    .map((domain) => domain.domain);
 }
 
 /**
