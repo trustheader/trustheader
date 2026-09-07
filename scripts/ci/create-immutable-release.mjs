@@ -114,7 +114,16 @@ async function verifyExactReleaseState(api, tagName, expectedSha) {
 
 async function releasePullRequest(api, sha, version) {
   const commit = await responseJson(await api.request(`/commits/${sha}`), `${sha} commit readback`);
-  if (commit.sha !== sha || !Array.isArray(commit.parents) || commit.parents.length !== 2) {
+  // One parent is a squash merge and two is a merge commit; both are enabled on
+  // this repository and both are proved identically by the checks below, which
+  // read the merged pull request itself. Requiring two silently stranded a
+  // squash-merged release: no tag, no deploy, and a green run with no log line.
+  if (
+    commit.sha !== sha ||
+    !Array.isArray(commit.parents) ||
+    commit.parents.length < 1 ||
+    commit.parents.length > 2
+  ) {
     return undefined;
   }
   const changedFiles = new Set(

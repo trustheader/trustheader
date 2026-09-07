@@ -29,6 +29,7 @@ function response(status, body = {}, extraHeaders = {}) {
 function releaseState({
   changedFiles = [".release-please-manifest.json", "package.json", "CHANGELOG.md"],
   existing = false,
+  parents = [{ sha: "a".repeat(40) }, { sha: "b".repeat(40) }],
   pendingDeleteStatus = 200,
   pullRequestLabels = ["autorelease: tagged"],
   pullRequests,
@@ -43,7 +44,7 @@ function releaseState({
     if (path.endsWith(`/commits/${sha}`)) {
       return response(200, {
         files: changedFiles.map((filename) => ({ filename })),
-        parents: [{ sha: "a".repeat(40) }, { sha: "b".repeat(40) }],
+        parents,
         sha,
       });
     }
@@ -108,6 +109,14 @@ function options(overrides = {}) {
   };
 }
 
+/**
+ * A refusal must be inert. Asserting only the returned flags would still pass if
+ * the script created the release or moved a release-pull-request label first.
+ */
+function expectNoReleaseMutation(state) {
+  expect(state.calls.filter((call) => call.method !== "GET")).toEqual([]);
+}
+
 describe("immutable GitHub release creation", () => {
   it("creates the tag and release explicitly at the tested workflow SHA", async () => {
     const state = releaseState();
@@ -132,6 +141,46 @@ describe("immutable GitHub release creation", () => {
       `/repos/${repository}/git/ref/tags/v1.2.3`,
       `/repos/${repository}/releases/tags/v1.2.3`,
     ]);
+  });
+
+  it("releases a squash-merged release pull request, which has one parent", async () => {
+    const state = releaseState({ parents: [{ sha: "a".repeat(40) }] });
+    const result = await createOrVerifyImmutableRelease(options({ fetcher: state.fetcher }));
+
+    expect(result).toEqual({
+      releaseAuthorized: true,
+      releaseCreated: true,
+      sha,
+      tagName: "v1.2.3",
+    });
+  });
+
+  it("refuses a release commit with no parent, which cannot be a merged pull request", async () => {
+    const state = releaseState({ parents: [] });
+    const result = await createOrVerifyImmutableRelease(options({ fetcher: state.fetcher }));
+
+    expect(result).toEqual({
+      releaseAuthorized: false,
+      releaseCreated: false,
+      sha,
+      tagName: "v1.2.3",
+    });
+    expectNoReleaseMutation(state);
+  });
+
+  it("refuses a release commit with three parents, which no merge method produces", async () => {
+    const state = releaseState({
+      parents: [{ sha: "a".repeat(40) }, { sha: "b".repeat(40) }, { sha: "c".repeat(40) }],
+    });
+    const result = await createOrVerifyImmutableRelease(options({ fetcher: state.fetcher }));
+
+    expect(result).toEqual({
+      releaseAuthorized: false,
+      releaseCreated: false,
+      sha,
+      tagName: "v1.2.3",
+    });
+    expectNoReleaseMutation(state);
   });
 
   it("authorizes an idempotent production retry only at the same exact SHA", async () => {
