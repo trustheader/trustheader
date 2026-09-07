@@ -61,6 +61,10 @@ jobs:
           node scripts/ci/write-production-secret-files.mjs
           npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"
           npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"
+      - name: Upload the ordinary Workers
+        run: |
+          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env ingest
+          if [[ "$upload_output" == *'last updated via the script API'* && "$upload_output" == *'Aborting the upload operation because of conflicts'* ]]; then retry-without-strict; fi
       - run: npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
       - run: npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app
       - run: node scripts/ci/verify-deployed-triggers.mjs
@@ -114,6 +118,36 @@ describe("release-only production mutation policy", () => {
     const codeOnlyWorkflow = releaseWorkflow.replace(missingWorkerMessage, "unrelated error");
     expect(validateProductionWorkflowSource(codeOnlyWorkflow).join("\n")).toContain(
       "text-only missing-Worker upload error",
+    );
+  });
+
+  it("overrides a script-API conflict on every strict upload, and only that conflict", () => {
+    const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+    const scriptApiGuards = releaseWorkflow
+      .split("\n")
+      .filter((line) => line.includes("last updated via the script API"));
+
+    // One per strict upload path: the six-Worker loop, app and MCP. An
+    // out-of-band binding write strands the next release otherwise, and it
+    // strands it after migrations have already applied.
+    expect(scriptApiGuards).toHaveLength(3);
+    expect(
+      scriptApiGuards.every((line) =>
+        line.includes("Aborting the upload operation because of conflicts"),
+      ),
+    ).toBe(true);
+
+    const withoutGuard = releaseWorkflow.replaceAll("last updated via the script API", "unrelated");
+    expect(validateProductionWorkflowSource(withoutGuard).join("\n")).toContain(
+      "retry without --strict",
+    );
+
+    const looseGuard = releaseWorkflow.replaceAll(
+      "Aborting the upload operation because of conflicts",
+      "some other conflict",
+    );
+    expect(validateProductionWorkflowSource(looseGuard).join("\n")).toContain(
+      "cannot swallow an unrelated strict conflict",
     );
   });
 

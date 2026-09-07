@@ -418,6 +418,29 @@ export function validateProductionWorkflowSource(source) {
     "strict upload with the MCP secret file",
     failures,
   );
+  // A binding written straight through the script API marks the Worker as
+  // last-updated-out-of-band, and `versions upload --strict` then refuses it,
+  // stranding a release after migrations have already applied. The release is
+  // the authority over out-of-band edits, so each strict upload retries without
+  // --strict for that one message and no other conflict.
+  const scriptApiConflictGuards = job
+    .split("\n")
+    .filter((line) => line.includes("last updated via the script API"));
+  if (scriptApiConflictGuards.length === 0) {
+    failures.push(
+      "Production deploy policy (release workflow): every strict upload must recognize the script-API conflict and retry without --strict, or an out-of-band binding change strands the next release.",
+    );
+  }
+  if (
+    scriptApiConflictGuards.some(
+      (line) => !line.includes("Aborting the upload operation because of conflicts"),
+    )
+  ) {
+    failures.push(
+      "Production deploy policy (release workflow): the script-API override must also match the abort message, so it cannot swallow an unrelated strict conflict.",
+    );
+  }
+
   const missingWorkerMessage =
     "You cannot upload a new version of a Worker that does not yet exist.";
   const structuredMissingWorkerGuards = job

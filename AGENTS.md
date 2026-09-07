@@ -75,6 +75,19 @@ tenant identifiers in `backlog/`, fixtures, tests or docs. Write the shape, not 
 Infrastructure identifiers are not credentials, which is exactly why they get waved through. Sweep
 before committing.
 
+### Never write a production Worker through the script API
+
+No settings PATCH, no binding edit, no `wrangler deploy` against a production Worker. Every production
+binding and code change goes through a release.
+
+A script-API write marks the Worker last-updated-out-of-band, and the next
+`wrangler versions upload --strict` refuses it - after the release job has already applied migrations,
+so production is left half-advanced with new schema and old code. The release workflow now recognises
+that one message and retries without `--strict`, which recovers the release but does not make the
+out-of-band write safe: it is still silently discarded by the next deploy.
+
+Staging is not covered by this. Change a staging binding directly whenever it is useful.
+
 ### Licence discipline on bundled data
 
 Several IP-to-ASN and geolocation datasets are not redistributable under AGPL-3.0, or require the
