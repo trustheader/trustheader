@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.20.1](https://github.com/m7kni/dmarc-reporties/compare/v0.20.0...v0.20.1) (2026-09-07)
+
+
+### Bug Fixes
+
+* **release:** recover a deploy stranded by an out-of-band binding write ([17b2c13](https://github.com/m7kni/dmarc-reporties/commit/17b2c1312724ea75a6f2bb51c89e3ccc7e9164e3))
+
+
+### Documentation
+
+* retire the lease objective from the sealed-verdict task ([7569dde](https://github.com/m7kni/dmarc-reporties/commit/7569ddeb15e979d424c86e77b0543c0e445ed1a9))
+
+
+### Miscellaneous
+
+* refresh identifier baseline after the release fix ([813a988](https://github.com/m7kni/dmarc-reporties/commit/813a98809b6fef5f21d80e68ca3528443f72e7a3))
+
 ## [0.20.0](https://github.com/m7kni/dmarc-reporties/compare/v0.19.0...v0.20.0) (2026-09-07)
 
 
