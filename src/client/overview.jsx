@@ -9,7 +9,7 @@ export function OverviewGuidance() {
     <details className="max-w-[42rem] border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
       <summary
         aria-controls="overview-guidance-content"
-        className="w-fit cursor-pointer font-semibold text-accent underline decoration-dotted underline-offset-[0.2em] hover:text-accent-hover focus-visible:outline-3 focus-visible:outline-ring focus-visible:outline-offset-3"
+        className="w-fit cursor-pointer font-semibold text-primary underline decoration-dotted underline-offset-[0.2em] hover:decoration-solid focus-visible:outline-3 focus-visible:outline-ring focus-visible:outline-offset-3"
       >
         How to read this overview
       </summary>

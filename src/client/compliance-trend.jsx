@@ -49,6 +49,7 @@ export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
         <Chart
           className="compliance-trend-chart mx-3 mt-1 mb-3 min-h-[15rem] w-auto min-w-0"
           label="Compliance trend chart"
+          palette="accent"
           option={buildComplianceTrendOption(points)}
         />
       </Suspense>
@@ -138,6 +139,7 @@ export function buildComplianceTrendOption(points) {
         type: "line",
         connectNulls: false,
         showSymbol: true,
+        areaStyle: { opacity: 0.08 },
         data: points.map((point) => (point.gap ? null : point.alignedPassRate)),
       },
     ],

@@ -21,11 +21,14 @@ echarts.use([
   SVGRenderer,
 ]);
 
-export function echartsTheme(element) {
+export function echartsTheme(element, palette = "identity") {
   const styles = globalThis.getComputedStyle(element);
   const theme = element.closest("[data-theme]")?.getAttribute("data-theme");
   return {
-    color: Object.values(chartPaletteForTheme(theme)),
+    color:
+      palette === "accent"
+        ? [styles.getPropertyValue("--color-bg-accent").trim()]
+        : Object.values(chartPaletteForTheme(theme)),
     backgroundColor: "transparent",
     textStyle: {
       color: styles.getPropertyValue("--color-fg-default").trim(),
@@ -51,12 +54,12 @@ export function echartsTheme(element) {
   };
 }
 
-export function Chart({ option, label, className = "" }) {
+export function Chart({ option, label, className = "", palette = "identity" }) {
   const container = useRef(null);
 
   useEffect(() => {
     if (container.current === null) return undefined;
-    const chart = echarts.init(container.current, echartsTheme(container.current), {
+    const chart = echarts.init(container.current, echartsTheme(container.current, palette), {
       renderer: "svg",
     });
     chart.setOption({ aria: { enabled: true, description: label }, ...option });
@@ -66,7 +69,7 @@ export function Chart({ option, label, className = "" }) {
       observer.disconnect();
       chart.dispose();
     };
-  }, [label, option]);
+  }, [label, option, palette]);
 
   return (
     <div className={`chart ${className}`.trim()} ref={container} role="img" aria-label={label} />

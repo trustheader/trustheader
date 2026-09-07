@@ -359,7 +359,7 @@ function AssessmentFinding({ finding }) {
         <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
           {finding.category} · {finding.severity}
         </p>
-        <p className="font-mono text-2xs text-ink-faint">{finding.checkId}</p>
+        <p className="font-mono text-2xs text-ink-muted">{finding.checkId}</p>
       </div>
       <div className="min-w-0">
         <h3 className="text-sm font-semibold text-ink">{finding.title}</h3>
