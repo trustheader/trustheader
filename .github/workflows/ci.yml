@@ -204,5 +204,14 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           WAVE19_DOMAIN: ${{ secrets.E2E_MONITORED_DOMAIN }}
-          WAVE19_DOMAIN_STATE: healthy
+          # action-needed, not healthy, since 2026-09-08. The owner-authorised
+          # aggregate destination split (MSS-0377) removed the staging reporting
+          # destination from this domain's DMARC record, so staging's own
+          # verification correctly reports status=incomplete with one record
+          # needing action. The domain is not broken and the test is not weaker:
+          # it still forces a re-check and asserts the surface names the state.
+          # Do not set this back to healthy to make CI green - that would be
+          # asserting a posture the records do not support, which is the exact
+          # failure this project refuses elsewhere.
+          WAVE19_DOMAIN_STATE: action-needed
         run: npm run test:e2e:deployed
