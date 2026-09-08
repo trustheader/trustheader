@@ -1,3 +1,8 @@
+import {
+  type InboundCaptureWindowCommand,
+  type InboundCaptureWindowDatabase,
+  persistCaptureWhenWindowIsCurrent,
+} from "../../features/inbound/capture-window";
 import type {
   InboundApprovedCaptureHeader,
   InboundCaptureRequest,
@@ -23,37 +28,6 @@ const storedHeaderNames = new Set<string>([...approvedHeaders, INBOUND_CAPTURE_O
 
 export interface InboundCaptureMode {
   readonly expiresAt: string;
-}
-
-/**
- * The value is deliberately narrow and contains no recipient or message data:
- * tenant=<tenant-id>;issued=<RFC3339 UTC instant>;expires=<RFC3339 UTC instant>.
- * It is inactive on every
- * malformed, expired, cross-tenant, or overlong value.
- */
-export function readInboundCaptureMode(
-  value: string | undefined,
-  tenantId: string,
-  now: Date,
-): InboundCaptureMode | null {
-  if (value === undefined || value.length > 256) return null;
-  const match = /^tenant=([a-z0-9][a-z0-9_-]{0,63});issued=(.+);expires=(.+)$/u.exec(value);
-  if (match?.[1] !== tenantId || match[2] === undefined || match[3] === undefined) return null;
-  const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
-  if (!timestampPattern.test(match[2]) || !timestampPattern.test(match[3])) return null;
-  const issuedAt = new Date(match[2]);
-  const expiresAt = new Date(match[3]);
-  if (Number.isNaN(issuedAt.getTime()) || Number.isNaN(expiresAt.getTime())) return null;
-  const duration = expiresAt.getTime() - issuedAt.getTime();
-  if (
-    duration <= 0 ||
-    duration > MAX_CAPTURE_WINDOW_MS ||
-    now.getTime() < issuedAt.getTime() ||
-    now.getTime() >= expiresAt.getTime()
-  ) {
-    return null;
-  }
-  return { expiresAt: expiresAt.toISOString() };
 }
 
 export function buildInboundCaptureRequest(
@@ -118,28 +92,25 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
       if (duration <= 0 || duration > MAX_CAPTURE_WINDOW_MS) {
         throw new Error("inbound-capture-expiry-invalid");
       }
-      const now = new Date();
-      await deleteExpired(database, now);
-      // A delayed at-least-once queue delivery must not extend the operator's
-      // capture window. Its normal evidence write has already succeeded.
-      if (Date.parse(expires) <= now.getTime()) {
+      // The D1 predicate is the persistence authority. It independently binds
+      // this delayed queue delivery to the active stored window at SQL time.
+      const inserted = await persistCaptureWhenWindowIsCurrent(captureWindowDatabase(database), {
+        tenantId,
+        capturedAt: captured,
+        capture: { ...capture, expiresAt: expires },
+      });
+      if (!inserted) {
+        // The atomic predicate reports zero changes for both a predicate miss and
+        // an idempotent duplicate. A follow-up cause lookup would be racy.
         console.log(
           JSON.stringify({
             event: "inbound-capture-storage-outcome",
-            outcome: "expired-before-insert",
+            outcome: "not-inserted",
           }),
         );
         return;
       }
-      const structureJson = JSON.stringify(capture.structure);
-      await database
-        .prepare(`INSERT INTO inbound_capture (
-          tenant_id, captured_at, expires_at, structure_json
-        ) VALUES (?, ?, ?, ?)
-        ON CONFLICT (tenant_id, captured_at, structure_json) DO NOTHING`)
-        .bind(tenantId, captured, expires, structureJson)
-        .run();
-      // Completion includes idempotent conflicts; the D1 census proves row creation.
+      // A positive change proves that this call inserted a new row.
       console.log(
         JSON.stringify({ event: "inbound-capture-storage-outcome", outcome: "insert-completed" }),
       );
@@ -158,6 +129,27 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
         .bind(scopedTenantId, limit)
         .run();
       return result.meta.changes ?? 0;
+    },
+  };
+}
+
+function captureWindowDatabase(database: InboundCaptureDatabase): InboundCaptureWindowDatabase {
+  return {
+    async first<T>(command: InboundCaptureWindowCommand) {
+      return (await database
+        .prepare(command.sql)
+        .bind(...command.params)
+        .first()) as T | null;
+    },
+    async run(command) {
+      const result = await database
+        .prepare(command.sql)
+        .bind(...command.params)
+        .run();
+      return { changes: result.meta.changes ?? 0 };
+    },
+    async batch() {
+      throw new Error("inbound capture window batch is unavailable");
     },
   };
 }
@@ -181,7 +173,7 @@ async function deleteExpired(
   return result.meta.changes ?? 0;
 }
 
-/** Invoked only while the temporary capture-expiry trigger is deployed. */
+/** Invoked by the existing retained-reconciliation maintenance trigger. */
 export async function expireInboundCaptureRecords(
   database: InboundCaptureDatabase,
   now = new Date(),

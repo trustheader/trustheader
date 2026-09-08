@@ -100,6 +100,7 @@ export interface ApiRouteDescriptor {
 }
 
 export const API_V1_ROUTES = [
+  ...wave51InboundCapture.routes,
   ...wave27InboundCorrespondents.routes,
   ...wave27InboundSignals.routes,
   ...wave27InboundPosture.routes,
@@ -246,6 +247,8 @@ export interface ApiHandlerDependencies
   readonly inboundSignals?: wave27InboundSignals.InboundSignalsRepository;
   readonly inboundPosture?: wave27InboundPosture.InboundPostureApiDependencies["inboundPosture"];
   readonly inboundChannel?: wave27InboundSetup.InboundSetupHandlerDependencies["inboundChannel"];
+  readonly captureWindow?: import("../features/inbound/capture-window").InboundCaptureWindowStore;
+  readonly now?: () => Date;
   readonly tlsPolicyEffectiveness?: TlsPolicyEffectivenessRepository;
   readonly lockdown?: LockdownStateStore;
   readonly lockdownVerifier?: LockdownVerifier;
@@ -370,6 +373,8 @@ async function dispatchApiV1Request(
       : { inboundPosture: dependencies.inboundPosture }),
   });
   if (inboundPostureResponse !== null) return inboundPostureResponse;
+  const captureWindowResponse = await wave51InboundCapture.handle(request, dependencies);
+  if (captureWindowResponse !== null) return captureWindowResponse;
   const inboundSetupResponse = await wave27InboundSetup.handle(request, dependencies);
   if (inboundSetupResponse !== null) return inboundSetupResponse;
   const bimiReportingResponse = await wave27BimiReporting.handle(request, dependencies);
@@ -1011,6 +1016,7 @@ import * as wave27HostedSpf from "./modules/hosted-spf";
 import * as wave27InboundCorrespondents from "./modules/inbound-correspondents";
 import * as wave27InboundPosture from "./modules/inbound-posture";
 import * as wave27InboundSetup from "./modules/inbound-setup";
+import * as wave51InboundCapture from "./modules/inbound-capture";
 import * as wave27InboundSignals from "./modules/inbound-signals";
 import * as wave24Incidents from "./modules/incidents";
 import * as wave24Instance from "./modules/instance";

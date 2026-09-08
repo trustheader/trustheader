@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { InboundCopyMechanismGuidance, InboundCoverageDisclosure } from "./inbound-coverage.jsx";
+import InboundCaptureWindow from "./inbound-capture.jsx";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
@@ -204,6 +205,7 @@ export function SetupGuide({ setup }) {
         </ol>
       </section>
       <ReceiptVerification verification={channel.receiptVerification} />
+      <InboundCaptureWindow />
     </div>
   );
 }

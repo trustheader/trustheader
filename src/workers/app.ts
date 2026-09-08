@@ -70,6 +70,7 @@ import { hostedBimiDnsRecord, publicHostedBimiPath } from "../features/hosted-bi
 import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
 import { createD1HostedSpfService } from "../features/hosted-spf/service";
 import { createD1InboundChannelStore } from "../features/inbound/channel";
+import { createD1InboundCaptureWindowStore } from "../features/inbound/capture-window";
 import { createD1CorrespondentPostureRepository } from "../features/inbound/posture";
 import { createD1IncidentRepository, createRdapAbuseContactLookup } from "../features/incidents";
 import { createD1OverviewRepository } from "../features/overview";
@@ -553,6 +554,7 @@ export async function handleAppRequest(
       inboundSignals: createD1InboundSignalsRepository(env.DB),
       inboundPosture: createD1CorrespondentPostureRepository(env.DB as D1Database),
       inboundChannel: createD1InboundChannelStore(env.DB),
+      captureWindow: createD1InboundCaptureWindowStore(env.DB as D1Database),
       hostedBimiRepository: createD1HostedBimiRepository(env.DB as D1Database),
       ...(env.HOSTED_ASSETS === undefined ? {} : { hostedBimiAssets: env.HOSTED_ASSETS }),
       ...(env.PUBLIC_HOSTED_ASSET_ORIGIN === undefined

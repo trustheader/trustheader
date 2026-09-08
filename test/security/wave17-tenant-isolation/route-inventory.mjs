@@ -1,4 +1,11 @@
 export const routeInventory = [
+  route("GET", "/api/v1/inbound/capture-window", "inbound-capture", "tenant-collection"),
+  blocked(
+    "POST",
+    "/api/v1/inbound/capture-window",
+    "inbound-capture",
+    "This creates a short-lived capture activation in the caller tenant through the stored, server-timed window. The applied matrix exercises the valid create and reads it back under the foreign tenant.",
+  ),
   route(
     "GET",
     "/api/v1/inbound/correspondents",

@@ -5,9 +5,7 @@ import {
   buildInboundCaptureRequest,
   createD1InboundCaptureStore,
   MAX_CAPTURE_APPROVED_HEADERS,
-  MAX_CAPTURE_CLEANUP_BATCH,
   MAX_CAPTURE_WINDOW_MS,
-  readInboundCaptureMode,
 } from "../../../src/ingest/inbound/capture";
 
 const now = new Date("2026-08-24T12:00:00.000Z");
@@ -21,46 +19,7 @@ const structure = {
 };
 
 describe("inbound structure capture", () => {
-  it("accepts only a short, active, tenant-bound capture window", () => {
-    expect(readInboundCaptureMode(undefined, "tenant-a", now)).toBeNull();
-    expect(readInboundCaptureMode("invalid", "tenant-a", now)).toBeNull();
-    expect(
-      readInboundCaptureMode(
-        "tenant=tenant-b;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
-        "tenant-a",
-        now,
-      ),
-    ).toBeNull();
-    expect(
-      readInboundCaptureMode(
-        "tenant=tenant-a;issued=2026-08-24T11:00:00.000Z;expires=2026-08-24T12:00:00.000Z",
-        "tenant-a",
-        now,
-      ),
-    ).toBeNull();
-    expect(
-      readInboundCaptureMode(
-        "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T13:00:00.001Z",
-        "tenant-a",
-        now,
-      ),
-    ).toBeNull();
-    expect(
-      readInboundCaptureMode(
-        "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00+00:00",
-        "tenant-a",
-        now,
-      ),
-    ).toBeNull();
-    expect(
-      readInboundCaptureMode(
-        "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
-        "tenant-a",
-        now,
-      ),
-    ).toEqual({
-      expiresAt: "2026-08-24T12:30:00.000Z",
-    });
+  it("keeps the one-hour maximum for stored-window capture requests", () => {
     expect(MAX_CAPTURE_WINDOW_MS).toBe(60 * 60 * 1000);
   });
 
@@ -171,29 +130,17 @@ describe("inbound structure capture", () => {
     ).toThrow("inbound-capture-boundary-invalid");
   });
 
-  it("lazily removes expired rows and skips delayed expired writes", async () => {
+  it("uses the stored-window predicate and keeps an idempotent duplicate outcome neutral", async () => {
     const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const rows = [
-      { expiresAt: "2026-08-24T12:30:00.000Z", structureJson: "expired" },
-      { expiresAt: "2026-08-24T13:30:00.000Z", structureJson: "live" },
-    ];
     const bindings: unknown[][] = [];
-    const prepare = vi.fn((sql: string) => ({
+    let calls = 0;
+    const prepare = vi.fn((_sql: string) => ({
       bind: vi.fn((...parameters: unknown[]) => {
         bindings.push(parameters);
         return {
           run: vi.fn(async () => {
-            if (sql.includes("DELETE FROM inbound_capture")) {
-              const cutoff = String(parameters[0]);
-              const before = rows.length;
-              rows.splice(0, rows.length, ...rows.filter((row) => row.expiresAt > cutoff));
-              return { meta: { changes: before - rows.length } };
-            }
-            rows.push({
-              expiresAt: String(parameters[2]),
-              structureJson: String(parameters[3]),
-            });
-            return { meta: { changes: 1 } };
+            calls += 1;
+            return { meta: { changes: calls === 1 ? 1 : 0 } };
           }),
         };
       }),
@@ -212,7 +159,7 @@ describe("inbound structure capture", () => {
         },
       });
       await store.save("tenant-a", "2026-08-24T12:00:00.000Z", {
-        expiresAt: "2026-08-24T12:30:00.000Z",
+        expiresAt: "2026-08-24T13:00:00.000Z",
         structure: {
           ...structure,
           selectedHeaderBoundary: "outer",
@@ -223,30 +170,19 @@ describe("inbound structure capture", () => {
       vi.useRealTimers();
     }
 
-    expect(rows.map((row) => row.expiresAt)).toEqual([
-      "2026-08-24T13:30:00.000Z",
-      "2026-08-24T13:00:00.000Z",
-    ]);
-    expect(prepare).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining("DELETE FROM inbound_capture"),
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(prepare).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO inbound_capture"));
+    expect(prepare).toHaveBeenCalledWith(expect.stringContaining("inbound_capture_window"));
+    expect(bindings[0]).toEqual(
+      expect.arrayContaining(["tenant-a", "2026-08-24T12:00:00.000Z", "2026-08-24T13:00:00.000Z"]),
     );
-    expect(prepare).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining("INSERT INTO inbound_capture"),
-    );
-    expect(prepare).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining("DELETE FROM inbound_capture"),
-    );
-    expect(bindings[0]).toEqual(["2026-08-24T12:31:00.000Z", MAX_CAPTURE_CLEANUP_BATCH]);
-    expect(prepare).toHaveBeenCalledTimes(3);
+    expect(bindings[1]).toEqual(bindings[0]);
     expect(logs.mock.calls).toEqual([
       [JSON.stringify({ event: "inbound-capture-storage-outcome", outcome: "insert-completed" })],
       [
         JSON.stringify({
           event: "inbound-capture-storage-outcome",
-          outcome: "expired-before-insert",
+          outcome: "not-inserted",
         }),
       ],
     ]);

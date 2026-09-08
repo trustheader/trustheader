@@ -95,8 +95,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(101);
-      expect(createProbes).toHaveLength(9);
+      expect(foreignProbes).toHaveLength(102);
+      expect(createProbes).toHaveLength(10);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
       );
@@ -160,15 +160,26 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
         );
       }
 
+      const foreignCaptureStatus = await executeRequest(
+        request("GET", "/api/v1/inbound/capture-window"),
+        { ...env, DEFAULT_TENANT_ID: TENANT_B },
+        verification,
+      );
+      expect(foreignCaptureStatus.status).toBe(200);
+      expect(JSON.parse(foreignCaptureStatus.body)).toMatchObject({
+        data: { window: null },
+      });
+
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
         alert_rule: 9,
-        audit_event: 9,
+        audit_event: 10,
         dkim_key_observation: 6,
         domain_dns_snapshot: 1,
         domain_dns_snapshot_record: 18,
         export_schedule: 1,
         identity_role: 1,
+        inbound_capture_window: 1,
         ingest_address: 1,
         monitored_domain: 1,
       });
@@ -202,6 +213,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
 function foreignAndCollectionProbes(ids) {
   const probes = [
+    get("/api/v1/inbound/capture-window", 200),
     get("/api/v1/inbound/correspondents", 200),
     foreignGet(
       `/api/v1/inbound/correspondents/${FOREIGN_DOMAIN}`,
@@ -627,6 +639,7 @@ function createOnlyProbes() {
         200,
       ),
       jsonProbe("POST", "/api/v1/assessments", { policyDomain: FOREIGN_DOMAIN }, 202),
+      jsonProbe("POST", "/api/v1/inbound/capture-window", { durationSeconds: 60 }, 200),
       jsonProbe(
         "POST",
         "/api/v1/scheduled-exports",

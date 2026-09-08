@@ -7,7 +7,7 @@ describe("Wave 17 two-tenant isolation inventory", () => {
     const canonical = API_V1_ROUTES.map(routeKey);
     const inventory = routeInventory.map(routeKey);
 
-    expect(inventory).toHaveLength(110);
+    expect(inventory).toHaveLength(112);
     expect(new Set(inventory).size).toBe(inventory.length);
     expect(inventory).toEqual(canonical);
   });
@@ -16,6 +16,7 @@ describe("Wave 17 two-tenant isolation inventory", () => {
     const blocked = routeInventory.filter((route) => route.probe === "blocked-contract");
 
     expect(blocked.map(routeKey)).toEqual([
+      "POST /api/v1/inbound/capture-window",
       "PUT /api/v1/roles/:identityKey",
       "POST /api/v1/proof-dns/scratch",
       "POST /api/v1/proof-dns/teardown",

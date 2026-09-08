@@ -49,6 +49,7 @@ import {
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
+import { createD1InboundCaptureWindowStore } from "../features/inbound/capture-window";
 import { createD1InboundChannelStore, type InboundChannelStore } from "../features/inbound/channel";
 import {
   createCorrespondentPostureScheduledHandler,
@@ -178,9 +179,6 @@ export {
 export interface ProcessorHandlerOptions {
   readonly deadLetterSink?: (env: Cloudflare.ProcessorEnv) => DeadLetterSink;
 }
-
-/** Deployed only for an active bounded capture window, never in steady-state config. */
-export const INBOUND_CAPTURE_EXPIRY_CRON = "* * * * *";
 
 interface ProcessorSecretEnvironment {
   readonly TELEMETRY_SUBJECT_KEY_SECRET?: string;
@@ -458,7 +456,8 @@ function promotedPlatformKey(address: string, dataset: PlatformSpfDataset | null
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
     async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
-      if (controller.cron === INBOUND_CAPTURE_EXPIRY_CRON) {
+      if (controller.cron === RETAINED_RECONCILIATION_CRON) {
+        let captureFailure: Error | undefined;
         try {
           const deleted = await expireInboundCaptureRecords(env.DB);
           if (deleted > 0) {
@@ -473,6 +472,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             );
           }
         } catch {
+          captureFailure = new Error("inbound capture expiry failed");
           console.error(
             JSON.stringify({
               timestamp: new Date().toISOString(),
@@ -481,11 +481,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               worker: "processor",
             }),
           );
-          throw new Error("inbound capture expiry failed");
         }
-        return;
-      }
-      if (controller.cron === RETAINED_RECONCILIATION_CRON) {
         let retentionFailure: Error | undefined;
         try {
           const retention = await runInboundEvidenceRetention({
@@ -551,6 +547,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           throw new Error(`retained reconciliation failed for ${String(result.failed)} payloads`);
         }
         if (retentionFailure !== undefined) throw retentionFailure;
+        if (captureFailure !== undefined) throw captureFailure;
         return;
       }
       let firstFailure: unknown;
@@ -843,6 +840,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           }),
         );
       }
+      let auditRetentionDays: number | undefined;
       try {
         const result = await maintainAuditRetention({
           database: createD1AuditRetentionDatabase(env.DB),
@@ -860,6 +858,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
+        auditRetentionDays = result.retentionDays;
       } catch (error: unknown) {
         firstFailure ??= error;
         console.error(
@@ -870,6 +869,35 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             worker: "processor",
           }),
         );
+      }
+      if (auditRetentionDays !== undefined) {
+        try {
+          const cutoff = new Date();
+          cutoff.setUTCDate(cutoff.getUTCDate() - auditRetentionDays);
+          const result = await createD1InboundCaptureWindowStore(env.DB).purgeRetainedBefore(
+            cutoff,
+          );
+          console.log(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "info",
+              event: "inbound-capture-window-retention-completed",
+              worker: "processor",
+              retentionDays: auditRetentionDays,
+              ...result,
+            }),
+          );
+        } catch (error: unknown) {
+          firstFailure ??= error;
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              event: "inbound-capture-window-retention-failed",
+              worker: "processor",
+            }),
+          );
+        }
       }
       try {
         const result = await runScheduledChatSecurityRetention(env.DB, new Date());

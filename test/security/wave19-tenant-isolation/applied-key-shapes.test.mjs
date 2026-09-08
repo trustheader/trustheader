@@ -81,6 +81,7 @@ const GLOBAL_INTEGER_PRIMARY_KEYS = [
   "dns_operation_denial",
   "hosted_spf_change",
   "inbound_capture",
+  "inbound_capture_window",
   "ingest_receipt_event",
   "ingest_triage",
   "mta_sts_policy_version",
@@ -135,7 +136,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(87);
+      ).toBe(88);
     } finally {
       closeAndProveTeardown(database);
     }

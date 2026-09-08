@@ -10,7 +10,8 @@ import {
   type InboundAdmissionPolicy,
   inboundAdmissionCorrespondentKey,
 } from "./admission";
-import { buildInboundCaptureRequest, readInboundCaptureMode } from "./capture";
+import { createD1InboundCaptureWindowStore } from "../../features/inbound/capture-window";
+import { buildInboundCaptureRequest } from "./capture";
 import { classifyInboundCopy } from "./classify";
 import {
   extractInboundHeaders,
@@ -39,8 +40,6 @@ export interface InboundEdgeEnvironment extends InboundAdmissionConfigEnvironmen
   /** Stateful tenant reservation; absent means inbound analysis remains closed. */
   readonly INBOUND_ADMISSION_POLICY?: InboundAdmissionPolicy;
   readonly INBOUND_ANALYSIS_ENABLED?: string;
-  /** Absent by default; a validated operator-scoped, short-lived capture window. */
-  readonly INBOUND_CAPTURE_MODE?: string;
   readonly REPORTING_DOMAIN: string;
   readonly TELEMETRY_SUBJECT_KEY_SECRET?: string;
   readonly TELEMETRY_SUBJECT_KEY_SECRET_STORE?: Pick<SecretsStoreSecret, "get">;
@@ -84,8 +83,8 @@ export async function handleInboundCopyAtEdge(input: {
     return true;
   }
 
-  const captureMode = readInboundCaptureMode(
-    input.env.INBOUND_CAPTURE_MODE,
+  const captureMode = await loadCaptureMode(
+    database,
     resolution.tenantId,
     new Date(input.receivedAt),
   );
@@ -195,6 +194,22 @@ export async function handleInboundCopyAtEdge(input: {
     verdictProvenance: classified.verdictProvenance,
   });
   return true;
+}
+
+async function loadCaptureMode(
+  database: D1Database,
+  tenantId: string,
+  now: Date,
+): Promise<{ readonly expiresAt: string } | null> {
+  try {
+    const window = await createD1InboundCaptureWindowStore(database).active(tenantId, now);
+    return window === null ? null : { expiresAt: window.expiresAt };
+  } catch {
+    // Capture is optional evidence. A failed lookup must never reject or drop
+    // normal inbound analysis, and no cached value can widen its scope.
+    console.error(JSON.stringify({ event: "inbound-capture-window-unavailable" }));
+    return null;
+  }
 }
 
 async function admissionDomainKey(

@@ -481,13 +481,11 @@ describe("inbound edge integration", () => {
           setReject: vi.fn(),
         },
         env: {
-          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"], true),
           INGEST_QUEUE: { send: async (message) => void queued.push(message) },
           ...admissionConfig,
           INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
           INBOUND_ANALYSIS_ENABLED: "true",
-          INBOUND_CAPTURE_MODE:
-            "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
           REPORTING_DOMAIN: "reports.invalid",
         },
         receivedAt,
@@ -504,36 +502,32 @@ describe("inbound edge integration", () => {
     },
   );
 
-  it("does not attach capture for malformed, mismatched, expired, or overlong windows", async () => {
-    for (const mode of [
-      "not-a-mode",
-      "tenant=tenant-other;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
-      "tenant=tenant-a;issued=2026-08-24T11:00:00.000Z;expires=2026-08-24T11:59:59.999Z",
-      "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T13:00:00.001Z",
-      "tenant=tenant-a;issued=2026-08-24T12:00:00.001Z;expires=2026-08-24T12:30:00.000Z",
-    ]) {
-      const queued: unknown[] = [];
-      await handleInboundCopyAtEdge({
-        message: {
-          to: `inbound-${token}@reports.invalid`,
-          raw: stream("From: sender@source.invalid\r\nTo: user@tenant.invalid\r\n\r\n").raw,
-          rawSize: 96,
-          setReject: vi.fn(),
-        },
-        env: {
-          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
-          INGEST_QUEUE: { send: async (message) => void queued.push(message) },
-          ...admissionConfig,
-          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
-          INBOUND_ANALYSIS_ENABLED: "true",
-          INBOUND_CAPTURE_MODE: mode,
-          REPORTING_DOMAIN: "reports.invalid",
-        },
-        receivedAt,
-      });
-      expect(queued).toHaveLength(1);
-      expect(JSON.stringify(queued[0])).not.toContain('"capture"');
-    }
+  it("does not activate capture from retired configuration alone", async () => {
+    const queued: unknown[] = [];
+    const staleConfiguration = {
+      INBOUND_CAPTURE_MODE:
+        "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
+    };
+    await handleInboundCopyAtEdge({
+      message: {
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream("From: sender@source.invalid\r\nTo: user@tenant.invalid\r\n\r\n").raw,
+        rawSize: 96,
+        setReject: vi.fn(),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send: async (message) => void queued.push(message) },
+        ...admissionConfig,
+        ...staleConfiguration,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+    });
+    expect(queued).toHaveLength(1);
+    expect(JSON.stringify(queued[0])).not.toContain('"capture"');
   });
 
   it.each([
@@ -556,8 +550,6 @@ describe("inbound edge integration", () => {
           ...admissionConfig,
           INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
           INBOUND_ANALYSIS_ENABLED: "true",
-          INBOUND_CAPTURE_MODE:
-            "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
           REPORTING_DOMAIN: "reports.invalid",
         },
         receivedAt,
@@ -592,8 +584,6 @@ describe("inbound edge integration", () => {
         ...admissionConfig,
         INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
         INBOUND_ANALYSIS_ENABLED: "true",
-        INBOUND_CAPTURE_MODE:
-          "tenant=tenant-a;issued=2026-08-24T12:00:00.000Z;expires=2026-08-24T12:30:00.000Z",
         REPORTING_DOMAIN: "reports.invalid",
       },
       receivedAt,
@@ -638,7 +628,11 @@ function activeAddress(providerPath: "microsoft-365" | "google-workspace" = "mic
   };
 }
 
-function directoryDatabase(addresses: readonly unknown[], domains: readonly string[] = []) {
+function directoryDatabase(
+  addresses: readonly unknown[],
+  domains: readonly string[] = [],
+  activeCaptureWindow = false,
+) {
   return {
     prepare(sql: string) {
       return {
@@ -649,6 +643,13 @@ function directoryDatabase(addresses: readonly unknown[], domains: readonly stri
                 ? addresses
                 : domains.map((domain) => ({ domain })),
             }),
+            first: async () =>
+              sql.includes("FROM inbound_capture_window") && activeCaptureWindow
+                ? {
+                    opened_at: "2026-08-24T11:59:00.000Z",
+                    expires_at: "2026-08-24T12:30:00.000Z",
+                  }
+                : null,
           };
         },
       };

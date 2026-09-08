@@ -2,6 +2,13 @@ import { expect, it, vi } from "vitest";
 import { createProcessorHandler } from "../../src/workers/processor";
 
 const calls = vi.hoisted(() => [] as string[]);
+vi.mock("../../src/ingest/inbound/capture", () => ({
+  createD1InboundCaptureStore: vi.fn(),
+  expireInboundCaptureRecords: async () => {
+    calls.push("capture");
+    return 0;
+  },
+}));
 vi.mock("../../src/storage/inbound-retention", () => ({
   createD1InboundEvidenceRetentionDatabase: vi.fn(),
   runInboundEvidenceRetention: async () => {
@@ -33,7 +40,7 @@ it("runs replay after retained reconciliation without letting its failure fail t
         {} as Cloudflare.ProcessorEnv,
       ),
     ).resolves.toBeUndefined();
-    expect(calls).toEqual(["retention", "reconcile", "replay"]);
+    expect(calls).toEqual(["capture", "retention", "reconcile", "replay"]);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("pre-resolution-replay-failed"));
   } finally {
     log.mockRestore();

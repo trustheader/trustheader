@@ -16,6 +16,174 @@
     }
   ],
   "paths": {
+    "/api/v1/inbound/capture-window": {
+      "get": {
+        "operationId": "getInboundCaptureWindow",
+        "description": "Admin and operator only. Returns the authenticated tenant active window or null. Rejects query parameters and a request body. No capture contents are returned.",
+        "responses": {
+          "200": {
+            "description": "Current server-timed activation status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["window"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "window": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": ["state", "openedAt", "expiresAt"],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "state": {
+                                      "const": "active"
+                                    },
+                                    "openedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "expiresAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "openInboundCaptureWindow",
+        "description": "Admin and operator only. Opens a server-timed window for the authenticated tenant. Rejects client timestamps, tenant selection, extra or duplicate fields, and query parameters. A live window cannot be extended or replaced.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["durationSeconds"],
+                "additionalProperties": false,
+                "properties": {
+                  "durationSeconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3600
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Opened server-timed window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["state", "openedAt", "expiresAt"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "state": {
+                              "const": "active"
+                            },
+                            "openedAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "expiresAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "description": "An existing live window prevents activation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["state"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "state": {
+                              "const": "conflict"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/receipts/{receiptId}/authenticity-refresh": {
       "post": {
         "operationId": "refreshReceiptAuthenticity",

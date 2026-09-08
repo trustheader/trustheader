@@ -1,37 +1,34 @@
 # Inbound structure capture
 
-This root-only runbook produces sanitized provider-shape fixtures from a brief live inbound window.
+This runbook produces sanitized provider-shape fixtures from a brief live inbound window.
 It is not an email archive, a diagnostic mode for general use, or authority to change a provider
 route. Leave `INBOUND_ANALYSIS_ENABLED=true`; do not issue, revoke, or reconfigure an inbound address.
 
 ## Preconditions
 
-- The intended code revision and migrations `0054_inbound_capture.sql` and
-  `0055_inbound_capture_shape.sql` have passed their exact-head gate and are deployed to ingest and
-  processor.
+- The intended code revision and migrations `0054_inbound_capture.sql`,
+  `0055_inbound_capture_shape.sql`, and `0074_inbound_capture_window.sql` have passed their
+  exact-head gate and are deployed to app, ingest, and processor.
 - A security review covers the ingestion, queue, persistence, retention, and fixture-derivation
   path. Repeat it after any change to that path.
 - The tenant is already opted in and its provider route is active. Do not use a setup endpoint as a
   capture prerequisite.
-- The operator has approved one window of no more than 60 minutes.
+- An administrator or operator has approved one window of no more than 60 minutes.
 
 ## Enable and verify
 
-1. Set the ingest-only `INBOUND_CAPTURE_MODE` through the approved deployment control to exactly
-   `tenant=<tenant-id>;issued=<RFC3339 UTC Z instant>;expires=<RFC3339 UTC Z instant>`. The current
-   time must be inside that interval and the issued-to-expiry interval must be no more than 60
-   minutes. Do not put it in tracked configuration.
-2. Read the deployed value back. Confirm its tenant exactly matches the resolved channel tenant and
-   record only the fact that the window is active and its expiry; do not record the tenant value in a
-   public tracker, fixture, test, or report.
-3. Add the processor's `* * * * *` expiry trigger for this window only and read the deployed set
-   back. The handler logs successful passes only when it deletes rows. Never leave this temporary
-   trigger in the steady-state configuration.
-4. Send only the operator-coordinated traffic authorized for the window. Do not replay existing mail.
+1. In the authenticated inbound-setup surface, open one capture window. Select 1, 5, 15, or 60
+   minutes. The API accepts an integer duration from 1 to 3,600 seconds. The app resolves the tenant
+   and server time; it accepts no tenant, timestamp,
+   selector, or message-derived input.
+2. Read the returned active state and expiry. A live window cannot be extended or replaced; wait for
+   expiry before another opening attempt. Do not record an operational identity in a public tracker,
+   fixture, test, or report.
+3. Send only the operator-coordinated traffic authorized for the window. Do not replay existing mail.
    A re-sent-original proof needs a sender mechanism that survives the forwarding hop. Origin SPF
    alone cannot authorize that hop; preflight a surviving mechanism such as DKIM before opening the
    window. A copy rejected before the Worker is loss evidence, not a direct-shape capture.
-5. Read back only `captured_at`, `expires_at`, wrapper, selected boundary, outer/embedded header
+4. Read back only `captured_at`, `expires_at`, wrapper, selected boundary, outer/embedded header
    names, and approved-header order. Non-approved names are stored only as the fixed `other-header`
    sentinel. Use count-only telemetry for cleanup. Never query, print, or
    export any raw message, header value, subject, correspondent, address local part, body, or
@@ -51,16 +48,11 @@ If either the structural-header or approved-header cardinality ceiling is exceed
 the capture instead of persisting a truncated sequence. Treat that outcome as non-assessable; it is
 not evidence that a header was absent.
 
-## Disable and prove cleanup
+## Expiry and prove cleanup
 
-1. Remove `INBOUND_CAPTURE_MODE` from ingest immediately after the bounded read-back; do not replace
-   it with an empty or longer-lived value.
-2. Remove the temporary processor expiry trigger, restore the tracked steady-state trigger set, and
-   read it back. Read the ingest deployment configuration back and confirm the capture variable is
-   absent. The ingest path also retains bounded lazy expiry cleanup before any later valid capture
-   write; no permanent capture-expiry cron is deployed.
-3. After the recorded expiry, read back a count only and use the root-only teardown operation until
-   it is zero. A later valid capture write also deletes at most 2,048 expired rows before inserting,
-   but do not wait for future traffic to perform this window's teardown.
-4. Record only the active/inactive transition, count, expiry-cleanup outcome, and any unproven
+1. At expiry, the edge and delayed persistence both disable capture from the stored window. No Worker
+   configuration or trigger change is required.
+2. The five-minute processor maintenance removes expired shape captures; daily audit-aligned retention
+   removes activation ledger records in bounded batches. Read back counts only after expiry.
+3. Record only the active/inactive transition, count, expiry-cleanup outcome, and any unproven
    boundary. Do not classify a missing capture as a passing fixture proof.

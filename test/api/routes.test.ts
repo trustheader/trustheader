@@ -135,6 +135,8 @@ describe("API v1 routing and authentication", () => {
 
   it("defines the frozen versioned routes", () => {
     expect(API_V1_ROUTES).toEqual([
+      { method: "GET", path: "/api/v1/inbound/capture-window" },
+      { method: "POST", path: "/api/v1/inbound/capture-window" },
       { method: "GET", path: "/api/v1/inbound/correspondents" },
       { method: "GET", path: "/api/v1/inbound/correspondents/:domain" },
       { method: "GET", path: "/api/v1/inbound/signals" },

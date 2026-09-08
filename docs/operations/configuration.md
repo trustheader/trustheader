@@ -49,14 +49,14 @@ See [ingest hardening](../ingest/hostile-input.md) for the hardening rationale b
 | ---------------------- | ------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `BLOCKLIST_ENABLED`    | processor    | `false`      | Passes `blocklistEnabled` into the assessment orchestrator, which gates the blocklist check.                                                                                                                                                                                                                | <span class="status-implemented">Enabled in this configured deployment; opt-in by default for self-hosters</span> |
 | `LOOKALIKE_ENABLED`    | processor    | `true`       | Gates certificate-transparency lookalike-domain observation (`src/coordination/lookalike.ts:64`). Tracked on by default in this deployment; an operator can set it to a falsy value to turn it off.                                                                                                         | <span class="status-implemented">Implemented</span>                                                               |
-| `INBOUND_CAPTURE_MODE` | ingest       | Absent (off) | A root-only, tenant-bound structural-capture window in the exact form `tenant=<tenant-id>;issued=<RFC3339 UTC Z instant>;expires=<RFC3339 UTC Z instant>`. It is accepted only when it matches the resolved tenant, the current time is inside the interval, and the interval is no longer than 60 minutes. | <span class="status-disabled">Disabled by default</span>                                                          |
 
 `BLOCKLIST_ENABLED=true` alone is not sufficient. The configured processor resolves `BLOCKLIST_DQS_KEY`
 from `BLOCKLIST_DQS_KEY_STORE` first, with a direct secret fallback for self-hosters. If neither is
 configured, the check remains absent from the registry rather than reporting misleading skipped coverage.
 
-`INBOUND_CAPTURE_MODE` is deliberately absent from tracked deployment configuration. It is not a
-feature rollout and must never be made persistent: see the [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md).
+Inbound structure capture is a tenant-scoped data action, not a Worker configuration variable. An
+administrator or operator opens a server-timed window of at most one hour through the authenticated
+surface; see the [inbound structure-capture runbook](../runbooks/inbound-structure-capture.md).
 
 ### Direct telemetry export
 

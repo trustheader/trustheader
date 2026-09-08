@@ -4,12 +4,15 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { inboundAdmissionCorrespondentKey } from "../../src/ingest/inbound/admission";
 import { createD1InboundCaptureStore } from "../../src/ingest/inbound/capture";
+import { createD1InboundCaptureWindowStore } from "../../src/features/inbound/capture-window";
 import { handleInboundCopyAtEdge } from "../../src/ingest/inbound/edge";
 import { isInboundCopyMessage, persistInboundCopyMessage } from "../../src/ingest/inbound/queue";
-import type { InboundQueueMessage } from "../../src/ingest/inbound/types";
+import type { InboundCopyMessage, InboundQueueMessage } from "../../src/ingest/inbound/types";
 
 const tenantId = "wave48-capture-control";
 const token = "b".repeat(48);
+const expiredTenantId = "wave51-capture-expired-control";
+const expiredToken = "c".repeat(48);
 const reportingDomain = "reports.invalid";
 const admissionKeyPrefix = inboundAdmissionCorrespondentKey("a".repeat(64)).split(
   "a".repeat(64),
@@ -27,17 +30,22 @@ declare module "cloudflare:test" {
 beforeAll(async () => {
   const database = required(env.DB);
   await applyD1Migrations(database, env.TEST_MIGRATIONS);
+  await seedInboundTenant(database, tenantId, token);
+  await seedInboundTenant(database, expiredTenantId, expiredToken);
+});
+
+async function seedInboundTenant(database: D1Database, tenant: string, addressToken: string) {
   await database.batch([
     database
       .prepare("INSERT OR IGNORE INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
-      .bind(tenantId, "Wave 48 synthetic capture control", "2026-09-07T00:00:00.000Z"),
+      .bind(tenant, "Synthetic capture control", "2026-09-07T00:00:00.000Z"),
     database
       .prepare(
         `INSERT OR IGNORE INTO monitored_domain
           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
          VALUES (?, ?, ?, 'central', ?, 1)`,
       )
-      .bind(tenantId, "tenant.invalid", "2026-09-07T00:00:00.000Z", "synthetic-token"),
+      .bind(tenant, "tenant.invalid", "2026-09-07T00:00:00.000Z", "synthetic-token"),
     database
       .prepare(
         `INSERT OR IGNORE INTO inbound_channel (
@@ -45,28 +53,30 @@ beforeAll(async () => {
           receipt_verification_state, enabled_at, receipt_observed_at, updated_at
         ) VALUES (?, 'enabled', ?, 'microsoft-365', 'unverified', ?, NULL, ?)`,
       )
-      .bind(tenantId, token, "2026-09-07T00:00:00.000Z", "2026-09-07T00:00:00.000Z"),
+      .bind(tenant, addressToken, "2026-09-07T00:00:00.000Z", "2026-09-07T00:00:00.000Z"),
   ]);
-});
+}
 
 describe("wave 48 inbound capture D1 control", () => {
   it("distinguishes persisted route captures from the structural guard before capture persistence", async () => {
     const logs = vi.spyOn(console, "log");
     const database = required(env.DB);
     const receivedAt = new Date().toISOString();
-    const captureMode = activeCaptureMode(receivedAt);
+    await openCaptureWindow(tenantId, receivedAt);
 
     const direct = await deliverAndPersist({
       raw: directCopy(),
       receiptId: "wave48-capture-direct",
       receivedAt,
-      captureMode,
+      tenantId,
+      token,
     });
     const wrapped = await deliverAndPersist({
       raw: journalWrapper(),
       receiptId: "wave48-capture-wrapped",
       receivedAt,
-      captureMode,
+      tenantId,
+      token,
     });
 
     expect(direct.capture).toBeDefined();
@@ -93,7 +103,8 @@ describe("wave 48 inbound capture D1 control", () => {
       raw: overlongDirectCopy(),
       receiptId: "wave48-capture-overlong",
       receivedAt,
-      captureMode,
+      tenantId,
+      token,
     });
     expect(overlong.capture).toBeUndefined();
 
@@ -128,18 +139,91 @@ describe("wave 48 inbound capture D1 control", () => {
     ]);
     logs.mockRestore();
   });
+
+  it("keeps normal evidence after actual D1 expiry, then persists after valid retired-window renewal", async () => {
+    const database = required(env.DB);
+    const receivedAt = new Date(Date.now() - 10 * 60 * 1_000).toISOString();
+    await insertCaptureWindow(
+      expiredTenantId,
+      new Date(Date.parse(receivedAt) - 1_000).toISOString(),
+      new Date(Date.parse(receivedAt) + 60_000).toISOString(),
+    );
+    const beforeEvidence = await countRows(database, expiredTenantId, "inbound_evidence");
+    const beforeCapture = await countRows(database, expiredTenantId, "inbound_capture");
+    const queued = await admitWithoutPersistence({
+      raw: directCopy(),
+      receiptId: "wave48-capture-expired",
+      receivedAt,
+      tenantId: expiredTenantId,
+      token: expiredToken,
+    });
+    expect(queued.capture).toBeDefined();
+
+    await persistInboundCopyMessage(
+      database,
+      queued,
+      undefined,
+      createD1InboundCaptureStore(database),
+    );
+
+    await expect(countRows(database, expiredTenantId, "inbound_evidence")).resolves.toBe(
+      beforeEvidence + 1,
+    );
+    await expect(countRows(database, expiredTenantId, "inbound_capture")).resolves.toBe(
+      beforeCapture,
+    );
+
+    const renewedAt = new Date();
+    await expect(
+      createD1InboundCaptureWindowStore(database).open({
+        tenantId: expiredTenantId,
+        openedBy: "synthetic-operator",
+        durationSeconds: 60,
+        now: renewedAt,
+      }),
+    ).resolves.toMatchObject({ state: "active" });
+    const restored = await deliverAndPersist({
+      raw: directCopy(),
+      receiptId: "wave48-capture-restored",
+      receivedAt: renewedAt.toISOString(),
+      tenantId: expiredTenantId,
+      token: expiredToken,
+    });
+    expect(restored.capture).toBeDefined();
+    await expect(countRows(database, expiredTenantId, "inbound_capture")).resolves.toBe(
+      beforeCapture + 1,
+    );
+  });
 });
 
 async function deliverAndPersist(input: {
   readonly raw: string;
   readonly receiptId: string;
   readonly receivedAt: string;
-  readonly captureMode: string;
+  readonly tenantId: string;
+  readonly token: string;
 }) {
+  const message = await admitWithoutPersistence(input);
+  await persistInboundCopyMessage(
+    required(env.DB),
+    message,
+    undefined,
+    createD1InboundCaptureStore(required(env.DB)),
+  );
+  return message;
+}
+
+async function admitWithoutPersistence(input: {
+  readonly raw: string;
+  readonly receiptId: string;
+  readonly receivedAt: string;
+  readonly tenantId: string;
+  readonly token: string;
+}): Promise<InboundCopyMessage> {
   const queued: InboundQueueMessage[] = [];
   await handleInboundCopyAtEdge({
     message: {
-      to: `inbound-${token}@${reportingDomain}`,
+      to: `inbound-${input.token}@${reportingDomain}`,
       raw: stream(input.raw),
       rawSize: new TextEncoder().encode(input.raw).byteLength,
       setReject(reason) {
@@ -150,12 +234,11 @@ async function deliverAndPersist(input: {
       DB: required(env.DB),
       INGEST_QUEUE: { send: async (message) => void queued.push(message) },
       INBOUND_ANALYSIS_ENABLED: "true",
-      INBOUND_CAPTURE_MODE: input.captureMode,
       INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE: "100",
       INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY: "100",
       INBOUND_ADMISSION_POLICY: {
         reserve: async (reservation) => {
-          expect(reservation.tenantId).toBe(tenantId);
+          expect(reservation.tenantId).toBe(input.tenantId);
           expect(
             reservation.correspondentKey.startsWith(admissionKeyPrefix ?? "inbound-admission-v1:"),
           ).toBe(true);
@@ -183,20 +266,44 @@ async function deliverAndPersist(input: {
   const message = queued[0];
   if (!isInboundCopyMessage(message))
     throw new Error("synthetic control did not queue an inbound copy");
-  await persistInboundCopyMessage(
-    required(env.DB),
-    message,
-    undefined,
-    createD1InboundCaptureStore(required(env.DB)),
-  );
   return message;
 }
 
-function activeCaptureMode(receivedAt: string): string {
+async function openCaptureWindow(tenant: string, receivedAt: string): Promise<void> {
   const received = new Date(receivedAt);
-  const issuedAt = new Date(received.getTime() - 1_000).toISOString();
-  const expiresAt = new Date(received.getTime() + 5 * 60 * 1_000).toISOString();
-  return `tenant=${tenantId};issued=${issuedAt};expires=${expiresAt}`;
+  await insertCaptureWindow(
+    tenant,
+    new Date(received.getTime() - 1_000).toISOString(),
+    new Date(received.getTime() + 5 * 60 * 1_000).toISOString(),
+  );
+}
+
+async function insertCaptureWindow(
+  tenant: string,
+  openedAt: string,
+  expiresAt: string,
+): Promise<void> {
+  await required(env.DB)
+    .prepare(
+      `INSERT OR IGNORE INTO inbound_capture_window (
+        tenant_id, opened_at, expires_at, opened_by, retired_at
+      ) VALUES (?, ?, ?, ?, NULL)`,
+    )
+    .bind(tenant, openedAt, expiresAt, "synthetic-operator")
+    .run();
+}
+
+async function countRows(
+  database: D1Database,
+  tenant: string,
+  table: "inbound_evidence" | "inbound_capture",
+) {
+  const result = await database
+    .prepare(`SELECT count(*) AS count FROM ${table} WHERE tenant_id = ?`)
+    .bind(tenant)
+    .first<{ count: number }>();
+  if (result === null) throw new Error("synthetic control count missing");
+  return result.count;
 }
 
 function directCopy(): string {
