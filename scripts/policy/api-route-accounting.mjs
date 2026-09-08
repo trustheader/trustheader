@@ -5,6 +5,18 @@ import ts from "typescript";
 
 export const PROGRAMMATIC_ONLY_ROUTES = [
   {
+    method: "GET",
+    path: "/api/v1/inbound/capture-disposition",
+    reason:
+      "Authenticated operator readback of the latest expired capture window's count-only disposal ledger, without a dashboard control.",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/inbound/capture-disposition",
+    reason:
+      "Authenticated operator disposal of the latest expired capture window's bounded tenant cohort, without a dashboard control.",
+  },
+  {
     method: "POST",
     path: "/api/v1/receipts/:receiptId/authenticity-refresh",
     reason:
