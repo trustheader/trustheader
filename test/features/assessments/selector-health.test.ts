@@ -355,7 +355,7 @@ describe("selector snapshot storage reads", () => {
     expect(captures[0]?.sql).toContain("CROSS JOIN domain_dns_snapshot_record AS record");
     expect(captures[0]?.sql.match(/\bdomain_dns_snapshot\b/gu) ?? []).toHaveLength(0);
     expect(captures[0]?.sql.match(/\bdomain_dns_snapshot_record\b/gu)).toHaveLength(1);
-    expect(captures[0]?.sql).toContain("lower(record.selector_key) = history.selector_key");
+    expect(captures[0]?.sql).toContain("retained.selector_key = lower(record.selector_key)");
     expect(captures[0]?.sql).not.toContain("lower(trim(record.selector_key))");
     expect(captures[0]?.sql).toContain("ORDER BY lower(record.selector_key)");
     expect(captures[1]?.bindings).toEqual(["tenant-a", "example.invalid"]);

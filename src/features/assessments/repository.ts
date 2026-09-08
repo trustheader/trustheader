@@ -179,25 +179,35 @@ const complianceTrendSql = `
 `;
 
 const selectorSnapshotHistorySql = `
+  WITH selected_snapshots AS (
+    SELECT DISTINCT history.tenant_id, history.domain, history.snapshot_id, history.observed_at
+    FROM dkim_selector_snapshot_history AS history
+    WHERE history.tenant_id = ?
+      AND history.domain = ?
+  )
   SELECT
-    history.tenant_id,
-    history.snapshot_id,
-    history.observed_at,
+    snapshot.tenant_id,
+    snapshot.snapshot_id,
+    snapshot.observed_at,
     record.selector_key,
     record.state,
     record.answer_index,
     record.value
-  FROM dkim_selector_snapshot_history AS history
+  FROM selected_snapshots AS snapshot
   CROSS JOIN domain_dns_snapshot_record AS record
-  WHERE history.tenant_id = ?
-    AND history.domain = ?
-    AND record.tenant_id = history.tenant_id
-    AND record.snapshot_id = history.snapshot_id
+  WHERE record.tenant_id = snapshot.tenant_id
+    AND record.snapshot_id = snapshot.snapshot_id
     AND record.record_kind = 'dkim'
     AND record.record_type = 'TXT'
     AND trim(record.selector_key) <> ''
-    AND lower(record.selector_key) = history.selector_key
-  ORDER BY lower(record.selector_key), history.observed_at, history.snapshot_id, record.answer_index
+    AND EXISTS (
+      SELECT 1 FROM dkim_selector_snapshot_history AS retained
+      WHERE retained.tenant_id = snapshot.tenant_id
+        AND retained.domain = snapshot.domain
+        AND retained.selector_key = lower(record.selector_key)
+        AND retained.snapshot_id = snapshot.snapshot_id
+    )
+  ORDER BY lower(record.selector_key), snapshot.observed_at, snapshot.snapshot_id, record.answer_index
 `;
 
 const selectorDiscoveryClaimsSql = `
