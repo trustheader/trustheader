@@ -7,6 +7,27 @@ import {
   validateReleasePleaseConfig,
 } from "../../scripts/policy/production-deploy.mjs";
 
+function uploadPath(output, target) {
+  const exit = `${output.replace(/_output$/u, "")}_exit`;
+  const secrets =
+    target === "$worker_env" ? "" : ` --secrets-file "$RUNNER_TEMP/${target}-secrets.json"`;
+  const command = `npx wrangler versions upload --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "${target}"${secrets}`;
+  return `          set +e
+          ${output}="$(${command.replace("upload --cwd", "upload --strict --cwd")} 2>&1)"
+          ${exit}=$?
+          set -e
+          if [[ $${exit} -ne 0 ]]; then
+            if [[ "$${output}" == *'last updated via the script API'* && "$${output}" == *'Aborting the upload operation because of conflicts'* ]]; then
+              ${output}="$(${command})"
+            else
+              exit "$${exit}"
+            fi
+          fi`.replaceAll(
+    `--env "${target}"`,
+    target === "$worker_env" ? `--env "${target}"` : `--env ${target}`,
+  );
+}
+
 const productionWorkflow = `
 name: Release
 on:
@@ -59,12 +80,11 @@ jobs:
           cleanup() { rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"; }
           trap cleanup EXIT
           node scripts/ci/write-production-secret-files.mjs
-          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"
-          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"
+${uploadPath("app_output", "app")}
+${uploadPath("mcp_output", "mcp")}
       - name: Upload the ordinary Workers
         run: |
-          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env ingest
-          if [[ "$upload_output" == *'last updated via the script API'* && "$upload_output" == *'Aborting the upload operation because of conflicts'* ]]; then retry-without-strict; fi
+${uploadPath("upload_output", "$worker_env")}
       - run: npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
       - run: npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app
       - run: node scripts/ci/verify-deployed-triggers.mjs
@@ -157,6 +177,83 @@ describe("release-only production mutation policy", () => {
       validateProductionMutationSurface(".github/workflows/release.yml", productionWorkflow),
     ).toEqual([]);
   });
+
+  it.each(["upload_output", "app_output", "mcp_output"])(
+    "rejects a missing conflict guard for %s even when the other paths remain guarded",
+    (output) => {
+      const workflow = readFileSync(".github/workflows/release.yml", "utf8");
+      const guard = workflow
+        .split("\n")
+        .find(
+          (line) =>
+            line.includes(`"$${output}"`) && line.includes("last updated via the script API"),
+        );
+      expect(guard).toBeDefined();
+      const missing = workflow.replace(
+        guard,
+        guard.replace("last updated via the script API", "unrelated"),
+      );
+      expect(validateProductionWorkflowSource(missing).join("\n")).toContain(
+        "retry without --strict",
+      );
+      // A third copy of another path's guard must not replace this path's guard.
+      const other = workflow
+        .split("\n")
+        .find(
+          (line) =>
+            !line.includes(`"$${output}"`) && line.includes("last updated via the script API"),
+        );
+      expect(
+        validateProductionWorkflowSource(missing.replace(other, `${other}\n${other}`)).join("\n"),
+      ).toContain("retry without --strict");
+    },
+  );
+
+  it.each(["upload_output", "app_output", "mcp_output"])(
+    "rejects a loose conflict conjunction or strict retry for %s",
+    (output) => {
+      const workflow = readFileSync(".github/workflows/release.yml", "utf8");
+      const guard = workflow
+        .split("\n")
+        .find(
+          (line) =>
+            line.includes(`"$${output}"`) && line.includes("last updated via the script API"),
+        );
+      expect(guard).toBeDefined();
+      expect(
+        validateProductionWorkflowSource(
+          workflow.replace(guard, guard.replace(" && ", " || ")),
+        ).join("\n"),
+      ).toContain("cannot swallow an unrelated strict conflict");
+      const retry = workflow
+        .split("\n")
+        .find(
+          (line) => line.includes(`${output}=`) && line.includes("wrangler versions upload --cwd"),
+        );
+      expect(retry).toBeDefined();
+      expect(
+        validateProductionWorkflowSource(
+          workflow.replace(retry, retry.replace("upload --cwd", "upload --strict --cwd")),
+        ).join("\n"),
+      ).toContain("retry without --strict");
+      const wrongEnvironmentRetry = retry.replace(/--env (?:"\$worker_env"|app|mcp)/u, "--env public");
+      expect(
+        validateProductionWorkflowSource(workflow.replace(retry, wrongEnvironmentRetry)).join("\n"),
+      ).toContain("retry without --strict");
+      expect(
+        validateProductionWorkflowSource(
+          workflow.replace(retry, retry.replace(`${output}=`, "other_output=")),
+        ).join("\n"),
+      ).toContain("retry without --strict");
+      expect(
+        validateProductionWorkflowSource(workflow.replace(guard, `# ${guard}`)).join("\n"),
+      ).toContain("retry without --strict");
+      const outsideArm = `${/^\s*/u.exec(guard)[0]}else\n${retry}`;
+      expect(
+        validateProductionWorkflowSource(workflow.replace(retry, outsideArm)).join("\n"),
+      ).toContain("retry without --strict");
+    },
+  );
 
   it("rejects top-level concurrency that can replace an exact-SHA authority event", () => {
     const lossyQueue = productionWorkflow.replace(
@@ -264,8 +361,8 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
 
   it("rejects secret-file creation, upload and cleanup split across steps", () => {
     const separated = productionWorkflow.replace(
-      `      - run: |\n          cleanup() { rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"; }\n          trap cleanup EXIT\n          node scripts/ci/write-production-secret-files.mjs\n          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"\n          npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"`,
-      `      - run: node scripts/ci/write-production-secret-files.mjs\n      - run: npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --secrets-file "$RUNNER_TEMP/app-secrets.json"\n      - run: npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env mcp --secrets-file "$RUNNER_TEMP/mcp-secrets.json"\n      - run: trap cleanup EXIT`,
+      "          node scripts/ci/write-production-secret-files.mjs",
+      "      - run: node scripts/ci/write-production-secret-files.mjs\n      - run: |",
     );
 
     expect(validateProductionWorkflowSource(separated).join("\n")).toContain(

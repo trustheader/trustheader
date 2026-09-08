@@ -214,6 +214,59 @@ describe("failure-report retention policy", () => {
     expect(events).toEqual(["tombstone", "raw", "derived"]);
   });
 
+  it("enforces one oldest-first target budget across expired reports and triage archives", async () => {
+    const database: FailureRetentionDatabase = {
+      first: () => Promise.resolve(null),
+      all<T>(command: SqlCommand): Promise<readonly T[]> {
+        if (command.sql.includes("FROM ingest_triage")) {
+          return Promise.resolve([
+            {
+              tenant_id: "tenant-a",
+              r2_key: "raw/unknown/2026-08-01/older-triage.eml",
+              received_at: "2026-08-01T00:00:00.000Z",
+            } as T,
+          ]);
+        }
+        return Promise.resolve([
+          {
+            tenant_id: "tenant-a",
+            report_id: 77,
+            r2_key: "raw/dmarc-failure/2026-08-02/newer-report.eml",
+            received_at: "2026-08-02T00:00:00.000Z",
+          } as T,
+        ]);
+      },
+      batch: () => Promise.resolve(),
+    };
+    const deleted: string[] = [];
+
+    await expect(
+      expireFailureReports({
+        database,
+        archive: {
+          delete(key) {
+            deleted.push(key);
+            return Promise.resolve();
+          },
+        },
+        tenantId: "tenant-a",
+        now: new Date("2026-08-20T00:00:00.000Z"),
+        retentionDays: 7,
+        limit: 1,
+      }),
+    ).resolves.toEqual({
+      purgedReportIds: [],
+      triageArchiveTargets: [
+        {
+          tenantId: "tenant-a",
+          r2Key: "raw/unknown/2026-08-01/older-triage.eml",
+        },
+      ],
+      hasMore: true,
+    });
+    expect(deleted).toEqual(["raw/unknown/2026-08-01/older-triage.eml"]);
+  });
+
   it("purges live failure reports archived under raw/unknown but rejects unrelated prefixes", async () => {
     let key = "raw/unknown/2026-08-18/live.eml";
     const deleted: string[] = [];
@@ -262,11 +315,13 @@ describe("failure-report retention policy", () => {
         tenant_id: "tenant-a",
         report_id: 77,
         r2_key: "raw/dmarc-failure/2026-08-01/first.eml",
+        received_at: "2026-08-01T00:00:00.000Z",
       },
       {
         tenant_id: "tenant-a",
         report_id: 78,
         r2_key: "raw/dmarc-failure/2026-08-02/second.eml",
+        received_at: "2026-08-02T00:00:00.000Z",
       },
     ];
     const allCommands: SqlCommand[] = [];
@@ -412,6 +467,7 @@ describe("failure-report retention policy", () => {
       tenant_id: "tenant-a",
       report_id: index + 1,
       r2_key: `raw/dmarc-failure/2026-08-01/report-${String(index + 1)}.eml`,
+      received_at: `2026-08-01T00:00:${String(index).padStart(2, "0")}.000Z`,
     }));
     const database: FailureRetentionDatabase = {
       first<T>(command: SqlCommand): Promise<T | null> {

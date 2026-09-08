@@ -17,13 +17,19 @@ describe("inbound correspondent read model", () => {
       expect.objectContaining({
         domain: "sender.invalid",
         volume: 3,
-        firstContact: false,
+        firstContact: true,
         forwardedVolume: 1,
         listVolume: 1,
         verdictMix: { pass: 1, fail: 0, none: 0, notAssessable: 0 },
         arcEvidence: [
-          expect.objectContaining({ receivedAt: "2026-08-26T10:01:00.000Z" }),
-          expect.objectContaining({ listIdDomains: ["list.invalid"] }),
+          expect.objectContaining({
+            receivedAt: "2026-08-26T10:01:00.000Z",
+            postureExclusion: "forwarded",
+          }),
+          expect.objectContaining({
+            listIdDomains: ["list.invalid"],
+            postureExclusion: "list",
+          }),
         ],
       }),
     ]);
@@ -156,7 +162,7 @@ function evidence(
       arcSeals: [],
       listIdDomains,
     }),
-    verdicts_json: JSON.stringify(verdicts),
+    verdicts_json: JSON.stringify(verdicts.map(({ result }) => ({ method: "dmarc", result }))),
     first_contact: receivedAt === firstSeenAt ? 1 : 0,
   };
 }

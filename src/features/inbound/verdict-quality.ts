@@ -13,6 +13,7 @@ export type InboundQualityReason =
   | "forwarded-re-evaluation"
   | "missing-expected-headers"
   | "wrapper-only-evidence"
+  | "receiving-route-unavailable"
   | "mx-observation-unavailable"
   | "no-evaluable-evidence";
 
@@ -379,8 +380,8 @@ export function assessInboundEvidence(input: InboundQualityInput): InboundQualit
   if (mx?.status === "unavailable" || mx === undefined || mx === null || hosts.length === 0) {
     return quality(
       "unavailable",
-      "mx-observation-unavailable",
-      "MX observation is unavailable or empty. No inbound verdict or score is produced until the receiving path can be checked.",
+      unavailableReasonFor(mx, trustedMxSelected),
+      unavailableRemediationFor(mx, trustedMxSelected),
       evidence,
     );
   }
@@ -573,6 +574,29 @@ function selectedMxObservation(
   return input.mxObservation ?? input.mx;
 }
 
+function unavailableReasonFor(
+  observation: InboundMxObservation | null | undefined,
+  trustedMxSelected: boolean,
+): InboundQualityReason {
+  if (
+    trustedMxSelected &&
+    isTrustedInboundMxObservation(observation) &&
+    observation.unavailableReason === "receiving-domain-unavailable"
+  ) {
+    return "receiving-route-unavailable";
+  }
+  return "mx-observation-unavailable";
+}
+
+function unavailableRemediationFor(
+  observation: InboundMxObservation | null | undefined,
+  trustedMxSelected: boolean,
+): string {
+  return unavailableReasonFor(observation, trustedMxSelected) === "receiving-route-unavailable"
+    ? "Configure the tenant's trusted receiving route before scoring inbound mail."
+    : "MX observation is unavailable or empty. No inbound verdict or score is produced until the receiving path can be checked.";
+}
+
 function isTrustedInboundMxObservation(value: unknown): value is TrustedInboundMxObservation {
   if (
     !isObjectRecord(value) ||
@@ -582,11 +606,15 @@ function isTrustedInboundMxObservation(value: unknown): value is TrustedInboundM
   ) {
     return false;
   }
+  const missingReceivingRoute =
+    value.status === "unavailable" &&
+    value.receivingDomain === "" &&
+    value.unavailableReason === "receiving-domain-unavailable";
   if (
     (value.status !== "available" && value.status !== "unavailable") ||
     value.source !== "domain-dns-snapshot" ||
     normalizedTenantId(value.tenantId) !== value.tenantId ||
-    normalizedDomain(value.receivingDomain) !== value.receivingDomain ||
+    (!missingReceivingRoute && normalizedDomain(value.receivingDomain) !== value.receivingDomain) ||
     (value.observedAt !== null &&
       canonicalObservationTime(value.observedAt) !== value.observedAt) ||
     !Array.isArray(value.hosts) ||
@@ -606,11 +634,32 @@ function isTrustedInboundMxObservation(value: unknown): value is TrustedInboundM
   }
   if (
     value.status === "unavailable" &&
-    (value.hosts.length !== 0 || value.unavailableReason === null)
+    (value.hosts.length !== 0 || !isTrustedInboundMxObservationReason(value.unavailableReason))
   ) {
     return false;
   }
   return true;
+}
+
+function isTrustedInboundMxObservationReason(
+  value: unknown,
+): value is TrustedInboundMxObservationReason {
+  return (
+    value === "tenant-unavailable" ||
+    value === "receiving-domain-unavailable" ||
+    value === "clock-unavailable" ||
+    value === "mailbox-domains-unavailable" ||
+    value === "gateway-list-unavailable" ||
+    value === "snapshot-unavailable" ||
+    value === "snapshot-invalid" ||
+    value === "snapshot-tenant-mismatch" ||
+    value === "snapshot-domain-mismatch" ||
+    value === "snapshot-observation-invalid" ||
+    value === "snapshot-future" ||
+    value === "snapshot-stale" ||
+    value === "mx-records-unavailable" ||
+    value === "mx-records-invalid"
+  );
 }
 
 function trustedMxObservation(value: {
@@ -959,6 +1008,7 @@ function reasonFromStoredValue(value: unknown): InboundQualityReason {
     value === "forwarded-re-evaluation" ||
     value === "missing-expected-headers" ||
     value === "wrapper-only-evidence" ||
+    value === "receiving-route-unavailable" ||
     value === "mx-observation-unavailable" ||
     value === "no-evaluable-evidence"
   ) {
@@ -977,6 +1027,8 @@ function remediationFor(reason: InboundQualityReason): string {
       return "Configure header preservation and repeat the bounded test before scoring inbound mail.";
     case "wrapper-only-evidence":
       return "Preserve and deliver the original message headers before relying on inbound verdicts.";
+    case "receiving-route-unavailable":
+      return "Configure the tenant's trusted receiving route before scoring inbound mail.";
     case "mx-observation-unavailable":
       return "Retry DNS and evidence collection before scoring inbound mail.";
     case "no-evaluable-evidence":

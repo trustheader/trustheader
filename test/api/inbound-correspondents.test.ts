@@ -196,6 +196,7 @@ function row(senderDomain: string, receivedAt: string) {
       arcSeals: [],
       listIdDomains: [],
     }),
-    verdicts_json: JSON.stringify([{ result: "pass" }]),
+    verdicts_json: JSON.stringify([{ method: "dmarc", result: "pass" }]),
+    first_contact: 1,
   };
 }

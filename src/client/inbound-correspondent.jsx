@@ -152,10 +152,12 @@ function CorrespondentFacts({ correspondent, evidenceCount }) {
         : "Unavailable",
     ],
     ["Header snapshots", evidenceCount],
+    ["First-contact evidence", correspondent.firstContact ? "Present" : "Not retained"],
   ];
   return (
     <dl
-      className="grid grid-cols-2 divide-x divide-y divide-border border-y border-border bg-surface lg:grid-cols-4 lg:divide-y-0"
+      className="grid grid-cols-2 divide-x divide-y divide-border border-y border-border bg-surface lg:grid-cols-5 lg:divide-y-0"
+      data-first-contact-evidence={correspondent.firstContact ? "present" : "not-retained"}
       data-inbound-facts="correspondent"
     >
       {facts.map(([label, value]) => (
@@ -220,6 +222,12 @@ function EvidenceList({ evidence }) {
               ARC seals
             </th>
             <th className="border-b border-border px-2 py-2 text-left" scope="col">
+              List-ID domains
+            </th>
+            <th className="border-b border-border px-2 py-2 text-left" scope="col">
+              Posture treatment
+            </th>
+            <th className="border-b border-border px-2 py-2 text-left" scope="col">
               Disclosure
             </th>
           </tr>
@@ -240,6 +248,10 @@ function EvidenceList({ evidence }) {
               </td>
               <td className="px-2 py-3">{Array.isArray(item.seals) ? item.seals.length : 0}</td>
               <td className="px-2 py-3">
+                {Array.isArray(item.listIdDomains) ? item.listIdDomains.length : 0}
+              </td>
+              <td className="px-2 py-3">{postureExclusionLabel(item.postureExclusion)}</td>
+              <td className="px-2 py-3">
                 Only allowlisted header-derived metadata is shown. No body, subject, or address
                 local part is available.
               </td>
@@ -249,4 +261,17 @@ function EvidenceList({ evidence }) {
       </table>
     </div>
   );
+}
+
+function postureExclusionLabel(value) {
+  switch (value) {
+    case "forwarded":
+      return "Excluded from observed posture (forwarded copy)";
+    case "list":
+      return "Excluded from observed posture (list traffic)";
+    case "forwarded-and-list":
+      return "Excluded from observed posture (forwarded list traffic)";
+    default:
+      return "Excluded from observed posture";
+  }
 }

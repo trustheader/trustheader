@@ -38,9 +38,14 @@ interface FailureTargetRow {
   readonly r2_key: string;
 }
 
+interface ExpiredFailureTargetRow extends FailureTargetRow {
+  readonly received_at: string;
+}
+
 interface FailureTriageTargetRow {
   readonly tenant_id: string;
   readonly r2_key: string;
+  readonly received_at: string;
 }
 
 export interface FailureTriageArchiveTarget {
@@ -53,6 +58,10 @@ interface PurgeDependencies {
   readonly archive: FailureArchiveDeleter;
   readonly tenantId: string;
 }
+
+type ExpiryTarget =
+  | { readonly kind: "report"; readonly row: ExpiredFailureTargetRow }
+  | { readonly kind: "triage"; readonly row: FailureTriageTargetRow };
 
 export function createD1FailureRetentionDatabase(db: D1Database): FailureRetentionDatabase {
   return {
@@ -181,9 +190,9 @@ export async function expireFailureReports(
   if (!Number.isFinite(now)) throw new Error("now must be a valid date");
   const cutoff = new Date(now - policy.maxAgeSeconds * 1000).toISOString();
   const limit = requiredLimit(input.limit ?? DEFAULT_PURGE_LIMIT);
-  const rows = await input.database.all<FailureTargetRow>({
+  const rows = await input.database.all<ExpiredFailureTargetRow>({
     sql: `SELECT
-        f.tenant_id, f.report_id, r.r2_key
+        f.tenant_id, f.report_id, r.r2_key, r.received_at
       FROM dmarc_failure_report f
       INNER JOIN report r
         ON r.tenant_id = f.tenant_id AND r.id = f.report_id
@@ -195,7 +204,7 @@ export async function expireFailureReports(
   });
   const triageRows = await input.database.all<FailureTriageTargetRow>({
     sql: `SELECT
-        t.tenant_id, t.r2_key
+        t.tenant_id, t.r2_key, MIN(t.received_at) AS received_at
       FROM ingest_triage t
       WHERE t.tenant_id = ?
         AND t.kind IN ('unknown', 'malformed', 'unmonitored', 'duplicate')
@@ -219,24 +228,36 @@ export async function expireFailureReports(
       LIMIT ?`,
     params: [tenantId, cutoff, limit + 1],
   });
-  const reportResult = await purgeTargets(input, rows, limit);
-  const triageArchiveTargets = triageRows
-    .slice(0, limit)
-    .map((row) => failureTriageArchiveTarget(row, tenantId));
-  for (const target of triageArchiveTargets) {
-    await input.database.batch([tombstoneCommand(target.tenantId, target.r2Key)]);
-    await input.archive.delete(target.r2Key);
+  const selected = [
+    ...rows.map((row): ExpiryTarget => ({ kind: "report", row })),
+    ...triageRows.map((row): ExpiryTarget => ({ kind: "triage", row })),
+  ]
+    .sort(compareExpiryTargets)
+    .slice(0, limit);
+  const purgedReportIds: number[] = [];
+  const triageArchiveTargets: FailureTriageArchiveTarget[] = [];
+  for (const target of selected) {
+    if (target.kind === "report") {
+      const failure = failureTarget(target.row, tenantId);
+      await purgeFailureTarget(input, failure);
+      purgedReportIds.push(failure.report_id);
+      continue;
+    }
+    const triage = failureTriageArchiveTarget(target.row, tenantId);
+    await input.database.batch([tombstoneCommand(triage.tenantId, triage.r2Key)]);
+    await input.archive.delete(triage.r2Key);
     await input.database.batch([
       {
         sql: "DELETE FROM ingest_triage WHERE tenant_id = ? AND r2_key = ?",
-        params: [target.tenantId, target.r2Key],
+        params: [triage.tenantId, triage.r2Key],
       },
     ]);
+    triageArchiveTargets.push(triage);
   }
   return {
-    purgedReportIds: reportResult.purgedReportIds,
+    purgedReportIds,
     triageArchiveTargets,
-    hasMore: reportResult.hasMore || triageRows.length > limit,
+    hasMore: rows.length + triageRows.length > limit,
   };
 }
 
@@ -371,6 +392,16 @@ function failureTriageArchiveTarget(
     throw new Error("Failure triage target crossed its storage boundary");
   }
   return { tenantId: row.tenant_id, r2Key: row.r2_key };
+}
+
+function compareExpiryTargets(left: ExpiryTarget, right: ExpiryTarget): number {
+  const receivedAt = left.row.received_at.localeCompare(right.row.received_at);
+  if (receivedAt !== 0) return receivedAt;
+  if (left.kind !== right.kind) return left.kind === "report" ? -1 : 1;
+  if (left.kind === "report" && right.kind === "report") {
+    return left.row.report_id - right.row.report_id;
+  }
+  return left.row.r2_key.localeCompare(right.row.r2_key);
 }
 
 function isFailureArchiveKey(value: string): boolean {

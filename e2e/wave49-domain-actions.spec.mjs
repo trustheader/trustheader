@@ -117,7 +117,11 @@ async function installFixtures(page, state) {
       if (request.method() !== "GET") {
         mutations.push(`${request.method()} ${path}`);
         if (request.method() === "POST" && path === "/api/v1/domains") {
-          state.detail.ingestMode = "per-zone";
+          const body = request.postDataJSON();
+          expect(body.ingestMode, "domain creation must submit the selected ingest mode").toBe(
+            "per-zone",
+          );
+          state.detail.ingestMode = body.ingestMode;
           await fulfill(route, { domain: detail });
           return;
         }

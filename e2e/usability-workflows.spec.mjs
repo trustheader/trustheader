@@ -29,6 +29,29 @@ const FAILURE_REPORT_UI_TIMEOUT_MS = 30_000;
 const STALE_DISPOSABLE_FAILURE_REPORT_AGE_MS = 10 * 60_000;
 const DISPOSABLE_FAILURE_REPORT_ID_PREFIX = "wave22-disposable-";
 
+test("mobile navigation closes when its visible backdrop is clicked", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+
+  const navigationTrigger = page.getByRole("button", { name: "Open navigation", exact: true });
+  await expect(navigationTrigger).toBeVisible({ timeout: 30_000 });
+  await navigationTrigger.click();
+
+  const navigation = page.getByRole("complementary", {
+    name: "Application navigation",
+    exact: true,
+  });
+  const backdrop = page.locator(".sidebar-backdrop");
+  await expect(navigation).toBeVisible();
+  await expect(backdrop).toBeVisible();
+  await expect(backdrop).toHaveCSS("display", "block");
+  await expect(navigationTrigger).toHaveAttribute("aria-expanded", "true");
+
+  await backdrop.click({ position: { x: 350, y: 400 } });
+  await expect(navigation).toBeHidden();
+  await expect(navigationTrigger).toHaveAttribute("aria-expanded", "false");
+});
+
 /** @param {import('@playwright/test').Page} page */
 async function monitoredDomains(page) {
   const response = await page.request.get("/api/v1/domains", {
@@ -167,9 +190,9 @@ test("a person downloads a bounded export and cannot apply finding filters to re
   const download = page.waitForEvent("download");
   await screen.getByRole("button", { name: "Download export", exact: true }).click();
   expect((await download).suggestedFilename()).toBe("reports.json");
-  await expect(page.locator("[data-sonner-toast]").getByRole("status")).toHaveText(
-    "reports.json download started.",
-  );
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: "reports.json download started." }),
+  ).toHaveText("reports.json download started.");
 });
 
 test("a person reaches the report index, canonical detail and privacy-reduced receipt evidence", async ({

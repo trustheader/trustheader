@@ -68,16 +68,12 @@ function correspondentFromRows(rows: readonly EvidenceRow[]): Correspondent {
   let forwardedVolume = 0;
   let listVolume = 0;
   const arcEvidence: ArcEvidence[] = [];
-  let latestFirstContact = false;
-  let hasFirstContactEvidence = false;
+  let firstContact = false;
 
   for (const row of rows) {
     if (row.evidence_id === null || row.received_at === null) continue;
     volume += 1;
-    if (row.first_contact === 0 || row.first_contact === 1) {
-      hasFirstContactEvidence = true;
-      latestFirstContact = row.first_contact === 1;
-    }
+    if (row.first_contact === 1) firstContact = true;
     const dimensions = parseDimensions(row.dimensions_json);
     const forwarded =
       dimensions.arcAuthenticationResults.length > 0 || dimensions.arcSeals.length > 0;
@@ -91,6 +87,7 @@ function correspondentFromRows(rows: readonly EvidenceRow[]): Correspondent {
           authenticationResults: dimensions.arcAuthenticationResults,
           seals: dimensions.arcSeals,
           listIdDomains: dimensions.listIdDomains,
+          postureExclusion: exclusionFor(forwarded, mailingList),
         }),
       );
       continue;
@@ -106,7 +103,7 @@ function correspondentFromRows(rows: readonly EvidenceRow[]): Correspondent {
     verdictMix: Object.freeze(verdictMix),
     forwardedVolume,
     listVolume,
-    firstContact: hasFirstContactEvidence ? latestFirstContact : volume === 1,
+    firstContact,
     arcEvidence: Object.freeze(arcEvidence),
   });
 }
@@ -145,18 +142,29 @@ function verdictBucket(value: string | null): VerdictBucket {
     if (!Array.isArray(parsed)) return "notAssessable";
     const results = parsed
       .map((verdict) =>
-        verdict !== null && typeof verdict === "object" && typeof verdict.result === "string"
+        verdict !== null &&
+        typeof verdict === "object" &&
+        typeof verdict.method === "string" &&
+        verdict.method.trim().toLowerCase() === "dmarc" &&
+        typeof verdict.result === "string"
           ? verdict.result.trim().toLowerCase()
           : null,
       )
       .filter((result): result is string => result !== null);
-    if (results.includes("pass")) return "pass";
+    // A DMARC result is the evaluated authentication-and-alignment verdict.
+    // A passing SPF or DKIM observation cannot turn a DMARC failure into a pass.
     if (results.includes("fail")) return "fail";
+    if (results.includes("pass")) return "pass";
     if (results.includes("none")) return "none";
   } catch {
     // Unparseable persisted evidence is explicitly not assessable.
   }
   return "notAssessable";
+}
+
+function exclusionFor(forwarded: boolean, mailingList: boolean): ArcEvidence["postureExclusion"] {
+  if (forwarded && mailingList) return "forwarded-and-list";
+  return forwarded ? "forwarded" : "list";
 }
 
 function requiredTenant(value: string): string {

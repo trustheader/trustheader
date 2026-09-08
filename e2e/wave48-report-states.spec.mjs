@@ -122,11 +122,10 @@ for (const theme of themes) {
         release?.();
       }
 
-      const error = page.getByRole("alert");
+      const expectedError = `Synthetic ${surface.name.toLowerCase()} unavailable state.`;
+      const error = page.getByRole("alert").filter({ hasText: expectedError });
       await expect(error).toBeVisible();
-      await expect(error).toContainText(
-        `Synthetic ${surface.name.toLowerCase()} unavailable state.`,
-      );
+      await expect(error).toContainText(expectedError);
       await expect(
         error.getByRole("button", { name: "Retry loading this view", exact: true }),
       ).toBeVisible();

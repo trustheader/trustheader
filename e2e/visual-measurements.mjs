@@ -168,6 +168,19 @@ async function elementContrast(locator, selector, property) {
       const second = relativeLuminance(background);
       return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
     };
+    /** @param {Element} node */
+    const effectiveFillOpacity = (node) => {
+      let opacity = Number.parseFloat(globalThis.getComputedStyle(node).fillOpacity);
+      /** @type {Element | null} */
+      let current = node;
+      while (current !== null && opacity > 0) {
+        const ancestorOpacity = Number.parseFloat(globalThis.getComputedStyle(current).opacity);
+        if (!Number.isFinite(ancestorOpacity)) return 0;
+        opacity *= ancestorOpacity;
+        current = current.parentElement;
+      }
+      return opacity;
+    };
     return nodes
       .filter((node) => {
         const bounds = node.getBoundingClientRect();
@@ -182,7 +195,8 @@ async function elementContrast(locator, selector, property) {
           bounds.width > 0 &&
           bounds.height > 0 &&
           paint !== "none" &&
-          !paint.startsWith("url(")
+          !paint.startsWith("url(") &&
+          (property !== "fill" || effectiveFillOpacity(node) > 0)
         );
       })
       .map((node) => ({

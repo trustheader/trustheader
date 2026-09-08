@@ -4,7 +4,10 @@ import { createProcessorHandler } from "../../src/workers/processor";
 const calls = vi.hoisted(() => [] as string[]);
 vi.mock("../../src/storage/inbound-retention", () => ({
   createD1InboundEvidenceRetentionDatabase: vi.fn(),
-  runInboundEvidenceRetention: async () => ({ deleted: 0 }),
+  runInboundEvidenceRetention: async () => {
+    calls.push("retention");
+    return { deleted: 0 };
+  },
 }));
 vi.mock("../../src/maintenance/reconcile/production", () => ({
   RETAINED_RECONCILIATION_CRON: "*/5 * * * *",
@@ -30,7 +33,7 @@ it("runs replay after retained reconciliation without letting its failure fail t
         {} as Cloudflare.ProcessorEnv,
       ),
     ).resolves.toBeUndefined();
-    expect(calls).toEqual(["reconcile", "replay"]);
+    expect(calls).toEqual(["retention", "reconcile", "replay"]);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("pre-resolution-replay-failed"));
   } finally {
     log.mockRestore();

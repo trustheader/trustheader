@@ -75,3 +75,18 @@ test("graphical fills reuse the corrected composited-background instrument", asy
   expect(fills[0]?.ratio).toBeLessThan(4.1);
   expect(fills[1]?.ratio).toBeCloseTo(21);
 });
+
+test("graphical fills exclude zero-opacity SVG paint", async ({ page }) => {
+  await page.setContent(`
+    <div style="background: white">
+      <svg width="120" height="20">
+        <rect width="20" height="20" fill="black" fill-opacity="0" />
+        <g opacity="0"><rect x="20" width="20" height="20" fill="black" /></g>
+        <rect x="40" width="20" height="20" fill="black" />
+      </svg>
+    </div>
+  `);
+  const fills = await graphicalContrast(page.locator("body"));
+  expect(fills).toHaveLength(1);
+  expect(fills[0]?.ratio).toBeCloseTo(21);
+});

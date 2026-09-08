@@ -3,6 +3,8 @@ export interface ArcEvidence {
   readonly authenticationResults: readonly string[];
   readonly seals: readonly string[];
   readonly listIdDomains: readonly string[];
+  /** ARC-bearing and list copies are never inputs to observed posture. */
+  readonly postureExclusion: "forwarded" | "list" | "forwarded-and-list";
 }
 
 /**

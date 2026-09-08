@@ -158,7 +158,7 @@ async function installAlertFixtures(page, fixtures) {
         throw new Error("The synthetic channel was not added before testing.");
       channel.lastAttemptAt = "2026-09-07T12:01:00.000Z";
       channel.lastOutcome = "delivered";
-      await fulfill(route, { attempt: deliveryAttempt() });
+      await fulfill(route, { attempt: deliveryAttempt("delivered") });
       return;
     }
     if (request.method() === "DELETE" && url.pathname === "/api/v1/alerts/channels/added-webhook") {
@@ -262,7 +262,8 @@ function alertFixtures() {
   };
 }
 
-function deliveryAttempt() {
+/** @param {"delivered" | "permanent-failure"} [outcome] */
+function deliveryAttempt(outcome = "permanent-failure") {
   return {
     attemptId: "synthetic-attempt",
     eventId: 4901,
@@ -270,9 +271,10 @@ function deliveryAttempt() {
     channelId: "synthetic-webhook",
     attemptNumber: 3,
     at: "2026-09-07T12:01:00.000Z",
-    outcome: "permanent-failure",
-    statusCode: 410,
-    detail: "Synthetic terminal response.",
+    outcome,
+    statusCode: outcome === "delivered" ? 200 : 410,
+    detail:
+      outcome === "delivered" ? "Synthetic delivery succeeded." : "Synthetic terminal response.",
   };
 }
 

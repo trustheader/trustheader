@@ -289,6 +289,7 @@ async function chartPaints(outcomeChart, sourceChart, theme) {
   const outcome = await outcomeChart.evaluate((root) => {
     /** @param {string} value */
     const normalize = (value) => {
+      if (value.trim() === "") throw new Error("Cannot normalize an empty chart palette token.");
       const probe = document.createElement("span");
       probe.style.color = value;
       document.body.append(probe);
@@ -302,10 +303,17 @@ async function chartPaints(outcomeChart, sourceChart, theme) {
         .map((node) => node.getAttribute("fill"))
         .filter(
           /** @param {string | null} value @returns {value is string} */
-          (value) => value !== null && value !== "none" && value !== "transparent",
+          (value) =>
+            value !== null && value.trim() !== "" && value !== "none" && value !== "transparent",
         )
         .map(normalize);
     const styles = getComputedStyle(root);
+    /** @param {string} name */
+    const paletteToken = (name) => {
+      const value = styles.getPropertyValue(name).trim();
+      if (value === "") throw new Error(`Chart palette token ${name} is unresolved.`);
+      return normalize(value);
+    };
     return {
       outcomePalette: [
         "--color-status-ok",
@@ -313,7 +321,7 @@ async function chartPaints(outcomeChart, sourceChart, theme) {
         "--color-bg-accent",
         "--color-status-fail",
         "--color-fg-muted",
-      ].map((name) => normalize(styles.getPropertyValue(name))),
+      ].map(paletteToken),
       outcomeFills: fills(root),
     };
   });
@@ -332,7 +340,8 @@ async function chartPaints(outcomeChart, sourceChart, theme) {
         .map((node) => node.getAttribute("fill"))
         .filter(
           /** @param {string | null} value @returns {value is string} */
-          (value) => value !== null && value !== "none" && value !== "transparent",
+          (value) =>
+            value !== null && value.trim() !== "" && value !== "none" && value !== "transparent",
         )
         .map(normalize);
       return { sourceFills, sourcePalette: palette.map(normalize) };

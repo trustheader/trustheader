@@ -670,6 +670,7 @@ a {
     position: fixed;
     inset: 0;
     z-index: 20;
+    display: block;
     border: 0;
     background: color-mix(in oklab, var(--color-bg-inverse) 20%, transparent);
     backdrop-filter: blur(2px);

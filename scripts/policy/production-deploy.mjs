@@ -227,6 +227,75 @@ function runBlocks(source) {
   return blocks;
 }
 
+function validateScriptApiConflictPaths(job) {
+  const failures = [];
+  const paths = new Map();
+  for (const block of runBlocks(job)) {
+    const lines = block.split("\n").filter((line) => !/^\s*#/u.test(line));
+    const captures = [];
+    for (const [index, line] of lines.entries()) {
+      const match = /^(\s*)(\w+)="\$\((npx\s+wrangler\s+versions\s+upload\s+.+)\)"\s*$/u.exec(line);
+      if (!match || !/\s--strict\b/u.test(match[3])) continue;
+      const exitVariable = `${match[2].replace(/_output$/u, "")}_exit`;
+      // Bootstrap retries are captures too, but have no separate exit capture.
+      if (lines[index + 1]?.trim() !== `${exitVariable}=$?`) continue;
+      captures.push({ index, output: match[2], command: match[3], exitVariable });
+    }
+    for (const [position, capture] of captures.entries()) {
+      const environment = flagValues(capture.command, "--env").values[0];
+      const scope = lines.slice(capture.index + 2, captures[position + 1]?.index ?? lines.length);
+      const candidates = paths.get(environment) ?? [];
+      candidates.push({ ...capture, scope });
+      paths.set(environment, candidates);
+    }
+  }
+
+  for (const [target, label] of [
+    ["$worker_env", "ordinary"],
+    ["app", "app"],
+    ["mcp", "mcp"],
+  ]) {
+    const prefix = `Production deploy policy (release workflow, ${label} upload)`;
+    const candidates = paths.get(target) ?? [];
+    const missing = () =>
+      failures.push(
+        `${prefix}: this path must recognize the script-API conflict and retry without --strict.`,
+      );
+    if (candidates.length !== 1) {
+      missing();
+      continue;
+    }
+    const { output, command, exitVariable, scope } = candidates[0];
+    const guardIndex = scope.findIndex((line) => line.includes("last updated via the script API"));
+    if (guardIndex < 0) {
+      missing();
+      continue;
+    }
+    const guard = scope[guardIndex];
+    const expected = `if [[ "$${output}" == *'last updated via the script API'* && "$${output}" == *'Aborting the upload operation because of conflicts'* ]]; then`;
+    if (
+      guard.trim() !== expected ||
+      !scope
+        .slice(0, guardIndex)
+        .some((line) => line.trim() === `if [[ $${exitVariable} -ne 0 ]]; then`)
+    ) {
+      failures.push(
+        `${prefix}: the script-API override must match both messages on this output, so it cannot swallow an unrelated strict conflict.`,
+      );
+      continue;
+    }
+    const indentation = /^\s*/u.exec(guard)[0].length;
+    const arm = [];
+    for (const line of scope.slice(guardIndex + 1)) {
+      if (line.trim() && /^\s*/u.exec(line)[0].length <= indentation) break;
+      arm.push(line.trim());
+    }
+    const retryCommand = command.replace(/\s--strict\b/u, "").replace(/\s+2>&1$/u, "");
+    if (!arm.includes(`${output}="$(${retryCommand})"`)) missing();
+  }
+  return failures;
+}
+
 /** Validate the static authority and secret-handling boundary of release.yml. */
 export function validateProductionWorkflowSource(source) {
   const failures = [];
@@ -423,23 +492,7 @@ export function validateProductionWorkflowSource(source) {
   // stranding a release after migrations have already applied. The release is
   // the authority over out-of-band edits, so each strict upload retries without
   // --strict for that one message and no other conflict.
-  const scriptApiConflictGuards = job
-    .split("\n")
-    .filter((line) => line.includes("last updated via the script API"));
-  if (scriptApiConflictGuards.length === 0) {
-    failures.push(
-      "Production deploy policy (release workflow): every strict upload must recognize the script-API conflict and retry without --strict, or an out-of-band binding change strands the next release.",
-    );
-  }
-  if (
-    scriptApiConflictGuards.some(
-      (line) => !line.includes("Aborting the upload operation because of conflicts"),
-    )
-  ) {
-    failures.push(
-      "Production deploy policy (release workflow): the script-API override must also match the abort message, so it cannot swallow an unrelated strict conflict.",
-    );
-  }
+  failures.push(...validateScriptApiConflictPaths(job));
 
   const missingWorkerMessage =
     "You cannot upload a new version of a Worker that does not yet exist.";
