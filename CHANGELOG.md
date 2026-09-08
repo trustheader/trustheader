@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.22.1](https://github.com/m7kni/dmarc-reporties/compare/v0.22.0...v0.22.1) (2026-09-08)
+
+
+### Bug Fixes
+
+* strengthen inbound evidence and release controls ([1d0f2f3](https://github.com/m7kni/dmarc-reporties/commit/1d0f2f344a94c520070a940755e7fb71a857722e))
+
+
+### Miscellaneous
+
+* refresh reviewed identifier blob baseline ([2d3ba5f](https://github.com/m7kni/dmarc-reporties/commit/2d3ba5f69f58efafba888c9e96ce6fb34ca85422))
+
 ## [0.22.0](https://github.com/m7kni/dmarc-reporties/compare/v0.21.0...v0.22.0) (2026-09-07)
 
 
