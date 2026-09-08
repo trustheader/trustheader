@@ -236,7 +236,10 @@ describe("release-only production mutation policy", () => {
           workflow.replace(retry, retry.replace("upload --cwd", "upload --strict --cwd")),
         ).join("\n"),
       ).toContain("retry without --strict");
-      const wrongEnvironmentRetry = retry.replace(/--env (?:"\$worker_env"|app|mcp)/u, "--env public");
+      const wrongEnvironmentRetry = retry.replace(
+        /--env (?:"\$worker_env"|app|mcp)/u,
+        "--env public",
+      );
       expect(
         validateProductionWorkflowSource(workflow.replace(retry, wrongEnvironmentRetry)).join("\n"),
       ).toContain("retry without --strict");
