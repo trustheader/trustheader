@@ -1,4 +1,10 @@
 import { ReceiptIngestBudget } from "../budget";
+import {
+  attachInboundExtractionDiagnostic,
+  diagnosticForError,
+  initialInboundExtractionDiagnosticState,
+  observeInboundExtractionLine,
+} from "./extraction-diagnostic";
 import { parseHeaderFromIdentity } from "./sender-evidence";
 import {
   type BoundedInboundHeaders,
@@ -223,6 +229,7 @@ export async function extractInboundHeaders(
   let multipartBoundary: string | null = null;
   let outerContentType: string | null = null;
   let nonMessagePartBytes = 0;
+  let extractionDiagnostic = initialInboundExtractionDiagnosticState();
   const outerHeaderNames: string[] = [];
   let embeddedHeaderNames: string[] | null = null;
   let captureStructureComplete = true;
@@ -290,6 +297,10 @@ export async function extractInboundHeaders(
   };
 
   const consumeLine = (rawLine: string): ExtractedInboundCopy | null => {
+    extractionDiagnostic = observeInboundExtractionLine(extractionDiagnostic, rawLine, {
+      phase: state,
+      boundary: multipartBoundary,
+    });
     if (utf8Encoder.encode(rawLine).byteLength > MAX_LINE_BYTES) {
       throw new Error("inbound-header-line-too-large");
     }
@@ -389,6 +400,7 @@ export async function extractInboundHeaders(
     return result(outer ?? freezeHeaders(current), null);
   } catch (error) {
     await reader.cancel("inbound extraction rejected").catch(() => undefined);
+    attachInboundExtractionDiagnostic(error, diagnosticForError(error, extractionDiagnostic));
     throw error;
   } finally {
     reader.releaseLock();

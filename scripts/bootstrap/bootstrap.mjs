@@ -3,7 +3,7 @@
 /* global console */
 
 import { spawn } from "node:child_process";
-import { access, chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -44,6 +44,7 @@ function parseArguments(argumentsList) {
     "--prefix",
     "--reporting-domain",
     "--application-host",
+    "--admin-identities-file",
     "--public-host",
     "--jurisdiction",
   ]);
@@ -56,7 +57,14 @@ function parseArguments(argumentsList) {
     options[flag.slice(2).replaceAll("-", "_")] = value;
     index += 1;
   }
-  for (const name of ["config", "prefix", "reporting_domain", "application_host", "public_host"]) {
+  for (const name of [
+    "config",
+    "prefix",
+    "reporting_domain",
+    "application_host",
+    "admin_identities_file",
+    "public_host",
+  ]) {
     if (typeof options[name] !== "string" || options[name].trim() === "") {
       fail(`--${name.replaceAll("_", "-")} is required`);
     }
@@ -94,12 +102,15 @@ function usage() {
     --prefix <instance-prefix> \\
     --reporting-domain <reporting-domain> \\
     --application-host <app-host> \\
+    --admin-identities-file <private-mode-0600-file> \\
     --public-host <public-host> \\
     [--jurisdiction eu] [--output <ephemeral-config.json>]
 
 The command validates the repository, discovers or creates D1, R2, KV, and Queue resources,
 renders an ephemeral resolved configuration, applies migrations, and deploys all six core Workers.
-It never writes the input configuration. Re-run the same command after any failure.`;
+The administrator source must be a mode-0600 private file containing a nonempty comma-separated list;
+the command uses it only to create an ephemeral app secrets file. It never writes the input configuration.
+Re-run the same command after any failure.`;
 }
 
 function parseJsonc(fileName, source) {
@@ -253,6 +264,49 @@ function resolvedConfiguration(config, options, identifiers) {
   delete config.env.app.routes;
   delete config.env.public.routes;
   return { config, names };
+}
+
+async function readAdministratorIdentities(fileName) {
+  const metadata = await stat(fileName);
+  if (!metadata.isFile() || (metadata.mode & 0o777) !== 0o600) {
+    fail("--admin-identities-file must name a mode-0600 regular file");
+  }
+  const identities = (await readFile(fileName, "utf8"))
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (
+    identities.length === 0 ||
+    new Set(identities).size !== identities.length ||
+    identities.some((identity) => identity.length > 320 || containsControlCharacter(identity))
+  ) {
+    fail("--admin-identities-file must contain distinct valid identity keys");
+  }
+  return identities.join(",");
+}
+
+function containsControlCharacter(value) {
+  return [...value].some((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint < 32 || codePoint === 127;
+  });
+}
+
+async function writeAppSecretsFile(prefix, administratorIdentities) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), `${prefix}-bootstrap-secrets-`));
+  const fileName = path.join(directory, "app-secrets.json");
+  try {
+    await writeFile(
+      fileName,
+      `${JSON.stringify({ ACCESS_ADMIN_IDENTITIES: administratorIdentities })}\n`,
+      { mode: 0o600, flag: "wx" },
+    );
+    await chmod(fileName, 0o600);
+  } catch (error) {
+    await rm(directory, { force: true, recursive: true });
+    throw error;
+  }
+  return { directory, fileName };
 }
 
 async function defaultRunCommand(command, args, { quiet = false } = {}) {
@@ -436,8 +490,8 @@ function manualSteps(options, outputPath) {
 Bootstrap completed. Resolved configuration: ${outputPath}
 
 Manual steps still required:
-1. Secrets: set ACCESS_TEAM_DOMAIN and ACCESS_POLICY_AUD on app; REPORT_AUTH_DNS_TOKEN and REPORT_AUTH_ZONE_ID on report_auth_dns; configure notification/webhook secrets only if those channels are enabled.
-2. Access policy: create and test an allow policy for ${options.application_host}. Keep in-code JWT verification enabled and do not cover the public Worker.
+1. Access secrets: the configured administrator source is already installed on app. Set ACCESS_TEAM_DOMAIN and ACCESS_POLICY_AUD on app; REPORT_AUTH_DNS_TOKEN and REPORT_AUTH_ZONE_ID on report_auth_dns; configure notification/webhook secrets only if those channels are enabled.
+2. Access policy and roles: create and test an allow policy for ${options.application_host}. Keep in-code JWT verification enabled and do not cover the public Worker. Authenticate as the configured administrator, then use the product roles route to grant automation its role and read the result back.
 3. Email Routing: onboard ${options.reporting_domain}, route its catch-all to ${options.prefix}-ingest, and add exact human-address rules first if the zone also receives personal mail.
 4. DNS/custom hostnames: attach ${options.application_host} only to the authenticated app Worker and ${options.public_host} only to the anonymous public Worker, then confirm valid certificates. Bootstrap deliberately creates no DNS records.
 5. Outbound email and telemetry: the bootstrap intentionally removes account-specific send_email, Secrets Store, and OTLP destination bindings from the ephemeral config. Add deployment-specific bindings in your private config and redeploy when ready.
@@ -457,52 +511,63 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
     return;
   }
   options.config = path.resolve(options.config);
+  options.admin_identities_file = path.resolve(options.admin_identities_file);
   await access(options.config);
-  write("Running the repository gate before creating remote resources");
-  await runCommand("npm", ["run", "gate"]);
-  const identifiers = await ensureResources(options, runCommand, write);
-  const source = await readFile(options.config, "utf8");
-  const { config } = resolvedConfiguration(
-    parseJsonc(options.config, source),
-    options,
-    identifiers,
-  );
-  let outputPath;
-  if (options.output === null) {
-    const directory = await mkdtemp(path.join(os.tmpdir(), `${options.prefix}-bootstrap-`));
-    outputPath = path.join(directory, "wrangler.resolved.json");
-  } else {
-    outputPath = path.resolve(options.output);
-    await mkdir(path.dirname(outputPath), { recursive: true });
-  }
-  await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  await chmod(outputPath, 0o600);
+  const administratorIdentities = await readAdministratorIdentities(options.admin_identities_file);
+  const appSecrets = await writeAppSecretsFile(options.prefix, administratorIdentities);
+  try {
+    write("Running the repository gate before creating remote resources");
+    await runCommand("npm", ["run", "gate"]);
+    const identifiers = await ensureResources(options, runCommand, write);
+    const source = await readFile(options.config, "utf8");
+    const { config } = resolvedConfiguration(
+      parseJsonc(options.config, source),
+      options,
+      identifiers,
+    );
+    let outputPath;
+    if (options.output === null) {
+      const directory = await mkdtemp(path.join(os.tmpdir(), `${options.prefix}-bootstrap-`));
+      outputPath = path.join(directory, "wrangler.resolved.json");
+    } else {
+      outputPath = path.resolve(options.output);
+      await mkdir(path.dirname(outputPath), { recursive: true });
+    }
+    await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    await chmod(outputPath, 0o600);
 
-  for (const environment of WORKER_DEPLOY_ORDER) {
+    for (const environment of WORKER_DEPLOY_ORDER) {
+      await runCommand("wrangler", [
+        "deploy",
+        "--dry-run",
+        "--config",
+        outputPath,
+        "--env",
+        environment,
+      ]);
+    }
     await runCommand("wrangler", [
-      "deploy",
-      "--dry-run",
+      "d1",
+      "migrations",
+      "apply",
+      "DB",
+      "--remote",
       "--config",
       outputPath,
       "--env",
-      environment,
+      "processor",
     ]);
+    for (const environment of WORKER_DEPLOY_ORDER) {
+      const argumentsForEnvironment = ["deploy", "--config", outputPath, "--env", environment];
+      if (environment === "app") {
+        argumentsForEnvironment.push("--secrets-file", appSecrets.fileName);
+      }
+      await runCommand("wrangler", argumentsForEnvironment);
+    }
+    write(manualSteps(options, outputPath));
+  } finally {
+    await rm(appSecrets.directory, { force: true, recursive: true });
   }
-  await runCommand("wrangler", [
-    "d1",
-    "migrations",
-    "apply",
-    "DB",
-    "--remote",
-    "--config",
-    outputPath,
-    "--env",
-    "processor",
-  ]);
-  for (const environment of WORKER_DEPLOY_ORDER) {
-    await runCommand("wrangler", ["deploy", "--config", outputPath, "--env", environment]);
-  }
-  write(manualSteps(options, outputPath));
 }
 
 const invokedDirectly =

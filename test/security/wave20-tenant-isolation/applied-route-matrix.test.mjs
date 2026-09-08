@@ -95,7 +95,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(102);
+      expect(foreignProbes).toHaveLength(104);
       expect(createProbes).toHaveLength(10);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -175,6 +175,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
         alert_rule: 9,
         audit_event: 10,
         dkim_key_observation: 6,
+        dkim_selector_snapshot_history: 6,
         domain_dns_snapshot: 1,
         domain_dns_snapshot_record: 18,
         export_schedule: 1,
@@ -193,6 +194,70 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       expect(reportAuthDns.proofTeardown).toHaveBeenCalledOnce();
       expect(reportAuthDns.proofHostedSpfFixtureTeardown).toHaveBeenCalledOnce();
       expect(createdScheduleIds).toHaveLength(1);
+
+      // Exercise a successful disposal on the complete migrated schema. The
+      // collection-only missing-window probe above cannot prove this mutation.
+      const activeCaptureWindow = sqlite
+        .prepare("SELECT opened_at, expires_at FROM inbound_capture_window WHERE tenant_id = ?")
+        .get(TENANT_A);
+      const structuralCapture = (name) =>
+        JSON.stringify({
+          outerHeaderNames: [name],
+          embeddedHeaderNames: null,
+          wrapper: "direct",
+          selectedHeaderBoundary: "outer",
+          approvedHeaderOrder: [name],
+        });
+      const insertCapture = sqlite.prepare(`INSERT INTO inbound_capture
+        (tenant_id, captured_at, expires_at, structure_json) VALUES (?, ?, ?, ?)`);
+      for (const name of ["authentication-results", "received-spf"]) {
+        insertCapture.run(
+          TENANT_A,
+          activeCaptureWindow.opened_at,
+          activeCaptureWindow.expires_at,
+          structuralCapture(name),
+        );
+      }
+      insertCapture.run(
+        TENANT_B,
+        activeCaptureWindow.opened_at,
+        activeCaptureWindow.expires_at,
+        structuralCapture("authentication-results"),
+      );
+      const foreignWindow = sqlite
+        .prepare(`INSERT INTO inbound_capture_window
+        (tenant_id, opened_at, expires_at, opened_by, retired_at) VALUES (?, ?, ?, ?, ?)`)
+        .run(
+          TENANT_B,
+          ANCHOR,
+          "2026-08-23T00:01:00.000Z",
+          "synthetic-operator",
+          "2026-08-23T00:01:00.000Z",
+        );
+      sqlite
+        .prepare(`INSERT INTO inbound_capture_disposition
+        (tenant_id, capture_window_id, disposed_at, before_count, deleted_count, after_count)
+        VALUES (?, ?, ?, 1, 1, 0)`)
+        .run(TENANT_B, foreignWindow.lastInsertRowid, "2026-08-23T00:02:00.000Z");
+      const foreignBeforeDisposal = tenantSnapshot(sqlite, TENANT_B);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(Date.parse(activeCaptureWindow.expires_at) + 1));
+      try {
+        const disposed = await executeRequest(
+          request("POST", "/api/v1/inbound/capture-disposition"),
+          env,
+          verification,
+        );
+        expect(disposed.status, disposed.body).toBe(200);
+        expect(JSON.parse(disposed.body)).toMatchObject({
+          data: { disposition: { beforeCount: 2, deletedCount: 2, afterCount: 0 } },
+        });
+        expect(tenantTableCount(sqlite, "inbound_capture", TENANT_A)).toBe(0);
+        expect(tenantTableCount(sqlite, "inbound_capture_disposition", TENANT_A)).toBe(1);
+        expect(tenantSnapshot(sqlite, TENANT_B)).toEqual(foreignBeforeDisposal);
+      } finally {
+        vi.useRealTimers();
+      }
 
       teardownSyntheticState(sqlite, archive, referenceData, queue, coordinators);
       expect(totalTenantRows(sqlite)).toBe(0);
@@ -214,6 +279,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 function foreignAndCollectionProbes(ids) {
   const probes = [
     get("/api/v1/inbound/capture-window", 200),
+    get("/api/v1/inbound/capture-disposition", 200),
+    probe("POST", "/api/v1/inbound/capture-disposition", 404),
     get("/api/v1/inbound/correspondents", 200),
     foreignGet(
       `/api/v1/inbound/correspondents/${FOREIGN_DOMAIN}`,
@@ -950,6 +1017,9 @@ function d1Database(sqlite) {
           return d1Result(sqlite.prepare(sql).all(...bindings));
         },
         async run() {
+          if (sql.includes("END AS state") || sql.includes("SELECT d.disposed_at")) {
+            return d1Result(sqlite.prepare(sql).all(...bindings));
+          }
           if (/\bRETURNING\b/iu.test(sql)) {
             const rows = sqlite.prepare(sql).all(...bindings);
             return d1Result(rows, rows.length);

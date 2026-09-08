@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -118,6 +118,7 @@ function trackedConfig() {
 
 function fakeCloud({ failOnceOn } = {}) {
   const calls = [];
+  const secretFiles = [];
   const state = {
     d1: new Map(),
     kv: new Map(),
@@ -127,6 +128,15 @@ function fakeCloud({ failOnceOn } = {}) {
   };
   const runCommand = async (command, args) => {
     calls.push([command, ...args]);
+    const secretsIndex = args.indexOf("--secrets-file");
+    if (secretsIndex !== -1) {
+      const fileName = args[secretsIndex + 1];
+      secretFiles.push({
+        content: await readFile(fileName, "utf8"),
+        fileName,
+        mode: (await stat(fileName)).mode & 0o777,
+      });
+    }
     const key = args.join(" ");
     if (failOnceOn && !state.failed && key.includes(failOnceOn)) {
       state.failed = true;
@@ -170,17 +180,20 @@ function fakeCloud({ failOnceOn } = {}) {
     }
     return { stdout: "ok\n" };
   };
-  return { calls, runCommand, state };
+  return { calls, runCommand, secretFiles, state };
 }
 
 async function fixture(config = trackedConfig()) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "TrustHeader-Bootstrap-Test-"));
   const configPath = path.join(directory, "wrangler.jsonc");
+  const administratorSourcePath = path.join(directory, "administrator-identities");
   await writeFile(configPath, JSON.stringify(config));
-  return { configPath, directory };
+  await writeFile(administratorSourcePath, "configured-admin@example.test\n", { mode: 0o600 });
+  await chmod(administratorSourcePath, 0o600);
+  return { administratorSourcePath, configPath, directory };
 }
 
-function argumentsFor(configPath, outputPath) {
+function argumentsFor(configPath, outputPath, administratorSourcePath) {
   return [
     "--config",
     configPath,
@@ -192,6 +205,8 @@ function argumentsFor(configPath, outputPath) {
     "reports.example.test",
     "--application-host",
     "app.example.test",
+    "--admin-identities-file",
+    administratorSourcePath,
     "--public-host",
     "public.example.test",
     "--jurisdiction",
@@ -201,12 +216,12 @@ function argumentsFor(configPath, outputPath) {
 
 describe("self-host bootstrap", () => {
   it("creates the resources, resolves a scrubbed config, migrates, deploys, and prints manual steps", async () => {
-    const { configPath, directory } = await fixture();
+    const { administratorSourcePath, configPath, directory } = await fixture();
     const outputPath = path.join(directory, "resolved.json");
     const cloud = fakeCloud();
     const output = [];
 
-    await runBootstrap(argumentsFor(configPath, outputPath), {
+    await runBootstrap(argumentsFor(configPath, outputPath, administratorSourcePath), {
       runCommand: cloud.runCommand,
       write: (line) => output.push(line),
     });
@@ -250,6 +265,14 @@ describe("self-host bootstrap", () => {
     expect(joined).toContain("storage-layer only");
     expect(cloud.calls.flat()).toContain(configPath);
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual(trackedConfig());
+    expect(JSON.stringify(resolved)).not.toContain("configured-admin@example.test");
+    expect(cloud.secretFiles).toEqual([
+      expect.objectContaining({
+        content: '{"ACCESS_ADMIN_IDENTITIES":"configured-admin@example.test"}\n',
+        mode: 0o600,
+      }),
+    ]);
+    await expect(stat(cloud.secretFiles[0].fileName)).rejects.toThrow();
 
     const deployOrder = cloud.calls
       .filter((call) => call.includes("deploy") && !call.includes("--dry-run"))
@@ -262,27 +285,75 @@ describe("self-host bootstrap", () => {
       "app",
       "public",
     ]);
+    const secretDeploys = cloud.calls.filter((call) => call.includes("--secrets-file"));
+    expect(secretDeploys).toHaveLength(1);
+    expect(secretDeploys[0][secretDeploys[0].indexOf("--env") + 1]).toBe("app");
+  });
+
+  it("rejects an unsafe administrator source before it creates remote resources", async () => {
+    const { administratorSourcePath, configPath, directory } = await fixture();
+    await chmod(administratorSourcePath, 0o644);
+    const cloud = fakeCloud();
+
+    await expect(
+      runBootstrap(
+        argumentsFor(configPath, path.join(directory, "resolved.json"), administratorSourcePath),
+        {
+          runCommand: cloud.runCommand,
+          write: () => {},
+        },
+      ),
+    ).rejects.toThrow("mode-0600");
+
+    expect(cloud.calls).toEqual([]);
+  });
+
+  it("removes the generated app secrets file when the app deployment fails", async () => {
+    const { administratorSourcePath, configPath, directory } = await fixture();
+    const cloud = fakeCloud({ failOnceOn: "--secrets-file" });
+
+    await expect(
+      runBootstrap(
+        argumentsFor(configPath, path.join(directory, "resolved.json"), administratorSourcePath),
+        {
+          runCommand: cloud.runCommand,
+          write: () => {},
+        },
+      ),
+    ).rejects.toThrow("injected failure");
+
+    expect(cloud.secretFiles).toHaveLength(1);
+    await expect(stat(cloud.secretFiles[0].fileName)).rejects.toThrow();
   });
 
   it("is idempotent on re-run and resumes after a mid-run failure", async () => {
-    const { configPath, directory } = await fixture();
+    const { administratorSourcePath, configPath, directory } = await fixture();
     const cloud = fakeCloud({ failOnceOn: "queues create scratch-instance-ingest-dlq" });
 
     await expect(
-      runBootstrap(argumentsFor(configPath, path.join(directory, "first.json")), {
-        runCommand: cloud.runCommand,
-        write: () => {},
-      }),
+      runBootstrap(
+        argumentsFor(configPath, path.join(directory, "first.json"), administratorSourcePath),
+        {
+          runCommand: cloud.runCommand,
+          write: () => {},
+        },
+      ),
     ).rejects.toThrow("injected failure");
 
-    await runBootstrap(argumentsFor(configPath, path.join(directory, "second.json")), {
-      runCommand: cloud.runCommand,
-      write: () => {},
-    });
-    await runBootstrap(argumentsFor(configPath, path.join(directory, "third.json")), {
-      runCommand: cloud.runCommand,
-      write: () => {},
-    });
+    await runBootstrap(
+      argumentsFor(configPath, path.join(directory, "second.json"), administratorSourcePath),
+      {
+        runCommand: cloud.runCommand,
+        write: () => {},
+      },
+    );
+    await runBootstrap(
+      argumentsFor(configPath, path.join(directory, "third.json"), administratorSourcePath),
+      {
+        runCommand: cloud.runCommand,
+        write: () => {},
+      },
+    );
 
     expect([...cloud.state.d1]).toEqual([["scratch-instance", D1_ID]]);
     expect([...cloud.state.kv]).toEqual([["scratch-instance-cache", KV_ID]]);
@@ -305,10 +376,10 @@ describe("self-host bootstrap", () => {
   it("preserves a prebuilt Container registry image URI", async () => {
     const config = trackedConfig();
     config.env.smtp_probe.containers[0].image = "registry.cloudflare.com/example/probe:current";
-    const { configPath, directory } = await fixture(config);
+    const { administratorSourcePath, configPath, directory } = await fixture(config);
     const outputPath = path.join(directory, "resolved.json");
 
-    await runBootstrap(argumentsFor(configPath, outputPath), {
+    await runBootstrap(argumentsFor(configPath, outputPath, administratorSourcePath), {
       runCommand: fakeCloud().runCommand,
       write: () => {},
     });

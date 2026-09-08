@@ -32,6 +32,7 @@ import {
   type AuthenticatedApiRateLimiterNamespace,
   enforceAuthenticatedApiRateLimit,
 } from "../api/rate-limit";
+import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
 import {
   createApiAssessmentRepository,
   createApiReportRepository,
@@ -69,8 +70,10 @@ import {
 import { hostedBimiDnsRecord, publicHostedBimiPath } from "../features/hosted-bimi";
 import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
 import { createD1HostedSpfService } from "../features/hosted-spf/service";
-import { createD1InboundChannelStore } from "../features/inbound/channel";
+import { createD1InboundCaptureDispositionStore } from "../features/inbound/capture-disposition";
 import { createD1InboundCaptureWindowStore } from "../features/inbound/capture-window";
+import { createD1InboundChannelStore } from "../features/inbound/channel";
+import { createD1InboundExtractionLossReader } from "../features/inbound/extraction-loss";
 import { createD1CorrespondentPostureRepository } from "../features/inbound/posture";
 import { createD1IncidentRepository, createRdapAbuseContactLookup } from "../features/incidents";
 import { createD1OverviewRepository } from "../features/overview";
@@ -115,8 +118,6 @@ import {
 } from "../security/access";
 import { createLogger, createOperationContext, type OperationContext } from "../shared/logging";
 import { createResolver } from "../shared/resolver";
-import { refreshReceiptAuthenticity } from "../storage/receipt-authenticity-refresh";
-import { createArchivedReplayEnqueuer } from "../api/report-authenticity";
 import type { IngestMessage } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
 import {
@@ -133,6 +134,7 @@ import {
   createD1RawArchiveRetentionDatabase,
   createRawArchiveRetentionReader,
 } from "../storage/raw-archive-retention";
+import { refreshReceiptAuthenticity } from "../storage/receipt-authenticity-refresh";
 import { createD1SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
 
 export { default as ChatProductEntrypoint } from "../integrations/chat/product-entrypoint";
@@ -555,6 +557,8 @@ export async function handleAppRequest(
       inboundPosture: createD1CorrespondentPostureRepository(env.DB as D1Database),
       inboundChannel: createD1InboundChannelStore(env.DB),
       captureWindow: createD1InboundCaptureWindowStore(env.DB as D1Database),
+      captureDisposition: createD1InboundCaptureDispositionStore(env.DB as D1Database),
+      inboundExtractionLoss: createD1InboundExtractionLossReader(env.DB as D1Database),
       hostedBimiRepository: createD1HostedBimiRepository(env.DB as D1Database),
       ...(env.HOSTED_ASSETS === undefined ? {} : { hostedBimiAssets: env.HOSTED_ASSETS }),
       ...(env.PUBLIC_HOSTED_ASSET_ORIGIN === undefined

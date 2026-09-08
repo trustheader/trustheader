@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   handle,
-  setupResponse,
   type InboundSetupHandlerDependencies,
+  setupResponse,
 } from "../../src/api/modules/inbound-setup";
-import type { InboundChannel, InboundChannelStore } from "../../src/features/inbound/channel";
 import type { ApiHandlerDependencies } from "../../src/api/routes";
+import type { InboundChannel, InboundChannelStore } from "../../src/features/inbound/channel";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -24,6 +24,32 @@ const channel: InboundChannel = {
 };
 
 describe("inbound setup API", () => {
+  it("states unavailable extraction loss before a channel is configured", async () => {
+    const store = channelStore({ load: vi.fn(() => Promise.resolve(null)) });
+    const response = await handle(request("/api/v1/inbound/setup"), {
+      ...dependencies(store),
+      inboundExtractionLoss: {
+        read: async () => ({
+          window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+          observationState: "unavailable",
+          recordedRejections: null,
+          byReason: [],
+          rejectionShare: null,
+        }),
+      },
+    } as never);
+
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        extractionLoss: {
+          observationState: "unavailable",
+          recordedRejections: null,
+          rejectionShare: null,
+        },
+      },
+    });
+  });
+
   it("states the body-discard boundary before an address is issued", async () => {
     const store = channelStore({ load: vi.fn(() => Promise.resolve(null)) });
     const response = await handle(request("/api/v1/inbound/setup"), dependencies(store));

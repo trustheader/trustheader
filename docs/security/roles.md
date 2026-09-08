@@ -43,16 +43,19 @@ In that one state every valid Access identity resolves to `admin`, matching the 
 The Roles and Diagnostics pages show a prominent warning. Adding any role row closes bootstrap-open;
 unlisted identities then become viewers even while the admin secret is absent.
 
-To close bootstrap-open safely, set `ACCESS_ADMIN_IDENTITIES` in Secrets Store and bind it to the app
-Worker as `ACCESS_ADMIN_IDENTITIES_STORE`, with two
-comma-separated values: the owner's Access JWT `email` identity and the deployed-person CI service
-token's `common_name`. Then deploy and rerun the complete deployed-person suite. Omitting the CI
-service-token identity makes its non-GET checks fail closed.
+New self-hosted environments require `just bootstrap` to receive a private mode-`0600`
+administrator-source file. Bootstrap deploys its nonempty configured-admin list to the app Worker by
+an ephemeral secrets file, then removes only that generated file. After the remaining Access secrets
+and policy are ready, authenticate as a configured administrator and grant human and automation roles
+through `/api/v1/roles`; never insert an `identity_role` row directly. The production release retains
+its protected configuration rule of exactly two distinct configured identities: the owner Access JWT
+`email` identity and the deployed-person service token's `common_name`. Omitting the service-token
+identity makes its non-GET checks fail closed.
 
-Do not commit identity values or put this secret value in `wrangler.jsonc`. A configured Store
-binding is authoritative: an unreadable or blank value fails closed and never falls back to the
-direct compatibility secret. Production intentionally remains bootstrap-open until the operator
-completes this step.
+Do not commit identity values or put this secret value in `wrangler.jsonc`, a command argument, or
+an operation log. A configured Store binding is authoritative: an unreadable or blank value fails
+closed and never falls back to the direct compatibility secret. The historical production direct role
+insert is retired; role assignment now goes through the authenticated product route.
 
 ## Failure behavior
 

@@ -286,6 +286,7 @@ export async function authenticateAccessRequest(
       !pathname.startsWith("/api/v1/roles") &&
       pathname !== "/api/v1/relay" &&
       pathname !== "/api/v1/inbound/capture-window" &&
+      pathname !== "/api/v1/inbound/capture-disposition" &&
       pathname !== "/api/v1/audit")
   ) {
     return payload;

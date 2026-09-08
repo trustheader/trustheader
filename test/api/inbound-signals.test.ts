@@ -43,6 +43,34 @@ const assessability: InboundAssessabilityState = {
 };
 
 describe("inbound signals API", () => {
+  it("returns extraction loss beside verdict-derived signals", async () => {
+    const response = await handle(request("/api/v1/inbound/signals"), {
+      ...dependencies({
+        listSignals: async () => [],
+        loadAssessability: async () => null,
+      }),
+      inboundExtractionLoss: {
+        read: async () => ({
+          window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+          observationState: "partial",
+          recordedRejections: 2,
+          byReason: [{ reason: "inbound-header-bytes-exceeded", count: 2 }],
+          rejectionShare: null,
+        }),
+      },
+    } as never);
+
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        extractionLoss: {
+          observationState: "partial",
+          recordedRejections: 2,
+          rejectionShare: null,
+        },
+      },
+    });
+  });
+
   it("always includes quality state and makes score/rate exclusion visible", async () => {
     const repository: InboundSignalsRepository = {
       listSignals: vi.fn(() => Promise.resolve([signal])),

@@ -99,8 +99,13 @@ async function installSyntheticCorrespondentRoutes(page) {
           ? {
               correspondents: [correspondent("sender.invalid"), correspondent("first.invalid")],
               quality: quality(),
+              extractionLoss: extractionLoss(),
             }
-          : { correspondent: correspondent("sender.invalid"), quality: quality() };
+          : {
+              correspondent: correspondent("sender.invalid"),
+              quality: quality(),
+              extractionLoss: extractionLoss(),
+            };
       await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({ status: "ok", data }),
@@ -117,6 +122,16 @@ function quality() {
     reason: "forwarded-re-evaluation",
     remediation: "Assess the original receiving hop separately.",
     exclusion: { fromScores: true, fromRates: true, visible: true },
+  };
+}
+
+function extractionLoss() {
+  return {
+    window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+    observationState: "partial",
+    recordedRejections: 3,
+    byReason: [{ reason: "inbound-non-message-part-too-large", count: 3 }],
+    rejectionShare: null,
   };
 }
 
@@ -142,6 +157,7 @@ async function installSyntheticSignalRoute(page) {
                 visible: true,
               },
             },
+            extractionLoss: extractionLoss(),
             signals: [
               {
                 id: "synthetic:not-assessable:sender.invalid",

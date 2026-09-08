@@ -44,6 +44,10 @@
           {
             "name": "DURABLE_INBOX",
             "class_name": "PreQueueDurableInbox"
+          },
+          {
+            "name": "INBOUND_EXTRACTION_COUNTER",
+            "class_name": "InboundExtractionCounterState"
           }
         ]
       },
@@ -55,6 +59,10 @@
         {
           "tag": "v2",
           "new_sqlite_classes": ["PreQueueDurableInbox"]
+        },
+        {
+          "tag": "v3",
+          "new_sqlite_classes": ["InboundExtractionCounterState"]
         }
       ],
       "queues": {

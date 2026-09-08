@@ -47,8 +47,16 @@ just bootstrap -- \
   --prefix <instance-prefix> \
   --reporting-domain <reporting-domain> \
   --application-host <app-host> \
+  --admin-identities-file <private-mode-0600-file> \
   --public-host <public-policy-and-tls-host>
 ```
+
+Before running the command, create the administrator-source file outside the repository with mode
+`0600`. It contains one or more comma-separated Access identity keys. Bootstrap validates that source
+before it creates a remote resource, writes its contents only to an ephemeral mode-`0600` app secrets
+file outside the checkout, deploys that file only with the app Worker, and then removes the generated
+file. Bootstrap preserves the administrator-source file; it is operator-owned private configuration.
+Do not put its contents in `wrangler.jsonc`, a command argument, a tracked document, or a shell log.
 
 For a fresh installation whose D1 and R2 storage must use the EU jurisdiction, add
 `--jurisdiction eu`. The flag is create-time only. It does not retrofit existing resources, cover
@@ -67,10 +75,13 @@ and no cleanup or state file repair is needed.
 
 The command finishes by printing these genuinely manual steps:
 
-1. Set the app Access secrets and the report-authorization DNS secrets described in **Set Worker
-   secrets** below. Configure notification and webhook secrets only when those channels are enabled.
+1. Set the remaining app Access secrets and the report-authorization DNS secrets described in **Set
+   Worker secrets** below. Bootstrap has already installed the configured administrator source on the
+   app Worker. Configure notification and webhook secrets only when those channels are enabled.
 2. Create and test the Access allow policy for the app host. Keep the public Worker outside Access
-   and keep in-code JWT verification enabled.
+   and keep in-code JWT verification enabled. Authenticate as the configured administrator, grant the
+   automation identity its role through `PUT /api/v1/roles/<identity>`, then read the assignment back
+   through `GET /api/v1/roles`. Do not insert the role row directly.
 3. Onboard the reporting domain in Email Routing and route its catch-all to the ingest Worker. Add
    exact human-address rules first if the same zone receives mail for people.
 4. Attach the app custom hostname only to the authenticated app Worker and the public hostname only
@@ -352,6 +363,10 @@ npx wrangler secret put ACCESS_POLICY_AUD --config "$SELF_HOST_CONFIG" --env app
 `ACCESS_TEAM_DOMAIN` is the complete HTTPS team origin, such as
 `https://<team-name>.cloudflareaccess.com`, with no path. `ACCESS_POLICY_AUD` is the exact AUD tag
 shown for the Access application.
+
+Bootstrap has already set `ACCESS_ADMIN_IDENTITIES` from the required private administrator-source
+file. Do not replace it with a D1 insert: use the configured administrator to assign every subsequent
+human or automation role through the product roles route.
 
 To let TrustHeader create and later remove external DMARC authorization records, create a
 least-privilege API token with DNS Read and DNS Edit on the **reporting zone only**, then set it and

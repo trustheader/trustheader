@@ -5,6 +5,50 @@ import { describe, expect, it } from "vitest";
 import { createD1IdentityRoleRepository } from "../../src/security/roles";
 
 describe("D1 identity role repository", () => {
+  it("allows a configured admin to create the first automation assignment", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`
+      CREATE TABLE identity_role (
+        tenant_id TEXT NOT NULL,
+        identity_key TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, identity_key)
+      );
+    `);
+    const repository = createD1IdentityRoleRepository(database(sqlite));
+
+    try {
+      await expect(
+        repository.set(
+          "tenant-a",
+          "automation",
+          "operator",
+          "configured-admin",
+          timestamp(1),
+          true,
+        ),
+      ).resolves.toBe(false);
+      await expect(
+        repository.set(
+          "tenant-a",
+          "automation",
+          "operator",
+          "configured-admin",
+          timestamp(2),
+          false,
+        ),
+      ).resolves.toBe(true);
+      await expect(repository.lookup("tenant-a", "automation")).resolves.toEqual({
+        role: "operator",
+        assignmentCount: 1,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("persists roles and atomically preserves a last stored admin", async () => {
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec(`

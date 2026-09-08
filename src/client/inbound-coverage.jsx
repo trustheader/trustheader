@@ -1,3 +1,9 @@
+import { INBOUND_EXTRACTION_REJECTION_REASONS } from "../shared/inbound-extraction-reasons";
+import { formatOperatorTimestamp } from "./presentation.jsx";
+
+/** @type {ReadonlySet<string>} */
+const inboundExtractionReasons = new Set(INBOUND_EXTRACTION_REJECTION_REASONS);
+
 export function InboundCoverageDisclosure() {
   return (
     <section
@@ -47,6 +53,101 @@ export function InboundVerdictQualityBanner({ quality }) {
       {remediation === null ? null : <p className="mt-1 text-sm text-ink-soft">{remediation}</p>}
     </section>
   );
+}
+
+export function InboundExtractionLossDisclosure({ extractionLoss }) {
+  const observation = inboundExtractionLoss(extractionLoss);
+  if (observation === null) return null;
+  const interval = `${formatOperatorTimestamp(observation.window.start)} to ${formatOperatorTimestamp(observation.window.end)}`;
+  if (observation.observationState === "unavailable") {
+    return (
+      <section
+        aria-label="Inbound extraction-loss observation"
+        className="border-l-2 border-warn bg-surface px-6 py-4"
+        data-inbound-extraction-loss="unavailable"
+      >
+        <h2 className="text-sm font-semibold text-ink">Extraction-loss observation unavailable</h2>
+        <p className="mt-2 text-sm text-ink-soft">
+          No extraction-stage rejection count was recorded from {interval}. This does not show zero
+          rejections or complete inbound coverage.
+        </p>
+      </section>
+    );
+  }
+  return (
+    <section
+      aria-label="Inbound extraction-loss observation"
+      className="border-l-2 border-warn bg-surface px-6 py-4"
+      data-inbound-extraction-loss="partial"
+      data-inbound-extraction-recorded-count={observation.recordedRejections}
+    >
+      <h2 className="text-sm font-semibold text-ink">Recorded extraction loss</h2>
+      <p className="mt-2 text-sm text-ink-soft">
+        From {interval}, this service recorded at least {observation.recordedRejections}{" "}
+        extraction-stage rejection{observation.recordedRejections === 1 ? "" : "s"} before inbound
+        evidence could be retained. This is a lower bound because recording can be capped or
+        unavailable.
+      </p>
+      <p className="mt-2 text-sm text-ink-soft">
+        The service has no complete same-window denominator, so it cannot calculate an
+        extraction-rejection share.
+      </p>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-soft">
+        {observation.byReason.map((item) => (
+          <li key={item.reason}>
+            {item.reason}: {item.count} recorded
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function inboundExtractionLoss(value) {
+  if (value === null || typeof value !== "object") return null;
+  if (
+    !isWindow(value.window) ||
+    value.rejectionShare !== null ||
+    !Array.isArray(value.byReason) ||
+    !value.byReason.every(isReasonCount)
+  ) {
+    return null;
+  }
+  if (value.observationState === "unavailable") {
+    return value.recordedRejections === null && value.byReason.length === 0 ? value : null;
+  }
+  if (value.observationState !== "partial" || !positiveSafeInteger(value.recordedRejections))
+    return null;
+  const sum = value.byReason.reduce((total, item) => total + item.count, 0);
+  return Number.isSafeInteger(sum) && sum === value.recordedRejections ? value : null;
+}
+
+function isWindow(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    validTimestamp(value.start) &&
+    validTimestamp(value.end) &&
+    Date.parse(value.end) > Date.parse(value.start)
+  );
+}
+
+function validTimestamp(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function isReasonCount(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.reason === "string" &&
+    inboundExtractionReasons.has(value.reason) &&
+    positiveSafeInteger(value.count)
+  );
+}
+
+function positiveSafeInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 export function InboundCopyMechanismGuidance() {

@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCopyMechanismGuidance, InboundCoverageDisclosure } from "./inbound-coverage.jsx";
 import InboundCaptureWindow from "./inbound-capture.jsx";
+import {
+  InboundCopyMechanismGuidance,
+  InboundCoverageDisclosure,
+  InboundExtractionLossDisclosure,
+  inboundExtractionLoss,
+} from "./inbound-coverage.jsx";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
@@ -14,6 +19,7 @@ export function inboundSetupResponse(value) {
     typeof data !== "object" ||
     typeof data.enabled !== "boolean" ||
     data.privacy !== "metadata-only-bodies-discarded-before-any-write" ||
+    inboundExtractionLoss(data.extractionLoss) === null ||
     !isChannel(data.channel) ||
     (data.enabled && data.channel === null)
   ) {
@@ -87,6 +93,9 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       <PrivacyBoundary />
       <InboundCopyMechanismGuidance />
       <InboundCoverageDisclosure />
+      {state.status === "ready" ? (
+        <InboundExtractionLossDisclosure extractionLoss={state.setup.extractionLoss} />
+      ) : null}
       {state.status === "loading" ? <RouteLoadingState label="Loading inbound setup" /> : null}
       {state.status === "error" ? (
         <ErrorState

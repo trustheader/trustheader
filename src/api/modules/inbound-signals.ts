@@ -1,4 +1,8 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import {
+  type InboundExtractionLossReadDependencies,
+  readInboundExtractionLoss,
+} from "../../features/inbound/extraction-loss";
 import { INBOUND_EVIDENCE_COVERAGE, type InboundSignal } from "../../features/inbound/read-model";
 import {
   createD1InboundAssessabilityStore,
@@ -40,7 +44,9 @@ export async function handle(
   const url = new URL(request.url);
   if (url.pathname !== SIGNALS_PATH) return null;
 
-  const context = baseContext as ApiHandlerDependencies & InboundSignalsHandlerDependencies;
+  const context = baseContext as ApiHandlerDependencies &
+    InboundSignalsHandlerDependencies &
+    InboundExtractionLossReadDependencies;
   try {
     await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
   } catch (error) {
@@ -65,6 +71,7 @@ export async function handle(
       quality: inboundQualityResponse(state),
       signals: signals.slice(0, MAX_SIGNAL_ROWS).map(signalResponse),
       coverage: INBOUND_EVIDENCE_COVERAGE,
+      extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
     });
   } catch {
     return apiError(500, "internal-error", "Internal server error");

@@ -16,6 +16,186 @@
     }
   ],
   "paths": {
+    "/api/v1/inbound/capture-disposition": {
+      "get": {
+        "operationId": "getInboundCaptureDisposition",
+        "description": "Admin and operator only. Returns count-only disposal proof or null. No query parameters or body accepted.",
+        "responses": {
+          "200": {
+            "description": "Durable count-only disposition for the authenticated tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["disposition"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "disposition": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "required": [
+                                    "disposedAt",
+                                    "beforeCount",
+                                    "deletedCount",
+                                    "afterCount"
+                                  ],
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "disposedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "beforeCount": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "deletedCount": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "afterCount": {
+                                      "const": 0
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "disposeInboundCapture",
+        "description": "Admin and operator only. Atomically disposes only the latest expired capture window, at most 4096 captures, and records durable before, deleted and after counts. Idempotent. No query parameters or body accepted.",
+        "responses": {
+          "200": {
+            "description": "Durable count-only disposition for the authenticated tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["disposition"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "disposition": {
+                              "type": "object",
+                              "required": [
+                                "disposedAt",
+                                "beforeCount",
+                                "deletedCount",
+                                "afterCount"
+                              ],
+                              "additionalProperties": false,
+                              "properties": {
+                                "disposedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "beforeCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "deletedCount": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "afterCount": {
+                                  "const": 0
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "description": "An active window or a capture cohort exceeding the bounded disposal limit prevents disposal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["state"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "state": {
+                              "enum": ["active", "cohort-too-large"]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/inbound/capture-window": {
       "get": {
         "operationId": "getInboundCaptureWindow",

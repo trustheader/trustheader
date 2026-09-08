@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
+import {
+  InboundCoverageDisclosure,
+  InboundExtractionLossDisclosure,
+  InboundVerdictQualityBanner,
+  inboundExtractionLoss,
+} from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -22,7 +27,12 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
     void request(inboundCorrespondentPath(domain), { headers: { accept: "application/json" } })
       .then(async (response) => {
         const body = await response.json().catch(() => null);
-        if (!response.ok || body?.status !== "ok" || body.data?.correspondent == null) {
+        if (
+          !response.ok ||
+          body?.status !== "ok" ||
+          body.data?.correspondent == null ||
+          inboundExtractionLoss(body.data?.extractionLoss) === null
+        ) {
           throw new Error(body?.error?.message ?? "Inbound correspondent evidence is unavailable.");
         }
         if (!cancelled) setState({ status: "ready", data: body.data });
@@ -70,6 +80,7 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
       {state.status === "ready" ? (
         <CorrespondentEvidence
           correspondent={state.data.correspondent}
+          extractionLoss={state.data.extractionLoss}
           quality={state.data.quality}
         />
       ) : null}
@@ -96,11 +107,12 @@ export function InboundCorrespondentState({ state, onRetry }) {
   return null;
 }
 
-export function CorrespondentEvidence({ correspondent, quality }) {
+export function CorrespondentEvidence({ correspondent, extractionLoss, quality }) {
   const arcEvidence = Array.isArray(correspondent.arcEvidence) ? correspondent.arcEvidence : [];
   return (
     <div className="grid gap-6">
       <InboundVerdictQualityBanner quality={quality} />
+      <InboundExtractionLossDisclosure extractionLoss={extractionLoss} />
       <CorrespondentFacts correspondent={correspondent} evidenceCount={arcEvidence.length} />
       <section
         aria-label="Correspondent verdict quality"

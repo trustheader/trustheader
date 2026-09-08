@@ -52,7 +52,34 @@ not evidence that a header was absent.
 
 1. At expiry, the edge and delayed persistence both disable capture from the stored window. No Worker
    configuration or trigger change is required.
-2. The five-minute processor maintenance removes expired shape captures; daily audit-aligned retention
-   removes activation ledger records in bounded batches. Read back counts only after expiry.
+2. The five-minute processor maintenance can remove expired shape captures; daily audit-aligned retention
+   removes activation ledger records in bounded batches. Scheduled maintenance is not proof of an explicit
+   disposal, even when its later read returns zero.
 3. Record only the active/inactive transition, count, expiry-cleanup outcome, and any unproven
    boundary. Do not classify a missing capture as a passing fixture proof.
+
+## Explicit disposal and count-only proof
+
+The authenticated application also provides `GET` and `POST`
+`/api/v1/inbound/capture-disposition`. Both methods require an Access JWT with the tenant's `admin`
+or `operator` role. They accept no query string and no body; the tenant and server time come from the
+verified request context.
+
+After the capture window has expired, first call `GET`. It returns either `disposition: null` or the
+durable count-only record for the latest expired activation: `disposedAt`, `beforeCount`,
+`deletedCount`, and `afterCount`. It does not return an activation ID, activation actor, capture row,
+structure, or message-derived field.
+
+Call `POST` once to dispose that same latest expired activation. It refuses a currently active window
+with `409`, returns `404` when no expired activation exists, and refuses a cohort above the 4,096-row
+bound with `409` before deleting any row. Do not bypass the cap with a direct database operation or a
+partial deletion. A repeated POST returns the committed record for the same activation, which makes a
+network-uncertain request safe to reconcile by reading `GET` again.
+
+The disposal transaction counts, deletes only the capture cohort tied to that tenant and activation
+window, records the before/deleted/after counts, and requires `afterCount` to be zero. It leaves the
+activation ledger, generic audit events, inbound evidence, and all other tenant data untouched. The
+count-only disposition record follows the activation's existing retention through a foreign-key cascade;
+it has no separate retention policy. Record `beforeCount == deletedCount` and `afterCount == 0` as the
+explicit-disposal proof. A scheduled expiry cleanup that happened first is recorded separately and is
+not attributed to this command.

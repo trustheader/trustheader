@@ -164,3 +164,8 @@ restore *args:
 [group('build')]
 clean:
     rm -rf dist .wrangler/dx-state
+
+# measure selector history headroom before remote migrations or deployment
+[group('check')]
+selector-history-headroom config environment output:
+    node scripts/ci/selector-history-headroom.mjs --config {{ quote(config) }} --env {{ quote(environment) }} --output {{ quote(output) }}

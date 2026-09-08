@@ -21,11 +21,7 @@ import type { ArchiveBucket } from "../storage/archive";
 import type { DkimKeyObservationStore } from "../storage/dkim-selectors";
 import type { RawArchiveRetentionReader } from "../storage/raw-archive-retention";
 import { RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH } from "../storage/receipt-authenticity-refresh";
-import {
-  handleReceiptAuthenticityRefresh,
-  RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN,
-  type ReceiptAuthenticityRefreshOperation,
-} from "./receipt-authenticity-refresh";
+import type { SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
 import { type AlertApiStore, handleAlertsRequest, isAlertsPath } from "./alerts";
 import { authorize } from "./authorization";
 import {
@@ -58,6 +54,11 @@ import {
   type ProductSurfaceDependencies,
 } from "./product-surfaces";
 import {
+  handleReceiptAuthenticityRefresh,
+  RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN,
+  type ReceiptAuthenticityRefreshOperation,
+} from "./receipt-authenticity-refresh";
+import {
   createArchivedReplayEnqueuer,
   handleReportAuthenticityRequest,
   REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN,
@@ -87,7 +88,6 @@ import {
   handleSyntheticTriageControlRequest,
   SYNTHETIC_TRIAGE_CONTROL_PATH,
 } from "./synthetic-triage-control";
-import type { SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
 import {
   handleTemplateTriggerRequest,
   TEMPLATE_TRIGGER_PATH,
@@ -101,6 +101,7 @@ export interface ApiRouteDescriptor {
 
 export const API_V1_ROUTES = [
   ...wave51InboundCapture.routes,
+  ...wave52InboundCaptureDisposition.routes,
   ...wave27InboundCorrespondents.routes,
   ...wave27InboundSignals.routes,
   ...wave27InboundPosture.routes,
@@ -248,6 +249,8 @@ export interface ApiHandlerDependencies
   readonly inboundPosture?: wave27InboundPosture.InboundPostureApiDependencies["inboundPosture"];
   readonly inboundChannel?: wave27InboundSetup.InboundSetupHandlerDependencies["inboundChannel"];
   readonly captureWindow?: import("../features/inbound/capture-window").InboundCaptureWindowStore;
+  readonly captureDisposition?: import("../features/inbound/capture-disposition").InboundCaptureDispositionStore;
+  readonly inboundExtractionLoss?: import("../features/inbound/extraction-loss").InboundExtractionLossReader;
   readonly now?: () => Date;
   readonly tlsPolicyEffectiveness?: TlsPolicyEffectivenessRepository;
   readonly lockdown?: LockdownStateStore;
@@ -368,6 +371,10 @@ async function dispatchApiV1Request(
     accessEnvironment: dependencies.accessEnvironment,
     accessVerification: dependencies.accessVerification,
     tenantId: dependencies.tenantId,
+    ...(dependencies.inboundExtractionLoss === undefined
+      ? {}
+      : { inboundExtractionLoss: dependencies.inboundExtractionLoss }),
+    ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
     ...(dependencies.inboundPosture === undefined
       ? {}
       : { inboundPosture: dependencies.inboundPosture }),
@@ -375,6 +382,11 @@ async function dispatchApiV1Request(
   if (inboundPostureResponse !== null) return inboundPostureResponse;
   const captureWindowResponse = await wave51InboundCapture.handle(request, dependencies);
   if (captureWindowResponse !== null) return captureWindowResponse;
+  const captureDispositionResponse = await wave52InboundCaptureDisposition.handle(
+    request,
+    dependencies,
+  );
+  if (captureDispositionResponse !== null) return captureDispositionResponse;
   const inboundSetupResponse = await wave27InboundSetup.handle(request, dependencies);
   if (inboundSetupResponse !== null) return inboundSetupResponse;
   const bimiReportingResponse = await wave27BimiReporting.handle(request, dependencies);
@@ -1013,10 +1025,11 @@ import * as wave24Dependencies from "./modules/dependencies";
 import * as wave24DkimKeys from "./modules/dkim-keys";
 import * as wave24HostedBimi from "./modules/hosted-bimi";
 import * as wave27HostedSpf from "./modules/hosted-spf";
+import * as wave51InboundCapture from "./modules/inbound-capture";
+import * as wave52InboundCaptureDisposition from "./modules/inbound-capture-disposition";
 import * as wave27InboundCorrespondents from "./modules/inbound-correspondents";
 import * as wave27InboundPosture from "./modules/inbound-posture";
 import * as wave27InboundSetup from "./modules/inbound-setup";
-import * as wave51InboundCapture from "./modules/inbound-capture";
 import * as wave27InboundSignals from "./modules/inbound-signals";
 import * as wave24Incidents from "./modules/incidents";
 import * as wave24Instance from "./modules/instance";

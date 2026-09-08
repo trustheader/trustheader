@@ -10,6 +10,34 @@ const accessEnvironment = {
 };
 
 describe("inbound correspondents API module", () => {
+  it("discloses recorded extraction loss without inventing a rejection share", async () => {
+    const response = await handle(
+      request("/api/v1/inbound/correspondents"),
+      dependencies({
+        sourceSurfaces: { all: async () => rows() } as never,
+        inboundExtractionLoss: {
+          read: async () => ({
+            window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+            observationState: "partial",
+            recordedRejections: 3,
+            byReason: [{ reason: "inbound-non-message-part-too-large", count: 3 }],
+            rejectionShare: null,
+          }),
+        },
+      } as never),
+    );
+
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        extractionLoss: {
+          observationState: "partial",
+          recordedRejections: 3,
+          rejectionShare: null,
+        },
+      },
+    });
+  });
+
   it("returns authenticated tenant-scoped collection and detail representations", async () => {
     const all = vi.fn(async () => rows());
     const context = dependencies({ sourceSurfaces: { all } as never });

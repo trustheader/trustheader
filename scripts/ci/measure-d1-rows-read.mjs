@@ -68,7 +68,6 @@ const operations = [
     bind(constantSql(assessmentSource, "selectorSnapshotHistorySql"), [
       requiredText(snapshotScope.tenant_id, "snapshot tenant"),
       requiredText(snapshotScope.domain, "snapshot domain"),
-      12,
     ]),
   ),
   measure(

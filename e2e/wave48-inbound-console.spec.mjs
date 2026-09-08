@@ -82,17 +82,26 @@ async function installInboundReadRoutes(page) {
     const pathname = new URL(route.request().url()).pathname;
     const data =
       pathname === "/api/v1/inbound/correspondents"
-        ? { correspondents: [correspondent()], quality: quality() }
+        ? {
+            correspondents: [correspondent()],
+            quality: quality(),
+            extractionLoss: extractionLoss(),
+          }
         : pathname === "/api/v1/inbound/setup"
           ? {
               enabled: false,
               privacy: "metadata-only-bodies-discarded-before-any-write",
               channel: null,
+              extractionLoss: extractionLoss("unavailable"),
             }
           : pathname === "/api/v1/inbound/signals"
-            ? { signals: [signal()], quality: quality() }
+            ? { signals: [signal()], quality: quality(), extractionLoss: extractionLoss() }
             : pathname === "/api/v1/inbound/correspondents/synthetic.invalid"
-              ? { correspondent: correspondent(), quality: quality() }
+              ? {
+                  correspondent: correspondent(),
+                  quality: quality(),
+                  extractionLoss: extractionLoss(),
+                }
               : null;
     if (data === null) return route.fallback();
     await route.fulfill({
@@ -179,6 +188,24 @@ function quality() {
     qualityState: "not-assessable",
     exclusion: { fromScores: true, fromRates: true, visible: true },
   };
+}
+
+function extractionLoss(state = "partial") {
+  return state === "partial"
+    ? {
+        window: { start: "2026-09-01T00:00:00.000Z", end: "2026-10-01T00:00:00.000Z" },
+        observationState: "partial",
+        recordedRejections: 3,
+        byReason: [{ reason: "inbound-non-message-part-too-large", count: 3 }],
+        rejectionShare: null,
+      }
+    : {
+        window: { start: "2026-09-01T00:00:00.000Z", end: "2026-10-01T00:00:00.000Z" },
+        observationState: "unavailable",
+        recordedRejections: null,
+        byReason: [],
+        rejectionShare: null,
+      };
 }
 
 function signal() {

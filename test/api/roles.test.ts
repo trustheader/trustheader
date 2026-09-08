@@ -56,6 +56,25 @@ describe("roles API", () => {
     expect(roles.remove).toHaveBeenCalledWith("tenant-a", "automation-client", true);
   });
 
+  it("allows a configured admin to grant the first automation role", async () => {
+    const roles = repository();
+
+    const response = await handle(
+      request("/api/v1/roles/automation-client", "PUT", { role: "operator" }),
+      dependencies("admin", roles, { configuredAdmin: true }),
+    );
+
+    expect(response?.status).toBe(200);
+    expect(roles.set).toHaveBeenCalledWith(
+      "tenant-a",
+      "automation-client",
+      "operator",
+      "admin@example.invalid",
+      "2026-08-24T12:00:00.000Z",
+      false,
+    );
+  });
+
   it("denies operators and rejects malformed role input without writing", async () => {
     const roles = repository();
     const denied = await handle(request("/api/v1/roles"), dependencies("operator", roles));
@@ -99,15 +118,27 @@ function request(path: string, method = "GET", body?: unknown): Request {
   });
 }
 
-function dependencies(role: "admin" | "operator", roles: IdentityRoleRepository) {
+function dependencies(
+  role: "admin" | "operator",
+  roles: IdentityRoleRepository,
+  options: { configuredAdmin?: boolean } = {},
+) {
   const authorization = {
     identityKey: `${role}@example.invalid`,
     role,
-    source: role === "admin" ? ("bootstrap-open" as const) : ("identity-role" as const),
-    bootstrapOpen: role === "admin",
+    source:
+      role === "admin"
+        ? options.configuredAdmin
+          ? ("configured-admin" as const)
+          : ("bootstrap-open" as const)
+        : ("identity-role" as const),
+    bootstrapOpen: role === "admin" && !options.configuredAdmin,
   };
   return {
-    accessEnvironment,
+    accessEnvironment: {
+      ...accessEnvironment,
+      ...(options.configuredAdmin ? { ACCESS_ADMIN_IDENTITIES: "admin@example.invalid" } : {}),
+    },
     accessVerification: {
       verifyToken: vi.fn(() =>
         Promise.resolve(

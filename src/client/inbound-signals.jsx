@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
+import {
+  InboundCoverageDisclosure,
+  InboundExtractionLossDisclosure,
+  InboundVerdictQualityBanner,
+  inboundExtractionLoss,
+} from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -29,10 +34,20 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
     void request(inboundSignalsPath, { headers: { accept: "application/json" } })
       .then(async (response) => {
         const body = await response.json().catch(() => null);
-        if (!response.ok || body?.status !== "ok" || !Array.isArray(body.data?.signals))
+        if (
+          !response.ok ||
+          body?.status !== "ok" ||
+          !Array.isArray(body.data?.signals) ||
+          inboundExtractionLoss(body.data?.extractionLoss) === null
+        )
           throw new Error(body?.error?.message ?? "Inbound signals are unavailable.");
         if (!cancelled)
-          setState({ status: "ready", signals: body.data.signals, quality: body.data.quality });
+          setState({
+            status: "ready",
+            signals: body.data.signals,
+            quality: body.data.quality,
+            extractionLoss: body.data.extractionLoss,
+          });
       })
       .catch((error) => {
         if (!cancelled)
@@ -69,6 +84,9 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
         onRetry={() => retryInboundSignals(setState, setRetryToken)}
       />
       {state.status === "ready" ? <InboundVerdictQualityBanner quality={state.quality} /> : null}
+      {state.status === "ready" ? (
+        <InboundExtractionLossDisclosure extractionLoss={state.extractionLoss} />
+      ) : null}
       {state.status === "ready" && state.signals.length === 0 ? (
         <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
           <h2 className="text-sm font-semibold text-ink">No inbound signals</h2>

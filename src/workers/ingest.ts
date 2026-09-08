@@ -9,6 +9,7 @@ import { FIXED_PRE_QUEUE_DURABLE_INBOX_ID } from "../ingest/durable-inbox/state-
 import type { InboundAdmissionPolicy } from "../ingest/inbound/admission";
 import { InboundAdmissionState as InboundAdmissionStateBase } from "../ingest/inbound/admission-state";
 import { handleInboundCopyAtEdge } from "../ingest/inbound/edge";
+import { InboundExtractionCounterState } from "../ingest/inbound/extraction-counter-state";
 import type { InboundCopyMessage, InboundNotAssessableMessage } from "../ingest/inbound/types";
 import { handleProbeAtIngest } from "../ingest/probe";
 import { decideSmtpAdmission, type SmtpAdmissionLimiter } from "../ingest/smtp-admission";
@@ -53,6 +54,7 @@ interface IngestEnvironment extends OtlpExportEnvironment {
   };
   INGEST_RATE_LIMITER?: SmtpAdmissionLimiter;
   INBOUND_ADMISSION_STATE?: DurableObjectNamespace;
+  INBOUND_EXTRACTION_COUNTER?: DurableObjectNamespace<InboundExtractionCounterState>;
   DURABLE_INBOX?: DurableObjectNamespace<PreQueueDurableInbox>;
   DURABLE_INBOX_ENABLED?: string;
   INGEST_RECIPIENT_WINDOW_LIMIT?: string;
@@ -484,10 +486,12 @@ function ingestEnvironmentFromGenerated(env: GeneratedIngestEnvironment): Ingest
   return {
     ...env,
     DURABLE_INBOX: env.DURABLE_INBOX as DurableObjectNamespace<PreQueueDurableInbox>,
+    INBOUND_EXTRACTION_COUNTER:
+      env.INBOUND_EXTRACTION_COUNTER as DurableObjectNamespace<InboundExtractionCounterState>,
   };
 }
 
-export { PreQueueDurableInbox };
+export { InboundExtractionCounterState, PreQueueDurableInbox };
 
 export default {
   email(message, env, context): Promise<void> {

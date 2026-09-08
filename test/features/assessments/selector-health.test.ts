@@ -97,6 +97,139 @@ describe("selector snapshot evidence", () => {
 });
 
 describe("selector snapshot storage reads", () => {
+  it("preserves padded selector keys and absent or unresolved projection rows", async () => {
+    const sqlite = selectorSnapshotDatabase();
+    try {
+      insertProjectedSnapshot(
+        sqlite,
+        "mail-padded",
+        "2026-08-01T00:00:00.000Z",
+        " MAIL ",
+        "present",
+        "p=padded",
+      );
+      insertProjectedSnapshot(
+        sqlite,
+        "mail-plain",
+        "2026-08-02T00:00:00.000Z",
+        "mail",
+        "present",
+        "p=plain",
+      );
+      insertProjectedSnapshot(
+        sqlite,
+        "mail-absent",
+        "2026-08-03T00:00:00.000Z",
+        "mail",
+        "absent",
+        null,
+      );
+      insertProjectedSnapshot(
+        sqlite,
+        "mail-unresolved",
+        "2026-08-04T00:00:00.000Z",
+        "mail",
+        "unresolved",
+        null,
+      );
+
+      const repository = createAssessmentFeatureRepository(
+        {
+          listAssessmentRuns: () => Promise.resolve([]),
+          findAssessmentRun: () => Promise.resolve(null),
+        },
+        sqliteTenantDatabase(sqlite),
+      );
+
+      await expect(
+        repository.listSelectorSnapshotHistory?.("tenant-a", "example.invalid"),
+      ).resolves.toEqual([
+        {
+          selector: "mail",
+          observedAt: "2026-08-01T00:00:00.000Z",
+          state: "present",
+          answers: ["p=padded"],
+        },
+        {
+          selector: "mail",
+          observedAt: "2026-08-02T00:00:00.000Z",
+          state: "present",
+          answers: ["p=plain"],
+        },
+        {
+          selector: "mail",
+          observedAt: "2026-08-03T00:00:00.000Z",
+          state: "absent",
+          answers: [],
+        },
+        {
+          selector: "mail",
+          observedAt: "2026-08-04T00:00:00.000Z",
+          state: "unresolved",
+          answers: [],
+        },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("reads the newest twelve snapshots per selector from the bounded history projection", async () => {
+    const sqlite = selectorSnapshotDatabase();
+    try {
+      const insertSnapshot = sqlite.prepare(
+        `INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at)
+         VALUES (?, ?, ?, ?)`,
+      );
+      const insertRecord = sqlite.prepare(
+        `INSERT INTO domain_dns_snapshot_record
+           (tenant_id, snapshot_id, record_kind, record_type, selector_key,
+            answer_index, state, value)
+         VALUES (?, ?, 'dkim', 'TXT', ?, ?, 'present', ?)`,
+      );
+      const insertHistory = sqlite.prepare(
+        `INSERT INTO dkim_selector_snapshot_history
+           (tenant_id, domain, selector_key, snapshot_id, observed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      );
+
+      for (let index = 1; index <= 24; index += 1) {
+        const snapshotId = `mail-${String(index)}`;
+        const observedAt = `2026-08-${String(index).padStart(2, "0")}T00:00:00.000Z`;
+        insertSnapshot.run("tenant-a", snapshotId, "example.invalid", observedAt);
+        insertRecord.run("tenant-a", snapshotId, "mail", 0, `mail-${String(index)}-a`);
+        if (index > 12) {
+          insertHistory.run("tenant-a", "example.invalid", "mail", snapshotId, observedAt);
+        }
+      }
+      insertRecord.run("tenant-a", "mail-24", "mail", 1, "mail-24-b");
+
+      const repository = createAssessmentFeatureRepository(
+        {
+          listAssessmentRuns: () => Promise.resolve([]),
+          findAssessmentRun: () => Promise.resolve(null),
+        },
+        sqliteTenantDatabase(sqlite),
+      );
+
+      await expect(
+        repository.listSelectorSnapshotHistory?.("tenant-a", "example.invalid"),
+      ).resolves.toEqual(
+        Array.from({ length: 12 }, (_, offset) => {
+          const index = offset + 13;
+          return {
+            selector: "mail",
+            observedAt: `2026-08-${String(index).padStart(2, "0")}T00:00:00.000Z`,
+            state: "present",
+            answers: index === 24 ? ["mail-24-a", "mail-24-b"] : [`mail-${String(index)}-a`],
+          };
+        }),
+      );
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("retains all TXT answers from exactly the newest twelve snapshots per selector", async () => {
     const sqlite = selectorSnapshotDatabase();
     try {
@@ -110,14 +243,23 @@ describe("selector snapshot storage reads", () => {
             answer_index, state, value)
          VALUES (?, ?, 'dkim', 'TXT', ?, ?, 'present', ?)`,
       );
+      const insertHistory = sqlite.prepare(
+        `INSERT INTO dkim_selector_snapshot_history
+           (tenant_id, domain, selector_key, snapshot_id, observed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      );
       for (let index = 1; index <= 13; index += 1) {
         const snapshotId = `snapshot-${String(index)}`;
         const observedAt = `2026-08-${String(index).padStart(2, "0")}T00:00:00.000Z`;
         insertSnapshot.run("tenant-a", snapshotId, "example.invalid", observedAt);
         insertRecord.run("tenant-a", snapshotId, "mail", 0, `mail-${String(index)}-a`);
+        if (index >= 2) {
+          insertHistory.run("tenant-a", "example.invalid", "mail", snapshotId, observedAt);
+        }
         if (index === 13) {
           insertRecord.run("tenant-a", snapshotId, "mail", 1, "mail-13-b");
           insertRecord.run("tenant-a", snapshotId, "secondary", 0, "secondary-13-a");
+          insertHistory.run("tenant-a", "example.invalid", "secondary", snapshotId, observedAt);
         }
       }
 
@@ -207,17 +349,50 @@ describe("selector snapshot storage reads", () => {
     await expect(
       repository.listSelectorDiscoveryClaims?.("tenant-a", "Example.Invalid."),
     ).resolves.toEqual([{ selector: "mail", discoveredBy: "operator" }]);
-    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 12]);
-    expect(captures[0]?.sql).toContain("DENSE_RANK() OVER");
-    expect(captures[0]?.sql).not.toContain("selected_snapshots");
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid"]);
+    expect(captures[0]?.sql).toContain("FROM dkim_selector_snapshot_history");
+    expect(captures[0]?.sql).not.toContain("DENSE_RANK() OVER");
     expect(captures[0]?.sql).toContain("CROSS JOIN domain_dns_snapshot_record AS record");
-    expect(captures[0]?.sql.match(/\bdomain_dns_snapshot\b/gu)).toHaveLength(1);
+    expect(captures[0]?.sql.match(/\bdomain_dns_snapshot\b/gu) ?? []).toHaveLength(0);
     expect(captures[0]?.sql.match(/\bdomain_dns_snapshot_record\b/gu)).toHaveLength(1);
-    expect(captures[0]?.sql).toContain("ORDER BY lower(selector_key)");
+    expect(captures[0]?.sql).toContain("lower(record.selector_key) = history.selector_key");
+    expect(captures[0]?.sql).not.toContain("lower(trim(record.selector_key))");
+    expect(captures[0]?.sql).toContain("ORDER BY lower(record.selector_key)");
     expect(captures[1]?.bindings).toEqual(["tenant-a", "example.invalid"]);
     expect(captures[1]?.sql).toContain("FROM dkim_selector_provenance");
   });
 });
+
+function insertProjectedSnapshot(
+  sqlite: DatabaseSync,
+  snapshotId: string,
+  observedAt: string,
+  selector: string,
+  state: "present" | "absent" | "unresolved",
+  value: string | null,
+) {
+  sqlite
+    .prepare(
+      `INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .run("tenant-a", snapshotId, "example.invalid", observedAt);
+  sqlite
+    .prepare(
+      `INSERT INTO domain_dns_snapshot_record
+         (tenant_id, snapshot_id, record_kind, record_type, selector_key,
+          answer_index, state, value)
+       VALUES (?, ?, 'dkim', 'TXT', ?, 0, ?, ?)`,
+    )
+    .run("tenant-a", snapshotId, selector, state, value);
+  sqlite
+    .prepare(
+      `INSERT INTO dkim_selector_snapshot_history
+         (tenant_id, domain, selector_key, snapshot_id, observed_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run("tenant-a", "example.invalid", selector.toLowerCase(), snapshotId, observedAt);
+}
 
 function snapshot(
   selector: string,
@@ -273,6 +448,14 @@ function selectorSnapshotDatabase(): DatabaseSync {
       ON domain_dns_snapshot (tenant_id, domain, observed_at DESC, id DESC);
     CREATE INDEX domain_dns_snapshot_record_by_tenant_snapshot
       ON domain_dns_snapshot_record (tenant_id, snapshot_id, answer_index);
+    CREATE TABLE dkim_selector_snapshot_history (
+      tenant_id TEXT NOT NULL,
+      domain TEXT NOT NULL,
+      selector_key TEXT NOT NULL,
+      snapshot_id TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
+      PRIMARY KEY (tenant_id, domain, selector_key, snapshot_id)
+    );
   `);
   return sqlite;
 }

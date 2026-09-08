@@ -178,37 +178,26 @@ const complianceTrendSql = `
   ORDER BY bucket_date, evaluated.aligned_outcome, evaluated.inclusion_origin
 `;
 
-const SELECTOR_SNAPSHOT_HISTORY_LIMIT = 12;
-
 const selectorSnapshotHistorySql = `
-  WITH ranked_records AS (
-    SELECT
-      snapshot.tenant_id,
-      snapshot.id AS snapshot_id,
-      snapshot.observed_at,
-      record.selector_key,
-      record.state,
-      record.answer_index,
-      record.value,
-      DENSE_RANK() OVER (
-        PARTITION BY lower(record.selector_key)
-        ORDER BY snapshot.observed_at DESC, snapshot.id DESC
-      ) AS history_rank
-    FROM domain_dns_snapshot AS snapshot
-    CROSS JOIN domain_dns_snapshot_record AS record
-    WHERE snapshot.tenant_id = ?
-      AND snapshot.domain = ?
-      AND record.tenant_id = snapshot.tenant_id
-      AND record.snapshot_id = snapshot.id
-      AND record.record_kind = 'dkim'
-      AND record.record_type = 'TXT'
-      AND trim(record.selector_key) <> ''
-  )
   SELECT
-    tenant_id, snapshot_id, observed_at, selector_key, state, answer_index, value
-  FROM ranked_records
-  WHERE history_rank <= ?
-  ORDER BY lower(selector_key), observed_at, snapshot_id, answer_index
+    history.tenant_id,
+    history.snapshot_id,
+    history.observed_at,
+    record.selector_key,
+    record.state,
+    record.answer_index,
+    record.value
+  FROM dkim_selector_snapshot_history AS history
+  CROSS JOIN domain_dns_snapshot_record AS record
+  WHERE history.tenant_id = ?
+    AND history.domain = ?
+    AND record.tenant_id = history.tenant_id
+    AND record.snapshot_id = history.snapshot_id
+    AND record.record_kind = 'dkim'
+    AND record.record_type = 'TXT'
+    AND trim(record.selector_key) <> ''
+    AND lower(record.selector_key) = history.selector_key
+  ORDER BY lower(record.selector_key), history.observed_at, history.snapshot_id, record.answer_index
 `;
 
 const selectorDiscoveryClaimsSql = `
@@ -250,7 +239,6 @@ export function createAssessmentFeatureRepository(
         scopedTenantId,
         selectorSnapshotHistorySql,
         domain,
-        SELECTOR_SNAPSHOT_HISTORY_LIMIT,
       ).all();
       return snapshotHistoryFromRows(result.results, scopedTenantId);
     },

@@ -12,7 +12,11 @@ import InboundCorrespondentPage, {
   InboundCorrespondentState,
   retryInboundCorrespondent,
 } from "../../src/client/inbound-correspondent.jsx";
-import { InboundVerdictQualityBanner } from "../../src/client/inbound-coverage.jsx";
+import {
+  InboundExtractionLossDisclosure,
+  InboundVerdictQualityBanner,
+  inboundExtractionLoss,
+} from "../../src/client/inbound-coverage.jsx";
 import InboundSetupPage, { loadInboundSetup } from "../../src/client/inbound-setup.jsx";
 import InboundSignalsPage, {
   InboundSignalsState,
@@ -78,6 +82,7 @@ describe("inbound read surfaces", () => {
       data: {
         correspondents: [correspondent("sender.invalid")],
         quality: quality("not-assessable"),
+        extractionLoss: extractionLoss("unavailable"),
       },
     };
 
@@ -153,6 +158,49 @@ describe("inbound read surfaces", () => {
     expect(markup).toContain('data-inbound-verdict-quality="not-assessable"');
     expect(markup).toContain("excluded from scores and rates");
     expect(markup).toContain("Assess the original receiving hop separately.");
+  });
+
+  it("renders a bounded extraction-loss count as a lower bound and never a share", () => {
+    const markup = renderToStaticMarkup(
+      createElement(InboundExtractionLossDisclosure, {
+        extractionLoss: extractionLoss("partial"),
+      }),
+    );
+
+    expect(markup).toContain('data-inbound-extraction-loss="partial"');
+    expect(markup).toContain('data-inbound-extraction-recorded-count="3"');
+    expect(markup).toContain("recorded at least 3 extraction-stage rejections");
+    expect(markup).toContain("cannot calculate an extraction-rejection share");
+    expect(markup).not.toContain("0 rejections");
+  });
+
+  it("keeps a missing extraction observation unavailable rather than converting it to zero", () => {
+    const observation = extractionLoss("unavailable");
+    const markup = renderToStaticMarkup(
+      createElement(InboundExtractionLossDisclosure, { extractionLoss: observation }),
+    );
+
+    expect(inboundExtractionLoss(observation)).toEqual(observation);
+    expect(markup).toContain('data-inbound-extraction-loss="unavailable"');
+    expect(markup).toContain("does not show zero rejections");
+    expect(inboundExtractionLoss({ ...observation, recordedRejections: 0 })).toBeNull();
+  });
+
+  it("accepts and labels the cardinality budget extraction reason", () => {
+    const observation = {
+      ...extractionLoss("partial"),
+      recordedRejections: 5,
+      byReason: [
+        { reason: "cardinality-budget-exceeded", count: 2 },
+        { reason: "inbound-non-message-part-too-large", count: 3 },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      createElement(InboundExtractionLossDisclosure, { extractionLoss: observation }),
+    );
+
+    expect(inboundExtractionLoss(observation)).toEqual(observation);
+    expect(markup).toContain("cardinality-budget-exceeded: 2 recorded");
   });
 
   it("renders inventory counts, first contact and separated forwarding/list populations", () => {
@@ -284,4 +332,22 @@ function quality(status) {
       visible: true,
     },
   };
+}
+
+function extractionLoss(state) {
+  return state === "partial"
+    ? {
+        window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+        observationState: "partial",
+        recordedRejections: 3,
+        byReason: [{ reason: "inbound-non-message-part-too-large", count: 3 }],
+        rejectionShare: null,
+      }
+    : {
+        window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+        observationState: "unavailable",
+        recordedRejections: null,
+        byReason: [],
+        rejectionShare: null,
+      };
 }

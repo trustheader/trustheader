@@ -18,6 +18,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "dependency_state",
   "dkim_key_observation",
   "dkim_selector_provenance",
+  "dkim_selector_snapshot_history",
   "dmarc_aggregate_arrival",
   "dmarc_failure_report",
   "dns_authorization_cleanup",
@@ -39,6 +40,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "inbound_assessability",
   "inbound_channel",
   "inbound_evidence",
+  "inbound_extraction_rejection_bucket",
   "inbound_receiving_route",
   "inbound_signal",
   "ingest_address",
@@ -81,6 +83,7 @@ const GLOBAL_INTEGER_PRIMARY_KEYS = [
   "dns_operation_denial",
   "hosted_spf_change",
   "inbound_capture",
+  "inbound_capture_disposition",
   "inbound_capture_window",
   "ingest_receipt_event",
   "ingest_triage",
@@ -136,7 +139,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(88);
+      ).toBe(91);
     } finally {
       closeAndProveTeardown(database);
     }

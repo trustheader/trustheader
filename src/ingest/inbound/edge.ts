@@ -14,6 +14,15 @@ import { createD1InboundCaptureWindowStore } from "../../features/inbound/captur
 import { buildInboundCaptureRequest } from "./capture";
 import { classifyInboundCopy } from "./classify";
 import {
+  recordInboundExtractionRejectionFailOpen,
+  createD1InboundExtractionCounter,
+} from "./extraction-counter";
+import type { InboundExtractionCounterState } from "./extraction-counter-state";
+import {
+  readInboundExtractionDiagnostic,
+  type InboundExtractionDiagnostic,
+} from "./extraction-diagnostic";
+import {
   extractInboundHeaders,
   takeExtractedInboundSender,
   takeInboundCaptureStructureOutcome,
@@ -37,6 +46,7 @@ export interface InboundEdgeEmail {
 export interface InboundEdgeEnvironment extends InboundAdmissionConfigEnvironment {
   readonly DB?: D1Database;
   readonly INGEST_QUEUE: { send(message: InboundQueueMessage): Promise<unknown> };
+  readonly INBOUND_EXTRACTION_COUNTER?: DurableObjectNamespace<InboundExtractionCounterState>;
   /** Stateful tenant reservation; absent means inbound analysis remains closed. */
   readonly INBOUND_ADMISSION_POLICY?: InboundAdmissionPolicy;
   readonly INBOUND_ANALYSIS_ENABLED?: string;
@@ -89,10 +99,32 @@ export async function handleInboundCopyAtEdge(input: {
     new Date(input.receivedAt),
   );
 
-  const [extracted, tenantDomains] = await Promise.all([
-    extractInboundHeaders(input.message.raw, undefined, { captureStructure: captureMode !== null }),
-    loadTenantDomains(database, resolution.tenantId),
-  ]);
+  let extracted: Awaited<ReturnType<typeof extractInboundHeaders>>;
+  let tenantDomains: Set<string>;
+  try {
+    [extracted, tenantDomains] = await Promise.all([
+      extractInboundHeaders(input.message.raw, undefined, {
+        captureStructure: captureMode !== null,
+      }),
+      loadTenantDomains(database, resolution.tenantId),
+    ]);
+  } catch (error) {
+    const diagnostic = readInboundExtractionDiagnostic(error);
+    if (diagnostic !== null) {
+      emitInboundExtractionDiagnostic(diagnostic);
+      const outcome = await recordExtractionRejection(
+        input.env,
+        database,
+        resolution.tenantId,
+        diagnostic,
+      );
+      if (outcome === "failed" || outcome === "timed-out") {
+        console.error(JSON.stringify({ event: "inbound-extraction-counter-failure", outcome }));
+      }
+    }
+    // Preserve the extractor or parallel lookup's exact original Error object.
+    throw error;
+  }
   const headerSender = takeExtractedInboundSender(extracted);
   const classified = classifyInboundCopy(
     extracted,
@@ -194,6 +226,43 @@ export async function handleInboundCopyAtEdge(input: {
     verdictProvenance: classified.verdictProvenance,
   });
   return true;
+}
+
+function emitInboundExtractionDiagnostic(diagnostic: InboundExtractionDiagnostic): void {
+  console.log(
+    JSON.stringify({
+      event: "inbound-extraction-rejection",
+      reason: diagnostic.reason,
+      partOrdinal: diagnostic.partOrdinal,
+      contentTypeClass: diagnostic.contentTypeClass,
+      sizeBucket: diagnostic.sizeBucket,
+      wrapperClassification: diagnostic.wrapperClassification,
+      totalPartCount: diagnostic.totalPartCount,
+      nestingDepth: diagnostic.nestingDepth,
+    }),
+  );
+}
+
+async function recordExtractionRejection(
+  env: InboundEdgeEnvironment,
+  database: D1Database,
+  tenantId: string,
+  diagnostic: InboundExtractionDiagnostic,
+) {
+  const namespace = env.INBOUND_EXTRACTION_COUNTER;
+  if (namespace === undefined) return "unconfigured" as const;
+  try {
+    const state = namespace.getByName(tenantId);
+    return await recordInboundExtractionRejectionFailOpen({
+      counter: createD1InboundExtractionCounter({ database, state }),
+      tenantId,
+      reason: diagnostic.reason,
+    });
+  } catch {
+    // Binding lookup and validation are optional telemetry work. Do not expose
+    // a backend error or replace the extraction rejection.
+    return "failed" as const;
+  }
 }
 
 async function loadCaptureMode(

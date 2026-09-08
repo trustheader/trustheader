@@ -1,3 +1,7 @@
+import {
+  type InboundExtractionLossReadDependencies,
+  readInboundExtractionLoss,
+} from "../../features/inbound/extraction-loss";
 import type { CorrespondentPostureRepository } from "../../features/inbound/posture";
 import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
@@ -10,7 +14,7 @@ export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/inbound/posture" },
 ];
 
-export interface InboundPostureApiDependencies {
+export interface InboundPostureApiDependencies extends InboundExtractionLossReadDependencies {
   readonly accessEnvironment: Parameters<typeof authenticateAccessRequest>[1];
   readonly accessVerification: Parameters<typeof authenticateAccessRequest>[2];
   readonly tenantId: string;
@@ -47,6 +51,7 @@ export async function handle(
     return apiSuccess({
       postures: await dependencies.inboundPosture.list(dependencies.tenantId),
       coverage: INBOUND_EVIDENCE_COVERAGE,
+      extractionLoss: await readInboundExtractionLoss(dependencies, dependencies.tenantId),
     });
   } catch {
     return apiError(500, "internal-error", "Internal server error");

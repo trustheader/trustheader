@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { InboundCoverageDisclosure, InboundVerdictQualityBanner } from "./inbound-coverage.jsx";
+import {
+  InboundCoverageDisclosure,
+  InboundExtractionLossDisclosure,
+  InboundVerdictQualityBanner,
+  inboundExtractionLoss,
+} from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -10,7 +15,11 @@ export const inboundCorrespondentsPath = "/api/v1/inbound/correspondents";
 export function inboundCorrespondentsResponse(value) {
   const data = value?.status === "ok" ? value.data : null;
   if (data === null || typeof data !== "object" || !Array.isArray(data.correspondents)) return null;
-  return data.correspondents.every(isCorrespondent) && isInboundQuality(data.quality) ? data : null;
+  return data.correspondents.every(isCorrespondent) &&
+    isInboundQuality(data.quality) &&
+    inboundExtractionLoss(data.extractionLoss) !== null
+    ? data
+    : null;
 }
 
 export default function InboundPage({ request = defaultFetch }) {
@@ -77,6 +86,9 @@ export default function InboundPage({ request = defaultFetch }) {
       ) : null}
       {state.status === "ready" ? (
         <InboundVerdictQualityBanner quality={state.data.quality} />
+      ) : null}
+      {state.status === "ready" ? (
+        <InboundExtractionLossDisclosure extractionLoss={state.data.extractionLoss} />
       ) : null}
       {state.status === "ready" && state.data.correspondents.length > 0 ? (
         <InboundSummary correspondents={state.data.correspondents} />

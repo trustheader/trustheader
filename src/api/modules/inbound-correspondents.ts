@@ -1,4 +1,8 @@
 import { loadCorrespondents } from "../../features/inbound/correspondents";
+import {
+  type InboundExtractionLossReadDependencies,
+  readInboundExtractionLoss,
+} from "../../features/inbound/extraction-loss";
 import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
@@ -24,7 +28,8 @@ export async function handle(
   context: ApiHandlerDependencies,
 ): Promise<Response | null> {
   const contextWithQuality = context as ApiHandlerDependencies &
-    InboundCorrespondentQualityDependencies;
+    InboundCorrespondentQualityDependencies &
+    InboundExtractionLossReadDependencies;
   const url = new URL(request.url);
   if (url.pathname !== collectionPath && !url.pathname.startsWith(`${collectionPath}/`))
     return null;
@@ -49,13 +54,19 @@ export async function handle(
   try {
     const correspondents = await loadCorrespondents(context.sourceSurfaces, context.tenantId);
     const quality = await loadInboundQuality(contextWithQuality, context.tenantId);
+    const extractionLoss = await readInboundExtractionLoss(contextWithQuality, context.tenantId);
     if (url.pathname === collectionPath) {
-      return apiSuccess({ correspondents, quality, coverage: INBOUND_EVIDENCE_COVERAGE });
+      return apiSuccess({
+        correspondents,
+        quality,
+        coverage: INBOUND_EVIDENCE_COVERAGE,
+        extractionLoss,
+      });
     }
     const correspondent = correspondents.find((item) => item.domain === domain);
     return correspondent === undefined
       ? apiError(404, "resource-not-found", "Correspondent not found")
-      : apiSuccess({ correspondent, quality, coverage: INBOUND_EVIDENCE_COVERAGE });
+      : apiSuccess({ correspondent, quality, coverage: INBOUND_EVIDENCE_COVERAGE, extractionLoss });
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }

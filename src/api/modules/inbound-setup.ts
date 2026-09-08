@@ -1,10 +1,14 @@
 import {
   type InboundChannel,
   type InboundChannelStore,
-  inboundReceivingRouteInput,
   type InboundProviderPath,
   inboundAddressFor,
+  inboundReceivingRouteInput,
 } from "../../features/inbound/channel";
+import {
+  type InboundExtractionLossReadDependencies,
+  readInboundExtractionLoss,
+} from "../../features/inbound/extraction-loss";
 import { authenticateAccessRequest } from "../../security/access";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
@@ -28,7 +32,9 @@ export async function handle(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== setupPath) return null;
-  const context = baseContext as ApiHandlerDependencies & InboundSetupHandlerDependencies;
+  const context = baseContext as ApiHandlerDependencies &
+    InboundSetupHandlerDependencies &
+    InboundExtractionLossReadDependencies;
   try {
     await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
   } catch (error) {
@@ -43,14 +49,18 @@ export async function handle(
   try {
     if (request.method === "GET") {
       if (hasRequestBody(request)) return invalidRequest();
-      return apiSuccess(setupResponse(await store.load(context.tenantId), reportingDomain));
+      return apiSuccess({
+        ...setupResponse(await store.load(context.tenantId), reportingDomain),
+        extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
+      });
     }
     if (request.method === "POST") {
       const providerPath = await providerPathFromRequest(request);
       if (providerPath === null) return invalidRequest();
-      return apiSuccess(
-        setupResponse(await store.enable(context.tenantId, providerPath), reportingDomain),
-      );
+      return apiSuccess({
+        ...setupResponse(await store.enable(context.tenantId, providerPath), reportingDomain),
+        extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
+      });
     }
     if (request.method !== "PATCH") return methodNotAllowed();
     const route = await receivingRouteFromRequest(request);

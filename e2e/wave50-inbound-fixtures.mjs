@@ -43,6 +43,24 @@ export function quality(status, reason, remediation) {
   };
 }
 
+export function extractionLoss(state = "partial") {
+  return state === "partial"
+    ? {
+        window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+        observationState: "partial",
+        recordedRejections: 3,
+        byReason: [{ reason: "inbound-non-message-part-too-large", count: 3 }],
+        rejectionShare: null,
+      }
+    : {
+        window: { start: "2026-08-01T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+        observationState: "unavailable",
+        recordedRejections: null,
+        byReason: [],
+        rejectionShare: null,
+      };
+}
+
 /** @param {import('@playwright/test').Page} page @param {ReturnType<typeof quality>} state */
 export async function installInboundFixtures(page, state) {
   /** @type {string[]} */
@@ -56,8 +74,8 @@ export async function installInboundFixtures(page, state) {
     if (route.request().method() !== "GET") return route.fallback();
     const pathname = new URL(route.request().url()).pathname;
     const data = pathname.endsWith("/correspondents")
-      ? { correspondents: [correspondent], quality: state }
-      : { correspondent, quality: state };
+      ? { correspondents: [correspondent], quality: state, extractionLoss: extractionLoss() }
+      : { correspondent, quality: state, extractionLoss: extractionLoss() };
     await route.fulfill({ status: 200, json: { apiVersion: "v1", status: "ok", data } });
   });
   return () => expect(writes).toEqual([]);
