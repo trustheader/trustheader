@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.23.0](https://github.com/m7kni/dmarc-reporties/compare/v0.22.1...v0.23.0) (2026-09-08)
+
+
+### Features
+
+* **inbound:** add stored capture activation windows ([bb2c5f0](https://github.com/m7kni/dmarc-reporties/commit/bb2c5f02dc388807c851f3722fbe151a5a4e4b2d))
+
+
+### Bug Fixes
+
+* **assessments:** cover selector snapshot history reads ([943e455](https://github.com/m7kni/dmarc-reporties/commit/943e4552327a8397a6df7f488a086d289ef1f5a0))
+
+
+### Documentation
+
+* reconcile Wave 50 release and evidence boundaries ([2abba92](https://github.com/m7kni/dmarc-reporties/commit/2abba929d6c2fafe97bd3a2f515e757d7bd8cfb3))
+* sync fan-out protocol, delegated root authority for unattended runs ([c96921d](https://github.com/m7kni/dmarc-reporties/commit/c96921dfb8e525656792d502f73527e2cc64592c))
+* sync fan-out protocol, explicit add does not bound the commit ([3090b25](https://github.com/m7kni/dmarc-reporties/commit/3090b25c123df5e7f5eda923e70f9404c668ad9e))
+
+
+### Miscellaneous
+
+* **policy:** refresh reviewed identifier blobs after capture integration ([bbd3c49](https://github.com/m7kni/dmarc-reporties/commit/bbd3c49254a14abad89a44187a975584b79ac139))
+* refresh reviewed identifier history after Wave 50 reconciliation ([0391697](https://github.com/m7kni/dmarc-reporties/commit/03916973fdaca260bd79b1230e7c45f4a2404720))
+
 ## [0.22.1](https://github.com/m7kni/dmarc-reporties/compare/v0.22.0...v0.22.1) (2026-09-08)
 
 
