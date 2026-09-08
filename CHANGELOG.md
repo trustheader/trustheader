@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.24.0](https://github.com/m7kni/dmarc-reporties/compare/v0.23.0...v0.24.0) (2026-09-08)
+
+
+### Features
+
+* observe inbound extraction loss and bound selector history ([cb2b60e](https://github.com/m7kni/dmarc-reporties/commit/cb2b60e3a8efe8a536d507f9aa54747d55014f4e))
+
+
+### Bug Fixes
+
+* patch development dependencies for current security advisories ([33b6581](https://github.com/m7kni/dmarc-reporties/commit/33b6581bc8c48271440ef1961586e3dbbb888224))
+* scan each bounded selector snapshot once ([1b91d3d](https://github.com/m7kni/dmarc-reporties/commit/1b91d3d979f6915e0ded7eeed9c9ab387764f25f))
+
+
+### Documentation
+
+* reconcile completed Wave 52 prerequisites and design ([6754728](https://github.com/m7kni/dmarc-reporties/commit/6754728ae955a0446b8640dd7e0457cb78d0fea5))
+* reconcile wave 51 release and evidence boundaries ([651a759](https://github.com/m7kni/dmarc-reporties/commit/651a759aa088c6d8dd211ea54640e3470f4e8bb2))
+* record owner decisions and the applied staging destination split ([0ce3a5d](https://github.com/m7kni/dmarc-reporties/commit/0ce3a5da7839d14bd5dab4be0a4c48114b2276b8))
+* track the undisclosed inbound extraction loss as MSS-0381 ([d69bd60](https://github.com/m7kni/dmarc-reporties/commit/d69bd60f0ab0214a43429d05672f289d45ef51d9))
+
+
+### Build & CI
+
+* expect action-needed domain health after the destination split ([b1f1b49](https://github.com/m7kni/dmarc-reporties/commit/b1f1b496e191ba5904a8e5c5004e23172886a6b1))
+
+
+### Miscellaneous
+
+* account for operator capture disposal routes ([c4fd7c1](https://github.com/m7kni/dmarc-reporties/commit/c4fd7c181d13f88a153cdc39fd1023de82318d4a))
+* record reviewed selector query identifier history ([d6df65f](https://github.com/m7kni/dmarc-reporties/commit/d6df65f6dbfa9fb83a51ec09d27fe48db9dcb0b9))
+* refresh reviewed dependency identifier history ([9050a47](https://github.com/m7kni/dmarc-reporties/commit/9050a47e3c0ec94a53ab6c37a56df52c49a51899))
+* refresh reviewed identifier history after closeout ([4eb0cf7](https://github.com/m7kni/dmarc-reporties/commit/4eb0cf7eb2106672d69084d992bf2cbfac57319c))
+* refresh reviewed identifier history baseline ([173152f](https://github.com/m7kni/dmarc-reporties/commit/173152f0fd87b87b0e14b455d8b9ec42e5ced23b))
+
 ## [0.23.0](https://github.com/m7kni/dmarc-reporties/compare/v0.22.1...v0.23.0) (2026-09-08)
 
 
