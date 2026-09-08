@@ -7,7 +7,7 @@ test.use({ extraHTTPHeaders: accessHeaders });
 
 for (const theme of ["light", "dark"]) {
   test(`fixture-backed correspondent inventory and evidence in ${theme}`, async ({ page }) => {
-    await page.addInitScript((value) => localStorage.setItem("theme", value), theme);
+    await page.addInitScript((value) => localStorage.setItem("trustheader-theme", value), theme);
     const noWrites = await installInboundFixtures(
       page,
       quality(
@@ -17,6 +17,7 @@ for (const theme of ["light", "dark"]) {
       ),
     );
     await page.goto("/inbound", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     const inventory = page.getByRole("region", { name: "Inbound correspondent inventory" });
     await expect(inventory).toBeVisible();
     for (const name of ["Observed volume", "First seen", "Last seen"])
@@ -33,7 +34,7 @@ for (const theme of ["light", "dark"]) {
     await expect(detail.getByText("First-contact evidence", { exact: true })).toBeVisible();
     const evidence = detail.getByRole("region", { name: "Scrollable header-derived evidence" });
     for (const name of [
-      "ARC authentication results",
+      "Authentication-result entries",
       "ARC seals",
       "List-ID domains",
       "Posture treatment",
