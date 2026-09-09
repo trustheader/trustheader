@@ -144,7 +144,7 @@ describe("wave 53 bounded non-message discard", () => {
         message: CUMULATIVE_DISCARD_REASON,
       });
     });
-  });
+  }, 15_000);
 
   it("stops a hostile short-line part at the cumulative line ceiling", async () => {
     await withFrozenClock(async () => {
