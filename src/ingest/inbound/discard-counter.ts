@@ -11,6 +11,7 @@ import {
   type InboundExtractionDiagnosticReason,
 } from "./extraction-diagnostic";
 
+// Canonical-equivalent discard budget volume; cap + 1 means saturated over-cap.
 export const INBOUND_DISCARD_METRIC_MAX_BYTES = 8 * 1024 * 1024 + 1;
 
 export type InboundDiscardMetricReason = "extracted" | InboundExtractionDiagnosticReason;
@@ -45,7 +46,8 @@ const INSERT_DISCARD_BUCKET = `
 `;
 
 /**
- * Record one count-only discarded-byte observation. The Durable Object
+ * Record one count-only canonical-equivalent discard-volume observation, not
+ * actual wire volume. The Durable Object
  * reservation is shared with the extraction rejection recorder: a denied
  * reservation is strictly read-only, and an uncertain D1 attempt is never
  * retried.

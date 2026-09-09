@@ -1,5 +1,7 @@
 -- Count-only discarded-byte observations. The request body and all other
 -- sender-controlled values remain outside this table.
+-- Canonical-equivalent discard budget volume, not actual wire bytes.
+-- The maximum cap + 1 value is a saturated over-cap rejection sentinel.
 CREATE TABLE inbound_extraction_discard_bucket (
   tenant_id TEXT NOT NULL,
   bucket_start TEXT NOT NULL,

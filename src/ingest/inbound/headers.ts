@@ -17,6 +17,7 @@ import {
 export const MAX_HEADER_BYTES = 256 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024;
 export const MAX_NON_MESSAGE_PART_BYTES = 64 * 1024;
+// Legacy decoded/reencoded UTF-8 line bytes plus two per line, not wire volume.
 export const MAX_CUMULATIVE_DISCARDED_BYTES = 8 * 1024 * 1024;
 export const MAX_CUMULATIVE_DISCARDED_LINES = 131_072;
 export const MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS = 1_000;
@@ -53,7 +54,7 @@ const captureStructureOutcomes = new WeakMap<
 >();
 const discardedByteCounts = new WeakMap<object, number>();
 
-/** Count-only, one-shot metric handoff, separate from the closed error diagnostic. */
+/** Canonical-equivalent budget volume; cap + 1 is the saturated rejection sentinel. */
 export function takeInboundDiscardedBytes(value: object): number {
   const count = discardedByteCounts.get(value) ?? 0;
   discardedByteCounts.delete(value);
@@ -239,6 +240,43 @@ export async function extractInboundHeaders(
   const initialBomBytes = (): number =>
     firstLine && lineBuffer[0] === 0xef && lineBuffer[1] === 0xbb && lineBuffer[2] === 0xbf ? 3 : 0;
   let lineLength = 0;
+  let canonicalLineBytes = 0;
+  let continuationBytes = 0;
+  let scalarBytes = 0;
+  let continuationMin = 0x80;
+  let continuationMax = 0xbf;
+  // Count non-fatal UTF-8 decoding followed by encoding, without constructing
+  // a scalar, string, or retained body buffer. An invalid prefix emits one
+  // replacement, then its offending byte is processed again as a new lead.
+  const countBodyByte = (byte: number): void => {
+    if (continuationBytes > 0) {
+      if (byte >= continuationMin && byte <= continuationMax) {
+        continuationMin = 0x80;
+        continuationMax = 0xbf;
+        if (--continuationBytes === 0) canonicalLineBytes += scalarBytes;
+        return;
+      }
+      canonicalLineBytes += 3;
+      continuationBytes = 0;
+    }
+    continuationMin = 0x80;
+    continuationMax = 0xbf;
+    if (byte < 0x80) canonicalLineBytes += 1;
+    else if (byte >= 0xc2 && byte <= 0xdf) {
+      continuationBytes = 1;
+      scalarBytes = 2;
+    } else if (byte >= 0xe0 && byte <= 0xef) {
+      continuationBytes = 2;
+      scalarBytes = 3;
+      if (byte === 0xe0) continuationMin = 0xa0;
+      if (byte === 0xed) continuationMax = 0x9f;
+    } else if (byte >= 0xf0 && byte <= 0xf4) {
+      continuationBytes = 3;
+      scalarBytes = 4;
+      if (byte === 0xf0) continuationMin = 0x90;
+      if (byte === 0xf4) continuationMax = 0x8f;
+    } else canonicalLineBytes += 3;
+  };
   let lastByte = -1;
   let boundaryMatches = true;
   let boundaryBytes: Uint8Array = new Uint8Array();
@@ -332,23 +370,28 @@ export async function extractInboundHeaders(
     boundaryBytes = utf8Encoder.encode(`--${multipartBoundary ?? ""}`);
   };
 
-  const countPendingDiscard = (wireBytes: number): void => {
+  const countPendingDiscard = (budgetBytes: number): void => {
     const previous = Math.max(0, nonMessagePartBytes - MAX_NON_MESSAGE_PART_BYTES);
     const excess =
-      Math.max(0, nonMessagePartBytes + wireBytes - MAX_NON_MESSAGE_PART_BYTES) - previous;
+      Math.max(0, nonMessagePartBytes + budgetBytes - MAX_NON_MESSAGE_PART_BYTES) - previous;
     if (excess > 0) {
       discarding = true;
       discardDeadline ??= performance.now() + MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS;
-      discardedBytes += excess - lineDiscardedBytes;
+      // One decoded replacement can cross by several budget bytes at once.
+      // The closed metric uses cap + 1 as a saturated over-cap sentinel.
+      discardedBytes = Math.min(
+        discardedBytes + excess - lineDiscardedBytes,
+        MAX_CUMULATIVE_DISCARDED_BYTES + 1,
+      );
       lineDiscardedBytes = excess;
       if (discardedBytes > MAX_CUMULATIVE_DISCARDED_BYTES)
         throw new Error("inbound-discard-bytes-exceeded");
       checkDeadline();
     }
   };
-  const countNonMessageBytes = (wireBytes: number): void => {
-    countPendingDiscard(wireBytes);
-    nonMessagePartBytes += wireBytes;
+  const countNonMessageBytes = (budgetBytes: number): void => {
+    countPendingDiscard(budgetBytes);
+    nonMessagePartBytes += budgetBytes;
     if (lineDiscardedBytes > 0) {
       discardedLines += 1;
       if (discardedLines > MAX_CUMULATIVE_DISCARDED_LINES)
@@ -359,11 +402,11 @@ export async function extractInboundHeaders(
   const consumeLine = (
     rawLine: string,
     byteLength: number,
-    wireBytes: number,
+    budgetBytes: number,
     isBody: boolean,
   ): ExtractedInboundCopy | null => {
     extractionDiagnostic = isBody
-      ? observeInboundExtractionBodyBytes(extractionDiagnostic, wireBytes)
+      ? observeInboundExtractionBodyBytes(extractionDiagnostic, budgetBytes)
       : observeInboundExtractionLine(extractionDiagnostic, rawLine, {
           phase: state,
           boundary: multipartBoundary,
@@ -390,7 +433,7 @@ export async function extractInboundHeaders(
           return result(outer ?? freezeHeaders(emptyHeaders()), null);
         }
       }
-      countNonMessageBytes(wireBytes);
+      countNonMessageBytes(budgetBytes);
       return null;
     }
     if (state === "part-headers") {
@@ -451,6 +494,8 @@ export async function extractInboundHeaders(
       boundaryMatches &&
       (byteLength === boundaryBytes.length || byteLength === boundaryBytes.length + 2);
     const isBody = state === "parts" && !isBoundary;
+    const canonicalBytes =
+      canonicalLineBytes + (continuationBytes > 0 ? 3 : 0) - (lastByte === 13 ? 1 : 0);
     // Body bytes are never decoded, retained, or passed to the line observer.
     const raw = isBody
       ? ""
@@ -460,11 +505,13 @@ export async function extractInboundHeaders(
     firstLine = false;
     const output = consumeLine(
       raw,
-      isBody ? byteLength : utf8Encoder.encode(raw).byteLength,
-      lineLength + newlineBytes,
+      isBody ? canonicalBytes : utf8Encoder.encode(raw).byteLength,
+      isBody ? canonicalBytes + 2 : lineLength + newlineBytes,
       isBody,
     );
     lineLength = 0;
+    canonicalLineBytes = 0;
+    continuationBytes = 0;
     lineDiscardedBytes = 0;
     lastByte = -1;
     boundaryMatches = true;
@@ -509,6 +556,7 @@ export async function extractInboundHeaders(
           continue;
         }
         if (readingBody()) {
+          countBodyByte(byte);
           const expected = boundaryBytes[lineLength];
           const suffixPosition = lineLength - boundaryBytes.length;
           boundaryMatches &&=
@@ -526,12 +574,15 @@ export async function extractInboundHeaders(
         lastByte = byte;
         if (lineLength - initialBomBytes() > MAX_LINE_BYTES + (byte === 13 ? 1 : 0))
           throw new Error("inbound-header-line-too-large");
+        const canonicalBytes = canonicalLineBytes - (byte === 13 ? 1 : 0);
+        if (readingBody() && canonicalBytes > MAX_LINE_BYTES)
+          throw new Error("inbound-header-line-too-large");
         if (
           readingBody() &&
           !boundaryMatches &&
-          nonMessagePartBytes + lineLength > MAX_NON_MESSAGE_PART_BYTES
+          nonMessagePartBytes + canonicalBytes > MAX_NON_MESSAGE_PART_BYTES
         ) {
-          countPendingDiscard(lineLength);
+          countPendingDiscard(canonicalBytes);
         }
       }
     }
