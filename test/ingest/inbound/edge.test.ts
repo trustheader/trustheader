@@ -26,6 +26,56 @@ const fakeDailyBudget = {
 };
 
 describe("inbound edge integration", () => {
+  it("records recovered extraction without changing the queued payload when metrics fail", async () => {
+    const reserve = vi.fn(async () => {
+      throw new Error("metric unavailable");
+    });
+    const source = [
+      "Content-Type: multipart/mixed; boundary=recovery",
+      "",
+      "--recovery",
+      "Content-Type: application/octet-stream",
+      "",
+      ...Array.from({ length: 70 }, () => "x".repeat(1024)),
+      "--recovery",
+      "Content-Type: message/rfc822",
+      "",
+      "From: sender@source.invalid",
+      "To: user@tenant.invalid",
+      "Authentication-Results: receiver.invalid; dkim=pass header.d=source.invalid",
+      "",
+      "",
+    ].join("\r\n");
+    const run = async (withMetric: boolean) => {
+      const send = vi.fn();
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(source).raw,
+          rawSize: 100_000,
+          setReject: vi.fn(),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+          INGEST_QUEUE: { send },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+          ...(withMetric
+            ? { INBOUND_EXTRACTION_COUNTER: { getByName: () => ({ reserve }) } as never }
+            : {}),
+        },
+        receivedAt,
+        receiptId: () => "recovery-receipt",
+      });
+      expect(send).toHaveBeenCalledOnce();
+      return send.mock.calls[0]?.[0];
+    };
+    const withoutMetric = await run(false);
+    expect(await run(true)).toEqual(withoutMetric);
+    expect(reserve).toHaveBeenCalledOnce();
+  });
   it("rejects malformed correspondent domains before consuming keyed admission state", async () => {
     const reserve = vi.fn();
     const send = vi.fn();
@@ -95,6 +145,7 @@ describe("inbound edge integration", () => {
       expect(serialized).not.toContain(forbidden);
     }
     const queuedMessage = queued[0] as InboundCopyMessage;
+    expect(queuedMessage.receivingChannelId).toBe("b".repeat(32));
     expect(queuedMessage.headers.authenticationResults).toEqual([
       "receiver.invalid; spf=pass smtp.mailfrom=source.invalid; dmarc=pass header.from=source.invalid",
     ]);
@@ -561,6 +612,7 @@ describe("inbound edge integration", () => {
       }
       expect(send).toHaveBeenCalledExactlyOnceWith({
         kind: "inbound-not-assessable",
+        receivingChannelId: "b".repeat(32),
         tenantId: "tenant-a",
         receiptId: "receipt-unassessable",
         receivedAt,
@@ -622,6 +674,7 @@ function decisionPolicy(
 function activeAddress(providerPath: "microsoft-365" | "google-workspace" = "microsoft-365") {
   return {
     tenant_id: "tenant-a",
+    channel_id: "b".repeat(32),
     opt_in_state: "enabled",
     address_token: token,
     provider_path: providerPath,

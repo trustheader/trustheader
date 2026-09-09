@@ -30,11 +30,16 @@ declare module "cloudflare:test" {
 beforeAll(async () => {
   const database = required(env.DB);
   await applyD1Migrations(database, env.TEST_MIGRATIONS);
-  await seedInboundTenant(database, tenantId, token);
-  await seedInboundTenant(database, expiredTenantId, expiredToken);
+  await seedInboundTenant(database, tenantId, "d".repeat(32), token);
+  await seedInboundTenant(database, expiredTenantId, "e".repeat(32), expiredToken);
 });
 
-async function seedInboundTenant(database: D1Database, tenant: string, addressToken: string) {
+async function seedInboundTenant(
+  database: D1Database,
+  tenant: string,
+  channelId: string,
+  addressToken: string,
+) {
   await database.batch([
     database
       .prepare("INSERT OR IGNORE INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
@@ -48,12 +53,18 @@ async function seedInboundTenant(database: D1Database, tenant: string, addressTo
       .bind(tenant, "tenant.invalid", "2026-09-07T00:00:00.000Z", "synthetic-token"),
     database
       .prepare(
-        `INSERT OR IGNORE INTO inbound_channel (
-          tenant_id, opt_in_state, address_token, provider_path,
+        `INSERT OR IGNORE INTO inbound_channel_v2 (
+          tenant_id, channel_id, opt_in_state, address_token, provider_path,
           receipt_verification_state, enabled_at, receipt_observed_at, updated_at
-        ) VALUES (?, 'enabled', ?, 'microsoft-365', 'unverified', ?, NULL, ?)`,
+        ) VALUES (?, ?, 'enabled', ?, 'microsoft-365', 'unverified', ?, NULL, ?)`,
       )
-      .bind(tenant, addressToken, "2026-09-07T00:00:00.000Z", "2026-09-07T00:00:00.000Z"),
+      .bind(
+        tenant,
+        channelId,
+        addressToken,
+        "2026-09-07T00:00:00.000Z",
+        "2026-09-07T00:00:00.000Z",
+      ),
   ]);
 }
 

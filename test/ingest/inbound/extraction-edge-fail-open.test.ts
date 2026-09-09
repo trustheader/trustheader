@@ -87,13 +87,14 @@ describe("inbound extraction edge fail-open boundary", () => {
         expect(thrown).toBe(extractionCapture.original);
         expect(extractionCapture.original).toBeInstanceOf(Error);
         expect((extractionCapture.original as Error).message).toBe(reason);
-        expect(streamState.cancel).toHaveBeenCalledOnce();
+        // EOF completes the native stream before the missing-boundary rejection.
+        expect(streamState.cancel).not.toHaveBeenCalled();
         expect(admissionReserve).not.toHaveBeenCalled();
         expect(send).not.toHaveBeenCalled();
         if (failureMode === "reservation") {
           expect(d1.run).not.toHaveBeenCalled();
         } else {
-          expect(d1.run).toHaveBeenCalledOnce();
+          expect(d1.run).toHaveBeenCalledTimes(2);
           expect(consoleError).toHaveBeenCalledWith(
             JSON.stringify({ event: "inbound-extraction-counter-failure", outcome: "failed" }),
           );
@@ -169,7 +170,10 @@ function rejectingStream() {
     cancel,
     raw: new ReadableStream<Uint8Array>({
       pull(controller) {
-        if (delivered) return;
+        if (delivered) {
+          controller.close();
+          return;
+        }
         delivered = true;
         controller.enqueue(new TextEncoder().encode(rejectionMessage()));
       },
@@ -198,6 +202,7 @@ function edgeDatabase(input: { readonly run?: ReturnType<typeof vi.fn> }) {
           ? [
               {
                 tenant_id: "tenant-shape",
+                channel_id: "c".repeat(32),
                 opt_in_state: "enabled",
                 provider_path: "microsoft-365",
               },

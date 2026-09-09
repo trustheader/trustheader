@@ -258,7 +258,9 @@ describe("processor recipient resolution boundary", () => {
       expect(item.retry).not.toHaveBeenCalled();
     }
     expect(database.qualityWrites).toHaveLength(2);
-    expect(database.qualityWrites[0]).toContain("not-assessable");
+    expect(database.qualityWrites[0]).toContain("unavailable");
+    expect(database.qualityWrites[0]).toContain("unattributed-inbound-message");
+    expect(database.qualityWrites[0]?.at(-1)).toBeNull();
     expect(database.tenantLifecycleSql).toEqual([]);
     expect(database.preResolutionKeys).toEqual([]);
   });

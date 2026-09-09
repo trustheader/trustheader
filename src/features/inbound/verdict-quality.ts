@@ -14,6 +14,8 @@ export type InboundQualityReason =
   | "missing-expected-headers"
   | "wrapper-only-evidence"
   | "receiving-route-unavailable"
+  | "multiple-receiving-channels"
+  | "unattributed-inbound-message"
   | "mx-observation-unavailable"
   | "no-evaluable-evidence";
 
@@ -126,13 +128,20 @@ export interface InboundAssessabilityState {
 
 export interface InboundAssessabilityStore {
   load(tenantId: string): Promise<InboundAssessabilityState | null>;
-  save(tenantId: string, assessment: InboundQualityAssessment, assessedAt: string): Promise<void>;
+  save(
+    tenantId: string,
+    assessment: InboundQualityAssessment,
+    assessedAt: string,
+    receivingChannelId?: string | null,
+  ): Promise<void>;
 }
 
 export interface InboundQualityPersistenceInput extends InboundQualityInput {
   readonly tenantId: string;
   readonly store: InboundAssessabilityStore;
   readonly assessedAt?: string;
+  /** Explicit trusted Queue identity. Omission is legacy unattributed state. */
+  readonly receivingChannelId?: string | null;
 }
 
 export type InboundVerdictOutcome = "pass" | "fail" | "none" | "not-assessable";
@@ -453,7 +462,7 @@ export async function persistInboundQuality(
   const assessment = assessInboundEvidence(input);
   const assessedAt = input.assessedAt ?? new Date().toISOString();
   validTimestamp(assessedAt);
-  await input.store.save(input.tenantId, assessment, assessedAt);
+  await input.store.save(input.tenantId, assessment, assessedAt, input.receivingChannelId ?? null);
   return assessment;
 }
 
@@ -463,8 +472,21 @@ export async function persistInboundNotAssessableMessage(
   store: InboundAssessabilityStore,
 ): Promise<InboundQualityAssessment> {
   validTimestamp(message.receivedAt);
-  const assessment = quality("not-assessable", message.reason, remediationFor(message.reason), {});
-  await store.save(message.tenantId, assessment, message.receivedAt);
+  const assessment =
+    message.receivingChannelId === undefined || message.receivingChannelId === null
+      ? quality(
+          "unavailable",
+          "unattributed-inbound-message",
+          remediationFor("unattributed-inbound-message"),
+          {},
+        )
+      : quality("not-assessable", message.reason, remediationFor(message.reason), {});
+  await store.save(
+    message.tenantId,
+    assessment,
+    message.receivedAt,
+    message.receivingChannelId ?? null,
+  );
   return assessment;
 }
 
@@ -532,16 +554,73 @@ export function createD1InboundAssessabilityStore(
 ): InboundAssessabilityStore {
   return {
     async load(tenantId) {
+      const enabledChannels = await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT channel_id
+           FROM inbound_channel_v2
+          WHERE tenant_id = ? AND opt_in_state = 'enabled'
+          LIMIT 2`,
+      ).all();
+      const channelIds = enabledChannels.results.map((row) =>
+        row !== null && typeof row === "object" && !Array.isArray(row)
+          ? (row as Record<string, unknown>).channel_id
+          : null,
+      );
+      if (channelIds.length !== 1 || typeof channelIds[0] !== "string") {
+        return unavailableAssessability(
+          tenantId,
+          channelIds.length > 1 ? "multiple-receiving-channels" : "receiving-route-unavailable",
+        );
+      }
+      const channelId = channelIds[0];
       const row = await prepareTenantScoped(
         database,
         tenantId,
-        `SELECT tenant_id, status, assessed_at, reason
+        `SELECT tenant_id, status, assessed_at, reason, receiving_channel_id
            FROM inbound_assessability
-          WHERE tenant_id = ?`,
+          WHERE tenant_id = ?
+          LIMIT 1`,
       ).first();
-      return row === null ? null : assessabilityFromRow(row, tenantId);
+      if (row === null) return null;
+      if (
+        typeof row !== "object" ||
+        Array.isArray(row) ||
+        (row as Record<string, unknown>).receiving_channel_id !== channelId
+      ) {
+        return unavailableAssessability(tenantId, "unattributed-inbound-message");
+      }
+      const state = assessabilityFromRow(row, tenantId);
+      if (state.status !== "assessable") return state;
+      const route = await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT route.updated_at
+           FROM inbound_receiving_route_v2 AS route
+           JOIN monitored_domain AS domain
+             ON domain.tenant_id = route.tenant_id
+            AND domain.domain = route.receiving_domain
+            AND domain.is_active = 1
+          WHERE route.tenant_id = ? AND route.channel_id = ?`,
+        [channelId],
+      ).first();
+      const routeUpdatedAt =
+        route !== null && typeof route === "object" && !Array.isArray(route)
+          ? (route as Record<string, unknown>).updated_at
+          : null;
+      if (
+        route === null ||
+        typeof route !== "object" ||
+        Array.isArray(route) ||
+        typeof routeUpdatedAt !== "string" ||
+        Number.isNaN(Date.parse(routeUpdatedAt)) ||
+        Date.parse(routeUpdatedAt) > Date.parse(state.assessedAt)
+      ) {
+        return unavailableAssessability(tenantId, "receiving-route-unavailable");
+      }
+      return state;
     },
-    async save(tenantId, assessment, assessedAt) {
+    async save(tenantId, assessment, assessedAt, receivingChannelId = null) {
       validTimestamp(assessedAt);
       const reason = assessment.reason;
       if (reason !== null && byteLength(reason) > MAX_REASON_BYTES) {
@@ -550,17 +629,35 @@ export function createD1InboundAssessabilityStore(
       await prepareTenantScoped(
         database,
         tenantId,
-        `INSERT INTO inbound_assessability (tenant_id, status, assessed_at, reason)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO inbound_assessability (
+           tenant_id, status, assessed_at, reason, receiving_channel_id
+         ) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (tenant_id) DO UPDATE SET
            status = excluded.status,
            assessed_at = excluded.assessed_at,
-           reason = excluded.reason
+           reason = excluded.reason,
+           receiving_channel_id = excluded.receiving_channel_id
          WHERE julianday(excluded.assessed_at) >= julianday(inbound_assessability.assessed_at)`,
-        [assessment.status, assessedAt, reason],
+        [assessment.status, assessedAt, reason, receivingChannelId],
       ).run();
     },
   };
+}
+
+function unavailableAssessability(
+  tenantId: string,
+  reason:
+    | "multiple-receiving-channels"
+    | "receiving-route-unavailable"
+    | "unattributed-inbound-message",
+): InboundAssessabilityState {
+  return Object.freeze({
+    tenantId,
+    status: "unavailable",
+    assessedAt: new Date(0).toISOString(),
+    reason,
+    remediation: remediationFor(reason),
+  });
 }
 
 function selectedMxObservation(
@@ -1009,6 +1106,8 @@ function reasonFromStoredValue(value: unknown): InboundQualityReason {
     value === "missing-expected-headers" ||
     value === "wrapper-only-evidence" ||
     value === "receiving-route-unavailable" ||
+    value === "multiple-receiving-channels" ||
+    value === "unattributed-inbound-message" ||
     value === "mx-observation-unavailable" ||
     value === "no-evaluable-evidence"
   ) {
@@ -1029,6 +1128,10 @@ function remediationFor(reason: InboundQualityReason): string {
       return "Preserve and deliver the original message headers before relying on inbound verdicts.";
     case "receiving-route-unavailable":
       return "Configure the tenant's trusted receiving route before scoring inbound mail.";
+    case "multiple-receiving-channels":
+      return "Assess each explicit receiving route separately before scoring inbound mail.";
+    case "unattributed-inbound-message":
+      return "Use a trusted receiving channel before scoring inbound evidence.";
     case "mx-observation-unavailable":
       return "Retry DNS and evidence collection before scoring inbound mail.";
     case "no-evaluable-evidence":

@@ -9,6 +9,19 @@ const root = path.resolve(import.meta.dirname, "../..");
 const budget = 80_000;
 const warningFraction = 0.9;
 
+/** A low read count is meaningless when the sidecar has lost authoritative rows. */
+export function requireSelectorHistoryConsistency(rows) {
+  const counts = { missing: 0, unexpected: 0 };
+  for (const row of rows) {
+    if (!Object.hasOwn(counts, row.drift_kind) || !Number.isSafeInteger(row.n) || row.n < 0)
+      throw new Error("Invalid selector drift measurement.");
+    counts[row.drift_kind] += row.n;
+  }
+  if (counts.missing !== 0 || counts.unexpected !== 0)
+    throw new Error("Selector projection drift prevents a headroom claim.");
+  return counts;
+}
+
 /** Project only a positive measured slope; zero growth does not predict a date. */
 export function projectSelectorHeadroom({
   rowsRead,
@@ -69,18 +82,25 @@ export function bindSelectorHistoryScope(sql, tenantId, domain) {
   return sql.replace(/\?/gu, () => values[index++]);
 }
 
-export function selectorCurrentMeasurement(rowsRead) {
+export function selectorCurrentMeasurement(rowsRead, consistencyProven = false) {
   return {
     rowsRead,
     budget,
     projectionPresent: rowsRead !== null,
-    measurement: rowsRead === null ? "legacy-fallback" : "current",
+    measurement:
+      rowsRead === null
+        ? "legacy-fallback"
+        : consistencyProven
+          ? "current"
+          : "integrity-unverified",
     state:
       rowsRead === null
         ? "unmeasured"
-        : rowsRead >= budget * warningFraction
-          ? "approaching-ceiling"
-          : "within-headroom",
+        : !consistencyProven
+          ? "unproven"
+          : rowsRead >= budget * warningFraction
+            ? "approaching-ceiling"
+            : "within-headroom",
     snapshotGrowth: rowsRead === null ? "retained-history" : "bounded-to-twelve-per-selector",
     selectorGrowth: "not-projected",
   };
@@ -153,6 +173,18 @@ function main() {
     execute(
       "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='dkim_selector_snapshot_history'",
     ).results[0].n === 1;
+  const driftDetectorPresent =
+    execute(
+      "SELECT count(*) AS n FROM sqlite_master WHERE type='view' AND name='dkim_selector_snapshot_history_drift'",
+    ).results[0].n === 1;
+  const drift = driftDetectorPresent
+    ? requireSelectorHistoryConsistency(
+        execute(
+          `SELECT drift_kind, count(*) AS n FROM dkim_selector_snapshot_history_drift
+            WHERE tenant_id=${tenant} AND domain=${domain} GROUP BY drift_kind`,
+        ).results,
+      )
+    : null;
   const source = readFileSync(path.join(root, "src/features/assessments/repository.ts"), "utf8");
   const currentSql = source.match(/const selectorSnapshotHistorySql = `([\s\S]*?)`;/u)?.[1];
   if (!currentSql) throw new Error("Current selector query is unavailable.");
@@ -185,7 +217,8 @@ function main() {
     measuredAt: now,
     cohorts,
     legacyProjection,
-    current: selectorCurrentMeasurement(currentRowsRead),
+    current: selectorCurrentMeasurement(currentRowsRead, drift !== null),
+    drift,
   };
   writeFileSync(output, `${JSON.stringify(result)}\n`);
   console.log(JSON.stringify(result));

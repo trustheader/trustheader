@@ -16,6 +16,7 @@ const message: InboundCopyMessage = {
   kind: "inbound-copy",
   receiptId: "receipt-synthetic",
   tenantId: "tenant-a",
+  receivingChannelId: "a".repeat(32),
   correspondent: { senderDomain: "source.invalid" },
   receivedAt: "2026-08-24T12:00:00.000Z",
   classification: "dual-delivery",
@@ -76,6 +77,27 @@ describe("inbound metadata queue processing", () => {
     expect(batch).toHaveBeenCalledOnce();
   });
 
+  it("accepts only an explicit trusted channel identity or a legacy null identity", () => {
+    expect(isInboundCopyMessage({ ...message, receivingChannelId: "c".repeat(32) })).toBe(true);
+    expect(isInboundCopyMessage({ ...message, receivingChannelId: null })).toBe(true);
+    expect(isInboundCopyMessage({ ...message, receivingChannelId: "not-a-channel" })).toBe(false);
+  });
+
+  it("keeps legacy Queue bodies unattributed and never marks a singleton receipt", async () => {
+    const { receivingChannelId: _receivingChannelId, ...legacyMessage } = message;
+    const markReceiptObserved = vi.fn(async () => undefined);
+    expect(isInboundCopyMessage(legacyMessage)).toBe(true);
+    await persistInboundCopyMessage(
+      {
+        batch: vi.fn(async () => undefined),
+        prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
+      } as never,
+      legacyMessage,
+      { markReceiptObserved },
+    );
+    expect(markReceiptObserved).not.toHaveBeenCalled();
+  });
+
   it("marks receipt only after a qualifying inbound copy has persisted", async () => {
     const batch = vi.fn(async () => undefined);
     const prepare = vi.fn(() => ({ bind: vi.fn(() => ({})) }));
@@ -86,7 +108,11 @@ describe("inbound metadata queue processing", () => {
     });
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(markReceiptObserved).toHaveBeenCalledExactlyOnceWith("tenant-a", message.receivedAt);
+    expect(markReceiptObserved).toHaveBeenCalledExactlyOnceWith(
+      "tenant-a",
+      "a".repeat(32),
+      message.receivedAt,
+    );
   });
 
   it("does not mark receipt when the evidence write fails", async () => {
@@ -106,17 +132,56 @@ describe("inbound metadata queue processing", () => {
 
   it("persists a valid shape-only capture only after evidence and receipt observation", async () => {
     const sequence: string[] = [];
-    await persistInboundCopyMessage(
-      {
-        batch: vi.fn(async () => void sequence.push("evidence")),
-        prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
-      } as never,
-      { ...message, capture },
-      { markReceiptObserved: async () => void sequence.push("receipt") },
-      { save: async () => void sequence.push("capture") },
-    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await persistInboundCopyMessage(
+        {
+          batch: vi.fn(async () => void sequence.push("evidence")),
+          prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
+        } as never,
+        { ...message, capture },
+        { markReceiptObserved: async () => void sequence.push("receipt") },
+        { save: async () => void sequence.push("capture") },
+      );
 
-    expect(sequence).toEqual(["evidence", "receipt", "capture"]);
+      expect(sequence).toEqual(["evidence", "receipt", "capture"]);
+      expect(log.mock.calls.map(([entry]) => JSON.parse(String(entry)))).toContainEqual({
+        event: "inbound-capture-persistence-stage",
+        stage: "receipt-observed",
+      });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("records an unattributed observation when a legacy message has no channel identity", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const markReceiptObserved = vi.fn(async () => undefined);
+    try {
+      const { receivingChannelId: _receivingChannelId, ...legacyMessage } = message;
+      await persistInboundCopyMessage(
+        {
+          batch: vi.fn(async () => undefined),
+          prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
+        } as never,
+        { ...legacyMessage, capture },
+        { markReceiptObserved },
+        { save: async () => undefined },
+      );
+
+      expect(markReceiptObserved).not.toHaveBeenCalled();
+      expect(
+        log.mock.calls
+          .map(([entry]) => JSON.parse(String(entry)))
+          .find(
+            (entry) =>
+              entry.event === "inbound-capture-persistence-stage" &&
+              entry.stage !== "evidence-persisted",
+          ),
+      ).toMatchObject({ stage: "receipt-observation-unattributed" });
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("rejects malformed capture messages before persistence", () => {

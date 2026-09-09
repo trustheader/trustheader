@@ -51,6 +51,7 @@ export interface InboundExtractionDiagnosticLineContext {
   readonly phase?: InboundExtractionDiagnosticPhase;
   /** The parser's current boundary, inspected transiently and never retained. */
   readonly boundary?: string | null;
+  readonly byteLength?: number;
 }
 
 /**
@@ -104,7 +105,7 @@ export function observeInboundExtractionLine(
   const state = validState(previous);
   if (typeof rawLine !== "string") return state;
 
-  const lineBytes = utf8Encoder.encode(rawLine).byteLength + 2;
+  const lineBytes = (context.byteLength ?? utf8Encoder.encode(rawLine).byteLength) + 2;
   const contentType = contentTypeToken(rawLine, context.phase);
   const nextContentTypeClass =
     contentType === null ? state.contentTypeClass : contentTypeClass(contentType);
@@ -157,6 +158,19 @@ export function observeInboundExtractionLine(
     _partCount: state._partCount,
     _sawMultipart: sawMultipart,
     _closedBoundary: state._closedBoundary,
+  });
+}
+
+/** Count-only body observation. No body byte or boundary candidate enters this reducer. */
+export function observeInboundExtractionBodyBytes(
+  state: InboundExtractionDiagnosticState,
+  bytes: number,
+): InboundExtractionDiagnosticState {
+  const observed = boundedAdd(state._observedPartBytes, bytes);
+  return freezeState({
+    ...state,
+    _observedPartBytes: observed,
+    sizeBucket: state.partOrdinal === null ? null : sizeBucketFor(observed),
   });
 }
 

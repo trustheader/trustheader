@@ -24,6 +24,9 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
   return (
     typeof value.receiptId === "string" &&
     typeof value.tenantId === "string" &&
+    (value.receivingChannelId === undefined ||
+      value.receivingChannelId === null ||
+      isReceivingChannelId(value.receivingChannelId)) &&
     typeof value.correspondent.senderDomain === "string" &&
     ((value.correspondent.envelopeSenderHmac === undefined &&
       value.correspondent.headerFromHmac === undefined) ||
@@ -59,6 +62,9 @@ export function isInboundNotAssessableMessage(
   return (
     typeof value.tenantId === "string" &&
     typeof value.receiptId === "string" &&
+    (value.receivingChannelId === undefined ||
+      value.receivingChannelId === null ||
+      isReceivingChannelId(value.receivingChannelId)) &&
     validTimestamp(value.receivedAt) &&
     value.reason === "no-evaluable-evidence" &&
     Object.keys(value).every(
@@ -66,6 +72,7 @@ export function isInboundNotAssessableMessage(
         key === "kind" ||
         key === "tenantId" ||
         key === "receiptId" ||
+        key === "receivingChannelId" ||
         key === "receivedAt" ||
         key === "reason",
     )
@@ -90,10 +97,26 @@ export async function persistInboundCopyMessage(
   // Receipt verification means that a qualifying copy made it through the
   // durable evidence write. Admission alone would also count rejected,
   // ordinary-mail, or outbound-copy traffic as a configured route.
-  await receiptObserver?.markReceiptObserved(message.tenantId, message.receivedAt);
+  let receiptObserved = false;
+  if (
+    message.receivingChannelId !== undefined &&
+    message.receivingChannelId !== null &&
+    receiptObserver !== undefined
+  ) {
+    await receiptObserver.markReceiptObserved(
+      message.tenantId,
+      message.receivingChannelId,
+      message.receivedAt,
+    );
+    receiptObserved = true;
+  }
   if (message.capture !== undefined) {
     capturePersistenceStage(
-      receiptObserver === undefined ? "receipt-observer-absent" : "receipt-observed",
+      receiptObserved
+        ? "receipt-observed"
+        : receiptObserver === undefined
+          ? "receipt-observer-absent"
+          : "receipt-observation-unattributed",
     );
     capturePersistenceStage(
       captureStore === undefined ? "capture-store-absent" : "capture-save-started",
@@ -106,6 +129,7 @@ function capturePersistenceStage(
   stage:
     | "evidence-persisted"
     | "receipt-observer-absent"
+    | "receipt-observation-unattributed"
     | "receipt-observed"
     | "capture-store-absent"
     | "capture-save-started",
@@ -118,7 +142,7 @@ function capturePersistenceStage(
  * It is deliberately called only after a qualifying inbound copy persists.
  */
 export interface InboundReceiptObserver {
-  markReceiptObserved(tenantId: string, observedAt: string): Promise<void>;
+  markReceiptObserved(tenantId: string, channelId: string, observedAt: string): Promise<void>;
 }
 
 export interface InboundAuthenticationParse {
@@ -283,4 +307,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validTimestamp(value: unknown): value is string {
   return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+function isReceivingChannelId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{32}$/u.test(value);
 }

@@ -1,3 +1,4 @@
+import { createD1InboundCaptureWindowStore } from "../../features/inbound/capture-window";
 import {
   type InboundRecipientIdentity,
   isInboundCorrespondentDomain,
@@ -10,22 +11,23 @@ import {
   type InboundAdmissionPolicy,
   inboundAdmissionCorrespondentKey,
 } from "./admission";
-import { createD1InboundCaptureWindowStore } from "../../features/inbound/capture-window";
 import { buildInboundCaptureRequest } from "./capture";
 import { classifyInboundCopy } from "./classify";
+import { type InboundDiscardMetricReason, recordInboundDiscardFailOpen } from "./discard-counter";
 import {
-  recordInboundExtractionRejectionFailOpen,
   createD1InboundExtractionCounter,
+  recordInboundExtractionRejectionFailOpen,
 } from "./extraction-counter";
 import type { InboundExtractionCounterState } from "./extraction-counter-state";
 import {
-  readInboundExtractionDiagnostic,
   type InboundExtractionDiagnostic,
+  readInboundExtractionDiagnostic,
 } from "./extraction-diagnostic";
 import {
   extractInboundHeaders,
   takeExtractedInboundSender,
   takeInboundCaptureStructureOutcome,
+  takeInboundDiscardedBytes,
 } from "./headers";
 import { classifyDisplayNameMismatch, inboundSenderHmac } from "./sender-evidence";
 import {
@@ -111,6 +113,13 @@ export async function handleInboundCopyAtEdge(input: {
   } catch (error) {
     const diagnostic = readInboundExtractionDiagnostic(error);
     if (diagnostic !== null) {
+      await recordDiscardVolume(
+        input.env,
+        database,
+        resolution.tenantId,
+        diagnostic.reason,
+        error !== null && typeof error === "object" ? takeInboundDiscardedBytes(error) : 0,
+      );
       emitInboundExtractionDiagnostic(diagnostic);
       const outcome = await recordExtractionRejection(
         input.env,
@@ -125,6 +134,13 @@ export async function handleInboundCopyAtEdge(input: {
     // Preserve the extractor or parallel lookup's exact original Error object.
     throw error;
   }
+  await recordDiscardVolume(
+    input.env,
+    database,
+    resolution.tenantId,
+    "extracted",
+    takeInboundDiscardedBytes(extracted),
+  );
   const headerSender = takeExtractedInboundSender(extracted);
   const classified = classifyInboundCopy(
     extracted,
@@ -178,6 +194,7 @@ export async function handleInboundCopyAtEdge(input: {
     await input.env.INGEST_QUEUE.send({
       kind: INBOUND_NOT_ASSESSABLE_KIND,
       tenantId: resolution.tenantId,
+      receivingChannelId: resolution.channelId,
       receiptId,
       receivedAt: input.receivedAt,
       reason: "no-evaluable-evidence",
@@ -217,6 +234,7 @@ export async function handleInboundCopyAtEdge(input: {
       senderDomain: classified.evidence.senderDomain,
       ...(senderHmacs === undefined ? {} : senderHmacs),
     },
+    receivingChannelId: resolution.channelId,
     displayNameMismatch: classifyDisplayNameMismatch(headerSender),
     receivedAt: input.receivedAt,
     classification: classified.classification,
@@ -226,6 +244,29 @@ export async function handleInboundCopyAtEdge(input: {
     verdictProvenance: classified.verdictProvenance,
   });
   return true;
+}
+
+async function recordDiscardVolume(
+  env: InboundEdgeEnvironment,
+  database: D1Database,
+  tenantId: string,
+  reason: InboundDiscardMetricReason,
+  discardedBytes: number,
+): Promise<void> {
+  if (discardedBytes === 0 || env.INBOUND_EXTRACTION_COUNTER === undefined) return;
+  try {
+    const outcome = await recordInboundDiscardFailOpen({
+      database,
+      state: env.INBOUND_EXTRACTION_COUNTER.getByName(tenantId),
+      tenantId,
+      reason,
+      discardedBytes,
+    });
+    if (outcome === "failed" || outcome === "timed-out")
+      console.error(JSON.stringify({ event: "inbound-discard-counter-failure", outcome }));
+  } catch {
+    // Optional binding lookup cannot change extraction, admission, or queue output.
+  }
 }
 
 function emitInboundExtractionDiagnostic(diagnostic: InboundExtractionDiagnostic): void {
@@ -348,6 +389,7 @@ type InboundChannelResolution =
   | {
       readonly status: "resolved";
       readonly tenantId: string;
+      readonly channelId: string;
       readonly providerPath: "microsoft-365" | "google-workspace";
     }
   | { readonly status: "unknown" | "inactive" | "ambiguous" | "unavailable" };
@@ -358,13 +400,13 @@ async function resolveInboundChannel(
 ): Promise<InboundChannelResolution> {
   const result = await database
     .prepare(
-      `SELECT tenant_id, opt_in_state, provider_path
-       FROM inbound_channel
+      `SELECT tenant_id, channel_id, opt_in_state, provider_path
+       FROM inbound_channel_v2
        WHERE address_token = ?
        LIMIT 2`,
     )
     .bind(addressToken)
-    .all<{ tenant_id: string; opt_in_state: string; provider_path: string }>();
+    .all<{ tenant_id: string; channel_id: string; opt_in_state: string; provider_path: string }>();
   const rows = result.results;
   if (rows.length === 0) return { status: "unknown" };
   if (rows.length !== 1) return { status: "ambiguous" };
@@ -373,11 +415,18 @@ async function resolveInboundChannel(
     row === undefined ||
     row.opt_in_state !== "enabled" ||
     row.tenant_id.trim() === "" ||
+    typeof row.channel_id !== "string" ||
+    !/^[0-9a-f]{32}$/u.test(row.channel_id) ||
     (row.provider_path !== "microsoft-365" && row.provider_path !== "google-workspace")
   ) {
     return { status: "inactive" };
   }
-  return { status: "resolved", tenantId: row.tenant_id, providerPath: row.provider_path };
+  return {
+    status: "resolved",
+    tenantId: row.tenant_id,
+    channelId: row.channel_id,
+    providerPath: row.provider_path,
+  };
 }
 
 function authenticationEvidencePolicyFor(

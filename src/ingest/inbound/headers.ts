@@ -3,6 +3,7 @@ import {
   attachInboundExtractionDiagnostic,
   diagnosticForError,
   initialInboundExtractionDiagnosticState,
+  observeInboundExtractionBodyBytes,
   observeInboundExtractionLine,
 } from "./extraction-diagnostic";
 import { parseHeaderFromIdentity } from "./sender-evidence";
@@ -16,6 +17,12 @@ import {
 export const MAX_HEADER_BYTES = 256 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024;
 export const MAX_NON_MESSAGE_PART_BYTES = 64 * 1024;
+export const MAX_CUMULATIVE_DISCARDED_BYTES = 8 * 1024 * 1024;
+export const MAX_CUMULATIVE_DISCARDED_LINES = 131_072;
+export const MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS = 1_000;
+export const MAX_DISCARD_READS = 131_072;
+// Only the enclosing boundary is traversed. Nested non-message content is opaque.
+export const MAX_DISCARD_NESTING_DEPTH = 1;
 const MAX_VALUES_PER_HEADER = 16;
 export const MAX_CAPTURE_HEADER_NAMES = 96;
 export const MAX_HEADER_VALUE_BYTES = 2 * 1024;
@@ -44,6 +51,14 @@ const captureStructureOutcomes = new WeakMap<
   ExtractedInboundCopy,
   InboundCaptureStructureOutcome
 >();
+const discardedByteCounts = new WeakMap<object, number>();
+
+/** Count-only, one-shot metric handoff, separate from the closed error diagnostic. */
+export function takeInboundDiscardedBytes(value: object): number {
+  const count = discardedByteCounts.get(value) ?? 0;
+  discardedByteCounts.delete(value);
+  return count;
+}
 
 /**
  * The structural capture buffer is deliberately bounded. This outcome lets
@@ -218,10 +233,36 @@ export async function extractInboundHeaders(
   options: { readonly captureStructure?: boolean } = {},
 ): Promise<ExtractedInboundCopy> {
   const reader = stream.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
-  let buffer = "";
+  const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+  const lineBuffer = new Uint8Array(MAX_LINE_BYTES + 4);
+  let firstLine = true;
+  const initialBomBytes = (): number =>
+    firstLine && lineBuffer[0] === 0xef && lineBuffer[1] === 0xbb && lineBuffer[2] === 0xbf ? 3 : 0;
+  let lineLength = 0;
+  let lastByte = -1;
+  let boundaryMatches = true;
+  let boundaryBytes: Uint8Array = new Uint8Array();
+  let discardedBytes = 0;
+  let lineDiscardedBytes = 0;
+  let discardedLines = 0;
+  let discardReads = 0;
+  let discardDeadline: number | null = null;
+  let discarding = false;
+  let cancelStarted = false;
+  const cancel = (): void => {
+    if (cancelStarted) return;
+    cancelStarted = true;
+    // Cancellation itself is adversarial. Never make completion depend on it.
+    void reader.cancel("inbound extraction complete").catch(() => undefined);
+  };
+  const checkDeadline = (): void => {
+    if (discardDeadline !== null && performance.now() >= discardDeadline) {
+      throw new Error("inbound-non-message-part-too-large");
+    }
+  };
   let headerBytes = 0;
   let state: "outer" | "parts" | "part-headers" | "embedded" = "outer";
+  const readingBody = (): boolean => state === "parts";
   let current = emptyHeaders();
   let outer: ReturnType<typeof freezeHeaders> | null = null;
   let lastName: string | null = null;
@@ -267,6 +308,7 @@ export async function extractInboundHeaders(
       outer: outerHeaders.sender,
       embedded: embeddedHeaders?.sender ?? null,
     });
+    if (discardedBytes > 0) discardedByteCounts.set(extracted, discardedBytes);
     if (options.captureStructure) {
       captureStructureOutcomes.set(
         extracted,
@@ -287,21 +329,47 @@ export async function extractInboundHeaders(
     if (!/^multipart\//i.test(candidate)) return;
     const boundary = /(?:^|;)\s*boundary\s*=\s*(?:"([^"]{1,70})"|([^;\s]{1,70}))/i.exec(candidate);
     multipartBoundary = boundary?.[1] ?? boundary?.[2] ?? null;
+    boundaryBytes = utf8Encoder.encode(`--${multipartBoundary ?? ""}`);
   };
 
-  const countNonMessageBytes = (rawLine: string): void => {
-    nonMessagePartBytes += utf8Encoder.encode(rawLine).byteLength + 2;
-    if (nonMessagePartBytes > MAX_NON_MESSAGE_PART_BYTES) {
-      throw new Error("inbound-non-message-part-too-large");
+  const countPendingDiscard = (wireBytes: number): void => {
+    const previous = Math.max(0, nonMessagePartBytes - MAX_NON_MESSAGE_PART_BYTES);
+    const excess =
+      Math.max(0, nonMessagePartBytes + wireBytes - MAX_NON_MESSAGE_PART_BYTES) - previous;
+    if (excess > 0) {
+      discarding = true;
+      discardDeadline ??= performance.now() + MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS;
+      discardedBytes += excess - lineDiscardedBytes;
+      lineDiscardedBytes = excess;
+      if (discardedBytes > MAX_CUMULATIVE_DISCARDED_BYTES)
+        throw new Error("inbound-discard-bytes-exceeded");
+      checkDeadline();
+    }
+  };
+  const countNonMessageBytes = (wireBytes: number): void => {
+    countPendingDiscard(wireBytes);
+    nonMessagePartBytes += wireBytes;
+    if (lineDiscardedBytes > 0) {
+      discardedLines += 1;
+      if (discardedLines > MAX_CUMULATIVE_DISCARDED_LINES)
+        throw new Error("inbound-non-message-part-too-large");
     }
   };
 
-  const consumeLine = (rawLine: string): ExtractedInboundCopy | null => {
-    extractionDiagnostic = observeInboundExtractionLine(extractionDiagnostic, rawLine, {
-      phase: state,
-      boundary: multipartBoundary,
-    });
-    if (utf8Encoder.encode(rawLine).byteLength > MAX_LINE_BYTES) {
+  const consumeLine = (
+    rawLine: string,
+    byteLength: number,
+    wireBytes: number,
+    isBody: boolean,
+  ): ExtractedInboundCopy | null => {
+    extractionDiagnostic = isBody
+      ? observeInboundExtractionBodyBytes(extractionDiagnostic, wireBytes)
+      : observeInboundExtractionLine(extractionDiagnostic, rawLine, {
+          phase: state,
+          boundary: multipartBoundary,
+          byteLength,
+        });
+    if (byteLength > MAX_LINE_BYTES) {
       throw new Error("inbound-header-line-too-large");
     }
     if (state === "parts") {
@@ -312,13 +380,17 @@ export async function extractInboundHeaders(
           state = "part-headers";
           partIsMessage = false;
           nonMessagePartBytes = 0;
+          discarding = false;
+          discardDeadline = null;
           return null;
         }
         if (rawLine === `${boundaryLine}--`) {
+          discarding = false;
+          discardDeadline = null;
           return result(outer ?? freezeHeaders(emptyHeaders()), null);
         }
       }
-      countNonMessageBytes(rawLine);
+      countNonMessageBytes(wireBytes);
       return null;
     }
     if (state === "part-headers") {
@@ -334,7 +406,7 @@ export async function extractInboundHeaders(
         }
         return null;
       }
-      headerBytes += utf8Encoder.encode(rawLine).byteLength + 2;
+      headerBytes += byteLength + 2;
       if (headerBytes > MAX_HEADER_BYTES) throw new Error("inbound-header-bytes-exceeded");
       ingestBudget.charge("mimeHeaders");
       if (/^content-type\s*:\s*message\/rfc822(?:\s*;|\s*$)/i.test(rawLine)) partIsMessage = true;
@@ -348,7 +420,7 @@ export async function extractInboundHeaders(
       state = "parts";
       return null;
     }
-    headerBytes += utf8Encoder.encode(rawLine).byteLength + 2;
+    headerBytes += byteLength + 2;
     if (headerBytes > MAX_HEADER_BYTES) throw new Error("inbound-header-bytes-exceeded");
     if (/^[ \t]/.test(rawLine) && lastName !== null) {
       if (state === "outer" && lastName === "content-type") {
@@ -372,37 +444,112 @@ export async function extractInboundHeaders(
     return null;
   };
 
+  const finishLine = (newlineBytes: number): ExtractedInboundCopy | null => {
+    const byteLength = lineLength - (lastByte === 13 ? 1 : 0);
+    const isBoundary =
+      state === "parts" &&
+      boundaryMatches &&
+      (byteLength === boundaryBytes.length || byteLength === boundaryBytes.length + 2);
+    const isBody = state === "parts" && !isBoundary;
+    // Body bytes are never decoded, retained, or passed to the line observer.
+    const raw = isBody
+      ? ""
+      : isBoundary
+        ? `--${multipartBoundary}${byteLength === boundaryBytes.length + 2 ? "--" : ""}`
+        : decoder.decode(lineBuffer.subarray(initialBomBytes(), byteLength));
+    firstLine = false;
+    const output = consumeLine(
+      raw,
+      isBody ? byteLength : utf8Encoder.encode(raw).byteLength,
+      lineLength + newlineBytes,
+      isBody,
+    );
+    lineLength = 0;
+    lineDiscardedBytes = 0;
+    lastByte = -1;
+    boundaryMatches = true;
+    return output;
+  };
+
   try {
     while (true) {
-      const newline = buffer.indexOf("\n");
-      if (newline >= 0) {
-        const raw = buffer.slice(0, newline).replace(/\r$/, "");
-        buffer = buffer.slice(newline + 1);
-        const result = consumeLine(raw);
-        if (result !== null) {
-          await reader.cancel("inbound headers extracted");
-          return result;
+      checkDeadline();
+      // Empty ready chunks spend work without advancing byte/line counters.
+      // This bound does not depend on clocks advancing during CPU-only work.
+      if (discardDeadline !== null && ++discardReads > MAX_DISCARD_READS)
+        throw new Error("inbound-non-message-part-too-large");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let next: ReadableStreamReadResult<Uint8Array>;
+      if (discardDeadline === null) {
+        next = await reader.read();
+      } else {
+        try {
+          next = await Promise.race([
+            reader.read(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error("inbound-non-message-part-too-large")),
+                Math.max(1, (discardDeadline ?? 0) - performance.now()),
+              );
+            }),
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
         }
-        continue;
       }
-      if (utf8Encoder.encode(buffer).byteLength > MAX_LINE_BYTES) {
-        throw new Error("inbound-header-line-too-large");
-      }
-      const next = await reader.read();
       if (next.done) break;
-      buffer += decoder.decode(next.value, { stream: true });
+      for (const byte of next.value) {
+        checkDeadline();
+        if (byte === 10) {
+          const output = finishLine(1);
+          if (output !== null) {
+            cancel();
+            return output;
+          }
+          continue;
+        }
+        if (readingBody()) {
+          const expected = boundaryBytes[lineLength];
+          const suffixPosition = lineLength - boundaryBytes.length;
+          boundaryMatches &&=
+            expected !== undefined
+              ? byte === expected
+              : suffixPosition === 0
+                ? byte === 45 || byte === 13
+                : suffixPosition === 1
+                  ? byte === 45 && lastByte === 45
+                  : suffixPosition === 2 && byte === 13;
+        } else {
+          lineBuffer[lineLength] = byte;
+        }
+        lineLength += 1;
+        lastByte = byte;
+        if (lineLength - initialBomBytes() > MAX_LINE_BYTES + (byte === 13 ? 1 : 0))
+          throw new Error("inbound-header-line-too-large");
+        if (
+          readingBody() &&
+          !boundaryMatches &&
+          nonMessagePartBytes + lineLength > MAX_NON_MESSAGE_PART_BYTES
+        ) {
+          countPendingDiscard(lineLength);
+        }
+      }
     }
-    buffer += decoder.decode();
-    if (buffer !== "") {
-      const result = consumeLine(buffer.replace(/\r$/, ""));
-      if (result !== null) return result;
+    if (lineLength > 0) {
+      const output = finishLine(0);
+      if (output !== null) return output;
     }
+    if (discarding) throw new Error("inbound-non-message-part-too-large");
     return result(outer ?? freezeHeaders(current), null);
   } catch (error) {
-    await reader.cancel("inbound extraction rejected").catch(() => undefined);
+    cancel();
+    if (discardedBytes > 0 && error !== null && typeof error === "object")
+      discardedByteCounts.set(error, discardedBytes);
     attachInboundExtractionDiagnostic(error, diagnosticForError(error, extractionDiagnostic));
     throw error;
   } finally {
+    // cancel settles pending reads even if the source cancellation never settles.
+    cancel();
     reader.releaseLock();
   }
 }

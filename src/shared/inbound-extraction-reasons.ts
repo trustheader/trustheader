@@ -8,6 +8,7 @@ export const INBOUND_EXTRACTION_REJECTION_REASONS = Object.freeze([
   "inbound-header-value-too-large",
   "inbound-header-cardinality-exceeded",
   "inbound-non-message-part-too-large",
+  "inbound-discard-bytes-exceeded",
   "cardinality-budget-exceeded",
 ] as const);
 

@@ -72,8 +72,8 @@ export async function writeInboundEvidence(
       .prepare(`INSERT INTO inbound_evidence (
         tenant_id, evidence_id, correspondent_sender_domain, received_at,
         classification, dimensions_json, verdicts_json, verdict_provenance
-        , envelope_sender_hmac, header_from_hmac, display_name_mismatch, first_contact
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        , envelope_sender_hmac, header_from_hmac, display_name_mismatch, receiving_channel_id, first_contact
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         CASE WHEN ? IS NULL THEN 0 ELSE NOT EXISTS (
           SELECT 1 FROM inbound_evidence
            WHERE tenant_id = ? AND header_from_hmac = ?
@@ -91,6 +91,7 @@ export async function writeInboundEvidence(
         envelopeSenderHmac,
         headerFromHmac,
         displayNameMismatch,
+        message.receivingChannelId ?? null,
         headerFromHmac,
         message.tenantId,
         headerFromHmac,

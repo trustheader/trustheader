@@ -14,6 +14,7 @@ const accessEnvironment = {
 };
 
 const channel: InboundChannel = {
+  channelId: "c".repeat(32),
   addressToken: "a".repeat(48),
   optInState: "enabled",
   providerPath: "microsoft-365",
@@ -25,7 +26,10 @@ const channel: InboundChannel = {
 
 describe("inbound setup API", () => {
   it("states unavailable extraction loss before a channel is configured", async () => {
-    const store = channelStore({ load: vi.fn(() => Promise.resolve(null)) });
+    const store = channelStore({
+      load: vi.fn(() => Promise.resolve(null)),
+      list: vi.fn(() => Promise.resolve([])),
+    });
     const response = await handle(request("/api/v1/inbound/setup"), {
       ...dependencies(store),
       inboundExtractionLoss: {
@@ -51,7 +55,10 @@ describe("inbound setup API", () => {
   });
 
   it("states the body-discard boundary before an address is issued", async () => {
-    const store = channelStore({ load: vi.fn(() => Promise.resolve(null)) });
+    const store = channelStore({
+      load: vi.fn(() => Promise.resolve(null)),
+      list: vi.fn(() => Promise.resolve([])),
+    });
     const response = await handle(request("/api/v1/inbound/setup"), dependencies(store));
 
     expect(response?.status).toBe(200);
@@ -78,7 +85,7 @@ describe("inbound setup API", () => {
     );
 
     expect(response?.status).toBe(200);
-    expect(store.enable).toHaveBeenCalledWith("tenant-a", "microsoft-365");
+    expect(store.enable).toHaveBeenCalledWith("tenant-a", "microsoft-365", {});
     await expect(response?.json()).resolves.toMatchObject({
       data: {
         enabled: true,
@@ -114,6 +121,7 @@ describe("inbound setup API", () => {
 
   it("writes a complete tenant-scoped receiving route through the authenticated PATCH", async () => {
     const route = {
+      channelId: "c".repeat(32),
       receivingDomain: "tenant.example.invalid",
       expectedMailboxDomains: ["mx.mailbox.example.invalid"],
       approvedGatewayDomains: ["gateway.example.invalid"],
@@ -135,7 +143,7 @@ describe("inbound setup API", () => {
     );
 
     expect(response?.status).toBe(200);
-    expect(store.saveReceivingRoute).toHaveBeenCalledWith("tenant-a", {
+    expect(store.saveReceivingRoute).toHaveBeenCalledWith("tenant-a", "c".repeat(32), {
       receivingDomain: "tenant.example.invalid",
       expectedMailboxDomains: ["mx.mailbox.example.invalid"],
       approvedGatewayDomains: ["gateway.example.invalid"],
@@ -180,20 +188,55 @@ describe("inbound setup API", () => {
   it("reports a recorded receipt without downgrading it to unverified", () => {
     expect(
       setupResponse(
-        {
-          ...channel,
-          receiptVerificationState: "receipt-observed",
-          receiptObservedAt: "2026-08-26T00:01:00.000Z",
-        },
+        [
+          {
+            ...channel,
+            receiptVerificationState: "receipt-observed",
+            receiptObservedAt: "2026-08-26T00:01:00.000Z",
+          },
+        ],
+        [],
+        null,
         "reports.example.invalid",
       ),
     ).toMatchObject({ channel: { receiptVerification: { state: "receipt-observed" } } });
+  });
+
+  it("requires explicit selection for a route write once more than one channel exists", async () => {
+    const second = { ...channel, channelId: "d".repeat(32) };
+    const store = channelStore({ list: vi.fn(() => Promise.resolve([channel, second])) });
+    const response = await handle(
+      request("/api/v1/inbound/setup", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          receivingDomain: "tenant.example.invalid",
+          expectedMailboxDomains: ["mx.mailbox.example.invalid"],
+          approvedGatewayDomains: [],
+        }),
+      }),
+      dependencies(store),
+    );
+    expect(response?.status).toBe(409);
+    expect(store.saveReceivingRoute).not.toHaveBeenCalled();
+  });
+
+  it("returns every channel and never selects a singleton compatibility response from many", () => {
+    const second = { ...channel, channelId: "d".repeat(32) };
+    expect(setupResponse([channel, second], [], null, "reports.example.invalid")).toMatchObject({
+      channels: [{ channelId: "c".repeat(32) }, { channelId: "d".repeat(32) }],
+      channel: null,
+      receivingRoute: null,
+    });
   });
 });
 
 function channelStore(overrides: Partial<InboundChannelStore> = {}) {
   return {
     load: vi.fn(() => Promise.resolve(channel)),
+    list: vi.fn(() => Promise.resolve([channel])),
+    listReceivingRoutes: vi.fn(() => Promise.resolve([])),
+    loadLegacyReceivingRoute: vi.fn(() => Promise.resolve(null)),
     enable: vi.fn(() => Promise.resolve(channel)),
     markReceiptObserved: vi.fn(() => Promise.resolve()),
     saveReceivingRoute: vi.fn(() => Promise.resolve(null)),

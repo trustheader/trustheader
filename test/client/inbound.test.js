@@ -17,7 +17,10 @@ import {
   InboundVerdictQualityBanner,
   inboundExtractionLoss,
 } from "../../src/client/inbound-coverage.jsx";
-import InboundSetupPage, { loadInboundSetup } from "../../src/client/inbound-setup.jsx";
+import InboundSetupPage, {
+  inboundSetupResponse,
+  loadInboundSetup,
+} from "../../src/client/inbound-setup.jsx";
 import InboundSignalsPage, {
   InboundSignalsState,
   retryInboundSignals,
@@ -104,6 +107,22 @@ describe("inbound read surfaces", () => {
     await expect(
       loadInboundSetup(async () => new Response(JSON.stringify({ status: "ok", data: {} }))),
     ).rejects.toThrow("Inbound setup could not be loaded.");
+  });
+
+  it("rejects null channel entries while preserving the nullable legacy singleton", () => {
+    const data = {
+      enabled: false,
+      privacy: "metadata-only-bodies-discarded-before-any-write",
+      extractionLoss: extractionLoss("unavailable"),
+      channels: [],
+      receivingRoutes: [],
+      legacyReceivingRoute: null,
+      channel: null,
+      receivingRoute: null,
+    };
+
+    expect(inboundSetupResponse({ status: "ok", data })).toEqual(data);
+    expect(inboundSetupResponse({ status: "ok", data: { ...data, channels: [null] } })).toBeNull();
   });
 
   it.each([

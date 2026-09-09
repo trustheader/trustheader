@@ -107,6 +107,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       );
       expect(invalidPendingFilter.status).toBe(400);
       const tenantBBeforeInboundSetup = tenantSnapshot(sqlite, TENANT_B);
+      expect(tenantTableCount(sqlite, "inbound_channel_v2", TENANT_B)).toBe(1);
       const inboundSetup = await executeRequest(
         request("POST", "/api/v1/inbound/setup", { providerPath: "microsoft-365" }),
         env,
@@ -114,7 +115,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       );
       expect(inboundSetup.status, inboundSetup.body).toBe(200);
       expect(inboundSetup.foreignMarkerCount).toBe(0);
-      expect(tenantTableCount(sqlite, "inbound_channel", TENANT_A)).toBe(1);
+      expect(inboundSetup.body).not.toContain("d".repeat(48));
+      expect(tenantTableCount(sqlite, "inbound_channel_v2", TENANT_A)).toBe(1);
       expect(tenantSnapshot(sqlite, TENANT_B)).toEqual(tenantBBeforeInboundSetup);
 
       const safeBefore = sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators);
@@ -1504,6 +1506,14 @@ function seedWave27ForeignState(sqlite) {
       ) VALUES (?, 'enabled', ?, 'microsoft-365', 'unverified', ?, NULL, ?)`,
     )
     .run(TENANT_B, "d".repeat(48), NOW, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO inbound_channel_v2 (
+        tenant_id, channel_id, opt_in_state, address_token, provider_path,
+        receipt_verification_state, enabled_at, receipt_observed_at, updated_at
+      ) VALUES (?, ?, 'enabled', ?, 'microsoft-365', 'unverified', ?, NULL, ?)`,
+    )
+    .run(TENANT_B, "d".repeat(32), "d".repeat(48), NOW, NOW);
 }
 
 function seedForeignBimiReportingEvidence(sqlite, reportId) {

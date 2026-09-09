@@ -36,7 +36,7 @@ type RunResult = Readonly<{
   metrics: StreamMetrics;
 }>;
 
-const EXPECTED_BASELINE: Readonly<{
+const LEGACY_BASELINE: Readonly<{
   corpusCount: number;
   corpusSha256: string;
   outcomes: Readonly<Record<string, ExpectedOutcome>>;
@@ -158,21 +158,44 @@ const EXPECTED_BASELINE: Readonly<{
   },
 };
 
+const EXPECTED_AFTER_DISCARD: Readonly<{
+  corpusCount: number;
+  corpusSha256: string;
+  outcomes: Readonly<Record<string, ExpectedOutcome>>;
+}> = {
+  ...LEGACY_BASELINE,
+  outcomes: {
+    ...LEGACY_BASELINE.outcomes,
+    "non-message-part-above-cap": {
+      rejected: false,
+      pulls: 1,
+    },
+  },
+};
+
 const CORPUS = makeCorpus();
 const CORPUS_SERIALIZED = JSON.stringify(CORPUS.map(({ id, chunks }) => ({ id, chunks })));
 const CORPUS_SHA256 = createHash("sha256").update(CORPUS_SERIALIZED).digest("hex");
 
 describe("inbound extraction rejection-set control", () => {
-  it("keeps the fixed shape-only corpus and persisted baseline unchanged", async () => {
-    expect(CORPUS).toHaveLength(EXPECTED_BASELINE.corpusCount);
+  it("keeps the fixed corpus and applies only the intended discard admission", async () => {
+    expect(CORPUS).toHaveLength(EXPECTED_AFTER_DISCARD.corpusCount);
     expect(new Set(CORPUS.map(({ id }) => id)).size).toBe(CORPUS.length);
-    expect(Object.keys(EXPECTED_BASELINE.outcomes).sort()).toEqual(
+    expect(Object.keys(EXPECTED_AFTER_DISCARD.outcomes).sort()).toEqual(
       CORPUS.map(({ id }) => id).sort(),
     );
-    expect(CORPUS_SHA256).toBe(EXPECTED_BASELINE.corpusSha256);
+    expect(CORPUS_SHA256).toBe(EXPECTED_AFTER_DISCARD.corpusSha256);
+
+    const legacyRejected = rejectionSet(LEGACY_BASELINE.outcomes);
+    const expectedRejected = rejectionSet(EXPECTED_AFTER_DISCARD.outcomes);
+    expect([...legacyRejected].filter((id) => !expectedRejected.has(id))).toEqual([
+      "non-message-part-above-cap",
+    ]);
+    expect([...expectedRejected].filter((id) => !legacyRejected.has(id))).toEqual([]);
+    expect(expectedRejected.size).toBe(6);
 
     for (const corpusCase of CORPUS) {
-      const expected = EXPECTED_BASELINE.outcomes[corpusCase.id];
+      const expected = EXPECTED_AFTER_DISCARD.outcomes[corpusCase.id];
       if (expected === undefined) throw new Error(`missing baseline for ${corpusCase.id}`);
 
       const actual = await runCase(corpusCase);
@@ -198,6 +221,14 @@ describe("inbound extraction rejection-set control", () => {
     }
   });
 });
+
+function rejectionSet(outcomes: Readonly<Record<string, ExpectedOutcome>>): ReadonlySet<string> {
+  return new Set(
+    Object.entries(outcomes)
+      .filter(([, outcome]) => outcome.rejected)
+      .map(([id]) => id),
+  );
+}
 
 function makeCorpus(): readonly CorpusCase[] {
   return [

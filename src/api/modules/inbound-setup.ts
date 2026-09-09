@@ -1,9 +1,14 @@
 import {
+  InboundChannelConflictError,
+  InboundChannelNotFoundError,
   type InboundChannel,
+  type InboundChannelEnableOptions,
   type InboundChannelStore,
   type InboundProviderPath,
+  type InboundReceivingRoute,
   inboundAddressFor,
   inboundReceivingRouteInput,
+  isInboundChannelId,
 } from "../../features/inbound/channel";
 import {
   type InboundExtractionLossReadDependencies,
@@ -50,28 +55,111 @@ export async function handle(
     if (request.method === "GET") {
       if (hasRequestBody(request)) return invalidRequest();
       return apiSuccess({
-        ...setupResponse(await store.load(context.tenantId), reportingDomain),
+        ...(await readSetupResponse(store, context.tenantId, reportingDomain)),
         extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
       });
     }
     if (request.method === "POST") {
-      const providerPath = await providerPathFromRequest(request);
-      if (providerPath === null) return invalidRequest();
+      const input = await channelEnableFromRequest(request);
+      if (input === null) return invalidRequest();
+      await store.enable(context.tenantId, input.providerPath, input.options);
       return apiSuccess({
-        ...setupResponse(await store.enable(context.tenantId, providerPath), reportingDomain),
+        ...(await readSetupResponse(store, context.tenantId, reportingDomain)),
         extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
       });
     }
     if (request.method !== "PATCH") return methodNotAllowed();
-    const route = await receivingRouteFromRequest(request);
-    if (route === null) return invalidRequest();
-    return apiSuccess({ receivingRoute: await store.saveReceivingRoute(context.tenantId, route) });
-  } catch {
+    const input = await receivingRouteFromRequest(request);
+    if (input === null) return invalidRequest();
+    const channelId = await resolvedRouteChannelId(store, context.tenantId, input.channelId);
+    if (channelId === null) return ambiguousChannelSelection();
+    return apiSuccess({
+      receivingRoute: await store.saveReceivingRoute(context.tenantId, channelId, input.route),
+    });
+  } catch (error) {
+    if (error instanceof InboundChannelConflictError) return ambiguousChannelSelection();
+    if (error instanceof InboundChannelNotFoundError) return invalidRequest();
     return apiError(500, "internal-error", "Internal server error");
   }
 }
 
-async function receivingRouteFromRequest(request: Request) {
+async function readSetupResponse(
+  store: InboundChannelStore,
+  tenantId: string,
+  reportingDomain: string,
+) {
+  const [channels, receivingRoutes, legacyReceivingRoute] = await Promise.all([
+    store.list(tenantId),
+    store.listReceivingRoutes(tenantId),
+    store.loadLegacyReceivingRoute(tenantId),
+  ]);
+  return setupResponse(channels, receivingRoutes, legacyReceivingRoute, reportingDomain);
+}
+
+async function resolvedRouteChannelId(
+  store: InboundChannelStore,
+  tenantId: string,
+  requestedChannelId: string | undefined,
+): Promise<string | null> {
+  if (requestedChannelId !== undefined) return requestedChannelId;
+  const enabled = (await store.list(tenantId)).filter(
+    (channel) => channel.optInState === "enabled",
+  );
+  return enabled.length === 1 ? (enabled[0]?.channelId ?? null) : null;
+}
+
+async function receivingRouteFromRequest(request: Request): Promise<{
+  readonly channelId?: string;
+  readonly route: NonNullable<ReturnType<typeof inboundReceivingRouteInput>>;
+} | null> {
+  const body = await jsonRequest(request);
+  if (body === null) return null;
+  const keys = Object.keys(body).sort();
+  if (
+    (keys.length !== 3 && keys.length !== 4) ||
+    !keys.every((key) =>
+      ["approvedGatewayDomains", "channelId", "expectedMailboxDomains", "receivingDomain"].includes(
+        key,
+      ),
+    )
+  ) {
+    return null;
+  }
+  if (body.channelId !== undefined && !isInboundChannelId(body.channelId)) return null;
+  const route = inboundReceivingRouteInput(body);
+  return route === null
+    ? null
+    : { ...(body.channelId === undefined ? {} : { channelId: body.channelId }), route };
+}
+
+async function channelEnableFromRequest(request: Request): Promise<{
+  readonly providerPath: InboundProviderPath;
+  readonly options: InboundChannelEnableOptions;
+} | null> {
+  const body = await jsonRequest(request);
+  if (body === null || !("providerPath" in body)) return null;
+  const keys = Object.keys(body).sort();
+  if (
+    keys.length < 1 ||
+    keys.length > 3 ||
+    !keys.every((key) => ["providerPath", "createAdditional", "channelId"].includes(key)) ||
+    (body.providerPath !== "microsoft-365" && body.providerPath !== "google-workspace") ||
+    (body.createAdditional !== undefined && body.createAdditional !== true) ||
+    (body.channelId !== undefined && !isInboundChannelId(body.channelId)) ||
+    (body.createAdditional === true && body.channelId !== undefined)
+  ) {
+    return null;
+  }
+  return {
+    providerPath: body.providerPath,
+    options: {
+      ...(body.createAdditional === true ? { createAdditional: true } : {}),
+      ...(body.channelId === undefined ? {} : { channelId: body.channelId }),
+    },
+  };
+}
+
+async function jsonRequest(request: Request): Promise<Record<string, unknown> | null> {
   if (
     request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
     "application/json"
@@ -80,66 +168,70 @@ async function receivingRouteFromRequest(request: Request) {
   }
   try {
     const body: unknown = await request.json();
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
-    const record = body as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    if (
-      keys.length !== 3 ||
-      keys.join(",") !== "approvedGatewayDomains,expectedMailboxDomains,receivingDomain"
-    ) {
-      return null;
-    }
-    return inboundReceivingRouteInput(record);
-  } catch {
-    return null;
-  }
-}
-
-export function setupResponse(channel: InboundChannel | null, reportingDomain: string) {
-  if (channel === null) {
-    return Object.freeze({
-      enabled: false,
-      privacy: "metadata-only-bodies-discarded-before-any-write",
-      channel: null,
-    });
-  }
-  return Object.freeze({
-    enabled: channel.optInState === "enabled",
-    privacy: "metadata-only-bodies-discarded-before-any-write",
-    channel: Object.freeze({
-      address: inboundAddressFor(channel.addressToken, reportingDomain),
-      providerPath: channel.providerPath,
-      receiptVerification: Object.freeze({
-        state: channel.receiptVerificationState,
-        enabledAt: channel.enabledAt,
-        receiptObservedAt: channel.receiptObservedAt,
-      }),
-    }),
-  });
-}
-
-async function providerPathFromRequest(request: Request): Promise<InboundProviderPath | null> {
-  if (
-    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return null;
-  }
-  try {
-    const body: unknown = await request.json();
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
-    const record = body as Record<string, unknown>;
-    if (Object.keys(record).length !== 1 || !("providerPath" in record)) return null;
-    return record.providerPath === "microsoft-365" || record.providerPath === "google-workspace"
-      ? record.providerPath
+    return body !== null && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
       : null;
   } catch {
     return null;
   }
 }
 
+export function setupResponse(
+  channels: readonly InboundChannel[],
+  receivingRoutes: readonly InboundReceivingRoute[],
+  legacyReceivingRoute: InboundReceivingRoute | null,
+  reportingDomain: string,
+) {
+  const channelResponse = channels.map((channel) => channelForResponse(channel, reportingDomain));
+  const routeResponse = receivingRoutes.map(routeForResponse);
+  const singleChannel = channelResponse.length === 1 ? (channelResponse[0] ?? null) : null;
+  const singleRoute =
+    singleChannel !== null &&
+    routeResponse.length === 1 &&
+    routeResponse[0]?.channelId === singleChannel.channelId
+      ? (routeResponse[0] ?? null)
+      : null;
+  return Object.freeze({
+    enabled: channels.some((channel) => channel.optInState === "enabled"),
+    privacy: "metadata-only-bodies-discarded-before-any-write",
+    channels: Object.freeze(channelResponse),
+    receivingRoutes: Object.freeze(routeResponse),
+    legacyReceivingRoute:
+      legacyReceivingRoute === null ? null : routeForResponse(legacyReceivingRoute),
+    channel: singleChannel,
+    receivingRoute: singleRoute,
+  });
+}
+
+function channelForResponse(channel: InboundChannel, reportingDomain: string) {
+  return Object.freeze({
+    channelId: channel.channelId,
+    address: inboundAddressFor(channel.addressToken, reportingDomain),
+    providerPath: channel.providerPath,
+    receiptVerification: Object.freeze({
+      state: channel.receiptVerificationState,
+      enabledAt: channel.enabledAt,
+      receiptObservedAt: channel.receiptObservedAt,
+    }),
+  });
+}
+
+function routeForResponse(route: InboundReceivingRoute) {
+  return Object.freeze({
+    channelId: route.channelId,
+    receivingDomain: route.receivingDomain,
+    expectedMailboxDomains: route.expectedMailboxDomains,
+    approvedGatewayDomains: route.approvedGatewayDomains,
+    updatedAt: route.updatedAt,
+  });
+}
+
 function invalidRequest(): Response {
   return apiError(400, "invalid-request", "Invalid request");
+}
+
+function ambiguousChannelSelection(): Response {
+  return apiError(409, "invalid-request", "Select an inbound channel");
 }
 
 function methodNotAllowed(): Response {

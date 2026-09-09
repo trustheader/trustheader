@@ -20,8 +20,13 @@ export function inboundSetupResponse(value) {
     typeof data.enabled !== "boolean" ||
     data.privacy !== "metadata-only-bodies-discarded-before-any-write" ||
     inboundExtractionLoss(data.extractionLoss) === null ||
+    !Array.isArray(data.channels) ||
+    !data.channels.every((channel) => channel !== null && isChannel(channel)) ||
+    !Array.isArray(data.receivingRoutes) ||
+    !data.receivingRoutes.every(isReceivingRoute) ||
+    (data.legacyReceivingRoute !== null && !isReceivingRoute(data.legacyReceivingRoute)) ||
     !isChannel(data.channel) ||
-    (data.enabled && data.channel === null)
+    (data.receivingRoute !== null && !isReceivingRoute(data.receivingRoute))
   ) {
     return null;
   }
@@ -54,7 +59,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
     };
   }, [request, retryToken]);
 
-  async function enable(event) {
+  async function enable(event, createAdditional = false) {
     event.preventDefault();
     setBusy(true);
     setEnableError(null);
@@ -62,7 +67,10 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       const setup = await loadInboundSetup(request, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ providerPath }),
+        body: JSON.stringify({
+          providerPath,
+          ...(createAdditional ? { createAdditional: true } : {}),
+        }),
       });
       setState({ status: "ready", setup });
     } catch (error) {
@@ -121,7 +129,19 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           providerPath={providerPath}
         />
       ) : null}
-      {state.status === "ready" && state.setup.enabled ? <SetupGuide setup={state.setup} /> : null}
+      {state.status === "ready" && state.setup.enabled ? (
+        <>
+          <SetupGuide setup={state.setup} />
+          <EnableForm
+            additional
+            busy={busy}
+            error={enableError}
+            onChange={setProviderPath}
+            onSubmit={enable}
+            providerPath={providerPath}
+          />
+        </>
+      ) : null}
     </section>
   );
 }
@@ -143,20 +163,22 @@ export function PrivacyBoundary() {
   );
 }
 
-function EnableForm({ providerPath, onChange, onSubmit, busy, error }) {
+function EnableForm({ providerPath, onChange, onSubmit, busy, error, additional = false }) {
   return (
     <section
       aria-label="Enable inbound analysis"
       className="grid gap-4 border-y border-border bg-surface px-6 py-4"
     >
       <div>
-        <h2 className="text-sm font-semibold text-ink">Choose a provider setup path</h2>
+        <h2 className="text-sm font-semibold text-ink">
+          {additional ? "Add another inbound route" : "Choose a provider setup path"}
+        </h2>
         <p className="mt-1 text-sm text-ink-soft">
           Enablement creates a private routing address. It does not prove provider receipt or header
           survival.
         </p>
       </div>
-      <form className="grid gap-4" onSubmit={onSubmit}>
+      <form className="grid gap-4" onSubmit={(event) => onSubmit(event, additional)}>
         {error === null ? null : (
           <p className="text-sm text-fail" role="alert">
             {error}
@@ -175,7 +197,11 @@ function EnableForm({ providerPath, onChange, onSubmit, busy, error }) {
           </select>
         </label>
         <Button disabled={busy} type="submit">
-          {busy ? "Creating inbound address…" : "Enable inbound analysis"}
+          {busy
+            ? "Creating inbound address…"
+            : additional
+              ? "Add inbound address"
+              : "Enable inbound analysis"}
         </Button>
       </form>
     </section>
@@ -183,11 +209,45 @@ function EnableForm({ providerPath, onChange, onSubmit, busy, error }) {
 }
 
 export function SetupGuide({ setup }) {
-  const { channel } = setup;
+  const [selectedChannelId, setSelectedChannelId] = useState(setup.channels[0]?.channelId ?? "");
+  const channel =
+    setup.channels.find((candidate) => candidate.channelId === selectedChannelId) ?? null;
   if (channel === null) return null;
   const provider = providerGuidance[channel.providerPath];
   return (
     <div className="grid gap-6">
+      {setup.legacyReceivingRoute === null ? null : (
+        <section
+          aria-label="Unattributed legacy receiving route"
+          className="border-l-2 border-warn bg-surface px-6 py-4"
+          data-inbound-legacy-route="unattributed"
+        >
+          <h2 className="text-sm font-semibold text-ink">Legacy route is unattributed</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            This prior setup has no trusted channel identity. It is not used as route-specific
+            coverage and must be configured again on an explicit inbound route.
+          </p>
+        </section>
+      )}
+      {setup.channels.length > 1 ? (
+        <label
+          className="grid gap-1 text-sm font-medium text-ink"
+          htmlFor="inbound-channel-selection"
+        >
+          <span>Inbound route</span>
+          <select
+            id="inbound-channel-selection"
+            onChange={(event) => setSelectedChannelId(event.target.value)}
+            value={selectedChannelId}
+          >
+            {setup.channels.map((candidate) => (
+              <option key={candidate.channelId} value={candidate.channelId}>
+                {candidate.address}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <section
         aria-label="Inbound routing address"
         className="border-y border-border bg-surface px-6 py-4"
@@ -280,6 +340,7 @@ function isChannel(value) {
     value === null ||
     (typeof value === "object" &&
       typeof value.address === "string" &&
+      typeof value.channelId === "string" &&
       (value.providerPath === "microsoft-365" || value.providerPath === "google-workspace") &&
       value.receiptVerification !== null &&
       typeof value.receiptVerification === "object" &&
@@ -288,5 +349,17 @@ function isChannel(value) {
       typeof value.receiptVerification.enabledAt === "string" &&
       (value.receiptVerification.receiptObservedAt === null ||
         typeof value.receiptVerification.receiptObservedAt === "string"))
+  );
+}
+
+function isReceivingRoute(value) {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value.channelId === null || typeof value.channelId === "string") &&
+    typeof value.receivingDomain === "string" &&
+    Array.isArray(value.expectedMailboxDomains) &&
+    Array.isArray(value.approvedGatewayDomains) &&
+    typeof value.updatedAt === "string"
   );
 }

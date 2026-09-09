@@ -1730,11 +1730,13 @@ async function persistInboundMessageAnalysis(
 
   const trustedMxObservation = await resolveTrustedInboundMxObservation(
     message.tenantId,
+    message.receivingChannelId ?? null,
     createD1InboundChannelStore(database),
     createD1DomainSnapshotStore(database),
   );
   const quality = await persistInboundQuality({
     tenantId: message.tenantId,
+    receivingChannelId: message.receivingChannelId ?? null,
     store: createD1InboundAssessabilityStore(database),
     assessedAt: message.receivedAt,
     trustedMxObservation,
@@ -1785,11 +1787,22 @@ export async function resolveInboundSignalMonitoredDomains(
  */
 export async function resolveTrustedInboundMxObservation(
   tenantId: string,
+  receivingChannelId: string | null,
   routes: Pick<InboundChannelStore, "loadReceivingRoute">,
   snapshots: Pick<DomainDnsSnapshotStore, "latest">,
   now?: Date | string,
 ): Promise<TrustedInboundMxObservation> {
-  const route = await routes.loadReceivingRoute(tenantId);
+  if (receivingChannelId === null) {
+    return createTrustedInboundMxObservation({
+      tenantId,
+      receivingDomain: "",
+      snapshot: null,
+      expectedMailboxDomains: [],
+      skipListedGatewayDomains: [],
+      ...(now === undefined ? {} : { now }),
+    });
+  }
+  const route = await routes.loadReceivingRoute(tenantId, receivingChannelId);
   if (route === null) {
     return createTrustedInboundMxObservation({
       tenantId,

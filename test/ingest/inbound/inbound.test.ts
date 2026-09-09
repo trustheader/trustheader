@@ -496,7 +496,7 @@ describe("header-only extraction", () => {
     ).rejects.toThrow("inbound-header-cardinality-exceeded");
   });
 
-  it("cancels while skipping an oversized non-message multipart part", async () => {
+  it("admits after skipping an oversized non-message multipart part", async () => {
     const line = "x".repeat(8 * 1024);
     const body = Array.from(
       { length: Math.ceil((MAX_NON_MESSAGE_PART_BYTES + 1) / (line.length + 2)) },
@@ -506,13 +506,16 @@ describe("header-only extraction", () => {
       "Content-Type: multipart/mixed; boundary=journal\r\n\r\n--journal\r\nContent-Type: text/plain\r\n\r\n",
       ...body,
       "tail-secret\r\n--journal--\r\n",
+      "body-after-closing-boundary",
     ]);
 
-    await expect(extractInboundHeaders(input.stream)).rejects.toThrow(
-      "inbound-non-message-part-too-large",
-    );
+    const result = await extractInboundHeaders(input.stream);
+    expect(result).toEqual({
+      outer: emptyHeaders,
+      embedded: null,
+    });
     expect(input.cancel).toHaveBeenCalledOnce();
-    expect(input.pulls.mock.calls.length).toBe(body.length + 1);
+    expect(input.pulls.mock.calls.length).toBeLessThanOrEqual(body.length + 3);
   });
 });
 

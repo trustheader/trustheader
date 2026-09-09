@@ -65,6 +65,7 @@ async function resolveQuality({
   const snapshots = { latest: vi.fn(() => Promise.resolve(snapshot)) };
   const trustedMxObservation = await resolveTrustedInboundMxObservation(
     tenantId,
+    configuredRoute === null ? null : "a".repeat(32),
     routes,
     snapshots,
     now,
@@ -77,6 +78,7 @@ async function resolveQuality({
 
 function route() {
   return {
+    channelId: "a".repeat(32),
     receivingDomain,
     expectedMailboxDomains: [mailboxDomain],
     approvedGatewayDomains: [],

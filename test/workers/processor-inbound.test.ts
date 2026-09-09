@@ -56,6 +56,7 @@ describe("processor inbound enrichment wiring", () => {
     const routes = {
       loadReceivingRoute: vi.fn(() =>
         Promise.resolve({
+          channelId: "a".repeat(32),
           receivingDomain: "tenant.example.invalid",
           expectedMailboxDomains: ["mx.mailbox.example.invalid"],
           approvedGatewayDomains: [],
@@ -66,7 +67,13 @@ describe("processor inbound enrichment wiring", () => {
     const snapshots = { latest: vi.fn(() => Promise.resolve(snapshot)) };
 
     await expect(
-      resolveTrustedInboundMxObservation("tenant-a", routes, snapshots, "2026-09-04T01:00:00.000Z"),
+      resolveTrustedInboundMxObservation(
+        "tenant-a",
+        "a".repeat(32),
+        routes,
+        snapshots,
+        "2026-09-04T01:00:00.000Z",
+      ),
     ).resolves.toMatchObject({
       status: "available",
       tenantId: "tenant-a",
@@ -81,7 +88,13 @@ describe("processor inbound enrichment wiring", () => {
     const snapshots = { latest: vi.fn() };
 
     await expect(
-      resolveTrustedInboundMxObservation("tenant-a", routes, snapshots, "2026-09-04T01:00:00.000Z"),
+      resolveTrustedInboundMxObservation(
+        "tenant-a",
+        null,
+        routes,
+        snapshots,
+        "2026-09-04T01:00:00.000Z",
+      ),
     ).resolves.toMatchObject({
       status: "unavailable",
       unavailableReason: "receiving-domain-unavailable",

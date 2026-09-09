@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bindSelectorHistoryScope,
   projectSelectorHeadroom,
+  requireSelectorHistoryConsistency,
   selectorCurrentMeasurement,
   selectorGrowthSlope,
 } from "../../scripts/ci/selector-history-headroom.mjs";
@@ -52,6 +53,12 @@ describe("selector history advance warning", () => {
 });
 
 describe("selector measurement provenance and scope", () => {
+  it("refuses headroom claims when the authoritative projection has drift", () => {
+    expect(requireSelectorHistoryConsistency([])).toEqual({ missing: 0, unexpected: 0 });
+    expect(() => requireSelectorHistoryConsistency([{ drift_kind: "missing", n: 1 }])).toThrow();
+    expect(() => requireSelectorHistoryConsistency([{ drift_kind: "unexpected", n: 1 }])).toThrow();
+    expect(() => requireSelectorHistoryConsistency([{ drift_kind: "unknown", n: 0 }])).toThrow();
+  });
   it("keeps an absent projection unmeasured while retaining the fallback marker", () => {
     expect(selectorCurrentMeasurement(null)).toMatchObject({
       rowsRead: null,
@@ -60,6 +67,11 @@ describe("selector measurement provenance and scope", () => {
       projectionPresent: false,
     });
     expect(selectorCurrentMeasurement(500)).toMatchObject({
+      rowsRead: 500,
+      measurement: "integrity-unverified",
+      state: "unproven",
+    });
+    expect(selectorCurrentMeasurement(500, true)).toMatchObject({
       rowsRead: 500,
       measurement: "current",
       state: "within-headroom",
