@@ -51,7 +51,11 @@ async function installSyntheticInboundResponses(page) {
               ? {
                   enabled: false,
                   privacy: "metadata-only-bodies-discarded-before-any-write",
+                  channels: [],
+                  receivingRoutes: [],
+                  legacyReceivingRoute: null,
                   channel: null,
+                  receivingRoute: null,
                   extractionLoss: unavailable(),
                 }
               : null;
