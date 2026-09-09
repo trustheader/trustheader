@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.25.0](https://github.com/m7kni/dmarc-reporties/compare/v0.24.0...v0.25.0) (2026-09-09)
+
+
+### Features
+
+* **inbound:** bound opaque discard and attribute receiving channels ([8f135f0](https://github.com/m7kni/dmarc-reporties/commit/8f135f078f3367019f0d245763ab3bb96ca00af7))
+
+
+### Bug Fixes
+
+* **ingest:** preserve canonical UTF-8 extraction budgets ([2af808f](https://github.com/m7kni/dmarc-reporties/commit/2af808ff3b031009ccd9edd2c06cf6ef8bb69bc8))
+
+
+### Documentation
+
+* reconcile Wave 52 released evidence and recovery parks ([6929a58](https://github.com/m7kni/dmarc-reporties/commit/6929a58626d52fcbd13b8e5df4c0814809e3ca62))
+* record Wave 52 re-grade findings and Wave 53 owner decisions ([2630535](https://github.com/m7kni/dmarc-reporties/commit/26305353198258863e4edd3415e2b4f8a36460e7))
+
+
+### Miscellaneous
+
+* **policy:** attest reviewed extraction repair history ([378509e](https://github.com/m7kni/dmarc-reporties/commit/378509ecd2b3a1c988a1700b4f8eaf7eb26ee0ac))
+* **policy:** reconcile reviewed identifier fingerprints ([1952c26](https://github.com/m7kni/dmarc-reporties/commit/1952c26edbdaf248a0fc450e0c7d1790415f0d3c))
+* refresh reviewed identifier baseline after Wave 52 evidence ([e27aca6](https://github.com/m7kni/dmarc-reporties/commit/e27aca6130b45982f98bb5a927d5e0cf31fcd71a))
+* wire graft code graph via MCP ([121590b](https://github.com/m7kni/dmarc-reporties/commit/121590b67aab3f7fc8499d21ae46ee999a2dbc8a))
+
 ## [0.24.0](https://github.com/m7kni/dmarc-reporties/compare/v0.23.0...v0.24.0) (2026-09-08)
 
 
