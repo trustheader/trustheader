@@ -32,6 +32,7 @@ const DISPOSABLE_FAILURE_REPORT_ID_PREFIX = "wave22-disposable-";
 const STAGING_ARCHIVE_BUCKET_ENV = "E2E_STAGING_ARCHIVE_BUCKET";
 const STAGING_ARCHIVE_CONTROL_REQUIRED_ENV = "E2E_REQUIRE_STAGING_ARCHIVE_CONTROL";
 const STAGING_ARCHIVE_QUERY_TIMEOUT_MS = 30_000;
+const ANSI_SGR_PATTERN = new RegExp(`${String.fromCodePoint(0x1b)}\\[[0-9;]*m`, "gu");
 
 test("mobile navigation closes when its visible backdrop is clicked", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -793,7 +794,7 @@ async function directArchiveObjectState(bucket, locator) {
       settle(() => {
         if (code === 0) return resolve("present");
         const errorLines = stderr
-          .replace(/\u001B\[[0-9;]*m/gu, "")
+          .replace(ANSI_SGR_PATTERN, "")
           .split(/\r?\n/u)
           .map((line) => line.trim());
         if (errorLines.includes("✘ [ERROR] The specified key does not exist.")) {
