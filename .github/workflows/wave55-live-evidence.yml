@@ -201,7 +201,7 @@ jobs:
             throw new Error(`product setup read failed: status=${productResponse.status}`);
           }
           const channels = productBody.data?.channels;
-          const routes = productBody.data?.routes;
+          const routes = productBody.data?.receivingRoutes;
           if (!Array.isArray(channels) || !Array.isArray(routes)) {
             throw new Error("product setup response shape changed");
           }
@@ -232,11 +232,10 @@ jobs:
                 workerRoutes: saasRoutes,
               },
               product: {
-                enabledChannels: channels.filter((channel) => channel?.optInState === "enabled").length,
+                enabledChannels: channels.length,
                 configuredRoutes: routes.length,
                 enabledUnroutedChannels: channels.filter(
                   (channel) =>
-                    channel?.optInState === "enabled" &&
                     !routes.some((route) => route?.channelId === channel?.channelId),
                 ).length,
               },
