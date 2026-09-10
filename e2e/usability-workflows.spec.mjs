@@ -486,14 +486,14 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
 
   /** @param {number} reportId */
   const archiveLocatorForReport = async (reportId) => {
-    const response = await page.request.get(`/api/v1/reports/${String(reportId)}`, {
+    const response = await page.request.get(`/api/v1/reports/${String(reportId)}/evidence`, {
       headers: { accept: "application/json" },
     });
     if (!response.ok()) {
       throw new Error("Disposable failure-report archive reference could not be read.");
     }
     const body = await response.json().catch(() => null);
-    return disposableFailureArchiveLocator(body?.data?.report?.archive?.objectKey);
+    return disposableFailureArchiveLocator(body?.data?.evidence?.objectKey);
   };
 
   await test.step("remove stale disposable rows left by interrupted browser runs", async () => {
