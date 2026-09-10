@@ -93,9 +93,6 @@ async function installInboundReadRoutes(page) {
               privacy: "metadata-only-bodies-discarded-before-any-write",
               channels: [],
               receivingRoutes: [],
-              legacyReceivingRoute: null,
-              channel: null,
-              receivingRoute: null,
               extractionLoss: extractionLoss("unavailable"),
             }
           : pathname === "/api/v1/inbound/signals"
