@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.25.1](https://github.com/m7kni/dmarc-reporties/compare/v0.25.0...v0.25.1) (2026-09-10)
+
+
+### Bug Fixes
+
+* **e2e:** accept classified failure archive keys ([05c58b8](https://github.com/m7kni/dmarc-reporties/commit/05c58b8b017b21fd6f8b5be180ac815ecc628b61))
+* **e2e:** read archive locator from evidence API ([17e5f01](https://github.com/m7kni/dmarc-reporties/commit/17e5f018a58d04ab2b9c74b3572b65ae45aac9c5))
+* **e2e:** satisfy archive-control lint ([ec870ad](https://github.com/m7kni/dmarc-reporties/commit/ec870adb0f64821a3ef8ca8cee0278418501f85e))
+* **release:** enforce class migrations and prove archive teardown ([ff172e8](https://github.com/m7kni/dmarc-reporties/commit/ff172e865bc913e517083b942ca33c6ec8298a6a))
+* **release:** keep migration guard policy-safe ([36fd8b0](https://github.com/m7kni/dmarc-reporties/commit/36fd8b07d934618b384726728e4be1e344053333))
+
+
+### Documentation
+
+* reconcile wave53 production evidence and parks ([d960736](https://github.com/m7kni/dmarc-reporties/commit/d960736c7392faf953ebb8c7f2576f76446cf12f))
+* record Wave 53 re-grade findings and Wave 54 owner decisions ([405ee28](https://github.com/m7kni/dmarc-reporties/commit/405ee28288f30559c3a133dade4938e223e4637e))
+
+
+### Miscellaneous
+
+* attest tracker evidence identifier history ([3ff402e](https://github.com/m7kni/dmarc-reporties/commit/3ff402e5986a1df3a977eab4355b715e807dbe6e))
+* **policy:** attest archive-control lint repair ([ff19077](https://github.com/m7kni/dmarc-reporties/commit/ff19077e44453f0e0b64bac2b59af6041e1bc92b))
+* **policy:** attest archive-key repair ([c6d9f89](https://github.com/m7kni/dmarc-reporties/commit/c6d9f892907a10ad6ed44fdc5ad0660819755380))
+* **policy:** attest migration guard repair ([de9451a](https://github.com/m7kni/dmarc-reporties/commit/de9451a38544c80f6a95f6c999595ea96c6440ce))
+* **policy:** attest Wave 54 identifier history ([870135d](https://github.com/m7kni/dmarc-reporties/commit/870135d7e4b4b47a29f06256070f1e0934a59378))
+* **policy:** refresh identifier history baseline ([81d14b2](https://github.com/m7kni/dmarc-reporties/commit/81d14b241e9b9e23cddbcac13969679f08399bee))
+
 ## [0.25.0](https://github.com/m7kni/dmarc-reporties/compare/v0.24.0...v0.25.0) (2026-09-09)
 
 
