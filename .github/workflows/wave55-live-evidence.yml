@@ -187,7 +187,7 @@ jobs:
           const saasFallback = await summarizeOptionalGet(
             `/zones/${encodeURIComponent(saasZone.id)}/custom_hostnames/fallback_origin`,
           );
-          const saasRoutes = await requireApi(
+          const saasRoutes = await summarizeOptionalGet(
             `/zones/${encodeURIComponent(saasZone.id)}/workers/routes`,
           );
 
@@ -229,10 +229,7 @@ jobs:
               customHostnameGate: {
                 quota: saasQuota,
                 fallback: saasFallback,
-                workerRouteCount: Array.isArray(saasRoutes) ? saasRoutes.length : null,
-                catchAllRouteCount: Array.isArray(saasRoutes)
-                  ? saasRoutes.filter((route) => route?.pattern === `${saasZone.name}/*`).length
-                  : null,
+                workerRoutes: saasRoutes,
               },
               product: {
                 enabledChannels: channels.filter((channel) => channel?.optInState === "enabled").length,
