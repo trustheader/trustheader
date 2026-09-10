@@ -1730,13 +1730,13 @@ async function persistInboundMessageAnalysis(
 
   const trustedMxObservation = await resolveTrustedInboundMxObservation(
     message.tenantId,
-    message.receivingChannelId ?? null,
+    message.receivingChannelId,
     createD1InboundChannelStore(database),
     createD1DomainSnapshotStore(database),
   );
   const quality = await persistInboundQuality({
     tenantId: message.tenantId,
-    receivingChannelId: message.receivingChannelId ?? null,
+    receivingChannelId: message.receivingChannelId,
     store: createD1InboundAssessabilityStore(database),
     assessedAt: message.receivedAt,
     trustedMxObservation,

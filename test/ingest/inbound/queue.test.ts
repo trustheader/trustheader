@@ -48,6 +48,7 @@ const notAssessableMessage: InboundNotAssessableMessage = {
   kind: "inbound-not-assessable",
   tenantId: "tenant-a",
   receiptId: "receipt-unassessable",
+  receivingChannelId: "a".repeat(32),
   receivedAt: "2026-08-24T12:00:00.000Z",
   reason: "no-evaluable-evidence",
 };
@@ -77,25 +78,12 @@ describe("inbound metadata queue processing", () => {
     expect(batch).toHaveBeenCalledOnce();
   });
 
-  it("accepts only an explicit trusted channel identity or a legacy null identity", () => {
+  it("rejects omitted and null identities after the compatibility horizon", () => {
+    const { receivingChannelId: _receivingChannelId, ...omittedIdentity } = message;
+    expect(isInboundCopyMessage(omittedIdentity)).toBe(false);
     expect(isInboundCopyMessage({ ...message, receivingChannelId: "c".repeat(32) })).toBe(true);
-    expect(isInboundCopyMessage({ ...message, receivingChannelId: null })).toBe(true);
+    expect(isInboundCopyMessage({ ...message, receivingChannelId: null })).toBe(false);
     expect(isInboundCopyMessage({ ...message, receivingChannelId: "not-a-channel" })).toBe(false);
-  });
-
-  it("keeps legacy Queue bodies unattributed and never marks a singleton receipt", async () => {
-    const { receivingChannelId: _receivingChannelId, ...legacyMessage } = message;
-    const markReceiptObserved = vi.fn(async () => undefined);
-    expect(isInboundCopyMessage(legacyMessage)).toBe(true);
-    await persistInboundCopyMessage(
-      {
-        batch: vi.fn(async () => undefined),
-        prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
-      } as never,
-      legacyMessage,
-      { markReceiptObserved },
-    );
-    expect(markReceiptObserved).not.toHaveBeenCalled();
   });
 
   it("marks receipt only after a qualifying inbound copy has persisted", async () => {
@@ -149,36 +137,6 @@ describe("inbound metadata queue processing", () => {
         event: "inbound-capture-persistence-stage",
         stage: "receipt-observed",
       });
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("records an unattributed observation when a legacy message has no channel identity", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const markReceiptObserved = vi.fn(async () => undefined);
-    try {
-      const { receivingChannelId: _receivingChannelId, ...legacyMessage } = message;
-      await persistInboundCopyMessage(
-        {
-          batch: vi.fn(async () => undefined),
-          prepare: vi.fn(() => ({ bind: vi.fn(() => ({})) })),
-        } as never,
-        { ...legacyMessage, capture },
-        { markReceiptObserved },
-        { save: async () => undefined },
-      );
-
-      expect(markReceiptObserved).not.toHaveBeenCalled();
-      expect(
-        log.mock.calls
-          .map(([entry]) => JSON.parse(String(entry)))
-          .find(
-            (entry) =>
-              entry.event === "inbound-capture-persistence-stage" &&
-              entry.stage !== "evidence-persisted",
-          ),
-      ).toMatchObject({ stage: "receipt-observation-unattributed" });
     } finally {
       log.mockRestore();
     }

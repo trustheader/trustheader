@@ -12,6 +12,7 @@ const message: InboundCopyMessage = {
   kind: INBOUND_COPY_KIND,
   receiptId: "receipt-wave48-synthetic",
   tenantId: "tenant-wave48",
+  receivingChannelId: "a".repeat(32),
   correspondent: { senderDomain: "source.invalid" },
   receivedAt: "2026-09-07T10:00:00.000Z",
   classification: "dual-delivery",

@@ -126,15 +126,19 @@ describe("inbound receiving channels", () => {
     }
   });
 
-  it("retains the deployed singleton route as explicit unattributed legacy setup", async () => {
+  it("uses only channel-keyed route storage after compatibility retirement", async () => {
     const sqlite = preparedDatabase();
     try {
       const store = createD1InboundChannelStore(sqliteTenantDatabase(sqlite));
-      await expect(store.loadLegacyReceivingRoute("tenant-a")).resolves.toMatchObject({
-        channelId: null,
-        receivingDomain: "route-a.example.invalid",
-      });
       expect(await store.listReceivingRoutes("tenant-a")).toEqual([]);
+      expect(
+        sqlite
+          .prepare(
+            `SELECT name FROM sqlite_schema
+              WHERE type = 'table' AND name IN ('inbound_channel', 'inbound_receiving_route')`,
+          )
+          .all(),
+      ).toEqual([]);
     } finally {
       sqlite.close();
     }
@@ -173,6 +177,12 @@ function preparedDatabase(): DatabaseSync {
   `);
   sqlite.exec(
     readFileSync(join(repositoryRoot, "migrations/0080_inbound_receiving_channel_v2.sql"), "utf8"),
+  );
+  sqlite.exec(
+    readFileSync(
+      join(repositoryRoot, "migrations/0083_remove_inbound_receiving_compatibility.sql"),
+      "utf8",
+    ),
   );
   return sqlite;
 }

@@ -93,8 +93,6 @@ DELETE FROM relay_send WHERE tenant_id = 'demo';
 DELETE FROM relay_credential WHERE tenant_id = 'demo';
 DELETE FROM inbound_receiving_route_v2 WHERE tenant_id = 'demo';
 DELETE FROM inbound_channel_v2 WHERE tenant_id = 'demo';
-DELETE FROM inbound_channel WHERE tenant_id = 'demo';
-DELETE FROM inbound_receiving_route WHERE tenant_id = 'demo';
 DELETE FROM monitored_domain WHERE tenant_id = 'demo';
 DELETE FROM tenant WHERE tenant_id = 'demo';
 

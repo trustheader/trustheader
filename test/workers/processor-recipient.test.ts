@@ -242,7 +242,7 @@ describe("processor recipient resolution boundary", () => {
     expect(releasePreResolution).toHaveBeenCalledWith(message, "claim-a");
   });
 
-  it("records unknown inbound shapes through main and dead-letter queues without report lifecycle writes", async () => {
+  it("records explicit not-assessable inbound shapes through main and dead-letter queues without report lifecycle writes", async () => {
     const database = lifecycleDatabase();
     const handler = createProcessorHandler();
     for (const queue of ["ingest", "ingest-dlq"]) {
@@ -250,6 +250,7 @@ describe("processor recipient resolution boundary", () => {
         kind: "inbound-not-assessable",
         tenantId: "tenant-a",
         receiptId: "unknown-shape-a",
+        receivingChannelId: "a".repeat(32),
         receivedAt: "2026-09-06T00:00:00.000Z",
         reason: "no-evaluable-evidence",
       });
@@ -258,9 +259,9 @@ describe("processor recipient resolution boundary", () => {
       expect(item.retry).not.toHaveBeenCalled();
     }
     expect(database.qualityWrites).toHaveLength(2);
-    expect(database.qualityWrites[0]).toContain("unavailable");
-    expect(database.qualityWrites[0]).toContain("unattributed-inbound-message");
-    expect(database.qualityWrites[0]?.at(-1)).toBeNull();
+    expect(database.qualityWrites[0]).toContain("not-assessable");
+    expect(database.qualityWrites[0]).toContain("no-evaluable-evidence");
+    expect(database.qualityWrites[0]?.at(-1)).toBe("a".repeat(32));
     expect(database.tenantLifecycleSql).toEqual([]);
     expect(database.preResolutionKeys).toEqual([]);
   });

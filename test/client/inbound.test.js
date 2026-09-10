@@ -109,20 +109,20 @@ describe("inbound read surfaces", () => {
     ).rejects.toThrow("Inbound setup could not be loaded.");
   });
 
-  it("rejects null channel entries while preserving the nullable legacy singleton", () => {
+  it("accepts only channel-keyed setup data and rejects retired singleton fields", () => {
     const data = {
       enabled: false,
       privacy: "metadata-only-bodies-discarded-before-any-write",
       extractionLoss: extractionLoss("unavailable"),
       channels: [],
       receivingRoutes: [],
-      legacyReceivingRoute: null,
-      channel: null,
-      receivingRoute: null,
     };
 
     expect(inboundSetupResponse({ status: "ok", data })).toEqual(data);
     expect(inboundSetupResponse({ status: "ok", data: { ...data, channels: [null] } })).toBeNull();
+    for (const field of ["legacyReceivingRoute", "channel", "receivingRoute"]) {
+      expect(inboundSetupResponse({ status: "ok", data: { ...data, [field]: null } })).toBeNull();
+    }
   });
 
   it.each([

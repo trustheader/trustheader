@@ -21,7 +21,7 @@ export interface InboundReceivingRouteInput {
 }
 
 export interface InboundReceivingRoute extends InboundReceivingRouteInput {
-  readonly channelId: string | null;
+  readonly channelId: string;
   readonly updatedAt: string;
 }
 
@@ -48,7 +48,6 @@ export interface InboundChannelStore {
   list(tenantId: string): Promise<readonly InboundChannel[]>;
   loadReceivingRoute(tenantId: string, channelId: string): Promise<InboundReceivingRoute | null>;
   listReceivingRoutes(tenantId: string): Promise<readonly InboundReceivingRoute[]>;
-  loadLegacyReceivingRoute(tenantId: string): Promise<InboundReceivingRoute | null>;
   saveReceivingRoute(
     tenantId: string,
     channelId: string,
@@ -239,21 +238,6 @@ export function createD1InboundChannelStore(
         rows.results.map((row) => inboundReceivingRouteFromRow(row, tenantId, "required")),
       );
     },
-    async loadLegacyReceivingRoute(tenantId) {
-      const row = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT route.tenant_id, route.receiving_domain, route.expected_mailbox_domains_json,
-                route.approved_gateway_domains_json, route.updated_at
-           FROM inbound_receiving_route AS route
-           JOIN monitored_domain AS domain
-             ON domain.tenant_id = route.tenant_id
-            AND domain.domain = route.receiving_domain
-            AND domain.is_active = 1
-          WHERE route.tenant_id = ?`,
-      ).first();
-      return row === null ? null : inboundReceivingRouteFromRow(row, tenantId, null);
-    },
     async saveReceivingRoute(tenantId, channelId, route) {
       const id = requiredChannelId(channelId);
       if ((await loadChannel(tenantId, id)) === null) throw new InboundChannelNotFoundError();
@@ -359,7 +343,7 @@ export function inboundReceivingRouteInput(value: unknown): InboundReceivingRout
 function inboundReceivingRouteFromRow(
   row: unknown,
   tenantId: string,
-  expectedChannelId: string | null | "required",
+  expectedChannelId: string | "required",
 ): InboundReceivingRoute {
   if (row === null || typeof row !== "object" || Array.isArray(row)) {
     throw new Error("inbound receiving route row is invalid");
@@ -367,13 +351,8 @@ function inboundReceivingRouteFromRow(
   const record = row as Record<string, unknown>;
   if (record.tenant_id !== tenantId)
     throw new Error("inbound receiving route crossed tenant boundary");
-  const channelId =
-    expectedChannelId === "required" ? requiredChannelId(record.channel_id) : expectedChannelId;
-  if (
-    expectedChannelId !== null &&
-    expectedChannelId !== "required" &&
-    record.channel_id !== expectedChannelId
-  ) {
+  const channelId = requiredChannelId(record.channel_id);
+  if (expectedChannelId !== "required" && channelId !== expectedChannelId) {
     throw new Error("inbound receiving route channel mismatch");
   }
   const route = requiredInboundReceivingRoute({

@@ -67,7 +67,8 @@ describe("inbound setup API", () => {
       data: {
         enabled: false,
         privacy: "metadata-only-bodies-discarded-before-any-write",
-        channel: null,
+        channels: [],
+        receivingRoutes: [],
       },
     });
     expect(store.enable).not.toHaveBeenCalled();
@@ -90,11 +91,13 @@ describe("inbound setup API", () => {
       data: {
         enabled: true,
         privacy: "metadata-only-bodies-discarded-before-any-write",
-        channel: {
-          address: `inbound-${"a".repeat(48)}@reports.example.invalid`,
-          providerPath: "microsoft-365",
-          receiptVerification: { state: "unverified", receiptObservedAt: null },
-        },
+        channels: [
+          {
+            address: `inbound-${"a".repeat(48)}@reports.example.invalid`,
+            providerPath: "microsoft-365",
+            receiptVerification: { state: "unverified", receiptObservedAt: null },
+          },
+        ],
       },
     });
   });
@@ -196,10 +199,9 @@ describe("inbound setup API", () => {
           },
         ],
         [],
-        null,
         "reports.example.invalid",
       ),
-    ).toMatchObject({ channel: { receiptVerification: { state: "receipt-observed" } } });
+    ).toMatchObject({ channels: [{ receiptVerification: { state: "receipt-observed" } }] });
   });
 
   it("requires explicit selection for a route write once more than one channel exists", async () => {
@@ -223,11 +225,18 @@ describe("inbound setup API", () => {
 
   it("returns every channel and never selects a singleton compatibility response from many", () => {
     const second = { ...channel, channelId: "d".repeat(32) };
-    expect(setupResponse([channel, second], [], null, "reports.example.invalid")).toMatchObject({
+    expect(setupResponse([channel, second], [], "reports.example.invalid")).toMatchObject({
       channels: [{ channelId: "c".repeat(32) }, { channelId: "d".repeat(32) }],
-      channel: null,
-      receivingRoute: null,
     });
+    expect(setupResponse([channel, second], [], "reports.example.invalid")).not.toHaveProperty(
+      "legacyReceivingRoute",
+    );
+    expect(setupResponse([channel, second], [], "reports.example.invalid")).not.toHaveProperty(
+      "channel",
+    );
+    expect(setupResponse([channel, second], [], "reports.example.invalid")).not.toHaveProperty(
+      "receivingRoute",
+    );
   });
 });
 
@@ -236,7 +245,6 @@ function channelStore(overrides: Partial<InboundChannelStore> = {}) {
     load: vi.fn(() => Promise.resolve(channel)),
     list: vi.fn(() => Promise.resolve([channel])),
     listReceivingRoutes: vi.fn(() => Promise.resolve([])),
-    loadLegacyReceivingRoute: vi.fn(() => Promise.resolve(null)),
     enable: vi.fn(() => Promise.resolve(channel)),
     markReceiptObserved: vi.fn(() => Promise.resolve()),
     saveReceivingRoute: vi.fn(() => Promise.resolve(null)),

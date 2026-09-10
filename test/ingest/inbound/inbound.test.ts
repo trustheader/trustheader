@@ -610,6 +610,7 @@ describe("metadata-only queue contract", () => {
       kind: INBOUND_COPY_KIND,
       receiptId: "receipt-synthetic",
       tenantId: "tenant-a",
+      receivingChannelId: "a".repeat(32),
       correspondent: { senderDomain: "source.invalid" },
       receivedAt,
       classification: "dual-delivery",

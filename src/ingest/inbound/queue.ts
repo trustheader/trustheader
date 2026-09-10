@@ -24,9 +24,7 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
   return (
     typeof value.receiptId === "string" &&
     typeof value.tenantId === "string" &&
-    (value.receivingChannelId === undefined ||
-      value.receivingChannelId === null ||
-      isReceivingChannelId(value.receivingChannelId)) &&
+    isReceivingChannelId(value.receivingChannelId) &&
     typeof value.correspondent.senderDomain === "string" &&
     ((value.correspondent.envelopeSenderHmac === undefined &&
       value.correspondent.headerFromHmac === undefined) ||
@@ -62,9 +60,7 @@ export function isInboundNotAssessableMessage(
   return (
     typeof value.tenantId === "string" &&
     typeof value.receiptId === "string" &&
-    (value.receivingChannelId === undefined ||
-      value.receivingChannelId === null ||
-      isReceivingChannelId(value.receivingChannelId)) &&
+    isReceivingChannelId(value.receivingChannelId) &&
     validTimestamp(value.receivedAt) &&
     value.reason === "no-evaluable-evidence" &&
     Object.keys(value).every(
@@ -98,11 +94,7 @@ export async function persistInboundCopyMessage(
   // durable evidence write. Admission alone would also count rejected,
   // ordinary-mail, or outbound-copy traffic as a configured route.
   let receiptObserved = false;
-  if (
-    message.receivingChannelId !== undefined &&
-    message.receivingChannelId !== null &&
-    receiptObserver !== undefined
-  ) {
+  if (receiptObserver !== undefined) {
     await receiptObserver.markReceiptObserved(
       message.tenantId,
       message.receivingChannelId,

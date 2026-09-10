@@ -88,12 +88,11 @@ async function readSetupResponse(
   tenantId: string,
   reportingDomain: string,
 ) {
-  const [channels, receivingRoutes, legacyReceivingRoute] = await Promise.all([
+  const [channels, receivingRoutes] = await Promise.all([
     store.list(tenantId),
     store.listReceivingRoutes(tenantId),
-    store.loadLegacyReceivingRoute(tenantId),
   ]);
-  return setupResponse(channels, receivingRoutes, legacyReceivingRoute, reportingDomain);
+  return setupResponse(channels, receivingRoutes, reportingDomain);
 }
 
 async function resolvedRouteChannelId(
@@ -179,27 +178,15 @@ async function jsonRequest(request: Request): Promise<Record<string, unknown> | 
 export function setupResponse(
   channels: readonly InboundChannel[],
   receivingRoutes: readonly InboundReceivingRoute[],
-  legacyReceivingRoute: InboundReceivingRoute | null,
   reportingDomain: string,
 ) {
   const channelResponse = channels.map((channel) => channelForResponse(channel, reportingDomain));
   const routeResponse = receivingRoutes.map(routeForResponse);
-  const singleChannel = channelResponse.length === 1 ? (channelResponse[0] ?? null) : null;
-  const singleRoute =
-    singleChannel !== null &&
-    routeResponse.length === 1 &&
-    routeResponse[0]?.channelId === singleChannel.channelId
-      ? (routeResponse[0] ?? null)
-      : null;
   return Object.freeze({
     enabled: channels.some((channel) => channel.optInState === "enabled"),
     privacy: "metadata-only-bodies-discarded-before-any-write",
     channels: Object.freeze(channelResponse),
     receivingRoutes: Object.freeze(routeResponse),
-    legacyReceivingRoute:
-      legacyReceivingRoute === null ? null : routeForResponse(legacyReceivingRoute),
-    channel: singleChannel,
-    receivingRoute: singleRoute,
   });
 }
 

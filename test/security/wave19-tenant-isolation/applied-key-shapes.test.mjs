@@ -38,12 +38,10 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "hosted_spf_target",
   "identity_role",
   "inbound_assessability",
-  "inbound_channel",
   "inbound_channel_v2",
   "inbound_evidence",
   "inbound_extraction_discard_bucket",
   "inbound_extraction_rejection_bucket",
-  "inbound_receiving_route",
   "inbound_receiving_route_v2",
   "inbound_signal",
   "ingest_address",
@@ -142,7 +140,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(94);
+      ).toBe(92);
     } finally {
       closeAndProveTeardown(database);
     }

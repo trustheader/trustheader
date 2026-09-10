@@ -26,6 +26,7 @@ describe("inbound evidence repository", () => {
       kind: INBOUND_COPY_KIND,
       receiptId: "receipt-synthetic",
       tenantId: "tenant-a",
+      receivingChannelId: "a".repeat(32),
       correspondent: {
         senderDomain: "source.invalid",
         envelopeSenderHmac: "a".repeat(64),
@@ -74,6 +75,7 @@ describe("inbound evidence repository", () => {
       kind: INBOUND_COPY_KIND,
       receiptId: "receipt-synthetic",
       tenantId: "tenant-a",
+      receivingChannelId: "a".repeat(32),
       correspondent: { senderDomain: "source.invalid" },
       receivedAt: "2026-08-24T12:00:00.000Z",
       classification: "dual-delivery",
@@ -110,6 +112,7 @@ describe("inbound evidence repository", () => {
       kind: INBOUND_COPY_KIND,
       receiptId: "receipt-synthetic",
       tenantId: "tenant-a",
+      receivingChannelId: "a".repeat(32),
       correspondent: { senderDomain: "source.invalid" },
       receivedAt: "2026-08-26T18:28:00.000Z",
       classification: "dual-delivery",

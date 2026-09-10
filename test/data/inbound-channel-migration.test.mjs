@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 describe("inbound channel migration", () => {
-  it("expands to channel-keyed storage without rewriting the deployed singleton tables", () => {
+  it("retires singleton storage without guessing a route attribution", () => {
     const database = new DatabaseSync(":memory:");
     try {
       database.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
@@ -41,6 +41,9 @@ describe("inbound channel migration", () => {
       `);
 
       database.exec(readFileSync("migrations/0080_inbound_receiving_channel_v2.sql", "utf8"));
+      database.exec(
+        readFileSync("migrations/0083_remove_inbound_receiving_compatibility.sql", "utf8"),
+      );
 
       expect(
         database
@@ -67,8 +70,18 @@ describe("inbound channel migration", () => {
           .every(({ channel_id }) => /^[0-9a-f]{32}$/.test(channel_id)),
       ).toBe(true);
       expect(
-        database.prepare("SELECT COUNT(*) AS count FROM inbound_receiving_route").get()?.count,
-      ).toBe(1);
+        database
+          .prepare(
+            `SELECT name FROM sqlite_schema
+              WHERE (type = 'table' AND name IN ('inbound_channel', 'inbound_receiving_route'))
+                 OR (type = 'trigger' AND name = 'inbound_receiving_route_revoked_on_domain_deactivation')
+              ORDER BY name`,
+          )
+          .all(),
+      ).toEqual([]);
+      expect(
+        database.prepare("SELECT COUNT(*) AS count FROM inbound_receiving_route_v2").get()?.count,
+      ).toBe(0);
       expect(
         database
           .prepare(

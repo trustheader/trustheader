@@ -1500,14 +1500,6 @@ function seedWave27ForeignState(sqlite) {
     );
   sqlite
     .prepare(
-      `INSERT INTO inbound_channel (
-        tenant_id, opt_in_state, address_token, provider_path,
-        receipt_verification_state, enabled_at, receipt_observed_at, updated_at
-      ) VALUES (?, 'enabled', ?, 'microsoft-365', 'unverified', ?, NULL, ?)`,
-    )
-    .run(TENANT_B, "d".repeat(48), NOW, NOW);
-  sqlite
-    .prepare(
       `INSERT INTO inbound_channel_v2 (
         tenant_id, channel_id, opt_in_state, address_token, provider_path,
         receipt_verification_state, enabled_at, receipt_observed_at, updated_at

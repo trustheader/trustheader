@@ -409,40 +409,33 @@ describe("inbound verdict quality", () => {
     expect(save).toHaveBeenCalledWith("tenant-a", assessment, "2026-08-26T00:00:00.000Z", null);
   });
 
-  it.each([
-    ["an explicit trusted channel", "a".repeat(32), "not-assessable", "no-evaluable-evidence"],
-    ["a null channel", null, "unavailable", "unattributed-inbound-message"],
-    ["an absent legacy channel", undefined, "unavailable", "unattributed-inbound-message"],
-  ])(
-    "persists %s without evaluating message evidence",
-    async (_description, receivingChannelId, status, reason) => {
-      const save = vi.fn<InboundAssessabilityStore["save"]>(() => Promise.resolve());
-      const message: InboundNotAssessableMessage = {
-        kind: "inbound-not-assessable",
-        tenantId: "tenant-a",
-        receiptId: "receipt-unassessable",
-        receivedAt: "2026-08-26T00:00:00.000Z",
-        reason: "no-evaluable-evidence",
-        ...(receivingChannelId === undefined ? {} : { receivingChannelId }),
-      };
-      const assessment = await persistInboundNotAssessableMessage(message, {
-        load: vi.fn(() => Promise.resolve(null)),
-        save,
-      });
+  it("persists an explicitly attributed no-evaluable-evidence message", async () => {
+    const save = vi.fn<InboundAssessabilityStore["save"]>(() => Promise.resolve());
+    const message: InboundNotAssessableMessage = {
+      kind: "inbound-not-assessable",
+      tenantId: "tenant-a",
+      receiptId: "receipt-unassessable",
+      receivingChannelId: "a".repeat(32),
+      receivedAt: "2026-08-26T00:00:00.000Z",
+      reason: "no-evaluable-evidence",
+    };
+    const assessment = await persistInboundNotAssessableMessage(message, {
+      load: vi.fn(() => Promise.resolve(null)),
+      save,
+    });
 
-      expect(assessment).toMatchObject({
-        status,
-        reason,
-        scoreable: false,
-      });
-      expect(save).toHaveBeenCalledWith(
-        "tenant-a",
-        assessment,
-        message.receivedAt,
-        receivingChannelId ?? null,
-      );
-    },
-  );
+    expect(assessment).toMatchObject({
+      status: "not-assessable",
+      reason: "no-evaluable-evidence",
+      scoreable: false,
+    });
+    expect(save).toHaveBeenCalledWith(
+      "tenant-a",
+      assessment,
+      message.receivedAt,
+      message.receivingChannelId,
+    );
+  });
 
   it("does not let an older queued quality observation replace a newer assessment", async () => {
     const sqlite = new DatabaseSync(":memory:");
@@ -476,6 +469,7 @@ describe("inbound verdict quality", () => {
         kind: "inbound-not-assessable",
         tenantId: "tenant-a",
         receiptId: "receipt-older",
+        receivingChannelId: "a".repeat(32),
         receivedAt: "2026-08-26T02:00:00.000+02:00",
         reason: "no-evaluable-evidence",
       },

@@ -91,7 +91,7 @@ export async function writeInboundEvidence(
         envelopeSenderHmac,
         headerFromHmac,
         displayNameMismatch,
-        message.receivingChannelId ?? null,
+        message.receivingChannelId,
         headerFromHmac,
         message.tenantId,
         headerFromHmac,

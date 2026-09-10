@@ -140,7 +140,7 @@ export interface InboundQualityPersistenceInput extends InboundQualityInput {
   readonly tenantId: string;
   readonly store: InboundAssessabilityStore;
   readonly assessedAt?: string;
-  /** Explicit trusted Queue identity. Omission is legacy unattributed state. */
+  /** Explicit trusted Queue identity; nullable only for historical or unattributed state. */
   readonly receivingChannelId?: string | null;
 }
 
@@ -472,21 +472,8 @@ export async function persistInboundNotAssessableMessage(
   store: InboundAssessabilityStore,
 ): Promise<InboundQualityAssessment> {
   validTimestamp(message.receivedAt);
-  const assessment =
-    message.receivingChannelId === undefined || message.receivingChannelId === null
-      ? quality(
-          "unavailable",
-          "unattributed-inbound-message",
-          remediationFor("unattributed-inbound-message"),
-          {},
-        )
-      : quality("not-assessable", message.reason, remediationFor(message.reason), {});
-  await store.save(
-    message.tenantId,
-    assessment,
-    message.receivedAt,
-    message.receivingChannelId ?? null,
-  );
+  const assessment = quality("not-assessable", message.reason, remediationFor(message.reason), {});
+  await store.save(message.tenantId, assessment, message.receivedAt, message.receivingChannelId);
   return assessment;
 }
 

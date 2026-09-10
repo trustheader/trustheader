@@ -37,11 +37,8 @@ export interface InboundCopyMessage {
   readonly kind: typeof INBOUND_COPY_KIND;
   readonly receiptId: string;
   readonly tenantId: string;
-  /**
-   * Trusted receiving-route identity from token resolution. Omission is only
-   * accepted while draining pre-v2 Queue bodies and normalizes to null.
-   */
-  readonly receivingChannelId?: string | null;
+  /** Trusted receiving-route identity from token resolution. */
+  readonly receivingChannelId: string;
   readonly correspondent: {
     readonly senderDomain: string;
     /** Absent only on pre-0064 Queue messages during the additive cutover. */
@@ -75,7 +72,7 @@ export interface InboundNotAssessableMessage {
   readonly tenantId: string;
   readonly receiptId: string;
   /** See InboundCopyMessage.receivingChannelId. */
-  readonly receivingChannelId?: string | null;
+  readonly receivingChannelId: string;
   readonly receivedAt: string;
   readonly reason: "no-evaluable-evidence";
 }

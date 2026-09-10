@@ -21,12 +21,10 @@ export function inboundSetupResponse(value) {
     data.privacy !== "metadata-only-bodies-discarded-before-any-write" ||
     inboundExtractionLoss(data.extractionLoss) === null ||
     !Array.isArray(data.channels) ||
-    !data.channels.every((channel) => channel !== null && isChannel(channel)) ||
+    !data.channels.every(isChannel) ||
     !Array.isArray(data.receivingRoutes) ||
     !data.receivingRoutes.every(isReceivingRoute) ||
-    (data.legacyReceivingRoute !== null && !isReceivingRoute(data.legacyReceivingRoute)) ||
-    !isChannel(data.channel) ||
-    (data.receivingRoute !== null && !isReceivingRoute(data.receivingRoute))
+    ["legacyReceivingRoute", "channel", "receivingRoute"].some((key) => Object.hasOwn(data, key))
   ) {
     return null;
   }
@@ -216,19 +214,6 @@ export function SetupGuide({ setup }) {
   const provider = providerGuidance[channel.providerPath];
   return (
     <div className="grid gap-6">
-      {setup.legacyReceivingRoute === null ? null : (
-        <section
-          aria-label="Unattributed legacy receiving route"
-          className="border-l-2 border-warn bg-surface px-6 py-4"
-          data-inbound-legacy-route="unattributed"
-        >
-          <h2 className="text-sm font-semibold text-ink">Legacy route is unattributed</h2>
-          <p className="mt-1 text-sm text-ink-soft">
-            This prior setup has no trusted channel identity. It is not used as route-specific
-            coverage and must be configured again on an explicit inbound route.
-          </p>
-        </section>
-      )}
       {setup.channels.length > 1 ? (
         <label
           className="grid gap-1 text-sm font-medium text-ink"
@@ -337,18 +322,18 @@ export async function loadInboundSetup(request = defaultFetch, init = {}) {
 
 function isChannel(value) {
   return (
-    value === null ||
-    (typeof value === "object" &&
-      typeof value.address === "string" &&
-      typeof value.channelId === "string" &&
-      (value.providerPath === "microsoft-365" || value.providerPath === "google-workspace") &&
-      value.receiptVerification !== null &&
-      typeof value.receiptVerification === "object" &&
-      (value.receiptVerification.state === "unverified" ||
-        value.receiptVerification.state === "receipt-observed") &&
-      typeof value.receiptVerification.enabledAt === "string" &&
-      (value.receiptVerification.receiptObservedAt === null ||
-        typeof value.receiptVerification.receiptObservedAt === "string"))
+    typeof value === "object" &&
+    value !== null &&
+    typeof value.address === "string" &&
+    typeof value.channelId === "string" &&
+    (value.providerPath === "microsoft-365" || value.providerPath === "google-workspace") &&
+    value.receiptVerification !== null &&
+    typeof value.receiptVerification === "object" &&
+    (value.receiptVerification.state === "unverified" ||
+      value.receiptVerification.state === "receipt-observed") &&
+    typeof value.receiptVerification.enabledAt === "string" &&
+    (value.receiptVerification.receiptObservedAt === null ||
+      typeof value.receiptVerification.receiptObservedAt === "string")
   );
 }
 
@@ -356,7 +341,7 @@ function isReceivingRoute(value) {
   return (
     typeof value === "object" &&
     value !== null &&
-    (value.channelId === null || typeof value.channelId === "string") &&
+    typeof value.channelId === "string" &&
     typeof value.receivingDomain === "string" &&
     Array.isArray(value.expectedMailboxDomains) &&
     Array.isArray(value.approvedGatewayDomains) &&
