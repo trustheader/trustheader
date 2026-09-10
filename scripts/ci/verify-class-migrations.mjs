@@ -76,10 +76,6 @@ function productionDeploySteps(workflowSource) {
   return steps;
 }
 
-function escapeExpression(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
 function unconditionalRunCommand(step) {
   if (/^ {8}(?:if|continue-on-error):/mu.test(step.activeSource)) return null;
   const runLines = step.activeSource
@@ -90,19 +86,40 @@ function unconditionalRunCommand(step) {
   return runLines[0];
 }
 
+function shellTokens(command) {
+  return command.match(/"[^"\r\n]*"|\S+/gu) ?? [];
+}
+
 function appliesMigration(step, environment) {
   const command = unconditionalRunCommand(step);
   if (command === null) return false;
-  const escapedEnvironment = escapeExpression(environment);
-  const secretFile = ["app", "mcp"].includes(environment)
-    ? `(?: --secrets-file "\\$RUNNER_TEMP/${escapedEnvironment}-secrets\\.json")?`
-    : "";
-  const containerRollout =
-    environment === "smtp_probe" ? "(?: --containers-rollout immediate)?" : "";
-  return new RegExp(
-    `^npx wrangler deploy --strict --cwd "\\$RUNNER_TEMP" --config "\\$RUNNER_TEMP/wrangler\\.production\\.json" --env ${escapedEnvironment} --tag "\\$RELEASE_SHA"${secretFile}${containerRollout}$`,
-    "u",
-  ).test(command);
+  const base = [
+    "npx",
+    "wrangler",
+    "deploy",
+    "--strict",
+    "--cwd",
+    '"$RUNNER_TEMP"',
+    "--config",
+    '"$RUNNER_TEMP/wrangler.production.json"',
+    "--env",
+    environment,
+    "--tag",
+    '"$RELEASE_SHA"',
+  ];
+  const allowed = [base];
+  if (["app", "mcp"].includes(environment)) {
+    allowed.push([...base, "--secrets-file", `"$RUNNER_TEMP/${environment}-secrets.json"`]);
+  }
+  if (environment === "smtp_probe") {
+    allowed.push([...base, "--containers-rollout", "immediate"]);
+  }
+  const actual = shellTokens(command);
+  return allowed.some(
+    (candidate) =>
+      candidate.length === actual.length &&
+      candidate.every((token, index) => token === actual[index]),
+  );
 }
 
 function resolvedMigrations(config) {
