@@ -749,7 +749,7 @@ function stagingArchiveBucketForRun() {
 function disposableFailureArchiveLocator(value) {
   if (
     typeof value !== "string" ||
-    !/^raw\/dmarc-failure\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._-]+\.eml$/u.test(value)
+    !/^raw\/(?:dmarc-failure|unknown)\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._-]+\.eml$/u.test(value)
   ) {
     throw new Error("Disposable failure report did not expose a valid archive locator.");
   }
