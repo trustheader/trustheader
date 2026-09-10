@@ -111,8 +111,12 @@ jobs:
             await requireApi(`/zones?account.id=${encodeURIComponent(accountId)}&per_page=50`),
             "zones",
           );
-          const emailZone = zones.filter((zone) => zone.name === `${component}.com`)[0];
-          const saasZone = zones.filter((zone) => zone.name === `${component}.app`)[0];
+          let emailZone;
+          let saasZone;
+          for (const zone of zones) {
+            if (zone.name === `${component}.com`) emailZone = zone;
+            if (zone.name === `${component}.app`) saasZone = zone;
+          }
           if (!emailZone?.id || !saasZone?.id) throw new Error("owner-derived zone not found");
 
           const mode = required("EVIDENCE_MODE");
