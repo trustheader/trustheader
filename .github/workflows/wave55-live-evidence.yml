@@ -3,6 +3,14 @@ name: Wave 55 live evidence
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Read a snapshot or perform the authorised Email Routing enablement probe
+        required: true
+        default: snapshot
+        type: choice
+        options:
+          - snapshot
+          - email-routing-enable
       retention_cutoff:
         description: Fixed UTC cutoff reused across the before and after observations
         required: true
@@ -23,13 +31,14 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
-      - name: Read privacy-safe Wave 55 evidence
+      - name: Run privacy-safe Wave 55 operation
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          DEPLOYMENT_PROTECTED_CONFIG: ${{ vars.DEPLOYMENT_PROTECTED_CONFIG }}
+          EVIDENCE_MODE: ${{ inputs.mode }}
           RETENTION_CUTOFF: ${{ inputs.retention_cutoff }}
         shell: bash
         run: |
@@ -47,7 +56,8 @@ jobs:
             "CF-Access-Client-Id": required("CF_ACCESS_CLIENT_ID"),
             "CF-Access-Client-Secret": required("CF_ACCESS_CLIENT_SECRET"),
           };
-          const base = new URL(required("E2E_BASE_URL"));
+          const protectedConfig = JSON.parse(required("DEPLOYMENT_PROTECTED_CONFIG"));
+          const base = new URL(protectedConfig.hostnames?.vars?.app?.APPLICATION_BASE_URL);
           if (base.protocol !== "https:" || base.username || base.password) {
             throw new Error("invalid product API origin");
           }
@@ -104,6 +114,30 @@ jobs:
           const emailZone = zones.find((zone) => zone.name === `${component}.com`);
           const saasZone = zones.find((zone) => zone.name === `${component}.app`);
           if (!emailZone?.id || !saasZone?.id) throw new Error("owner-derived zone not found");
+
+          const mode = required("EVIDENCE_MODE");
+          if (mode === "email-routing-enable") {
+            const before = await summarizeOptionalGet(
+              `/zones/${encodeURIComponent(emailZone.id)}/email/routing/dns`,
+            );
+            const { response, body } = await api(
+              `/zones/${encodeURIComponent(emailZone.id)}/email/routing/dns`,
+              { method: "POST" },
+            );
+            const write = {
+              endpointClass: "owner-derived second-zone Email Routing DNS enablement",
+              identityClass: "GitHub Actions production-environment API token",
+              status: response.status,
+              success: body?.success === true,
+              errorCode: body?.errors?.[0]?.code ?? null,
+            };
+            const after = await summarizeOptionalGet(
+              `/zones/${encodeURIComponent(emailZone.id)}/email/routing/dns`,
+            );
+            console.log(JSON.stringify({ writeReach: { before, write, after } }));
+            process.exit(0);
+          }
+          if (mode !== "snapshot") throw new Error("invalid evidence mode");
 
           const workerName = `${productionPrefix}-ingest`;
           const deployments = collection(
