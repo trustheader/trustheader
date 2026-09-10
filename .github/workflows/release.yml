@@ -285,6 +285,8 @@ jobs:
 
           jq -e '[.env[] | .secrets_store_secrets[]?.secret_name] | unique | length == 11' \
             "$RUNNER_TEMP/wrangler.production.json" > /dev/null
+      - name: Verify every Durable Object class migration has an explicit deploy step
+        run: node scripts/ci/verify-class-migrations.mjs --config "$RUNNER_TEMP/wrangler.production.json" --workflow .github/workflows/release.yml
       - name: Prove release authority cannot resolve staging configuration
         env:
           DEPLOYMENT_PROTECTED_CONFIG: ${{ vars.DEPLOYMENT_PROTECTED_CONFIG }}

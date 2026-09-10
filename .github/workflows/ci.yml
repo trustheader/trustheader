@@ -85,6 +85,14 @@ jobs:
             '.env |= with_entries(.value.vars = ((.value.vars // {}) + {OTLP_DEPLOYMENT_RUN_ID: $run_id}))' \
             "$RUNNER_TEMP/wrangler.resolved.json" > "$RUNNER_TEMP/wrangler.with-run-id.json"
           mv "$RUNNER_TEMP/wrangler.with-run-id.json" "$RUNNER_TEMP/wrangler.resolved.json"
+          archive_bucket="$(jq -er \
+            '[.env.processor.r2_buckets[] | select(.binding == "ARCHIVE")] | if length == 1 then .[0].bucket_name else error("expected one processor ARCHIVE binding") end' \
+            "$RUNNER_TEMP/wrangler.resolved.json")"
+          if [[ "$archive_bucket" == *$'\n'* || "$archive_bucket" == *$'\r'* ]]; then
+            echo "Resolved staging archive bucket contains a line break" >&2
+            exit 1
+          fi
+          printf 'E2E_STAGING_ARCHIVE_BUCKET=%s\n' "$archive_bucket" >> "$GITHUB_ENV"
       - name: Prove staging authority cannot resolve production configuration
         env:
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
@@ -208,6 +216,9 @@ jobs:
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          E2E_REQUIRE_STAGING_ARCHIVE_CONTROL: "true"
           WAVE19_DOMAIN: ${{ secrets.E2E_MONITORED_DOMAIN }}
           # action-needed, not healthy, since 2026-09-08. The owner-authorised
           # aggregate destination split (MSS-0377) removed the staging reporting

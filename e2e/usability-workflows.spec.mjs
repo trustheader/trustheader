@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
@@ -28,6 +29,9 @@ const FAILURE_REPORT_PROCESSING_TIMEOUT_MS = 120_000;
 const FAILURE_REPORT_UI_TIMEOUT_MS = 30_000;
 const STALE_DISPOSABLE_FAILURE_REPORT_AGE_MS = 10 * 60_000;
 const DISPOSABLE_FAILURE_REPORT_ID_PREFIX = "wave22-disposable-";
+const STAGING_ARCHIVE_BUCKET_ENV = "E2E_STAGING_ARCHIVE_BUCKET";
+const STAGING_ARCHIVE_CONTROL_REQUIRED_ENV = "E2E_REQUIRE_STAGING_ARCHIVE_CONTROL";
+const STAGING_ARCHIVE_QUERY_TIMEOUT_MS = 30_000;
 
 test("mobile navigation closes when its visible backdrop is clicked", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -396,6 +400,7 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   // whether admission settlement, processing, rendering, or interaction failed first.
   test.setTimeout(420_000);
   page.setDefaultTimeout(FAILURE_REPORT_UI_TIMEOUT_MS);
+  const stagingArchiveBucket = stagingArchiveBucketForRun();
   // The preceding domain-triage workflow deliberately polls the authenticated API. Give this
   // destructive workflow a clean admission window before its first request so its multi-request
   // report screen cannot be partially mounted by the shared identity's production limiter.
@@ -476,6 +481,18 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
         );
       }
     }
+  };
+
+  /** @param {number} reportId */
+  const archiveLocatorForReport = async (reportId) => {
+    const response = await page.request.get(`/api/v1/reports/${String(reportId)}`, {
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok()) {
+      throw new Error("Disposable failure-report archive reference could not be read.");
+    }
+    const body = await response.json().catch(() => null);
+    return disposableFailureArchiveLocator(body?.data?.report?.archive?.objectKey);
   };
 
   await test.step("remove stale disposable rows left by interrupted browser runs", async () => {
@@ -568,6 +585,8 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   };
 
   let primaryError;
+  /** @type {string | null} */
+  let retainedArchiveLocator = null;
   try {
     await test.step("submit two disposable failure reports", async () => {
       await screen.getByRole("tab", { name: "Ingested reports", exact: true }).click();
@@ -595,6 +614,28 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
         )
         .toEqual([true, true]);
     });
+    if (stagingArchiveBucket !== null) {
+      await test.step("retain one disposable archive locator only for the staging teardown control", async () => {
+        const reports = await listFailureReportsThroughApi();
+        const report = reports.find((item) => item.originalEnvelopeId === originalEnvelopeIds[0]);
+        if (report === undefined) throw new Error("Disposable failure report was not available.");
+        retainedArchiveLocator = await archiveLocatorForReport(report.id);
+      });
+      await test.step("show the direct archive-absence control failing while the object exists", async () => {
+        if (retainedArchiveLocator === null) {
+          throw new Error("Disposable archive locator was not retained for the control.");
+        }
+        await expect(
+          assertArchiveObjectAbsent(stagingArchiveBucket, retainedArchiveLocator),
+        ).rejects.toThrow("The exact disposable archive object still exists.");
+      });
+    } else {
+      test.info().annotations.push({
+        type: "staging-only-control-skipped",
+        description:
+          "Direct archive teardown proof requires the staging-only E2E_STAGING_ARCHIVE_BUCKET executor setting.",
+      });
+    }
     await test.step("render both imported failure reports in the Needs triage tab", async () => {
       await openFailureTab();
       await Promise.all(
@@ -657,6 +698,12 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
 
     await test.step("delete only the two exact disposable failure reports", async () => {
       await deleteThroughUi(sources[0]);
+      if (stagingArchiveBucket !== null) {
+        if (retainedArchiveLocator === null) {
+          throw new Error("Disposable archive locator was not retained for the control.");
+        }
+        await assertArchiveObjectAbsent(stagingArchiveBucket, retainedArchiveLocator);
+      }
       await expect(rowFor(sources[1])).toHaveCount(1);
       await deleteThroughUi(sources[1]);
       await expectBaselineRowsPreserved();
@@ -672,6 +719,9 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
       report.originalEnvelopeId === null ? false : disposableIds.has(report.originalEnvelopeId),
     );
     await deleteFailureReportsThroughApi(remaining);
+    if (stagingArchiveBucket !== null && retainedArchiveLocator !== null) {
+      await assertArchiveObjectAbsent(stagingArchiveBucket, retainedArchiveLocator);
+    }
   } catch (error) {
     cleanupError = error;
   }
@@ -684,6 +734,80 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   if (primaryError !== undefined) throw primaryError;
   if (cleanupError !== undefined) throw cleanupError;
 });
+
+function stagingArchiveBucketForRun() {
+  const value = process.env[STAGING_ARCHIVE_BUCKET_ENV]?.trim();
+  if (value !== undefined && value !== "") return value;
+  if (process.env[STAGING_ARCHIVE_CONTROL_REQUIRED_ENV] === "true") {
+    throw new Error("The required staging archive teardown control has no resolved bucket.");
+  }
+  return null;
+}
+
+/** @param {unknown} value */
+function disposableFailureArchiveLocator(value) {
+  if (
+    typeof value !== "string" ||
+    !/^raw\/dmarc-failure\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._-]+\.eml$/u.test(value)
+  ) {
+    throw new Error("Disposable failure report did not expose a valid archive locator.");
+  }
+  return value;
+}
+
+/** @param {string} bucket @param {string} locator */
+async function assertArchiveObjectAbsent(bucket, locator) {
+  const state = await directArchiveObjectState(bucket, locator);
+  if (state === "present") throw new Error("The exact disposable archive object still exists.");
+}
+
+/** @param {string} bucket @param {string} locator */
+async function directArchiveObjectState(bucket, locator) {
+  const destination = process.platform === "win32" ? "NUL" : "/dev/null";
+  const child = spawn(
+    "npx",
+    ["wrangler", "r2", "object", "get", `${bucket}/${locator}`, "--remote", "--file", destination],
+    { env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "ignore", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    /** @param {() => void} callback */
+    const settle = (callback) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      callback();
+    };
+    const timeout = setTimeout(() => {
+      child.kill("SIGKILL");
+      settle(() => reject(new Error("The direct staging archive query timed out.")));
+    }, STAGING_ARCHIVE_QUERY_TIMEOUT_MS);
+    child.once("error", () => {
+      settle(() => reject(new Error("The direct staging archive query could not start.")));
+    });
+    child.once("close", (code) => {
+      settle(() => {
+        if (code === 0) return resolve("present");
+        const errorLines = stderr
+          .replace(/\u001B\[[0-9;]*m/gu, "")
+          .split(/\r?\n/u)
+          .map((line) => line.trim());
+        if (errorLines.includes("✘ [ERROR] The specified key does not exist.")) {
+          return resolve("absent");
+        }
+        reject(
+          new Error(
+            "The direct staging archive query did not establish object presence or absence.",
+          ),
+        );
+      });
+    });
+  });
+}
 
 test("the header no longer offers a search control that does nothing", async ({ page }) => {
   await page.goto("/");
