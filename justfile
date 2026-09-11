@@ -1,8 +1,5 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# renovate: datasource=npm depName=@nanonets/graft
-graft_version := "0.16.0"
-
 # show the task surface
 default:
     @just --list
@@ -172,14 +169,3 @@ clean:
 [group('check')]
 selector-history-headroom config environment output:
     node scripts/ci/selector-history-headroom.mjs --config {{ quote(config) }} --env {{ quote(environment) }} --output {{ quote(output) }}
-
-# Install and patch the graft CLI (re-run after a version bump)
-[group('dev')]
-graft-setup:
-    npm i -g @nanonets/graft@{{ graft_version }}
-    ~/.agents/bin/graft-postinstall
-
-# Build the local code graph
-[group('dev')]
-graft-build:
-    DO_NOT_TRACK=1 graft build .
