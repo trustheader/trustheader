@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.27.1](https://github.com/m7kni/dmarc-reporties/compare/v0.27.0...v0.27.1) (2026-09-14)
+
+
+### Bug Fixes
+
+* expand protected production routes ([4f5cc46](https://github.com/m7kni/dmarc-reporties/commit/4f5cc46408add2aa21d780faf4f00295c771c682))
+
+
+### Miscellaneous
+
+* refresh route identifier baseline ([23f9fb4](https://github.com/m7kni/dmarc-reporties/commit/23f9fb4ab585bae24d3f8421a26642a233b09773))
+
 ## [0.27.0](https://github.com/m7kni/dmarc-reporties/compare/v0.26.0...v0.27.0) (2026-09-14)
 
 
