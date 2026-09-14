@@ -242,6 +242,127 @@ describe("initial MTA-STS preparation service", () => {
     expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
   });
 
+  it("follows a CNAME response with a separate TXT query", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const target = "delegated.example.invalid";
+    const query = vi.fn((name: string) =>
+      Promise.resolve({
+        transport: "json" as const,
+        resolver: "primary" as const,
+        message: {
+          Status: 0,
+          Answer:
+            name === `_mta-sts.${domain}`
+              ? [{ name: `${name}.`, type: 5, TTL: 300, data: `${target}.` }]
+              : [
+                  {
+                    name: `${target}.`,
+                    type: 16,
+                    TTL: 300,
+                    data: `"v=STSv1; id=${current.document.policyId}"`,
+                  },
+                ],
+        },
+      }),
+    );
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => ({ query }) as unknown as Resolver,
+    });
+
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId),
+    ).resolves.toMatchObject({ confirmed: true });
+    expect(query.mock.calls.map(([name]) => name)).toEqual([`_mta-sts.${domain}`, target]);
+  });
+
+  it("uses the first syntactically valid id when the field is repeated", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        resolverFor([
+          {
+            name: `_mta-sts.${domain}.`,
+            type: 16,
+            TTL: 300,
+            data: `"v=STSv1; id=${current.document.policyId}; id=Ignored2"`,
+          },
+        ]),
+    });
+
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId),
+    ).resolves.toMatchObject({ confirmed: true });
+  });
+
+  it.each([
+    ["newline field whitespace", (id: string) => `"v=STSv1;\nid=${id}"`],
+    ["control extension value", (id: string) => `"v=STSv1; id=${id}; future=\u0000"`],
+    ["non-ASCII extension value", (id: string) => `"v=STSv1; id=${id}; future=é"`],
+  ])("rejects %s in discovery syntax", async (_name, recordForId) => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        resolverFor([
+          {
+            name: `_mta-sts.${domain}.`,
+            type: 16,
+            TTL: 300,
+            data: recordForId(current.document.policyId),
+          },
+        ]),
+    });
+
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId),
+    ).rejects.toBeInstanceOf(MtaStsInitialDiscoveryMismatchError);
+    expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
+  });
+
   it.each([
     {
       name: "truncated answer",

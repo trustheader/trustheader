@@ -307,28 +307,29 @@ async function lookupLinkedDiscoveryRecords(
   resolver: Resolver,
   domain: string,
 ): Promise<readonly string[]> {
-  let response;
-  try {
-    response = await resolver.query(`_mta-sts.${domain}`, "TXT", { transport: "json" });
-  } catch {
-    throw new MtaStsInitialDiscoveryUnavailableError();
-  }
-  if (response.transport !== "json" || response.message.TC === true) {
-    throw new MtaStsInitialDiscoveryUnavailableError();
-  }
-  if (response.message.Status === 3) return [];
-  if (response.message.Status !== 0) throw new MtaStsInitialDiscoveryUnavailableError();
-  const answers = response.message.Answer;
-  if (!Array.isArray(answers)) return [];
-  if (answers.some((answer) => !isDnsRecord(answer))) {
-    throw new MtaStsInitialDiscoveryUnavailableError();
-  }
-
   let owner = `_mta-sts.${domain}`;
   const visited = new Set<string>();
   for (let depth = 0; depth <= 8; depth += 1) {
     if (visited.has(owner)) throw new MtaStsInitialDiscoveryUnavailableError();
     visited.add(owner);
+
+    let response;
+    try {
+      response = await resolver.query(owner, "TXT", { transport: "json" });
+    } catch {
+      throw new MtaStsInitialDiscoveryUnavailableError();
+    }
+    if (response.transport !== "json" || response.message.TC === true) {
+      throw new MtaStsInitialDiscoveryUnavailableError();
+    }
+    if (response.message.Status === 3) return [];
+    if (response.message.Status !== 0) throw new MtaStsInitialDiscoveryUnavailableError();
+    const answers = response.message.Answer;
+    if (!Array.isArray(answers)) return [];
+    if (answers.some((answer) => !isDnsRecord(answer))) {
+      throw new MtaStsInitialDiscoveryUnavailableError();
+    }
+
     const owned = answers.filter((answer) => normalizeDiscoveryName(answer.name) === owner);
     const txt = owned.filter((answer) => answer.type === 16);
     const cnames = owned.filter((answer) => answer.type === 5);
@@ -373,21 +374,20 @@ function parseDiscoveryPolicyId(record: string): string | null {
   if (fields[0] !== "v=STSv1") return null;
   let policyId: string | null = null;
   for (let index = 1; index < fields.length; index += 1) {
-    const field = fields[index]?.trim() ?? "";
+    const field = (fields[index] ?? "").replace(/^[\t ]+|[\t ]+$/gu, "");
     if (field === "" && index === fields.length - 1) continue;
     const separator = field.indexOf("=");
     if (
       separator <= 0 ||
       !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/u.test(field.slice(0, separator)) ||
-      !/^[^=;\s]+$/u.test(field.slice(separator + 1))
+      !/^[\x21-\x3A\x3C\x3E-\x7E]+$/u.test(field.slice(separator + 1))
     ) {
       return null;
     }
     if (field.slice(0, separator) !== "id") continue;
-    if (policyId !== null) return null;
     const value = field.slice(separator + 1);
     if (!/^[A-Za-z0-9]{1,32}$/u.test(value)) return null;
-    policyId = value;
+    if (policyId === null) policyId = value;
   }
   return policyId;
 }
