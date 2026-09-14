@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -345,6 +346,7 @@ describe("deployment configuration resolver", () => {
     expect(resolved.env.app.d1_databases[0].database_id).toBe(resolvedValues.D1_DATABASE_ID);
     expect(resolved.env.processor.kv_namespaces[0].id).toBe(resolvedValues.KV_NAMESPACE_ID);
     expect(resolved.env.app.kv_namespaces[0].id).toBe(resolvedValues.KV_NAMESPACE_ID);
+    expect(statSync(output).mode & 0o777).toBe(0o600);
     expect(resolved.env.ingest.main).toBe(path.join(inputRoot, "src/workers/ingest.ts"));
     expect(resolved.env.smtp_probe.containers[0].image).toBe(
       path.join(inputRoot, "container/smtp-probe/Dockerfile"),
@@ -434,6 +436,87 @@ describe("deployment configuration resolver", () => {
       }
     }
     expect(JSON.stringify(resolved)).not.toContain('dmarc-reporties-app"');
+  });
+
+  it("expands every contiguous protected public route without changing tracked staging routes", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    const values = structuredClone(productionValues);
+    values.hostnames.routes.public = {
+      0: "public.example.test",
+      1: "mta-sts.first.example.test",
+      2: "mta-sts.second.example.test",
+    };
+
+    const productionOutput = path.join(outputRoot, "production.json");
+    const production = runResolver(
+      input,
+      productionOutput,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values) },
+      "production",
+    );
+    const resolvedProduction = JSON.parse(readFileSync(productionOutput, "utf8"));
+
+    expect(production).toMatchObject({ error: "", output: "", status: 0 });
+    expect(resolvedProduction.env.public.routes).toEqual([
+      { pattern: "public.example.test", custom_domain: true },
+      { pattern: "mta-sts.first.example.test", custom_domain: true },
+      { pattern: "mta-sts.second.example.test", custom_domain: true },
+    ]);
+
+    const stagingOutput = path.join(outputRoot, "staging.json");
+    const staging = runResolver(input, stagingOutput);
+    const resolvedStaging = JSON.parse(readFileSync(stagingOutput, "utf8"));
+    const tracked = ts.parseConfigFileTextToJson(input, readFileSync(input, "utf8")).config;
+
+    expect(staging).toMatchObject({ error: "", output: "", status: 0 });
+    expect(resolvedStaging.env.public.routes).toEqual(tracked.env.public.routes);
+  });
+
+  it.each([
+    ["an empty public map", (values) => (values.hostnames.routes.public = {})],
+    [
+      "a sparse public map",
+      (values) =>
+        (values.hostnames.routes.public = {
+          0: "public.example.test",
+          2: "mta-sts.second.example.test",
+        }),
+    ],
+    [
+      "an unexpected route worker",
+      (values) => (values.hostnames.routes.unexpected = { 0: "private-sentinel.example.test" }),
+    ],
+    [
+      "URL syntax instead of a hostname",
+      (values) =>
+        (values.hostnames.routes.public[0] = "https://private-sentinel.example.test/path"),
+    ],
+    [
+      "a canonical collision across workers",
+      (values) => (values.hostnames.routes.public[0] = "APP.EXAMPLE.TEST"),
+    ],
+  ])("rejects %s without writing or disclosing protected values", (_label, mutate) => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "production.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    const values = structuredClone(productionValues);
+    mutate(values);
+
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values) },
+      "production",
+    );
+
+    expect(result.status).toBe(1);
+    expect(existsSync(output)).toBe(false);
+    expect(`${result.output}${result.error}`).not.toContain("private-sentinel");
   });
 
   it("fails closed when a production secret-name mapping is missing", () => {

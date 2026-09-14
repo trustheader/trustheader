@@ -8,6 +8,8 @@ import { pathToFileURL } from "node:url";
 
 import ts from "typescript";
 
+import { validateProtectedRoutes } from "./protected-routes.mjs";
+
 const WORKER_ENVIRONMENTS = [
   "smtp_probe",
   "ingest",
@@ -250,6 +252,7 @@ export function prepareProductionConfigs({ tracked, resolved, protectedConfig })
   validateWorkerShape(tracked, resolved);
   const secretSummary = validateSecretMap(tracked, resolved, protectedConfig);
   const production = structuredClone(resolved);
+  validateProtectedRoutes(production, protectedConfig, tracked);
   preparePlainSecrets(production);
   validateExposureBoundary(production);
 

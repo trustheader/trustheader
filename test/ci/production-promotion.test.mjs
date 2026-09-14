@@ -54,8 +54,17 @@ function productionFixture() {
     if (Object.keys(workerNames).length > 0) secretNames[workerName] = workerNames;
   }
 
+  const routes = Object.fromEntries(
+    ["app", "public", "relay"].map((workerName) => [
+      workerName,
+      Object.fromEntries(
+        resolved.env[workerName].routes.map((route, index) => [index, route.pattern]),
+      ),
+    ]),
+  );
+
   return {
-    protectedConfig: { identifiers: { secretNames } },
+    protectedConfig: { hostnames: { routes }, identifiers: { secretNames } },
     resolved,
     tracked,
   };
@@ -186,6 +195,19 @@ describe("production configuration preparation", () => {
       expect(worker.routes ?? []).toEqual([]);
       expect(worker.triggers?.crons ?? []).toEqual([]);
     }
+  });
+
+  it("rejects app route expansion even when protected and resolved values agree", () => {
+    const fixture = productionFixture();
+    fixture.protectedConfig.hostnames.routes.app[1] = "alternate-app.example.invalid";
+    fixture.resolved.env.app.routes.push({
+      pattern: "alternate-app.example.invalid",
+      custom_domain: true,
+    });
+
+    expect(() => prepareProductionConfigs(fixture)).toThrow(
+      "app protected route count must match tracked configuration",
+    );
   });
 
   it("rejects extra, missing, flat and mismatched protected secret maps", () => {

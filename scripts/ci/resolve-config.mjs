@@ -7,6 +7,8 @@ import process from "node:process";
 
 import ts from "typescript";
 
+import { applyProtectedRoutes } from "./protected-routes.mjs";
+
 const PROTECTED_CONFIG_ENVIRONMENT = "DEPLOYMENT_PROTECTED_CONFIG";
 const HOST_VARIABLE_NAMES = new Set([
   "REPORTING_DOMAIN",
@@ -279,6 +281,7 @@ function resolveEnvironmentConfig(config, values, repositoryRoot) {
 }
 
 function resolveProtectedValues(config, protectedConfig) {
+  applyProtectedRoutes(config, protectedConfig);
   for (const [workerName, worker] of Object.entries(config.env)) {
     for (const rateLimit of worker.ratelimits ?? []) {
       rateLimit.namespace_id = protectedValue(
@@ -299,15 +302,6 @@ function resolveProtectedValues(config, protectedConfig) {
         secret.binding,
         secret.secret_name,
       );
-    }
-    for (const [routeIndex, route] of (worker.routes ?? []).entries()) {
-      if (route.custom_domain === true)
-        route.pattern = protectedHostValue(
-          protectedConfig,
-          "routes",
-          workerName,
-          String(routeIndex),
-        );
     }
     for (const [variableName, value] of Object.entries(worker.vars ?? {})) {
       if (typeof value === "string" && HOST_VARIABLE_NAMES.has(variableName)) {
@@ -353,6 +347,7 @@ async function main() {
   await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, {
     encoding: "utf8",
     flag: "wx",
+    mode: 0o600,
   });
 }
 
