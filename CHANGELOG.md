@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.28.0](https://github.com/m7kni/dmarc-reporties/compare/v0.27.2...v0.28.0) (2026-09-14)
+
+
+### Features
+
+* refresh published MTA-STS testing policies ([629b8e4](https://github.com/m7kni/dmarc-reporties/commit/629b8e48161224cb0d18f8de9f4c186874886101))
+
+
+### Bug Fixes
+
+* accept MTA-STS field whitespace ([0c367c7](https://github.com/m7kni/dmarc-reporties/commit/0c367c7d0beb285375ea5e7d8dd8d7ccf4e70fd9))
+* complete MTA-STS publication state ([16a5fed](https://github.com/m7kni/dmarc-reporties/commit/16a5fed2b1e0236fb460d02682608040bb45e00f))
+* follow MTA-STS discovery delegation ([ebb5949](https://github.com/m7kni/dmarc-reporties/commit/ebb5949cac032dda50534cf0c7f8d734df7eac7c))
+* validate MTA-STS discovery evidence ([1dca4d1](https://github.com/m7kni/dmarc-reporties/commit/1dca4d127ea00d28e5d9044ea69e2b4b2a5dd9f6))
+
+
+### Miscellaneous
+
+* refresh identifier history baseline ([da519dc](https://github.com/m7kni/dmarc-reporties/commit/da519dcfa215010975b3d2d12b061e157771e1c7))
+
 ## [0.27.2](https://github.com/m7kni/dmarc-reporties/compare/v0.27.1...v0.27.2) (2026-09-14)
 
 
